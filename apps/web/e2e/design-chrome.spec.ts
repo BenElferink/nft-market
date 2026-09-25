@@ -57,9 +57,11 @@ test.describe("chrome geometry", () => {
 
   test("adding to cart paints a 10px accent count and a top toast", async ({ page }) => {
     await openDesign(page, "/");
-    await page.getByTestId("listing-card").first().getByTestId("add-to-cart").click();
+    const add = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart");
+    await expect(add).toBeEnabled();
+    await add.click();
     await expect(page.getByTestId("toast")).toBeVisible();
-    const remove = page.getByTestId("listing-card").first().getByTestId("add-to-cart");
+    const remove = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart");
     await expect(remove).toHaveClass(/btn-ghost-invert/);
     await expect(remove).toHaveCSS("background-color", DARK.foreground);
     await expect(remove).toHaveCSS("color", DARK.background);

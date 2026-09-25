@@ -293,7 +293,9 @@ test("cart opens as a drawer from the header", async ({ page }) => {
 
 test("cart listings survive a refresh", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart").click();
+  const add = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart");
+  await expect(add).toBeEnabled();
+  await add.click();
   await expect(page.locator("header").getByRole("button", { name: /cart, 1 items/i })).toBeVisible();
   await page.reload();
   await expect(page.locator("header").getByRole("button", { name: /cart, 1 items/i })).toBeVisible();
@@ -307,7 +309,9 @@ test("cart listings survive a refresh", async ({ page }) => {
 
 test("cart listings are shared across tabs", async ({ page, context }) => {
   await page.goto("/");
-  await page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart").click();
+  const add = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart");
+  await expect(add).toBeEnabled();
+  await add.click();
   await expect(page.locator("header").getByRole("button", { name: /cart, 1 items/i })).toBeVisible();
   const other = await context.newPage();
   await other.goto("/");
