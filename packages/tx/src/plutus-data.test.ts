@@ -1,0 +1,60 @@
+import { Data } from "@evolution-sdk/evolution";
+import { describe, expect, it } from "vitest";
+import {
+  askDatum,
+  askRedeemer,
+  bidDatum,
+  bidRedeemer,
+  parseAskDatum,
+  parseBidDatum,
+} from "./plutus-data.ts";
+
+const seller = "aa".repeat(28);
+const policy = "bb".repeat(28);
+const name = "416c706861";
+
+describe("Aggro Plutus datums", () => {
+  it("round-trips an Ask datum", () => {
+    const encoded = askDatum({
+      sellerVkh: seller,
+      policyId: policy,
+      assetName: name,
+      price: 88_000_000n,
+    });
+    const hex = Data.toCBORHex(encoded);
+    const parsed = parseAskDatum(Data.fromCBORHex(hex));
+    expect(parsed).toEqual({
+      sellerVkh: seller,
+      policyId: policy,
+      assetName: name,
+      price: 88_000_000n,
+    });
+  });
+
+  it("round-trips asset and collection Bid datums", () => {
+    const asset = bidDatum({
+      offerorVkh: seller,
+      amount: 70_000_000n,
+      kind: "asset",
+      policyId: policy,
+      assetName: name,
+    });
+    expect(parseBidDatum(asset)).toMatchObject({ kind: "asset", assetName: name, amount: 70_000_000n });
+    const collection = bidDatum({
+      offerorVkh: seller,
+      amount: 35_000_000n,
+      kind: "collection",
+      policyId: policy,
+    });
+    expect(parseBidDatum(collection)).toMatchObject({ kind: "collection", policyId: policy });
+  });
+
+  it("uses Aiken constructor indices for redeemers", () => {
+    expect(askRedeemer.cancel().index).toBe(0n);
+    expect(askRedeemer.update(1n).index).toBe(1n);
+    expect(askRedeemer.buy().index).toBe(2n);
+    expect(bidRedeemer.cancel().index).toBe(0n);
+    expect(bidRedeemer.reject().index).toBe(1n);
+    expect(bidRedeemer.accept().index).toBe(2n);
+  });
+});
