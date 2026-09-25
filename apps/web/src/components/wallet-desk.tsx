@@ -1,0 +1,369 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import type { ChainId, CollectionRecord, Listing, TxIntent } from "@aggro/types";
+import { assetPath, assetKindFromQuantity, chainCurrencySymbol, chainFromAddress, walletHoldingsApiPath } from "@aggro/types";
+import {
+  collectionRoyalty,
+  compactNumber,
+  formatAda,
+  listIntent,
+  migrateIntent,
+  offerIntent,
+  unlistIntent,
+  updatePriceIntent,
+} from "@aggro/tx";
+import { MediaWell, NftMedia } from "@/components/nft-media";
+import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
+import { PageIntro } from "@/components/page-intro";
+import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { useWalletSession } from "@/components/wallet-session";
+import { shortAddr } from "@/lib/address";
+import { ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
+import { listingAccessForSession, migrateHint } from "@/lib/listing-access";
+import { AddToCart } from "@/lib/cart";
+import { parseAdaAmount } from "@/lib/sanitize";
+import {
+  splitWalletInventory,
+  type InventoryItem,
+  type WalletHolding,
+  type WalletHoldingsResponse,
+} from "@/lib/wallet-inventory";
+
+export function WalletDesk({
+  address,
+  chain,
+  listings,
+  collections = [],
+}: {
+  address: string;
+  chain?: ChainId;
+  listings: Listing[];
+  collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+}) {
+  const session = useWalletSession();
+  const connected = sessionIdentity(session);
+  const ownPage = ownsWalletPage(connected, address);
+  const deskChain = chain ?? chainFromAddress(address);
+  const [tab, setTab] = useState<"listed" | "unlisted">("listed");
+  const [holdings, setHoldings] = useState<WalletHolding[]>([]);
+  const [pageAddresses, setPageAddresses] = useState<string[]>([address]);
+  const [pageStake, setPageStake] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<string | null>("loading");
+  const requestKey = `${deskChain}:${address}`;
+  const [activeKey, setActiveKey] = useState(requestKey);
+  if (activeKey !== requestKey) {
+    setActiveKey(requestKey);
+    setLookup("loading");
+    setHoldings([]);
+    setPageAddresses([address]);
+    setPageStake(null);
+  }
+  const inventory = useMemo(
+    () =>
+      splitWalletInventory(
+        listings,
+        { address, addresses: pageAddresses, stakeAddress: pageStake },
+        holdings,
+      ),
+    [listings, address, pageAddresses, pageStake, holdings],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(walletHoldingsApiPath(address, deskChain))
+      .then(async (res) => {
+        const json = (await res.json()) as WalletHoldingsResponse & { error?: string };
+        if (cancelled) return;
+        setHoldings(json.assets ?? []);
+        setPageAddresses(json.addresses?.length ? json.addresses : [address]);
+        setPageStake(json.stakeAddress ?? null);
+        setLookup(json.error ?? json.reason ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHoldings([]);
+          setLookup("Wallet lookup failed.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [address, deskChain]);
+
+  const rows = tab === "listed" ? inventory.listed : inventory.unlisted;
+
+  return (
+    <div className="space-y-5">
+      <PageIntro kicker="Wallet" title={shortAddr(address)} badge={<ChainBadge chain={deskChain} />}>
+        {ownPage ? "Listed and unlisted assets in this wallet." : "Public listed and unlisted assets for this wallet."}
+      </PageIntro>
+      <p className="break-all font-mono text-xs text-muted" title={address}>
+        {address}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="seg">
+          <button type="button" data-active={tab === "listed"} onClick={() => setTab("listed")}>
+            Listed {compactNumber(inventory.listed.length)}
+          </button>
+          <button type="button" data-active={tab === "unlisted"} onClick={() => setTab("unlisted")}>
+            Unlisted {compactNumber(inventory.unlisted.length)}
+          </button>
+        </div>
+      </div>
+      {lookup === "no-indexer" || lookup === "chain-soon" ? (
+        tab === "unlisted" ? (
+          <p className="text-sm text-muted">Couldn’t load unlisted holdings.</p>
+        ) : null
+      ) : lookup && lookup !== "loading" ? (
+        <p className="text-sm text-danger">{lookup}</p>
+      ) : null}
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted">
+          {tab === "listed" ? "No open asks from this wallet." : "No unlisted NFTs found in this wallet."}
+        </p>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {rows.map((item) => (
+            <li key={item.status === "listed" ? item.listing.id : item.holding.unit}>
+              <WalletAsset
+                item={item}
+                ownPage={ownPage}
+                pageAddress={address}
+                collections={collections}
+                chain={deskChain}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function adaAmount(lovelace: string): string {
+  const n = BigInt(lovelace);
+  const whole = n / 1_000_000n;
+  const frac = n % 1_000_000n;
+  if (frac === 0n) return whole.toString();
+  return `${whole}.${frac.toString().padStart(6, "0").replace(/0+$/, "")}`;
+}
+
+function WalletAsset({
+  item,
+  ownPage,
+  pageAddress,
+  collections,
+  chain,
+}: {
+  item: InventoryItem;
+  ownPage: boolean;
+  pageAddress: string;
+  collections: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  chain?: ChainId;
+}) {
+  const session = useWalletSession();
+  const listing = item.status === "listed" ? item.listing : null;
+  const holding = item.status === "unlisted" ? item.holding : listingToHolding(item.listing);
+  const href = assetPath(holding.unit, listing?.chain ?? chain);
+  const access = listing ? listingAccessForSession(listing, session) : null;
+  const canUnlist = Boolean(ownPage && listing && access?.canUnlist);
+  const canUpdatePrice = Boolean(ownPage && listing && access?.canUpdatePrice);
+  const canMigrate = Boolean(ownPage && listing && access?.canMigrate);
+  const canList = ownPage && item.status === "unlisted" && assetKindFromQuantity(holding.quantity) !== "burned";
+  const canBuy = Boolean(listing && access?.canBuy);
+  const canOfferUnlisted = !ownPage && item.status === "unlisted";
+  const offerUnlistedOk = canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft";
+  const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;
+  const currencyChain = listing?.chain ?? session.connectedChain ?? undefined;
+  const [ada, setAda] = useState(listing ? adaAmount(listing.priceLovelace) : "42");
+  const [pending, setPending] = useState<TxIntent | null>(null);
+  const parsed = parseAdaAmount(ada);
+  const canPrice = "lovelace" in parsed;
+  const confirmLabel =
+    pending?.kind === "unlist"
+      ? "Confirm unlist"
+      : pending?.kind === "list"
+        ? "Confirm list"
+        : pending?.kind === "offer"
+          ? "Confirm offer"
+          : pending?.kind === "migrate"
+            ? "Confirm migrate"
+            : "Confirm price";
+
+  return (
+    <article data-testid="wallet-asset" className="glass flex h-full flex-col overflow-hidden rounded-2xl">
+      <Link href={href} className="block">
+        <MediaWell>
+          <NftMedia seed={holding.unit} name={holding.name} image={holding.image} />
+        </MediaWell>
+      </Link>
+      <div className="flex flex-1 flex-col gap-2 p-3">
+        <div className="flex items-start justify-between gap-2">
+          <Link href={href} className="truncate text-sm font-semibold tracking-tight">
+            {holding.name}
+          </Link>
+          {listing ? (
+            <ListingBadges
+              venue={listing.venue}
+              quantity={listing.asset.quantity}
+              chain={listing.chain}
+              showChain={false}
+            />
+          ) : (
+            <span className="flex flex-wrap justify-end gap-1.5">
+              <span className="chip">Unlisted</span>
+              <AssetKindBadge quantity={holding.quantity} />
+            </span>
+          )}
+        </div>
+        {listing ? (
+          <p className="tabular text-sm text-muted">{formatAda(listing.priceLovelace, listing.chain)}</p>
+        ) : null}
+        {showPrice ? (
+          <label className="text-xs text-muted">
+            {chainCurrencySymbol(currencyChain)}
+            <input
+              className="mt-1 w-full rounded-xl border border-border bg-background/50 px-3 py-2 text-sm text-foreground"
+              value={ada}
+              onChange={(event) => setAda(event.target.value)}
+              inputMode="decimal"
+            />
+          </label>
+        ) : null}
+        {"error" in parsed && showPrice ? (
+          <p className="text-xs text-danger">{parsed.error}</p>
+        ) : null}
+        <div className="mt-auto flex flex-wrap gap-1.5">
+          {canList ? (
+            <button
+              type="button"
+              className="btn-primary px-2.5 py-1 text-xs"
+              disabled={!canPrice}
+              onClick={() => {
+                if (!canPrice) return;
+                setPending(
+                  listIntent([
+                    {
+                      name: holding.name,
+                      priceLovelace: parsed.lovelace.toString(),
+                      quantity: holding.quantity,
+                      chain: currencyChain,
+                      unit: holding.unit,
+                    },
+                  ]),
+                );
+              }}
+            >
+              List
+            </button>
+          ) : null}
+          {canUnlist && listing ? (
+            <button
+              type="button"
+              className="btn-ghost px-2.5 py-1 text-xs"
+              onClick={() => setPending(unlistIntent([listing]))}
+            >
+              Unlist
+            </button>
+          ) : null}
+          {canUpdatePrice && listing ? (
+            <button
+              type="button"
+              className="btn-primary px-2.5 py-1 text-xs"
+              disabled={!canPrice}
+              onClick={() => {
+                if (!canPrice) return;
+                setPending(updatePriceIntent(listing, parsed.lovelace.toString()));
+              }}
+            >
+              Update price
+            </button>
+          ) : null}
+          {canMigrate && listing ? (
+            <button
+              type="button"
+              className="btn-primary px-2.5 py-1 text-xs"
+              title={migrateHint(listing.venue)}
+              onClick={() => setPending(migrateIntent(listing))}
+            >
+              Migrate to Aggro
+            </button>
+          ) : null}
+          {canBuy && listing ? (
+            <>
+              <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
+                Buy
+              </Link>
+              <AddToCart listing={listing} />
+            </>
+          ) : null}
+          {canOfferUnlisted ? (
+            <button
+              type="button"
+              className="btn-primary px-2.5 py-1 text-xs"
+              disabled={!offerUnlistedOk || (session.isConnected && !canPrice)}
+              title={
+                offerUnlistedOk
+                  ? undefined
+                  : assetKindFromQuantity(holding.quantity) === "burned"
+                    ? "This asset is burned"
+                    : "Offers are NFT-only (quantity 1)"
+              }
+              onClick={() => {
+                if (!offerUnlistedOk) return;
+                if (!session.isConnected) {
+                  session.openConnect();
+                  return;
+                }
+                if (!canPrice) return;
+                setPending(
+                  offerIntent(
+                    parsed.lovelace.toString(),
+                    {
+                      kind: "asset",
+                      policyId: holding.policyId,
+                      assetName: holding.assetName,
+                      name: holding.name,
+                    },
+                    {
+                      offeror: session.address ?? undefined,
+                      ownerAddress: pageAddress,
+                      sellerAddress: pageAddress,
+                      quantity: holding.quantity,
+                      chain: currencyChain,
+                      royalty: collectionRoyalty(
+                        { collectionPolicyId: holding.policyId, seller: pageAddress },
+                        collections,
+                      ),
+                    },
+                  ),
+                );
+              }}
+            >
+              {session.isConnected ? "Offer" : "Connect to offer"}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <TxConfirmDrawer
+        open={pending !== null}
+        onClose={() => setPending(null)}
+        intent={pending}
+        confirmLabel={confirmLabel}
+      />
+    </article>
+  );
+}
+
+function listingToHolding(listing: Listing): WalletHolding {
+  return {
+    unit: listing.asset.unit,
+    policyId: listing.asset.policyId,
+    assetName: listing.asset.assetName,
+    name: listing.name,
+    image: listing.image,
+    quantity: listing.asset.quantity,
+  };
+}

@@ -1,0 +1,37 @@
+"use client";
+
+import type { Venue } from "@aggro/types";
+import { VenueBadge } from "@/components/venue-badge";
+
+export function OfferRowActions({
+  venue,
+  onAccept,
+  onReject,
+  onCancel,
+}: {
+  venue: Venue;
+  onAccept?: () => void;
+  onReject?: () => void;
+  onCancel?: () => void;
+}) {
+  return (
+    <span data-testid="offer-row-actions" className="ml-auto flex shrink-0 items-center gap-2">
+      {onAccept ? (
+        <button type="button" className="btn-up px-3 py-1.5 text-xs" onClick={onAccept}>
+          Accept
+        </button>
+      ) : null}
+      {onReject ? (
+        <button type="button" className="btn-down px-3 py-1.5 text-xs" onClick={onReject}>
+          Reject
+        </button>
+      ) : null}
+      {onCancel ? (
+        <button type="button" className="btn-down px-3 py-1.5 text-xs" onClick={onCancel}>
+          Cancel
+        </button>
+      ) : null}
+      <VenueBadge venue={venue} />
+    </span>
+  );
+}

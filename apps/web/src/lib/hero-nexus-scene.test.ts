@@ -1,0 +1,289 @@
+import { describe, expect, it } from "vitest";
+import {
+  evenRingAngle,
+  HERO_AGGRO_DESK,
+  HERO_CHAIN_ANGLE,
+  HERO_CHAINS,
+  HERO_DESIGN,
+  HERO_FOCUS_PACKETS,
+  HERO_GUEST_PACKETS,
+  HERO_GUEST_UNKNOWNS,
+  HERO_HUB_KEEPOUT,
+  HERO_ORBIT,
+  HERO_PACKET_SPEED,
+  HERO_SHRUNK_UNKNOWNS,
+  heroDesksForChain,
+  heroFocusChain,
+  heroLeafR,
+  heroPacketPhases,
+  heroPacketSlots,
+  heroSoonDeskId,
+  heroTrafficChains,
+  heroUnknownCount,
+  hopAtProgress,
+  hopTrafficTint,
+  alongCable,
+  heroDeskChain,
+  heroLayout,
+  heroRoundTrip,
+  isLiveTxHop,
+  lerp,
+  NEXUS_VENUES,
+  spunAngle,
+  stadiumReach,
+  withAlpha,
+} from "./hero-nexus-scene";
+
+describe("hero nexus math", () => {
+  it("samples packets on the straight cable, not a curve", () => {
+    expect(lerp(0, 10, 0.5)).toBe(5);
+    const from = { x: 0, y: 0 };
+    const to = { x: 100, y: 50 };
+    expect(alongCable(from, to, 0)).toEqual(from);
+    expect(alongCable(from, to, 1)).toEqual(to);
+    expect(alongCable(from, to, 0.4)).toEqual({ x: 40, y: 20 });
+    const mid = alongCable(from, to, 0.5);
+    expect(
+      (mid.x - from.x) * (to.y - from.y) - (mid.y - from.y) * (to.x - from.x),
+    ).toBe(0);
+  });
+
+  it("turns hex into rgba", () => {
+    expect(withAlpha("#6d4aff", 0.5)).toBe("rgba(109, 74, 255, 0.5)");
+  });
+
+  it("puts Bitcoin at the crown and Cardano bottom-left", () => {
+    expect(HERO_CHAIN_ANGLE.bitcoin).toBeCloseTo(-Math.PI / 2);
+    expect(HERO_CHAIN_ANGLE.cardano).toBeCloseTo((5 * Math.PI) / 6);
+    expect(HERO_CHAIN_ANGLE.dogecoin).toBeCloseTo(Math.PI / 6);
+  });
+
+  it("spaces Cardano venues evenly around the chain", () => {
+    const count = NEXUS_VENUES.length;
+    const step = (Math.PI * 2) / count;
+    const angles = NEXUS_VENUES.map((_, index) => evenRingAngle(index, count));
+    for (let i = 1; i < angles.length; i += 1) {
+      expect(angles[i]! - angles[i - 1]!).toBeCloseTo(step);
+    }
+    expect(angles[0]! + Math.PI * 2 - angles.at(-1)!).toBeCloseTo(step);
+    const chord = 2 * HERO_DESIGN.leafR * Math.sin(step / 2);
+    expect(chord).toBeGreaterThan(90);
+  });
+
+  it("spins chains and desks in opposite directions", () => {
+    expect(HERO_ORBIT.chain).toBeGreaterThan(0);
+    expect(HERO_ORBIT.venue).toBeLessThan(0);
+    expect(spunAngle(HERO_CHAIN_ANGLE.bitcoin, HERO_ORBIT.chain, 10)).not.toBe(HERO_CHAIN_ANGLE.bitcoin);
+    expect(spunAngle(HERO_CHAIN_ANGLE.bitcoin, HERO_ORBIT.chain, 10, true)).toBe(HERO_CHAIN_ANGLE.bitcoin);
+    expect(spunAngle(0, HERO_ORBIT.venue, 10)).not.toBe(0);
+  });
+
+  it("shows Aggro and every live Cardano desk on the map", () => {
+    expect(NEXUS_VENUES.map((venue) => venue.label)).toEqual([
+      "Aggro",
+      "Tokhun",
+      "Genesis House",
+      "JPG Store",
+      "CNFT.io",
+      "Jam on Bread",
+      "Flipr",
+      "Token Riot",
+      "Wayup",
+      "Crashr",
+    ]);
+    expect(HERO_AGGRO_DESK).not.toBe("aggro");
+    expect(heroDeskChain(HERO_AGGRO_DESK)).toBe("cardano");
+  });
+
+  it("animates Aggro ↔ a traffic chain ↔ that chain’s desks", () => {
+    const guest = heroTrafficChains(null);
+    const cardano = heroTrafficChains("cardano");
+    expect(isLiveTxHop("aggro", "cardano", guest)).toBe(true);
+    expect(isLiveTxHop("cardano", "jpg", cardano)).toBe(true);
+    expect(isLiveTxHop("jpg", "cardano", cardano)).toBe(true);
+    expect(isLiveTxHop("cardano", "tokhun", cardano)).toBe(true);
+    expect(isLiveTxHop("cardano", "cnft", cardano)).toBe(true);
+    expect(isLiveTxHop("cardano", "genesis", cardano)).toBe(true);
+    expect(isLiveTxHop("genesis", "cardano", cardano)).toBe(true);
+    expect(isLiveTxHop("cardano", "tokenriot", cardano)).toBe(true);
+    expect(isLiveTxHop("cardano", HERO_AGGRO_DESK, cardano)).toBe(true);
+    expect(isLiveTxHop("aggro", HERO_AGGRO_DESK, cardano)).toBe(false);
+    expect(isLiveTxHop("aggro", "jpg", cardano)).toBe(false);
+    expect(isLiveTxHop("aggro", "bitcoin", guest)).toBe(true);
+    expect(isLiveTxHop("bitcoin", "bitcoin-soon-0", guest)).toBe(true);
+    expect(isLiveTxHop("dogecoin", "aggro", guest)).toBe(true);
+    expect(isLiveTxHop("aggro", "bitcoin", cardano)).toBe(false);
+    expect(isLiveTxHop("bitcoin", "bitcoin-soon-0", cardano)).toBe(false);
+    expect(isLiveTxHop("cardano", "cardano-soon-0", guest)).toBe(true);
+  });
+
+  it("sends each packet Aggro → Cardano → a desk → Cardano → Aggro", () => {
+    expect(heroRoundTrip("jpg")).toEqual([
+      "aggro",
+      "cardano",
+      "jpg",
+      "cardano",
+      "aggro",
+    ]);
+    const path = heroRoundTrip("tokhun");
+    expect(hopAtProgress(path, 0)?.fromId).toBe("aggro");
+    expect(hopAtProgress(path, 0)?.toId).toBe("cardano");
+    expect(hopAtProgress(path, 0.3)?.fromId).toBe("cardano");
+    expect(hopAtProgress(path, 0.3)?.toId).toBe("tokhun");
+    expect(hopAtProgress(path, 0.55)?.fromId).toBe("tokhun");
+    expect(hopAtProgress(path, 0.55)?.toId).toBe("cardano");
+    expect(hopAtProgress(path, 0.8)?.fromId).toBe("cardano");
+    expect(hopAtProgress(path, 0.8)?.toId).toBe("aggro");
+    expect(hopAtProgress(path, 1)).toBeNull();
+    for (const venue of NEXUS_VENUES) {
+      const trip = heroRoundTrip(venue.id);
+      for (let i = 0; i < trip.length - 1; i += 1) {
+        expect(isLiveTxHop(trip[i]!, trip[i + 1]!, heroTrafficChains("cardano"))).toBe(
+          true,
+        );
+      }
+    }
+    expect(heroRoundTrip("bitcoin-soon-0", "bitcoin")).toEqual([
+      "aggro",
+      "bitcoin",
+      "bitcoin-soon-0",
+      "bitcoin",
+      "aggro",
+    ]);
+    expect(heroDeskChain("jpg")).toBe("cardano");
+    expect(heroDeskChain(HERO_AGGRO_DESK)).toBe("cardano");
+    expect(heroDeskChain("aggro")).toBeNull();
+    expect(heroDeskChain("bitcoin-soon-2")).toBe("bitcoin");
+    expect(heroDeskChain("dogecoin-soon-1")).toBe("dogecoin");
+    expect(heroDeskChain("cardano-soon-0")).toBe("cardano");
+  });
+
+  it("uses accent on Aggro hops and the chain color on venue hops", () => {
+    expect(hopTrafficTint("aggro", "cardano")).toBe("accent");
+    expect(hopTrafficTint("cardano", "aggro")).toBe("accent");
+    expect(hopTrafficTint("cardano", "jpg")).toBe("cardano");
+    expect(hopTrafficTint("tokhun", "cardano")).toBe("cardano");
+    expect(hopTrafficTint("genesis", "cardano")).toBe("cardano");
+    expect(hopTrafficTint("cardano", HERO_AGGRO_DESK)).toBe("accent");
+    expect(hopTrafficTint(HERO_AGGRO_DESK, "cardano")).toBe("accent");
+    expect(hopTrafficTint("aggro", "bitcoin")).toBe("accent");
+    expect(hopTrafficTint("bitcoin", "bitcoin-soon-0")).toBe("bitcoin");
+  });
+
+  it("spaces five unknown desks around every chain until a wallet connects", () => {
+    expect(HERO_GUEST_UNKNOWNS).toBe(5);
+    expect(HERO_SHRUNK_UNKNOWNS).toBe(3);
+    const step = (Math.PI * 2) / HERO_GUEST_UNKNOWNS;
+    const angles = [0, 1, 2, 3, 4].map((index) =>
+      evenRingAngle(index, HERO_GUEST_UNKNOWNS),
+    );
+    for (let i = 1; i < angles.length; i += 1) {
+      expect(angles[i]! - angles[i - 1]!).toBeCloseTo(step);
+    }
+    for (const chain of HERO_CHAINS) {
+      expect(heroUnknownCount(chain, null)).toBe(HERO_GUEST_UNKNOWNS);
+      const desks = heroDesksForChain(chain, null);
+      expect(desks).toHaveLength(HERO_GUEST_UNKNOWNS);
+      expect(desks.every((desk) => desk.role === "soon" && desk.label === "?")).toBe(
+        true,
+      );
+      expect(desks.map((desk) => desk.id)).toEqual(
+        [0, 1, 2, 3, 4].map((index) => heroSoonDeskId(chain, index)),
+      );
+    }
+  });
+
+  it("reveals named desks only on the connected chain and shrinks the others", () => {
+    expect(heroFocusChain(false, "cardano")).toBeNull();
+    expect(heroFocusChain(true, null)).toBeNull();
+    expect(heroFocusChain(true, "cardano")).toBe("cardano");
+    expect(heroDesksForChain("cardano", "cardano").map((desk) => desk.id)).toEqual(
+      NEXUS_VENUES.map((venue) => venue.id),
+    );
+    expect(heroUnknownCount("cardano", "cardano")).toBe(0);
+    expect(heroUnknownCount("bitcoin", "cardano")).toBe(HERO_SHRUNK_UNKNOWNS);
+    expect(heroDesksForChain("bitcoin", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
+    expect(heroDesksForChain("dogecoin", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
+    expect(heroDesksForChain("bitcoin", "bitcoin")).toEqual([]);
+    expect(heroLeafR("cardano", null)).toBe(HERO_DESIGN.leafR);
+    expect(heroLeafR("bitcoin", null)).toBe(HERO_DESIGN.leafR);
+    expect(heroLeafR("dogecoin", null)).toBe(HERO_DESIGN.leafR);
+    expect(heroLeafR("cardano", "cardano")).toBe(HERO_DESIGN.leafR);
+    expect(heroLeafR("bitcoin", "cardano")).toBe(HERO_DESIGN.soonLeafR);
+    expect(heroLeafR("dogecoin", "cardano")).toBe(HERO_DESIGN.soonLeafR);
+    expect(HERO_DESIGN.soonLeafR).toBeLessThan(HERO_DESIGN.leafR);
+    expect(HERO_DESIGN.soonLeafR).toBeGreaterThan(70);
+  });
+
+  it("keeps parallel packets evenly spaced on a chain", () => {
+    expect(HERO_GUEST_PACKETS).toBe(3);
+    expect(HERO_FOCUS_PACKETS).toBe(5);
+    expect(heroPacketSlots(null)).toBe(3);
+    expect(heroPacketSlots("cardano")).toBe(5);
+    expect(HERO_PACKET_SPEED).toBeGreaterThan(0.3);
+    const gap = (times: number[]) => {
+      const sorted = [...times].sort((a, b) => a - b);
+      let min = 1 - (sorted.at(-1)! - sorted[0]!);
+      for (let i = 1; i < sorted.length; i += 1) {
+        min = Math.min(min, sorted[i]! - sorted[i - 1]!);
+      }
+      return min;
+    };
+    expect(gap(heroPacketPhases(3))).toBeCloseTo(1 / 3);
+    expect(gap(heroPacketPhases(5))).toBeCloseTo(1 / 5);
+    for (const count of [3, 5]) {
+      for (const t of heroPacketPhases(count)) {
+        const local = (t * 4) % 1;
+        expect(Math.min(local, 1 - local)).toBeGreaterThanOrEqual(0.08);
+      }
+    }
+    expect([...heroTrafficChains(null)]).toEqual([...HERO_CHAINS]);
+    expect([...heroTrafficChains("cardano")]).toEqual(["cardano"]);
+    expect([...heroTrafficChains("bitcoin")]).toEqual(["bitcoin"]);
+    expect(isLiveTxHop("aggro", "dogecoin", heroTrafficChains(null))).toBe(true);
+    expect(isLiveTxHop("aggro", "dogecoin", heroTrafficChains("cardano"))).toBe(false);
+  });
+
+  it("measures a pill from center to its outline", () => {
+    expect(stadiumReach(80, 18, 1, 0)).toBeCloseTo(40);
+    expect(stadiumReach(80, 18, -1, 0)).toBeCloseTo(40);
+    expect(stadiumReach(80, 18, 0, 1)).toBeCloseTo(9);
+    expect(stadiumReach(18, 18, 1, 0)).toBeCloseTo(9);
+  });
+
+  it("keeps inward desks outside the Aggro mark", () => {
+    expect(HERO_DESIGN.chainR - HERO_DESIGN.leafR).toBe(HERO_HUB_KEEPOUT);
+    expect(HERO_HUB_KEEPOUT).toBeGreaterThanOrEqual(100);
+  });
+
+  it("keeps Aggro and chain orbits large", () => {
+    expect(HERO_DESIGN.chainR).toBeGreaterThan(250);
+    expect(HERO_DESIGN.leafR).toBeGreaterThan(140);
+  });
+
+  it("scales the whole designed scene down on smaller canvases", () => {
+    const desktop = heroLayout(948, 768);
+    const phone = heroLayout(390, 576);
+    expect(desktop.chainR).toBe(HERO_DESIGN.chainR);
+    expect(desktop.leafR).toBe(HERO_DESIGN.leafR);
+    expect(phone.chainR).toBe(desktop.chainR);
+    expect(phone.leafR).toBe(desktop.leafR);
+    expect(desktop.scale).toBeLessThanOrEqual(1);
+    expect(phone.scale).toBeLessThan(desktop.scale);
+    expect(phone.scale * phone.leafR).toBeLessThan(desktop.scale * desktop.leafR);
+  });
+
+  it("keeps the scaled scene inside the unfaded frame", () => {
+    const samples = [
+      { width: 948, height: 768 },
+      { width: 390, height: 576 },
+      { width: 1280, height: 768 },
+    ];
+    for (const size of samples) {
+      const { cy, scale, chainR, leafR } = heroLayout(size.width, size.height);
+      const reachY = (chainR + leafR) * scale;
+      expect(cy - reachY).toBeGreaterThan(size.height * 0.02);
+      expect(cy + reachY).toBeLessThan(size.height * 0.98);
+    }
+  });
+});

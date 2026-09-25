@@ -1,0 +1,63 @@
+"use client";
+
+import {
+  useState,
+  type ComponentProps,
+} from "react";
+
+export function MediaSkeleton({ className = "" }: { className?: string }) {
+  return (
+    <span
+      data-testid="media-skeleton"
+      aria-hidden="true"
+      className={`media-skeleton pointer-events-none absolute inset-0 z-[1] ${className}`}
+    />
+  );
+}
+
+type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
+  src: string;
+  alt: string;
+};
+
+export function MediaImage({
+  src,
+  alt,
+  className = "",
+  onLoad,
+  onError,
+  ...rest
+}: MediaImageProps) {
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [loadedSrc, setLoadedSrc] = useState(src);
+  if (src !== loadedSrc) {
+    setLoadedSrc(src);
+    setReady(false);
+    setFailed(false);
+  }
+
+  return (
+    <>
+      {failed ? null : (
+        // Generated SVG, stored media, or CIP-30 wallet icons. Env is not required.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={src}
+          alt={alt}
+          className={className}
+          onLoad={(event) => {
+            setReady(true);
+            onLoad?.(event);
+          }}
+          onError={(event) => {
+            setFailed(true);
+            onError?.(event);
+          }}
+          {...rest}
+        />
+      )}
+      {ready || failed ? null : <MediaSkeleton />}
+    </>
+  );
+}

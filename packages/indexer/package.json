@@ -1,0 +1,23 @@
+{
+  "name": "@aggro/indexer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "start": "tsx src/worker.ts"
+  },
+  "dependencies": {
+    "@aggro/adapters": "workspace:*",
+    "@aggro/types": "workspace:*",
+    "@aggro/tx": "workspace:*",
+    "firebase-admin": "^13.5.0"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./stats": "./src/stats.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.5"
+  }
+}

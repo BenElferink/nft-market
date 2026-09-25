@@ -1,0 +1,104 @@
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import { loadCatalog, catalogActivity } from "@aggro/indexer";
+import {
+  SITE_DESCRIPTION,
+  SITE_HEADLINE,
+  SITE_NAME,
+  THEME_STORAGE_KEY,
+  themeBlockingScript,
+} from "@aggro/types";
+import { Providers } from "@/components/providers";
+import { Shell } from "@/components/shell";
+import { siteOrigin, siteUrl } from "@/lib/site";
+import "./globals.css";
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+const origin = siteOrigin();
+
+export const metadata: Metadata = {
+  metadataBase: new URL(origin),
+  applicationName: SITE_NAME,
+  title: {
+    default: `${SITE_NAME} · ${SITE_HEADLINE}`,
+    template: `%s · ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  keywords: [SITE_NAME, "Cardano", "NFT", "marketplace", "Buy", "Sell", "Offer"],
+  authors: [{ name: SITE_NAME, url: origin }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  category: "marketplace",
+  icons: { icon: "/brands/aggro.svg", apple: "/brands/aggro.svg" },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: siteUrl("/"),
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+    description: SITE_DESCRIPTION,
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+    description: SITE_DESCRIPTION,
+  },
+  robots: { index: true, follow: true },
+  alternates: { canonical: "/" },
+};
+
+export const dynamic = "force-dynamic";
+
+function websiteJsonLd(): string {
+  return JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    url: siteOrigin(),
+    description: SITE_DESCRIPTION,
+    slogan: SITE_HEADLINE,
+  });
+}
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const catalog = await loadCatalog();
+  return (
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: themeBlockingScript(THEME_STORAGE_KEY),
+          }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: websiteJsonLd() }}
+        />
+      </head>
+      <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
+        <Providers
+          collections={catalog.collections}
+          listings={catalog.listings}
+          events={catalogActivity(catalog)}
+        >
+          <div className="site-content">
+            <Shell>{children}</Shell>
+          </div>
+        </Providers>
+      </body>
+    </html>
+  );
+}

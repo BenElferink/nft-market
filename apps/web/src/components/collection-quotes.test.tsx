@@ -1,0 +1,255 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { CollectionQuotes } from "./collection-quotes";
+import { AdaUsdProvider } from "./ada-usd";
+import type { CollectionRecord } from "@aggro/types";
+
+afterEach(cleanup);
+
+function collection(
+  overrides: Partial<CollectionRecord> = {},
+): CollectionRecord {
+  return {
+    policyId: "aa",
+    chain: "cardano",
+    title: "Heroes",
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+    royaltyBps: 500,
+    floorLovelace: "42000000",
+    bestBidLovelace: "35000000",
+    assetCount: 5,
+    volumeLovelace: "880000000",
+    ...overrides,
+  };
+}
+
+describe("CollectionQuotes", () => {
+  it("shows floor, volume, and royalty as titled boxes", () => {
+    render(<CollectionQuotes collection={collection()} />);
+    const quotes = screen.getByTestId("collection-quotes");
+    const floor = quotes.querySelector("[data-quote=floor]");
+    const volume = quotes.querySelector("[data-quote=volume]");
+    const royalty = quotes.querySelector("[data-quote=royalty]");
+    expect(floor).toHaveTextContent("Floor");
+    expect(floor).toHaveTextContent("₳42");
+    expect(within(floor as HTMLElement).getByText("₳42")).not.toHaveClass(
+      "text-accent",
+    );
+    expect(volume).toHaveTextContent("Volume");
+    expect(volume).toHaveTextContent("₳880");
+    expect(within(volume as HTMLElement).getByText("₳880")).not.toHaveClass(
+      "text-up",
+    );
+    expect(within(volume as HTMLElement).getByText("₳880")).not.toHaveClass(
+      "text-down",
+    );
+    expect(royalty).toHaveTextContent("Royalty");
+    expect(royalty).toHaveTextContent("5%");
+    expect(quotes.querySelector(".chip")).toBeNull();
+    expect(quotes.querySelector("[data-quote=assets]")).toBeNull();
+    expect(screen.queryByText(/bid/i)).not.toBeInTheDocument();
+  });
+
+  it("uses the collection chain currency symbol", () => {
+    const { rerender } = render(
+      <CollectionQuotes collection={collection({ chain: "bitcoin" })} />,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes.querySelector("[data-quote=floor]")).toHaveTextContent("₿42");
+    expect(quotes.querySelector("[data-quote=volume]")).toHaveTextContent(
+      "₿880",
+    );
+    expect(quotes).not.toHaveTextContent("₳42");
+    rerender(
+      <CollectionQuotes collection={collection({ chain: "dogecoin" })} />,
+    );
+    expect(
+      screen
+        .getByTestId("collection-quotes")
+        .querySelector("[data-quote=floor]"),
+    ).toHaveTextContent("Ð42");
+  });
+
+  it("adds CIP-68 assets and policy on the collection header without mint dates", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({
+          assetCount: 3,
+          onChainAssetCount: 6,
+          metadataStandard: "cip-68",
+          firstMintAt: "2025-08-01T12:00:00.000Z",
+          lastMintAt: "2026-09-20T08:15:00.000Z",
+          policyLocked: false,
+        })}
+      />,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes).toHaveClass("justify-between");
+    const assets = quotes.querySelector("[data-quote=assets]") as HTMLElement;
+    expect(assets.querySelectorAll("p")).toHaveLength(2);
+    expect(assets).toHaveTextContent("3");
+    expect(within(assets).getByText("CIP-68 · 6 on-chain")).toHaveClass(
+      "truncate",
+    );
+    expect(assets.querySelector("p:last-child")).toHaveAttribute(
+      "title",
+      "3 · CIP-68 · 6 on-chain",
+    );
+    expect(quotes.querySelector("[data-quote=first-mint]")).toBeNull();
+    expect(quotes.querySelector("[data-quote=last-mint]")).toBeNull();
+    expect(quotes.querySelector("[data-quote=policy]")).toHaveTextContent(
+      "Open",
+    );
+    expect(screen.getByTestId("policy-lock")).toHaveAttribute(
+      "data-locked",
+      "false",
+    );
+    expect(screen.getByTestId("policy-lock")).toHaveClass("text-down");
+    expect(screen.getByTestId("policy-lock").querySelector("svg")).toBeTruthy();
+  });
+
+  it("colors a locked policy positive with a closed lock", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({ policyLocked: true })}
+      />,
+    );
+    const status = screen.getByTestId("policy-lock");
+    expect(status).toHaveTextContent("Locked");
+    expect(status).toHaveAttribute("data-locked", "true");
+    expect(status).toHaveClass("text-up");
+    expect(status.querySelector("svg")).toBeTruthy();
+  });
+
+  it("shows USD next to floor and volume on the collection header", () => {
+    render(
+      <AdaUsdProvider initialUsdPerAda={0.5}>
+        <CollectionQuotes
+          size="header"
+          collection={collection({ volumeLovelace: "880000000" })}
+        />
+      </AdaUsdProvider>,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    const floor = quotes.querySelector("[data-quote=floor]") as HTMLElement;
+    const volume = quotes.querySelector("[data-quote=volume]") as HTMLElement;
+    expect(within(floor).getByTestId("usd-hint")).toHaveTextContent("($21.00)");
+    expect(within(volume).getByTestId("usd-hint")).toHaveTextContent(
+      "($440.00)",
+    );
+    expect(
+      quotes
+        .querySelector("[data-quote=royalty]")
+        ?.querySelector("[data-testid=usd-hint]"),
+    ).toBeNull();
+  });
+
+  it("does not show USD on compact collection cards", () => {
+    render(
+      <AdaUsdProvider initialUsdPerAda={0.5}>
+        <CollectionQuotes collection={collection()} />
+      </AdaUsdProvider>,
+    );
+    expect(screen.queryByTestId("usd-hint")).not.toBeInTheDocument();
+  });
+
+  it("shows empty volume without a color class", () => {
+    render(
+      <CollectionQuotes
+        collection={collection({
+          volumeLovelace: undefined,
+          assetCount: 0,
+          royaltyBps: 0,
+        })}
+      />,
+    );
+    const volume = screen
+      .getByTestId("collection-quotes")
+      .querySelector("[data-quote=volume]");
+    expect(within(volume as HTMLElement).getByText("₳0")).not.toHaveClass(
+      "text-down",
+    );
+    expect(
+      screen
+        .getByTestId("collection-quotes")
+        .querySelector("[data-quote=royalty]"),
+    ).toHaveTextContent("0%");
+  });
+
+  it("can hide royalty and override volume", () => {
+    render(
+      <CollectionQuotes
+        collection={collection()}
+        volumeLovelace="210000000"
+        showRoyalty={false}
+      />,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes.querySelector("[data-quote=volume]")).toHaveTextContent(
+      "₳210",
+    );
+    expect(quotes.querySelector("[data-quote=royalty]")).toBeNull();
+    expect(quotes).toHaveClass("grid-cols-2");
+  });
+
+  it("renders an em dash when floor or policy lock is unknown", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({
+          floorLovelace: "0",
+          policyLocked: undefined,
+          volumeLovelace: "0",
+        })}
+      />,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes.querySelector("[data-quote=floor]")).toHaveTextContent("-");
+    expect(quotes.querySelector("[data-quote=policy]")).toHaveTextContent("-");
+    expect(quotes.querySelector("[data-quote=volume]")).toHaveTextContent("₳0");
+    expect(screen.queryByTestId("policy-lock")).not.toBeInTheDocument();
+  });
+
+  it("formats a 100% royalty without wrapping the label", () => {
+    render(<CollectionQuotes collection={collection({ royaltyBps: 10000 })} />);
+    const royalty = screen
+      .getByTestId("collection-quotes")
+      .querySelector("[data-quote=royalty]");
+    expect(royalty).toHaveTextContent("100%");
+    expect(royalty?.querySelector("p:last-child")).toHaveClass(
+      "whitespace-nowrap",
+    );
+  });
+
+  it("does not let a huge floor blow the header row", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({ floorLovelace: "999999999999000000" })}
+      />,
+    );
+    const floor = screen
+      .getByTestId("collection-quotes")
+      .querySelector("[data-quote=floor]");
+    expect(floor).toHaveClass("overflow-hidden");
+    expect(floor?.querySelector("[title]")).toBeTruthy();
+  });
+
+  it("renders a 100% royalty without wrapping the card grid", () => {
+    render(<CollectionQuotes collection={collection({ royaltyBps: 10000 })} />);
+    const royalty = screen
+      .getByTestId("collection-quotes")
+      .querySelector("[data-quote=royalty]");
+    expect(royalty).toHaveTextContent("100%");
+    expect(royalty?.querySelector("p:last-child")).toHaveClass(
+      "whitespace-nowrap",
+      "overflow-hidden",
+    );
+  });
+});

@@ -1,0 +1,238 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AssetExplorer, CollectionExplorer, ListingExplorer } from "./catalog-desks";
+import { CartProvider } from "@/lib/cart";
+import { ToastProvider } from "@/components/toast";
+import { MockWalletSession } from "@/components/wallet-session";
+import type { CollectionRecord, Listing } from "@aggro/types";
+
+afterEach(cleanup);
+
+function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
+  return {
+    policyId: "aa",
+    chain: "cardano",
+    title: "A",
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+    royaltyBps: 0,
+    ...overrides,
+  };
+}
+
+describe("CollectionExplorer", () => {
+  it("sorts by volume first and can filter locked policies", () => {
+    render(
+      <CollectionExplorer
+        collections={[
+          collection({
+            policyId: "low",
+            title: "Low vol",
+            volumeLovelace: "1",
+            floorLovelace: "100",
+            policyLocked: false,
+          }),
+          collection({
+            policyId: "high",
+            title: "High vol",
+            volumeLovelace: "9",
+            floorLovelace: "50",
+            policyLocked: true,
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("collection-sort")).toHaveValue("volume");
+    expect(screen.getByTestId("collection-sort-dir")).toHaveAttribute("data-dir", "desc");
+    expect(screen.getByTestId("collection-policy-filter")).toHaveValue("all");
+    expect([...screen.getByTestId("collection-sort").querySelectorAll("option")].map((node) => node.textContent)).toEqual([
+      "Volume",
+      "Floor",
+      "Name",
+    ]);
+    const titles = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
+    expect(titles[0]).toBe("High vol");
+    expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-dogecoin")).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
+    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)[0]).toBe("Low vol");
+    fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
+    fireEvent.change(screen.getByTestId("collection-policy-filter"), { target: { value: "open" } });
+    expect(screen.getByRole("heading", { name: "Low vol" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "High vol" })).not.toBeInTheDocument();
+  });
+
+  it("shows a quiet empty copy when the query misses", () => {
+    render(
+      <CollectionExplorer
+        collections={[
+          collection({
+            policyId: "only",
+            title: "Only",
+            volumeLovelace: "1",
+          }),
+        ]}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search collections"), { target: { value: "zzzz" } });
+    expect(screen.getByText("No collections match.")).toHaveClass("text-muted");
+  });
+
+  it("keeps All selected by default and hides reserved-chain collections on Cardano", () => {
+    render(
+      <CollectionExplorer
+        collections={[
+          collection({ policyId: "ada", title: "Ada Drop", volumeLovelace: "9" }),
+          collection({
+            policyId: "btc",
+            title: "Ordinals",
+            chain: "bitcoin",
+            volumeLovelace: "8",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
+    expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+  });
+
+  it("defaults a connected wallet to its chain and hides other desks", () => {
+    render(
+      <MockWalletSession address="addr_test1" chain="cardano">
+        <CollectionExplorer
+          collections={[
+            collection({ policyId: "ada", title: "Ada Drop", volumeLovelace: "9" }),
+            collection({
+              policyId: "btc",
+              title: "Ordinals",
+              chain: "bitcoin",
+              volumeLovelace: "8",
+            }),
+          ]}
+        />
+      </MockWalletSession>,
+    );
+    expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+  });
+});
+
+function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "priceLovelace">): Listing {
+  return {
+    venue: "aggro",
+    utxo: { txHash: "aa", index: 0 },
+    asset: { policyId: "p", assetName: overrides.id, unit: `p${overrides.id}` },
+    image: "",
+    seller: "addr",
+    collectionPolicyId: "p",
+    ...overrides,
+  };
+}
+
+describe("ListingExplorer", () => {
+  it("shows chain badges on All and hides them when a chain is selected", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingExplorer
+            listings={[
+              listing({ id: "1", name: "Alpha", priceLovelace: "40000000" }),
+              listing({ id: "2", name: "Ordinal", priceLovelace: "100000000", chain: "bitcoin" }),
+            ]}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.getByText("Ordinal")).toBeInTheDocument();
+    expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+  });
+});
+
+describe("AssetExplorer", () => {
+  it("sorts cheapest first and filters metadata traits from a drawer", async () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <AssetExplorer
+            listings={[
+              listing({
+                id: "2",
+                name: "Bravo",
+                priceLovelace: "100000000",
+                traits: [{ trait: "Class", value: "Captain" }],
+              }),
+              listing({
+                id: "1",
+                name: "Alpha",
+                priceLovelace: "40000000",
+                traits: [{ trait: "Class", value: "Scout" }],
+              }),
+            ]}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("asset-sort")).toHaveValue("price");
+    expect(screen.getByTestId("asset-sort-dir")).toHaveAttribute("data-dir", "asc");
+    expect([...screen.getByTestId("asset-sort").querySelectorAll("option")].map((node) => node.textContent)).toEqual([
+      "Price",
+      "Name",
+    ]);
+    expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("listing-card")[0]).toHaveTextContent("Alpha");
+    expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("asset-trait-Class"), { target: { value: "Captain" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
+    expect(screen.getByText("Bravo")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    expect(screen.getByTestId("asset-filters-open")).toHaveTextContent("Filters · 1");
+  });
+
+  it("shows No assets match and a Clear footer on the filters drawer", async () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <AssetExplorer
+            listings={[
+              listing({
+                id: "1",
+                name: "Alpha",
+                priceLovelace: "40000000",
+                traits: [{ trait: "Class", value: "Scout" }],
+              }),
+            ]}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "zzzz" } });
+    expect(screen.getByText("No assets match.")).toHaveClass("text-muted");
+    fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
+    expect(screen.getByText("Attributes")).toHaveClass("uppercase");
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary");
+  });
+});

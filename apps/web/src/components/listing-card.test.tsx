@@ -1,0 +1,203 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ListingCard } from "./listing-card";
+import { CartProvider } from "@/lib/cart";
+import { MockWalletSession } from "@/components/wallet-session";
+import { ToastProvider } from "@/components/toast";
+import type { Listing } from "@aggro/types";
+
+afterEach(cleanup);
+
+const listing: Listing = {
+  id: "t1",
+  venue: "jpg-v3",
+  utxo: { txHash: "aa", index: 0 },
+  asset: {
+    policyId: "a".repeat(56),
+    assetName: "01",
+    unit: `${"a".repeat(56)}01`,
+  },
+  name: "Hero",
+  image: "",
+  priceLovelace: "42000000",
+  seller: "addr_test",
+  collectionPolicyId: "a".repeat(56),
+};
+
+describe("ListingCard", () => {
+  it("shows venue name and buy for a guest", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={listing} showMigrate />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("NFT");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveClass("chip");
+    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-cardano");
+    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-down");
+    expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
+    expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
+    expect(screen.getByTestId("listing-badges").parentElement).toHaveClass("absolute", "right-2", "top-2");
+    expect(screen.getByTestId("listing-badges").parentElement).not.toHaveClass("left-2");
+    expect(screen.getByTestId("venue-badge").querySelector("img")).toBeNull();
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
+    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
+      "src",
+      "/brands/chains/cardano.svg",
+    );
+    expect(screen.getByText("₳42")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Buy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
+    expect(screen.queryByText("Migrate")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Hero" })).toBeInTheDocument();
+  });
+
+  it("can omit the chain badge", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={listing} showChain={false} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("NFT");
+  });
+
+  it("truncates an oversized name and badges a burned listing", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard
+            listing={{
+              ...listing,
+              name: "超長名稱🔥".repeat(24),
+              asset: { ...listing.asset, quantity: "0" },
+            }}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    const name = screen.getByText(/超長名稱/).closest("a");
+    expect(name).toHaveClass("truncate");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "burned");
+    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-down");
+    expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /add to cart/i })).toBeDisabled();
+  });
+
+  it("shows Soon instead of Buy on a reserved chain", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={{ ...listing, chain: "bitcoin" }} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Soon" })).toBeDisabled();
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "bitcoin");
+    expect(screen.getByText("₿42")).toBeInTheDocument();
+    expect(screen.queryByText("₳42")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps a blank name from blowing the card layout", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={{ ...listing, name: "" }} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("listing-card")).toHaveClass("overflow-hidden", "rounded-2xl", "glass");
+    expect(screen.getByText("₳42")).toHaveClass("tabular");
+  });
+
+  it("shows unlist and migrate when the connected wallet owns the listing", () => {
+    render(
+      <ToastProvider>
+        <MockWalletSession address="addr_test" chain="cardano">
+          <CartProvider>
+            <ListingCard listing={listing} showMigrate />
+          </CartProvider>
+        </MockWalletSession>
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Unlist")).toBeInTheDocument();
+    expect(screen.getByText("Migrate")).toBeInTheDocument();
+    expect(screen.queryByText("Buy")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
+  });
+
+  it("opens buy from a callback instead of the asset page", () => {
+    const onBuy = vi.fn();
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={listing} onBuy={onBuy} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    expect(onBuy).toHaveBeenCalledWith(listing);
+    expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
+  });
+
+  it("badges a token listing", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={{ ...listing, asset: { ...listing.asset, quantity: "1000" } }} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "token");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token");
+    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-cardano");
+  });
+
+  it("paints Buy primary and cart ghost, and keeps dust prices tabular", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={{ ...listing, name: "   ", priceLovelace: "1" }} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("link", { name: "Buy" })).toHaveClass("btn-primary");
+    expect(screen.getByTestId("add-to-cart")).toHaveClass("btn-ghost");
+    expect(screen.getByTestId("add-to-cart")).not.toHaveClass("btn-ghost-invert");
+    expect(screen.getByText("₳0.000001")).toHaveClass("tabular");
+  });
+
+  it("shows Soon on Dogecoin and View on a wrong-chain session", () => {
+    const { rerender } = render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard listing={{ ...listing, chain: "dogecoin" }} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Soon" })).toHaveClass("btn-ghost");
+    expect(screen.getByText("Ð42")).toBeInTheDocument();
+    expect(screen.queryByText("₳42")).not.toBeInTheDocument();
+    rerender(
+      <ToastProvider>
+        <MockWalletSession address="bc1qaggro" chain="bitcoin">
+          <CartProvider>
+            <ListingCard listing={listing} />
+          </CartProvider>
+        </MockWalletSession>
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("link", { name: "View" })).toHaveClass("btn-ghost");
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+  });
+});

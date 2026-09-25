@@ -1,0 +1,33 @@
+{
+  "name": "aggro",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Aggro - One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.",
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "start": "pnpm --filter web start",
+    "lint": "pnpm --filter web lint",
+    "typecheck": "tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && tsc --noEmit -p packages/adapters && tsc --noEmit -p packages/indexer",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "contracts:check": "cd packages/contracts && aiken check",
+    "contracts:build": "cd packages/contracts && aiken build",
+    "indexer": "pnpm --filter @aggro/indexer start",
+    "check:no-mesh": "node scripts/check-no-mesh.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.1",
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.0",
+    "@vitejs/plugin-react": "^5.0.2",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=20"
+  }
+}

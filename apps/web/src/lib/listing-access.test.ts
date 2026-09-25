@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { listingAccess, sameAddress } from "./listing-access";
+import { VENUE_ADDRESSES } from "@aggro/types";
+
+const listing = {
+  seller: "addr1seller",
+  venue: "jpg-v3" as const,
+  chain: "cardano" as const,
+};
+
+describe("listingAccess", () => {
+  it("lets a guest buy a JPG v3 listing and still offer on Aggro", () => {
+    const access = listingAccess({ listing });
+    expect(access.canBuy).toBe(true);
+    expect(access.canOffer).toBe(true);
+    expect(access.showOffer).toBe(true);
+    expect(access.offerDisabledReason).toBeUndefined();
+    expect(access.canCart).toBe(true);
+    expect(access.canUnlist).toBe(false);
+    expect(access.canMigrate).toBe(false);
+    expect(access.canUpdatePrice).toBe(false);
+    expect(access.reason).toBe("guest");
+  });
+
+  it("lets a guest offer on any Cardano listing venue", () => {
+    expect(listingAccess({ listing: { ...listing, venue: "aggro" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "jpg-v2" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "jamonbread" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "crashr" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "cnftio" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "genesishouse" } }).canOffer).toBe(true);
+    expect(listingAccess({ listing: { ...listing, venue: "tokenriot" } }).canOffer).toBe(true);
+  });
+
+  it("blocks buy and offer for the listing seller and allows unlist/migrate", () => {
+    const access = listingAccess({
+      listing,
+      connectedAddress: "addr1seller",
+      connectedChain: "cardano",
+    });
+    expect(access.isSeller).toBe(true);
+    expect(access.canBuy).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.showOffer).toBe(false);
+    expect(access.canUnlist).toBe(true);
+    expect(access.canMigrate).toBe(true);
+    expect(access.canUpdatePrice).toBe(false);
+    expect(access.canCart).toBe(false);
+  });
+
+  it("does not offer migrate on an Aggro listing the wallet owns", () => {
+    const access = listingAccess({
+      listing: { ...listing, venue: "aggro" },
+      connectedAddress: "addr1seller",
+      connectedChain: "cardano",
+    });
+    expect(access.canUnlist).toBe(true);
+    expect(access.canMigrate).toBe(false);
+    expect(access.canUpdatePrice).toBe(true);
+  });
+
+  it("is view-only when the connected wallet is on another chain", () => {
+    const access = listingAccess({
+      listing,
+      connectedAddress: "bc1qaggro000000000000000000000000000000",
+      connectedChain: "bitcoin",
+    });
+    expect(access.reason).toBe("wrong-chain");
+    expect(access.canBuy).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.canUnlist).toBe(false);
+    expect(access.canMigrate).toBe(false);
+    expect(access.canCart).toBe(false);
+  });
+
+  it("is view-only when the listing chain is not live yet", () => {
+    const access = listingAccess({ listing: { ...listing, chain: "bitcoin" } });
+    expect(access.reason).toBe("soon");
+    expect(access.canBuy).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.canCart).toBe(false);
+  });
+
+  it("lets a connected buyer offer on a third-party listing", () => {
+    const access = listingAccess({
+      listing: { ...listing, venue: "jpg-v2" },
+      connectedAddress: "addr1buyer",
+      connectedChain: "cardano",
+    });
+    expect(access.reason).toBe("buyer");
+    expect(access.canBuy).toBe(true);
+    expect(access.canOffer).toBe(true);
+    expect(access.isSeller).toBe(false);
+  });
+
+  it("disables buy and offer on a burned asset", () => {
+    const access = listingAccess({
+      listing: { ...listing, venue: "aggro", asset: { quantity: "0" } },
+    });
+    expect(access.canBuy).toBe(false);
+    expect(access.canCart).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.showOffer).toBe(true);
+    expect(access.buyDisabledReason).toMatch(/burned/i);
+    expect(access.offerDisabledReason).toMatch(/burned/i);
+  });
+
+  it("lets a guest buy a token but not offer", () => {
+    const access = listingAccess({
+      listing: { ...listing, venue: "aggro", asset: { quantity: "1000" } },
+    });
+    expect(access.canBuy).toBe(true);
+    expect(access.canOffer).toBe(false);
+    expect(access.offerDisabledReason).toMatch(/NFT-only/);
+  });
+
+  it("compares addresses without case", () => {
+    expect(sameAddress("Addr1ABC", "addr1abc")).toBe(true);
+    expect(sameAddress(null, "addr1abc")).toBe(false);
+  });
+
+  it("hides buy on another payment address of the same stake, but only unlists CIP-30 keys", () => {
+    const owner =
+      "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
+    const sibling =
+      "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
+    const sameStake = listingAccess({
+      listing: { ...listing, seller: sibling },
+      connectedAddress: owner,
+      connectedChain: "cardano",
+    });
+    expect(sameStake.ownAccount).toBe(true);
+    expect(sameStake.isSeller).toBe(false);
+    expect(sameStake.canBuy).toBe(false);
+    expect(sameStake.canUnlist).toBe(false);
+
+    const withKeys = listingAccess({
+      listing: { ...listing, seller: sibling },
+      connectedAddress: owner,
+      connectedAddresses: [owner, sibling],
+      connectedChain: "cardano",
+    });
+    expect(withKeys.isSeller).toBe(true);
+    expect(withKeys.canUnlist).toBe(true);
+    expect(withKeys.canMigrate).toBe(true);
+  });
+
+  it("does not treat a venue script as the listing seller", () => {
+    const access = listingAccess({
+      listing: { ...listing, seller: VENUE_ADDRESSES["jpg-v3"] },
+      connectedAddress: "addr1seller",
+      connectedChain: "cardano",
+    });
+    expect(access.isSeller).toBe(false);
+    expect(access.ownAccount).toBe(false);
+    expect(access.reason).toBe("buyer");
+  });
+});

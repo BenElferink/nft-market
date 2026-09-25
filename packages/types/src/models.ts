@@ -1,0 +1,108 @@
+import type { Venue } from "./venues.ts";
+import type { ChainId } from "./chains.ts";
+import type { MetadataStandard } from "./cip67.ts";
+
+export type UtxoRef = {
+  txHash: string;
+  index: number;
+};
+
+export type AssetRef = {
+  policyId: string;
+  assetName: string;
+  unit: string;
+  /** On-chain native-asset quantity. Omit or `"1"` is an NFT; `>1` is a token; `"0"` is burned. */
+  quantity?: string;
+};
+
+/** CIP-25-style on-chain trait. */
+export type AssetTrait = {
+  trait: string;
+  value: string;
+};
+
+/** One CIP-25 files[] entry, or the primary `image`. */
+export type AssetMedia = {
+  src: string;
+  mime?: string;
+  name?: string;
+};
+
+export type Listing = {
+  id: string;
+  venue: Venue;
+  /** Home UTXO chain. Omit to default to Cardano. */
+  chain?: ChainId;
+  utxo: UtxoRef;
+  asset: AssetRef;
+  name: string;
+  image: string;
+  /** Extra on-chain files. The primary `image` is prepended when it is not in this list. */
+  files?: AssetMedia[];
+  priceLovelace: string;
+  seller: string;
+  collectionPolicyId: string;
+  /** ISO-8601 when this ask was posted. */
+  listedAt?: string;
+  description?: string;
+  traits?: AssetTrait[];
+};
+
+export type Offer = {
+  id: string;
+  venue: Venue;
+  chain?: ChainId;
+  utxo: UtxoRef;
+  kind: "asset" | "collection";
+  policyId: string;
+  assetName?: string;
+  amountLovelace: string;
+  offeror: string;
+};
+
+export type CollectionRecord = {
+  policyId: string;
+  chain?: ChainId;
+  title: string;
+  description: string;
+  logo: string;
+  banner: string;
+  socials: {
+    twitter?: string;
+    discord?: string;
+    website?: string;
+  };
+  ownerAddress: string;
+  /** Policy royalty in bps. Omit, 0, or missing means no royalty. */
+  royaltyBps?: number;
+  floorLovelace?: string;
+  bestBidLovelace?: string;
+  /** Distinct NFTs under this policy (CIP-68 user+reference pair counts as one). */
+  assetCount?: number;
+  /** Native assets under the policy. CIP-68 is typically 2× `assetCount`. */
+  onChainAssetCount?: number;
+  metadataStandard?: MetadataStandard;
+  /** ISO-8601 first mint under this policy. */
+  firstMintAt?: string;
+  /** ISO-8601 most recent mint under this policy. */
+  lastMintAt?: string;
+  /** True when the minting policy can no longer mint. */
+  policyLocked?: boolean;
+  /** All-time sale volume in lovelace across Aggro and third-party venues. */
+  volumeLovelace?: string;
+};
+
+/** Completed NFT sale. `soldAt` is ISO-8601. */
+export type Sale = {
+  id: string;
+  venue: Venue;
+  chain?: ChainId;
+  asset: AssetRef;
+  name: string;
+  image: string;
+  priceLovelace: string;
+  soldAt: string;
+  collectionPolicyId: string;
+};
+
+export type Socials = CollectionRecord["socials"];

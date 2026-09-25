@@ -1,0 +1,213 @@
+import type { ChainId, Listing } from "@aggro/types";
+import {
+  CHAIN_LABEL,
+  DEFAULT_CHAIN,
+  VENUE_LABEL,
+  assetKindActionReason,
+  assetKindFromQuantity,
+  chainCanUseCardanoWallet,
+  isChainLive,
+  resolveChain,
+  venueActionUnavailable,
+  venueCan,
+} from "@aggro/types";
+import { walletOwnerAddress } from "@/lib/asset-owner";
+import {
+  controlsPayment,
+  identityFromAddresses,
+  identitySameAccount,
+  sameAddress,
+  type WalletIdentity,
+} from "@/lib/cardano-address";
+
+export type { WalletIdentity };
+export { sameAddress };
+
+export type ListingAccess = {
+  chain: ChainId;
+  isSeller: boolean;
+  ownAccount: boolean;
+  chainMatch: boolean;
+  canBuy: boolean;
+  buyDisabledReason?: string;
+  canOffer: boolean;
+  showOffer: boolean;
+  offerDisabledReason?: string;
+  canUnlist: boolean;
+  canMigrate: boolean;
+  canUpdatePrice: boolean;
+  canCart: boolean;
+  reason: "guest" | "seller" | "buyer" | "wrong-chain" | "soon";
+};
+
+type ListingKey = Pick<Listing, "seller" | "venue"> & {
+  chain?: ChainId;
+  asset?: Pick<Listing["asset"], "quantity">;
+};
+
+function tradeFlags(listing: ListingKey) {
+  const kind = assetKindFromQuantity(listing.asset?.quantity);
+  const burned = kind === "burned";
+  const nft = kind === "nft";
+  const buyOk = venueCan(listing.venue, "buy") && !burned;
+  const offerOk = venueCan("aggro", "offer") && nft;
+  return {
+    kind,
+    burned,
+    nft,
+    buyOk,
+    offerOk,
+    buyDisabledReason: burned
+      ? "This asset is burned"
+      : !venueCan(listing.venue, "buy")
+        ? venueActionUnavailable(listing.venue, "buy")
+        : undefined,
+    offerDisabledReason: assetKindActionReason(kind, "offer") ?? undefined,
+  };
+}
+
+export function listingAccess(opts: {
+  listing: ListingKey;
+  connectedAddress?: string | null;
+  connectedStake?: string | null;
+  connectedAddresses?: string[];
+  connectedChain?: ChainId | null;
+  identity?: WalletIdentity;
+}): ListingAccess {
+  const chain = resolveChain(opts.listing.chain);
+  // Cardano identity (stake + CIP-30 payment set) does not apply to other UTXO
+  // chains. Keep those desks `soon` until a `UtxoChainPort` is wired here.
+  if (!isChainLive(chain) || !chainCanUseCardanoWallet(chain)) {
+    return {
+      chain,
+      isSeller: false,
+      ownAccount: false,
+      chainMatch: false,
+      canBuy: false,
+      canOffer: false,
+      showOffer: false,
+      canUnlist: false,
+      canMigrate: false,
+      canUpdatePrice: false,
+      canCart: false,
+      reason: "soon",
+    };
+  }
+  const identity =
+    opts.identity ??
+    identityFromAddresses({
+      address: opts.connectedAddress,
+      stakeAddress: opts.connectedStake,
+      addresses: opts.connectedAddresses,
+    });
+  const connected = Boolean((identity.address || identity.addresses.length > 0) && opts.connectedChain);
+  const chainMatch = !opts.connectedChain || opts.connectedChain === chain;
+  const owner = walletOwnerAddress(opts.listing.seller);
+  const ownAccount = Boolean(connected && chainMatch && owner && identitySameAccount(identity, owner));
+  const isSeller = Boolean(connected && chainMatch && owner && controlsPayment(identity, owner));
+  const flags = tradeFlags(opts.listing);
+
+  if (opts.connectedChain && !chainMatch) {
+    return {
+      chain,
+      isSeller: false,
+      ownAccount: false,
+      chainMatch: false,
+      canBuy: false,
+      canOffer: false,
+      showOffer: false,
+      canUnlist: false,
+      canMigrate: false,
+      canUpdatePrice: false,
+      canCart: false,
+      reason: "wrong-chain",
+    };
+  }
+
+  if (ownAccount) {
+    return {
+      chain,
+      isSeller,
+      ownAccount: true,
+      chainMatch: true,
+      canBuy: false,
+      canOffer: false,
+      showOffer: false,
+      canUnlist: isSeller && venueCan(opts.listing.venue, "unlist"),
+      canMigrate: isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
+      canUpdatePrice: isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
+      canCart: false,
+      reason: "seller",
+    };
+  }
+
+  if (!connected) {
+    return {
+      chain,
+      isSeller: false,
+      ownAccount: false,
+      chainMatch: true,
+      canBuy: flags.buyOk,
+      buyDisabledReason: flags.buyDisabledReason,
+      canOffer: flags.offerOk,
+      showOffer: true,
+      offerDisabledReason: flags.offerDisabledReason,
+      canUnlist: false,
+      canMigrate: false,
+      canUpdatePrice: false,
+      canCart: flags.buyOk,
+      reason: "guest",
+    };
+  }
+
+  return {
+    chain,
+    isSeller: false,
+    ownAccount: false,
+    chainMatch: true,
+    canBuy: flags.buyOk,
+    buyDisabledReason: flags.buyDisabledReason,
+    canOffer: flags.offerOk,
+    showOffer: true,
+    offerDisabledReason: flags.offerDisabledReason,
+    canUnlist: false,
+    canMigrate: false,
+    canUpdatePrice: false,
+    canCart: flags.buyOk,
+    reason: "buyer",
+  };
+}
+
+export function listingAccessForSession(
+  listing: ListingKey,
+  session: {
+    address?: string | null;
+    stakeAddress?: string | null;
+    addresses?: string[];
+    connectedChain?: ChainId | null;
+  },
+): ListingAccess {
+  return listingAccess({
+    listing,
+    connectedAddress: session.address,
+    connectedStake: session.stakeAddress,
+    connectedAddresses: session.addresses,
+    connectedChain: session.connectedChain,
+  });
+}
+
+export function chainConnectHint(chain: ChainId = DEFAULT_CHAIN): string {
+  if (!isChainLive(chain) || !chainCanUseCardanoWallet(chain)) {
+    return `${CHAIN_LABEL[chain]} trading is coming soon.`;
+  }
+  const names: Record<ChainId, string> = {
+    cardano: "a Cardano wallet",
+    bitcoin: "a Bitcoin wallet",
+    dogecoin: "a Dogecoin wallet",
+  };
+  return `Connect ${names[chain]} to trade this NFT.`;
+}
+
+export function migrateHint(venue: Listing["venue"]): string {
+  return `Migrate from ${VENUE_LABEL[venue]} onto Aggro`;
+}

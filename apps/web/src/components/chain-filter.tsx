@@ -1,0 +1,105 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import type { ChainId } from "@aggro/types";
+import { CHAIN_LABEL, CHAIN_ORDER, isChainLive } from "@aggro/types";
+import { ChainMark } from "@/components/brand-marks";
+import { useWalletSession } from "@/components/wallet-session";
+
+export function useChainFilter() {
+  const { connectedChain, isConnected } = useWalletSession();
+  const walletDefault = isConnected && connectedChain ? connectedChain : undefined;
+  const walletKey = isConnected ? connectedChain ?? "in" : "out";
+  const [picked, setPicked] = useState<ChainId | undefined | "follow">("follow");
+  const [seenWallet, setSeenWallet] = useState(walletKey);
+  if (seenWallet !== walletKey) {
+    setSeenWallet(walletKey);
+    setPicked("follow");
+  }
+
+  const onChange = useCallback((chain?: ChainId) => {
+    setPicked(chain);
+  }, []);
+
+  return [picked === "follow" ? walletDefault : picked, onChange] as const;
+}
+
+export function ChainFilter({
+  value,
+  onChange,
+  showAll = true,
+  testId = "chain-filter",
+  optionTestId,
+  label = "Chain",
+  className = "seg shrink-0",
+}: {
+  value?: ChainId;
+  onChange: (chain?: ChainId) => void;
+  showAll?: boolean;
+  testId?: string;
+  optionTestId?: (id: "all" | ChainId) => string;
+  label?: string;
+  className?: string;
+}) {
+  const tid = (id: "all" | ChainId) => optionTestId?.(id) ?? `${testId}-${id}`;
+  return (
+    <div className={className} role="radiogroup" aria-label={label} data-testid={testId}>
+      {showAll ? (
+        <button
+          type="button"
+          role="radio"
+          aria-checked={!value}
+          data-active={!value}
+          data-testid={tid("all")}
+          onClick={() => onChange(undefined)}
+        >
+          All
+        </button>
+      ) : null}
+      {CHAIN_ORDER.map((chain) => {
+        const live = isChainLive(chain);
+        const selected = value === chain;
+        return (
+          <button
+            key={chain}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            data-active={selected}
+            data-testid={tid(chain)}
+            disabled={!live}
+            title={live ? undefined : `${CHAIN_LABEL[chain]} is coming soon`}
+            onClick={() => {
+              if (live) onChange(chain);
+            }}
+          >
+            <ChainMark chain={chain} className="h-3 w-3" />
+            {CHAIN_LABEL[chain]}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ConnectChainPicker({
+  target,
+  onSelect,
+}: {
+  target: ChainId;
+  onSelect: (chain: ChainId) => void;
+}) {
+  return (
+    <ChainFilter
+      value={target}
+      onChange={(chain) => {
+        if (chain) onSelect(chain);
+      }}
+      showAll={false}
+      testId="wallet-chain-picker"
+      optionTestId={(id) => `wallet-chain-${id}`}
+      label="Wallet chain"
+      className="seg mb-3 shrink-0"
+    />
+  );
+}

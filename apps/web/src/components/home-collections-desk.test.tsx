@@ -1,0 +1,118 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { HomeCollectionsDesk } from "./home-collections-desk";
+import type { CollectionRecord } from "@aggro/types";
+import type { RankedCollection } from "@/lib/catalog-types";
+
+afterEach(cleanup);
+
+function collection(title: string, policyId: string): CollectionRecord {
+  return {
+    policyId,
+    chain: "cardano",
+    title,
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+    royaltyBps: 0,
+    floorLovelace: "42000000",
+    bestBidLovelace: "35000000",
+    assetCount: 5,
+    volumeLovelace: "1000000000",
+  };
+}
+
+function row(title: string, policyId: string, salesCount: number, volumeLovelace: string): RankedCollection {
+  return { collection: collection(title, policyId), salesCount, volumeLovelace };
+}
+
+describe("HomeCollectionsDesk", () => {
+  it("shows an empty range copy and tints the #1 rank", () => {
+    const { rerender } = render(
+      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />,
+    );
+    expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
+    rerender(
+      <HomeCollectionsDesk
+        windows={{
+          1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
+          7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
+          30: [row("Relics", "bb", 4, "900000000")],
+        }}
+      />,
+    );
+    const ranks = screen.getAllByTestId("collection-row").map((node) => node.querySelector(".tabular"));
+    expect(ranks[0]).toHaveClass("text-accent");
+    expect(ranks[1]).toHaveClass("text-cardano");
+    expect(screen.getByText("Heroes")).toHaveClass("truncate");
+    expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("chain-filter-dogecoin")).toBeDisabled();
+  });
+
+  it("pins the selected range and stays in list view", () => {
+    render(
+      <HomeCollectionsDesk
+        windows={{
+          1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
+          7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
+          30: [row("Relics", "bb", 4, "900000000")],
+        }}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "Top collections" })).toBeInTheDocument();
+    expect(screen.getByText("Top 10 by volume in the last 24 hours.")).toBeInTheDocument();
+    expect(screen.getByTestId("home-collections-list")).toBeInTheDocument();
+    expect(screen.getByText("Heroes")).toBeInTheDocument();
+    expect(screen.getByText("4 sales")).toBeInTheDocument();
+    expect(screen.getAllByText("Floor").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("₳42").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Volume").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("₳210").length).toBeGreaterThan(0);
+    expect(screen.queryByText("₳1k")).not.toBeInTheDocument();
+    expect(screen.queryByText("Royalty")).not.toBeInTheDocument();
+    expect(screen.queryByText(/assets/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/bid/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pool/i)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(
+      screen.getAllByTestId("collection-quotes")[0]?.parentElement?.previousElementSibling,
+    ).toHaveAttribute("data-testid", "chain-badge");
+    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("chain-filter-all"));
+    expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(screen.queryByText("Relics")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Carousel" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "List" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+    expect(screen.getByText("Relics")).toBeInTheDocument();
+    expect(screen.getByText("5 sales")).toBeInTheDocument();
+    expect(screen.getAllByText("₳500").length).toBeGreaterThan(0);
+    expect(screen.queryByText("₳210")).not.toBeInTheDocument();
+    expect(screen.getByText("Top 10 by volume in the last 7 days.")).toBeInTheDocument();
+  });
+
+  it("tints the top two ranks and empties quietly", () => {
+    const { rerender } = render(
+      <HomeCollectionsDesk
+        windows={{
+          1: [row("Heroes", "aa", 1, "1"), row("Ion", "cc", 1, "1"), row("Relics", "bb", 1, "1")],
+          7: [],
+          30: [],
+        }}
+      />,
+    );
+    const ranks = screen.getAllByTestId("collection-row").map((rowNode) => rowNode.querySelector(".w-6"));
+    expect(ranks[0]).toHaveClass("text-accent");
+    expect(ranks[1]).toHaveClass("text-cardano");
+    expect(ranks[2]).toHaveClass("text-muted");
+    expect(screen.getByText("Heroes")).toHaveClass("truncate");
+    rerender(
+      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />,
+    );
+    expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
+  });
+});

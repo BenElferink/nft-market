@@ -1,0 +1,20 @@
+{
+  "name": "@aggro/tx",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./evolution": "./src/evolution.ts",
+    "./build": "./src/build-tx.ts",
+    "./scripts": "./src/scripts.ts",
+    "./plutus-data": "./src/plutus-data.ts",
+    "./witness": "./src/witness.ts"
+  },
+  "dependencies": {
+    "@aggro/types": "workspace:*",
+    "@evolution-sdk/evolution": "^0.5.13"
+  }
+}

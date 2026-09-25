@@ -1,0 +1,12 @@
+{
+  "name": "@aggro/indexer-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "pnpm --filter @aggro/indexer start"
+  },
+  "dependencies": {
+    "@aggro/indexer": "workspace:*"
+  }
+}

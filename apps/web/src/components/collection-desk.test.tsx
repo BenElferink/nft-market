@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { CollectionDesk } from "./collection-desk";
+import { CartProvider } from "@/lib/cart";
+import { ToastProvider } from "@/components/toast";
+import { MockWalletSession } from "@/components/wallet-session";
+import type { CollectionRecord, Listing, Offer } from "@aggro/types";
+import type { ActivityEvent } from "@/lib/catalog-types";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const policy = "a".repeat(56);
+
+function collection(overrides: Partial<CollectionRecord> = {}): CollectionRecord {
+  return {
+    policyId: policy,
+    chain: "cardano",
+    title: "Aggro Heroes",
+    description: "The flagship drop.",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+    royaltyBps: 500,
+    floorLovelace: "42000000",
+    ...overrides,
+  };
+}
+
+function offer(overrides: Partial<Offer> & Pick<Offer, "id" | "kind" | "amountLovelace">): Offer {
+  return {
+    venue: "aggro",
+    utxo: { txHash: "aa", index: 0 },
+    policyId: policy,
+    offeror: "addr_offeror",
+    ...overrides,
+  };
+}
+
+const events: ActivityEvent[] = [
+  {
+    id: "e1",
+    label: "Collection bid ₳35",
+    venue: "aggro",
+    ago: "3m ago",
+    at: 1,
+    kind: "bid",
+    policyId: policy,
+  },
+];
+
+function listing(overrides: Partial<Listing> = {}): Listing {
+  return {
+    id: "t1",
+    venue: "aggro",
+    utxo: { txHash: "aa", index: 0 },
+    asset: {
+      policyId: policy,
+      assetName: "416c706861",
+      unit: `${policy}416c706861`,
+    },
+    name: "Alpha",
+    image: "",
+    priceLovelace: "88000000",
+    seller: "addr_seller",
+    collectionPolicyId: policy,
+    ...overrides,
+  };
+}
+
+function renderDesk(offers: Offer[], listings: Listing[] = []) {
+  return render(
+    <ToastProvider>
+      <CartProvider>
+        <CollectionDesk collection={collection()} listings={listings} offers={offers} events={events} />
+      </CartProvider>
+    </ToastProvider>,
+  );
+}
+
+describe("CollectionDesk", () => {
+  it("lists collection offers only, charts depth, and opens activity in a drawer", async () => {
+    renderDesk([
+      offer({
+        id: "col",
+        kind: "collection",
+        amountLovelace: "35000000",
+        offeror: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+      }),
+      offer({ id: "asset", kind: "asset", assetName: "416c706861", amountLovelace: "70000000" }),
+    ]);
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
+    expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.getByTestId("offer-row")).toHaveTextContent("₳35");
+    expect(screen.getByTestId("offer-address")).toHaveTextContent("addr1q9p…tazkyh");
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
+    expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
+      "data-testid",
+      "venue-badge",
+    );
+    expect(screen.queryByText(/third-party/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("collection-x")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("offer-row")).not.toHaveTextContent("Asset");
+    expect(screen.queryByText("₳70")).not.toBeInTheDocument();
+    expect(screen.getByTestId("offer-depth-chart")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("collection-activity-open"));
+    await waitFor(() => expect(screen.getByTestId("collection-activity-drawer")).toBeInTheDocument());
+    expect(screen.getByText("Collection bid ₳35")).toBeInTheDocument();
+    expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("market-activity")).not.toBeInTheDocument();
+  });
+
+  it("keeps chain only on the collection header, not on asset cards", () => {
+    renderDesk([], [listing()]);
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("listing-card").querySelector("[data-testid=chain-badge]")).toBeNull();
+    expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
+  });
+
+  it("shows the X button only when the collection handle is not the platform default", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <CollectionDesk
+            collection={collection({ socials: { twitter: "CoolDrop" } })}
+            listings={[]}
+            offers={[]}
+            events={events}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("collection-x")).toHaveAttribute("href", "https://x.com/CoolDrop");
+  });
+
+  it("names the third-party venue on collection offers", () => {
+    renderDesk([
+      offer({
+        id: "jpg",
+        venue: "jpg-v3",
+        kind: "collection",
+        amountLovelace: "18000000",
+      }),
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
+    expect(screen.queryByText(/third-party/i)).not.toBeInTheDocument();
+  });
+
+  it("shows seller, royalties, and service on a collection offer checkout", async () => {
+    renderDesk([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Offer" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳37");
+    expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/any nft under this policy/i);
+  });
+
+  it("lets a collection holder accept a collection bid with a full split", async () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <MockWalletSession address="addr_seller" chain="cardano">
+            <CollectionDesk
+              collection={collection()}
+              listings={[listing()]}
+              offers={[offer({ id: "col", kind: "collection", amountLovelace: "35000000" })]}
+              events={events}
+            />
+          </MockWalletSession>
+        </CartProvider>
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
+    expect(screen.getByRole("button", { name: "Reject" })).toHaveClass("btn-down");
+    expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
+      "data-testid",
+      "venue-badge",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
+    expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳33.25");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+  });
+
+  it("lets a wallet that holds an unlisted policy NFT fill a collection bid after a buy", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        json: async () => ({
+          assets: [
+            {
+              unit: `${policy}416c706861`,
+              policyId: policy,
+              assetName: "416c706861",
+              name: "Alpha",
+            },
+          ],
+          addresses: ["addr_alex"],
+          stakeAddress: null,
+        }),
+      }),
+    );
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <MockWalletSession address="addr_alex" chain="cardano">
+            <CollectionDesk
+              collection={collection()}
+              listings={[]}
+              offers={[offer({ id: "col", kind: "collection", amountLovelace: "35000000" })]}
+              events={events}
+            />
+          </MockWalletSession>
+        </CartProvider>
+      </ToastProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(await screen.findByRole("button", { name: "Accept" })).toHaveClass("btn-up");
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
+    expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/current holder/i);
+  });
+
+  it("opens the buy checkout drawer from an asset card", async () => {
+    renderDesk([], [listing()]);
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm buy");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Aggro service fee");
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+  });
+
+  it("overlaps the logo on a 1.6rem glass header and keeps the policy id from wrapping", () => {
+    renderDesk([]);
+    expect(screen.getByRole("heading", { name: "Aggro Heroes" }).closest("section")).toHaveClass(
+      "glass",
+      "rounded-[1.6rem]",
+    );
+    const idNode = screen.getByTitle(policy);
+    expect(idNode.tagName).toBe("CODE");
+    expect(idNode).toHaveClass("truncate", "font-mono");
+    expect(screen.getByRole("tab", { name: "Assets" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");
+  });
+
+  it("shows empty offer copy and a 35 ADA default collection bid", () => {
+    renderDesk([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.getByText("No collection offers yet.")).toHaveClass("text-muted");
+    expect(screen.getByLabelText("Amount")).toHaveValue("35");
+  });
+});

@@ -1,0 +1,330 @@
+import type { ChainId, Listing, Offer, TxIntent, Venue } from "@aggro/types";
+import { assetKindFromQuantity } from "@aggro/types";
+import {
+  CNFTIO_ADDRESSES,
+  CRASHR_ADDRESSES,
+  FLIPR_ADDRESSES,
+  GENESISHOUSE_ADDRESSES,
+  JAMONBREAD_ADDRESSES,
+  JPG_V3_ADDRESSES,
+  TOKENRIOT_ADDRESSES,
+  TOKHUN_ADDRESSES,
+  VENUE_ADDRESSES,
+  VENUE_LABEL,
+  WAYUP_ADDRESSES,
+  isVenueScriptAddress,
+  venueFromAddress,
+} from "@aggro/types";
+import {
+  buyIntent,
+  migrateIntent,
+  offerIntent,
+  readAppNetwork,
+  unlistIntent,
+  type OfferTarget,
+  type SaleRoyalty,
+} from "@aggro/tx";
+import { decodeAskDatum, decodeBidDatum } from "@aggro/tx/plutus-data";
+import { enterpriseFromKeyHashHex } from "@aggro/tx/scripts";
+
+export type RawUtxo = {
+  address: string;
+  txHash: string;
+  index: number;
+  lovelace: string;
+  assets: Array<{ unit: string; quantity: string }>;
+  datum?: unknown;
+};
+
+export type Adapter = {
+  venue: Venue;
+  addresses: string[];
+  decodeListing(utxo: RawUtxo): Listing | null;
+  decodeOffer(utxo: RawUtxo): Offer | null;
+  buildBuy(
+    listing: Listing,
+    royaltyBps?: bigint,
+    royaltyAddress?: string,
+  ): TxIntent;
+  buildUnlist(listing: Listing): TxIntent;
+  buildMigrate(listing: Listing): TxIntent;
+  buildOffer(
+    amountLovelace: string,
+    target: OfferTarget,
+    parties?: {
+      offeror?: string;
+      ownerAddress?: string;
+      sellerAddress?: string;
+      royalty?: SaleRoyalty;
+      quantity?: string;
+      chain?: ChainId;
+    },
+  ): TxIntent;
+};
+
+function unitFromAssets(
+  assets: RawUtxo["assets"],
+): {
+  policyId: string;
+  assetName: string;
+  unit: string;
+  quantity: string;
+} | null {
+  const live = assets.filter(
+    (a) =>
+      a.unit !== "lovelace" &&
+      a.unit.length >= 56 &&
+      assetKindFromQuantity(a.quantity) !== "burned",
+  );
+  if (!live.length) return null;
+  const picked = live.find((a) => a.quantity === "1") ?? live[0];
+  return {
+    unit: picked.unit,
+    policyId: picked.unit.slice(0, 56),
+    assetName: picked.unit.slice(56),
+    quantity: picked.quantity,
+  };
+}
+
+function baseListing(
+  venue: Venue,
+  utxo: RawUtxo,
+  price: string,
+  seller: string,
+): Listing | null {
+  const asset = unitFromAssets(utxo.assets);
+  if (!asset) return null;
+  return {
+    id: `${venue}:${utxo.txHash}#${utxo.index}`,
+    venue,
+    chain: "cardano",
+    utxo: { txHash: utxo.txHash, index: utxo.index },
+    asset,
+    name: asset.assetName || asset.unit.slice(-16),
+    image: "",
+    priceLovelace: price,
+    seller,
+    collectionPolicyId: asset.policyId,
+  };
+}
+
+type ListingDatum = {
+  owner?: string;
+  seller?: string;
+  beneficier?: string;
+  price?: string;
+  amount?: string | number;
+  payouts?: Array<{ amount?: string }>;
+};
+
+function listingSeller(datum: ListingDatum): string {
+  const candidate = [datum.beneficier, datum.owner, datum.seller].find(
+    (value) =>
+      typeof value === "string" &&
+      value.trim() &&
+      !isVenueScriptAddress(value.trim()),
+  );
+  return candidate?.trim() ?? "unknown";
+}
+
+function listingPrice(utxo: RawUtxo): { price: string; seller: string } {
+  const datum = (utxo.datum ?? {}) as ListingDatum;
+  const fromPayouts = datum.payouts?.reduce(
+    (s, p) => s + BigInt(p.amount ?? "0"),
+    0n,
+  );
+  const price =
+    (datum.amount != null ? String(datum.amount) : undefined) ??
+    datum.price ??
+    (fromPayouts && fromPayouts > 0n ? fromPayouts.toString() : undefined) ??
+    utxo.lovelace;
+  return { price, seller: listingSeller(datum) };
+}
+
+function txFns() {
+  return {
+    buildBuy: (listing: Listing, royaltyBps = 0n, royaltyAddress = "") =>
+      buyIntent([listing], royaltyBps, royaltyAddress),
+    buildUnlist: (listing: Listing) => unlistIntent([listing]),
+    buildMigrate: (listing: Listing) => migrateIntent(listing),
+    buildOffer: (
+      amountLovelace: string,
+      target: OfferTarget,
+      parties?: {
+        offeror?: string;
+        ownerAddress?: string;
+        sellerAddress?: string;
+        royalty?: SaleRoyalty;
+        quantity?: string;
+        chain?: ChainId;
+      },
+    ) => offerIntent(amountLovelace, target, parties),
+  };
+}
+
+function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
+  return {
+    venue,
+    addresses,
+    decodeListing(utxo) {
+      const { price, seller } = listingPrice(utxo);
+      return baseListing(venue, utxo, price, seller);
+    },
+    decodeOffer(utxo) {
+      const datum = (utxo.datum ?? {}) as ListingDatum & {
+        assetName?: string;
+        policyId?: string;
+      };
+      const fromUnit = utxo.assets[0]?.unit;
+      const policyId = datum.policyId ?? fromUnit?.slice(0, 56) ?? "";
+      const assetName =
+        datum.assetName ??
+        (fromUnit && fromUnit.length > 56 ? fromUnit.slice(56) : undefined);
+      return {
+        id: `${venue}-offer:${utxo.txHash}#${utxo.index}`,
+        venue,
+        chain: "cardano",
+        utxo: { txHash: utxo.txHash, index: utxo.index },
+        kind: "asset",
+        policyId,
+        assetName,
+        amountLovelace:
+          datum.amount != null ? String(datum.amount) : utxo.lovelace,
+        offeror: datum.beneficier ?? datum.owner ?? "unknown",
+      };
+    },
+    ...txFns(),
+  };
+}
+
+export const jpgV2: Adapter = p2pAdapter("jpg-v2", [
+  VENUE_ADDRESSES["jpg-v2"],
+  VENUE_ADDRESSES["jpg-v2-enterprise"],
+  VENUE_ADDRESSES["jpg-v2-buysell"],
+  VENUE_ADDRESSES["jpg-v2-offers-v1"],
+  VENUE_ADDRESSES["jpg-v2-offers-v1-enterprise"],
+]);
+
+export const jpgV3: Adapter = {
+  ...p2pAdapter("jpg-v3", [...JPG_V3_ADDRESSES]),
+};
+
+export const wayup: Adapter = p2pAdapter("wayup", [...WAYUP_ADDRESSES]);
+
+export const flipr: Adapter = p2pAdapter("flipr", [...FLIPR_ADDRESSES]);
+
+export const jamonbread: Adapter = p2pAdapter("jamonbread", [
+  ...JAMONBREAD_ADDRESSES,
+]);
+
+export const crashr: Adapter = p2pAdapter("crashr", [...CRASHR_ADDRESSES]);
+
+export const tokhun: Adapter = p2pAdapter("tokhun", [...TOKHUN_ADDRESSES]);
+
+export const cnftio: Adapter = p2pAdapter("cnftio", [...CNFTIO_ADDRESSES]);
+
+export const genesishouse: Adapter = p2pAdapter("genesishouse", [
+  ...GENESISHOUSE_ADDRESSES,
+]);
+
+export const tokenriot: Adapter = p2pAdapter("tokenriot", [
+  ...TOKENRIOT_ADDRESSES,
+]);
+
+export const aggro: Adapter = {
+  venue: "aggro",
+  addresses: [],
+  decodeListing(utxo) {
+    const chain = decodeAskDatum(utxo.datum);
+    if (chain) {
+      const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+      return baseListing(
+        "aggro",
+        utxo,
+        chain.price.toString(),
+        enterpriseFromKeyHashHex(chain.sellerVkh, network),
+      );
+    }
+    const datum = (utxo.datum ?? {}) as ListingDatum;
+    if (!datum.seller && !datum.owner && datum.price == null && datum.amount == null) {
+      return null;
+    }
+    const { price, seller } = listingPrice(utxo);
+    return baseListing("aggro", utxo, price, seller);
+  },
+  decodeOffer(utxo) {
+    const chain = decodeBidDatum(utxo.datum);
+    if (chain) {
+      const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+      return {
+        id: `aggro-offer:${utxo.txHash}#${utxo.index}`,
+        venue: "aggro" as const,
+        chain: "cardano" as const,
+        utxo: { txHash: utxo.txHash, index: utxo.index },
+        kind: chain.kind,
+        policyId: chain.policyId,
+        assetName: chain.kind === "asset" ? chain.assetName : undefined,
+        amountLovelace: chain.amount.toString(),
+        offeror: enterpriseFromKeyHashHex(chain.offerorVkh, network),
+      };
+    }
+    const datum = (utxo.datum ?? {}) as {
+      offeror?: string;
+      policyId?: string;
+      assetName?: string;
+      amount?: string | number;
+      kind?: "asset" | "collection";
+    };
+    if (!datum.offeror || !datum.policyId) return null;
+    return {
+      id: `aggro-offer:${utxo.txHash}#${utxo.index}`,
+      venue: "aggro",
+      chain: "cardano",
+      utxo: { txHash: utxo.txHash, index: utxo.index },
+      kind: datum.kind ?? "asset",
+      policyId: datum.policyId,
+      assetName: datum.assetName,
+      amountLovelace:
+        datum.amount != null ? String(datum.amount) : utxo.lovelace,
+      offeror: datum.offeror,
+    };
+  },
+  ...txFns(),
+};
+
+export const adapters: Record<Venue, Adapter> = {
+  aggro,
+  "jpg-v2": jpgV2,
+  "jpg-v3": jpgV3,
+  wayup,
+  flipr,
+  jamonbread,
+  crashr,
+  tokhun,
+  cnftio,
+  genesishouse,
+  tokenriot,
+};
+
+export function adapterForAddress(address: string): Adapter | null {
+  const venue = venueFromAddress(address);
+  if (venue) return adapters[venue];
+  return (
+    Object.values(adapters).find((a) => a.addresses.includes(address)) ?? null
+  );
+}
+
+/**
+ * Cardano venue adapters only. Bitcoin / Dogecoin get their own
+ * decoder maps (PSBT listings) registered beside this - never
+ * routed through CIP-30 or these Plutus script addresses.
+ */
+export function adaptersForChain(
+  chain: ChainId,
+): Record<Venue, Adapter> | null {
+  return chain === "cardano" ? adapters : null;
+}
+
+export function describeVenue(venue: Venue): string {
+  return VENUE_LABEL[venue];
+}

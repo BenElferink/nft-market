@@ -1,0 +1,307 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import type { CollectionRecord, Listing, Offer, TxIntent } from "@aggro/types";
+import type { ActivityEvent } from "@/lib/catalog-types";
+import {
+  acceptOfferIntent,
+  buyIntent,
+  cancelOfferIntent,
+  collectionRoyalty,
+  formatAda,
+  policyRoyalty,
+  rejectOfferIntent,
+} from "@aggro/tx";
+import { isDefaultCollectionTwitter, xProfileUrl } from "@aggro/types";
+import { CollectionQuotes } from "@/components/collection-quotes";
+import { CollectionSettingsButton } from "@/components/collection-settings-form";
+import { CopyButton } from "@/components/copy-button";
+import { OfferForm } from "@/components/offer-form";
+import { OfferDepthChart } from "@/components/offer-depth-chart";
+import { NftMedia } from "@/components/nft-media";
+import { AssetExplorer } from "@/components/catalog-desks";
+import { ActivityFeed } from "@/components/activity-feed";
+import { Drawer } from "@/components/drawer";
+import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { XGlyph } from "@/components/brand-marks";
+import { TruncatedAddress } from "@/components/truncated-address";
+import { OfferRowActions } from "@/components/offer-row-actions";
+import { listingAccessForSession } from "@/lib/listing-access";
+import { assetOwnerAddress } from "@/lib/asset-owner";
+import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
+import { sessionHoldsPolicyNft, useSessionHoldings } from "@/lib/session-holdings";
+import { ChainBadge } from "@/components/venue-badge";
+import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
+import { offersForCollection } from "@/lib/offers";
+import { useWalletSession } from "@/components/wallet-session";
+
+type OfferAction = "accept" | "reject" | "cancel";
+type Pending =
+  | { kind: "offer"; action: OfferAction; offer: Offer }
+  | { kind: "buy"; listing: Listing };
+
+function aggroAsk(listing?: Listing): Listing | undefined {
+  if (!listing || listing.venue !== "aggro") return undefined;
+  if (!listing.seller || listing.priceLovelace === "0") return undefined;
+  return listing;
+}
+
+function confirmLabel(pending: Pending): string {
+  if (pending.kind === "buy") return "Confirm buy";
+  if (pending.action === "accept") return "Confirm accept";
+  if (pending.action === "reject") return "Confirm reject";
+  return "Confirm cancel";
+}
+
+type Tab = "assets" | "offers";
+
+export function CollectionDesk({
+  collection,
+  listings,
+  offers,
+  events,
+}: {
+  collection: CollectionRecord;
+  listings: Listing[];
+  offers: Offer[];
+  events: ActivityEvent[];
+}) {
+  const session = useWalletSession();
+  const identity = sessionIdentity(session);
+  const royalty = policyRoyalty(collection);
+  const holdings = useSessionHoldings(collection.chain);
+  const fillListing = listings.find((item) => listingAccessForSession(item, session).isSeller);
+  const holdsPolicyNft = sessionHoldsPolicyNft(holdings, collection.policyId);
+  const canFillOffers = sessionCanFillOffer({
+    identity,
+    connectedChain: session.connectedChain,
+    chain: collection.chain,
+    listingSeller: fillListing?.seller,
+    holdsAsset: holdsPolicyNft,
+  });
+  const fillPayout = offerFillPayoutAddress({
+    identity,
+    listingSeller: fillListing ? assetOwnerAddress(fillListing) : undefined,
+    holdsAsset: holdsPolicyNft && !fillListing,
+  });
+  const [tab, setTab] = useState<Tab>("assets");
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const collectionOffers = useMemo(
+    () => offersForCollection(offers, collection.policyId),
+    [offers, collection.policyId],
+  );
+  const pendingIntent: TxIntent | null = pending
+    ? pending.kind === "buy"
+      ? buyIntent([pending.listing], collectionRoyalty(pending.listing, [collection]))
+      : pending.action === "accept"
+      ? acceptOfferIntent(pending.offer, {
+          sellerAddress: fillPayout,
+          royalty,
+          listing: aggroAsk(fillListing),
+        })
+      : pending.action === "reject"
+        ? rejectOfferIntent(pending.offer, { listing: aggroAsk(fillListing) })
+        : cancelOfferIntent(pending.offer)
+    : null;
+
+  return (
+    <div className="space-y-5">
+      <section className="glass overflow-hidden rounded-[1.6rem]">
+        <div className="relative h-28 overflow-hidden sm:h-36">
+          <NftMedia
+            seed={`${collection.policyId}-banner`}
+            name={collection.title}
+            image={collection.banner}
+            kind="banner"
+          />
+        </div>
+        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="relative -mt-10 h-14 w-14 overflow-hidden rounded-2xl border border-border bg-card shadow-lg">
+              <NftMedia
+                seed={collection.policyId}
+                name={collection.title}
+                image={collection.logo}
+                kind="logo"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-semibold tracking-tight">
+                  {collection.title}
+                </h1>
+                <ChainBadge chain={collection.chain} />
+              </div>
+              {collection.description ? (
+                <p className="mt-1 max-w-xl text-sm text-muted">{collection.description}</p>
+              ) : null}
+              <div className="mt-2 flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Policy ID
+                </span>
+                <code
+                  className="min-w-0 truncate font-mono text-[11px] text-muted"
+                  title={collection.policyId}
+                >
+                  {collection.policyId}
+                </code>
+                <CopyButton
+                  value={collection.policyId}
+                  label="Copy"
+                  ariaLabel="Copy policy ID"
+                  testId="copy-policy-id"
+                />
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {collection.socials.twitter && !isDefaultCollectionTwitter(collection.socials.twitter) ? (
+              <a
+                className="btn-ghost p-2"
+                href={xProfileUrl(collection.socials.twitter)}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Owner on X"
+                data-testid="collection-x"
+              >
+                <XGlyph className="h-4 w-4" />
+              </a>
+            ) : null}
+            <CollectionSettingsButton
+              policyId={collection.policyId}
+              chain={collection.chain}
+              initial={{
+                title: collection.title,
+                description: collection.description,
+                ownerAddress: collection.ownerAddress,
+                royaltyBps: collection.royaltyBps ?? 0,
+                logo: collection.logo,
+                banner: collection.banner,
+                twitter: collection.socials.twitter,
+                discord: collection.socials.discord,
+                website: collection.socials.website,
+              }}
+            />
+          </div>
+        </div>
+        <div className="px-4 pb-4">
+          <CollectionQuotes collection={collection} size="header" />
+        </div>
+      </section>
+
+      <div className="seg seg-accent">
+        {(
+          [
+            ["assets", "Assets"],
+            ["offers", "Offers"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id && !activityOpen}
+            data-active={tab === id && !activityOpen}
+            onClick={() => {
+              setActivityOpen(false);
+              setTab(id);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          data-testid="collection-activity-open"
+          data-active={activityOpen}
+          aria-expanded={activityOpen}
+          aria-haspopup="dialog"
+          onClick={() => setActivityOpen((open) => !open)}
+        >
+          Activity
+        </button>
+      </div>
+
+      {tab === "assets" ? (
+        <AssetExplorer
+          listings={listings}
+          showMigrate
+          onBuy={(item) => setPending({ kind: "buy", listing: item })}
+        />
+      ) : null}
+
+      {tab === "offers" ? (
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+          <div className="space-y-4">
+            <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
+            {collectionOffers.length === 0 ? (
+              <p className="text-sm text-muted">No collection offers yet.</p>
+            ) : (
+              <ul className="space-y-2">
+                {collectionOffers.map((offer) => {
+                  const isOfferor = controlsPayment(identity, offer.offeror);
+                  const canFill = canFillOffers && !isOfferor;
+                  return (
+                    <li
+                      key={offer.id}
+                      data-testid="offer-row"
+                      className="glass flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm"
+                    >
+                      <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                        <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
+                        <TruncatedAddress address={offer.offeror} />
+                      </span>
+                      <OfferRowActions
+                        venue={offer.venue}
+                        onAccept={
+                          canFill
+                            ? () => setPending({ kind: "offer", action: "accept", offer })
+                            : undefined
+                        }
+                        onReject={
+                          canFill
+                            ? () => setPending({ kind: "offer", action: "reject", offer })
+                            : undefined
+                        }
+                        onCancel={
+                          isOfferor
+                            ? () => setPending({ kind: "offer", action: "cancel", offer })
+                            : undefined
+                        }
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <OfferDepthChart
+            offers={collectionOffers}
+            floorLovelace={collection.floorLovelace}
+            chain={collection.chain}
+          />
+        </div>
+      ) : null}
+
+      <TxConfirmDrawer
+        open={pending !== null}
+        onClose={() => setPending(null)}
+        intent={pendingIntent}
+        confirmLabel={pending ? confirmLabel(pending) : "Confirm"}
+      />
+
+      <Drawer
+        open={activityOpen}
+        onClose={() => setActivityOpen(false)}
+        title="Activity"
+        kicker={collection.title}
+        testId="collection-activity-drawer"
+        wide
+        fill
+      >
+        <ActivityFeed events={events} fillParent showChain={false} />
+      </Drawer>
+    </div>
+  );
+}

@@ -1,0 +1,92 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { GlobalSearch } from "./global-search";
+import { CatalogViewProvider } from "@/lib/catalog-view";
+import type { CollectionRecord, Listing } from "@aggro/types";
+
+afterEach(cleanup);
+
+const policy = "a".repeat(56);
+const collections: CollectionRecord[] = [
+  {
+    policyId: policy,
+    title: "Aggro Heroes",
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+  },
+];
+const listings: Listing[] = [
+  {
+    id: "1",
+    venue: "aggro",
+    utxo: { txHash: "aa", index: 0 },
+    asset: { policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
+    name: "Alpha",
+    image: "",
+    priceLovelace: "1",
+    seller: "addr",
+    collectionPolicyId: policy,
+  },
+];
+
+function renderSearch() {
+  return render(
+    <CatalogViewProvider listings={listings} collections={collections}>
+      <GlobalSearch />
+    </CatalogViewProvider>,
+  );
+}
+
+describe("GlobalSearch", () => {
+  it("stays closed on an empty or whitespace query", () => {
+    renderSearch();
+    const field = screen.getByTestId("global-search");
+    expect(field).toHaveAttribute("placeholder", "Search collections and assets");
+    expect(field).toHaveClass("search-field");
+    fireEvent.focus(field);
+    expect(screen.queryByTestId("global-search-results")).not.toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(screen.queryByTestId("global-search-results")).not.toBeInTheDocument();
+  });
+
+  it("labels collection vs asset hits and truncates long titles", () => {
+    renderSearch();
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: "alpha" } });
+    const results = screen.getByTestId("global-search-results");
+    expect(results).toHaveClass("rounded-2xl");
+    expect(results.className).toContain("z-[70]");
+    expect(screen.getByRole("link", { name: /alpha/i })).toBeInTheDocument();
+    expect(screen.getByText("Asset")).toHaveClass("uppercase", "text-muted");
+    expect(screen.getByRole("link", { name: /alpha/i }).querySelector("span")).toHaveClass("truncate");
+  });
+
+  it("shows a quiet empty state for queries that miss", () => {
+    renderSearch();
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: "zzzz-no-hit" } });
+    expect(screen.getByTestId("global-search-results")).toHaveTextContent("No matches.");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("labels a collection hit separately from an asset", () => {
+    renderSearch();
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: "heroes" } });
+    expect(screen.getByText("Collection")).toHaveClass("uppercase", "text-muted");
+    expect(screen.getByRole("link", { name: /aggro heroes/i })).toHaveAttribute(
+      "href",
+      `/collections/cardano/${policy}`,
+    );
+  });
+
+  it("closes on Escape without leaving the typed query", () => {
+    renderSearch();
+    const field = screen.getByTestId("global-search");
+    fireEvent.change(field, { target: { value: "alpha" } });
+    expect(screen.getByTestId("global-search-results")).toBeInTheDocument();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByTestId("global-search-results")).not.toBeInTheDocument();
+    expect(field).toHaveValue("alpha");
+  });
+});

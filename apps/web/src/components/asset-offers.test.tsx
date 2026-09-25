@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AssetOffers } from "./asset-offers";
+import { MockWalletSession } from "@/components/wallet-session";
+import { ToastProvider } from "@/components/toast";
+import type { Listing, Offer } from "@aggro/types";
+import { VENUE_ADDRESSES } from "@aggro/types";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const listing: Listing = {
+  id: "t1",
+  venue: "aggro",
+  utxo: { txHash: "aa", index: 0 },
+  asset: {
+    policyId: "a".repeat(56),
+    assetName: "416c706861",
+    unit: `${"a".repeat(56)}416c706861`,
+  },
+  name: "Alpha",
+  image: "",
+  priceLovelace: "88000000",
+  seller: "addr_seller",
+  collectionPolicyId: "a".repeat(56),
+};
+
+const offer: Offer = {
+  id: "aggro:bid:asset:2",
+  venue: "aggro",
+  utxo: { txHash: "bb", index: 0 },
+  kind: "asset",
+  policyId: listing.asset.policyId,
+  assetName: listing.asset.assetName,
+  amountLovelace: "70000000",
+  offeror: "addr_offeror",
+};
+
+const royalty = { bps: 500n, address: "addr_royalty" };
+
+function mockHoldings(assets: unknown[] = []) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      json: async () => ({
+        assets,
+        addresses: ["addr_alex"],
+        stakeAddress: null,
+      }),
+    }),
+  );
+}
+
+function renderOffers(
+  address: string | null = null,
+  chain: "cardano" | null = null,
+  listingOverride: Listing = listing,
+) {
+  return render(
+    <ToastProvider>
+      <MockWalletSession address={address} chain={chain}>
+        <AssetOffers listing={listingOverride} offers={[offer]} royalty={royalty} />
+      </MockWalletSession>
+    </ToastProvider>,
+  );
+}
+
+describe("AssetOffers", () => {
+  it("lets a guest bid any amount and hides accept/reject", () => {
+    renderOffers();
+    expect(screen.getByTestId("offer-form")).toBeInTheDocument();
+    expect(screen.getByTestId("asset-offer")).toHaveTextContent("₳70");
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
+    expect(screen.queryByText(/third-party/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  });
+
+  it("opens a confirm drawer from Make an offer", async () => {
+    renderOffers();
+    fireEvent.click(screen.getByRole("button", { name: "Offer" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm offer");
+    expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Offer on Alpha");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳12");
+  });
+
+  it("lets the connected holder accept or reject, and hides the bid form", async () => {
+    mockHoldings();
+    renderOffers("addr_seller", "cardano");
+    expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
+    expect(screen.getByRole("button", { name: "Reject" })).toHaveClass("btn-down");
+    expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
+      "data-testid",
+      "venue-badge",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
+    expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳66.5");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+    fireEvent.click(screen.getByRole("button", { name: /^Close$/ }));
+    await waitFor(() => expect(screen.queryByTestId("tx-confirm-drawer")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm reject"));
+  });
+
+  it("lets the offeror cancel their own bid", async () => {
+    mockHoldings();
+    renderOffers("addr_offeror", "cardano");
+    expect(screen.getByTestId("offer-form")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("btn-down");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm cancel"));
+  });
+
+  it("does not list a collection bid on the asset", () => {
+    render(
+      <ToastProvider>
+        <AssetOffers
+          listing={listing}
+          offers={[{ ...offer, id: "col", kind: "collection", assetName: undefined }]}
+        />
+      </ToastProvider>,
+    );
+    expect(screen.queryByTestId("asset-offer")).not.toBeInTheDocument();
+    expect(screen.getByText(/no offers on this asset/i)).toBeInTheDocument();
+  });
+
+  it("names the third-party venue on asset offers", () => {
+    render(
+      <ToastProvider>
+        <AssetOffers listing={listing} offers={[{ ...offer, venue: "jamonbread" }]} />
+      </ToastProvider>,
+    );
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Jam on Bread");
+    expect(screen.queryByText(/third-party/i)).not.toBeInTheDocument();
+  });
+
+  it("places a new bid on Aggro even when the NFT is listed on an ask-only venue", async () => {
+    render(
+      <ToastProvider>
+        <AssetOffers listing={{ ...listing, venue: "crashr" }} offers={[]} />
+      </ToastProvider>,
+    );
+    const offerBtn = screen.getByRole("button", { name: "Offer" });
+    expect(offerBtn).toBeEnabled();
+    expect(screen.queryByTestId("offer-disabled-reason")).not.toBeInTheDocument();
+    fireEvent.click(offerBtn);
+    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Offer on Alpha");
+    expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/only this nft can fill the bid/i);
+  });
+
+  it("lets the buyer accept remaining offers after taking the NFT off the listing contract", async () => {
+    mockHoldings([
+      {
+        unit: listing.asset.unit,
+        policyId: listing.asset.policyId,
+        assetName: listing.asset.assetName,
+        name: "Alpha",
+      },
+    ]);
+    renderOffers("addr_alex", "cardano");
+    expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
+    expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
+    expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/current holder/i);
+  });
+
+  it("does not let the listing script accept, even if it currently holds the UTxO", async () => {
+    mockHoldings();
+    renderOffers("addr_alex", "cardano", { ...listing, seller: VENUE_ADDRESSES["jpg-v3"] });
+    expect(screen.getByTestId("offer-form")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+  });
+});

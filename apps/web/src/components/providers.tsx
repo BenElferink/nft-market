@@ -1,0 +1,75 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { ThemeProvider as NextThemes } from "next-themes";
+import type { CollectionRecord, Listing } from "@aggro/types";
+import type { ActivityEvent } from "@/lib/catalog-types";
+import { THEME_STORAGE_KEY } from "@aggro/types";
+import { WeldGate } from "@/components/weld-provider";
+import { BrandOrbs } from "@/components/brand-orbs";
+import { WalletSessionProvider } from "@/components/wallet-session";
+import { CartProvider } from "@/lib/cart";
+import { ToastProvider } from "@/components/toast";
+import { CatalogViewProvider } from "@/lib/catalog-view";
+import { ActivityDrawer } from "@/components/activity-drawer";
+import { AdaUsdProvider } from "@/components/ada-usd";
+
+function ensureMatchMedia(): void {
+  if (typeof window === "undefined") return;
+  if (typeof window.matchMedia === "function") return;
+  window.matchMedia = (query: string) =>
+    ({
+      matches: query.includes("prefers-color-scheme: dark"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
+}
+
+ensureMatchMedia();
+
+export function Providers({
+  children,
+  collections = [],
+  listings = [],
+  events = [],
+}: {
+  children: ReactNode;
+  collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  listings?: Listing[];
+  events?: ActivityEvent[];
+}) {
+  return (
+    <NextThemes
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      storageKey={THEME_STORAGE_KEY}
+      disableTransitionOnChange
+    >
+      <WeldGate>
+        <WalletSessionProvider>
+          <BrandOrbs />
+          <ToastProvider>
+            <AdaUsdProvider>
+              <CatalogViewProvider
+                listings={listings}
+                collections={collections as CollectionRecord[]}
+                events={events}
+              >
+                <CartProvider collections={collections}>
+                  {children}
+                  <ActivityDrawer />
+                </CartProvider>
+              </CatalogViewProvider>
+            </AdaUsdProvider>
+          </ToastProvider>
+        </WalletSessionProvider>
+      </WeldGate>
+    </NextThemes>
+  );
+}

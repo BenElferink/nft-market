@@ -1,0 +1,64 @@
+"use client";
+
+import { useState } from "react";
+import type { Listing } from "@aggro/types";
+import { MediaWell, NftMedia } from "@/components/nft-media";
+import { listingFiles } from "@/lib/media-kind";
+
+export function AssetMediaGallery({ listing }: { listing: Listing }) {
+  const files = listingFiles(listing);
+  const [index, setIndex] = useState(0);
+  const active = files[Math.min(index, Math.max(files.length - 1, 0))];
+
+  return (
+    <div className="space-y-3" data-testid="asset-media-gallery">
+      <div className="glass overflow-hidden rounded-[1.6rem]" data-testid="asset-media">
+        <MediaWell className="bg-card">
+          {active ? (
+            <NftMedia
+              seed={listing.asset.unit}
+              name={active.name ?? listing.name}
+              image={active.src}
+              mime={active.mime}
+              fit="contain"
+              controls
+            />
+          ) : (
+            <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} fit="contain" controls />
+          )}
+        </MediaWell>
+      </div>
+      {files.length > 1 ? (
+        <div className="flex gap-2 overflow-x-auto pb-1" data-testid="asset-media-thumbs">
+          {files.map((file, i) => {
+            const selected = i === index;
+            return (
+              <button
+                key={`${file.src}-${i}`}
+                type="button"
+                data-testid="asset-media-thumb"
+                aria-label={file.name ?? (i === 0 ? listing.name : `File ${i + 1}`)}
+                aria-pressed={selected}
+                onClick={() => setIndex(i)}
+                className={`w-16 shrink-0 overflow-hidden rounded-xl ring-offset-2 ring-offset-background ${
+                  selected ? "ring-2 ring-accent" : "ring-1 ring-border"
+                }`}
+              >
+                <MediaWell>
+                  <NftMedia
+                    seed={listing.asset.unit}
+                    name={file.name ?? listing.name}
+                    image={file.src}
+                    mime={file.mime}
+                    fit="cover"
+                    variant="thumb"
+                  />
+                </MediaWell>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

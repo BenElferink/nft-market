@@ -1,0 +1,296 @@
+"use client";
+
+import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { CollectionRecord, Listing } from "@aggro/types";
+import { BULK_TX_ASSET_CAP, VENUE_LABEL } from "@aggro/types";
+import { buyIntent, collectionRoyalty } from "@aggro/tx";
+import { CartGlyph } from "@/components/brand-marks";
+import { Drawer } from "@/components/drawer";
+import { FeeBreakdown } from "@/components/fee-breakdown";
+import { ListingCard } from "@/components/listing-card";
+import { useToast } from "@/components/toast";
+import { useWalletSession } from "@/components/wallet-session";
+import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
+
+export const CART_STORAGE_KEY = "aggro-cart";
+
+type CartState = {
+  items: Listing[];
+  open: boolean;
+  add: (listing: Listing) => void;
+  remove: (id: string) => void;
+  clear: () => void;
+  setOpen: (open: boolean) => void;
+};
+
+const CartCtx = createContext<CartState | null>(null);
+
+function isStoredListing(value: unknown): value is Listing {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Listing;
+  if (typeof row.id !== "string" || !row.id) return false;
+  if (!(row.venue in VENUE_LABEL)) return false;
+  if (typeof row.name !== "string" || typeof row.priceLovelace !== "string") return false;
+  if (typeof row.seller !== "string" || typeof row.collectionPolicyId !== "string") return false;
+  if (typeof row.image !== "string") return false;
+  if (!row.utxo || typeof row.utxo.txHash !== "string" || typeof row.utxo.index !== "number") return false;
+  if (
+    !row.asset ||
+    typeof row.asset.policyId !== "string" ||
+    typeof row.asset.assetName !== "string" ||
+    typeof row.asset.unit !== "string"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseStoredCart(raw: string | null): Listing[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const listings: Listing[] = [];
+    const seen = new Set<string>();
+    for (const row of parsed) {
+      if (!isStoredListing(row) || seen.has(row.id)) continue;
+      seen.add(row.id);
+      listings.push(row);
+      if (listings.length >= BULK_TX_ASSET_CAP) break;
+    }
+    return listings;
+  } catch {
+    return [];
+  }
+}
+
+const EMPTY_CART: Listing[] = [];
+const listeners = new Set<() => void>();
+let cartCache: Listing[] = EMPTY_CART;
+let lastCartRaw: string | null = null;
+
+function sameListings(a: Listing[], b: Listing[]): boolean {
+  return a.length === b.length && a.every((item, index) => item.id === b[index]?.id);
+}
+
+function emitCart() {
+  for (const listener of listeners) listener();
+}
+
+function getCartSnapshot(): Listing[] {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(CART_STORAGE_KEY);
+  } catch {
+    return cartCache;
+  }
+  const key = raw ?? "";
+  if (lastCartRaw !== null && key === lastCartRaw) return cartCache;
+  lastCartRaw = key;
+  cartCache = parseStoredCart(raw);
+  return cartCache;
+}
+
+function getServerCartSnapshot(): Listing[] {
+  return EMPTY_CART;
+}
+
+function commitCart(items: Listing[]): void {
+  cartCache = items.slice(0, BULK_TX_ASSET_CAP);
+  const next = JSON.stringify(cartCache);
+  try {
+    if (localStorage.getItem(CART_STORAGE_KEY) !== next) {
+      localStorage.setItem(CART_STORAGE_KEY, next);
+    }
+    lastCartRaw = next;
+  } catch {
+    /* private mode / quota — keep the in-memory cart */
+  }
+  emitCart();
+}
+
+function onCartStorage(event: StorageEvent) {
+  if (event.storageArea && event.storageArea !== localStorage) return;
+  if (event.key !== CART_STORAGE_KEY && event.key !== null) return;
+  const next = event.key === null ? EMPTY_CART : parseStoredCart(event.newValue);
+  lastCartRaw = event.key === null ? "" : (event.newValue ?? "");
+  if (sameListings(cartCache, next)) return;
+  cartCache = next;
+  emitCart();
+}
+
+function subscribeCart(onStoreChange: () => void) {
+  if (listeners.size === 0) {
+    window.addEventListener("storage", onCartStorage);
+  }
+  listeners.add(onStoreChange);
+  return () => {
+    listeners.delete(onStoreChange);
+    if (listeners.size === 0) {
+      window.removeEventListener("storage", onCartStorage);
+    }
+  };
+}
+
+export function CartProvider({
+  children,
+  collections = [],
+}: {
+  children: ReactNode;
+  collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+}) {
+  const toast = useToast();
+  const items = useSyncExternalStore(subscribeCart, getCartSnapshot, getServerCartSnapshot);
+  const [open, setOpen] = useState(false);
+
+  const value = useMemo<CartState>(
+    () => ({
+      items,
+      open,
+      setOpen,
+      add: (listing) => {
+        const cur = getCartSnapshot();
+        if (cur.some((item) => item.id === listing.id)) return;
+        if (cur.length >= BULK_TX_ASSET_CAP) {
+          toast.error("Cart is full");
+          return;
+        }
+        commitCart([...cur, listing]);
+        toast.ok(`Added ${listing.name} to cart`);
+      },
+      remove: (id) => {
+        const cur = getCartSnapshot();
+        const listing = cur.find((item) => item.id === id);
+        commitCart(cur.filter((item) => item.id !== id));
+        if (listing) toast.ok(`Removed ${listing.name} from cart`);
+      },
+      clear: () => commitCart([]),
+    }),
+    [items, open, toast],
+  );
+  return (
+    <CartCtx.Provider value={value}>
+      {children}
+      <CartDrawer collections={collections} />
+    </CartCtx.Provider>
+  );
+}
+
+export function useCart(): CartState {
+  const ctx = useContext(CartCtx);
+  if (!ctx) throw new Error("CartProvider missing");
+  return ctx;
+}
+
+export function AddToCart({
+  listing,
+  size = "card",
+  disabled = false,
+}: {
+  listing: Listing;
+  size?: "card" | "desk";
+  disabled?: boolean;
+}) {
+  const cart = useCart();
+  const inCart = cart.items.some((i) => i.id === listing.id);
+  const desk = size === "desk";
+  return (
+    <button
+      type="button"
+      data-testid="add-to-cart"
+      className={`btn-ghost ${inCart ? "btn-ghost-invert" : ""} ${desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
+      disabled={disabled}
+      onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
+    >
+      <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
+      {inCart ? "Remove from cart" : "Add to cart"}
+    </button>
+  );
+}
+
+export function CartLink() {
+  const cart = useCart();
+  return (
+    <button
+      type="button"
+      className="btn-ghost relative px-2.5 py-1.5"
+      aria-label={cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"}
+      onClick={() => cart.setOpen(true)}
+    >
+      <CartGlyph className="h-4 w-4" />
+      {cart.items.length ? (
+        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-ink">
+          {cart.items.length}
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function CartDrawer({
+  collections,
+}: {
+  collections: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+}) {
+  const cart = useCart();
+  const session = useWalletSession();
+  const toast = useToast();
+  const intent =
+    cart.items.length > 0
+      ? buyIntent(cart.items, (listing) => collectionRoyalty(listing, collections))
+      : null;
+  const identity = sessionIdentity(session);
+  const ownItem = cart.items.some((item) => identitySameAccount(identity, item.seller));
+  const canSign =
+    session.isConnected &&
+    session.connectedChain === "cardano" &&
+    !ownItem &&
+    cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
+
+  return (
+    <Drawer open={cart.open} onClose={() => cart.setOpen(false)} title="Cart" testId="cart-drawer">
+      {cart.items.length === 0 ? (
+        <p className="text-sm text-muted">Nothing here yet. Add listings from the market.</p>
+      ) : (
+        <div className="grid gap-3">
+          {cart.items.map((listing) => (
+            <ListingCard key={listing.id} listing={listing} />
+          ))}
+        </div>
+      )}
+      {cart.items.length > 0 ? (
+        <div className="mt-4 space-y-3">
+          {intent ? <FeeBreakdown intent={intent} collapsible={false} combine /> : null}
+          <button
+            type="button"
+            data-testid="cart-sign"
+            className="btn-primary w-full px-4 py-2 text-sm"
+            onClick={() => {
+              void (async () => {
+                if (ownItem) {
+                  toast.error("Remove your own listings from the cart first.");
+                  return;
+                }
+                if (!intent) return;
+                const result = await session.submitIntent(intent);
+                if (result.status === "need-wallet") {
+                  session.openConnect({ chain: "cardano" });
+                  return;
+                }
+                if (result.status === "error") {
+                  toast.error(result.message);
+                  return;
+                }
+                toast.ok(result.message);
+                cart.clear();
+                cart.setOpen(false);
+              })();
+            }}
+          >
+            {canSign ? "Sign bulk buy" : ownItem ? "Remove your own listings" : "Connect Cardano wallet"}
+          </button>
+        </div>
+      ) : null}
+    </Drawer>
+  );
+}

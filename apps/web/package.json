@@ -1,0 +1,36 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aggro storefront - One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint --max-warnings=0",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@ada-anvil/weld": "^0.7.0",
+    "@aggro/adapters": "workspace:*",
+    "@aggro/indexer": "workspace:*",
+    "@aggro/tx": "workspace:*",
+    "@aggro/types": "workspace:*",
+    "@evolution-sdk/evolution": "^0.5.13",
+    "@tanstack/react-virtual": "^3.14.13",
+    "next": "16.3.5",
+    "next-themes": "^0.4.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.5",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

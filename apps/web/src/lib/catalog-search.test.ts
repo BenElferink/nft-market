@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { searchCatalog } from "./catalog-search";
+import type { CollectionRecord, Listing } from "@aggro/types";
+
+const policy = "a".repeat(56);
+const collections: CollectionRecord[] = [
+  {
+    policyId: policy,
+    title: "Aggro Heroes",
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+  },
+];
+const listings: Listing[] = [
+  {
+    id: "1",
+    venue: "aggro",
+    utxo: { txHash: "aa", index: 0 },
+    asset: { policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
+    name: "Alpha",
+    image: "",
+    priceLovelace: "1",
+    seller: "addr",
+    collectionPolicyId: policy,
+  },
+];
+
+describe("searchCatalog", () => {
+  it("matches collection name, policy id, asset name, and asset id without case", () => {
+    expect(searchCatalog({ listings, collections }, "aggro heroes")[0]?.kind).toBe("collection");
+    expect(searchCatalog({ listings, collections }, policy.toUpperCase())[0]?.href).toContain("/collections/cardano/");
+    expect(searchCatalog({ listings, collections }, "AlPhA").some((hit) => hit.kind === "asset")).toBe(true);
+    expect(searchCatalog({ listings, collections }, `${policy}416c706861`).some((hit) => hit.href.endsWith(`${policy}416c706861`)),
+    ).toBe(true);
+  });
+
+  it("returns nothing for empty, whitespace, or miss queries", () => {
+    expect(searchCatalog({ listings, collections }, "")).toEqual([]);
+    expect(searchCatalog({ listings, collections }, "   ")).toEqual([]);
+    expect(searchCatalog({ listings, collections }, "zzzz")).toEqual([]);
+    expect(searchCatalog({ listings, collections }, "<script>")).toEqual([]);
+  });
+});

@@ -1,0 +1,241 @@
+"use client";
+
+import { useId, useMemo } from "react";
+import type { ChainId, Offer } from "@aggro/types";
+import { compactNumber, formatAda } from "@aggro/tx";
+import { collectionOfferDepth, depthPlot, offerMeetsFloor } from "@/lib/offer-depth";
+
+const W = 640;
+const H = 280;
+const PAD = { l: 48, r: 18, t: 14, b: 36 };
+const DOWN = "var(--down)";
+const UP = "var(--up)";
+const downFill = "color-mix(in srgb, var(--down) 22%, transparent)";
+const upFill = "color-mix(in srgb, var(--up) 22%, transparent)";
+
+function xAt(value: number, xMin: number, xMax: number): number {
+  const span = xMax - xMin || 1;
+  return PAD.l + ((value - xMin) / span) * (W - PAD.l - PAD.r);
+}
+
+function yAt(value: number, yMax: number): number {
+  const max = yMax || 1;
+  return PAD.t + (1 - value / max) * (H - PAD.t - PAD.b);
+}
+
+export function OfferDepthChart({
+  offers,
+  floorLovelace,
+  chain,
+}: {
+  offers: readonly Offer[];
+  floorLovelace?: string;
+  chain?: ChainId;
+}) {
+  const clip = useId().replace(/:/g, "");
+  const money = (amount: bigint | string) => formatAda(amount, chain);
+  const levels = useMemo(() => collectionOfferDepth(offers), [offers]);
+  const plot = useMemo(() => depthPlot(levels, floorLovelace), [levels, floorLovelace]);
+  const best = levels[0];
+  const total = levels.at(-1)?.cumulativeLovelace;
+  const count = offers.length;
+  const floorPx = plot.floorX != null ? xAt(plot.floorX, plot.xMin, plot.xMax) : null;
+  const split = floorPx != null;
+  const downClip = `${clip}-below`;
+  const upClip = `${clip}-at`;
+
+  const area = useMemo(() => {
+    if (plot.points.length === 0) return "";
+    const { xMin, xMax, yMax, points } = plot;
+    const first = points[0];
+    if (!first) return "";
+    const parts = [`M ${xAt(xMin, xMin, xMax)} ${yAt(first.y, yMax)}`];
+    let prevY = first.y;
+    for (const point of points) {
+      parts.push(`L ${xAt(point.x, xMin, xMax)} ${yAt(prevY, yMax)}`);
+      parts.push(`L ${xAt(point.x, xMin, xMax)} ${yAt(point.y, yMax)}`);
+      prevY = point.y;
+    }
+    const last = points.at(-1)!;
+    parts.push(`L ${xAt(last.x, xMin, xMax)} ${yAt(0, yMax)}`);
+    parts.push(`L ${xAt(xMin, xMin, xMax)} ${yAt(0, yMax)} Z`);
+    return parts.join(" ");
+  }, [plot]);
+
+  const line = useMemo(() => {
+    if (plot.points.length === 0) return "";
+    const { xMin, xMax, yMax, points } = plot;
+    const first = points[0];
+    if (!first) return "";
+    const parts = [`M ${xAt(xMin, xMin, xMax)} ${yAt(first.y, yMax)}`];
+    let prevY = first.y;
+    for (const point of points) {
+      parts.push(`L ${xAt(point.x, xMin, xMax)} ${yAt(prevY, yMax)}`);
+      parts.push(`L ${xAt(point.x, xMin, xMax)} ${yAt(point.y, yMax)}`);
+      prevY = point.y;
+    }
+    return parts.join(" ");
+  }, [plot]);
+
+  const ticks = useMemo(() => {
+    const { yMax } = plot;
+    return [0, yMax / 2, yMax].map((value) => ({
+      value,
+      y: yAt(value, yMax),
+      label: value === 0 ? "0" : compactNumber(Math.round(value)),
+    }));
+  }, [plot]);
+
+  return (
+    <section data-testid="offer-depth-chart" className="glass flex min-h-[20rem] flex-col rounded-[1.6rem] p-4">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.18em] text-muted">Depth</p>
+          <h2 className="text-sm font-semibold tracking-tight">Collection offers</h2>
+        </div>
+        {count > 0 ? (
+          <p className="text-xs text-muted">
+            {count} bid{count === 1 ? "" : "s"}
+            {best ? ` · best ${money(best.priceLovelace)}` : ""}
+            {total ? ` · ${money(total)} total` : ""}
+          </p>
+        ) : null}
+      </div>
+      {plot.points.length === 0 ? (
+        <p className="m-auto text-sm text-muted">No collection offers to chart.</p>
+      ) : (
+        <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 w-full flex-1" role="img" aria-label="Collection offer depth">
+          {split ? (
+            <defs>
+              <clipPath id={downClip}>
+                <rect
+                  x={PAD.l}
+                  y={PAD.t}
+                  width={Math.max(0, floorPx - PAD.l)}
+                  height={H - PAD.t - PAD.b}
+                />
+              </clipPath>
+              <clipPath id={upClip}>
+                <rect
+                  x={floorPx}
+                  y={PAD.t}
+                  width={Math.max(0, W - PAD.r - floorPx)}
+                  height={H - PAD.t - PAD.b}
+                />
+              </clipPath>
+            </defs>
+          ) : null}
+          {ticks.map((tick) => (
+            <g key={tick.label}>
+              <line
+                x1={PAD.l}
+                x2={W - PAD.r}
+                y1={tick.y}
+                y2={tick.y}
+                stroke="var(--border)"
+                strokeWidth="1"
+              />
+              <text
+                x={PAD.l - 8}
+                y={tick.y + 3}
+                textAnchor="end"
+                className="fill-muted"
+                fontSize="11"
+              >
+                {tick.label}
+              </text>
+            </g>
+          ))}
+          {split ? (
+            <>
+              <path d={area} fill={downFill} clipPath={`url(#${downClip})`} data-segment="below" />
+              <path d={area} fill={upFill} clipPath={`url(#${upClip})`} data-segment="at" />
+              <path
+                d={line}
+                fill="none"
+                stroke={DOWN}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                clipPath={`url(#${downClip})`}
+                data-segment="below"
+              />
+              <path
+                d={line}
+                fill="none"
+                stroke={UP}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                clipPath={`url(#${upClip})`}
+                data-segment="at"
+              />
+            </>
+          ) : (
+            <>
+              <path d={area} fill={downFill} data-segment="below" />
+              <path d={line} fill="none" stroke={DOWN} strokeWidth="2" strokeLinejoin="round" data-segment="below" />
+            </>
+          )}
+          {plot.floorX != null ? (
+            <g>
+              <line
+                x1={xAt(plot.floorX, plot.xMin, plot.xMax)}
+                x2={xAt(plot.floorX, plot.xMin, plot.xMax)}
+                y1={PAD.t}
+                y2={H - PAD.b}
+                stroke="var(--muted)"
+                strokeDasharray="4 4"
+                strokeWidth="1.25"
+              />
+              <text
+                x={xAt(plot.floorX, plot.xMin, plot.xMax) + 6}
+                y={PAD.t + 12}
+                className="fill-muted"
+                fontSize="11"
+              >
+                Floor {money(floorLovelace ?? "0")}
+              </text>
+            </g>
+          ) : null}
+          {plot.points.map((point) => {
+            const atFloor = offerMeetsFloor(point.level.priceLovelace, floorLovelace);
+            return (
+              <circle
+                key={point.level.priceLovelace}
+                cx={xAt(point.x, plot.xMin, plot.xMax)}
+                cy={yAt(point.y, plot.yMax)}
+                r="4"
+                fill={atFloor ? UP : DOWN}
+                data-tone={atFloor ? "up" : "down"}
+              >
+                <title>
+                  {money(point.level.priceLovelace)} · {point.level.count} bid
+                  {point.level.count === 1 ? "" : "s"} · {money(point.level.cumulativeLovelace)} at or better
+                </title>
+              </circle>
+            );
+          })}
+          <text
+            x={xAt(plot.points[0]!.x, plot.xMin, plot.xMax)}
+            y={H - 12}
+            textAnchor={plot.floorX != null ? "start" : "middle"}
+            className="fill-muted"
+            fontSize="11"
+          >
+            {money(plot.points[0]!.level.priceLovelace)}
+          </text>
+          {plot.points.length > 1 ? (
+            <text
+              x={xAt(plot.points.at(-1)!.x, plot.xMin, plot.xMax)}
+              y={H - 12}
+              textAnchor="end"
+              className="fill-muted"
+              fontSize="11"
+            >
+              {money(plot.points.at(-1)!.level.priceLovelace)}
+            </text>
+          ) : null}
+        </svg>
+      )}
+    </section>
+  );
+}

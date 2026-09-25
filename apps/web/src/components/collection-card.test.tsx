@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { CollectionCard } from "./collection-card";
+import type { CollectionRecord } from "@aggro/types";
+
+afterEach(cleanup);
+
+function collection(overrides: Partial<CollectionRecord> = {}): CollectionRecord {
+  return {
+    policyId: "a".repeat(56),
+    chain: "cardano",
+    title: "Aggro Heroes",
+    description: "",
+    logo: "",
+    banner: "",
+    socials: {},
+    ownerAddress: "addr",
+    royaltyBps: 500,
+    floorLovelace: "42000000",
+    volumeLovelace: "880000000",
+    ...overrides,
+  };
+}
+
+describe("CollectionCard", () => {
+  it("is a glass 16:10 tile that truncates the title", () => {
+    render(<CollectionCard collection={collection()} />);
+    const link = screen.getByRole("link");
+    expect(link).toHaveAttribute("href", `/collections/cardano/${"a".repeat(56)}`);
+    expect(link).toHaveClass("glass", "overflow-hidden", "rounded-2xl", "card-hover");
+    expect(link.querySelector('[class*="aspect-[16/10]"]')).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2 })).toHaveClass("truncate");
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
+      "src",
+      "/brands/chains/cardano.svg",
+    );
+  });
+
+  it("can omit the chain badge", () => {
+    render(<CollectionCard collection={collection()} showChain={false} />);
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Aggro Heroes" })).toBeInTheDocument();
+  });
+
+  it("keeps a CJK or empty title from stretching the card", () => {
+    const { rerender } = render(
+      <CollectionCard collection={collection({ title: "龍".repeat(80) })} />,
+    );
+    expect(screen.getByRole("heading", { level: 2 })).toHaveClass("min-w-0", "truncate");
+    rerender(<CollectionCard collection={collection({ title: "" })} />);
+    expect(screen.getByRole("link")).toHaveClass("overflow-hidden");
+  });
+});

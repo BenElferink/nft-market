@@ -1,0 +1,194 @@
+import { test, expect } from "@playwright/test";
+import {
+  OWNER,
+  POLICY_HERO,
+  UNIT_ALPHA,
+  UNIT_BRAVO,
+  UNIT_DUST,
+  assetPath,
+  collectionPath,
+  openDesign,
+  walletPath,
+} from "./design-lock";
+
+test.describe("page geometry", () => {
+  test("home keeps the hero copy left of the nexus and shows chain badges", async ({ page }) => {
+    await openDesign(page, "/");
+    const hero = page.getByRole("heading", { name: /one feed/i });
+    const nexus = page.getByTestId("hero-nexus");
+    const canvas = nexus.locator("canvas");
+    await expect(hero).toBeVisible();
+    await expect(canvas).toBeVisible();
+    const heroBox = await hero.boundingBox();
+    const nexusBox = await nexus.boundingBox();
+    expect(heroBox && nexusBox).toBeTruthy();
+    expect(heroBox!.x).toBeLessThan(nexusBox!.x);
+    expect(nexusBox!.height).toBeGreaterThan(400);
+    await expect(page.getByTestId("chain-badge").first()).toBeVisible();
+    await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
+    await expect(page.getByTestId("chain-filter").first()).toBeVisible();
+    await expect(page.getByTestId("chain-filter-all").first()).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("chain-filter-bitcoin").first()).toBeDisabled();
+    await expect(page.getByTestId("chain-filter-dogecoin").first()).toBeDisabled();
+    await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
+    await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
+    await expect(page.locator("header").getByRole("link", { name: "Lend" })).toHaveCount(0);
+    await expect(page.locator("header").getByRole("link", { name: "Inventory" })).toHaveCount(0);
+    const card = page.getByTestId("listing-card").first();
+    await expect(card).toHaveCSS("overflow", "hidden");
+    const radius = await card.evaluate((el) => getComputedStyle(el).borderRadius);
+    expect(Number.parseFloat(radius)).toBeGreaterThanOrEqual(14);
+    const name = card.locator("a").nth(1);
+    await expect(name).toHaveCSS("text-overflow", "ellipsis");
+    const badges = card.getByTestId("listing-badges");
+    await expect(badges).toHaveAttribute("data-stacked", "true");
+    const cardBox = await card.boundingBox();
+    const badgeBox = await badges.boundingBox();
+    expect(cardBox && badgeBox).toBeTruthy();
+    expect(badgeBox!.x).toBeGreaterThan(cardBox!.x + cardBox!.width / 2);
+    const sale = page.getByTestId("sale-card").first();
+    const rank = sale.getByText("#1");
+    const saleBadges = sale.getByTestId("listing-badges");
+    const rankBox = await rank.boundingBox();
+    const saleBadgeBox = await saleBadges.boundingBox();
+    expect(rankBox && saleBadgeBox).toBeTruthy();
+    expect(rankBox!.x).toBeLessThan(saleBadgeBox!.x);
+    await expect(page.getByTestId("sale-card").first().getByTestId("sale-sold-at")).toBeVisible();
+    await expect(page.getByTestId("event-ago").first()).toBeVisible();
+  });
+
+  test("collections catalog is a search-first desk with chain filters", async ({ page }) => {
+    await openDesign(page, "/collections");
+    await expect(page.getByRole("heading", { name: "Collections" })).toBeVisible();
+    await expect(page.getByText("Catalog")).toHaveCSS("text-transform", "uppercase");
+    await expect(page.getByTestId("chain-filter")).toBeVisible();
+    await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
+    await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
+    const quotes = page.getByTestId("collection-quotes").first();
+    const box = await quotes.boundingBox();
+    expect(box?.width).toBeGreaterThan(120);
+    await expect(quotes.locator("[data-quote=floor]")).toBeVisible();
+    await expect(quotes.locator("[data-quote=volume]")).toBeVisible();
+    await expect(quotes.locator("[data-quote=royalty]")).toBeVisible();
+    await expect(quotes.locator("[data-quote=assets]")).toHaveCount(0);
+  });
+
+  test("asset page stacks media left of the title on desktop", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDesign(page, assetPath(UNIT_ALPHA));
+    const media = page.getByTestId("asset-media");
+    const title = page.getByRole("heading", { level: 1 });
+    const mediaBox = await media.boundingBox();
+    const titleBox = await title.boundingBox();
+    expect(mediaBox && titleBox).toBeTruthy();
+    expect(mediaBox!.x).toBeLessThan(titleBox!.x);
+    await expect(page.getByTestId("asset-owner")).toHaveCSS("font-family", /mono/);
+    await expect(page.getByTestId("asset-ask")).toContainText("₳88");
+    await expect(page.getByTestId("asset-ask").getByTestId("usd-hint")).toHaveText("($44.00)");
+    const identity = page.getByTestId("asset-identity-badges");
+    const listing = page.getByTestId("asset-listing");
+    await expect(identity.getByTestId("chain-badge")).toHaveText("Cardano");
+    await expect(identity.getByTestId("asset-kind-badge")).toHaveText("NFT");
+    await expect(listing.getByTestId("venue-badge")).toBeVisible();
+    await expect(listing.getByTestId("chain-badge")).toHaveCount(0);
+    await expect(listing.getByTestId("asset-kind-badge")).toHaveCount(0);
+    const ownerBox = await page.getByTestId("asset-owner").boundingBox();
+    const identityBox = await identity.boundingBox();
+    const traitsBox = await page.getByTestId("asset-traits").boundingBox();
+    expect(ownerBox && identityBox && traitsBox).toBeTruthy();
+    expect(identityBox!.y).toBeGreaterThan(ownerBox!.y);
+    expect(traitsBox!.y).toBeGreaterThan(identityBox!.y);
+  });
+
+  test("JPG listings still let you offer on Aggro", async ({ page }) => {
+    await openDesign(page, assetPath(UNIT_BRAVO));
+    await expect(page.getByTestId("venue-badge")).toHaveText("JPG Store");
+    await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
+    await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);
+    await page.getByRole("button", { name: "Offer" }).click();
+    await expect(page.getByTestId("tx-confirm-drawer")).toBeVisible();
+    await expect(page.getByTestId("tx-confirm-notes")).toContainText("Only this NFT can fill the bid");
+  });
+
+  test("token assets badge Token and block NFT-only offers", async ({ page }) => {
+    await openDesign(page, assetPath(UNIT_DUST));
+    await expect(page.getByTestId("asset-kind-badge")).toHaveText("Token");
+    await expect(page.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "token");
+    await expect(page.getByRole("button", { name: "Offer" })).toBeDisabled();
+    await expect(page.getByTestId("offer-disabled-reason")).toContainText(/NFT-only/);
+  });
+
+  test("collection header quotes do not wrap lock or CIP-68 hints", async ({ page }) => {
+    await openDesign(page, collectionPath(POLICY_HERO));
+    const quotes = page.getByTestId("collection-quotes");
+    await expect(quotes.locator("[data-quote=assets]")).toBeVisible();
+    await expect(quotes.locator("[data-quote=policy]")).toBeVisible();
+    const lock = page.getByTestId("policy-lock");
+    await expect(lock).toHaveCSS("white-space", "nowrap");
+    const assets = quotes.locator("[data-quote=assets]");
+    await expect(assets).toHaveCSS("overflow", "hidden");
+    await expect(page.getByRole("tab", { name: /^assets$/i })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^offers$/i })).toBeVisible();
+  });
+
+  test("public wallet pages use truncated addresses in the intro", async ({ page }) => {
+    await openDesign(page, walletPath(OWNER));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/addr1q9p…tazkyh/);
+    await expect(page.getByTestId("chain-filter")).toHaveCount(0);
+    await expect(page.getByTestId("chain-badge")).toHaveCount(1);
+    await expect(page.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    await expect(page.getByTestId("wallet-asset").first()).toBeVisible();
+    await expect(page.getByTestId("wallet-asset").first().getByTestId("chain-badge")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
+  });
+
+  test("inventory idle state is a connect desk, not a header item", async ({ page }) => {
+    await openDesign(page, "/inventory");
+    await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
+    await expect(page.getByTestId("chain-filter")).toHaveCount(0);
+    await expect(page.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    await expect(page.locator("main").getByRole("button", { name: "Connect" })).toHaveClass(/btn-primary/);
+    await expect(page.locator("header").getByRole("link", { name: "Inventory" })).toHaveCount(0);
+  });
+
+  test("404 uses the down kicker and does not grow past the column", async ({ page }) => {
+    await openDesign(page, "/lend");
+    const kicker = page.getByText("404");
+    await expect(kicker).toHaveCSS("text-transform", "uppercase");
+    await expect(kicker).toHaveClass(/text-down/);
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  });
+
+  test("missing collection 404s", async ({ page }) => {
+    await openDesign(page, collectionPath("f".repeat(56)));
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  });
+
+  test("junk wallet addresses 404", async ({ page }) => {
+    await openDesign(page, "/wallet/@@@");
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  });
+
+  test("missing assets 404", async ({ page }) => {
+    await openDesign(page, assetPath("0".repeat(58)));
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  });
+
+  test("/cart and /item bounce into the live desks", async ({ page }) => {
+    await openDesign(page, "/cart");
+    await expect(page).toHaveURL(/\/$/);
+    await page.goto(`/item/${UNIT_ALPHA}`);
+    await expect(page).toHaveURL(new RegExp(`${assetPath(UNIT_ALPHA)}$`));
+  });
+
+  test("footer stays a single row of Market + Collections on desktop", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDesign(page, "/");
+    const nav = page.locator("footer nav");
+    await expect(nav.getByRole("link")).toHaveCount(2);
+    await expect(nav.getByRole("link", { name: "Market" })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Collections" })).toBeVisible();
+  });
+});

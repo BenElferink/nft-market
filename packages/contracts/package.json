@@ -1,0 +1,10 @@
+{
+  "name": "@aggro/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aiken Plutus V3 validators for Aggro",
+  "scripts": {
+    "check": "aiken check",
+    "build": "aiken build"
+  }
+}
