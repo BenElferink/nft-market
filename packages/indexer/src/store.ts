@@ -133,8 +133,9 @@ export async function saveCollection(update: CollectionRecord): Promise<Collecti
 export async function saveChainSnapshot(catalog: Catalog = getCatalog()): Promise<void> {
   try {
     await persistChainSnapshot(catalog);
-  } catch {
-    // Indexer can still serve this process from memory.
+  } catch (error) {
+    console.error("[indexer] persistChainSnapshot failed", error);
+    throw error;
   }
 }
 

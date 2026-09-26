@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router + Cron live here; Edge is **not** used (`firebase-admin` and Evolution need Node) |
 | **Node 20** + **pnpm 10.17.1** | Yes | npm/yarn | Lockfile and `packageManager` field are pnpm |
 
-Hobby Vercel only allows **daily** crons. `vercel.json` is `* * * * *` (every minute). Use **Pro** so the index stays fresh, or run the optional Fly worker below and drop the cron.
+Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `* * * * *` (every minute). Use **Pro** so the index stays fresh, or run the optional Fly worker below and drop the cron.
 
 ### Cardano chain reads (no node)
 
@@ -76,10 +76,10 @@ Hobby Vercel only allows **daily** crons. `vercel.json` is `* * * * *` (every mi
 
 1. [Vercel](https://vercel.com) → **Add New** → **Project** → Import **`benelferink/nft-market`**. Install the Vercel GitHub app on that **private** repo if prompted.
 2. **Framework Preset:** Next.js.
-3. **Root Directory:** leave as the repository root (not `apps/web`).
-4. **Build Command:** `pnpm --filter web build`
-5. **Install Command:** `pnpm install`
-6. **Output:** Next default (`apps/web/.next` via the filter).
+3. **Root Directory:** `apps/web` (Next.js auto-detect). Cron config must live in `apps/web/vercel.json` — a repo-root `vercel.json` is ignored.
+4. **Build Command:** leave default (Next in `apps/web`). Workspace packages are transpiled (`transpilePackages`).
+5. **Install Command:** leave default (`pnpm install` from the detected workspace).
+6. **Output:** Next default.
 7. **Node.js Version:** 20.
 8. Confirm **Node** runtime (not Edge). API routes set `export const runtime = "nodejs"`.
 9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Canonical URLs use the request host (or `VERCEL_URL` when there is no request).
@@ -106,7 +106,7 @@ Do **not** put a preview Blockfrost key in Production. The code will ignore `BLO
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` every minute (`vercel.json`).
+Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` every minute (`apps/web/vercel.json`).
 
 Local:
 

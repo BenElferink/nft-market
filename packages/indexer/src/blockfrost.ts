@@ -9,8 +9,8 @@ export type BlockfrostConfig = {
   extraVenueMap?: Partial<Record<Venue, string[]>>;
 };
 
-/** Leave headroom under the cron `maxDuration` of 60s. */
-const INDEX_BUDGET_MS = 50_000;
+/** Leave headroom under the cron `maxDuration` of 300s. */
+const INDEX_BUDGET_MS = 270_000;
 const BF_TIMEOUT_MS = 8_000;
 
 async function bf<T>(cfg: BlockfrostConfig, path: string): Promise<T> {

@@ -4,7 +4,7 @@ description: >-
   Mainnet and production deploy for Aggro: private GitHub benelferink/nft-market,
   Vercel Node, Blockfrost (no Cardano node by default), env vars, cron, Firebase
   CMS, MARKET_ADDRESSES extras, Evolution + CIP-30 sign for Aggro list/buy/offer.
-  Use when changing deploy docs, .env.example, vercel.json, CI, Blockfrost keys,
+  Use when changing deploy docs, .env.example, apps/web/vercel.json, CI, Blockfrost keys,
   CRON_SECRET, or production/mainnet instructions.
 ---
 
@@ -32,7 +32,7 @@ Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/regis
 
 ## Vercel
 
-Root = repo root. Build: `pnpm --filter web build`. Install: `pnpm install`. Node 20. **Node runtime**, not Edge. Cron `* * * * *` needs **Pro** (Hobby is daily). GitHub app must see the private repo.
+Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`* * * * *`, needs **Pro**; Hobby is daily). A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
 
 ## Sign
 

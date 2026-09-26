@@ -3,7 +3,7 @@ import { readAppNetwork } from "@aggro/tx";
 import { runIndexer } from "@aggro/indexer";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -18,5 +18,6 @@ export async function GET(req: Request) {
     }
   }
   const result = await runIndexer();
+  console.info("[cron/index]", network, result);
   return NextResponse.json(result);
 }
