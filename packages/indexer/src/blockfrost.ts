@@ -9,10 +9,15 @@ export type BlockfrostConfig = {
   extraVenueMap?: Partial<Record<Venue, string[]>>;
 };
 
+/** Leave headroom under the cron `maxDuration` of 60s. */
+const INDEX_BUDGET_MS = 50_000;
+const BF_TIMEOUT_MS = 8_000;
+
 async function bf<T>(cfg: BlockfrostConfig, path: string): Promise<T> {
   const res = await fetch(`${cfg.baseUrl}${path}`, {
     headers: { project_id: cfg.projectId },
     cache: "no-store",
+    signal: AbortSignal.timeout(BF_TIMEOUT_MS),
   });
   // Unused script addresses 404 until the first UTxO lands.
   if (res.status === 404) return [] as T;
@@ -43,7 +48,13 @@ function toRaw(u: BfUtxo): RawUtxo {
   };
 }
 
-/** Pull UTxOs at marketplace scripts and replace in-process listings/offers. */
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+  const map = new Map(current.map((item) => [item.id, item]));
+  for (const item of incoming) map.set(item.id, item);
+  return [...map.values()];
+}
+
+/** Pull UTxOs at marketplace scripts. Cron-only — page requests must not call this. */
 export async function indexOnce(cfg: BlockfrostConfig): Promise<{ scanned: number; listings: number }> {
   const addresses = defaultWatchAddresses(cfg.extraAddresses);
   const catalog = getCatalog();
@@ -51,39 +62,58 @@ export async function indexOnce(cfg: BlockfrostConfig): Promise<{ scanned: numbe
   const offers: Offer[] = [];
   const listingAt = new Map(catalog.listings.map((row) => [row.id, row.listedAt]));
   let scanned = 0;
+  let complete = true;
+  const deadline = Date.now() + INDEX_BUDGET_MS;
 
   for (const address of addresses) {
-    let page = 1;
-    for (;;) {
-      const batch = await bf<BfUtxo[]>(
-        cfg,
-        `/addresses/${address}/utxos?count=100&page=${page}`,
-      );
-      if (batch.length === 0) break;
-      for (const u of batch) {
-        scanned += 1;
-        const raw = toRaw(u);
-        const venue = venueFromAddress(address, cfg.extraVenueMap);
-        const adapter = venue ? adapters[venue] : adapters.aggro;
-        const listing = adapter.decodeListing(raw);
-        if (listing) {
-          listings.push({
-            ...listing,
-            listedAt: listingAt.get(listing.id) ?? listing.listedAt ?? new Date().toISOString(),
-          });
+    if (Date.now() > deadline) {
+      complete = false;
+      break;
+    }
+    try {
+      let page = 1;
+      for (;;) {
+        if (Date.now() > deadline) {
+          complete = false;
+          break;
         }
-        const offer = adapter.decodeOffer(raw);
-        if (offer && offer.policyId) {
-          offers.push(offer);
+        const batch = await bf<BfUtxo[]>(
+          cfg,
+          `/addresses/${address}/utxos?count=100&page=${page}`,
+        );
+        if (batch.length === 0) break;
+        for (const u of batch) {
+          scanned += 1;
+          const raw = toRaw(u);
+          const venue = venueFromAddress(address, cfg.extraVenueMap);
+          const adapter = venue ? adapters[venue] : adapters.aggro;
+          const listing = adapter.decodeListing(raw);
+          if (listing) {
+            listings.push({
+              ...listing,
+              listedAt: listingAt.get(listing.id) ?? listing.listedAt ?? new Date().toISOString(),
+            });
+          }
+          const offer = adapter.decodeOffer(raw);
+          if (offer && offer.policyId) {
+            offers.push(offer);
+          }
         }
+        if (batch.length < 100) break;
+        page += 1;
       }
-      if (batch.length < 100) break;
-      page += 1;
+    } catch {
+      complete = false;
     }
   }
 
-  catalog.listings = listings;
-  catalog.offers = offers;
+  if (complete) {
+    catalog.listings = listings;
+    catalog.offers = offers;
+  } else {
+    catalog.listings = mergeById(catalog.listings, listings);
+    catalog.offers = mergeById(catalog.offers, offers);
+  }
   await saveChainSnapshot(catalog);
   return { scanned, listings: catalog.listings.length };
 }

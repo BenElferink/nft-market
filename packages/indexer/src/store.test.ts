@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getCatalog, resetCatalog, upsertCollection } from "./store.ts";
+import { getCatalog, loadCatalog, resetCatalog, upsertCollection } from "./store.ts";
 import { DEFAULT_COLLECTION_OWNER, DEFAULT_COLLECTION_TWITTER } from "@aggro/types";
 import { HERO_POLICY } from "./seed.ts";
 import { saleWindowLabel, topSoldSales } from "./top-sold.ts";
@@ -69,6 +69,23 @@ describe("catalog store", () => {
     delete process.env.VERCEL_ENV;
     resetCatalog();
     expect(getCatalog().listings.length).toBeGreaterThan(0);
+  });
+
+  it("loadCatalog on production does not scan Blockfrost", async () => {
+    const previous = process.env.NEXT_PUBLIC_NETWORK;
+    process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+    process.env.VERCEL_ENV = "production";
+    process.env.BLOCKFROST_PROJECT_ID_MAINNET = "mainnetWontBeCalled";
+    resetCatalog();
+    const started = Date.now();
+    const catalog = await loadCatalog();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(catalog.listings).toEqual([]);
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
+    else process.env.NEXT_PUBLIC_NETWORK = previous;
+    delete process.env.VERCEL_ENV;
+    delete process.env.BLOCKFROST_PROJECT_ID_MAINNET;
+    resetCatalog();
   });
 
   it("defaults collection owner to the platform address", () => {

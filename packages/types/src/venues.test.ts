@@ -55,6 +55,11 @@ describe("third-party venues", () => {
     expect(isVenueScriptAddress(DEFAULT_COLLECTION_OWNER)).toBe(false);
   });
 
+  it("scans extra (Aggro) addresses before third-party scripts", () => {
+    const extra = ["addr1qwatch-extra-first"];
+    expect(defaultWatchAddresses(extra)[0]).toBe(extra[0]);
+  });
+
   it("watches the new scripts by default", () => {
     const watched = new Set(defaultWatchAddresses());
     for (const address of [

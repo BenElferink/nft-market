@@ -1,4 +1,4 @@
-import { blockfrostBaseUrl, blockfrostProjectId, readAppNetwork } from "@aggro/tx";
+import { readAppNetwork } from "@aggro/tx";
 import type { Catalog } from "./seed.ts";
 import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
 import { attachCollectionStats } from "./stats.ts";
@@ -78,7 +78,12 @@ function mergeListings(current: Listing[], incoming: Listing[] | undefined): Lis
 
 async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
   try {
-    const [cms, chain] = await Promise.all([fetchCollections(), fetchChainSnapshot()]);
+    const [cms, chain] = await Promise.race([
+      Promise.all([fetchCollections(), fetchChainSnapshot()]),
+      timeoutMs(2_500).then(() => {
+        throw new Error("firebase hydrate timeout");
+      }),
+    ]);
     if (cms.length) mergeCollections(catalog, cms);
     if (!chain) return;
     if (usesSeedCatalog()) {
@@ -95,29 +100,14 @@ async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
   }
 }
 
-/** Seed, then overlay Firebase CMS and the last chain snapshot if configured. */
+function timeoutMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Overlay Firebase CMS + last chain snapshot. Chain scans stay on cron (`runIndexer`). */
 export async function loadCatalog(): Promise<Catalog> {
   const catalog = getCatalog();
-  globalStore.__aggroHydrate ??= (async () => {
-    await hydrateFromFirebase(catalog);
-    if (usesSeedCatalog() || catalog.listings.length) return;
-    const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-    const projectId = blockfrostProjectId(network);
-    if (!projectId) return;
-    const { aggroWatchAddresses } = await import("@aggro/tx/scripts");
-    const { indexOnce } = await import("./blockfrost.ts");
-    await indexOnce({
-      projectId,
-      baseUrl: blockfrostBaseUrl(network),
-      extraAddresses: [
-        ...aggroWatchAddresses(network),
-        ...(process.env.MARKET_ADDRESSES ?? "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ],
-    });
-  })();
+  globalStore.__aggroHydrate ??= hydrateFromFirebase(catalog);
   await globalStore.__aggroHydrate;
   return getCatalog();
 }

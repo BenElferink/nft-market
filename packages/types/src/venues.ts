@@ -189,11 +189,11 @@ export function venueFromAddress(address: string, extra?: Partial<Record<Venue, 
 export function defaultWatchAddresses(extra: string[] = []): string[] {
   return [
     ...new Set([
+      ...extra,
       ...Object.values(VENUE_ADDRESSES),
       ...WAYUP_ADDRESSES,
       ...JAMONBREAD_INSTANT_BUY_ADDRESSES,
       ...JAMONBREAD_OFFER_ADDRESSES,
-      ...extra,
     ]),
   ];
 }
