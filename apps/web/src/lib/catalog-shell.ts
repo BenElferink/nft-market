@@ -1,3 +1,4 @@
+import type { Catalog } from "@aggro/indexer";
 import type { Listing } from "@aggro/types";
 import { sortListingsByRecent } from "./catalog-sort";
 
@@ -11,4 +12,12 @@ export function listingsForShell(listings: readonly Listing[]): Listing[] {
 
 export function listingsForSitemap(listings: readonly Listing[]): Listing[] {
   return sortListingsByRecent(listings).slice(0, SITEMAP_LISTING_CAP);
+}
+
+export function catalogForShell(catalog: Catalog): Catalog {
+  return {
+    ...catalog,
+    listings: listingsForShell(catalog.listings),
+    offers: catalog.offers.slice(0, SHELL_LISTING_CAP),
+  };
 }

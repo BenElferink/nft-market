@@ -14,15 +14,16 @@ import { TopSoldDesk } from "@/components/top-sold-desk";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { ActivityFeed } from "@/components/activity-feed";
 import { SiteActions } from "@/components/wordmark";
-import { listingsForShell } from "@/lib/catalog-shell";
+import { catalogForShell } from "@/lib/catalog-shell";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const catalog = await loadCatalog();
-  const listings = listingsForShell(catalog.listings);
+  const shell = catalogForShell(catalog);
+  const listings = shell.listings;
   const collections = catalog.collections;
-  const activity = catalogActivity({ ...catalog, listings });
+  const activity = catalogActivity(shell);
   const sales = catalog.sales ?? [];
   const windows = {
     1: topSoldSales(sales, { limit: 10, windowDays: 1 }).sales,
