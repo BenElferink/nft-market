@@ -108,7 +108,7 @@ Firebase private key: paste the PEM with `\n` between lines.
 
 Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` once a week (`0 0 * * 0` in `apps/web/vercel.json`). That handler only `send("indexer", { type: "start" })`. The consumer is `src/app/api/queues/indexer/route.ts` (`queue/v2beta` trigger, 60s slices). Trigger the cron route with the bearer token when you need a scan off-schedule.
 
-Deploy Firestore composite indexes once: `firebase deploy --only firestore:indexes` from `firestore.indexes.json` (wallet/collection queries: seller, sellerStake, policy + listedAt/price).
+Deploy Firestore composite indexes once: `firebase deploy --only firestore:indexes` from `firestore.indexes.json` (optional — page queries use equality filters that auto-index; composites speed ordered policy/seller lookups when an owner account can deploy them).
 
 Local:
 

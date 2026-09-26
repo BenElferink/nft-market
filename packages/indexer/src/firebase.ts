@@ -362,16 +362,11 @@ export async function fetchRecentListings(limit: number): Promise<Listing[]> {
 export async function fetchListingsByPolicy(policyId: string, limit = 1_000): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<ListingDoc, Listing>(
-    () =>
-      db
-        .collection(LISTINGS)
-        .where("collectionPolicyId", "==", policyId)
-        .orderBy("listedAtMs", "desc")
-        .limit(limit)
-        .get(),
+  const rows = await queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).where("collectionPolicyId", "==", policyId).limit(limit).get(),
     listingFromDoc,
   );
+  return sortListings(rows);
 }
 
 export async function fetchListingsByUnit(unit: string): Promise<Listing[]> {
@@ -386,20 +381,25 @@ export async function fetchListingsByUnit(unit: string): Promise<Listing[]> {
 export async function fetchListingsBySeller(seller: string, limit = 500): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<ListingDoc, Listing>(
-    () => db.collection(LISTINGS).where("seller", "==", seller).orderBy("listedAtMs", "desc").limit(limit).get(),
+  const rows = await queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).where("seller", "==", seller).limit(limit).get(),
     listingFromDoc,
   );
+  return sortListings(rows);
 }
 
 export async function fetchListingsByStake(stake: string, limit = 500): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<ListingDoc, Listing>(
-    () =>
-      db.collection(LISTINGS).where("sellerStake", "==", stake).orderBy("listedAtMs", "desc").limit(limit).get(),
+  const rows = await queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).where("sellerStake", "==", stake).limit(limit).get(),
     listingFromDoc,
   );
+  return sortListings(rows);
+}
+
+function sortListings(rows: Listing[]): Listing[] {
+  return [...rows].sort((left, right) => Date.parse(right.listedAt ?? "") - Date.parse(left.listedAt ?? ""));
 }
 
 export async function fetchListingsNeedingMeta(limit: number): Promise<ListingDoc[]> {
@@ -476,42 +476,40 @@ export async function fetchRecentSales(limit: number): Promise<Sale[]> {
 export async function fetchSalesByPolicy(policyId: string, limit = 1_000): Promise<Sale[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<SaleDoc, Sale>(
-    () =>
-      db
-        .collection(SALES)
-        .where("collectionPolicyId", "==", policyId)
-        .orderBy("soldAtMs", "desc")
-        .limit(limit)
-        .get(),
+  const rows = await queryMapped<SaleDoc, Sale>(
+    () => db.collection(SALES).where("collectionPolicyId", "==", policyId).limit(limit).get(),
     saleFromDoc,
   );
+  return sortSales(rows);
 }
 
 export async function fetchSalesByUnit(unit: string): Promise<Sale[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<SaleDoc, Sale>(
-    () => db.collection(SALES).where("unit", "==", unit).orderBy("soldAtMs", "desc").get(),
+  const rows = await queryMapped<SaleDoc, Sale>(
+    () => db.collection(SALES).where("unit", "==", unit).get(),
     saleFromDoc,
   );
+  return sortSales(rows);
+}
+
+function sortSales(rows: Sale[]): Sale[] {
+  return [...rows].sort((left, right) => Date.parse(right.soldAt) - Date.parse(left.soldAt));
 }
 
 export async function fetchFloorListing(policyId: string): Promise<Listing | null> {
-  const db = await firestore();
-  if (!db) return null;
-  try {
-    const snap = await db
-      .collection(LISTINGS)
-      .where("collectionPolicyId", "==", policyId)
-      .orderBy("priceNum", "asc")
-      .limit(1)
-      .get();
-    const data = snap.docs[0]?.data() as ListingDoc | undefined;
-    return data ? listingFromDoc(data) : null;
-  } catch {
-    return null;
+  const listings = await fetchListingsByPolicy(policyId, 1_000);
+  let floor: Listing | null = null;
+  for (const listing of listings) {
+    try {
+      const price = BigInt(listing.priceLovelace);
+      if (price <= 0n) continue;
+      if (!floor || price < BigInt(floor.priceLovelace)) floor = listing;
+    } catch {
+      // skip
+    }
   }
+  return floor;
 }
 
 export async function fetchAssetMeta(unit: string): Promise<AssetMetaDoc | null> {
