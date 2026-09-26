@@ -108,6 +108,10 @@ export function withListingMetadata(listing: Listing): Listing {
   };
 }
 
+export function emptyCatalog(): Catalog {
+  return { listings: [], offers: [], collections: [], sales: [] };
+}
+
 export function seedCatalog(): Catalog {
   const listings: Listing[] = [
     listing({

@@ -58,6 +58,19 @@ describe("catalog store", () => {
     );
   });
 
+  it("does not seed listings on mainnet or Vercel production", () => {
+    const previous = process.env.NEXT_PUBLIC_NETWORK;
+    process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+    resetCatalog();
+    expect(getCatalog().listings).toEqual([]);
+    expect(getCatalog().offers).toEqual([]);
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
+    else process.env.NEXT_PUBLIC_NETWORK = previous;
+    delete process.env.VERCEL_ENV;
+    resetCatalog();
+    expect(getCatalog().listings.length).toBeGreaterThan(0);
+  });
+
   it("defaults collection owner to the platform address", () => {
     resetCatalog();
     const hero = getCatalog().collections.find((c) => c.policyId === HERO_POLICY);

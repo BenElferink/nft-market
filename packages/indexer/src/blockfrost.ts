@@ -1,5 +1,5 @@
 import { adapters, type RawUtxo } from "@aggro/adapters";
-import { defaultWatchAddresses, venueFromAddress, type Venue } from "@aggro/types";
+import { defaultWatchAddresses, venueFromAddress, type Listing, type Offer, type Venue } from "@aggro/types";
 import { getCatalog, saveChainSnapshot } from "./store.ts";
 
 export type BlockfrostConfig = {
@@ -14,6 +14,8 @@ async function bf<T>(cfg: BlockfrostConfig, path: string): Promise<T> {
     headers: { project_id: cfg.projectId },
     cache: "no-store",
   });
+  // Unused script addresses 404 until the first UTxO lands.
+  if (res.status === 404) return [] as T;
   if (!res.ok) {
     throw new Error(`Blockfrost ${path} ${res.status}`);
   }
@@ -41,10 +43,13 @@ function toRaw(u: BfUtxo): RawUtxo {
   };
 }
 
-/** Pull UTxOs at marketplace scripts and merge into the in-process catalog. */
+/** Pull UTxOs at marketplace scripts and replace in-process listings/offers. */
 export async function indexOnce(cfg: BlockfrostConfig): Promise<{ scanned: number; listings: number }> {
   const addresses = defaultWatchAddresses(cfg.extraAddresses);
   const catalog = getCatalog();
+  const listings: Listing[] = [];
+  const offers: Offer[] = [];
+  const listingAt = new Map(catalog.listings.map((row) => [row.id, row.listedAt]));
   let scanned = 0;
 
   for (const address of addresses) {
@@ -62,22 +67,14 @@ export async function indexOnce(cfg: BlockfrostConfig): Promise<{ scanned: numbe
         const adapter = venue ? adapters[venue] : adapters.aggro;
         const listing = adapter.decodeListing(raw);
         if (listing) {
-          const i = catalog.listings.findIndex((l) => l.id === listing.id);
-          if (i >= 0) {
-            const prev = catalog.listings[i];
-            catalog.listings[i] = { ...listing, listedAt: prev?.listedAt ?? listing.listedAt };
-          } else {
-            catalog.listings.push({
-              ...listing,
-              listedAt: listing.listedAt ?? new Date().toISOString(),
-            });
-          }
+          listings.push({
+            ...listing,
+            listedAt: listingAt.get(listing.id) ?? listing.listedAt ?? new Date().toISOString(),
+          });
         }
         const offer = adapter.decodeOffer(raw);
         if (offer && offer.policyId) {
-          const i = catalog.offers.findIndex((o) => o.id === offer.id);
-          if (i >= 0) catalog.offers[i] = offer;
-          else catalog.offers.push(offer);
+          offers.push(offer);
         }
       }
       if (batch.length < 100) break;
@@ -85,6 +82,8 @@ export async function indexOnce(cfg: BlockfrostConfig): Promise<{ scanned: numbe
     }
   }
 
+  catalog.listings = listings;
+  catalog.offers = offers;
   await saveChainSnapshot(catalog);
   return { scanned, listings: catalog.listings.length };
 }

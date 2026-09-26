@@ -3,7 +3,7 @@
 GitHub: private repo **`benelferink/nft-market`**, default branch **`main`**.
 Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contracts/plutus.json` is the committed blueprint.
 
-**What this deploy does today:** browse, index Cardano listings/offers via Blockfrost, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution builder → CIP-30 sign → Blockfrost submit). Third-party buy/unlist/migrate is still read-only.
+**What this deploy does today:** browse, index Cardano listings/offers via Blockfrost, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution builder → CIP-30 sign → Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
 **Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
 
@@ -99,7 +99,7 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Mainnet project id from [blockfrost.io](https://blockfrost.io) |
 | `CRON_SECRET` | Long random string. **Required on mainnet** — the cron route returns 503 without it |
 | `MARKET_ADDRESSES` | Optional extra script bech32. Ask/Bid/registry for this network are already derived from the blueprint |
-| `FIREBASE_*` | Only if you want CMS + media uploads |
+| `FIREBASE_*` | **Required on Vercel** so each serverless instance can load the last chain snapshot. Also CMS + media. |
 
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 

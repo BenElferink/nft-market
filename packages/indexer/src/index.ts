@@ -1,9 +1,10 @@
 export type { Catalog } from "./seed.ts";
-export { seedCatalog, HERO_POLICY, RELIC_POLICY, ION_POLICY } from "./seed.ts";
+export { seedCatalog, emptyCatalog, HERO_POLICY, RELIC_POLICY, ION_POLICY } from "./seed.ts";
 export {
   getCatalog,
   loadCatalog,
   resetCatalog,
+  usesSeedCatalog,
   upsertCollection,
   saveCollection,
   saveChainSnapshot,

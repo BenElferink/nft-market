@@ -27,8 +27,9 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - `NEXT_PUBLIC_NETWORK=mainnet`
 - `BLOCKFROST_PROJECT_ID_MAINNET`
 - `CRON_SECRET` — mandatory on mainnet (`/api/cron/index` 503 without it)
+- `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 
-Optional: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` (PEM with `\n`), `FIREBASE_STORAGE_BUCKET`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/registry are derived from the blueprint), `ADA_USD_RATE`.
+Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/registry are derived from the blueprint). Firebase Admin is required on Vercel so chain snapshots survive across serverless instances.
 
 ## Vercel
 
@@ -40,7 +41,7 @@ Root = repo root. Build: `pnpm --filter web build`. Install: `pnpm install`. Nod
 
 ## Indexer
 
-`defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**.
+`defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**. Production never serves the demo seed catalog.
 
 Node+Kupo (Demeter/Fly) only if Blockfrost 429s — see deploy.md. Not required to ship.
 

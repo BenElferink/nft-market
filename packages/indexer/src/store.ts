@@ -1,5 +1,6 @@
+import { blockfrostBaseUrl, blockfrostProjectId, readAppNetwork } from "@aggro/tx";
 import type { Catalog } from "./seed.ts";
-import { seedCatalog, withListingMetadata } from "./seed.ts";
+import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
 import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
@@ -15,9 +16,19 @@ const globalStore = globalThis as typeof globalThis & {
   __aggroHydrate?: Promise<void>;
 };
 
+/** Demo listings stay on preview. Production / mainnet start empty and overlay chain. */
+export function usesSeedCatalog(): boolean {
+  if (process.env.VERCEL_ENV === "production") return false;
+  return readAppNetwork(process.env.NEXT_PUBLIC_NETWORK) !== "mainnet";
+}
+
+function initialCatalog(): Catalog {
+  return usesSeedCatalog() ? seedCatalog() : emptyCatalog();
+}
+
 export function getCatalog(): Catalog {
   if (!globalStore.__aggroCatalog) {
-    globalStore.__aggroCatalog = seedCatalog();
+    globalStore.__aggroCatalog = initialCatalog();
   }
   const catalog = globalStore.__aggroCatalog;
   catalog.sales ??= [];
@@ -28,7 +39,7 @@ export function getCatalog(): Catalog {
   return catalog;
 }
 
-export function resetCatalog(next: Catalog = seedCatalog()): Catalog {
+export function resetCatalog(next: Catalog = initialCatalog()): Catalog {
   globalStore.__aggroCatalog = next;
   globalStore.__aggroHydrate = undefined;
   return next;
@@ -70,9 +81,15 @@ async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
     const [cms, chain] = await Promise.all([fetchCollections(), fetchChainSnapshot()]);
     if (cms.length) mergeCollections(catalog, cms);
     if (!chain) return;
-    catalog.listings = mergeListings(catalog.listings, chain.listings).map(withListingMetadata);
-    catalog.offers = mergeById(catalog.offers, chain.offers);
-    catalog.sales = mergeById(catalog.sales ?? [], chain.sales);
+    if (usesSeedCatalog()) {
+      catalog.listings = mergeListings(catalog.listings, chain.listings).map(withListingMetadata);
+      catalog.offers = mergeById(catalog.offers, chain.offers);
+      catalog.sales = mergeById(catalog.sales ?? [], chain.sales);
+      return;
+    }
+    catalog.listings = (chain.listings ?? []).map(withListingMetadata);
+    catalog.offers = chain.offers ?? [];
+    catalog.sales = chain.sales ?? [];
   } catch {
     // Chain + in-memory seed remain the source of truth when Firebase is down.
   }
@@ -81,9 +98,28 @@ async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
 /** Seed, then overlay Firebase CMS and the last chain snapshot if configured. */
 export async function loadCatalog(): Promise<Catalog> {
   const catalog = getCatalog();
-  globalStore.__aggroHydrate ??= hydrateFromFirebase(catalog);
+  globalStore.__aggroHydrate ??= (async () => {
+    await hydrateFromFirebase(catalog);
+    if (usesSeedCatalog() || catalog.listings.length) return;
+    const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+    const projectId = blockfrostProjectId(network);
+    if (!projectId) return;
+    const { aggroWatchAddresses } = await import("@aggro/tx/scripts");
+    const { indexOnce } = await import("./blockfrost.ts");
+    await indexOnce({
+      projectId,
+      baseUrl: blockfrostBaseUrl(network),
+      extraAddresses: [
+        ...aggroWatchAddresses(network),
+        ...(process.env.MARKET_ADDRESSES ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ],
+    });
+  })();
   await globalStore.__aggroHydrate;
-  return catalog;
+  return getCatalog();
 }
 
 export function upsertCollection(update: CollectionRecord): CollectionRecord {
