@@ -8,6 +8,7 @@ import {
 } from "@evolution-sdk/evolution";
 import { DEFAULT_COLLECTION_OWNER, SERVICE_ADDRESS } from "@aggro/types";
 import blueprint from "../../contracts/plutus.json";
+import { bytesToHex } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
 
 type BlueprintValidator = {
@@ -53,6 +54,19 @@ export function enterpriseFromKeyHash(hash: KeyHash.KeyHash, network: NetworkId)
 
 export function enterpriseFromKeyHashHex(hashHex: string, network: NetworkId): string {
   return enterpriseFromKeyHash(KeyHash.fromHex(hashHex), network);
+}
+
+/** Decode a CIP-19 address from raw header+payload bytes. */
+export function bech32FromAddressBytes(bytes: Uint8Array): string | null {
+  try {
+    return Address.toBech32(Address.fromBytes(bytes));
+  } catch {
+    try {
+      return Address.toBech32(Address.fromHex(bytesToHex(bytes)));
+    } catch {
+      return null;
+    }
+  }
 }
 
 export function scriptAddressFromHash(hash: ScriptHash.ScriptHash, network: NetworkId): string {

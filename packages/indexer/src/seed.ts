@@ -19,6 +19,8 @@ export type Catalog = {
   offers: Offer[];
   collections: CollectionRecord[];
   sales: Sale[];
+  listingCount?: number;
+  offerCount?: number;
 };
 
 function art(

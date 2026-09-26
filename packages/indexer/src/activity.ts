@@ -2,6 +2,7 @@ import { formatAda } from "@aggro/tx";
 import type { ChainId, Venue } from "@aggro/types";
 import { assetPath, collectionPath, resolveChain } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
+import { usesSeedCatalog } from "./store.ts";
 
 export type ActivityKind = "list" | "bid" | "sale";
 
@@ -150,9 +151,11 @@ export function catalogActivity(catalog: Catalog, now = Date.now()): ActivityEve
       if (event.at > prev) lastSaleAt.set(event.unit, event.at);
     }
   }
-  const relists = catalog.listings.flatMap((listing) =>
-    relistsForListing(listing, lastSaleAt.get(listing.asset.unit), now).map((event) => withAgo(event, now)),
-  );
+  const relists = usesSeedCatalog()
+    ? catalog.listings.flatMap((listing) =>
+        relistsForListing(listing, lastSaleAt.get(listing.asset.unit), now).map((event) => withAgo(event, now)),
+      )
+    : [];
   return [...live, ...relists].sort((a, b) => b.at - a.at);
 }
 
@@ -177,11 +180,20 @@ export type AssetMarketStory = {
 };
 
 export function assetMarketStory(catalog: Catalog, unit: string, now = Date.now()): AssetMarketStory {
-  const events = activityForAsset(catalogActivity(catalog, now), unit);
   const listing = catalog.listings.find((item) => item.asset.unit === unit);
+  const offers = catalog.offers.filter(
+    (item) => item.kind === "asset" && item.assetName && `${item.policyId}${item.assetName}` === unit,
+  );
   const sales = [...(catalog.sales ?? [])]
-    .filter((sale) => sale.asset.unit === unit)
+    .filter((item) => item.asset.unit === unit)
     .sort((a, b) => Date.parse(b.soldAt) - Date.parse(a.soldAt));
+  const scoped: Catalog = {
+    listings: listing ? [listing] : [],
+    offers,
+    sales,
+    collections: catalog.collections,
+  };
+  const events = activityForAsset(catalogActivity(scoped, now), unit);
   const lastSale = sales[0];
   const lastSaleAt = lastSale ? Date.parse(lastSale.soldAt) : 0;
   const relists = events.filter(

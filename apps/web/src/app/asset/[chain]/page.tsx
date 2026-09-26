@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { catalogAsset, loadCatalog } from "@aggro/indexer";
+import { loadAssetPage } from "@aggro/indexer";
 import { assetPath, chainFromSegment } from "@aggro/types";
 
 export default async function AssetChainOrLegacy({
@@ -12,8 +12,7 @@ export default async function AssetChainOrLegacy({
   const { chain: segment } = await params;
   const { migrate } = await searchParams;
   if (chainFromSegment(segment)) notFound();
-  const catalog = await loadCatalog();
-  const resolved = catalogAsset(catalog, segment);
+  const { resolved } = await loadAssetPage(segment);
   if (!resolved) notFound();
   redirect(assetPath(segment, resolved.listing.chain, { migrate }));
 }

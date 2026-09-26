@@ -1,6 +1,7 @@
 import type { ChainId, Listing, Offer, TxIntent, Venue } from "@aggro/types";
-import { assetKindFromQuantity } from "@aggro/types";
 import {
+  assetKindFromQuantity,
+  displayAssetName,
   CNFTIO_ADDRESSES,
   CRASHR_ADDRESSES,
   FLIPR_ADDRESSES,
@@ -24,7 +25,7 @@ import {
   type OfferTarget,
   type SaleRoyalty,
 } from "@aggro/tx";
-import { decodeAskDatum, decodeBidDatum } from "@aggro/tx/plutus-data";
+import { decodeAskDatum, decodeBidDatum, normalizeMarketDatum } from "@aggro/tx/plutus-data";
 import { enterpriseFromKeyHashHex } from "@aggro/tx/scripts";
 
 export type RawUtxo = {
@@ -100,7 +101,7 @@ function baseListing(
     chain: "cardano",
     utxo: { txHash: utxo.txHash, index: utxo.index },
     asset,
-    name: asset.assetName || asset.unit.slice(-16),
+    name: displayAssetName(asset.assetName, asset.unit.slice(-16)),
     image: "",
     priceLovelace: price,
     seller,
@@ -128,7 +129,7 @@ function listingSeller(datum: ListingDatum): string {
 }
 
 function listingPrice(utxo: RawUtxo): { price: string; seller: string } {
-  const datum = (utxo.datum ?? {}) as ListingDatum;
+  const datum = normalizeMarketDatum(utxo.datum) as ListingDatum;
   const fromPayouts = datum.payouts?.reduce(
     (s, p) => s + BigInt(p.amount ?? "0"),
     0n,
@@ -171,7 +172,7 @@ function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
       return baseListing(venue, utxo, price, seller);
     },
     decodeOffer(utxo) {
-      const datum = (utxo.datum ?? {}) as ListingDatum & {
+      const datum = normalizeMarketDatum(utxo.datum) as ListingDatum & {
         assetName?: string;
         policyId?: string;
       };
@@ -245,7 +246,7 @@ export const aggro: Adapter = {
         enterpriseFromKeyHashHex(chain.sellerVkh, network),
       );
     }
-    const datum = (utxo.datum ?? {}) as ListingDatum;
+    const datum = normalizeMarketDatum(utxo.datum) as ListingDatum;
     if (!datum.seller && !datum.owner && datum.price == null && datum.amount == null) {
       return null;
     }
@@ -268,7 +269,7 @@ export const aggro: Adapter = {
         offeror: enterpriseFromKeyHashHex(chain.offerorVkh, network),
       };
     }
-    const datum = (utxo.datum ?? {}) as {
+    const datum = normalizeMarketDatum(utxo.datum) as {
       offeror?: string;
       policyId?: string;
       assetName?: string;

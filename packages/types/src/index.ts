@@ -10,4 +10,6 @@ export * from "./chain-port.ts";
 export * from "./theme.ts";
 export * from "./models.ts";
 export * from "./cip67.ts";
+export * from "./asset-name.ts";
+export * from "./media-url.ts";
 export * from "./tx-intent.ts";

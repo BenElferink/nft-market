@@ -1,7 +1,7 @@
 import Link from "next/link";
 import {
   catalogActivity,
-  loadCatalog,
+  loadShellCatalog,
   rankCollectionsBySales,
   topSoldSales,
 } from "@aggro/indexer";
@@ -19,7 +19,7 @@ import { catalogForShell } from "@/lib/catalog-shell";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const catalog = await loadCatalog();
+  const catalog = await loadShellCatalog();
   const shell = catalogForShell(catalog);
   const listings = shell.listings;
   const collections = catalog.collections;
@@ -62,7 +62,7 @@ export default async function HomePage() {
         </div>
         <dl className="mt-8 flex flex-wrap gap-2">
           <span className="chip">
-            {compactNumber(catalog.listings.length)} listings
+            {compactNumber(catalog.listingCount ?? catalog.listings.length)} listings
           </span>
           <span className="chip">
             {compactNumber(

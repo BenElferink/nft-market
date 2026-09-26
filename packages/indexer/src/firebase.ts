@@ -1,9 +1,12 @@
+import type { Listing, Offer, Sale, CollectionRecord } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
-import type { CollectionRecord } from "@aggro/types";
+import { toShellCatalog } from "./shell.ts";
 
 const COLLECTIONS = "collections";
+const ASSETS = "assets";
 const CHAIN_SNAPSHOT = "chain/snapshot";
 const MEDIA = "media";
+const FIRESTORE_BATCH = 400;
 
 export function firebaseConfigured(): boolean {
   return Boolean(
@@ -64,6 +67,23 @@ export type MediaRecord = {
   bytes?: Uint8Array;
 };
 
+export type IndexCursor = {
+  /** Units whose Blockfrost `/assets` payload was already applied (or found empty). */
+  metaUnits: Record<string, true>;
+  /** Per-script historic tx page. `done` means the address has no older pages. */
+  addressTx: Record<string, { page: number; lastHash: string; done?: boolean }>;
+};
+
+export type AssetRecord = {
+  listing: Listing | null;
+  offers: Offer[];
+  sales: Sale[];
+};
+
+export function emptyIndexCursor(): IndexCursor {
+  return { metaUnits: {}, addressTx: {} };
+}
+
 export async function persistCollection(record: CollectionRecord): Promise<void> {
   const db = await firestore();
   if (!db) return;
@@ -81,20 +101,41 @@ function jsonClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+async function saveJsonFile(path: string, payload: unknown): Promise<boolean> {
+  const store = await bucket();
+  if (!store) return false;
+  await store.file(path).save(Buffer.from(JSON.stringify(payload)), {
+    contentType: "application/json",
+    resumable: false,
+  });
+  return true;
+}
+
+async function loadJsonFile<T>(path: string): Promise<T | null> {
+  const store = await bucket();
+  if (!store) return null;
+  try {
+    const [buf] = await store.file(path).download();
+    return JSON.parse(buf.toString("utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function persistChainSnapshot(catalog: Catalog): Promise<void> {
   const payload = jsonClone({
     listings: catalog.listings,
     offers: catalog.offers,
     sales: catalog.sales,
+    collections: catalog.collections,
+    listingCount: catalog.listings.length,
+    offerCount: catalog.offers.length,
     updatedAt: Date.now(),
   });
-  const body = JSON.stringify(payload);
-  const store = await bucket();
-  if (store) {
-    await store.file("chain/snapshot.json").save(Buffer.from(body), {
-      contentType: "application/json",
-      resumable: false,
-    });
+  const shell = jsonClone(toShellCatalog(catalog));
+  const stored = await saveJsonFile("chain/snapshot.json", payload);
+  if (stored) {
+    await saveJsonFile("chain/shell.json", shell);
     return;
   }
   const db = await firestore();
@@ -103,20 +144,66 @@ export async function persistChainSnapshot(catalog: Catalog): Promise<void> {
 }
 
 export async function fetchChainSnapshot(): Promise<Partial<Catalog> | null> {
-  const store = await bucket();
-  if (store) {
-    try {
-      const [buf] = await store.file("chain/snapshot.json").download();
-      return JSON.parse(buf.toString("utf8")) as Partial<Catalog>;
-    } catch {
-      // First run or missing object — try the old Firestore doc.
-    }
-  }
+  const fromStore = await loadJsonFile<Partial<Catalog>>("chain/snapshot.json");
+  if (fromStore) return fromStore;
   const db = await firestore();
   if (!db) return null;
   const snap = await db.doc(CHAIN_SNAPSHOT).get();
   if (!snap.exists) return null;
   return snap.data() as Partial<Catalog>;
+}
+
+export async function fetchChainShell(): Promise<Partial<Catalog> | null> {
+  const shell = await loadJsonFile<Partial<Catalog>>("chain/shell.json");
+  if (shell) return shell;
+  const full = await fetchChainSnapshot();
+  if (!full) return null;
+  return toShellCatalog({
+    listings: full.listings ?? [],
+    offers: full.offers ?? [],
+    collections: full.collections ?? [],
+    sales: full.sales ?? [],
+    listingCount: full.listingCount,
+    offerCount: full.offerCount,
+  });
+}
+
+export async function persistIndexCursor(cursor: IndexCursor): Promise<void> {
+  await saveJsonFile("chain/cursor.json", cursor);
+}
+
+export async function fetchIndexCursor(): Promise<IndexCursor | null> {
+  const stored = await loadJsonFile<IndexCursor>("chain/cursor.json");
+  if (!stored) return null;
+  return {
+    metaUnits: stored.metaUnits ?? {},
+    addressTx: stored.addressTx ?? {},
+  };
+}
+
+export async function persistAssetRecords(records: Map<string, AssetRecord>): Promise<number> {
+  const db = await firestore();
+  if (!db || records.size === 0) return 0;
+  const entries = [...records.entries()];
+  let written = 0;
+  for (let i = 0; i < entries.length; i += FIRESTORE_BATCH) {
+    const batch = db.batch();
+    const slice = entries.slice(i, i + FIRESTORE_BATCH);
+    for (const [unit, record] of slice) {
+      batch.set(db.collection(ASSETS).doc(unit.toLowerCase()), jsonClone(record));
+    }
+    await batch.commit();
+    written += slice.length;
+  }
+  return written;
+}
+
+export async function fetchAssetRecord(unit: string): Promise<AssetRecord | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(ASSETS).doc(unit.toLowerCase()).get();
+  if (!snap.exists) return null;
+  return snap.data() as AssetRecord;
 }
 
 export async function persistMediaObject(id: string, record: MediaRecord): Promise<void> {
@@ -147,4 +234,44 @@ export async function fetchMediaObject(id: string): Promise<MediaRecord | null> 
   } catch {
     return { ...meta };
   }
+}
+
+async function deleteCollectionDocs(name: string): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  let deleted = 0;
+  for (;;) {
+    const snap = await db.collection(name).limit(FIRESTORE_BATCH).get();
+    if (snap.empty) break;
+    const batch = db.batch();
+    for (const doc of snap.docs) batch.delete(doc.ref);
+    await batch.commit();
+    deleted += snap.size;
+  }
+  return deleted;
+}
+
+export async function clearFirebase(): Promise<{
+  collections: number;
+  assets: number;
+  media: number;
+  files: number;
+}> {
+  const collections = await deleteCollectionDocs(COLLECTIONS);
+  const assets = await deleteCollectionDocs(ASSETS);
+  const media = await deleteCollectionDocs(MEDIA);
+  const db = await firestore();
+  if (db) {
+    await db.doc(CHAIN_SNAPSHOT).delete().catch(() => undefined);
+  }
+  let files = 0;
+  const store = await bucket();
+  if (store) {
+    const [listed] = await store.getFiles({ autoPaginate: true });
+    for (const file of listed) {
+      await file.delete({ ignoreNotFound: true });
+      files += 1;
+    }
+  }
+  return { collections, assets, media, files };
 }

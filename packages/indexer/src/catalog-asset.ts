@@ -3,6 +3,7 @@ import { resolveChain } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 import { withListingMetadata } from "./seed.ts";
 import { listingsFromSales } from "./top-sold.ts";
+import { usesSeedCatalog } from "./store.ts";
 
 export type CatalogAsset = {
   listing: Listing;
@@ -37,7 +38,12 @@ export function catalogAsset(
   const live = catalog.listings.find(
     (item) => item.asset.unit === unit && onDesk(chain, item),
   );
-  if (live) return { listing: withListingMetadata(live), listed: true };
+  if (live) {
+    return {
+      listing: usesSeedCatalog() ? withListingMetadata(live) : live,
+      listed: true,
+    };
+  }
 
   const sale = [...(catalog.sales ?? [])]
     .filter((item) => item.asset.unit === unit && onDesk(chain, item))
@@ -74,5 +80,8 @@ export function catalogAsset(
         collectionPolicyId: unit.slice(0, 56),
       };
 
-  return { listing: withListingMetadata(stub), listed: false };
+  return {
+    listing: usesSeedCatalog() ? withListingMetadata(stub) : stub,
+    listed: false,
+  };
 }

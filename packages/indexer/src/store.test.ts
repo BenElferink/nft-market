@@ -110,4 +110,36 @@ describe("catalog store", () => {
     expect(next.title).toBe("Renamed");
     expect(getCatalog().collections.find((c) => c.policyId === HERO_POLICY)?.royaltyBps).toBe(250);
   });
+
+  it("does not fabricate CIP-25 traits on mainnet listings", () => {
+    const previous = process.env.NEXT_PUBLIC_NETWORK;
+    process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+    resetCatalog({
+      listings: [
+        {
+          id: "1",
+          venue: "aggro",
+          utxo: { txHash: "aa", index: 0 },
+          asset: {
+            policyId: "p".repeat(56),
+            assetName: "416c706861",
+            unit: `${"p".repeat(56)}416c706861`,
+          },
+          name: "Alpha",
+          image: "",
+          priceLovelace: "1000000",
+          seller: "addr",
+          collectionPolicyId: "p".repeat(56),
+        },
+      ],
+      offers: [],
+      collections: [],
+      sales: [],
+    });
+    expect(getCatalog().listings[0]?.traits).toBeUndefined();
+    expect(getCatalog().listings[0]?.description).toBeUndefined();
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
+    else process.env.NEXT_PUBLIC_NETWORK = previous;
+    resetCatalog();
+  });
 });

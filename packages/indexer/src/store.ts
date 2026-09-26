@@ -5,15 +5,19 @@ import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
 import {
+  fetchChainShell,
   fetchChainSnapshot,
   fetchCollections,
   persistChainSnapshot,
   persistCollection,
 } from "./firebase.ts";
+import { toShellCatalog } from "./shell.ts";
 
 const globalStore = globalThis as typeof globalThis & {
   __aggroCatalog?: Catalog;
   __aggroHydrate?: Promise<void>;
+  __aggroShell?: Catalog;
+  __aggroShellHydrate?: Promise<void>;
 };
 
 /** Demo listings stay on preview. Production / mainnet start empty and overlay chain. */
@@ -32,7 +36,7 @@ export function getCatalog(): Catalog {
   }
   const catalog = globalStore.__aggroCatalog;
   catalog.sales ??= [];
-  if (catalog.listings.some((listing) => !listing.traits?.length)) {
+  if (usesSeedCatalog() && catalog.listings.some((listing) => !listing.traits?.length)) {
     catalog.listings = catalog.listings.map(withListingMetadata);
   }
   attachCollectionStats(catalog);
@@ -42,6 +46,8 @@ export function getCatalog(): Catalog {
 export function resetCatalog(next: Catalog = initialCatalog()): Catalog {
   globalStore.__aggroCatalog = next;
   globalStore.__aggroHydrate = undefined;
+  globalStore.__aggroShell = undefined;
+  globalStore.__aggroShellHydrate = undefined;
   return next;
 }
 
@@ -76,6 +82,25 @@ function mergeListings(current: Listing[], incoming: Listing[] | undefined): Lis
   return [...map.values()];
 }
 
+function applyChainSnapshot(catalog: Catalog, chain: Partial<Catalog>): void {
+  if (usesSeedCatalog()) {
+    catalog.listings = mergeListings(catalog.listings, chain.listings).map(withListingMetadata);
+    catalog.offers = mergeById(catalog.offers, chain.offers);
+    catalog.sales = mergeById(catalog.sales ?? [], chain.sales);
+    if (chain.collections?.length) mergeCollections(catalog, chain.collections);
+    return;
+  }
+  catalog.listings = chain.listings ?? [];
+  catalog.offers = chain.offers ?? [];
+  catalog.sales = chain.sales ?? [];
+  if (chain.collections?.length) {
+    catalog.collections = [];
+    mergeCollections(catalog, chain.collections);
+  }
+  catalog.listingCount = chain.listingCount ?? catalog.listings.length;
+  catalog.offerCount = chain.offerCount ?? catalog.offers.length;
+}
+
 async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
   try {
     const [cms, chain] = await Promise.race([
@@ -84,17 +109,8 @@ async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
         throw new Error("firebase hydrate timeout");
       }),
     ]);
+    if (chain) applyChainSnapshot(catalog, chain);
     if (cms.length) mergeCollections(catalog, cms);
-    if (!chain) return;
-    if (usesSeedCatalog()) {
-      catalog.listings = mergeListings(catalog.listings, chain.listings).map(withListingMetadata);
-      catalog.offers = mergeById(catalog.offers, chain.offers);
-      catalog.sales = mergeById(catalog.sales ?? [], chain.sales);
-      return;
-    }
-    catalog.listings = (chain.listings ?? []).map(withListingMetadata);
-    catalog.offers = chain.offers ?? [];
-    catalog.sales = chain.sales ?? [];
   } catch {
     // Chain + in-memory seed remain the source of truth when Firebase is down.
   }
@@ -110,6 +126,39 @@ export async function loadCatalog(): Promise<Catalog> {
   globalStore.__aggroHydrate ??= hydrateFromFirebase(catalog);
   await globalStore.__aggroHydrate;
   return getCatalog();
+}
+
+/** Capped snapshot for the chrome (header, activity drawer, homepage). Avoids 50k-ask JSON. */
+export async function loadShellCatalog(): Promise<Catalog> {
+  globalStore.__aggroShellHydrate ??= (async () => {
+    try {
+      const shell = await Promise.race([
+        fetchChainShell(),
+        timeoutMs(12_000).then(() => {
+          throw new Error("firebase shell timeout");
+        }),
+      ]);
+      if (shell && (shell.listings?.length || shell.listingCount || shell.collections?.length || shell.sales?.length)) {
+        globalStore.__aggroShell = {
+          listings: shell.listings ?? [],
+          offers: shell.offers ?? [],
+          collections: shell.collections ?? [],
+          sales: shell.sales ?? [],
+          listingCount: shell.listingCount,
+          offerCount: shell.offerCount,
+        };
+        return;
+      }
+    } catch {
+      // Fall through to the full snapshot, then cap it.
+    }
+    const full = await loadCatalog();
+    globalStore.__aggroShell = toShellCatalog(full);
+  })();
+  await globalStore.__aggroShellHydrate;
+  const shell = globalStore.__aggroShell ?? toShellCatalog(getCatalog());
+  attachCollectionStats(shell);
+  return shell;
 }
 
 export function upsertCollection(update: CollectionRecord): CollectionRecord {

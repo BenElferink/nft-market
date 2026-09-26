@@ -10,7 +10,7 @@ import {
   VENUE_ADDRESSES,
 } from "@aggro/types";
 
-/** Minimal JSON-decoded datums as Blockfrost would return after our indexer maps CBOR. */
+/** Minimal JSON-decoded datums. Blockfrost `inline_datum` is CBOR hex; adapters map that first. */
 export const jpgV2ListingFixture: RawUtxo = {
   address: VENUE_ADDRESSES["jpg-v2"],
   txHash: "a".repeat(64),

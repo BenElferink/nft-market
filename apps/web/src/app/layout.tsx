@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { loadCatalog, catalogActivity } from "@aggro/indexer";
+import { loadShellCatalog, catalogActivity } from "@aggro/indexer";
 import {
   SITE_DESCRIPTION,
   SITE_HEADLINE,
@@ -72,7 +72,7 @@ function websiteJsonLd(origin: string): string {
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const catalog = await loadCatalog();
+  const catalog = await loadShellCatalog();
   const origin = await siteOrigin();
   const shell = catalogForShell(catalog);
   return (
@@ -94,7 +94,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
         <Providers
-          collections={catalog.collections}
+          collections={shell.collections}
           listings={shell.listings}
           events={catalogActivity(shell)}
         >

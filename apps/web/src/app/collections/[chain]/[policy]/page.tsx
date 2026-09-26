@@ -34,13 +34,20 @@ export default async function CollectionPage({
   const chain = requireUrlChain(chainSegment);
   const catalog = await loadCatalog();
   const collection = catalog.collections.find((item) => item.policyId === policy && onDesk(item, chain));
+  const listings = catalog.listings.filter((item) => item.collectionPolicyId === policy && onDesk(item, chain));
+  const offers = catalog.offers.filter((item) => item.policyId === policy && onDesk(item, chain));
+  const sales = (catalog.sales ?? []).filter((item) => item.collectionPolicyId === policy && onDesk(item, chain));
   if (!collection) notFound();
   return (
     <CollectionDesk
       collection={collection}
-      listings={catalog.listings.filter((item) => item.collectionPolicyId === policy && onDesk(item, chain))}
-      offers={catalog.offers.filter((item) => item.policyId === policy && onDesk(item, chain))}
-      events={activityForCollection(catalogActivity(catalog), policy, chain)}
+      listings={listings}
+      offers={offers}
+      events={activityForCollection(
+        catalogActivity({ listings, offers, sales, collections: [collection] }),
+        policy,
+        chain,
+      )}
     />
   );
 }

@@ -13,7 +13,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { matchesChain } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
-import { ChainBadge } from "@/components/venue-badge";
+import { ChainBadge, VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
 const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
@@ -80,6 +80,7 @@ export function ActivityRow({
         >
           {KIND_LABEL[event.kind]}
         </span>
+        <VenueBadge venue={event.venue} />
         {showChain ? <ChainBadge chain={event.chain} /> : null}
       </div>
     </>

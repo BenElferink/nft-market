@@ -131,6 +131,7 @@ describe("ActivityFeed", () => {
       "2d ago",
     ]);
     expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getAllByTestId("venue-badge")[0]).toHaveAttribute("data-venue", "aggro");
   });
 
   it("can omit chain filter and badges", () => {
@@ -138,6 +139,7 @@ describe("ActivityFeed", () => {
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("activity-kind")).toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-venue", "aggro");
   });
 
   it("truncates a long label and keeps a 40px thumb", () => {

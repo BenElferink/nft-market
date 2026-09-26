@@ -23,5 +23,6 @@ describe("MarketActivity", () => {
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.getByTestId("market-activity").querySelector("[data-testid=chain-badge]")).toBeNull();
     expect(screen.getByTestId("activity-kind")).toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
   });
 });

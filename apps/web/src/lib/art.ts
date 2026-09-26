@@ -1,3 +1,5 @@
+import { rewriteMediaUrl } from "@aggro/types";
+
 export type ArtKind = "token" | "banner" | "logo";
 
 export function fnv1a(input: string): number {
@@ -38,7 +40,7 @@ export function mediaSrc(image: string | undefined, seed: string, kind: ArtKind 
       image.startsWith("data:") ||
       image.startsWith("/"))
   ) {
-    return image;
+    return rewriteMediaUrl(image);
   }
   return artPath(seed, kind);
 }

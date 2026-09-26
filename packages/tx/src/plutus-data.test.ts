@@ -1,4 +1,6 @@
 import { Data } from "@evolution-sdk/evolution";
+import { hexToBytes } from "./hex.ts";
+import { normalizeMarketDatum } from "./market-datum.ts";
 import { describe, expect, it } from "vitest";
 import {
   askDatum,
@@ -56,5 +58,22 @@ describe("Aggro Plutus datums", () => {
     expect(bidRedeemer.cancel().index).toBe(0n);
     expect(bidRedeemer.reject().index).toBe(1n);
     expect(bidRedeemer.accept().index).toBe(2n);
+  });
+});
+
+describe("marketplace CBOR datums", () => {
+  it("maps a payout constructor onto listing price JSON", () => {
+    const payout = new Data.Constr({
+      index: 0n,
+      fields: [hexToBytes(seller), 42_000_000n],
+    });
+    const encoded = new Data.Constr({
+      index: 0n,
+      fields: [[payout], hexToBytes(seller)],
+    });
+    const mapped = normalizeMarketDatum(Data.toCBORHex(encoded));
+    expect(mapped.price).toBe("42000000");
+    expect(mapped.payouts?.[0]?.amount).toBe("42000000");
+    expect(mapped.owner).toMatch(/^addr/);
   });
 });

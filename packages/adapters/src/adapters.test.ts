@@ -27,6 +27,14 @@ describe("venue adapters", () => {
     expect(listing?.seller).not.toBe(jpgV2ListingFixture.address);
   });
 
+  it("decodes a listing price from Blockfrost inline_datum CBOR", () => {
+    const listing = adapters["jpg-v2"].decodeListing({
+      ...jpgV2ListingFixture,
+      datum: "d8799f9fd8799f1a0280de80ffffff",
+    });
+    expect(listing?.priceLovelace).toBe("42000000");
+  });
+
   it("builds a JPG buy that does not rewrite third-party payouts", () => {
     const listing = adapters["jpg-v3"].decodeListing(jpgV3ListingFixture);
     expect(listing).not.toBeNull();

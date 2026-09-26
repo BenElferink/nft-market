@@ -13,7 +13,7 @@ describe("generative art", () => {
   it("keeps remote and generated media urls", () => {
     expect(mediaSrc("/api/art/abc?kind=token", "abc")).toBe("/api/art/abc?kind=token");
     expect(mediaSrc("/demo/clip.webm", "abc")).toBe("/demo/clip.webm");
-    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("ipfs://QmHash");
+    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("https://ipfs.io/ipfs/QmHash");
     expect(mediaSrc(undefined, "seed", "banner")).toBe("/api/art/seed?kind=banner");
   });
 });

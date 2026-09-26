@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { assetMarketStory, catalogAsset, loadCatalog } from "@aggro/indexer";
+import { assetMarketStory, loadAssetPage } from "@aggro/indexer";
 import { adapters } from "@aggro/adapters";
 import { collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
 import { assetPath, collectionPath, SITE_DESCRIPTION, venueCan } from "@aggro/types";
@@ -24,8 +24,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { chain: chainSegment, unit } = await params;
   const chain = requireUrlChain(chainSegment);
-  const catalog = await loadCatalog();
-  const resolved = catalogAsset(catalog, unit, chain);
+  const { resolved } = await loadAssetPage(unit, chain);
   if (!resolved) return pageMetadata({ title: "Not found" });
   return await pageMetadata({
     title: resolved.listing.name,
@@ -45,8 +44,7 @@ export default async function AssetPage({
   const { chain: chainSegment, unit } = await params;
   const chain = requireUrlChain(chainSegment);
   const { migrate } = await searchParams;
-  const catalog = await loadCatalog();
-  const resolved = catalogAsset(catalog, unit, chain);
+  const { catalog, resolved } = await loadAssetPage(unit, chain);
   if (!resolved) notFound();
   const { listing, listed } = resolved;
   const collection = catalog.collections.find(
