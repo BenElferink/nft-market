@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
+import { send } from "@vercel/queue";
+import { INDEXER_TOPIC, type IndexerJob } from "@aggro/indexer";
 import { readAppNetwork } from "@aggro/tx";
-import { runIndexer } from "@aggro/indexer";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 10;
 
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
@@ -17,7 +18,19 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
   }
-  const result = await runIndexer();
-  console.info("[cron/index]", network, result);
-  return NextResponse.json(result);
+  try {
+    const { messageId } = await send<IndexerJob>(
+      INDEXER_TOPIC,
+      { type: "start" },
+      { idempotencyKey: `indexer-start-${Math.floor(Date.now() / 120_000)}` },
+    );
+    console.info("[cron/index] queued", network, messageId);
+    return NextResponse.json({ queued: true, messageId });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "DuplicateMessageError") {
+      return NextResponse.json({ queued: true, duplicate: true });
+    }
+    throw error;
+  }
 }

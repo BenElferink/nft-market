@@ -7,7 +7,7 @@ import {
 } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 
-function cmsFields(record: CollectionRecord): Pick<
+export function cmsFields(record: CollectionRecord): Pick<
   CollectionRecord,
   "title" | "description" | "logo" | "banner" | "socials" | "ownerAddress" | "royaltyBps"
 > {
@@ -19,6 +19,80 @@ function cmsFields(record: CollectionRecord): Pick<
     socials: record.socials,
     ownerAddress: record.ownerAddress,
     royaltyBps: record.royaltyBps,
+  };
+}
+
+/** Owner CMS write: keep indexer floor/volume/counts from the live collection doc. */
+export function mergeCollectionCms(
+  existing: CollectionRecord | undefined,
+  cms: CollectionRecord,
+): CollectionRecord {
+  const base = existing ?? cms;
+  return {
+    ...base,
+    ...cmsFields(cms),
+    chain: cms.chain ?? existing?.chain ?? "cardano",
+    policyId: cms.policyId,
+    logo: cms.logo || existing?.logo || "",
+    banner: cms.banner || existing?.banner || "",
+    floorLovelace: existing?.floorLovelace ?? cms.floorLovelace,
+    bestBidLovelace: existing?.bestBidLovelace ?? cms.bestBidLovelace,
+    assetCount: existing?.assetCount ?? cms.assetCount,
+    onChainAssetCount: existing?.onChainAssetCount ?? cms.onChainAssetCount,
+    metadataStandard: existing?.metadataStandard ?? cms.metadataStandard,
+    firstMintAt: existing?.firstMintAt ?? cms.firstMintAt,
+    lastMintAt: existing?.lastMintAt ?? cms.lastMintAt,
+    policyLocked: existing?.policyLocked ?? cms.policyLocked,
+    volumeLovelace: existing?.volumeLovelace ?? cms.volumeLovelace,
+  };
+}
+
+export function collectionStub(policyId: string, listing?: Listing, sale?: Sale): CollectionRecord {
+  const names = [listing?.name, sale?.name].filter((name): name is string => Boolean(name));
+  const image = listing?.image || sale?.image || "";
+  return {
+    policyId,
+    chain: listing?.chain ?? sale?.chain ?? "cardano",
+    title: titleFromNames(names, policyId),
+    description: "",
+    logo: image || `/api/art/${encodeURIComponent(policyId)}?kind=logo`,
+    banner: `/api/art/${encodeURIComponent(`${policyId}-banner`)}?kind=banner`,
+    socials: { twitter: DEFAULT_COLLECTION_TWITTER },
+    ownerAddress: DEFAULT_COLLECTION_OWNER,
+    floorLovelace: listing ? floorOf([listing]) : undefined,
+  };
+}
+
+export type CollectionDerived = Pick<
+  CollectionRecord,
+  | "floorLovelace"
+  | "bestBidLovelace"
+  | "volumeLovelace"
+  | "assetCount"
+  | "onChainAssetCount"
+  | "metadataStandard"
+  | "firstMintAt"
+  | "lastMintAt"
+  | "policyLocked"
+  | "logo"
+>;
+
+export function mergeCollectionDerived(
+  existing: CollectionRecord,
+  derived: Partial<CollectionDerived>,
+): CollectionRecord {
+  return {
+    ...existing,
+    floorLovelace: "floorLovelace" in derived ? derived.floorLovelace || undefined : existing.floorLovelace,
+    bestBidLovelace: "bestBidLovelace" in derived ? derived.bestBidLovelace || undefined : existing.bestBidLovelace,
+    volumeLovelace: derived.volumeLovelace ?? existing.volumeLovelace,
+    assetCount: derived.assetCount ?? existing.assetCount,
+    onChainAssetCount: derived.onChainAssetCount ?? existing.onChainAssetCount,
+    metadataStandard: derived.metadataStandard ?? existing.metadataStandard,
+    firstMintAt: derived.firstMintAt ?? existing.firstMintAt,
+    lastMintAt: derived.lastMintAt ?? existing.lastMintAt,
+    policyLocked: derived.policyLocked ?? existing.policyLocked,
+    logo: existing.logo || derived.logo || existing.logo,
   };
 }
 

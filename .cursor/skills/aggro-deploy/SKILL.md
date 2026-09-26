@@ -16,7 +16,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 
 ## Do not
 
-- Do not run `cardano-node` on Vercel or as a required production service. Default index is **Vercel Cron + Blockfrost**.
+- Do not run `cardano-node` on Vercel or as a required production service. Default index is **Vercel Cron → Vercel Queue (`indexer`) → Blockfrost**, writing per-item Firestore docs.
 - Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel. Use `BLOCKFROST_PROJECT_ID_MAINNET` when `NEXT_PUBLIC_NETWORK=mainnet`.
 - Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env. They are compile-time (`packages/types/src/constants.ts`) and Aiken parameters.
 - Do not point a mainnet deploy at preview Blockfrost. `blockfrostProjectId` selects by network; still scope Vercel env to Production vs Preview.
@@ -28,11 +28,11 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - `CRON_SECRET` — mandatory on mainnet (`/api/cron/index` 503 without it)
 - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 
-Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/registry are derived from the blueprint). Firebase Admin is required on Vercel so chain snapshots survive across serverless instances.
+Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/registry are derived from the blueprint). Firebase Admin is required on Vercel so listings/offers/sales and `index/home` survive across serverless instances. Collection CMS (title, royalty, socials) is the same `collections/{policyId}` document; the indexer only patches floor/volume.
 
 ## Vercel
 
-Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`0 0 * * 0` weekly). A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
+Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`0 0 * * 0` weekly) and only enqueues the `indexer` queue. The consumer is `src/app/api/queues/indexer/route.ts`. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
 
 ## Sign
 
@@ -40,7 +40,7 @@ Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/
 
 ## Indexer
 
-`defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**. Production never serves the demo seed catalog.
+`defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**. Production never serves the demo seed catalog. Storefront reads `index/home` and per-policy/unit queries — never a full snapshot hydrate.
 
 Node+Kupo (Demeter/Fly) only if Blockfrost 429s — see deploy.md. Not required to ship.
 

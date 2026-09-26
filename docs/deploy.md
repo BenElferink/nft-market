@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router + Cron live here; Edge is **not** used (`firebase-admin` and Evolution need Node) |
 | **Node 20** + **pnpm 10.17.1** | Yes | npm/yarn | Lockfile and `packageManager` field are pnpm |
 
-Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `0 0 * * 0` (Sunday 00:00 UTC). Trigger `/api/cron/index` with `CRON_SECRET` when you need a scan sooner.
+Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `0 0 * * 0` (Sunday 00:00 UTC). That route only **enqueues** `{ type: "start" }` on the `indexer` Vercel Queue. Trigger `/api/cron/index` with `CRON_SECRET` when you need a scan sooner. `pnpm indexer` drains the same job handlers in-process.
 
 ### Cardano chain reads (no node)
 
@@ -53,7 +53,7 @@ Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `0 0 * * 0` 
 
 | Component | Needed? | Alternatives | Why this |
 | --- | --- | --- | --- |
-| **Firebase Admin** (Firestore + Storage) | No. Seed catalog + generated art work without it | Postgres, S3, only on-chain metadata | Collection title/royalty/socials and scanned logo/banner uploads. Listings and offers are **never** stored as source of truth in Firebase |
+| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** Per-item listings/offers/sales, CIP-25 asset cache, collection CMS, `index/home` rollup | Postgres | Owner-editable collection settings live on the same `collections/{policyId}` doc as indexer floor/volume. Pages read `index/home` or point queries — not a giant snapshot JSON |
 
 ### Wallets, txs, compilers (in the repo, not hosted)
 
@@ -98,7 +98,7 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Mainnet project id from [blockfrost.io](https://blockfrost.io) |
 | `CRON_SECRET` | Long random string. **Required on mainnet** — the cron route returns 503 without it |
 | `MARKET_ADDRESSES` | Optional extra script bech32. Ask/Bid/registry for this network are already derived from the blueprint |
-| `FIREBASE_*` | **Required on Vercel** so each serverless instance can load the last chain snapshot. Also CMS + media. |
+| `FIREBASE_*` | **Required on Vercel** so the queue consumer can write listings/offers/sales and `index/home`. Also CMS + media. |
 
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 
@@ -106,7 +106,9 @@ Do **not** put a preview Blockfrost key in Production. The code will ignore `BLO
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` once a week (`0 0 * * 0` in `apps/web/vercel.json`). Trigger that route with the bearer token when you need a scan off-schedule.
+Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` once a week (`0 0 * * 0` in `apps/web/vercel.json`). That handler only `send("indexer", { type: "start" })`. The consumer is `src/app/api/queues/indexer/route.ts` (`queue/v2beta` trigger, 60s slices). Trigger the cron route with the bearer token when you need a scan off-schedule.
+
+Deploy Firestore composite indexes once: `firebase deploy --only firestore:indexes` from `firestore.indexes.json` (wallet/collection queries: seller, sellerStake, policy + listedAt/price).
 
 Local:
 
@@ -127,7 +129,7 @@ Do these in order.
 2. Push `main` to `benelferink/nft-market`. Wait for Actions.
 3. Create the Vercel project (section 2) and set Production env (section 3).
 4. First Production deploy. Confirm `https://<project>.vercel.app` loads.
-5. Confirm cron: Vercel → Project → Cron Jobs, or `GET /api/cron/index` with the bearer token. Response is `{ scanned, listings }` or `{ skipped: true }` if the Blockfrost key is missing.
+5. Confirm cron: Vercel → Project → Cron Jobs, or `GET /api/cron/index` with the bearer token. Response is `{ queued: true }` (or `{ skipped: true }` from the queue consumer if Blockfrost/Firebase is missing). Watch the `indexer` queue until `index/home` is written.
 6. Connect a **mainnet** CIP-30 wallet. A preview wallet is rejected (`walletNetworkError`).
 7. Open a known third-party listing (addresses in `VENUE_ADDRESSES`). Holdings on `/wallet/cardano/<addr>` need Blockfrost.
 8. Collection settings and media: only after Firebase Admin env is set.
@@ -145,11 +147,11 @@ When the cron 429s or you need Kupo’s full script-address view:
 
 1. **Demeter.run** managed node+Kupo, or a **Fly.io** machine with `cardano-node` + Kupo on **mainnet**.
 2. Watch Aggro script addresses **and** third-party addresses (including JPG Store).
-3. Run `pnpm indexer` (`apps/indexer` → `packages/indexer` tsx worker) with the same `NEXT_PUBLIC_NETWORK=mainnet`, Blockfrost **or** your Kupo adapter (Kupo is not wired today — today the worker is still Blockfrost). If you add Kupo, keep it behind the same `runIndexer` entry.
-4. Same Firebase project as the web app if you persist snapshots.
+3. Run `pnpm indexer` (`packages/indexer` tsx worker) with the same `NEXT_PUBLIC_NETWORK=mainnet`, Blockfrost **or** your Kupo adapter (Kupo is not wired today — today the worker still uses Blockfrost and the same Firestore job handlers). If you add Kupo, keep it behind the same `runIndexer` entry.
+4. Same Firebase project as the web app. The worker writes per-item docs and `index/home`, not `chain/snapshot.json`.
 5. You can disable the Vercel cron if the worker is the indexer.
 
-Until Kupo is implemented, this worker is the same Blockfrost scan as the cron, useful only as a process that is not tied to Vercel’s schedule.
+Until Kupo is implemented, this worker is the same Blockfrost scan as the queue consumer, useful as a process that is not tied to Vercel’s schedule.
 
 ---
 

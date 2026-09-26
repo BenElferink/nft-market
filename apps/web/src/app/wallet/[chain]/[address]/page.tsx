@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { loadCatalog } from "@aggro/indexer";
+import { loadCollections, loadWalletListings } from "@aggro/indexer";
 import { chainFromAddress, walletPath } from "@aggro/types";
 import { WalletDesk } from "@/components/wallet-desk";
 import { onDesk, requireUrlChain } from "@/lib/chain-route";
@@ -36,13 +36,13 @@ export default async function WalletPage({
   const chain = requireUrlChain(chainSegment);
   const address = sanitizeAddress(decodeURIComponent(raw));
   if (!address || chainFromAddress(address) !== chain) notFound();
-  const catalog = await loadCatalog();
+  const [listings, collections] = await Promise.all([loadWalletListings(address), loadCollections()]);
   return (
     <WalletDesk
       address={address}
       chain={chain}
-      listings={catalog.listings.filter((item) => onDesk(item, chain))}
-      collections={catalog.collections.filter((item) => onDesk(item, chain))}
+      listings={listings.filter((item) => onDesk(item, chain))}
+      collections={collections.filter((item) => onDesk(item, chain))}
     />
   );
 }

@@ -5,13 +5,20 @@ import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
 import {
-  fetchChainShell,
-  fetchChainSnapshot,
+  fetchCollection,
   fetchCollections,
-  persistChainSnapshot,
+  fetchHome,
+  fetchListingsByPolicy,
+  fetchListingsBySeller,
+  fetchListingsByStake,
+  fetchOffersByPolicy,
+  fetchRecentListings,
+  fetchRecentOffers,
+  fetchSalesByPolicy,
   persistCollection,
 } from "./firebase.ts";
 import { toShellCatalog } from "./shell.ts";
+import { sellerStakeOf } from "./stake.ts";
 
 const globalStore = globalThis as typeof globalThis & {
   __aggroCatalog?: Catalog;
@@ -51,114 +58,156 @@ export function resetCatalog(next: Catalog = initialCatalog()): Catalog {
   return next;
 }
 
-function mergeCollections(catalog: Catalog, incoming: CollectionRecord[]): void {
-  for (const record of incoming) {
-    const idx = catalog.collections.findIndex((c) => c.policyId === record.policyId);
-    if (idx >= 0) catalog.collections[idx] = { ...catalog.collections[idx], ...record };
-    else catalog.collections.push(record);
-  }
-}
-
-function mergeById<T extends { id: string }>(current: T[], incoming: T[] | undefined): T[] {
-  if (!incoming?.length) return current;
-  const map = new Map(current.map((item) => [item.id, item]));
-  for (const item of incoming) map.set(item.id, item);
-  return [...map.values()];
-}
-
-function mergeListings(current: Listing[], incoming: Listing[] | undefined): Listing[] {
-  if (!incoming?.length) return current;
-  const map = new Map(current.map((item) => [item.id, item]));
-  for (const item of incoming) {
-    const prev = map.get(item.id);
-    map.set(item.id, {
-      ...(prev ?? item),
-      ...item,
-      image: item.image || prev?.image || "",
-      files: item.files?.length ? item.files : prev?.files,
-      listedAt: item.listedAt ?? prev?.listedAt,
-    });
-  }
-  return [...map.values()];
-}
-
-function applyChainSnapshot(catalog: Catalog, chain: Partial<Catalog>): void {
-  if (usesSeedCatalog()) {
-    catalog.listings = mergeListings(catalog.listings, chain.listings).map(withListingMetadata);
-    catalog.offers = mergeById(catalog.offers, chain.offers);
-    catalog.sales = mergeById(catalog.sales ?? [], chain.sales);
-    if (chain.collections?.length) mergeCollections(catalog, chain.collections);
-    return;
-  }
-  catalog.listings = chain.listings ?? [];
-  catalog.offers = chain.offers ?? [];
-  catalog.sales = chain.sales ?? [];
-  if (chain.collections?.length) {
-    catalog.collections = [];
-    mergeCollections(catalog, chain.collections);
-  }
-  catalog.listingCount = chain.listingCount ?? catalog.listings.length;
-  catalog.offerCount = chain.offerCount ?? catalog.offers.length;
-}
-
-async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
-  try {
-    const [cms, chain] = await Promise.race([
-      Promise.all([fetchCollections(), fetchChainSnapshot()]),
-      timeoutMs(20_000).then(() => {
-        throw new Error("firebase hydrate timeout");
-      }),
-    ]);
-    if (chain) applyChainSnapshot(catalog, chain);
-    if (cms.length) mergeCollections(catalog, cms);
-  } catch {
-    // Chain + in-memory seed remain the source of truth when Firebase is down.
-  }
-}
-
 function timeoutMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Overlay Firebase CMS + last chain snapshot. Chain scans stay on cron (`runIndexer`). */
-export async function loadCatalog(): Promise<Catalog> {
-  const catalog = getCatalog();
-  globalStore.__aggroHydrate ??= hydrateFromFirebase(catalog);
-  await globalStore.__aggroHydrate;
-  return getCatalog();
+function homeToCatalog(home: NonNullable<Awaited<ReturnType<typeof fetchHome>>>): Catalog {
+  return {
+    listings: home.listings,
+    offers: home.offers,
+    collections: home.collections,
+    sales: home.sales,
+    listingCount: home.listingCount,
+    offerCount: home.offerCount,
+    collectionBidCount: home.collectionBidCount,
+    topSold: home.topSold,
+    topCollections: home.topCollections,
+  };
 }
 
-/** Capped snapshot for the chrome (header, activity drawer, homepage). Avoids 50k-ask JSON. */
+/** Seed catalog, or the home rollup (never a full 50k listing hydrate). */
+export async function loadCatalog(): Promise<Catalog> {
+  if (usesSeedCatalog()) {
+    const catalog = getCatalog();
+    globalStore.__aggroHydrate ??= (async () => {
+      try {
+        const cms = await Promise.race([
+          fetchCollections(),
+          timeoutMs(12_000).then(() => {
+            throw new Error("firebase cms timeout");
+          }),
+        ]);
+        if (cms.length) {
+          for (const record of cms) {
+            const idx = catalog.collections.findIndex((c) => c.policyId === record.policyId);
+            if (idx >= 0) catalog.collections[idx] = { ...catalog.collections[idx], ...record };
+            else catalog.collections.push(record);
+          }
+        }
+      } catch {
+        // Seed remains the source of truth when Firebase is down.
+      }
+    })();
+    await globalStore.__aggroHydrate;
+    return getCatalog();
+  }
+  try {
+    const home = await Promise.race([
+      fetchHome(),
+      timeoutMs(12_000).then(() => {
+        throw new Error("firebase home timeout");
+      }),
+    ]);
+    if (home) return homeToCatalog(home);
+  } catch {
+    // Empty production catalog when the rollup is missing.
+  }
+  return emptyCatalog();
+}
+
+/** Capped homepage + chrome. Production reads `index/home` only. */
 export async function loadShellCatalog(): Promise<Catalog> {
+  if (usesSeedCatalog()) {
+    return toShellCatalog(await loadCatalog());
+  }
   globalStore.__aggroShellHydrate ??= (async () => {
     try {
-      const shell = await Promise.race([
-        fetchChainShell(),
+      const home = await Promise.race([
+        fetchHome(),
         timeoutMs(12_000).then(() => {
-          throw new Error("firebase shell timeout");
+          throw new Error("firebase home timeout");
         }),
       ]);
-      if (shell && (shell.listings?.length || shell.listingCount || shell.collections?.length || shell.sales?.length)) {
-        globalStore.__aggroShell = {
-          listings: shell.listings ?? [],
-          offers: shell.offers ?? [],
-          collections: shell.collections ?? [],
-          sales: shell.sales ?? [],
-          listingCount: shell.listingCount,
-          offerCount: shell.offerCount,
-        };
+      if (home) {
+        globalStore.__aggroShell = homeToCatalog(home);
         return;
       }
     } catch {
-      // Fall through to the full snapshot, then cap it.
+      // Empty shell when Firebase is down.
     }
-    const full = await loadCatalog();
-    globalStore.__aggroShell = toShellCatalog(full);
+    globalStore.__aggroShell = emptyCatalog();
   })();
   await globalStore.__aggroShellHydrate;
-  const shell = globalStore.__aggroShell ?? toShellCatalog(getCatalog());
-  attachCollectionStats(shell);
-  return shell;
+  return globalStore.__aggroShell ?? emptyCatalog();
+}
+
+export async function loadCollections(): Promise<CollectionRecord[]> {
+  if (usesSeedCatalog()) return (await loadCatalog()).collections;
+  try {
+    return await fetchCollections();
+  } catch {
+    return [];
+  }
+}
+
+export async function loadCollectionDesk(policyId: string, chain?: ChainId): Promise<{
+  collection: CollectionRecord | undefined;
+  listings: Listing[];
+  offers: Catalog["offers"];
+  sales: Catalog["sales"];
+}> {
+  const desk = chain ? resolveChain(chain) : undefined;
+  const onDesk = (item: { chain?: ChainId }) => !desk || resolveChain(item.chain) === desk;
+  if (usesSeedCatalog()) {
+    const catalog = await loadCatalog();
+    return {
+      collection: catalog.collections.find((item) => item.policyId === policyId && onDesk(item)),
+      listings: catalog.listings.filter((item) => item.collectionPolicyId === policyId && onDesk(item)),
+      offers: catalog.offers.filter((item) => item.policyId === policyId && onDesk(item)),
+      sales: (catalog.sales ?? []).filter((item) => item.collectionPolicyId === policyId && onDesk(item)),
+    };
+  }
+  const [collection, listings, offers, sales] = await Promise.all([
+    fetchCollection(policyId),
+    fetchListingsByPolicy(policyId),
+    fetchOffersByPolicy(policyId),
+    fetchSalesByPolicy(policyId),
+  ]);
+  return {
+    collection: collection && onDesk(collection) ? collection : undefined,
+    listings: listings.filter(onDesk),
+    offers: offers.filter(onDesk),
+    sales: sales.filter(onDesk),
+  };
+}
+
+export async function loadWalletListings(address: string): Promise<Listing[]> {
+  if (usesSeedCatalog()) {
+    return (await loadCatalog()).listings;
+  }
+  const [bySeller, byStake] = await Promise.all([
+    fetchListingsBySeller(address),
+    fetchListingsByStake(sellerStakeOf(address) ?? address),
+  ]);
+  const map = new Map<string, Listing>();
+  for (const listing of [...bySeller, ...byStake]) map.set(listing.id, listing);
+  return [...map.values()];
+}
+
+export async function loadRecentListings(limit: number): Promise<Listing[]> {
+  if (usesSeedCatalog()) {
+    const catalog = await loadCatalog();
+    return catalog.listings.slice(0, limit);
+  }
+  return fetchRecentListings(limit);
+}
+
+export async function loadRecentOffers(limit: number): Promise<Catalog["offers"]> {
+  if (usesSeedCatalog()) {
+    return (await loadCatalog()).offers.slice(0, limit);
+  }
+  return fetchRecentOffers(limit);
 }
 
 export function upsertCollection(update: CollectionRecord): CollectionRecord {
@@ -170,22 +219,9 @@ export function upsertCollection(update: CollectionRecord): CollectionRecord {
 }
 
 export async function saveCollection(update: CollectionRecord): Promise<CollectionRecord> {
-  const saved = upsertCollection(update);
-  try {
-    await persistCollection(saved);
-  } catch {
-    // In-memory write still succeeded.
-  }
+  const saved = await persistCollection(update);
+  upsertCollection(saved);
   return saved;
-}
-
-export async function saveChainSnapshot(catalog: Catalog = getCatalog()): Promise<void> {
-  try {
-    await persistChainSnapshot(catalog);
-  } catch (error) {
-    console.error("[indexer] persistChainSnapshot failed", error);
-    throw error;
-  }
 }
 
 export function listingsForPolicy(policyId: string, chain?: ChainId): Listing[] {
@@ -200,4 +236,16 @@ export function collectionByPolicy(policyId: string, chain?: ChainId): Collectio
   return getCatalog().collections.find(
     (collection) => collection.policyId === policyId && (!desk || resolveChain(collection.chain) === desk),
   );
+}
+
+export async function loadCollectionByPolicy(
+  policyId: string,
+  chain?: ChainId,
+): Promise<CollectionRecord | undefined> {
+  const desk = chain ? resolveChain(chain) : undefined;
+  if (usesSeedCatalog()) return collectionByPolicy(policyId, chain);
+  const record = await fetchCollection(policyId);
+  if (!record) return undefined;
+  if (desk && resolveChain(record.chain) !== desk) return undefined;
+  return record;
 }

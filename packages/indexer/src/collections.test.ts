@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { synthesizeCollections } from "./collections.ts";
+import { synthesizeCollections, mergeCollectionCms } from "./collections.ts";
 import { emptyCatalog } from "./seed.ts";
 import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
 
@@ -50,5 +50,26 @@ describe("synthesizeCollections", () => {
     expect(row?.floorLovelace).toBe("40000000");
     expect(row?.logo).toBe("logo.png");
     expect(row?.description).toBe("CMS");
+  });
+
+  it("owner CMS merge does not clobber derived stats", () => {
+    const policy = "ab".repeat(28);
+    const existing = {
+      policyId: policy,
+      title: "SpaceBudz",
+      description: "CMS",
+      logo: "logo.png",
+      banner: "banner.png",
+      socials: { twitter: "spacebudz" },
+      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      royaltyBps: 200,
+      floorLovelace: "40000000",
+      volumeLovelace: "120000000",
+    };
+    const saved = mergeCollectionCms(existing, { ...existing, title: "Renamed", floorLovelace: "1" });
+    expect(saved.title).toBe("Renamed");
+    expect(saved.floorLovelace).toBe("40000000");
+    expect(saved.volumeLovelace).toBe("120000000");
+    expect(saved.royaltyBps).toBe(200);
   });
 });

@@ -1,0 +1,60 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "collectionPolicyId", "order": "ASCENDING" },
+        { "fieldPath": "listedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "collectionPolicyId", "order": "ASCENDING" },
+        { "fieldPath": "priceNum", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "seller", "order": "ASCENDING" },
+        { "fieldPath": "listedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "sellerStake", "order": "ASCENDING" },
+        { "fieldPath": "listedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "listings",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "needsMeta", "order": "ASCENDING" },
+        { "fieldPath": "listedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sales",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "collectionPolicyId", "order": "ASCENDING" },
+        { "fieldPath": "soldAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sales",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "unit", "order": "ASCENDING" },
+        { "fieldPath": "soldAtMs", "order": "DESCENDING" }
+      ]
+    }
+  ]
+}

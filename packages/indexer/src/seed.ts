@@ -9,6 +9,7 @@ import {
   type Sale,
   type Venue,
 } from "@aggro/types";
+import type { RankedCollection } from "./top-sold.ts";
 
 export const HERO_POLICY = "a".repeat(56);
 export const RELIC_POLICY = "b".repeat(56);
@@ -21,6 +22,9 @@ export type Catalog = {
   sales: Sale[];
   listingCount?: number;
   offerCount?: number;
+  collectionBidCount?: number;
+  topSold?: { 1: Sale[]; 7: Sale[]; 30: Sale[] };
+  topCollections?: { 1: RankedCollection[]; 7: RankedCollection[]; 30: RankedCollection[] };
 };
 
 function art(

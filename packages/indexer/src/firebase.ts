@@ -1,11 +1,17 @@
-import type { Listing, Offer, Sale, CollectionRecord } from "@aggro/types";
-import type { Catalog } from "./seed.ts";
-import { toShellCatalog } from "./shell.ts";
+import type { WriteBatch } from "firebase-admin/firestore";
+import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
+import type { AssetMetadata } from "./metadata.ts";
+import { collectionStub, mergeCollectionCms, mergeCollectionDerived, type CollectionDerived } from "./collections.ts";
+import { sellerStakeOf } from "./stake.ts";
+import type { RankedCollection } from "./top-sold.ts";
 
 const COLLECTIONS = "collections";
+const LISTINGS = "listings";
+const OFFERS = "offers";
+const SALES = "sales";
 const ASSETS = "assets";
-const CHAIN_SNAPSHOT = "chain/snapshot";
 const MEDIA = "media";
+const INDEX = "index";
 const FIRESTORE_BATCH = 400;
 
 export function firebaseConfigured(): boolean {
@@ -68,26 +74,152 @@ export type MediaRecord = {
 };
 
 export type IndexCursor = {
-  /** Units whose Blockfrost `/assets` payload was already applied (or found empty). */
-  metaUnits: Record<string, true>;
-  /** Per-script historic tx page. `done` means the address has no older pages. */
   addressTx: Record<string, { page: number; lastHash: string; done?: boolean }>;
 };
 
-export type AssetRecord = {
-  listing: Listing | null;
+export type IndexRunPhase = "scan" | "enrich" | "historic" | "reconcile" | "rollup" | "done";
+
+export type IndexRun = {
+  runId: string;
+  phase: IndexRunPhase;
+  scanPending: number;
+  historicPending: number;
+  scanned: number;
+  listings: number;
+  offers: number;
+  sales: number;
+  metaFetched: number;
+  historicTxs: number;
+  startedAt: number;
+  updatedAt: number;
+};
+
+export type ListingDoc = Listing & {
+  runId: string;
+  unit: string;
+  needsMeta: boolean;
+  priceNum: number;
+  listedAtMs: number;
+  sellerStake?: string;
+};
+
+export type OfferDoc = Offer & {
+  runId: string;
+  unit: string;
+};
+
+export type SaleDoc = Sale & {
+  unit: string;
+  soldAtMs: number;
+};
+
+export type AssetMetaDoc = AssetMetadata & {
+  unit: string;
+  fetchedAt: number;
+};
+
+export type HomeWindows<T> = { 1: T; 7: T; 30: T };
+
+export type HomeRollup = {
+  listingCount: number;
+  offerCount: number;
+  collectionBidCount: number;
+  listings: Listing[];
   offers: Offer[];
   sales: Sale[];
+  collections: CollectionRecord[];
+  topSold: HomeWindows<Sale[]>;
+  topCollections: HomeWindows<RankedCollection[]>;
+  updatedAt: number;
 };
 
 export function emptyIndexCursor(): IndexCursor {
-  return { metaUnits: {}, addressTx: {} };
+  return { addressTx: {} };
 }
 
-export async function persistCollection(record: CollectionRecord): Promise<void> {
+function jsonClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function docId(id: string): string {
+  return id.replaceAll("/", "_").slice(0, 1500);
+}
+
+function numPrice(lovelace: string): number {
+  const n = Number(lovelace);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function listingDocFrom(listing: Listing, runId: string, needsMeta: boolean): ListingDoc {
+  const listedAtMs = listing.listedAt ? Date.parse(listing.listedAt) : Date.now();
+  const stake = sellerStakeOf(listing.seller);
+  return jsonClone({
+    ...listing,
+    runId,
+    unit: listing.asset.unit,
+    needsMeta,
+    priceNum: numPrice(listing.priceLovelace),
+    listedAtMs: Number.isFinite(listedAtMs) ? listedAtMs : Date.now(),
+    ...(stake ? { sellerStake: stake } : {}),
+  });
+}
+
+export function listingFromDoc(data: ListingDoc): Listing {
+  const { runId: _r, unit: _u, needsMeta: _n, priceNum: _p, listedAtMs: _m, sellerStake: _s, ...listing } =
+    data;
+  return listing;
+}
+
+function offerFromDoc(data: OfferDoc): Offer {
+  const { runId: _r, unit: _u, ...offer } = data;
+  return offer;
+}
+
+function saleFromDoc(data: SaleDoc): Sale {
+  const { unit: _u, soldAtMs: _s, ...sale } = data;
+  return sale;
+}
+
+function offerDocFrom(offer: Offer, runId: string): OfferDoc {
+  return jsonClone({
+    ...offer,
+    runId,
+    unit: offer.kind === "asset" && offer.assetName ? `${offer.policyId}${offer.assetName}` : "",
+  });
+}
+
+function saleDocFrom(sale: Sale): SaleDoc {
+  const soldAtMs = Date.parse(sale.soldAt);
+  return jsonClone({
+    ...sale,
+    unit: sale.asset.unit,
+    soldAtMs: Number.isFinite(soldAtMs) ? soldAtMs : Date.now(),
+  });
+}
+
+async function commitChunks<T>(
+  items: T[],
+  write: (batch: WriteBatch, item: T) => void,
+): Promise<number> {
   const db = await firestore();
-  if (!db) return;
-  await db.collection(COLLECTIONS).doc(record.policyId).set(JSON.parse(JSON.stringify(record)));
+  if (!db || items.length === 0) return 0;
+  let written = 0;
+  for (let i = 0; i < items.length; i += FIRESTORE_BATCH) {
+    const batch = db.batch();
+    const slice = items.slice(i, i + FIRESTORE_BATCH);
+    for (const item of slice) write(batch, item);
+    await batch.commit();
+    written += slice.length;
+  }
+  return written;
+}
+
+export async function fetchCollection(policyId: string): Promise<CollectionRecord | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(COLLECTIONS).doc(policyId).get();
+  if (!snap.exists) return null;
+  return snap.data() as CollectionRecord;
 }
 
 export async function fetchCollections(): Promise<CollectionRecord[]> {
@@ -97,113 +229,424 @@ export async function fetchCollections(): Promise<CollectionRecord[]> {
   return snap.docs.map((doc) => doc.data() as CollectionRecord);
 }
 
-function jsonClone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
+export async function persistCollection(record: CollectionRecord): Promise<CollectionRecord> {
+  const existing = (await fetchCollection(record.policyId)) ?? undefined;
+  const next = mergeCollectionCms(existing, record);
+  const db = await firestore();
+  if (!db) return next;
+  await db.collection(COLLECTIONS).doc(record.policyId).set(jsonClone(next), { merge: true });
+  return next;
 }
 
-async function saveJsonFile(path: string, payload: unknown): Promise<boolean> {
-  const store = await bucket();
-  if (!store) return false;
-  await store.file(path).save(Buffer.from(JSON.stringify(payload)), {
-    contentType: "application/json",
-    resumable: false,
+export async function persistCollectionDerived(
+  policyId: string,
+  derived: Partial<CollectionDerived>,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const existing = await fetchCollection(policyId);
+  if (!existing) return;
+  const next = mergeCollectionDerived(existing, derived);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  const payload: Record<string, unknown> = jsonClone(next);
+  if (!next.floorLovelace) payload.floorLovelace = FieldValue.delete();
+  if (!next.bestBidLovelace) payload.bestBidLovelace = FieldValue.delete();
+  await db.collection(COLLECTIONS).doc(policyId).set(payload, { merge: true });
+}
+
+export async function ensureCollections(
+  stubs: Array<{ policyId: string; listing?: Listing; sale?: Sale }>,
+): Promise<void> {
+  const db = await firestore();
+  if (!db || stubs.length === 0) return;
+  const unique = [...new Map(stubs.map((row) => [row.policyId, row])).values()];
+  const refs = unique.map((row) => db.collection(COLLECTIONS).doc(row.policyId));
+  const snaps = await db.getAll(...refs);
+  const missing: CollectionRecord[] = [];
+  snaps.forEach((snap, i) => {
+    if (snap.exists) return;
+    const row = unique[i]!;
+    missing.push(collectionStub(row.policyId, row.listing, row.sale));
   });
-  return true;
+  await commitChunks(missing, (batch, record) => {
+    batch.set(db.collection(COLLECTIONS).doc(record.policyId), jsonClone(record));
+  });
 }
 
-async function loadJsonFile<T>(path: string): Promise<T | null> {
-  const store = await bucket();
-  if (!store) return null;
+export async function persistListings(docs: ListingDoc[]): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  return commitChunks(docs, (batch, doc) => {
+    batch.set(db.collection(LISTINGS).doc(docId(doc.id)), jsonClone(doc));
+  });
+}
+
+export async function persistOffers(offers: Offer[], runId: string): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  return commitChunks(offers.map((offer) => offerDocFrom(offer, runId)), (batch, doc) => {
+    batch.set(db.collection(OFFERS).doc(docId(doc.id)), doc);
+  });
+}
+
+export async function persistSales(sales: Sale[]): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  return commitChunks(sales.map(saleDocFrom), (batch, doc) => {
+    batch.set(db.collection(SALES).doc(docId(doc.id)), doc);
+  });
+}
+
+export async function deleteListings(ids: string[]): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  return commitChunks(ids, (batch, id) => {
+    batch.delete(db.collection(LISTINGS).doc(docId(id)));
+  });
+}
+
+export async function deleteOffers(ids: string[]): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  return commitChunks(ids, (batch, id) => {
+    batch.delete(db.collection(OFFERS).doc(docId(id)));
+  });
+}
+
+export async function fetchListing(id: string): Promise<ListingDoc | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(LISTINGS).doc(docId(id)).get();
+  if (!snap.exists) return null;
+  return snap.data() as ListingDoc;
+}
+
+export async function fetchListingDocs(ids: string[]): Promise<Map<string, ListingDoc>> {
+  const db = await firestore();
+  const out = new Map<string, ListingDoc>();
+  if (!db || ids.length === 0) return out;
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 100) {
+    const slice = unique.slice(i, i + 100);
+    const snaps = await db.getAll(...slice.map((id) => db.collection(LISTINGS).doc(docId(id))));
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const data = snap.data() as ListingDoc;
+      out.set(data.id, data);
+    }
+  }
+  return out;
+}
+
+async function queryMapped<T, R>(
+  run: () => Promise<{ docs: Array<{ data: () => unknown }> }>,
+  map: (data: T) => R,
+): Promise<R[]> {
   try {
-    const [buf] = await store.file(path).download();
-    return JSON.parse(buf.toString("utf8")) as T;
+    const snap = await run();
+    return snap.docs.map((doc) => map(doc.data() as T));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchRecentListings(limit: number): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).orderBy("listedAtMs", "desc").limit(limit).get(),
+    listingFromDoc,
+  );
+}
+
+export async function fetchListingsByPolicy(policyId: string, limit = 1_000): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<ListingDoc, Listing>(
+    () =>
+      db
+        .collection(LISTINGS)
+        .where("collectionPolicyId", "==", policyId)
+        .orderBy("listedAtMs", "desc")
+        .limit(limit)
+        .get(),
+    listingFromDoc,
+  );
+}
+
+export async function fetchListingsByUnit(unit: string): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).where("unit", "==", unit).get(),
+    listingFromDoc,
+  );
+}
+
+export async function fetchListingsBySeller(seller: string, limit = 500): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<ListingDoc, Listing>(
+    () => db.collection(LISTINGS).where("seller", "==", seller).orderBy("listedAtMs", "desc").limit(limit).get(),
+    listingFromDoc,
+  );
+}
+
+export async function fetchListingsByStake(stake: string, limit = 500): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<ListingDoc, Listing>(
+    () =>
+      db.collection(LISTINGS).where("sellerStake", "==", stake).orderBy("listedAtMs", "desc").limit(limit).get(),
+    listingFromDoc,
+  );
+}
+
+export async function fetchListingsNeedingMeta(limit: number): Promise<ListingDoc[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db.collection(LISTINGS).where("needsMeta", "==", true).limit(limit).get();
+    return snap.docs.map((doc) => doc.data() as ListingDoc);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchListingsWithOtherRunId(runId: string, limit: number): Promise<ListingDoc[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db.collection(LISTINGS).where("runId", "!=", runId).limit(limit).get();
+    return snap.docs.map((doc) => doc.data() as ListingDoc);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchRecentOffers(limit: number): Promise<Offer[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db.collection(OFFERS).limit(limit).get();
+    return snap.docs.map((doc) => offerFromDoc(doc.data() as OfferDoc));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchOffersByPolicy(policyId: string, limit = 1_000): Promise<Offer[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<OfferDoc, Offer>(
+    () => db.collection(OFFERS).where("policyId", "==", policyId).limit(limit).get(),
+    offerFromDoc,
+  );
+}
+
+export async function fetchOffersByUnit(unit: string): Promise<Offer[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<OfferDoc, Offer>(
+    () => db.collection(OFFERS).where("unit", "==", unit).get(),
+    offerFromDoc,
+  );
+}
+
+export async function fetchOffersWithOtherRunId(runId: string, limit: number): Promise<OfferDoc[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db.collection(OFFERS).where("runId", "!=", runId).limit(limit).get();
+    return snap.docs.map((doc) => doc.data() as OfferDoc);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchRecentSales(limit: number): Promise<Sale[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<SaleDoc, Sale>(
+    () => db.collection(SALES).orderBy("soldAtMs", "desc").limit(limit).get(),
+    saleFromDoc,
+  );
+}
+
+export async function fetchSalesByPolicy(policyId: string, limit = 1_000): Promise<Sale[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<SaleDoc, Sale>(
+    () =>
+      db
+        .collection(SALES)
+        .where("collectionPolicyId", "==", policyId)
+        .orderBy("soldAtMs", "desc")
+        .limit(limit)
+        .get(),
+    saleFromDoc,
+  );
+}
+
+export async function fetchSalesByUnit(unit: string): Promise<Sale[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<SaleDoc, Sale>(
+    () => db.collection(SALES).where("unit", "==", unit).orderBy("soldAtMs", "desc").get(),
+    saleFromDoc,
+  );
+}
+
+export async function fetchFloorListing(policyId: string): Promise<Listing | null> {
+  const db = await firestore();
+  if (!db) return null;
+  try {
+    const snap = await db
+      .collection(LISTINGS)
+      .where("collectionPolicyId", "==", policyId)
+      .orderBy("priceNum", "asc")
+      .limit(1)
+      .get();
+    const data = snap.docs[0]?.data() as ListingDoc | undefined;
+    return data ? listingFromDoc(data) : null;
   } catch {
     return null;
   }
 }
 
-export async function persistChainSnapshot(catalog: Catalog): Promise<void> {
-  const payload = jsonClone({
-    listings: catalog.listings,
-    offers: catalog.offers,
-    sales: catalog.sales,
-    collections: catalog.collections,
-    listingCount: catalog.listings.length,
-    offerCount: catalog.offers.length,
-    updatedAt: Date.now(),
-  });
-  const shell = jsonClone(toShellCatalog(catalog));
-  const stored = await saveJsonFile("chain/snapshot.json", payload);
-  if (stored) {
-    await saveJsonFile("chain/shell.json", shell);
-    return;
-  }
-  const db = await firestore();
-  if (!db) return;
-  await db.doc(CHAIN_SNAPSHOT).set(payload);
-}
-
-export async function fetchChainSnapshot(): Promise<Partial<Catalog> | null> {
-  const fromStore = await loadJsonFile<Partial<Catalog>>("chain/snapshot.json");
-  if (fromStore) return fromStore;
-  const db = await firestore();
-  if (!db) return null;
-  const snap = await db.doc(CHAIN_SNAPSHOT).get();
-  if (!snap.exists) return null;
-  return snap.data() as Partial<Catalog>;
-}
-
-export async function fetchChainShell(): Promise<Partial<Catalog> | null> {
-  const shell = await loadJsonFile<Partial<Catalog>>("chain/shell.json");
-  if (shell) return shell;
-  const full = await fetchChainSnapshot();
-  if (!full) return null;
-  return toShellCatalog({
-    listings: full.listings ?? [],
-    offers: full.offers ?? [],
-    collections: full.collections ?? [],
-    sales: full.sales ?? [],
-    listingCount: full.listingCount,
-    offerCount: full.offerCount,
-  });
-}
-
-export async function persistIndexCursor(cursor: IndexCursor): Promise<void> {
-  await saveJsonFile("chain/cursor.json", cursor);
-}
-
-export async function fetchIndexCursor(): Promise<IndexCursor | null> {
-  const stored = await loadJsonFile<IndexCursor>("chain/cursor.json");
-  if (!stored) return null;
-  return {
-    metaUnits: stored.metaUnits ?? {},
-    addressTx: stored.addressTx ?? {},
-  };
-}
-
-export async function persistAssetRecords(records: Map<string, AssetRecord>): Promise<number> {
-  const db = await firestore();
-  if (!db || records.size === 0) return 0;
-  const entries = [...records.entries()];
-  let written = 0;
-  for (let i = 0; i < entries.length; i += FIRESTORE_BATCH) {
-    const batch = db.batch();
-    const slice = entries.slice(i, i + FIRESTORE_BATCH);
-    for (const [unit, record] of slice) {
-      batch.set(db.collection(ASSETS).doc(unit.toLowerCase()), jsonClone(record));
-    }
-    await batch.commit();
-    written += slice.length;
-  }
-  return written;
-}
-
-export async function fetchAssetRecord(unit: string): Promise<AssetRecord | null> {
+export async function fetchAssetMeta(unit: string): Promise<AssetMetaDoc | null> {
   const db = await firestore();
   if (!db) return null;
   const snap = await db.collection(ASSETS).doc(unit.toLowerCase()).get();
   if (!snap.exists) return null;
-  return snap.data() as AssetRecord;
+  return snap.data() as AssetMetaDoc;
+}
+
+export async function fetchAssetMetas(units: string[]): Promise<Map<string, AssetMetaDoc>> {
+  const db = await firestore();
+  const out = new Map<string, AssetMetaDoc>();
+  if (!db || units.length === 0) return out;
+  const unique = [...new Set(units.map((unit) => unit.toLowerCase()))];
+  for (let i = 0; i < unique.length; i += 100) {
+    const slice = unique.slice(i, i + 100);
+    const snaps = await db.getAll(...slice.map((unit) => db.collection(ASSETS).doc(unit)));
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const data = snap.data() as AssetMetaDoc;
+      out.set(data.unit.toLowerCase(), data);
+    }
+  }
+  return out;
+}
+
+export async function persistAssetMeta(unit: string, meta: AssetMetadata): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const doc: AssetMetaDoc = jsonClone({
+    ...meta,
+    unit,
+    fetchedAt: Date.now(),
+  });
+  await db.collection(ASSETS).doc(unit.toLowerCase()).set(doc);
+}
+
+export async function persistIndexCursor(cursor: IndexCursor): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  await db.collection(INDEX).doc("cursor").set(jsonClone(cursor));
+}
+
+export async function fetchIndexCursor(): Promise<IndexCursor | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(INDEX).doc("cursor").get();
+  if (!snap.exists) return null;
+  const stored = snap.data() as IndexCursor;
+  return { addressTx: stored.addressTx ?? {} };
+}
+
+export async function persistHome(home: HomeRollup): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  await db.collection(INDEX).doc("home").set(jsonClone(home));
+}
+
+export async function fetchHome(): Promise<HomeRollup | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(INDEX).doc("home").get();
+  if (!snap.exists) return null;
+  return snap.data() as HomeRollup;
+}
+
+export async function fetchRun(): Promise<IndexRun | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(INDEX).doc("run").get();
+  if (!snap.exists) return null;
+  return snap.data() as IndexRun;
+}
+
+export async function persistRun(run: IndexRun): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  await db.collection(INDEX).doc("run").set(jsonClone(run));
+}
+
+export async function bumpRun(
+  runId: string,
+  counts: Partial<Pick<IndexRun, "scanned" | "listings" | "offers" | "sales" | "metaFetched" | "historicTxs">>,
+  phase?: IndexRunPhase,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const { FieldValue } = await import("firebase-admin/firestore");
+  const patch: Record<string, unknown> = { updatedAt: Date.now(), runId };
+  if (phase) patch.phase = phase;
+  for (const [key, value] of Object.entries(counts)) {
+    if (typeof value === "number" && value !== 0) patch[key] = FieldValue.increment(value);
+  }
+  await db.collection(INDEX).doc("run").set(patch, { merge: true });
+}
+
+export async function finishScanAddress(runId: string): Promise<number> {
+  return adjustPending(runId, "scanPending");
+}
+
+export async function finishHistoricAddress(runId: string): Promise<number> {
+  return adjustPending(runId, "historicPending");
+}
+
+async function adjustPending(runId: string, field: "scanPending" | "historicPending"): Promise<number> {
+  const db = await firestore();
+  if (!db) return -1;
+  const ref = db.collection(INDEX).doc("run");
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data() as IndexRun | undefined;
+    if (!data || data.runId !== runId) return -1;
+    const next = (data[field] ?? 1) - 1;
+    tx.update(ref, { [field]: next, updatedAt: Date.now() });
+    return next;
+  });
+}
+
+export async function countDocs(name: "listings" | "offers" | "sales"): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const snap = await db.collection(name).count().get();
+  return snap.data().count;
+}
+
+export async function countCollectionBids(): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  try {
+    const snap = await db.collection(OFFERS).where("kind", "==", "collection").count().get();
+    return snap.data().count;
+  } catch {
+    return 0;
+  }
 }
 
 export async function persistMediaObject(id: string, record: MediaRecord): Promise<void> {
@@ -253,17 +696,21 @@ async function deleteCollectionDocs(name: string): Promise<number> {
 
 export async function clearFirebase(): Promise<{
   collections: number;
+  listings: number;
+  offers: number;
+  sales: number;
   assets: number;
   media: number;
+  index: number;
   files: number;
 }> {
   const collections = await deleteCollectionDocs(COLLECTIONS);
+  const listings = await deleteCollectionDocs(LISTINGS);
+  const offers = await deleteCollectionDocs(OFFERS);
+  const sales = await deleteCollectionDocs(SALES);
   const assets = await deleteCollectionDocs(ASSETS);
   const media = await deleteCollectionDocs(MEDIA);
-  const db = await firestore();
-  if (db) {
-    await db.doc(CHAIN_SNAPSHOT).delete().catch(() => undefined);
-  }
+  const index = await deleteCollectionDocs(INDEX);
   let files = 0;
   const store = await bucket();
   if (store) {
@@ -273,5 +720,5 @@ export async function clearFirebase(): Promise<{
       files += 1;
     }
   }
-  return { collections, assets, media, files };
+  return { collections, listings, offers, sales, assets, media, index, files };
 }

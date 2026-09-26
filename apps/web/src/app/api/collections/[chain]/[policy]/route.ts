@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { collectionByPolicy, loadCatalog, saveCollection } from "@aggro/indexer";
+import { loadCollectionByPolicy, saveCollection } from "@aggro/indexer";
 import { chainFromSegment, DEFAULT_COLLECTION_OWNER, resolveChain } from "@aggro/types";
 import { isCollectionOwner } from "@/lib/owner";
 import {
@@ -37,8 +37,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chain: string;
     return NextResponse.json({ error: "Unknown chain." }, { status: 404 });
   }
   const policy = sanitizePolicyId(raw) || raw;
-  await loadCatalog();
-  const collection = collectionByPolicy(policy, chain);
+  const collection = await loadCollectionByPolicy(policy, chain);
   if (!collection) {
     return NextResponse.json(emptyCollection(policy, chain), { status: 200 });
   }
@@ -55,9 +54,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
   if (!policy) {
     return NextResponse.json({ error: "invalid policy id" }, { status: 400 });
   }
-  await loadCatalog();
   const body = (await req.json()) as Record<string, unknown>;
-  const existing = collectionByPolicy(policy, chain);
+  const existing = await loadCollectionByPolicy(policy, chain);
   const owner = existing?.ownerAddress ?? DEFAULT_COLLECTION_OWNER;
   const connected = req.headers.get("x-connected-address");
   if (connected && !isCollectionOwner(connected, owner)) {

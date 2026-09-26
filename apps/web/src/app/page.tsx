@@ -25,12 +25,12 @@ export default async function HomePage() {
   const collections = catalog.collections;
   const activity = catalogActivity(shell);
   const sales = catalog.sales ?? [];
-  const windows = {
+  const windows = catalog.topSold ?? {
     1: topSoldSales(sales, { limit: 10, windowDays: 1 }).sales,
     7: topSoldSales(sales, { limit: 10, windowDays: 7 }).sales,
     30: topSoldSales(sales, { limit: 10, windowDays: 30 }).sales,
   };
-  const collectionWindows = {
+  const collectionWindows = catalog.topCollections ?? {
     1: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 1 }),
     7: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 7 }),
     30: rankCollectionsBySales(collections, sales, {
@@ -66,8 +66,8 @@ export default async function HomePage() {
           </span>
           <span className="chip">
             {compactNumber(
-              catalog.offers.filter((offer) => offer.kind === "collection")
-                .length,
+              catalog.collectionBidCount ??
+                catalog.offers.filter((offer) => offer.kind === "collection").length,
             )}{" "}
             collection bids
           </span>

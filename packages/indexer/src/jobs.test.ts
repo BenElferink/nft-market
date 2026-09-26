@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import { parseIndexerJob } from "./jobs.ts";
+import { buildHomeRollup } from "./home.ts";
+import { listingDocFrom, listingFromDoc } from "./firebase.ts";
+import { mergeCollectionCms } from "./collections.ts";
+import { sellerStakeOf } from "./stake.ts";
+import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { SHELL_LISTING_CAP } from "./shell.ts";
+
+describe("parseIndexerJob", () => {
+  it("accepts start and address jobs", () => {
+    expect(parseIndexerJob({ type: "start" })).toEqual({ type: "start" });
+    expect(parseIndexerJob({ type: "scan-address", runId: "1", address: "addr1", page: 2 })).toEqual({
+      type: "scan-address",
+      runId: "1",
+      address: "addr1",
+      page: 2,
+    });
+    expect(parseIndexerJob({ type: "scan-address", runId: "1" })).toBeNull();
+    expect(parseIndexerJob({ type: "enrich-meta", runId: "9" })).toEqual({ type: "enrich-meta", runId: "9" });
+  });
+});
+
+describe("listing docs", () => {
+  it("denormalizes unit, price, and run for queries", () => {
+    const listing = {
+      id: "jpg-v3:aa#1",
+      venue: "jpg-v3" as const,
+      chain: "cardano" as const,
+      utxo: { txHash: "aa", index: 1 },
+      asset: { policyId: "p".repeat(56), assetName: "01", unit: `${"p".repeat(56)}01` },
+      name: "Bud",
+      image: "",
+      priceLovelace: "40000000",
+      seller: DEFAULT_COLLECTION_OWNER,
+      collectionPolicyId: "p".repeat(56),
+      listedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const doc = listingDocFrom(listing, "run-1", true);
+    expect(doc.unit).toBe(listing.asset.unit);
+    expect(doc.priceNum).toBe(40_000_000);
+    expect(doc.needsMeta).toBe(true);
+    expect(doc.sellerStake).toBe("stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y");
+    expect(listingFromDoc(doc).id).toBe(listing.id);
+    expect(listingFromDoc(doc).priceLovelace).toBe("40000000");
+  });
+});
+
+describe("buildHomeRollup", () => {
+  it("caps listings and precomputes top sold windows", () => {
+    const policy = "ab".repeat(28);
+    const listings = Array.from({ length: SHELL_LISTING_CAP + 5 }, (_, i) => ({
+      id: `l${i}`,
+      venue: "aggro" as const,
+      chain: "cardano" as const,
+      utxo: { txHash: `${i}`, index: 0 },
+      asset: { policyId: policy, assetName: `${i}`, unit: `${policy}${i}` },
+      name: `N${i}`,
+      image: "",
+      priceLovelace: "1000000",
+      seller: "addr",
+      collectionPolicyId: policy,
+      listedAt: new Date(Date.now() - i * 1000).toISOString(),
+    }));
+    const sales = [
+      {
+        id: "sale:1",
+        venue: "aggro" as const,
+        chain: "cardano" as const,
+        asset: listings[0]!.asset,
+        name: "N0",
+        image: "",
+        priceLovelace: "5000000",
+        soldAt: new Date().toISOString(),
+        collectionPolicyId: policy,
+      },
+    ];
+    const collections = [
+      {
+        policyId: policy,
+        title: "Demo",
+        description: "",
+        logo: "",
+        banner: "",
+        socials: {},
+        ownerAddress: DEFAULT_COLLECTION_OWNER,
+      },
+    ];
+    const home = buildHomeRollup({
+      listings,
+      offers: [],
+      sales,
+      collections,
+      listingCount: listings.length,
+      offerCount: 0,
+      collectionBidCount: 0,
+    });
+    expect(home.listings).toHaveLength(SHELL_LISTING_CAP);
+    expect(home.listingCount).toBe(listings.length);
+    expect(home.topSold[1][0]?.name).toBe("N0");
+    expect(home.topCollections[1][0]?.collection.title).toBe("Demo");
+    expect(home.collections).toHaveLength(1);
+  });
+});
+
+describe("mergeCollectionCms", () => {
+  it("keeps indexer floor and volume when the owner edits title", () => {
+    const policy = "cd".repeat(28);
+    const existing = {
+      policyId: policy,
+      title: "Old",
+      description: "",
+      logo: "logo.png",
+      banner: "",
+      socials: { twitter: "x" },
+      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      floorLovelace: "2000000",
+      volumeLovelace: "9000000",
+    };
+    const next = mergeCollectionCms(existing, { ...existing, title: "New", floorLovelace: "1" });
+    expect(next.title).toBe("New");
+    expect(next.floorLovelace).toBe("2000000");
+    expect(next.volumeLovelace).toBe("9000000");
+  });
+});
+
+describe("sellerStakeOf", () => {
+  it("derives stake from a base payment address", () => {
+    expect(sellerStakeOf(DEFAULT_COLLECTION_OWNER)).toBe(
+      "stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y",
+    );
+    expect(sellerStakeOf("unknown")).toBeUndefined();
+  });
+});

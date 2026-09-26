@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { loadCatalog } from "@aggro/indexer";
+import { loadCollectionByPolicy } from "@aggro/indexer";
 import { chainFromSegment, collectionPath } from "@aggro/types";
 
 export const metadata = {
@@ -13,8 +13,7 @@ export default async function CollectionSettingsOrLegacy({
 }) {
   const { chain: segment } = await params;
   if (chainFromSegment(segment)) notFound();
-  const catalog = await loadCatalog();
-  const collection = catalog.collections.find((item) => item.policyId === segment);
+  const collection = await loadCollectionByPolicy(segment);
   if (!collection) notFound();
   redirect(collectionPath(segment, collection.chain));
 }
