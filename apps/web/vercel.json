@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/index",
-      "schedule": "* * * * *"
+      "schedule": "0 0 * * 0"
     }
   ]
 }

@@ -32,7 +32,7 @@ Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/regis
 
 ## Vercel
 
-Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`* * * * *`, needs **Pro**; Hobby is daily). A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
+Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`0 0 * * 0` weekly). A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
 
 ## Sign
 

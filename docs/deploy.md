@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router + Cron live here; Edge is **not** used (`firebase-admin` and Evolution need Node) |
 | **Node 20** + **pnpm 10.17.1** | Yes | npm/yarn | Lockfile and `packageManager` field are pnpm |
 
-Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `* * * * *` (every minute). Use **Pro** so the index stays fresh, or run the optional Fly worker below and drop the cron.
+Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `0 0 * * 0` (Sunday 00:00 UTC). Trigger `/api/cron/index` with `CRON_SECRET` when you need a scan sooner.
 
 ### Cardano chain reads (no node)
 
@@ -106,7 +106,7 @@ Do **not** put a preview Blockfrost key in Production. The code will ignore `BLO
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` every minute (`apps/web/vercel.json`).
+Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` once a week (`0 0 * * 0` in `apps/web/vercel.json`). Trigger that route with the bearer token when you need a scan off-schedule.
 
 Local:
 
