@@ -67,7 +67,8 @@ test.describe("rare desks and overflow", () => {
   test("320px cart drawer fills the viewport width", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await openDesign(page, "/");
-    await page.locator("header").getByRole("button", { name: /^cart$/i }).click();
+    await page.locator("header").getByRole("button", { name: "Menu" }).click();
+    await page.getByTestId("site-menu").getByRole("button", { name: /^cart$/i }).click();
     const drawer = page.getByTestId("cart-drawer");
     await expect(drawer).toBeVisible();
     const box = await drawer.boundingBox();
@@ -88,15 +89,17 @@ test.describe("rare desks and overflow", () => {
     expect(titleBox?.width).toBeLessThan(320);
   });
 
-  test("320px header keeps Aggro and the theme radios on one wrap", async ({ page }) => {
+  test("320px header keeps Aggro and the burger on one line", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await openDesign(page, "/");
     const header = page.locator("header");
     const box = await header.boundingBox();
     expect(box?.width).toBeLessThanOrEqual(320);
+    expect(box?.height).toBeLessThan(72);
     await expect(header.getByText("Aggro", { exact: true })).toBeVisible();
-    await expect(header.getByRole("radiogroup", { name: "Color mode" })).toBeVisible();
-    await expect(header.getByTestId("global-search")).toBeVisible();
+    await expect(header.getByRole("button", { name: "Menu" })).toBeVisible();
+    await expect(header.getByRole("radiogroup", { name: "Color mode" })).toHaveCount(0);
+    await expect(header.getByTestId("global-search")).not.toBeVisible();
   });
 
   test("empty collection and asset searches stay muted", async ({ page }) => {

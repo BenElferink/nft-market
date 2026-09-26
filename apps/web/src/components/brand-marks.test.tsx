@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import {
   AggroGlyph,
+  BurgerGlyph,
   CartGlyph,
   ChainMark,
   LockGlyph,
@@ -29,6 +30,8 @@ describe("brand marks", () => {
     rerender(<LockGlyph />);
     expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 24 24");
     rerender(<UnlockGlyph />);
+    expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 24 24");
+    rerender(<BurgerGlyph />);
     expect(container.querySelector("svg")).toHaveAttribute("viewBox", "0 0 24 24");
     rerender(<CartGlyph />);
     expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");

@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { BurgerGlyph } from "@/components/brand-marks";
+import { Drawer } from "@/components/drawer";
 import { Wordmark } from "@/components/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
@@ -11,23 +13,28 @@ import { NAV } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 
+function navActive(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+}
+
 export function SiteHeader() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
   return (
     <header className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 md:flex-nowrap md:gap-4">
-        <Link href="/" className="shrink-0" onClick={() => setOpen(false)}>
+      <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
+        <Link href="/" className="shrink-0">
           <Wordmark />
         </Link>
 
-        <nav className="hidden items-center gap-0.5 text-sm md:flex">
+        <nav className="hidden items-center gap-0.5 text-sm lg:flex">
           {NAV.map((item) => {
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
+            const active = navActive(pathname, item.href);
             return (
               <Link
                 key={item.href}
@@ -44,39 +51,59 @@ export function SiteHeader() {
           })}
           <ActivityToggle className="rounded-full px-3 py-1.5 text-sm text-muted transition-colors hover:text-foreground" />
         </nav>
-        <GlobalSearch />
-        <div className="ml-auto flex items-center gap-1.5">
+        <GlobalSearch className="relative hidden min-w-0 flex-1 lg:block lg:max-w-md" />
+        <div className="ml-auto hidden items-center gap-1.5 lg:flex">
           <CartLink />
           <ThemeToggle />
           <WalletButton />
-          <button
-            type="button"
-            className="btn-ghost px-3 py-1.5 text-sm md:hidden"
-            aria-expanded={open}
-            aria-label="Menu"
-            onClick={() => setOpen((v) => !v)}
-          >
-            Menu
-          </button>
         </div>
+        <button
+          type="button"
+          className="btn-ghost ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center p-0 lg:hidden"
+          aria-expanded={open}
+          aria-label="Menu"
+          onClick={() => setOpen((value) => !value)}
+        >
+          <BurgerGlyph />
+        </button>
       </div>
-      {open ? (
-        <nav className="animate-pop border-t border-border px-4 py-3 md:hidden">
-          <div className="flex flex-col gap-1">
-            {NAV.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="rounded-lg px-3 py-2 text-sm hover:bg-card"
-                onClick={() => setOpen(false)}
-              >
-                {item.label}
-              </Link>
-            ))}
-            <ActivityToggle className="rounded-lg px-3 py-2 text-left text-sm hover:bg-card" />
+      <Drawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Menu"
+        testId="site-menu"
+      >
+        <div className="flex flex-col gap-4">
+          <GlobalSearch className="relative w-full" />
+          <nav className="flex flex-col gap-1">
+            {NAV.map((item) => {
+              const active = navActive(pathname, item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`rounded-lg px-3 py-2 text-sm ${
+                    active
+                      ? "bg-[var(--glass-strong)] text-foreground"
+                      : "hover:bg-card"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+            <ActivityToggle
+              className="rounded-lg px-3 py-2 text-left text-sm hover:bg-card"
+              onClick={() => setOpen(false)}
+            />
+          </nav>
+          <div className="flex flex-wrap items-center gap-2">
+            <CartLink onOpen={() => setOpen(false)} />
+            <ThemeToggle />
+            <WalletButton />
           </div>
-        </nav>
-      ) : null}
+        </div>
+      </Drawer>
     </header>
   );
 }

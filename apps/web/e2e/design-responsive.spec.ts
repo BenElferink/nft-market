@@ -2,26 +2,36 @@ import { test, expect } from "@playwright/test";
 import { openDesign } from "./design-lock";
 
 test.describe("responsive chrome", () => {
-  test("320px uses a Menu instead of inline Market/Collections", async ({ page }) => {
+  test("320px uses a Menu drawer instead of inline chrome", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await openDesign(page, "/");
-    await expect(page.locator("header").getByRole("button", { name: "Menu" })).toBeVisible();
-    await expect(page.locator("header nav").getByRole("link", { name: "Market" })).toHaveCount(0);
-    await page.locator("header").getByRole("button", { name: "Menu" }).click();
-    await expect(page.locator("header").getByRole("button", { name: "Menu" })).toHaveAttribute(
+    const header = page.locator("header");
+    await expect(header.getByRole("button", { name: "Menu" })).toBeVisible();
+    await expect(header.getByRole("link", { name: "Market" })).toHaveCount(0);
+    await expect(header.getByRole("button", { name: /^cart$/i })).toHaveCount(0);
+    await expect(header.getByTestId("global-search")).not.toBeVisible();
+    await header.getByRole("button", { name: "Menu" }).click();
+    await expect(header.getByRole("button", { name: "Menu" })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
-    await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
-    await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
-    const headerBox = await page.locator("header").boundingBox();
+    const menu = page.getByTestId("site-menu");
+    await expect(menu.getByRole("link", { name: "Market" })).toBeVisible();
+    await expect(menu.getByRole("link", { name: "Collections" })).toBeVisible();
+    await expect(menu.getByTestId("global-search")).toBeVisible();
+    await expect(menu.getByRole("button", { name: /^cart$/i })).toBeVisible();
+    await expect(menu.getByRole("radiogroup", { name: "Color mode" })).toBeVisible();
+    await expect(menu.getByTestId("wallet-button")).toBeVisible();
+    const headerBox = await header.boundingBox();
     expect(headerBox?.width).toBeLessThanOrEqual(320);
-    const search = page.getByTestId("global-search");
-    const searchBox = await search.boundingBox();
+    expect(headerBox?.height).toBeLessThan(72);
+    const searchBox = await menu.getByTestId("global-search").boundingBox();
     expect(searchBox?.width).toBeLessThan(320);
   });
 
-  test("390px hero is at least 30rem tall and copy stays on top", async ({ page }) => {
+  test("390px hero is at least 30rem tall, full width, and copy stays on top", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openDesign(page, "/");
     const nexus = page.getByTestId("hero-nexus");
@@ -32,11 +42,25 @@ test.describe("responsive chrome", () => {
     const nexusBox = await nexus.boundingBox();
     expect(copyBox && nexusBox).toBeTruthy();
     expect(copyBox!.y).toBeLessThan(nexusBox!.y);
+    expect(nexusBox!.width).toBeGreaterThanOrEqual(388);
+    expect(nexusBox!.x).toBeLessThanOrEqual(1);
     await expect(page.getByTestId("listing-card").first()).toBeVisible();
   });
 
-  test("768px shows inline nav and keeps the cart in the header", async ({ page }) => {
+  test("768px still uses the burger and keeps only the wordmark in the bar", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
+    await openDesign(page, "/");
+    const header = page.locator("header");
+    await expect(header.getByRole("button", { name: "Menu" })).toBeVisible();
+    await expect(header.getByRole("link", { name: "Market" })).toHaveCount(0);
+    await expect(header.getByRole("button", { name: /^cart$/i })).toHaveCount(0);
+    await expect(header.getByText("Aggro", { exact: true })).toBeVisible();
+  });
+
+  test("1024px shows inline nav and keeps the cart in the header", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
     await openDesign(page, "/");
     await expect(page.locator("header").getByRole("button", { name: "Menu" })).toHaveCount(0);
     await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();

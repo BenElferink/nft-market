@@ -211,14 +211,17 @@ export function AddToCart({
   );
 }
 
-export function CartLink() {
+export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
   const cart = useCart();
   return (
     <button
       type="button"
       className="btn-ghost relative px-2.5 py-1.5"
       aria-label={cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"}
-      onClick={() => cart.setOpen(true)}
+      onClick={() => {
+        cart.setOpen(true);
+        onOpen?.();
+      }}
     >
       <CartGlyph className="h-4 w-4" />
       {cart.items.length ? (

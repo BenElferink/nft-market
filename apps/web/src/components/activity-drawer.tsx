@@ -29,9 +29,11 @@ export function ActivityDrawer() {
 export function ActivityToggle({
   className,
   children = "Activity",
+  onClick,
 }: {
   className?: string;
   children?: string;
+  onClick?: () => void;
 }) {
   const { activityOpen, toggleActivity } = useCatalogView();
   return (
@@ -40,7 +42,10 @@ export function ActivityToggle({
       data-testid="activity-toggle"
       aria-expanded={activityOpen}
       className={className}
-      onClick={toggleActivity}
+      onClick={() => {
+        toggleActivity();
+        onClick?.();
+      }}
     >
       {children}
     </button>

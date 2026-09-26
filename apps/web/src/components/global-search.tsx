@@ -5,7 +5,11 @@ import Link from "next/link";
 import { searchCatalog } from "@/lib/catalog-search";
 import { useCatalogView } from "@/lib/catalog-view";
 
-export function GlobalSearch() {
+export function GlobalSearch({
+  className = "relative min-w-0 flex-1 md:max-w-md",
+}: {
+  className?: string;
+}) {
   const { listings, collections } = useCatalogView();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -25,7 +29,7 @@ export function GlobalSearch() {
   }, []);
 
   return (
-    <div ref={rootRef} className="relative min-w-0 flex-1 md:max-w-md">
+    <div ref={rootRef} className={className}>
       <input
         type="search"
         data-testid="global-search"

@@ -64,6 +64,20 @@ export function WalletGlyphMark({
   );
 }
 
+export function BurgerGlyph({ className = "h-5 w-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        d="M4.5 7h15M4.5 12h15M4.5 17h15"
+      />
+    </svg>
+  );
+}
+
 export function CartGlyph({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
