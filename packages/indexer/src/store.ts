@@ -80,7 +80,7 @@ async function hydrateFromFirebase(catalog: Catalog): Promise<void> {
   try {
     const [cms, chain] = await Promise.race([
       Promise.all([fetchCollections(), fetchChainSnapshot()]),
-      timeoutMs(2_500).then(() => {
+      timeoutMs(20_000).then(() => {
         throw new Error("firebase hydrate timeout");
       }),
     ]);

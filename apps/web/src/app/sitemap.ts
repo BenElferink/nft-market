@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { loadCatalog } from "@aggro/indexer";
 import { assetPath, collectionPath } from "@aggro/types";
 import { pathOnOrigin, siteOrigin } from "@/lib/site";
+import { listingsForSitemap } from "@/lib/catalog-shell";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "hourly" as const,
       priority: 0.7,
     })),
-    ...catalog.listings.map((listing) => ({
+    ...listingsForSitemap(catalog.listings).map((listing) => ({
       url: pathOnOrigin(origin, assetPath(listing.asset.unit, listing.chain)),
       lastModified: now,
       changeFrequency: "hourly" as const,

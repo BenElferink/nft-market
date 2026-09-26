@@ -14,14 +14,15 @@ import { TopSoldDesk } from "@/components/top-sold-desk";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { ActivityFeed } from "@/components/activity-feed";
 import { SiteActions } from "@/components/wordmark";
+import { listingsForShell } from "@/lib/catalog-shell";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const catalog = await loadCatalog();
-  const listings = catalog.listings;
+  const listings = listingsForShell(catalog.listings);
   const collections = catalog.collections;
-  const activity = catalogActivity(catalog);
+  const activity = catalogActivity({ ...catalog, listings });
   const sales = catalog.sales ?? [];
   const windows = {
     1: topSoldSales(sales, { limit: 10, windowDays: 1 }).sales,
@@ -60,7 +61,7 @@ export default async function HomePage() {
         </div>
         <dl className="mt-8 flex flex-wrap gap-2">
           <span className="chip">
-            {compactNumber(listings.length)} listings
+            {compactNumber(catalog.listings.length)} listings
           </span>
           <span className="chip">
             {compactNumber(

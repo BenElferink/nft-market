@@ -11,6 +11,7 @@ import {
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { siteOrigin, siteUrl } from "@/lib/site";
+import { listingsForShell } from "@/lib/catalog-shell";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -73,6 +74,8 @@ function websiteJsonLd(origin: string): string {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const catalog = await loadCatalog();
   const origin = await siteOrigin();
+  const listings = listingsForShell(catalog.listings);
+  const shell = { ...catalog, listings };
   return (
     <html
       lang="en"
@@ -93,8 +96,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
         <Providers
           collections={catalog.collections}
-          listings={catalog.listings}
-          events={catalogActivity(catalog)}
+          listings={listings}
+          events={catalogActivity(shell)}
         >
           <div className="site-content">
             <Shell>{children}</Shell>
