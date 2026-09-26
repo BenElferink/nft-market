@@ -77,18 +77,41 @@ export async function fetchCollections(): Promise<CollectionRecord[]> {
   return snap.docs.map((doc) => doc.data() as CollectionRecord);
 }
 
+function jsonClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 export async function persistChainSnapshot(catalog: Catalog): Promise<void> {
-  const db = await firestore();
-  if (!db) return;
-  await db.doc(CHAIN_SNAPSHOT).set({
+  const payload = jsonClone({
     listings: catalog.listings,
     offers: catalog.offers,
     sales: catalog.sales,
     updatedAt: Date.now(),
   });
+  const body = JSON.stringify(payload);
+  const store = await bucket();
+  if (store) {
+    await store.file("chain/snapshot.json").save(Buffer.from(body), {
+      contentType: "application/json",
+      resumable: false,
+    });
+    return;
+  }
+  const db = await firestore();
+  if (!db) return;
+  await db.doc(CHAIN_SNAPSHOT).set(payload);
 }
 
 export async function fetchChainSnapshot(): Promise<Partial<Catalog> | null> {
+  const store = await bucket();
+  if (store) {
+    try {
+      const [buf] = await store.file("chain/snapshot.json").download();
+      return JSON.parse(buf.toString("utf8")) as Partial<Catalog>;
+    } catch {
+      // First run or missing object — try the old Firestore doc.
+    }
+  }
   const db = await firestore();
   if (!db) return null;
   const snap = await db.doc(CHAIN_SNAPSHOT).get();
