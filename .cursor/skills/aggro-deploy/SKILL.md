@@ -23,7 +23,6 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 
 ## Required production env
 
-- `NEXT_PUBLIC_APP_URL` — `https://aggro.pro` once DNS is on Vercel
 - `NEXT_PUBLIC_NETWORK=mainnet`
 - `BLOCKFROST_PROJECT_ID_MAINNET`
 - `CRON_SECRET` — mandatory on mainnet (`/api/cron/index` 503 without it)

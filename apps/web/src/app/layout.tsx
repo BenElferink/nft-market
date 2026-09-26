@@ -23,47 +23,48 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const origin = siteOrigin();
-
-export const metadata: Metadata = {
-  metadataBase: new URL(origin),
-  applicationName: SITE_NAME,
-  title: {
-    default: `${SITE_NAME} · ${SITE_HEADLINE}`,
-    template: `%s · ${SITE_NAME}`,
-  },
-  description: SITE_DESCRIPTION,
-  keywords: [SITE_NAME, "Cardano", "NFT", "marketplace", "Buy", "Sell", "Offer"],
-  authors: [{ name: SITE_NAME, url: origin }],
-  creator: SITE_NAME,
-  publisher: SITE_NAME,
-  category: "marketplace",
-  icons: { icon: "/brands/aggro.svg", apple: "/brands/aggro.svg" },
-  openGraph: {
-    type: "website",
-    locale: "en_US",
-    url: siteUrl("/"),
-    siteName: SITE_NAME,
-    title: `${SITE_NAME} · ${SITE_HEADLINE}`,
-    description: SITE_DESCRIPTION,
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: `${SITE_NAME} · ${SITE_HEADLINE}`,
-    description: SITE_DESCRIPTION,
-  },
-  robots: { index: true, follow: true },
-  alternates: { canonical: "/" },
-};
-
 export const dynamic = "force-dynamic";
 
-function websiteJsonLd(): string {
+export async function generateMetadata(): Promise<Metadata> {
+  const origin = await siteOrigin();
+  return {
+    metadataBase: new URL(origin),
+    applicationName: SITE_NAME,
+    title: {
+      default: `${SITE_NAME} · ${SITE_HEADLINE}`,
+      template: `%s · ${SITE_NAME}`,
+    },
+    description: SITE_DESCRIPTION,
+    keywords: [SITE_NAME, "Cardano", "NFT", "marketplace", "Buy", "Sell", "Offer"],
+    authors: [{ name: SITE_NAME, url: origin }],
+    creator: SITE_NAME,
+    publisher: SITE_NAME,
+    category: "marketplace",
+    icons: { icon: "/brands/aggro.svg", apple: "/brands/aggro.svg" },
+    openGraph: {
+      type: "website",
+      locale: "en_US",
+      url: await siteUrl("/"),
+      siteName: SITE_NAME,
+      title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+      description: SITE_DESCRIPTION,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+      description: SITE_DESCRIPTION,
+    },
+    robots: { index: true, follow: true },
+    alternates: { canonical: "/" },
+  };
+}
+
+function websiteJsonLd(origin: string): string {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: SITE_NAME,
-    url: siteOrigin(),
+    url: origin,
     description: SITE_DESCRIPTION,
     slogan: SITE_HEADLINE,
   });
@@ -71,6 +72,7 @@ function websiteJsonLd(): string {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const catalog = await loadCatalog();
+  const origin = await siteOrigin();
   return (
     <html
       lang="en"
@@ -85,7 +87,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: websiteJsonLd() }}
+          dangerouslySetInnerHTML={{ __html: websiteJsonLd(origin) }}
         />
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">

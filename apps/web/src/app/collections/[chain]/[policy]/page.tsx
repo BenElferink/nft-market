@@ -17,7 +17,7 @@ export async function generateMetadata({
   const collection = catalog.collections.find((item) => item.policyId === policy && onDesk(item, chain));
   if (!collection) return pageMetadata({ title: "Not found" });
   const image = collection.banner || collection.logo;
-  return pageMetadata({
+  return await pageMetadata({
     title: collection.title,
     description: collection.description || SITE_DESCRIPTION,
     path: collectionPath(collection.policyId, chain),

@@ -27,7 +27,7 @@ export async function generateMetadata({
   const catalog = await loadCatalog();
   const resolved = catalogAsset(catalog, unit, chain);
   if (!resolved) return pageMetadata({ title: "Not found" });
-  return pageMetadata({
+  return await pageMetadata({
     title: resolved.listing.name,
     description: resolved.listing.description || SITE_DESCRIPTION,
     path: assetPath(resolved.listing.asset.unit, chain),

@@ -82,7 +82,7 @@ Hobby Vercel only allows **daily** crons. `vercel.json` is `* * * * *` (every mi
 6. **Output:** Next default (`apps/web/.next` via the filter).
 7. **Node.js Version:** 20.
 8. Confirm **Node** runtime (not Edge). API routes set `export const runtime = "nodejs"`.
-9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Until then, use the `*.vercel.app` URL in `NEXT_PUBLIC_APP_URL`.
+9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Canonical URLs use the request host (or `VERCEL_URL` when there is no request).
 
 Preview deployments (PRs) should stay on **preview** network. Production is mainnet. Use Vercel **environment** scopes (Production vs Preview) on every secret below.
 
@@ -94,7 +94,6 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 
 | Name | Production value |
 | --- | --- |
-| `NEXT_PUBLIC_APP_URL` | `https://aggro.pro` (or the Vercel URL until DNS) |
 | `NEXT_PUBLIC_NETWORK` | `mainnet` |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Mainnet project id from [blockfrost.io](https://blockfrost.io) |
 | `CRON_SECRET` | Long random string. **Required on mainnet** — the cron route returns 503 without it |
@@ -136,7 +135,7 @@ Do these in order.
 10. Before locking large value in Aggro scripts: third-party audit, freeze service payment key + default collection owner, `aiken build`, commit `plutus.json`.
 11. Confirm `VENUE_CAPABILITIES` still matches watched third-party scripts before enabling a new foreign action.
 
-DNS: point `aggro.pro` at Vercel when you are ready; then set `NEXT_PUBLIC_APP_URL=https://aggro.pro` and redeploy.
+DNS: point `aggro.pro` at Vercel when you are ready. No origin env var — sitemap, robots, and metadata use the host of the request.
 
 ---
 

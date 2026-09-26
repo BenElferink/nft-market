@@ -5,7 +5,9 @@ import { pageMetadata } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = pageMetadata({ title: "Collections", path: "/collections" });
+export async function generateMetadata() {
+  return pageMetadata({ title: "Collections", path: "/collections" });
+}
 
 export default async function CollectionsPage() {
   const { collections } = await loadCatalog();

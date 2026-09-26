@@ -20,7 +20,7 @@ export async function generateMetadata({
   const address = sanitizeAddress(decodeURIComponent(raw));
   if (!address || chainFromAddress(address) !== chain) return pageMetadata({ title: "Not found" });
   const label = shortAddr(address);
-  return pageMetadata({
+  return await pageMetadata({
     title: label,
     description: `Listed and unlisted assets for ${label}.`,
     path: walletPath(address, chain),

@@ -24,8 +24,6 @@ export const DEFAULT_COLLECTION_TWITTER = "BenElferink";
 
 export const THEME_STORAGE_KEY = "aggro-theme";
 
-export const APP_ORIGIN_FALLBACK = "https://aggro.pro";
-
 /** Max assets in one signed transaction (cart, bulk list/unlist/buy). */
 export const BULK_TX_ASSET_CAP = 10;
 

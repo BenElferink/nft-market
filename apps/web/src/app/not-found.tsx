@@ -1,6 +1,8 @@
 import { pageMetadata } from "@/lib/site";
 
-export const metadata = pageMetadata({ title: "Not found" });
+export async function generateMetadata() {
+  return pageMetadata({ title: "Not found" });
+}
 
 export default function NotFound() {
   return (

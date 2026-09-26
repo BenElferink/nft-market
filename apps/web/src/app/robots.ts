@@ -1,8 +1,10 @@
 import type { MetadataRoute } from "next";
 import { siteOrigin } from "@/lib/site";
 
-export default function robots(): MetadataRoute.Robots {
-  const origin = siteOrigin();
+export const dynamic = "force-dynamic";
+
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  const origin = await siteOrigin();
   return {
     rules: { userAgent: "*", allow: "/" },
     sitemap: `${origin}/sitemap.xml`,
