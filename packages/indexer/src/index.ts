@@ -28,9 +28,12 @@ export {
   clearFirebase,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup } from "./firebase.ts";
-export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./jobs.ts";
+export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC, INDEXER_HALTED } from "./jobs.ts";
 export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export { runIndexer } from "./run.ts";
+export { indexFromKupo } from "./kupo-index.ts";
+export type { KupoIndexResult } from "./kupo-index.ts";
+export { kupoConfig, marketWatchAddresses } from "./config.ts";
 export { catalogActivity, activityForAsset, activityForCollection, assetMarketStory, formatAgo } from "./activity.ts";
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";
 export { attachCollectionStats, collectionMarketStats, searchCatalog, statsForCollection } from "./stats.ts";

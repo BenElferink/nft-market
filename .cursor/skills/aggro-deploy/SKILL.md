@@ -2,10 +2,10 @@
 name: aggro-deploy
 description: >-
   Mainnet and production deploy for Aggro: private GitHub benelferink/nft-market,
-  Vercel Node, Blockfrost (no Cardano node by default), env vars, cron, Firebase
-  CMS, MARKET_ADDRESSES extras, Evolution + CIP-30 sign for Aggro list/buy/offer.
+  Vercel Node storefront, Demeter Kupo indexer worker, Blockfrost for tx/holdings,
+  env vars, Firebase CMS, MARKET_ADDRESSES extras, Evolution + CIP-30 sign.
   Use when changing deploy docs, .env.example, apps/web/vercel.json, CI, Blockfrost keys,
-  CRON_SECRET, or production/mainnet instructions.
+  KUPO_URL, CRON_SECRET, or production/mainnet instructions.
 ---
 
 # Aggro production / mainnet
@@ -16,7 +16,9 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 
 ## Do not
 
-- Do not run `cardano-node` on **Vercel**. The marketplace index does not run on Vercel Cron/Queues + Blockfrost (rate limits; empty `index/home`).
+- Do not run `cardano-node` or the indexer on **Vercel**. Cron/Queues stay halted (`apps/web/vercel.json` is `{}`).
+- Do not bulk-index marketplace UTxOs with Blockfrost (429s; empty `index/home`). Use Demeter Kupo + `pnpm indexer`.
+- Do not set `KUPO_URL` / `KUPO_API_KEY` on Vercel. Those are worker-only.
 - Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel. Use `BLOCKFROST_PROJECT_ID_MAINNET` when `NEXT_PUBLIC_NETWORK=mainnet`.
 - Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env. They are compile-time (`packages/types/src/constants.ts`) and Aiken parameters.
 - Do not point a mainnet deploy at preview Blockfrost. `blockfrostProjectId` selects by network; still scope Vercel env to Production vs Preview.
@@ -32,7 +34,7 @@ Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/regis
 
 ## Vercel
 
-Root Directory is **`apps/web`** (Next.js auto-detect). **No cron / no indexer queue** in `apps/web/vercel.json` until a node+Kupo worker is in place. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
+Root Directory is **`apps/web`** (Next.js auto-detect). **No cron / no indexer queue** in `apps/web/vercel.json`. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
 
 ## Sign
 
@@ -42,8 +44,6 @@ Root Directory is **`apps/web`** (Next.js auto-detect). **No cron / no indexer q
 
 `defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**. Production never serves the demo seed catalog. Storefront reads `index/home` and per-policy/unit queries — never a full snapshot hydrate.
 
-Node+Kupo (Demeter/Fly) only if Blockfrost 429s — see deploy.md. Not required to ship.
+Run **`pnpm indexer`** with `KUPO_URL` + `KUPO_API_KEY` (Demeter Kupo Port) and the same Firebase Admin env as Vercel. The worker writes listings/offers incrementally and refreshes `index/home` after each productive address. `INDEXER_ONCE=1` for a single pass. Do not re-enable Vercel queues.
 
-## Why Blockfrost vs a node
-
-Need: UTxOs at market scripts + stake holdings. Alternatives: self-hosted node+Kupo, Koios. We use Blockfrost so production is one HTTP key and no disk/replay. Switch if rate-limited.
+Blockfrost stays on Vercel for `POST /api/tx/build`, submit, and wallet holdings — not for bulk `/addresses/.../utxos` indexing.

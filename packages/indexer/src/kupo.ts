@@ -1,0 +1,220 @@
+import type { BfAmount, BfUtxo } from "./blockfrost.ts";
+
+export type KupoConfig = {
+  baseUrl: string;
+  apiKey?: string;
+};
+
+export type KupoValue = {
+  coins: number | string;
+  assets?: Record<string, number | string>;
+};
+
+export type KupoMatch = {
+  transaction_id: string;
+  output_index: number;
+  address: string;
+  value: KupoValue;
+  datum_hash?: string | null;
+  datum_type?: "inline" | "hash" | null;
+  datum?: string | null;
+  created_at?: { slot_no: number; header_hash: string };
+  spent_at?: { slot_no: number; header_hash: string; transaction_id?: string } | null;
+};
+
+export type KupoMatchQuery = {
+  unspent?: boolean;
+  resolveHashes?: boolean;
+  createdAfter?: number;
+  createdBefore?: number;
+};
+
+const HEALTH_MS = 15_000;
+const MATCH_MS = 180_000;
+const DATUM_MS = 15_000;
+const SLOT_WINDOW = 30_000_000;
+
+export function kupoConfig(env: NodeJS.ProcessEnv = process.env): KupoConfig | null {
+  const raw = env.KUPO_URL?.trim();
+  if (!raw) return null;
+  const baseUrl = raw.replace(/\/+$/, "");
+  const apiKey = env.KUPO_API_KEY?.trim() || undefined;
+  return { baseUrl, apiKey };
+}
+
+export function unitFromKupoAssetKey(key: string): string {
+  const dot = key.indexOf(".");
+  if (dot < 0) return key;
+  return `${key.slice(0, dot)}${key.slice(dot + 1)}`;
+}
+
+export function amountFromKupoValue(value: KupoValue): BfAmount[] {
+  const amount: BfAmount[] = [{ unit: "lovelace", quantity: String(value.coins ?? 0) }];
+  for (const [key, qty] of Object.entries(value.assets ?? {})) {
+    amount.push({ unit: unitFromKupoAssetKey(key), quantity: String(qty) });
+  }
+  return amount;
+}
+
+export function matchToBfUtxo(match: KupoMatch, datum?: string | null): BfUtxo {
+  const inline = datum ?? match.datum ?? undefined;
+  return {
+    tx_hash: match.transaction_id,
+    output_index: match.output_index,
+    address: match.address,
+    amount: amountFromKupoValue(match.value),
+    data_hash: match.datum_hash ?? undefined,
+    ...(inline ? { inline_datum: inline } : {}),
+  };
+}
+
+export function kupoMatchesQuery(query: KupoMatchQuery): string {
+  const parts: string[] = [];
+  if (query.unspent) parts.push("unspent");
+  if (query.resolveHashes) parts.push("resolve_hashes");
+  if (query.createdAfter != null) parts.push(`created_after=${query.createdAfter}`);
+  if (query.createdBefore != null) parts.push(`created_before=${query.createdBefore}`);
+  return parts.join("&");
+}
+
+function headers(cfg: KupoConfig): HeadersInit {
+  const out: Record<string, string> = { Accept: "application/json" };
+  if (cfg.apiKey) out["dmtr-api-key"] = cfg.apiKey;
+  return out;
+}
+
+async function kupoGet<T>(
+  cfg: KupoConfig,
+  path: string,
+  empty: T,
+  timeoutMs: number,
+): Promise<T> {
+  const res = await fetch(`${cfg.baseUrl}${path}`, {
+    headers: headers(cfg),
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (res.status === 404) return empty;
+  if (!res.ok) {
+    throw new Error(`Kupo ${path} ${res.status}`);
+  }
+  if (res.status === 204) return empty;
+  return res.json() as Promise<T>;
+}
+
+export async function kupoHealth(cfg: KupoConfig): Promise<boolean> {
+  try {
+    const res = await fetch(`${cfg.baseUrl}/health`, {
+      headers: headers(cfg),
+      cache: "no-store",
+      signal: AbortSignal.timeout(HEALTH_MS),
+    });
+    return res.status >= 200 && res.status < 300;
+  } catch {
+    return false;
+  }
+}
+
+export async function kupoTipSlot(cfg: KupoConfig): Promise<number> {
+  const rows = await kupoGet<Array<{ slot_no?: number }>>(cfg, "/checkpoints", [], HEALTH_MS);
+  const slot = rows[0]?.slot_no;
+  return typeof slot === "number" && slot > 0 ? slot : 200_000_000;
+}
+
+export async function fetchKupoDatum(
+  cfg: KupoConfig,
+  hash: string,
+  cache: Map<string, string | null>,
+): Promise<string | null> {
+  if (cache.has(hash)) return cache.get(hash) ?? null;
+  const body = await kupoGet<{ datum?: string | null }>(cfg, `/datums/${hash}`, {}, DATUM_MS);
+  const datum = body.datum ?? null;
+  cache.set(hash, datum);
+  return datum;
+}
+
+export async function resolveMatchDatum(
+  cfg: KupoConfig,
+  match: KupoMatch,
+  cache: Map<string, string | null>,
+): Promise<string | null> {
+  if (match.datum) return match.datum;
+  if (!match.datum_hash) return null;
+  return fetchKupoDatum(cfg, match.datum_hash, cache);
+}
+
+function isTimeoutLike(err: unknown): boolean {
+  return err instanceof Error && /timeout|Timeout|aborted/i.test(err.message);
+}
+
+function isKupoStatus(err: unknown, statuses: number[]): boolean {
+  if (!(err instanceof Error)) return false;
+  return statuses.some((status) => err.message.includes(` ${status}`));
+}
+
+async function fetchMatchPage(
+  cfg: KupoConfig,
+  address: string,
+  query: KupoMatchQuery,
+): Promise<KupoMatch[]> {
+  const qs = kupoMatchesQuery(query);
+  const paths = [
+    `/matches/${encodeURIComponent(address)}${qs ? `?${qs}` : ""}`,
+    `/matches/${address}${qs ? `?${qs}` : ""}`,
+  ];
+  let lastErr: unknown;
+  for (const path of [...new Set(paths)]) {
+    try {
+      return await kupoGet<KupoMatch[]>(cfg, path, [], MATCH_MS);
+    } catch (err) {
+      lastErr = err;
+      if (!isKupoStatus(err, [400])) throw err;
+    }
+  }
+  if (query.resolveHashes) {
+    return fetchMatchPage(cfg, address, { ...query, resolveHashes: false });
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Kupo matches failed");
+}
+
+async function fetchUnspentWindows(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
+  const tip = await kupoTipSlot(cfg);
+  const out: KupoMatch[] = [];
+  for (let after = 0; after < tip; after += SLOT_WINDOW) {
+    const batch = await fetchMatchPage(cfg, address, {
+      unspent: true,
+      resolveHashes: true,
+      createdAfter: after,
+      createdBefore: after + SLOT_WINDOW,
+    });
+    out.push(...batch);
+  }
+  return out;
+}
+
+export async function fetchUnspentMatches(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
+  try {
+    return await fetchMatchPage(cfg, address, { unspent: true, resolveHashes: true });
+  } catch (err) {
+    if (!isTimeoutLike(err) && !isKupoStatus(err, [413, 429, 502, 503, 504])) throw err;
+    return fetchUnspentWindows(cfg, address);
+  }
+}
+
+export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Promise<BfUtxo[]> {
+  const cache = new Map<string, string | null>();
+  const utxos: BfUtxo[] = new Array(matches.length);
+  let index = 0;
+  const workers = Array.from({ length: Math.min(16, Math.max(1, matches.length)) }, async () => {
+    for (;;) {
+      const current = index;
+      index += 1;
+      if (current >= matches.length) return;
+      const match = matches[current]!;
+      const datum = await resolveMatchDatum(cfg, match, cache);
+      utxos[current] = matchToBfUtxo(match, datum);
+    }
+  });
+  await Promise.all(workers);
+  return utxos;
+}

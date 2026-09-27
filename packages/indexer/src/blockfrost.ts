@@ -62,7 +62,7 @@ function toRaw(u: BfUtxo): RawUtxo {
 export function listingFromUtxo(
   u: BfUtxo,
   address: string,
-  extraVenueMap: BlockfrostConfig["extraVenueMap"],
+  extraVenueMap?: BlockfrostConfig["extraVenueMap"],
 ): { listing?: Listing; offer?: Offer } {
   const raw = toRaw(u);
   const venue = venueFromAddress(address, extraVenueMap);

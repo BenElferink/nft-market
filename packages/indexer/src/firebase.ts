@@ -260,14 +260,17 @@ export async function ensureCollections(
   const db = await firestore();
   if (!db || stubs.length === 0) return;
   const unique = [...new Map(stubs.map((row) => [row.policyId, row])).values()];
-  const refs = unique.map((row) => db.collection(COLLECTIONS).doc(row.policyId));
-  const snaps = await db.getAll(...refs);
   const missing: CollectionRecord[] = [];
-  snaps.forEach((snap, i) => {
-    if (snap.exists) return;
-    const row = unique[i]!;
-    missing.push(collectionStub(row.policyId, row.listing, row.sale));
-  });
+  for (let i = 0; i < unique.length; i += 80) {
+    const slice = unique.slice(i, i + 80);
+    const refs = slice.map((row) => db.collection(COLLECTIONS).doc(row.policyId));
+    const snaps = await db.getAll(...refs);
+    snaps.forEach((snap, offset) => {
+      if (snap.exists) return;
+      const row = slice[offset]!;
+      missing.push(collectionStub(row.policyId, row.listing, row.sale));
+    });
+  }
   await commitChunks(missing, (batch, record) => {
     batch.set(db.collection(COLLECTIONS).doc(record.policyId), jsonClone(record));
   });

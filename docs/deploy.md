@@ -3,11 +3,11 @@
 GitHub: private repo **`benelferink/nft-market`**, default branch **`main`**.
 Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contracts/plutus.json` is the committed blueprint.
 
-**What this deploy does today:** browse, index Cardano listings/offers via Blockfrost, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution builder → CIP-30 sign → Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
+**What this deploy does today:** browse, index Cardano listings/offers via a **Demeter Kupo worker** (`pnpm indexer`) writing Firestore, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution builder → CIP-30 sign → Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
 **Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
 
-You do **not** run a Cardano node for the default path.
+The Vercel storefront does **not** run the marketplace indexer. Blockfrost on Vercel is for tx build/submit and wallet holdings only.
 
 ---
 
@@ -36,17 +36,18 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | Component | Needed? | Alternatives | Why this |
 | --- | --- | --- | --- |
 | **GitHub** (`benelferink/nft-market`, private) | Yes, for CI and Vercel git deploys | SourceHut, GitLab, local zip uploads | Vercel + Actions expect GitHub; private keeps scripts and env discussion off the public internet |
-| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router + Cron live here; Edge is **not** used (`firebase-admin` and Evolution need Node) |
+| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router lives here; Edge is **not** used (`firebase-admin` and Evolution need Node). Do not run the indexer here |
 | **Node 20** + **pnpm 10.17.1** | Yes | npm/yarn | Lockfile and `packageManager` field are pnpm |
 
-Hobby Vercel only allows **daily** crons. **The indexer cron and `indexer` queue are halted** (`apps/web/vercel.json` is empty). Do not re-enable until a local-node/Kupo worker exists — Blockfrost cannot index every marketplace script UTxO.
+Hobby Vercel only allows **daily** crons. **The indexer cron and `indexer` queue stay halted** (`apps/web/vercel.json` is `{}`). Do not re-enable them.
 
-### Cardano chain reads (no node)
+### Cardano chain reads
 
 | Component | Needed? | Alternatives | Why this |
 | --- | --- | --- | --- |
-| **Blockfrost** (project id for the **same** network as `NEXT_PUBLIC_NETWORK`) | Yes, for live listings, offers, and wallet holdings | Self-hosted `cardano-node` + **Kupo** (Demeter.run or a Fly VM); Koios; Ogmios + Kupo | HTTP UTxO queries without operating a node. Indexer and holdings pick `BLOCKFROST_PROJECT_ID_MAINNET` when the app is mainnet — they will not silently use a preview key if both are set |
-| `cardano-node` + Kupo | **No**, unless Blockfrost rate-limits or you need every script UTxO | Stay on Blockfrost; pay for a higher Blockfrost plan | Operating a node is ops (disk, replay, upgrades). Do not run a node on Vercel. Only add this when the cron 429s |
+| **Demeter Kupo Port** (`KUPO_URL` + `KUPO_API_KEY`) | **Yes for listings/offers on the storefront** | Self-hosted `cardano-node` + Kupo; Fly VM | Full unspent UTxOs at marketplace scripts (JPG included) without Blockfrost pagination/429s. Worker is `pnpm indexer`, not Vercel |
+| **Blockfrost** (project id for the **same** network as `NEXT_PUBLIC_NETWORK`) | Yes, for **tx build/submit** and wallet holdings | Koios; Ogmios | HTTP for Evolution `evaluateSubmit` and `/wallet/...` holdings. Do **not** use it to scan every script UTxO |
+| `cardano-node` | No, Demeter operates the node behind Kupo | Run your own node + Kupo | Do not run a node on Vercel |
 | Aggro **Ask/Bid** script addresses | Derived from `plutus.json` | Seed catalog (no chain Aggro listings) | `VENUE_ADDRESSES` are **third-party mainnet** desks. Extra watch addresses go in `MARKET_ADDRESSES` (unknown extras decode with the Aggro adapter) |
 
 ### Optional CMS
@@ -98,17 +99,17 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Mainnet project id from [blockfrost.io](https://blockfrost.io) |
 | `CRON_SECRET` | Long random string. **Required on mainnet** — the cron route returns 503 without it |
 | `MARKET_ADDRESSES` | Optional extra script bech32. Ask/Bid/registry for this network are already derived from the blueprint |
-| `FIREBASE_*` | **Required on Vercel** so the queue consumer can write listings/offers/sales and `index/home`. Also CMS + media. |
+| `FIREBASE_*` | **Required on Vercel** so pages can read listings/offers/sales and `index/home`. Also CMS + media. |
 
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
+
+Do **not** set `KUPO_URL` or `KUPO_API_KEY` on Vercel. Those belong in the machine that runs `pnpm indexer`.
 
 Do **not** put a preview Blockfrost key in Production. The code will ignore `BLOCKFROST_PROJECT_ID_PREVIEW` when the network is mainnet, but mixing keys in one environment is still a footgun.
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Cron: Vercel sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/index` once a week (`0 0 * * 0` in `apps/web/vercel.json`). That handler only `send("indexer", { type: "start" })`. The consumer is `src/app/api/queues/indexer/route.ts` (`queue/v2beta` trigger, 60s slices). Trigger the cron route with the bearer token when you need a scan off-schedule.
-
-Deploy Firestore composite indexes once: `firebase deploy --only firestore:indexes` from `firestore.indexes.json` (optional — page queries use equality filters that auto-index; composites speed ordered policy/seller lookups when an owner account can deploy them).
+Indexer: Vercel cron/queues stay off. `GET /api/cron/index` with the bearer token returns 503 `{ disabled: true }`. Deploy Firestore composite indexes once: `firebase deploy --only firestore:indexes` from `firestore.indexes.json` (optional — page queries use equality filters that auto-index; composites speed ordered policy/seller lookups when an owner account can deploy them).
 
 Local:
 
@@ -129,7 +130,7 @@ Do these in order.
 2. Push `main` to `benelferink/nft-market`. Wait for Actions.
 3. Create the Vercel project (section 2) and set Production env (section 3).
 4. First Production deploy. Confirm `https://<project>.vercel.app` loads.
-5. Confirm cron: Vercel → Project → Cron Jobs, or `GET /api/cron/index` with the bearer token. Response is `{ queued: true }` (or `{ skipped: true }` from the queue consumer if Blockfrost/Firebase is missing). Watch the `indexer` queue until `index/home` is written.
+5. Confirm the Kupo worker (section 5) has written `index/home`. The storefront stays empty until that doc exists. Do **not** hit `/api/cron/index` to scan.
 6. Connect a **mainnet** CIP-30 wallet. A preview wallet is rejected (`walletNetworkError`).
 7. Open a known third-party listing (addresses in `VENUE_ADDRESSES`). Holdings on `/wallet/cardano/<addr>` need Blockfrost.
 8. Collection settings and media: only after Firebase Admin env is set.
@@ -141,17 +142,32 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var — sitem
 
 ---
 
-## 5. Optional: Blockfrost is not enough
+## 5. Indexer: Demeter Kupo + `pnpm indexer`
 
-When the cron 429s or you need Kupo’s full script-address view:
+Blockfrost cannot scan every marketplace script UTxO (JPG Store is tens of thousands of matches). The storefront only shows data after the worker writes `index/home`.
 
-1. **Demeter.run** managed node+Kupo, or a **Fly.io** machine with `cardano-node` + Kupo on **mainnet**.
-2. Watch Aggro script addresses **and** third-party addresses (including JPG Store).
-3. Run `pnpm indexer` (`packages/indexer` tsx worker) with the same `NEXT_PUBLIC_NETWORK=mainnet`, Blockfrost **or** your Kupo adapter (Kupo is not wired today — today the worker still uses Blockfrost and the same Firestore job handlers). If you add Kupo, keep it behind the same `runIndexer` entry.
-4. Same Firebase project as the web app. The worker writes per-item docs and `index/home`, not `chain/snapshot.json`.
-5. You can disable the Vercel cron if the worker is the indexer.
+1. Create a project at [Demeter](https://demeter.run) and add a **Cardano Kupo Port** on **mainnet**. Port docs: [cardano-kupo-port](https://demeter.run/ports/cardano-kupo-port).
+2. Copy the HTTP endpoint (e.g. `https://mainnet.kupo-v1.demeter.run`) and API key into **local** `.env` (not Vercel):
 
-Until Kupo is implemented, this worker is the same Blockfrost scan as the queue consumer, useful as a process that is not tied to Vercel’s schedule.
+   ```bash
+   KUPO_URL=https://mainnet.kupo-v1.demeter.run
+   KUPO_API_KEY=dmtr_kupo…
+   NEXT_PUBLIC_NETWORK=mainnet
+   ```
+
+   Keep the same `FIREBASE_*` values as the Vercel project. Header auth is `dmtr-api-key`; the authenticated hostname (`KEY.NETWORK.kupo-v1.demeter.run`) also works as `KUPO_URL` without a separate key.
+3. Watch list is automatic: `defaultWatchAddresses` (third-party mainnet scripts) plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`.
+4. From the repo root, with Firebase + Kupo env loaded:
+
+   ```bash
+   pnpm indexer:once   # one pass, writes Firestore + index/home as it goes
+   pnpm indexer        # loop every 60s (INDEXER_POLL_MS)
+   ```
+
+   The worker never falls back to Blockfrost. CIP-25 names/images stay from the Firestore asset cache until an asset page fetches them lazily. Historic sales from spent matches are not in this pass.
+5. Leave `apps/web/vercel.json` empty. `INDEXER_HALTED` stays true for the old queue handlers.
+
+Until `KUPO_URL` is set, `pnpm indexer` exits with `skipped: kupo`.
 
 ---
 

@@ -410,7 +410,7 @@ export type IndexOnceResult = {
   complete: boolean;
 };
 
-/** Drain the same job handlers in-process (CLI / `pnpm indexer`). */
+/** Drain the halted Blockfrost job handlers in-process. Prefer `indexFromKupo`. */
 export async function indexOnce(): Promise<IndexOnceResult> {
   const queue: IndexerJob[] = [{ type: "start" }];
   const totals = {
