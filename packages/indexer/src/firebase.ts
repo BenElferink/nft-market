@@ -36,12 +36,6 @@ export function firebaseConfigured(): boolean {
   );
 }
 
-export async function requireFirestore() {
-  const db = await firestore();
-  if (!db) return null;
-  return db;
-}
-
 function privateKey(): string {
   return (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n");
 }

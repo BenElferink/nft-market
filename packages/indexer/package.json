@@ -5,8 +5,7 @@
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
-    "start": "tsx src/worker.ts",
-    "migrate:chain-ids": "tsx src/migrate-chain-ids.ts"
+    "start": "tsx src/worker.ts"
   },
   "dependencies": {
     "@aggro/adapters": "workspace:*",
