@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogActivity, assetMarketStory } from "./activity.ts";
-import { searchCatalog, collectionMarketStats } from "./stats.ts";
+import { attachCollectionStats, searchCatalog, collectionMarketStats } from "./stats.ts";
 import { seedCatalog, HERO_POLICY } from "./seed.ts";
 
 describe("catalogActivity", () => {
@@ -120,7 +120,7 @@ describe("collectionMarketStats", () => {
 
 describe("searchCatalog", () => {
   it("matches collection title, policy id, asset name, and asset id without case", () => {
-    const catalog = seedCatalog();
+    const catalog = attachCollectionStats(seedCatalog());
     expect(searchCatalog(catalog, "aggro heroes")[0]?.kind).toBe("collection");
     expect(searchCatalog(catalog, HERO_POLICY.toUpperCase())[0]?.href).toContain("/collections/cardano/");
     const byName = searchCatalog(catalog, "AlPhA");

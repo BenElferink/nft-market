@@ -3,7 +3,14 @@ import type { Catalog } from "./seed.ts";
 import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
 import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
-import { catalogLocalId, isCardanoPolicyId, isCollectionOwnerMedia, latestMintImageFromAssets, resolveChain } from "@aggro/types";
+import {
+  catalogLocalId,
+  collectionHasAssets,
+  isCardanoPolicyId,
+  isCollectionOwnerMedia,
+  latestMintImageFromAssets,
+  resolveChain,
+} from "@aggro/types";
 import {
   fetchCollection,
   fetchCollectionCatalog,
@@ -159,6 +166,11 @@ function uniqueCollectionIds(policyIds: readonly string[], chain?: ChainId): str
 }
 
 export async function loadCollections(): Promise<CollectionRecord[]> {
+  const rows = await loadCollectionRows();
+  return rows.filter(collectionHasAssets);
+}
+
+async function loadCollectionRows(): Promise<CollectionRecord[]> {
   if (usesSeedCatalog()) return (await loadCatalog()).collections;
   try {
     return await fetchCollectionCatalog();

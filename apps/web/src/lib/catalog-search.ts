@@ -1,5 +1,5 @@
 import type { CollectionRecord, Listing } from "@aggro/types";
-import { assetPath, collectionPath } from "@aggro/types";
+import { assetPath, collectionHasAssets, collectionPath } from "@aggro/types";
 
 export type SearchHit = {
   kind: "collection" | "asset";
@@ -39,6 +39,7 @@ export function searchCatalog(
   if (!needle) return [];
   const hits: SearchHit[] = [];
   for (const collection of catalog.collections) {
+    if (!collectionHasAssets(collection)) continue;
     if (matchesSearch(query, collection.title, collection.policyId)) {
       hits.push({
         kind: "collection",

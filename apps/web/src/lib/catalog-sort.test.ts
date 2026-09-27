@@ -19,6 +19,7 @@ function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
     banner: "",
     socials: {},
     ownerAddress: "addr",
+    assetCount: 1,
     ...overrides,
   };
 }
@@ -88,6 +89,16 @@ describe("catalog sort", () => {
     expect(sortAssets(rows, "price", "desc").map((row) => row.name)).toEqual(["Bravo", "Alpha"]);
     expect(filterAssets(rows, { traits: { Class: "Captain" } }).map((row) => row.name)).toEqual(["Bravo"]);
     expect(traitFacets(rows).map((facet) => facet.trait)).toEqual(["Class"]);
+  });
+
+  it("lists collections that have assets even when the catalog is still open", () => {
+    const rows = [
+      collection({ policyId: "open", title: "Open", assetCount: 4, assetsComplete: false }),
+      collection({ policyId: "done", title: "Done", assetCount: 2, assetsComplete: true }),
+      collection({ policyId: "empty", title: "Empty", assetCount: 0, assetsComplete: true }),
+      collection({ policyId: "missing", title: "Missing", assetCount: undefined }),
+    ];
+    expect(filterCollections(rows, {}).map((row) => row.title)).toEqual(["Open", "Done"]);
   });
 
   it("filters collections and assets by chain, treating omit as Cardano", () => {

@@ -1,5 +1,5 @@
 import type { CollectionRecord, Listing, Sale } from "@aggro/types";
-import { assetPath, collectionPath, isCip68AssetName, nftIdentityKey } from "@aggro/types";
+import { assetPath, collectionHasAssets, collectionPath, isCip68AssetName, nftIdentityKey } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 
 export type CollectionMarketStats = {
@@ -90,6 +90,7 @@ export function searchCatalog(
   if (!needle) return [];
   const hits: SearchHit[] = [];
   for (const collection of catalog.collections) {
+    if (!collectionHasAssets(collection)) continue;
     if (matchesSearch(query, collection.title, collection.policyId)) {
       hits.push({
         kind: "collection",

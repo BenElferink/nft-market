@@ -29,6 +29,7 @@ const collections: CollectionRecord[] = [
     banner: "",
     socials: {},
     ownerAddress: "addr",
+    assetCount: 4,
   },
 ];
 const listings: Listing[] = [

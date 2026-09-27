@@ -1,4 +1,12 @@
-import { assetPath, collectionPath, isCardanoPolicyId, listingHasAsk, type CollectionRecord, type Listing } from "@aggro/types";
+import {
+  assetPath,
+  collectionHasAssets,
+  collectionPath,
+  isCardanoPolicyId,
+  listingHasAsk,
+  type CollectionRecord,
+  type Listing,
+} from "@aggro/types";
 import { DEFAULT_CHAIN } from "@aggro/types";
 import { listingStubFromAsset } from "./catalog-sync.ts";
 import { catalogAsset } from "./catalog-asset.ts";
@@ -69,13 +77,10 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
   };
 
   if (isCardanoPolicyId(id)) {
-    if (usesSeedCatalog()) {
-      const row = catalog.collections.find((collection) => collection.policyId.toLowerCase() === id);
-      if (row) add(collectionHit(row));
-    } else {
-      const row = await fetchCollection(id, DEFAULT_CHAIN);
-      if (row) add(collectionHit(row));
-    }
+    const row = usesSeedCatalog()
+      ? catalog.collections.find((collection) => collection.policyId.toLowerCase() === id)
+      : await fetchCollection(id, DEFAULT_CHAIN);
+    if (row && collectionHasAssets(row)) add(collectionHit(row));
   }
 
   if (HEX.test(id) && id.length >= 56) {
@@ -87,7 +92,9 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
 
   if (!usesSeedCatalog() && HEX.test(id) && id.length >= 8 && hits.length < limit) {
     if (id.length < 56) {
-      for (const row of await fetchCollectionsByPolicyPrefix(id, limit, DEFAULT_CHAIN)) add(collectionHit(row));
+      for (const row of await fetchCollectionsByPolicyPrefix(id, limit, DEFAULT_CHAIN)) {
+        if (collectionHasAssets(row)) add(collectionHit(row));
+      }
     }
     for (const doc of await fetchAssetsByUnitPrefix(id, Math.min(8, limit), DEFAULT_CHAIN)) {
       add(assetHit(listingStubFromAsset(doc)));

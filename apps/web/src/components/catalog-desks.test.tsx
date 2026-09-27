@@ -19,6 +19,7 @@ function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
     socials: {},
     ownerAddress: "addr",
     royaltyBps: 0,
+    assetCount: 1,
     ...overrides,
   };
 }

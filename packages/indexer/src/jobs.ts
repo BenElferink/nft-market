@@ -485,7 +485,14 @@ async function syncPolicy(
     });
     written += 1;
   }
+  const revealCount =
+    written > 0 && (existing?.assetCount ?? 0) <= 0
+      ? identityCount(pendingUnits.slice(0, ASSET_SLICE))
+      : 0;
   if (pendingUnits.length > ASSET_SLICE) {
+    if (revealCount > 0) {
+      await persistCollectionDerived(job.policyId, { assetCount: revealCount }, chain);
+    }
     await enqueue(
       { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter },
       { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdAfter}:${pendingUnits[ASSET_SLICE]}` },
@@ -495,7 +502,15 @@ async function syncPolicy(
   }
   const tip = await kupoTipSlot(cfg);
   if (!catalogCaughtUp(createdBefore, tip)) {
-    await persistCollectionDerived(job.policyId, { catalogCursorSlot: createdBefore, catalogEtag: page.etag }, chain);
+    await persistCollectionDerived(
+      job.policyId,
+      {
+        catalogCursorSlot: createdBefore,
+        catalogEtag: page.etag,
+        ...(revealCount > 0 ? { assetCount: revealCount } : {}),
+      },
+      chain,
+    );
     await enqueue(
       { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter: createdBefore },
       { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdBefore}` },
@@ -511,7 +526,7 @@ async function syncPolicy(
     catalogCursorSlot: 0,
     onChainAssetCount: onChain,
     ...(storedUnits.length
-      ? { assetCount: identityCount(storedUnits) }
+      ? { assetCount: Math.max(existing?.assetCount ?? 0, identityCount(storedUnits)) }
       : onChain === 0
         ? { assetCount: 0 }
         : {}),

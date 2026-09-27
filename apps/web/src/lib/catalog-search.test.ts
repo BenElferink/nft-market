@@ -12,6 +12,7 @@ const collections: CollectionRecord[] = [
     banner: "",
     socials: {},
     ownerAddress: "addr",
+    assetCount: 4,
   },
 ];
 const listings: Listing[] = [
@@ -37,6 +38,15 @@ describe("searchCatalog", () => {
     ).toBe(true);
     expect(searchCatalog({ listings, collections }, `0x${policy}`)[0]?.kind).toBe("collection");
     expect(searchCatalog({ listings, collections }, `  ${policy}  `)[0]?.kind).toBe("collection");
+  });
+
+  it("skips collections with no assets and still lists an unfinished catalog that has some", () => {
+    const open = { ...collections[0], policyId: "b".repeat(56), title: "Still indexing", assetCount: 2, assetsComplete: false };
+    const empty = { ...collections[0], policyId: "c".repeat(56), title: "Empty policy", assetCount: 0, assetsComplete: true };
+    const hits = searchCatalog({ listings, collections: [open, empty] }, "policy");
+    expect(hits.map((hit) => hit.title)).toEqual([]);
+    expect(searchCatalog({ listings, collections: [open, empty] }, "still")[0]?.title).toBe("Still indexing");
+    expect(searchCatalog({ listings, collections: [open, empty] }, "empty")).toEqual([]);
   });
 
   it("returns nothing for empty, whitespace, or miss queries", () => {
