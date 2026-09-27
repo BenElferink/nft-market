@@ -21,6 +21,8 @@ jobs:
         with:
           version: v1.1.23
       - run: pnpm install --frozen-lockfile
+        env:
+          HUSKY: "0"
       - name: No Mesh WASM
         run: node scripts/check-no-mesh.mjs
       - run: pnpm contracts:check

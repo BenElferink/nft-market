@@ -39,6 +39,8 @@ pnpm test
 pnpm dev               # http://localhost:3000
 ```
 
+`pnpm install` installs Git hooks. Commits lint staged storefront files; pushes run `pnpm lint`. ESLint warnings fail the hook (`--max-warnings=0`), same as CI.
+
 Copy `.env.example` to `.env.local`. Preview Blockfrost is enough for local chain reads. Production/mainnet: [docs/deploy.md](docs/deploy.md).
 
 ### Env (live indexing)
