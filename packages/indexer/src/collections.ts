@@ -1,6 +1,7 @@
 import {
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
+  ownerCollectionMedia,
   type CollectionRecord,
   type Listing,
   type Sale,
@@ -14,8 +15,8 @@ export function cmsFields(record: CollectionRecord): Pick<
   return {
     title: record.title,
     description: record.description,
-    logo: record.logo,
-    banner: record.banner,
+    logo: ownerCollectionMedia(record.logo),
+    banner: ownerCollectionMedia(record.banner),
     socials: record.socials,
     ownerAddress: record.ownerAddress,
     royaltyBps: record.royaltyBps,
@@ -33,8 +34,6 @@ export function mergeCollectionCms(
     ...cmsFields(cms),
     chain: cms.chain ?? existing?.chain ?? "cardano",
     policyId: cms.policyId,
-    logo: cms.logo || existing?.logo || "",
-    banner: cms.banner || existing?.banner || "",
     floorLovelace: existing?.floorLovelace ?? cms.floorLovelace,
     bestBidLovelace: existing?.bestBidLovelace ?? cms.bestBidLovelace,
     assetCount: existing?.assetCount ?? cms.assetCount,
@@ -52,14 +51,13 @@ export function mergeCollectionCms(
 
 export function collectionStub(policyId: string, listing?: Listing, sale?: Sale): CollectionRecord {
   const names = [listing?.name, sale?.name].filter((name): name is string => Boolean(name));
-  const image = listing?.image || sale?.image || "";
   return {
     policyId,
     chain: listing?.chain ?? sale?.chain ?? "cardano",
     title: titleFromNames(names, policyId),
     description: "",
-    logo: image || `/api/art/${encodeURIComponent(policyId)}?kind=logo`,
-    banner: `/api/art/${encodeURIComponent(`${policyId}-banner`)}?kind=banner`,
+    logo: "",
+    banner: "",
     socials: { twitter: DEFAULT_COLLECTION_TWITTER },
     ownerAddress: DEFAULT_COLLECTION_OWNER,
     floorLovelace: listing ? floorOf([listing]) : undefined,
@@ -80,7 +78,6 @@ export type CollectionDerived = Pick<
   | "assetsComplete"
   | "catalogEtag"
   | "catalogCursorSlot"
-  | "logo"
 >;
 
 export function mergeCollectionDerived(
@@ -102,7 +99,8 @@ export function mergeCollectionDerived(
     catalogEtag: derived.catalogEtag ?? existing.catalogEtag,
     catalogCursorSlot:
       "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
-    logo: existing.logo || derived.logo || existing.logo,
+    logo: ownerCollectionMedia(existing.logo),
+    banner: ownerCollectionMedia(existing.banner),
   };
 }
 
@@ -170,18 +168,13 @@ export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
       ...listings.map((row) => row.name),
       ...sales.map((row) => row.name),
     ];
-    const logo =
-      prev?.logo ||
-      listings.find((row) => row.image)?.image ||
-      sales.find((row) => row.image)?.image ||
-      `/api/art/${encodeURIComponent(policyId)}?kind=logo`;
     const generated: CollectionRecord = {
       policyId,
       chain: listings[0]?.chain ?? sales[0]?.chain ?? prev?.chain ?? "cardano",
       title: titleFromNames(names, policyId),
       description: "",
-      logo,
-      banner: prev?.banner || `/api/art/${encodeURIComponent(`${policyId}-banner`)}?kind=banner`,
+      logo: "",
+      banner: "",
       socials: prev?.socials ?? { twitter: DEFAULT_COLLECTION_TWITTER },
       ownerAddress: prev?.ownerAddress ?? DEFAULT_COLLECTION_OWNER,
       floorLovelace: floorOf(listings),
@@ -191,8 +184,6 @@ export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
       out.push({
         ...generated,
         ...cmsFields(prev),
-        logo: prev.logo || generated.logo,
-        banner: prev.banner || generated.banner,
         floorLovelace: generated.floorLovelace ?? prev.floorLovelace,
         bestBidLovelace: generated.bestBidLovelace ?? prev.bestBidLovelace,
       });

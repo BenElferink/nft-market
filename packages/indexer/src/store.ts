@@ -3,7 +3,7 @@ import type { Catalog } from "./seed.ts";
 import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
 import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
-import { resolveChain } from "@aggro/types";
+import { isCollectionOwnerMedia, latestMintImageFromAssets, resolveChain } from "@aggro/types";
 import {
   fetchCollection,
   fetchCollections,
@@ -17,6 +17,7 @@ import {
   fetchSalesByPolicy,
   persistCollection,
   fetchAssetsByPolicy,
+  fetchLatestMintImage,
 } from "./firebase.ts";
 import { mergeDeskListings } from "./catalog-sync.ts";
 import { toShellCatalog } from "./shell.ts";
@@ -158,16 +159,31 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
   listings: Listing[];
   offers: Catalog["offers"];
   sales: Catalog["sales"];
+  latestMintImage: string;
 }> {
   const desk = chain ? resolveChain(chain) : undefined;
   const onDesk = (item: { chain?: ChainId }) => !desk || resolveChain(item.chain) === desk;
   if (usesSeedCatalog()) {
     const catalog = await loadCatalog();
+    const listings = catalog.listings.filter((item) => item.collectionPolicyId === policyId && onDesk(item));
+    const sales = (catalog.sales ?? []).filter((item) => item.collectionPolicyId === policyId && onDesk(item));
     return {
       collection: catalog.collections.find((item) => item.policyId === policyId && onDesk(item)),
-      listings: catalog.listings.filter((item) => item.collectionPolicyId === policyId && onDesk(item)),
+      listings,
       offers: catalog.offers.filter((item) => item.policyId === policyId && onDesk(item)),
-      sales: (catalog.sales ?? []).filter((item) => item.collectionPolicyId === policyId && onDesk(item)),
+      sales,
+      latestMintImage: latestMintImageFromAssets([
+        ...listings.map((item) => ({
+          unit: item.asset.unit,
+          image: item.image,
+          assetName: item.asset.assetName,
+        })),
+        ...sales.map((item) => ({
+          unit: item.asset.unit,
+          image: item.image,
+          assetName: item.asset.assetName,
+        })),
+      ]),
     };
   }
   const [collection, listings, offers, sales, assets] = await Promise.all([
@@ -182,7 +198,54 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
     listings: mergeDeskListings(listings.filter(onDesk), assets),
     offers: offers.filter(onDesk),
     sales: sales.filter(onDesk),
+    latestMintImage: latestMintImageFromAssets(assets),
   };
+}
+
+/** Latest mint thumbnails for collections that have no owner-set logo or banner. Not persisted. */
+export async function loadLatestMintImages(collections: CollectionRecord[]): Promise<Record<string, string>> {
+  const needed = [
+    ...new Map(
+      collections
+        .filter((row) => !isCollectionOwnerMedia(row.logo) || !isCollectionOwnerMedia(row.banner))
+        .map((row) => [row.policyId, row] as const),
+    ).values(),
+  ];
+  const out: Record<string, string> = {};
+  if (needed.length === 0) return out;
+  if (usesSeedCatalog()) {
+    const catalog = await loadCatalog();
+    for (const row of needed) {
+      const image = latestMintImageFromAssets([
+        ...catalog.listings
+          .filter((item) => item.collectionPolicyId === row.policyId)
+          .map((item) => ({
+            unit: item.asset.unit,
+            image: item.image,
+            assetName: item.asset.assetName,
+          })),
+        ...(catalog.sales ?? [])
+          .filter((item) => item.collectionPolicyId === row.policyId)
+          .map((item) => ({
+            unit: item.asset.unit,
+            image: item.image,
+            assetName: item.asset.assetName,
+          })),
+      ]);
+      if (image) out[row.policyId] = image;
+    }
+    return out;
+  }
+  const concurrency = 8;
+  for (let i = 0; i < needed.length; i += concurrency) {
+    await Promise.all(
+      needed.slice(i, i + concurrency).map(async (row) => {
+        const image = await fetchLatestMintImage(row.policyId);
+        if (image) out[row.policyId] = image;
+      }),
+    );
+  }
+  return out;
 }
 
 export async function loadWalletListings(address: string): Promise<Listing[]> {

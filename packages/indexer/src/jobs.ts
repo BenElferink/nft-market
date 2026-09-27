@@ -365,6 +365,7 @@ async function syncPolicy(
       policyId: job.policyId,
       assetName: unit.slice(56),
       complete: assetDocComplete(merged),
+      createdAtSlot: match?.created_at?.slot_no,
     });
     written += 1;
   }
@@ -395,7 +396,6 @@ async function syncPolicy(
     onChainAssetCount: onChain || storedUnits.length,
     assetCount: identityCount(storedUnits.length ? storedUnits : [`${job.policyId}`]),
     metadataStandard: collectionStandardFromUnits(storedUnits),
-    logo: existing?.logo,
   });
   await bumpRun(job.runId, { assets: written });
   await maybeListings(job.runId, enqueue);
@@ -453,7 +453,6 @@ async function persistDecoded(runId: string, listings: Listing[], offers: Offer[
     if (floor) {
       await persistCollectionDerived(listing.collectionPolicyId, {
         floorLovelace: floor.priceLovelace,
-        logo: floor.image || undefined,
       });
     }
   }

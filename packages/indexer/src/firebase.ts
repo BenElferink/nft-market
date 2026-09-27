@@ -1,5 +1,5 @@
 import type { WriteBatch } from "firebase-admin/firestore";
-import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
+import { latestMintImageFromAssets, type CollectionRecord, type Listing, type Offer, type Sale } from "@aggro/types";
 import type { AssetMetadata } from "./metadata.ts";
 import { collectionStub, mergeCollectionCms, mergeCollectionDerived, type CollectionDerived } from "./collections.ts";
 import { sellerStakeOf } from "./stake.ts";
@@ -124,6 +124,8 @@ export type AssetMetaDoc = AssetMetadata & {
   assetName?: string;
   complete?: boolean;
   fetchedAt: number;
+  /** Kupo unspent `created_at.slot_no` when first indexed (mint slot if never moved). */
+  createdAtSlot?: number;
 };
 
 export type HomeWindows<T> = { 1: T; 7: T; 30: T };
@@ -550,7 +552,12 @@ export async function fetchAssetMetas(units: string[]): Promise<Map<string, Asse
 
 export async function persistAssetMeta(
   unit: string,
-  meta: AssetMetadata & { policyId?: string; assetName?: string; complete?: boolean },
+  meta: AssetMetadata & {
+    policyId?: string;
+    assetName?: string;
+    complete?: boolean;
+    createdAtSlot?: number;
+  },
 ): Promise<void> {
   const db = await firestore();
   if (!db) return;
@@ -564,6 +571,22 @@ export async function persistAssetMeta(
     fetchedAt: Date.now(),
   });
   await db.collection(ASSETS).doc(unit.toLowerCase()).set(doc, { merge: true });
+}
+
+export async function fetchLatestMintImage(policyId: string): Promise<string> {
+  const db = await firestore();
+  if (!db) return "";
+  try {
+    const snap = await db
+      .collection(ASSETS)
+      .where("policyId", "==", policyId)
+      .orderBy("fetchedAt", "desc")
+      .limit(32)
+      .get();
+    return latestMintImageFromAssets(snap.docs.map((doc) => doc.data() as AssetMetaDoc));
+  } catch {
+    return latestMintImageFromAssets(await fetchAssetsByPolicy(policyId, 80));
+  }
 }
 
 export async function fetchAssetsByPolicy(policyId: string, limit = 2_000): Promise<AssetMetaDoc[]> {

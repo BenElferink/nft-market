@@ -392,8 +392,8 @@ export function seedCatalog(): Catalog {
       title: "Aggro Heroes",
       description:
         "The flagship drop - P2P rares with collection bids on Aggro.",
-      logo: art(HERO_POLICY, "logo"),
-      banner: art(`${HERO_POLICY}-banner`, "banner"),
+      logo: "",
+      banner: "",
       socials: {
         website: "https://aggro.pro",
         twitter: DEFAULT_COLLECTION_TWITTER,
@@ -413,8 +413,8 @@ export function seedCatalog(): Catalog {
       title: "Relic Archive",
       description:
         "Listings sourced from third-party contracts. Migrate onto Aggro in one flow.",
-      logo: art(RELIC_POLICY, "logo"),
-      banner: art(`${RELIC_POLICY}-banner`, "banner"),
+      logo: "",
+      banner: "",
       socials: { twitter: DEFAULT_COLLECTION_TWITTER },
       ownerAddress: DEFAULT_COLLECTION_OWNER,
       royaltyBps: 200,
@@ -430,8 +430,8 @@ export function seedCatalog(): Catalog {
       title: "Ion Vault",
       description:
         "High-voltage editions with Aggro listings and collection bids.",
-      logo: art(ION_POLICY, "logo"),
-      banner: art(`${ION_POLICY}-banner`, "banner"),
+      logo: "",
+      banner: "",
       socials: { twitter: DEFAULT_COLLECTION_TWITTER },
       ownerAddress: DEFAULT_COLLECTION_OWNER,
       royaltyBps: 300,

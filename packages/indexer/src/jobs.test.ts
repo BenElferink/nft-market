@@ -122,7 +122,7 @@ describe("mergeCollectionCms", () => {
       policyId: policy,
       title: "Old",
       description: "",
-      logo: "logo.png",
+      logo: "/media/logo.png",
       banner: "",
       socials: { twitter: "x" },
       ownerAddress: DEFAULT_COLLECTION_OWNER,

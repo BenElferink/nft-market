@@ -12,4 +12,5 @@ export * from "./models.ts";
 export * from "./cip67.ts";
 export * from "./asset-name.ts";
 export * from "./media-url.ts";
+export * from "./collection-media.ts";
 export * from "./tx-intent.ts";

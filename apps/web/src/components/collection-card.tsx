@@ -1,18 +1,22 @@
 import Link from "next/link";
 import type { CollectionRecord } from "@aggro/types";
-import { collectionPath } from "@aggro/types";
+import { collectionMediaRef, collectionPath } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { ChainBadge } from "@/components/venue-badge";
 
 export function CollectionCard({
   collection,
+  latestMintImage,
   showChain = true,
 }: {
   collection: CollectionRecord;
+  latestMintImage?: string;
   index?: number;
   showChain?: boolean;
 }) {
+  const banner = collectionMediaRef(collection.banner, latestMintImage);
+  const logo = collectionMediaRef(collection.logo, latestMintImage);
   return (
     <Link
       href={collectionPath(collection.policyId, collection.chain)}
@@ -22,7 +26,7 @@ export function CollectionCard({
         <NftMedia
           seed={`${collection.policyId}-banner`}
           name={collection.title}
-          image={collection.banner}
+          image={banner}
           kind="banner"
         />
         {showChain ? (
@@ -37,7 +41,7 @@ export function CollectionCard({
             <NftMedia
               seed={collection.policyId}
               name={`${collection.title} logo`}
-              image={collection.logo}
+              image={logo}
               kind="logo"
             />
           </div>

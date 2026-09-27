@@ -83,9 +83,11 @@ export function ListingExplorer({
 
 export function CollectionExplorer({
   collections,
+  mintImages = {},
   maxHeightClass,
 }: {
   collections: CollectionRecord[];
+  mintImages?: Record<string, string>;
   tools?: boolean;
   maxHeightClass?: string;
 }) {
@@ -132,7 +134,13 @@ export function CollectionExplorer({
         columns={{ min: 2, mid: 3, max: 4 }}
         maxHeightClass={maxHeightClass}
         empty={<p className="text-sm text-muted">No collections match.</p>}
-        render={(collection) => <CollectionCard collection={collection} showChain={!chain} />}
+        render={(collection) => (
+          <CollectionCard
+            collection={collection}
+            latestMintImage={mintImages[collection.policyId]}
+            showChain={!chain}
+          />
+        )}
       />
     </div>
   );

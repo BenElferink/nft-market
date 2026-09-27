@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   catalogActivity,
+  loadLatestMintImages,
   loadShellCatalog,
   rankCollectionsBySales,
   topSoldSales,
@@ -38,6 +39,9 @@ export default async function HomePage() {
       windowDays: 30,
     }),
   };
+  const mintImages = await loadLatestMintImages(
+    Object.values(collectionWindows).flatMap((rows) => rows.map((row) => row.collection)),
+  );
 
   return (
     <div className="space-y-10">
@@ -76,7 +80,7 @@ export default async function HomePage() {
 
       <TopSoldDesk windows={windows} />
 
-      <HomeCollectionsDesk windows={collectionWindows} />
+      <HomeCollectionsDesk windows={collectionWindows} mintImages={mintImages} />
 
       <section>
         <div className="mb-4">

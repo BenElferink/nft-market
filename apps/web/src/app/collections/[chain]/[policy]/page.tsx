@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { activityForCollection, catalogActivity, loadCollectionDesk } from "@aggro/indexer";
-import { collectionPath, SITE_DESCRIPTION } from "@aggro/types";
+import { collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
 import { CollectionDesk } from "@/components/collection-desk";
 import { requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
@@ -13,14 +13,14 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { chain: chainSegment, policy } = await params;
   const chain = requireUrlChain(chainSegment);
-  const { collection } = await loadCollectionDesk(policy, chain);
+  const { collection, latestMintImage } = await loadCollectionDesk(policy, chain);
   if (!collection) return pageMetadata({ title: "Not found" });
-  const image = collection.banner || collection.logo;
+  const media = resolveCollectionMedia(collection, latestMintImage);
   return await pageMetadata({
     title: collection.title,
     description: collection.description || SITE_DESCRIPTION,
     path: collectionPath(collection.policyId, chain),
-    images: image ? [image] : undefined,
+    images: [media.banner || media.logo],
   });
 }
 
@@ -31,7 +31,7 @@ export default async function CollectionPage({
 }) {
   const { chain: chainSegment, policy } = await params;
   const chain = requireUrlChain(chainSegment);
-  const { collection, listings, offers, sales } = await loadCollectionDesk(policy, chain);
+  const { collection, listings, offers, sales, latestMintImage } = await loadCollectionDesk(policy, chain);
   if (!collection) notFound();
   return (
     <CollectionDesk
@@ -43,6 +43,7 @@ export default async function CollectionPage({
         policy,
         chain,
       )}
+      latestMintImage={latestMintImage}
     />
   );
 }

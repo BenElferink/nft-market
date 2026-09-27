@@ -6,6 +6,7 @@ export {
   loadShellCatalog,
   loadCollections,
   loadCollectionDesk,
+  loadLatestMintImages,
   loadCollectionByPolicy,
   loadWalletListings,
   loadRecentListings,

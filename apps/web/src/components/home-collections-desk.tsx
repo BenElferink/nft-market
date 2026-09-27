@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { collectionPath, matchesChain } from "@aggro/types";
+import { collectionMediaRef, collectionPath, matchesChain } from "@aggro/types";
 import { compactNumber } from "@aggro/tx";
 import type { RankedCollection, SaleRangeDays } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
@@ -24,8 +24,10 @@ function rangePhrase(days: (typeof RANGES)[number]["days"]): string {
 
 export function HomeCollectionsDesk({
   windows,
+  mintImages = {},
 }: {
   windows: Record<SaleRangeDays, RankedCollection[]>;
+  mintImages?: Record<string, string>;
 }) {
   const [range, setRange] = useState<SaleRangeDays>(1);
   const [chain, setChain] = useChainFilter();
@@ -89,7 +91,7 @@ export function HomeCollectionsDesk({
                   <NftMedia
                     seed={row.collection.policyId}
                     name={`${row.collection.title} logo`}
-                    image={row.collection.logo}
+                    image={collectionMediaRef(row.collection.logo, mintImages[row.collection.policyId])}
                     kind="logo"
                   />
                 </span>

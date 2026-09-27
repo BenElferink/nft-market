@@ -35,6 +35,12 @@ export function sanitizeMediaRef(input: unknown): string {
   return sanitizeUrl(text) ?? "";
 }
 
+/** Owner collection logo/banner only. Never persist generated art or asset fallbacks. */
+export function sanitizeCollectionMediaRef(input: unknown): string {
+  const text = sanitizeMediaRef(input);
+  return text.startsWith("/media/") ? text : "";
+}
+
 export function sanitizeUrl(input: unknown): string | undefined {
   const text = sanitizeText(input, 500);
   if (!text) return undefined;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAdaAmount, sanitizeAddress, sanitizeBps, sanitizeMediaRef, sanitizeText, sanitizeUrl, sanitizeXUsername } from "./sanitize";
+import { parseAdaAmount, sanitizeAddress, sanitizeBps, sanitizeCollectionMediaRef, sanitizeMediaRef, sanitizeText, sanitizeUrl, sanitizeXUsername } from "./sanitize";
 
 describe("sanitizeText", () => {
   it("strips tags and control chars", () => {
@@ -28,6 +28,14 @@ describe("sanitizeMediaRef", () => {
     expect(sanitizeMediaRef("/media/abc-123")).toBe("/media/abc-123");
     expect(sanitizeMediaRef("/api/art/seed?kind=logo")).toContain("/api/art/");
     expect(sanitizeMediaRef("javascript:alert(1)")).toBe("");
+  });
+});
+
+describe("sanitizeCollectionMediaRef", () => {
+  it("keeps owner uploads and drops generated art or asset urls", () => {
+    expect(sanitizeCollectionMediaRef("/media/abc-123")).toBe("/media/abc-123");
+    expect(sanitizeCollectionMediaRef("/api/art/seed?kind=logo")).toBe("");
+    expect(sanitizeCollectionMediaRef("https://ipfs.io/ipfs/Qm")).toBe("");
   });
 });
 

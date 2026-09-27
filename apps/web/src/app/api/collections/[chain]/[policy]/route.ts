@@ -5,7 +5,7 @@ import { isCollectionOwner } from "@/lib/owner";
 import {
   sanitizeAddress,
   sanitizeBps,
-  sanitizeMediaRef,
+  sanitizeCollectionMediaRef,
   sanitizeMultiline,
   sanitizePolicyId,
   sanitizeSocial,
@@ -75,8 +75,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
     chain: existing ? resolveChain(existing.chain) : chain,
     title: sanitizeText(body.title ?? existing?.title ?? "", 120),
     description: sanitizeMultiline(body.description ?? existing?.description ?? "", 4000),
-    logo: sanitizeMediaRef(body.logo ?? existing?.logo ?? ""),
-    banner: sanitizeMediaRef(body.banner ?? existing?.banner ?? ""),
+    logo: sanitizeCollectionMediaRef(body.logo ?? existing?.logo ?? ""),
+    banner: sanitizeCollectionMediaRef(body.banner ?? existing?.banner ?? ""),
     socials: {
       twitter,
       discord: sanitizeSocial(body.discord ?? existing?.socials.discord),

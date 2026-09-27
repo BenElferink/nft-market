@@ -1,4 +1,4 @@
-import { rewriteMediaUrl } from "@aggro/types";
+import { collectionStockPath, rewriteMediaUrl } from "@aggro/types";
 
 export type ArtKind = "token" | "banner" | "logo";
 
@@ -11,7 +11,7 @@ export function fnv1a(input: string): number {
   return hash >>> 0;
 }
 
-const PALETTES = [
+const TOKEN_PALETTES = [
   ["#0d0a14", "#8b6dff", "#f4f0ff", "#2a2048", "#5ce1ff"],
   ["#0a1014", "#22d3ee", "#eef8fb", "#123038", "#a78bff"],
   ["#140a10", "#fb7185", "#fff1f3", "#3a1824", "#c4b5fd"],
@@ -29,6 +29,7 @@ function byte(hash: number, shift: number): number {
 }
 
 export function artPath(seed: string, kind: ArtKind = "token"): string {
+  if (kind === "logo" || kind === "banner") return collectionStockPath(kind);
   return `/api/art/${encodeURIComponent(seed)}?kind=${kind}`;
 }
 
@@ -45,12 +46,63 @@ export function mediaSrc(image: string | undefined, seed: string, kind: ArtKind 
   return artPath(seed, kind);
 }
 
+/** One locked purple Aggro placeholder for collection logo and banner. */
+function renderStockArtSvg(kind: "logo" | "banner"): string {
+  const bg = "#0d0a14";
+  const accent = "#6d4aff";
+  const ivory = "#f4f0ff";
+  const deep = "#45309e";
+  const glow = "#8b6dff";
+  const width = kind === "banner" ? 1600 : 512;
+  const height = kind === "banner" ? 640 : 512;
+  const cx = width * 0.42;
+  const cy = height * 0.46;
+  const r1 = Math.min(width, height) * 0.38;
+  const r2 = r1 * 0.58;
+  const ringPaths = Array.from({ length: 4 }, (_, i) => {
+    const rr = r1 * (0.38 + i * 0.16);
+    const op = (0.14 + i * 0.05).toFixed(2);
+    return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rr.toFixed(1)}" fill="none" stroke="${ivory}" stroke-opacity="${op}" stroke-width="${3 + i}" />`;
+  }).join("");
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img">
+  <defs>
+    <radialGradient id="g" cx="35%" cy="30%">
+      <stop offset="0%" stop-color="${glow}" stop-opacity="0.9" />
+      <stop offset="42%" stop-color="${deep}" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="${bg}" />
+    </radialGradient>
+    <linearGradient id="slash" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0" />
+      <stop offset="50%" stop-color="${accent}" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="${ivory}" stop-opacity="0.2" />
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" />
+      <feColorMatrix type="saturate" values="0" />
+      <feComponentTransfer>
+        <feFuncA type="table" tableValues="0 0.18 0 0.12" />
+      </feComponentTransfer>
+    </filter>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#g)" />
+  <ellipse cx="${(cx + r1 * 0.35).toFixed(1)}" cy="${(cy - r1 * 0.18).toFixed(1)}" rx="${(r1 * 1.1).toFixed(1)}" ry="${(r2 * 1.35).toFixed(1)}" fill="${accent}" fill-opacity="0.16" />
+  <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r1.toFixed(1)}" fill="${deep}" fill-opacity="0.55" />
+  ${ringPaths}
+  <path d="M ${width * 0.08} ${height * 0.82} L ${width * 0.92} ${height * 0.18}" stroke="url(#slash)" stroke-width="${kind === "banner" ? 28 : 18}" stroke-linecap="round" />
+  <rect width="100%" height="100%" filter="url(#grain)" opacity="0.35" />
+  <text x="${width * 0.07}" y="${height * 0.93}" fill="${ivory}" fill-opacity="0.7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="${kind === "banner" ? 28 : 22}" letter-spacing="0.28em">AGGRO</text>
+</svg>`;
+}
+
 export function renderArtSvg(seed: string, kind: ArtKind = "token"): string {
+  if (kind === "logo" || kind === "banner") return renderStockArtSvg(kind);
   const hash = fnv1a(seed);
-  const palette = pick(PALETTES, hash);
+  const palette = pick(TOKEN_PALETTES, hash);
   const [bg, accent, ivory, deep, glow] = palette;
-  const width = kind === "banner" ? 1600 : kind === "logo" ? 512 : 900;
-  const height = kind === "banner" ? 640 : kind === "logo" ? 512 : 900;
+  const width = 900;
+  const height = 900;
   const cx = width * (0.32 + (byte(hash, 8) / 255) * 0.36);
   const cy = height * (0.28 + (byte(hash, 16) / 255) * 0.4);
   const r1 = Math.min(width, height) * (0.28 + (byte(hash, 24) / 255) * 0.22);
@@ -99,9 +151,9 @@ export function renderArtSvg(seed: string, kind: ArtKind = "token"): string {
   <ellipse cx="${(cx + r1 * 0.4).toFixed(1)}" cy="${(cy - r1 * 0.2).toFixed(1)}" rx="${(r1 * 1.15).toFixed(1)}" ry="${(r2 * 1.4).toFixed(1)}" fill="${accent}" fill-opacity="0.16" />
   <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r1.toFixed(1)}" fill="${deep}" fill-opacity="0.55" />
   ${ringPaths}
-  <path d="M ${width * 0.08} ${height * 0.82} L ${width * 0.92} ${height * 0.18}" stroke="url(#slash)" stroke-width="${kind === "banner" ? 28 : 18}" stroke-linecap="round" />
+  <path d="M ${width * 0.08} ${height * 0.82} L ${width * 0.92} ${height * 0.18}" stroke="url(#slash)" stroke-width="18" stroke-linecap="round" />
   ${shards}
   <rect width="100%" height="100%" filter="url(#grain)" opacity="0.35" />
-  <text x="${width * 0.07}" y="${height * 0.93}" fill="${ivory}" fill-opacity="0.7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="${kind === "banner" ? 28 : 22}" letter-spacing="0.28em">${safeLabel}</text>
+  <text x="${width * 0.07}" y="${height * 0.93}" fill="${ivory}" fill-opacity="0.7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" letter-spacing="0.28em">${safeLabel}</text>
 </svg>`;
 }

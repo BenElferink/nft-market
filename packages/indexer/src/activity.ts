@@ -1,6 +1,6 @@
 import { formatAda } from "@aggro/tx";
 import type { ChainId, Venue } from "@aggro/types";
-import { assetPath, collectionPath, resolveChain } from "@aggro/types";
+import { assetPath, collectionPath, latestMintImageFromAssets, resolveChain, resolveCollectionMedia } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 import { usesSeedCatalog } from "./store.ts";
 
@@ -65,7 +65,18 @@ function listingImage(catalog: Catalog, unit?: string): string | undefined {
 
 function collectionImage(catalog: Catalog, policyId?: string): string | undefined {
   if (!policyId) return undefined;
-  return catalog.collections.find((item) => item.policyId === policyId)?.logo || undefined;
+  const collection = catalog.collections.find((item) => item.policyId === policyId);
+  if (!collection) return undefined;
+  const mint = latestMintImageFromAssets(
+    catalog.listings
+      .filter((item) => item.collectionPolicyId === policyId)
+      .map((item) => ({
+        unit: item.asset.unit,
+        image: item.image,
+        assetName: item.asset.assetName,
+      })),
+  );
+  return resolveCollectionMedia(collection, mint).logo;
 }
 
 function liveEvents(catalog: Catalog, now: number): ActivityEvent[] {

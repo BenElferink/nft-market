@@ -12,7 +12,7 @@ import {
   policyRoyalty,
   rejectOfferIntent,
 } from "@aggro/tx";
-import { isDefaultCollectionTwitter, xProfileUrl } from "@aggro/types";
+import { isDefaultCollectionTwitter, ownerCollectionMedia, collectionMediaRef, xProfileUrl } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
 import { CopyButton } from "@/components/copy-button";
@@ -60,11 +60,13 @@ export function CollectionDesk({
   listings,
   offers,
   events,
+  latestMintImage,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
   offers: Offer[];
   events: ActivityEvent[];
+  latestMintImage?: string;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -112,7 +114,7 @@ export function CollectionDesk({
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
-            image={collection.banner}
+            image={collectionMediaRef(collection.banner, latestMintImage)}
             kind="banner"
           />
         </div>
@@ -122,7 +124,7 @@ export function CollectionDesk({
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
-                image={collection.logo}
+                image={collectionMediaRef(collection.logo, latestMintImage)}
                 kind="logo"
               />
             </div>
@@ -176,8 +178,8 @@ export function CollectionDesk({
                 description: collection.description,
                 ownerAddress: collection.ownerAddress,
                 royaltyBps: collection.royaltyBps ?? 0,
-                logo: collection.logo,
-                banner: collection.banner,
+                logo: ownerCollectionMedia(collection.logo),
+                banner: ownerCollectionMedia(collection.banner),
                 twitter: collection.socials.twitter,
                 discord: collection.socials.discord,
                 website: collection.socials.website,

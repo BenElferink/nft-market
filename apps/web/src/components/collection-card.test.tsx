@@ -43,6 +43,13 @@ describe("CollectionCard", () => {
     expect(screen.getByRole("heading", { name: "Aggro Heroes" })).toBeInTheDocument();
   });
 
+  it("uses the locked Aggro stock art when the owner has no media", () => {
+    render(<CollectionCard collection={collection()} />);
+    const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+    expect(srcs).toContain("/api/art/aggro-stock?kind=banner");
+    expect(srcs).toContain("/api/art/aggro-stock?kind=logo");
+  });
+
   it("keeps a CJK or empty title from stretching the card", () => {
     const { rerender } = render(
       <CollectionCard collection={collection({ title: "龍".repeat(80) })} />,
