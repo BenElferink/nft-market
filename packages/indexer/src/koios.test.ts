@@ -35,7 +35,7 @@ describe("Koios asset metadata", () => {
     );
     const found = await fetchKoiosMetadata([unit], { NEXT_PUBLIC_NETWORK: "mainnet" });
     expect(found.get(unit)?.meta.name).toBe("Founders Coin");
-    expect(found.get(unit)?.meta.image).toBe("https://ipfs.io/ipfs/QmMint");
+    expect(found.get(unit)?.meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmMint");
   });
 
   it("splits a batch Koios rejects as too large", async () => {
@@ -58,7 +58,7 @@ describe("Koios asset metadata", () => {
       }),
     );
     const found = await fetchKoiosMetadata([unit, `${other}${assetName}`], { NEXT_PUBLIC_NETWORK: "mainnet" });
-    expect(found.get(unit)?.meta.image).toBe("https://ipfs.io/ipfs/QmOne");
+    expect(found.get(unit)?.meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmOne");
     expect(found.get(`${other}${assetName}`)?.meta.name).toBe("One");
   });
 

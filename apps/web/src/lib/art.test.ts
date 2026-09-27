@@ -19,7 +19,7 @@ describe("stock art", () => {
     expect(mediaSrc("/api/art/abc?kind=banner", "abc")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=banner`);
     expect(mediaSrc("/api/art/abc?kind=logo", "abc", "token")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=logo`);
     expect(mediaSrc("/demo/clip.webm", "abc")).toBe("/demo/clip.webm");
-    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("https://ipfs.io/ipfs/QmHash");
+    expect(mediaSrc("ipfs://QmHash", "abc")).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
     expect(mediaSrc(undefined, "seed")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=token`);
     expect(mediaSrc(undefined, "seed", "banner")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=banner`);
     expect(mediaSrc(undefined, "seed", "logo")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=logo`);

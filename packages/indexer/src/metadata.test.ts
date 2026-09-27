@@ -12,11 +12,11 @@ describe("CIP-25 metadata", () => {
       attributes: { Background: "Violet", Class: "Scout" },
     });
     expect(meta.name).toBe("SpaceBud #10");
-    expect(meta.image).toBe("https://ipfs.io/ipfs/QmHash");
+    expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
     expect(meta.description).toBe("A bud");
     expect(meta.files?.map((file) => file.src)).toEqual([
-      "https://ipfs.io/ipfs/QmHash",
-      "https://ipfs.io/ipfs/QmClip",
+      "https://gateway.pinata.cloud/ipfs/QmHash",
+      "https://gateway.pinata.cloud/ipfs/QmClip",
     ]);
     expect(meta.traits).toEqual([
       { trait: "Background", value: "Violet" },
@@ -25,7 +25,7 @@ describe("CIP-25 metadata", () => {
   });
 
   it("skips Blockfrost when an image is already stored", () => {
-    expect(needsAssetMetadata({ image: "https://ipfs.io/ipfs/Qm" })).toBe(false);
+    expect(needsAssetMetadata({ image: "https://gateway.pinata.cloud/ipfs/Qm" })).toBe(false);
     expect(needsAssetMetadata({ image: "" })).toBe(true);
   });
 });

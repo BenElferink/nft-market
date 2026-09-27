@@ -32,7 +32,7 @@ describe("collection media", () => {
         fetchedAt: 3,
       },
     ]);
-    expect(image).toBe("https://ipfs.io/ipfs/latest");
+    expect(image).toBe("https://gateway.pinata.cloud/ipfs/latest");
   });
 
   it("falls back to stock paths when owner media and mints are missing", () => {
@@ -44,7 +44,7 @@ describe("collection media", () => {
     });
     expect(resolveCollectionMedia({ logo: "/media/logo" }, "ipfs://mint")).toEqual({
       logo: "/media/logo",
-      banner: "https://ipfs.io/ipfs/mint",
+      banner: "https://gateway.pinata.cloud/ipfs/mint",
     });
   });
 });

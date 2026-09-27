@@ -22,7 +22,7 @@ describe("CIP-25 mint metadata", () => {
       assetName,
     );
     expect(meta.name).toBe("Founders Coin");
-    expect(meta.image).toBe("https://ipfs.io/ipfs/QmQHyTn9bv71eZCDVEaaUxZiB6p4pLGQRApAsFjEBow92T");
+    expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmQHyTn9bv71eZCDVEaaUxZiB6p4pLGQRApAsFjEBow92T");
     expect(meta.description).toBe("A coin");
   });
 
@@ -38,7 +38,7 @@ describe("CIP-25 mint metadata", () => {
       policy,
       assetName,
     );
-    expect(meta.image).toBe("https://ipfs.io/ipfs/QmChunk");
+    expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmChunk");
   });
 
   it("prefers CIP-68 media and falls back to the mint transaction", () => {
@@ -51,7 +51,7 @@ describe("CIP-25 mint metadata", () => {
       },
     });
     expect(fromDatum.name).toBe("Live");
-    expect(fromDatum.image).toBe("https://ipfs.io/ipfs/QmLive");
+    expect(fromDatum.image).toBe("https://gateway.pinata.cloud/ipfs/QmLive");
 
     const fromMint = metadataFromKoiosRow({
       policy_id: policy,
@@ -61,7 +61,7 @@ describe("CIP-25 mint metadata", () => {
       },
     });
     expect(fromMint.name).toBe("Founders Coin");
-    expect(fromMint.image).toBe("https://ipfs.io/ipfs/QmMint");
+    expect(fromMint.image).toBe("https://gateway.pinata.cloud/ipfs/QmMint");
   });
 
   it("reads the CNFT asset object when 721 is not nested by policy", () => {
@@ -82,7 +82,7 @@ describe("CIP-25 mint metadata", () => {
       assetName,
     );
     expect(meta.name).toBe("Founders Coin");
-    expect(meta.image).toBe("https://ipfs.io/ipfs/QmYNbbN83duNzfZjprXsd7yLa7hjDigQxmDzCcf7gmzppS");
+    expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmYNbbN83duNzfZjprXsd7yLa7hjDigQxmDzCcf7gmzppS");
     expect(meta.description).toBe("A buddy");
     expect(meta.files?.[0]?.mime).toBe("image/png");
   });
@@ -111,7 +111,7 @@ describe("CIP-25 mint metadata", () => {
       {
         "721": {
           policyId: policy,
-          asset: { url: "https://ipfs.io/ipfs/", ipfs: "QmOne" },
+          asset: { url: "https://gateway.pinata.cloud/ipfs/", ipfs: "QmOne" },
           tokens: { BUFFYBotPromo009: "BUFFY Bot Promo #009" },
         },
       },
@@ -119,14 +119,14 @@ describe("CIP-25 mint metadata", () => {
       "4255464659426f74303039",
     );
     expect(meta.name).toBe("BUFFY Bot Promo #009");
-    expect(meta.image).toBe("https://ipfs.io/ipfs/QmOne");
+    expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmOne");
   });
 
   it("keeps datum media when the other source is empty", () => {
     const merged = preferMetadata(
-      { name: "On datum", image: "https://ipfs.io/ipfs/QmDatum" },
+      { name: "On datum", image: "https://gateway.pinata.cloud/ipfs/QmDatum" },
       {},
     );
-    expect(merged).toMatchObject({ name: "On datum", image: "https://ipfs.io/ipfs/QmDatum" });
+    expect(merged).toMatchObject({ name: "On datum", image: "https://gateway.pinata.cloud/ipfs/QmDatum" });
   });
 });

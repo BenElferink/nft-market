@@ -100,7 +100,7 @@ describe("eventsFromOpen", () => {
       "/media/heroes.png",
     );
     expect(withCollectionLogos(bid, [{ policyId: policy, logo: "" }], { [policy]: "ipfs://mint" })[0]?.image).toBe(
-      "https://ipfs.io/ipfs/mint",
+      "https://gateway.pinata.cloud/ipfs/mint",
     );
     expect(withCollectionLogos(bid, [{ policyId: policy, logo: "" }])[0]?.image).toBe(collectionStockPath("logo"));
   });
