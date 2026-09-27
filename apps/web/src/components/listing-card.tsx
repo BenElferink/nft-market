@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
-import { assetPath } from "@aggro/types";
+import { assetPath, listingHasAsk } from "@aggro/types";
 import { formatAda } from "@aggro/tx";
-import { ListingBadges } from "@/components/venue-badge";
+import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { listingAccessForSession } from "@/lib/listing-access";
@@ -24,8 +24,10 @@ export function ListingCard({
 }) {
   const session = useWalletSession();
   const access = listingAccessForSession(listing, session);
+  const listed = listingHasAsk(listing);
   const href = assetPath(listing.asset.unit, listing.chain);
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
+  const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
 
   return (
     <article data-testid="listing-card" className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl">
@@ -34,22 +36,34 @@ export function ListingCard({
           <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} />
         </MediaWell>
         <div className="absolute right-2 top-2 z-10">
-          <ListingBadges
-            venue={listing.venue}
-            quantity={listing.asset.quantity}
-            chain={listing.chain}
-            stacked
-            showChain={showChain}
-          />
+          {listed ? (
+            <ListingBadges
+              venue={listing.venue}
+              quantity={listing.asset.quantity}
+              chain={listing.chain}
+              stacked
+              showChain={showChain}
+            />
+          ) : (
+            <div className="flex flex-col items-end gap-1.5" data-testid="listing-badges" data-stacked="true">
+              {showChain ? <ChainBadge chain={listing.chain} /> : null}
+              <span className="chip" data-testid="unlisted-badge">
+                Unlisted
+              </span>
+              <AssetKindBadge quantity={listing.asset.quantity} />
+            </div>
+          )}
         </div>
       </Link>
       <div className="flex flex-1 flex-col gap-2 p-3">
         <Link href={href} className="truncate text-sm font-semibold tracking-tight">
           {listing.name}
         </Link>
-        <p className="tabular text-base font-semibold">{formatAda(listing.priceLovelace, listing.chain)}</p>
+        {listed ? (
+          <p className="tabular text-base font-semibold">{formatAda(listing.priceLovelace, listing.chain)}</p>
+        ) : null}
         <div className="relative z-[1] mt-auto flex flex-wrap gap-1.5 text-sm">
-          {access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain" ? (
+          {showBuy ? (
             <>
               {onBuy ? (
                 <button
@@ -83,7 +97,7 @@ export function ListingCard({
               Soon
             </button>
           ) : null}
-          {access.canUnlist ? (
+          {listed && access.canUnlist ? (
             <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
               Unlist
             </Link>
@@ -93,7 +107,7 @@ export function ListingCard({
               View
             </Link>
           ) : null}
-          {showMigrate && access.canMigrate ? (
+          {listed && showMigrate && access.canMigrate ? (
             <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs">
               Migrate
             </Link>

@@ -227,9 +227,42 @@ async function commitChunks<T>(
 export async function fetchCollection(policyId: string): Promise<CollectionRecord | null> {
   const db = await firestore();
   if (!db) return null;
-  const snap = await db.collection(COLLECTIONS).doc(policyId).get();
+  const snap = await db.collection(COLLECTIONS).doc(policyId.toLowerCase()).get();
   if (!snap.exists) return null;
   return snap.data() as CollectionRecord;
+}
+
+export async function fetchCollectionsByPolicyPrefix(
+  prefix: string,
+  limit = 8,
+): Promise<CollectionRecord[]> {
+  const id = prefix.trim().toLowerCase();
+  if (!/^[0-9a-f]{8,56}$/.test(id)) return [];
+  const db = await firestore();
+  if (!db) return [];
+  const snap = await db
+    .collection(COLLECTIONS)
+    .orderBy("__name__")
+    .startAt(id)
+    .endAt(`${id}\uf8ff`)
+    .limit(limit)
+    .get();
+  return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
+}
+
+export async function fetchAssetsByUnitPrefix(prefix: string, limit = 8): Promise<AssetMetaDoc[]> {
+  const id = prefix.trim().toLowerCase();
+  if (!/^[0-9a-f]{8,184}$/.test(id)) return [];
+  const db = await firestore();
+  if (!db) return [];
+  const snap = await db
+    .collection(ASSETS)
+    .orderBy("__name__")
+    .startAt(id)
+    .endAt(`${id}\uf8ff`)
+    .limit(limit)
+    .get();
+  return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
 }
 
 export async function fetchCollections(): Promise<CollectionRecord[]> {

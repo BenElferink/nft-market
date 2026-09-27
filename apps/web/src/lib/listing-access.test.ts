@@ -114,6 +114,16 @@ describe("listingAccess", () => {
     expect(access.offerDisabledReason).toMatch(/NFT-only/);
   });
 
+  it("does not let a guest buy or cart an unlisted stub", () => {
+    const access = listingAccess({
+      listing: { ...listing, seller: "", priceLovelace: "0", venue: "aggro" },
+    });
+    expect(access.canBuy).toBe(false);
+    expect(access.canCart).toBe(false);
+    expect(access.canOffer).toBe(true);
+    expect(access.showOffer).toBe(true);
+  });
+
   it("compares addresses without case", () => {
     expect(sameAddress("Addr1ABC", "addr1abc")).toBe(true);
     expect(sameAddress(null, "addr1abc")).toBe(false);

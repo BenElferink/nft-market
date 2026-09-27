@@ -142,7 +142,9 @@ export function filterAssets(
     return (
       listing.name.toLowerCase().includes(needle) ||
       listing.venue.toLowerCase().includes(needle) ||
-      listing.asset.assetName.toLowerCase().includes(needle)
+      listing.asset.assetName.toLowerCase().includes(needle) ||
+      listing.asset.unit.toLowerCase().includes(needle) ||
+      listing.asset.policyId.toLowerCase().includes(needle)
     );
   });
 }

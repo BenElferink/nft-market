@@ -7,6 +7,7 @@ import {
   assetKindFromQuantity,
   chainCanUseCardanoWallet,
   isChainLive,
+  listingHasAsk,
   resolveChain,
   venueActionUnavailable,
   venueCan,
@@ -42,6 +43,7 @@ export type ListingAccess = {
 
 type ListingKey = Pick<Listing, "seller" | "venue"> & {
   chain?: ChainId;
+  priceLovelace?: string;
   asset?: Pick<Listing["asset"], "quantity">;
 };
 
@@ -106,6 +108,7 @@ export function listingAccess(opts: {
   const ownAccount = Boolean(connected && chainMatch && owner && identitySameAccount(identity, owner));
   const isSeller = Boolean(connected && chainMatch && owner && controlsPayment(identity, owner));
   const flags = tradeFlags(opts.listing);
+  const listed = listingHasAsk(opts.listing);
 
   if (opts.connectedChain && !chainMatch) {
     return {
@@ -133,9 +136,9 @@ export function listingAccess(opts: {
       canBuy: false,
       canOffer: false,
       showOffer: false,
-      canUnlist: isSeller && venueCan(opts.listing.venue, "unlist"),
-      canMigrate: isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
-      canUpdatePrice: isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
+      canUnlist: listed && isSeller && venueCan(opts.listing.venue, "unlist"),
+      canMigrate: listed && isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
+      canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
       canCart: false,
       reason: "seller",
     };
@@ -147,15 +150,15 @@ export function listingAccess(opts: {
       isSeller: false,
       ownAccount: false,
       chainMatch: true,
-      canBuy: flags.buyOk,
-      buyDisabledReason: flags.buyDisabledReason,
+      canBuy: listed && flags.buyOk,
+      buyDisabledReason: listed ? flags.buyDisabledReason : undefined,
       canOffer: flags.offerOk,
       showOffer: true,
       offerDisabledReason: flags.offerDisabledReason,
       canUnlist: false,
       canMigrate: false,
       canUpdatePrice: false,
-      canCart: flags.buyOk,
+      canCart: listed && flags.buyOk,
       reason: "guest",
     };
   }
@@ -165,15 +168,15 @@ export function listingAccess(opts: {
     isSeller: false,
     ownAccount: false,
     chainMatch: true,
-    canBuy: flags.buyOk,
-    buyDisabledReason: flags.buyDisabledReason,
+    canBuy: listed && flags.buyOk,
+    buyDisabledReason: listed ? flags.buyDisabledReason : undefined,
     canOffer: flags.offerOk,
     showOffer: true,
     offerDisabledReason: flags.offerDisabledReason,
     canUnlist: false,
     canMigrate: false,
     canUpdatePrice: false,
-    canCart: flags.buyOk,
+    canCart: listed && flags.buyOk,
     reason: "buyer",
   };
 }

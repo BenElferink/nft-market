@@ -112,3 +112,14 @@ export type Sale = {
 };
 
 export type Socials = CollectionRecord["socials"];
+
+/** Live contract ask. Stub desk rows use an empty seller and `priceLovelace` `"0"`. */
+export function listingHasAsk(listing: { seller?: string; priceLovelace?: string }): boolean {
+  if (!listing.seller) return false;
+  if (listing.priceLovelace == null) return true;
+  try {
+    return BigInt(listing.priceLovelace) > 0n;
+  } catch {
+    return false;
+  }
+}

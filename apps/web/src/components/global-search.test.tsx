@@ -1,10 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GlobalSearch } from "./global-search";
 import { CatalogViewProvider } from "@/lib/catalog-view";
 import type { CollectionRecord, Listing } from "@aggro/types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [],
+    }),
+  );
+});
 
 const policy = "a".repeat(56);
 const collections: CollectionRecord[] = [
@@ -88,5 +101,50 @@ describe("GlobalSearch", () => {
     fireEvent.keyDown(field, { key: "Escape" });
     expect(screen.queryByTestId("global-search-results")).not.toBeInTheDocument();
     expect(field).toHaveValue("alpha");
+  });
+
+  it("looks up a policy id and asset id that are not in the shell catalog", async () => {
+    const otherPolicy = "f".repeat(56);
+    const unit = `${otherPolicy}01`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        const q = decodeURIComponent(String(url).split("q=")[1] ?? "");
+        const hits =
+          q === unit
+            ? [
+                {
+                  kind: "asset" as const,
+                  title: "Far Asset",
+                  href: `/asset/cardano/${unit}`,
+                  hint: unit.slice(-8),
+                },
+              ]
+            : [
+                {
+                  kind: "collection" as const,
+                  title: "Far Policy",
+                  href: `/collections/cardano/${otherPolicy}`,
+                  hint: otherPolicy.slice(0, 8),
+                },
+              ];
+        return Promise.resolve({ ok: true, json: async () => hits });
+      }),
+    );
+    render(
+      <CatalogViewProvider listings={[]} collections={[]}>
+        <GlobalSearch />
+      </CatalogViewProvider>,
+    );
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: otherPolicy } });
+    await waitFor(() => expect(screen.getByRole("link", { name: /far policy/i })).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: /far policy/i })).toHaveAttribute(
+      "href",
+      `/collections/cardano/${otherPolicy}`,
+    );
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: unit } });
+    await waitFor(() => expect(screen.getByRole("link", { name: /far asset/i })).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: /far asset/i })).toHaveAttribute("href", `/asset/cardano/${unit}`);
+    expect(screen.queryByRole("link", { name: /far policy/i })).not.toBeInTheDocument();
   });
 });

@@ -177,6 +177,32 @@ describe("ListingCard", () => {
     expect(screen.getByText("₳0.000001")).toHaveClass("tabular");
   });
 
+  it("hides price, buy, and cart on an unlisted stub and still links the asset", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingCard
+            listing={{
+              ...listing,
+              seller: "",
+              priceLovelace: "0",
+              venue: "aggro",
+            }}
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.queryByText("₳0")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId("unlisted-badge")).toHaveTextContent("Unlisted");
+    expect(screen.queryByTestId("venue-badge")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Hero" })).toHaveAttribute(
+      "href",
+      `/asset/cardano/${listing.asset.unit}`,
+    );
+  });
+
   it("shows Soon on Dogecoin and View on a wrong-chain session", () => {
     const { rerender } = render(
       <ToastProvider>

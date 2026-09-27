@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CollectionRecord, Listing } from "@aggro/types";
-import { BULK_TX_ASSET_CAP, VENUE_LABEL } from "@aggro/types";
+import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { CartGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
@@ -151,6 +151,7 @@ export function CartProvider({
       setOpen,
       add: (listing) => {
         const cur = getCartSnapshot();
+        if (!listingHasAsk(listing)) return;
         if (cur.some((item) => item.id === listing.id)) return;
         if (cur.length >= BULK_TX_ASSET_CAP) {
           toast.error("Cart is full");

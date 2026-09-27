@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ChainId, CollectionRecord, Listing, TxIntent } from "@aggro/types";
-import { assetPath, assetKindFromQuantity, chainCurrencySymbol, chainFromAddress, walletHoldingsApiPath } from "@aggro/types";
+import { assetPath, assetKindFromQuantity, chainCurrencySymbol, chainFromAddress, listingHasAsk, walletHoldingsApiPath } from "@aggro/types";
 import {
   collectionRoyalty,
   compactNumber,
@@ -256,9 +256,9 @@ function WalletAsset({
             </span>
           )}
         </div>
-        {listing ? (
-          <p className="tabular text-sm text-muted">{formatAda(listing.priceLovelace, listing.chain)}</p>
-        ) : null}
+          {listing && listingHasAsk(listing) ? (
+            <p className="tabular text-sm text-muted">{formatAda(listing.priceLovelace, listing.chain)}</p>
+          ) : null}
         {showPrice ? (
           <label className="text-xs text-muted">
             {chainCurrencySymbol(currencyChain)}

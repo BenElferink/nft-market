@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { searchCatalog } from "@/lib/catalog-search";
+import { isHexIdQuery, mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
 import { useCatalogView } from "@/lib/catalog-view";
 
 export function GlobalSearch({
@@ -13,12 +13,17 @@ export function GlobalSearch({
   const { listings, collections } = useCatalogView();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const [remote, setRemote] = useState<SearchHit[]>([]);
+  const [remoteQuery, setRemoteQuery] = useState("");
+  const [pending, setPending] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const hits = useMemo(
+  const local = useMemo(
     () => searchCatalog({ listings, collections }, query),
     [listings, collections, query],
   );
+  const hits = mergeSearchHits(remoteQuery === query.trim() ? remote : [], local);
   const show = open && query.trim().length > 0;
+  const waiting = pending && isHexIdQuery(query) && hits.length === 0;
 
   useEffect(() => {
     const onDoc = (event: MouseEvent) => {
@@ -27,6 +32,28 @@ export function GlobalSearch({
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
+
+  useEffect(() => {
+    const needle = query.trim();
+    if (!needle) return;
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      setPending(true);
+      void fetch(`/api/search?q=${encodeURIComponent(needle)}`, { signal: ac.signal })
+        .then((res) => (res.ok ? res.json() : []))
+        .then((body: SearchHit[]) => {
+          if (!Array.isArray(body)) return;
+          setRemote(body);
+          setRemoteQuery(needle);
+        })
+        .catch(() => {})
+        .finally(() => setPending(false));
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [query]);
 
   return (
     <div ref={rootRef} className={className}>
@@ -55,7 +82,9 @@ export function GlobalSearch({
           data-testid="global-search-results"
           className="animate-pop absolute z-[70] mt-2 w-full overflow-hidden rounded-2xl border border-border bg-[var(--glass-strong)] py-1 shadow-lg"
         >
-          {hits.length === 0 ? (
+          {waiting ? (
+            <li className="px-4 py-3 text-sm text-muted">Searching…</li>
+          ) : hits.length === 0 ? (
             <li className="px-4 py-3 text-sm text-muted">No matches.</li>
           ) : (
             hits.map((hit) => (

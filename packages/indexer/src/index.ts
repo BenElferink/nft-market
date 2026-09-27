@@ -42,6 +42,7 @@ export { catalogActivity, activityForAsset, activityForCollection, assetMarketSt
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";
 export { attachCollectionStats, collectionMarketStats, searchCatalog, statsForCollection } from "./stats.ts";
 export type { CollectionMarketStats, SearchHit } from "./stats.ts";
+export { searchMarket, compactHexQuery } from "./search.ts";
 export {
   listingsFromSales,
   rankCollectionsBySales,

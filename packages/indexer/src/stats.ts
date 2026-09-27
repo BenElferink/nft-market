@@ -68,6 +68,19 @@ function haystack(...parts: Array<string | undefined>): string {
   return parts.filter(Boolean).join(" ").toLowerCase();
 }
 
+function compactHexQuery(query: string): string {
+  return query.trim().toLowerCase().replace(/^0x/, "").replace(/\s+/g, "");
+}
+
+function matchesSearch(query: string, ...parts: Array<string | undefined>): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return false;
+  if (haystack(...parts).includes(needle)) return true;
+  const hex = compactHexQuery(query);
+  if (hex.length < 8 || !/^[0-9a-f]+$/.test(hex)) return false;
+  return parts.some((part) => part?.toLowerCase().includes(hex));
+}
+
 export function searchCatalog(
   catalog: Pick<Catalog, "listings" | "collections">,
   query: string,
@@ -77,7 +90,7 @@ export function searchCatalog(
   if (!needle) return [];
   const hits: SearchHit[] = [];
   for (const collection of catalog.collections) {
-    if (haystack(collection.title, collection.policyId).includes(needle)) {
+    if (matchesSearch(query, collection.title, collection.policyId)) {
       hits.push({
         kind: "collection",
         title: collection.title,
@@ -88,7 +101,15 @@ export function searchCatalog(
     if (hits.length >= limit) return hits;
   }
   for (const listing of catalog.listings) {
-    if (haystack(listing.name, listing.asset.unit, listing.asset.assetName, listing.asset.policyId).includes(needle)) {
+    if (
+      matchesSearch(
+        query,
+        listing.name,
+        listing.asset.unit,
+        listing.asset.assetName,
+        listing.asset.policyId,
+      )
+    ) {
       hits.push({
         kind: "asset",
         title: listing.name,

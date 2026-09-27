@@ -35,6 +35,8 @@ describe("searchCatalog", () => {
     expect(searchCatalog({ listings, collections }, "AlPhA").some((hit) => hit.kind === "asset")).toBe(true);
     expect(searchCatalog({ listings, collections }, `${policy}416c706861`).some((hit) => hit.href.endsWith(`${policy}416c706861`)),
     ).toBe(true);
+    expect(searchCatalog({ listings, collections }, `0x${policy}`)[0]?.kind).toBe("collection");
+    expect(searchCatalog({ listings, collections }, `  ${policy}  `)[0]?.kind).toBe("collection");
   });
 
   it("returns nothing for empty, whitespace, or miss queries", () => {
