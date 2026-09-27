@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { kupoConfig, marketWatchAddresses } from "./config.ts";
 import {
   amountFromKupoValue,
+  datumFromKupoBody,
+  fetchKupoDatum,
+  fetchMatches,
+  fetchSpentMatches,
+  fetchUnspentMatches,
   kupoMatchesQuery,
+  kupoTipSlot,
   matchToBfUtxo,
+  tipSlotFromHealth,
   unitFromKupoAssetKey,
 } from "./kupo.ts";
 import { VENUE_ADDRESSES } from "@aggro/types";
@@ -62,6 +69,12 @@ describe("kupoMatchesQuery", () => {
       }),
     ).toBe("unspent&resolve_hashes&created_after=10&created_before=20");
   });
+
+  it("omits created_after=0 so Demeter does not 400 the slot range", () => {
+    expect(kupoMatchesQuery({ unspent: true, createdAfter: 0, createdBefore: 30_000_000 })).toBe(
+      "unspent&created_before=30000000",
+    );
+  });
 });
 
 describe("kupoConfig", () => {
@@ -97,5 +110,72 @@ describe("marketWatchAddresses", () => {
   it("includes JPG Store without a Blockfrost project id", () => {
     const watched = marketWatchAddresses();
     expect(watched).toContain(VENUE_ADDRESSES["jpg-v3"]);
+  });
+});
+
+describe("Demeter Kupo responses", () => {
+  const cfg = { baseUrl: "https://kupo.example", apiKey: "k" };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the tip from /health most_recent_checkpoint", async () => {
+    expect(tipSlotFromHealth({ most_recent_checkpoint: 198_928_359 })).toBe(198_928_359);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("https://kupo.example/health");
+      return new Response(
+        JSON.stringify({ connection_status: "connected", most_recent_checkpoint: 198_928_359 }),
+        { status: 200 },
+      );
+    });
+    expect(await kupoTipSlot(cfg)).toBe(198_928_359);
+  });
+
+  it("does not send resolve_hashes for unspent address dumps", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify([
+          {
+            transaction_id: "aa",
+            output_index: 0,
+            address: "addr1",
+            value: { coins: 1 },
+          },
+        ]),
+        { status: 200 },
+      );
+    });
+    const matches = await fetchUnspentMatches(cfg, "addr1");
+    expect(matches).toHaveLength(1);
+    expect(urls.some((url) => url.includes("resolve_hashes"))).toBe(false);
+    expect(urls[0]).toContain("/matches/addr1?unspent");
+  });
+
+  it("retries resolve_hashes 500 without hashes instead of throwing", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("resolve_hashes")) return new Response("nope", { status: 500 });
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const page = await fetchMatches(cfg, "addr1", { unspent: true, resolveHashes: true });
+    expect(page.matches).toEqual([]);
+    expect(urls.some((url) => url.includes("resolve_hashes"))).toBe(true);
+    expect(urls.some((url) => url.includes("unspent") && !url.includes("resolve_hashes"))).toBe(true);
+  });
+
+  it("returns no spent matches on unspent-only ports", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ hint: "spent not supported" }), { status: 400 }));
+    expect(await fetchSpentMatches(cfg, "addr1")).toEqual([]);
+  });
+
+  it("treats JSON null datum bodies as missing", async () => {
+    expect(datumFromKupoBody(null)).toBeNull();
+    vi.stubGlobal("fetch", async () => new Response("null", { status: 200 }));
+    expect(await fetchKupoDatum(cfg, "ab".repeat(32), new Map())).toBeNull();
   });
 });

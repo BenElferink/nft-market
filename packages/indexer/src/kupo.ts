@@ -34,7 +34,7 @@ export type KupoMatchQuery = {
 const HEALTH_MS = 15_000;
 const MATCH_MS = 40_000;
 const DATUM_MS = 15_000;
-const SLOT_WINDOW = 30_000_000;
+const MIN_SLOT = 1;
 
 export function kupoConfig(env: NodeJS.ProcessEnv = process.env): KupoConfig | null {
   const raw = env.KUPO_URL?.trim();
@@ -70,14 +70,27 @@ export function matchToBfUtxo(match: KupoMatch, datum?: string | null): BfUtxo {
   };
 }
 
+export function sanitizeKupoQuery(query: KupoMatchQuery): KupoMatchQuery {
+  const createdAfter =
+    query.createdAfter != null && query.createdAfter >= MIN_SLOT ? query.createdAfter : undefined;
+  const spentAfter =
+    query.spentAfter != null && query.spentAfter >= MIN_SLOT ? query.spentAfter : undefined;
+  return {
+    ...query,
+    createdAfter,
+    spentAfter,
+  };
+}
+
 export function kupoMatchesQuery(query: KupoMatchQuery): string {
+  const q = sanitizeKupoQuery(query);
   const parts: string[] = [];
-  if (query.unspent) parts.push("unspent");
-  if (query.spent) parts.push("spent");
-  if (query.resolveHashes) parts.push("resolve_hashes");
-  if (query.createdAfter != null) parts.push(`created_after=${query.createdAfter}`);
-  if (query.createdBefore != null) parts.push(`created_before=${query.createdBefore}`);
-  if (query.spentAfter != null) parts.push(`spent_after=${query.spentAfter}`);
+  if (q.unspent) parts.push("unspent");
+  if (q.spent) parts.push("spent");
+  if (q.resolveHashes) parts.push("resolve_hashes");
+  if (q.createdAfter != null) parts.push(`created_after=${q.createdAfter}`);
+  if (q.createdBefore != null) parts.push(`created_before=${q.createdBefore}`);
+  if (q.spentAfter != null) parts.push(`spent_after=${q.spentAfter}`);
   return parts.join("&");
 }
 
@@ -124,6 +137,15 @@ async function kupoGetRaw(
   });
 }
 
+function parseKupoJson(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 async function kupoGet<T>(
   cfg: KupoConfig,
   path: string,
@@ -136,7 +158,9 @@ async function kupoGet<T>(
     throw new Error(`Kupo ${path} ${res.status}`);
   }
   if (res.status === 204) return empty;
-  return res.json() as Promise<T>;
+  const json = parseKupoJson(await res.text());
+  if (json == null) return empty;
+  return json as T;
 }
 
 export async function kupoHealth(cfg: KupoConfig): Promise<boolean> {
@@ -152,10 +176,37 @@ export async function kupoHealth(cfg: KupoConfig): Promise<boolean> {
   }
 }
 
+export function tipSlotFromHealth(body: unknown): number | null {
+  if (!body || typeof body !== "object") return null;
+  const slot = (body as { most_recent_checkpoint?: unknown }).most_recent_checkpoint;
+  return typeof slot === "number" && Number.isFinite(slot) && slot > 0 ? slot : null;
+}
+
 export async function kupoTipSlot(cfg: KupoConfig): Promise<number> {
-  const rows = await kupoGet<Array<{ slot_no?: number }>>(cfg, "/checkpoints", [], HEALTH_MS);
-  const slot = rows[0]?.slot_no;
-  return typeof slot === "number" && slot > 0 ? slot : 200_000_000;
+  try {
+    const res = await kupoGetRaw(cfg, "/health", HEALTH_MS);
+    if (res.ok) {
+      const slot = tipSlotFromHealth(parseKupoJson(await res.text()));
+      if (slot) return slot;
+    }
+  } catch {
+    /* Demeter /health is JSON; older Kupo may only have /checkpoints. */
+  }
+  try {
+    const rows = await kupoGet<Array<{ slot_no?: number }>>(cfg, "/checkpoints", [], HEALTH_MS);
+    const slot = rows[0]?.slot_no;
+    if (typeof slot === "number" && slot > 0) return slot;
+  } catch {
+    /* pruned ports 404 /checkpoints */
+  }
+  return 200_000_000;
+}
+
+export function datumFromKupoBody(body: unknown): string | null {
+  if (typeof body === "string" && body) return body;
+  if (!body || typeof body !== "object") return null;
+  const datum = (body as { datum?: unknown }).datum;
+  return typeof datum === "string" && datum ? datum : null;
 }
 
 export async function fetchKupoDatum(
@@ -164,10 +215,15 @@ export async function fetchKupoDatum(
   cache: Map<string, string | null>,
 ): Promise<string | null> {
   if (cache.has(hash)) return cache.get(hash) ?? null;
-  const body = await kupoGet<{ datum?: string | null }>(cfg, `/datums/${hash}`, {}, DATUM_MS);
-  const datum = body.datum ?? null;
-  cache.set(hash, datum);
-  return datum;
+  try {
+    const body = await kupoGet<unknown>(cfg, `/datums/${hash}`, null, DATUM_MS);
+    const datum = datumFromKupoBody(body);
+    cache.set(hash, datum);
+    return datum;
+  } catch {
+    cache.set(hash, null);
+    return null;
+  }
 }
 
 export async function resolveMatchDatum(
@@ -189,6 +245,10 @@ function isKupoStatus(err: unknown, statuses: number[]): boolean {
   return statuses.some((status) => err.message.includes(` ${status}`));
 }
 
+export function isRetryableKupoError(err: unknown): boolean {
+  return isTimeoutLike(err) || isKupoStatus(err, [400, 413, 429, 500, 502, 503, 504]);
+}
+
 async function fetchMatchPage(
   cfg: KupoConfig,
   pattern: string,
@@ -208,9 +268,10 @@ async function fetchMatchPage(
       if (res.status === 304) return { matches: [], etag: ifNoneMatch, notModified: true };
       if (res.status === 404) return { matches: [], notModified: false };
       if (!res.ok) throw new Error(`Kupo ${path} ${res.status}`);
-      const matches = (await res.json()) as KupoMatch[];
+      const json = parseKupoJson(await res.text());
+      const matches = Array.isArray(json) ? (json as KupoMatch[]) : [];
       return {
-        matches: Array.isArray(matches) ? matches : [],
+        matches,
         etag: res.headers.get("etag") ?? undefined,
         notModified: false,
       };
@@ -219,26 +280,10 @@ async function fetchMatchPage(
       if (!isKupoStatus(err, [400])) throw err;
     }
   }
-  if (query.resolveHashes) {
-    return fetchMatchPage(cfg, pattern, { ...query, resolveHashes: false }, ifNoneMatch);
-  }
   throw lastErr instanceof Error ? lastErr : new Error("Kupo matches failed");
 }
 
-async function fetchUnspentWindows(cfg: KupoConfig, pattern: string): Promise<KupoMatch[]> {
-  const tip = await kupoTipSlot(cfg);
-  const out: KupoMatch[] = [];
-  for (let after = 0; after < tip; after += SLOT_WINDOW) {
-    const page = await fetchMatchPage(cfg, pattern, {
-      unspent: true,
-      resolveHashes: true,
-      createdAfter: after,
-      createdBefore: after + SLOT_WINDOW,
-    });
-    out.push(...page.matches);
-  }
-  return out;
-}
+const EMPTY_PAGE: KupoMatchPage = { matches: [], notModified: false };
 
 export async function fetchMatches(
   cfg: KupoConfig,
@@ -246,18 +291,26 @@ export async function fetchMatches(
   query: KupoMatchQuery,
   ifNoneMatch?: string,
 ): Promise<KupoMatchPage> {
+  const q = sanitizeKupoQuery(query);
   try {
-    return await fetchMatchPage(cfg, pattern, query, ifNoneMatch);
+    return await fetchMatchPage(cfg, pattern, q, ifNoneMatch);
   } catch (err) {
-    if (!isTimeoutLike(err) && !isKupoStatus(err, [413, 429, 502, 503, 504])) throw err;
-    if (ifNoneMatch || query.spent) throw err;
-    const matches = await fetchUnspentWindows(cfg, pattern);
-    return { matches, notModified: false };
+    if (q.resolveHashes) {
+      return fetchMatches(cfg, pattern, { ...q, resolveHashes: false }, ifNoneMatch);
+    }
+    if (q.spent || q.spentAfter != null) {
+      return EMPTY_PAGE;
+    }
+    if (isRetryableKupoError(err)) {
+      console.warn("[kupo] matches failed", pattern, kupoMatchesQuery(q), err);
+      return EMPTY_PAGE;
+    }
+    throw err;
   }
 }
 
 export async function fetchUnspentMatches(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
-  const page = await fetchMatches(cfg, address, { unspent: true, resolveHashes: true });
+  const page = await fetchMatches(cfg, address, { unspent: true });
   return page.matches;
 }
 
@@ -268,7 +321,6 @@ export async function fetchSpentMatches(
 ): Promise<KupoMatch[]> {
   const page = await fetchMatches(cfg, address, {
     spent: true,
-    resolveHashes: true,
     spentAfter,
   });
   return page.matches;
@@ -284,8 +336,12 @@ export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Pro
       index += 1;
       if (current >= matches.length) return;
       const match = matches[current]!;
-      const datum = await resolveMatchDatum(cfg, match, cache);
-      utxos[current] = matchToBfUtxo(match, datum);
+      try {
+        const datum = await resolveMatchDatum(cfg, match, cache);
+        utxos[current] = matchToBfUtxo(match, datum);
+      } catch {
+        utxos[current] = matchToBfUtxo(match, null);
+      }
     }
   });
   await Promise.all(workers);

@@ -61,7 +61,6 @@ import { needsAssetMetadata } from "./metadata.ts";
 import {
   fetchMatches,
   fetchSpentMatches,
-  fetchUnspentMatches,
   kupoPolicyPattern,
   kupoTipSlot,
   matchesToUtxos,
@@ -79,10 +78,10 @@ export const INDEXER_HALTED = false;
 
 export type IndexerJob =
   | { type: "start" }
-  | { type: "discover-address"; runId: string; address: string }
+  | { type: "discover-address"; runId: string; address: string; createdAfter?: number }
   | { type: "refresh-policies"; runId: string; afterPolicyId?: string }
   | { type: "sync-policy"; runId: string; policyId: string; createdAfter?: number }
-  | { type: "scan-listings"; runId: string; address: string }
+  | { type: "scan-listings"; runId: string; address: string; createdAfter?: number }
   | { type: "scan-sales"; runId: string; address: string }
   | { type: "rollup"; runId: string };
 
@@ -103,6 +102,11 @@ const LIVE_MS = 15 * 60_000;
 const POLICY_PAGE = 12;
 const ASSET_SLICE = 40;
 const SLOT_WINDOW = 30_000_000;
+const MARKET_SLOT_WINDOW = 5_000_000;
+
+function optionalSlot(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
 
 export function parseIndexerJob(input: unknown): IndexerJob | null {
   if (!input || typeof input !== "object") return null;
@@ -130,14 +134,36 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       type: "sync-policy",
       runId: row.runId,
       policyId: row.policyId.toLowerCase(),
-      ...(typeof row.createdAfter === "number" ? { createdAfter: row.createdAfter } : {}),
+      ...(optionalSlot(row.createdAfter) != null ? { createdAfter: optionalSlot(row.createdAfter) } : {}),
     };
   }
   if (typeof row.address !== "string" || !row.address) return null;
-  if (row.type === "discover-address") return { type: "discover-address", runId: row.runId, address: row.address };
-  if (row.type === "scan-listings") return { type: "scan-listings", runId: row.runId, address: row.address };
+  const createdAfter = optionalSlot(row.createdAfter);
+  if (row.type === "discover-address") {
+    return {
+      type: "discover-address",
+      runId: row.runId,
+      address: row.address,
+      ...(createdAfter != null ? { createdAfter } : {}),
+    };
+  }
+  if (row.type === "scan-listings") {
+    return {
+      type: "scan-listings",
+      runId: row.runId,
+      address: row.address,
+      ...(createdAfter != null ? { createdAfter } : {}),
+    };
+  }
   if (row.type === "scan-sales") return { type: "scan-sales", runId: row.runId, address: row.address };
-  if (row.type === "scan-address") return { type: "scan-listings", runId: row.runId, address: row.address };
+  if (row.type === "scan-address") {
+    return {
+      type: "scan-listings",
+      runId: row.runId,
+      address: row.address,
+      ...(createdAfter != null ? { createdAfter } : {}),
+    };
+  }
   return null;
 }
 
@@ -188,8 +214,8 @@ async function startRun(_cfg: KupoConfig, enqueue: Enqueue): Promise<IndexerJobR
   await persistRun(run);
   for (const address of addresses) {
     await enqueue(
-      { type: "discover-address", runId, address },
-      { idempotencyKey: `disc:${runId}:${address}` },
+      { type: "discover-address", runId, address, createdAfter: 1 },
+      { idempotencyKey: `disc:${runId}:${address}:1` },
     );
   }
   return { type: "start", runId, queued: addresses.length };
@@ -215,8 +241,8 @@ async function beginListings(runId: string, enqueue: Enqueue): Promise<void> {
   }
   for (const address of addresses) {
     await enqueue(
-      { type: "scan-listings", runId, address },
-      { idempotencyKey: `list:${runId}:${address}` },
+      { type: "scan-listings", runId, address, createdAfter: 1 },
+      { idempotencyKey: `list:${runId}:${address}:1` },
     );
   }
 }
@@ -261,10 +287,25 @@ async function discoverAddress(
 ): Promise<IndexerJobResult> {
   const run = await fetchRun();
   if (!run || run.runId !== job.runId) return { type: "discover-address", runId: job.runId };
-  const matches = await fetchUnspentMatches(cfg, job.address);
+  const createdAfter = job.createdAfter ?? 1;
+  const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
+  const page = await fetchMatches(cfg, job.address, {
+    unspent: true,
+    createdAfter,
+    createdBefore,
+  });
+  const matches = page.matches;
   const policies = [...new Set([...policiesFromMatches(matches), ...extraPolicyIds()])];
   await ensureCollections(policies.map((policyId) => ({ policyId })));
   await bumpRun(job.runId, { scanned: matches.length });
+  const tip = await kupoTipSlot(cfg);
+  if (createdBefore < tip) {
+    await enqueue(
+      { type: "discover-address", runId: job.runId, address: job.address, createdAfter: createdBefore },
+      { idempotencyKey: `disc:${job.runId}:${job.address}:${createdBefore}` },
+    );
+    return { type: "discover-address", runId: job.runId, scanned: matches.length, queued: 1 };
+  }
   await maybeRefresh(job.runId, enqueue);
   return { type: "discover-address", runId: job.runId, scanned: matches.length, queued: policies.length };
 }
@@ -333,7 +374,6 @@ async function syncPolicy(
     kupoPolicyPattern(job.policyId),
     {
       unspent: true,
-      resolveHashes: true,
       createdAfter: createdAfter || undefined,
       createdBefore,
     },
@@ -489,7 +529,14 @@ async function scanListings(
 ): Promise<IndexerJobResult> {
   const run = await fetchRun();
   if (!run || run.runId !== job.runId) return { type: "scan-listings", runId: job.runId };
-  const matches = await fetchUnspentMatches(cfg, job.address);
+  const createdAfter = job.createdAfter ?? 1;
+  const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
+  const page = await fetchMatches(cfg, job.address, {
+    unspent: true,
+    createdAfter,
+    createdBefore,
+  });
+  const matches = page.matches;
   const utxos = await matchesToUtxos(cfg, matches);
   const listings: Listing[] = [];
   const offers: Offer[] = [];
@@ -509,6 +556,21 @@ async function scanListings(
     offers: offers.length,
   });
   if (listings.length || offers.length) await writeHome();
+  const tip = await kupoTipSlot(cfg);
+  if (createdBefore < tip) {
+    await enqueue(
+      { type: "scan-listings", runId: job.runId, address: job.address, createdAfter: createdBefore },
+      { idempotencyKey: `list:${job.runId}:${job.address}:${createdBefore}` },
+    );
+    return {
+      type: "scan-listings",
+      runId: job.runId,
+      scanned: matches.length,
+      listings: listings.length,
+      offers: offers.length,
+      queued: 1,
+    };
+  }
   await maybeSales(job.runId, enqueue);
   return {
     type: "scan-listings",
@@ -541,7 +603,7 @@ async function scanSales(
     const decoded = decodeListingMatch(match, job.address, datum);
     if (!decoded.listing) continue;
     if (!spendTx) continue;
-    const outputs = await fetchMatches(cfg, spendTx, { resolveHashes: true });
+    const outputs = await fetchMatches(cfg, spendTx, {});
     const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
     if (classified !== "sale") continue;
     const soldAt = new Date().toISOString();

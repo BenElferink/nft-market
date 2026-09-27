@@ -25,6 +25,22 @@ describe("parseIndexerJob", () => {
       runId: "1",
       address: "addr1",
     });
+    expect(
+      parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1", createdAfter: 1 }),
+    ).toEqual({
+      type: "discover-address",
+      runId: "1",
+      address: "addr1",
+      createdAfter: 1,
+    });
+    expect(
+      parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1", createdAfter: 5_000_001 }),
+    ).toEqual({
+      type: "scan-listings",
+      runId: "1",
+      address: "addr1",
+      createdAfter: 5_000_001,
+    });
     expect(parseIndexerJob({ type: "scan-address", runId: "1", address: "addr1", page: 2 })).toEqual({
       type: "scan-listings",
       runId: "1",
