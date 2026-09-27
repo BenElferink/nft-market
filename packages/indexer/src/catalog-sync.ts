@@ -39,6 +39,20 @@ export function policiesFromMatches(matches: KupoMatch[]): string[] {
   return [...policies];
 }
 
+/** The policy walk is finished only once a window reaches the chain tip. An empty page is not completion. */
+export function catalogCaughtUp(createdBefore: number, tip: number): boolean {
+  return tip > 0 && createdBefore >= tip;
+}
+
+export function assetsFullyHandled(input: {
+  onChainAssetCount?: number;
+  stored: number;
+  storedComplete: number;
+}): boolean {
+  const onChain = input.onChainAssetCount ?? 0;
+  return onChain > 0 && input.stored === onChain && input.storedComplete === input.stored;
+}
+
 export function policyNeedsCatalog(collection: CollectionRecord | null): boolean {
   if (!collection) return true;
   if (!collection.assetsComplete) return true;

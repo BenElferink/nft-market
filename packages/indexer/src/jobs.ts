@@ -11,6 +11,7 @@ import {
 import {
   applyAssetCache,
   assetDocComplete,
+  catalogCaughtUp,
   collectionStandardFromUnits,
   decodeListingMatch,
   extraPolicyIds,
@@ -493,7 +494,7 @@ async function syncPolicy(
     return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
   }
   const tip = await kupoTipSlot(cfg);
-  if (page.matches.length && createdAfter + SLOT_WINDOW < tip) {
+  if (!catalogCaughtUp(createdBefore, tip)) {
     await persistCollectionDerived(job.policyId, { catalogCursorSlot: createdBefore, catalogEtag: page.etag }, chain);
     await enqueue(
       { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter: createdBefore },
@@ -508,9 +509,13 @@ async function syncPolicy(
     assetsComplete: true,
     catalogEtag: page.etag,
     catalogCursorSlot: 0,
-    onChainAssetCount: onChain || storedUnits.length,
-    assetCount: identityCount(storedUnits.length ? storedUnits : [`${job.policyId}`]),
-    metadataStandard: collectionStandardFromUnits(storedUnits),
+    onChainAssetCount: onChain,
+    ...(storedUnits.length
+      ? { assetCount: identityCount(storedUnits) }
+      : onChain === 0
+        ? { assetCount: 0 }
+        : {}),
+    ...(storedUnits.length ? { metadataStandard: collectionStandardFromUnits(storedUnits) } : {}),
   }, chain);
   await bumpRun(job.runId, { assets: written }, undefined, chain);
   await maybeListings(job.runId, chain, enqueue);
@@ -827,13 +832,7 @@ async function scanActivity(
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
   const from = job.spentAfter ?? cursor.activityByAddress?.[job.address] ?? 1;
   const to = from + MARKET_SLOT_WINDOW;
-  let matches: KupoMatch[] = [];
-  try {
-    matches = await fetchSpentWindow(cfg, job.address, from, to);
-  } catch (err) {
-    console.warn("[activity] spent window failed", job.address, from, err);
-    return { type: "scan-activity", runId: job.runId };
-  }
+  const matches = await fetchSpentWindow(cfg, job.address, from, to);
   await recordSpendActivity(cfg, matches, chain);
   const latest = (await fetchIndexCursor(chain)) ?? cursor;
   await persistIndexCursor(

@@ -13,7 +13,7 @@
           "type": "queue/v2beta",
           "topic": "indexer",
           "retryAfterSeconds": 30,
-          "maxDeliveries": 8
+          "maxDeliveries": 100
         }
       ]
     }

@@ -204,7 +204,7 @@ export async function kupoTipSlot(cfg: KupoConfig): Promise<number> {
   } catch {
     /* pruned ports 404 /checkpoints */
   }
-  return 200_000_000;
+  throw new Error("Kupo tip unavailable");
 }
 
 export function datumFromKupoBody(body: unknown): string | null {
@@ -225,7 +225,8 @@ export async function fetchKupoDatum(
     const datum = datumFromKupoBody(body);
     cache.set(hash, datum);
     return datum;
-  } catch {
+  } catch (err) {
+    if (isRetryableKupoError(err)) throw err;
     cache.set(hash, null);
     return null;
   }
@@ -288,8 +289,6 @@ async function fetchMatchPage(
   throw lastErr instanceof Error ? lastErr : new Error("Kupo matches failed");
 }
 
-const EMPTY_PAGE: KupoMatchPage = { matches: [], notModified: false };
-
 export async function fetchMatches(
   cfg: KupoConfig,
   pattern: string,
@@ -300,15 +299,8 @@ export async function fetchMatches(
   try {
     return await fetchMatchPage(cfg, pattern, q, ifNoneMatch);
   } catch (err) {
-    if (q.resolveHashes) {
+    if (q.resolveHashes && isRetryableKupoError(err)) {
       return fetchMatches(cfg, pattern, { ...q, resolveHashes: false }, ifNoneMatch);
-    }
-    if (q.spent || q.spentAfter != null) {
-      return EMPTY_PAGE;
-    }
-    if (isRetryableKupoError(err)) {
-      console.warn("[kupo] matches failed", pattern, kupoMatchesQuery(q), err);
-      return EMPTY_PAGE;
     }
     throw err;
   }
@@ -359,7 +351,8 @@ export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Pro
       try {
         const datum = await resolveMatchDatum(cfg, match, cache);
         utxos[current] = matchToBfUtxo(match, datum);
-      } catch {
+      } catch (err) {
+        if (isRetryableKupoError(err)) throw err;
         utxos[current] = matchToBfUtxo(match, null);
       }
     }

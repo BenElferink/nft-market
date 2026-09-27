@@ -168,9 +168,14 @@ describe("Demeter Kupo responses", () => {
     expect(urls.some((url) => url.includes("unspent") && !url.includes("resolve_hashes"))).toBe(true);
   });
 
-  it("returns no spent matches on unspent-only ports", async () => {
+  it("throws on Kupo 429 so the queue retries the job", async () => {
+    vi.stubGlobal("fetch", async () => new Response("slow down", { status: 429 }));
+    await expect(fetchMatches(cfg, "addr1", { unspent: true })).rejects.toThrow(/429/);
+  });
+
+  it("throws when a spent query is rejected", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ hint: "spent not supported" }), { status: 400 }));
-    expect(await fetchSpentMatches(cfg, "addr1")).toEqual([]);
+    await expect(fetchSpentMatches(cfg, "addr1")).rejects.toThrow(/400/);
   });
 
   it("treats JSON null datum bodies as missing", async () => {

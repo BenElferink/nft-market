@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { policiesFromMatches, listingStubFromAsset, extraPolicyIds } from "./catalog-sync.ts";
+import { assetsFullyHandled, catalogCaughtUp, extraPolicyIds, listingStubFromAsset, policiesFromMatches } from "./catalog-sync.ts";
 import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 
 describe("policiesFromMatches", () => {
@@ -68,5 +68,19 @@ describe("extraPolicyIds", () => {
     expect(extraPolicyIds()).toEqual(["aa".repeat(28)]);
     if (prev === undefined) delete process.env.MARKET_POLICIES;
     else process.env.MARKET_POLICIES = prev;
+  });
+});
+
+describe("catalog window", () => {
+  it("keeps walking after an empty page that has not reached the tip", () => {
+    expect(catalogCaughtUp(30_000_000, 198_000_000)).toBe(false);
+    expect(catalogCaughtUp(198_000_000, 198_000_000)).toBe(true);
+  });
+
+  it("treats a complete flag as handled only when every stored asset is complete", () => {
+    expect(assetsFullyHandled({ onChainAssetCount: 4, stored: 4, storedComplete: 4 })).toBe(true);
+    expect(assetsFullyHandled({ onChainAssetCount: 4, stored: 4, storedComplete: 1 })).toBe(false);
+    expect(assetsFullyHandled({ onChainAssetCount: 0, stored: 0, storedComplete: 0 })).toBe(false);
+    expect(assetsFullyHandled({ onChainAssetCount: 4, stored: 2, storedComplete: 2 })).toBe(false);
   });
 });
