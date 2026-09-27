@@ -395,6 +395,7 @@ function collectionFromData(id: string, data: Partial<CollectionRecord> | undefi
     onChainAssetCount: data?.onChainAssetCount,
     metadataStandard: data?.metadataStandard,
     policyLocked: data?.policyLocked,
+    titleOwnerSet: data?.titleOwnerSet,
   };
 }
 
@@ -445,7 +446,7 @@ export async function persistCollection(record: CollectionRecord): Promise<Colle
 
 export async function persistCollectionDerived(
   policyId: string,
-  derived: Partial<CollectionDerived>,
+  derived: Partial<CollectionDerived> & { title?: string },
   chain?: ChainId,
 ): Promise<void> {
   const db = await firestore();
@@ -454,6 +455,7 @@ export async function persistCollectionDerived(
   const existing = await fetchCollection(policyId, desk);
   if (!existing) return;
   const next = mergeCollectionDerived(existing, derived);
+  if (derived.title && !existing.titleOwnerSet) next.title = derived.title;
   const { FieldValue } = await import("firebase-admin/firestore");
   const payload: Record<string, unknown> = jsonClone({ ...next, chain: desk });
   if (!next.floorLovelace) payload.floorLovelace = FieldValue.delete();
@@ -1036,6 +1038,34 @@ export async function countAssetsByPolicy(policyId: string, chain?: ChainId): Pr
     return snap.data().count;
   } catch {
     return 0;
+  }
+}
+
+export async function fetchPolicyAssetRows(
+  policyId: string,
+  chain?: ChainId,
+): Promise<Array<{ assetName: string; name?: string }>> {
+  const db = await firestore();
+  if (!db) return [];
+  const desk = resolveChain(chain);
+  const local = catalogLocalId(policyId);
+  const mapRows = (docs: Array<{ assetName?: string; name?: string }>) =>
+    docs.flatMap((data) => {
+      const assetName = data.assetName?.trim();
+      if (!assetName) return [];
+      return [{ assetName, name: data.name?.trim() || undefined }];
+    });
+  try {
+    const snap = await db
+      .collection(ASSETS)
+      .where("policyId", "==", local)
+      .where("chain", "==", desk)
+      .select("assetName", "name")
+      .get();
+    return mapRows(snap.docs.map((doc) => doc.data() as { assetName?: string; name?: string }));
+  } catch {
+    const docs = await fetchAssetsByPolicy(local, 10_000, desk);
+    return mapRows(docs);
   }
 }
 

@@ -21,9 +21,9 @@ import {
   txUtxosFromMatches,
 } from "./catalog-sync.ts";
 import { marketWatchAddresses, kupoConfig } from "./config.ts";
+import { derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
 import {
   bumpRun,
-  countAssetsByPolicy,
   countCollectionBids,
   countDocs,
   deleteListings,
@@ -41,6 +41,7 @@ import {
   fetchListingDocs,
   fetchListingsWithOtherRunId,
   fetchOffersWithOtherRunId,
+  fetchPolicyAssetRows,
   fetchRecentListings,
   fetchRecentOffers,
   fetchRecentSales,
@@ -62,7 +63,7 @@ import {
   type ListingDoc,
 } from "./firebase.ts";
 import { buildHomeRollup } from "./home.ts";
-import { fetchKoiosMetadata } from "./koios.ts";
+import { fetchKoiosMetadata, fetchPolicyLocks } from "./koios.ts";
 import { needsAssetMetadata } from "./metadata.ts";
 import { preferMetadata } from "./tx-metadata.ts";
 import {
@@ -499,14 +500,8 @@ async function syncPolicy(
     });
     written += 1;
   }
-  const revealCount =
-    written > 0 && (existing?.assetCount ?? 0) <= 0
-      ? identityCount(pendingUnits.slice(0, ASSET_SLICE))
-      : 0;
   if (pendingUnits.length > ASSET_SLICE) {
-    if (revealCount > 0) {
-      await persistCollectionDerived(job.policyId, { assetCount: revealCount }, chain);
-    }
+    await refreshStoredCollection(cfg, job.policyId, chain);
     await enqueue(
       { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter },
       { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdAfter}:${pendingUnits[ASSET_SLICE]}` },
@@ -516,15 +511,10 @@ async function syncPolicy(
   }
   const tip = await kupoTipSlot(cfg);
   if (!catalogCaughtUp(createdBefore, tip)) {
-    await persistCollectionDerived(
-      job.policyId,
-      {
-        catalogCursorSlot: createdBefore,
-        catalogEtag: page.etag,
-        ...(revealCount > 0 ? { assetCount: revealCount } : {}),
-      },
-      chain,
-    );
+    await refreshStoredCollection(cfg, job.policyId, chain, {
+      catalogCursorSlot: createdBefore,
+      catalogEtag: page.etag,
+    });
     await enqueue(
       { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter: createdBefore },
       { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdBefore}` },
@@ -532,23 +522,56 @@ async function syncPolicy(
     await bumpRun(job.runId, { assets: written }, undefined, chain);
     return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
   }
-  const onChain = await countAssetsByPolicy(job.policyId, chain);
-  const storedUnits = units.length ? units : [];
-  await persistCollectionDerived(job.policyId, {
+  await refreshStoredCollection(cfg, job.policyId, chain, {
     assetsComplete: true,
     catalogEtag: page.etag,
     catalogCursorSlot: 0,
-    onChainAssetCount: onChain,
-    ...(storedUnits.length
-      ? { assetCount: Math.max(existing?.assetCount ?? 0, identityCount(storedUnits)) }
-      : onChain === 0
-        ? { assetCount: 0 }
-        : {}),
-    ...(storedUnits.length ? { metadataStandard: collectionStandardFromUnits(storedUnits) } : {}),
-  }, chain);
+  }, true);
   await bumpRun(job.runId, { assets: written }, undefined, chain);
   await maybeListings(job.runId, chain, enqueue);
   return { type: "sync-policy", runId: job.runId, assets: written };
+}
+
+async function refreshStoredCollection(
+  cfg: KupoConfig,
+  policyId: string,
+  chain: ChainId,
+  extra: { assetsComplete?: boolean; catalogEtag?: string; catalogCursorSlot?: number } = {},
+  lookupLock = false,
+): Promise<void> {
+  const existing = await fetchCollection(policyId, chain);
+  const rows = await fetchPolicyAssetRows(policyId, chain);
+  if (!existing || rows.length === 0) {
+    await persistCollectionDerived(
+      policyId,
+      {
+        ...extra,
+        ...(rows.length === 0 && extra.assetsComplete ? { assetCount: 0, onChainAssetCount: 0 } : {}),
+      },
+      chain,
+    );
+    return;
+  }
+  const units = rows.map((row) => `${policyId}${row.assetName}`);
+  let policyLocked = existing.policyLocked;
+  if (lookupLock && policyLocked !== true) {
+    const tip = await kupoTipSlot(cfg);
+    const locked = (await fetchPolicyLocks([policyId], tip)).get(policyId.toLowerCase());
+    if (locked != null) policyLocked = locked;
+  }
+  const title = derivedCollectionTitle(existing, namesForCollectionTitle(rows));
+  await persistCollectionDerived(
+    policyId,
+    {
+      ...extra,
+      assetCount: identityCount(units),
+      onChainAssetCount: rows.length,
+      metadataStandard: collectionStandardFromUnits(units),
+      ...(policyLocked != null ? { policyLocked } : {}),
+      ...(title ? { title } : {}),
+    },
+    chain,
+  );
 }
 
 async function cip68SiblingMeta(

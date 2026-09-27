@@ -93,6 +93,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
     lastMintAt: existing?.lastMintAt,
     policyLocked: existing?.policyLocked,
     volumeLovelace: existing?.volumeLovelace,
+    titleOwnerSet: true,
   });
   return NextResponse.json(saved);
 }

@@ -1,5 +1,6 @@
 import { readAppNetwork } from "@aggro/tx";
 import { metadataFromKoiosRow, type KoiosAssetRow } from "./tx-metadata.ts";
+import { policyLockedFromScript } from "./policy-lock.ts";
 import type { AssetMetadata } from "./metadata.ts";
 
 const KOIOS_BATCH = 50;
@@ -10,9 +11,14 @@ export type KoiosAssetMeta = {
 };
 
 export function koiosAssetInfoUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const base = koiosBaseUrl(env);
+  return base ? `${base}/asset_info` : null;
+}
+
+export function koiosBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const network = readAppNetwork(env.NEXT_PUBLIC_NETWORK);
-  if (network === "mainnet") return "https://api.koios.rest/api/v1/asset_info";
-  if (network === "preprod") return "https://preprod.koios.rest/api/v1/asset_info";
+  if (network === "mainnet") return "https://api.koios.rest/api/v1";
+  if (network === "preprod") return "https://preprod.koios.rest/api/v1";
   return null;
 }
 
@@ -78,4 +84,49 @@ async function fetchKoiosBatch(url: string, units: string[]): Promise<KoiosAsset
   const json: unknown = await res.json();
   if (!Array.isArray(json)) throw new Error("Koios asset_info invalid");
   return json as KoiosAssetRow[];
+}
+
+/** Timelock policies are locked once their `before` slot has passed. Plutus scripts stay unknown. */
+export async function fetchPolicyLocks(
+  policyIds: string[],
+  tipSlot: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Map<string, boolean>> {
+  const out = new Map<string, boolean>();
+  const base = koiosBaseUrl(env);
+  if (!base || policyIds.length === 0 || tipSlot <= 0) return out;
+  for (let i = 0; i < policyIds.length; i += KOIOS_BATCH) {
+    const slice = policyIds.slice(i, i + KOIOS_BATCH);
+    const rows = await fetchKoiosJson<Array<{ script_hash?: string; value?: unknown }>>(
+      `${base}/script_info`,
+      { _script_hashes: slice },
+    );
+    for (const row of rows) {
+      const policyId = row.script_hash?.toLowerCase();
+      if (!policyId) continue;
+      const locked = policyLockedFromScript(row.value, tipSlot);
+      if (locked != null) out.set(policyId, locked);
+    }
+  }
+  return out;
+}
+
+async function fetchKoiosJson<T>(url: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal: AbortSignal.timeout(KOIOS_MS),
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "failed";
+    throw new Error(`Koios ${reason}`);
+  }
+  if (!res.ok) throw new Error(`Koios ${res.status}`);
+  const json: unknown = await res.json();
+  if (!Array.isArray(json)) throw new Error("Koios invalid");
+  return json as T;
 }

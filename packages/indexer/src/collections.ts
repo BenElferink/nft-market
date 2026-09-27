@@ -1,4 +1,5 @@
 import {
+  cip67Label,
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
   ownerCollectionMedia,
@@ -47,6 +48,7 @@ export function mergeCollectionCms(
     catalogEtag: existing?.catalogEtag ?? cms.catalogEtag,
     catalogCursorSlot: existing?.catalogCursorSlot ?? cms.catalogCursorSlot,
     volumeLovelace: existing?.volumeLovelace ?? cms.volumeLovelace,
+    titleOwnerSet: cms.titleOwnerSet || existing?.titleOwnerSet || undefined,
   };
 }
 
@@ -105,15 +107,45 @@ export function mergeCollectionDerived(
   };
 }
 
-function titleFromNames(names: string[], policyId: string): string {
-  const stripped = names
-    .map((name) => name.replace(/\s*#\d+\s*$/u, "").trim())
-    .filter((name) => name.length >= 3 && !/^[0-9a-f]+$/i.test(name));
-  const counts = new Map<string, number>();
-  for (const name of stripped) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const best = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
-  if (best && best[1] >= 1) return best[0];
+/** Drop a trailing CIP-25 edition marker (`#12`, `# 004`). */
+export function assetNameStem(name: string): string {
+  return name.replace(/\s*#\s*\d+\s*$/u, "").trim();
+}
+
+export function defaultCollectionTitle(policyId: string): string {
   return `Policy ${policyId.slice(0, 8)}`;
+}
+
+/**
+ * Collection title from asset names. Every asset must share one stem.
+ * A blank name, or any stem that differs, falls back to `Policy` + 8 hex chars.
+ */
+export function collectionTitleFromAssetNames(names: string[], policyId: string): string {
+  const fallback = defaultCollectionTitle(policyId);
+  if (!names.length) return fallback;
+  const stems = names.map((name) => assetNameStem(name));
+  const first = stems[0] ?? "";
+  if (!first || stems.some((stem) => stem !== first)) return fallback;
+  return first;
+}
+
+/** Names used for the shared title. CIP-68 reference tokens are not their own NFTs. */
+export function namesForCollectionTitle(rows: Array<{ assetName?: string; name?: string }>): string[] {
+  return rows
+    .filter((row) => cip67Label(row.assetName ?? "") !== 100)
+    .map((row) => row.name?.trim() ?? "");
+}
+
+export function derivedCollectionTitle(
+  existing: Pick<CollectionRecord, "policyId" | "titleOwnerSet">,
+  names: string[],
+): string | undefined {
+  if (existing.titleOwnerSet) return undefined;
+  return collectionTitleFromAssetNames(names, existing.policyId);
+}
+
+function titleFromNames(names: string[], policyId: string): string {
+  return collectionTitleFromAssetNames(names, policyId);
 }
 
 function floorOf(listings: Listing[]): string | undefined {

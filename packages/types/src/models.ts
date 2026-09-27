@@ -64,6 +64,8 @@ export type CollectionRecord = {
   policyId: string;
   chain?: ChainId;
   title: string;
+  /** True after the owner saves a title in collection settings. Derived names never replace it. */
+  titleOwnerSet?: boolean;
   description: string;
   logo: string;
   banner: string;

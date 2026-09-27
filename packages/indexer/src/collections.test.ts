@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { synthesizeCollections, mergeCollectionCms, mergeCollectionDerived } from "./collections.ts";
+import {
+  collectionTitleFromAssetNames,
+  derivedCollectionTitle,
+  mergeCollectionCms,
+  mergeCollectionDerived,
+  namesForCollectionTitle,
+  synthesizeCollections,
+} from "./collections.ts";
 import { emptyCatalog } from "./seed.ts";
 import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
 
@@ -115,5 +122,50 @@ describe("synthesizeCollections", () => {
     expect(next.logo).toBe("");
     expect(next.banner).toBe("");
     expect(next.floorLovelace).toBe("2");
+  });
+});
+
+describe("collection titles from asset names", () => {
+  const policy = "01ef3d1c".padEnd(56, "ab");
+
+  it("uses the shared stem after the edition number", () => {
+    expect(collectionTitleFromAssetNames(["Clay #1", "Clay #12", "Clay#3"], policy)).toBe("Clay");
+  });
+
+  it("falls back when any name is missing or different", () => {
+    expect(collectionTitleFromAssetNames(["Banksy", "Batman"], policy)).toBe("Policy 01ef3d1c");
+    expect(collectionTitleFromAssetNames(["Clay #1", ""], policy)).toBe("Policy 01ef3d1c");
+    expect(collectionTitleFromAssetNames([], policy)).toBe("Policy 01ef3d1c");
+  });
+
+  it("ignores CIP-68 reference tokens and keeps an owner title", () => {
+    const names = namesForCollectionTitle([
+      { assetName: "000643b0" + "aa", name: "Reference" },
+      { assetName: "000de140" + "aa", name: "Clay #1" },
+      { assetName: "000de140" + "bb", name: "Clay #2" },
+    ]);
+    expect(names).toEqual(["Clay #1", "Clay #2"]);
+    expect(derivedCollectionTitle({ policyId: policy, titleOwnerSet: true }, names)).toBeUndefined();
+    expect(derivedCollectionTitle({ policyId: policy }, names)).toBe("Clay");
+  });
+
+  it("keeps titleOwnerSet once the owner saves settings", () => {
+    const policyId = "cd".repeat(28);
+    const existing = {
+      policyId,
+      chain: "cardano" as const,
+      title: "Owner name",
+      description: "",
+      logo: "",
+      banner: "",
+      socials: {},
+      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      titleOwnerSet: true,
+    };
+    const saved = mergeCollectionCms(existing, { ...existing, title: "Renamed", titleOwnerSet: true });
+    expect(saved.title).toBe("Renamed");
+    expect(saved.titleOwnerSet).toBe(true);
+    const later = mergeCollectionCms(saved, { ...saved, title: saved.title, titleOwnerSet: undefined });
+    expect(later.titleOwnerSet).toBe(true);
   });
 });
