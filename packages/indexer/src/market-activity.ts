@@ -4,6 +4,8 @@ import {
   assetPath,
   collectionPath,
   resolveChain,
+  resolveCollectionMedia,
+  type ChainId,
   type Listing,
   type MarketEvent,
   type Offer,
@@ -331,6 +333,29 @@ function eventLabel(event: MarketEvent): string {
     case "cancel":
       return `Undid ${bid} for ${price}`;
   }
+}
+
+/** Collection bids and their accept, reject, and undo rows use the collection logo. */
+export function withCollectionLogos(
+  events: MarketEvent[],
+  collections: Array<{ policyId: string; chain?: ChainId; logo?: string; banner?: string }>,
+  mintByPolicy: Record<string, string> = {},
+): MarketEvent[] {
+  return events.map((event) => {
+    if (event.offerKind !== "collection" || !event.policyId) return event;
+    const collection = collections.find(
+      (row) =>
+        row.policyId === event.policyId &&
+        (!event.chain || !row.chain || resolveChain(row.chain) === resolveChain(event.chain)),
+    );
+    return {
+      ...event,
+      image: resolveCollectionMedia(
+        { logo: collection?.logo, banner: collection?.banner },
+        mintByPolicy[event.policyId],
+      ).logo,
+    };
+  });
 }
 
 export function marketEventsToActivity(events: MarketEvent[], now = Date.now()): ActivityEvent[] {

@@ -31,7 +31,7 @@ export default async function CollectionPage({
 }) {
   const { chain: chainSegment, policy } = await params;
   const chain = requireUrlChain(chainSegment);
-  const { collection, listings, offers, sales, latestMintImage } = await loadCollectionDesk(policy, chain);
+  const { collection, listings, offers, latestMintImage } = await loadCollectionDesk(policy, chain);
   if (!collection) notFound();
   return (
     <CollectionDesk

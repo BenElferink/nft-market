@@ -26,6 +26,11 @@ export function ActivityDrawer() {
   );
 }
 
+export function GlobalActivityFeed({ heightPx = 360 }: { heightPx?: number }) {
+  const { events } = useCatalogView();
+  return <ActivityFeed events={events} heightPx={heightPx} />;
+}
+
 export function ActivityToggle({
   className,
   children = "Activity",

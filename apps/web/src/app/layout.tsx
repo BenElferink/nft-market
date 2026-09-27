@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { loadShellCatalog, catalogActivity } from "@aggro/indexer";
+import { loadGlobalActivity, loadShellCatalog } from "@aggro/indexer";
 import {
   SITE_DESCRIPTION,
   SITE_HEADLINE,
@@ -106,7 +106,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <Providers
           collections={shell.collections}
           listings={shell.listings}
-          events={catalogActivity(shell)}
+          events={await loadGlobalActivity()}
         >
           <div className="site-content">
             <Shell>{children}</Shell>

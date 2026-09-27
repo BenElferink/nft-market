@@ -1,6 +1,5 @@
 import Link from "next/link";
 import {
-  catalogActivity,
   loadLatestMintImages,
   loadShellCatalog,
   rankCollectionsBySales,
@@ -12,8 +11,7 @@ import { ListingExplorer } from "@/components/catalog-desks";
 import { HeroBand } from "@/components/hero-band";
 import { HomeCollectionsDesk } from "@/components/home-collections-desk";
 import { TopSoldDesk } from "@/components/top-sold-desk";
-import { ActivityToggle } from "@/components/activity-drawer";
-import { ActivityFeed } from "@/components/activity-feed";
+import { ActivityToggle, GlobalActivityFeed } from "@/components/activity-drawer";
 import { SiteActions } from "@/components/wordmark";
 import { catalogForShell } from "@/lib/catalog-shell";
 
@@ -24,7 +22,6 @@ export default async function HomePage() {
   const shell = catalogForShell(catalog);
   const listings = shell.listings;
   const collections = catalog.collections;
-  const activity = catalogActivity(shell);
   const sales = catalog.sales ?? [];
   const windows = catalog.topSold ?? {
     1: topSoldSales(sales, { limit: 10, windowDays: 1 }).sales,
@@ -104,14 +101,14 @@ export default async function HomePage() {
               Recent activity
             </h2>
             <p className="mt-1 max-w-lg text-sm text-muted">
-              Listings, bids, and sales from Aggro and third-party contracts.
+              Lists, unlists, price updates, sales, and bids across every collection.
             </p>
           </div>
           <ActivityToggle className="btn-ghost px-3 py-1.5 text-sm">
             Full
           </ActivityToggle>
         </div>
-        <ActivityFeed events={activity} heightPx={360} />
+        <GlobalActivityFeed />
       </section>
     </div>
   );

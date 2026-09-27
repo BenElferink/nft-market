@@ -36,6 +36,12 @@ export function firebaseConfigured(): boolean {
   );
 }
 
+export async function requireFirestore() {
+  const db = await firestore();
+  if (!db) return null;
+  return db;
+}
+
 function privateKey(): string {
   return (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n");
 }
@@ -544,6 +550,15 @@ export async function persistMarketEvents(events: MarketEvent[]): Promise<number
   });
 }
 
+export async function fetchRecentMarketEvents(limit = 1_000): Promise<MarketEvent[]> {
+  const db = await firestore();
+  if (!db) return [];
+  return queryMapped<MarketEventDoc, MarketEvent>(
+    () => db.collection(ACTIVITY).orderBy("atMs", "desc").limit(limit).get(),
+    marketEventFromDoc,
+  );
+}
+
 export async function fetchMarketEvents(
   policyId: string,
   limit = 1_000,
@@ -553,14 +568,11 @@ export async function fetchMarketEvents(
   if (!db) return [];
   const desk = chain ? resolveChain(chain) : undefined;
   const local = catalogLocalId(policyId);
-  if (desk) {
-    const scoped = await queryMapped<MarketEventDoc, MarketEvent>(
-      () =>
-        db.collection(ACTIVITY).where("chain", "==", desk).where("policyId", "==", local).limit(limit).get(),
-      marketEventFromDoc,
-    );
-    if (scoped.length) return scoped;
-  }
+  const ordered = await queryMapped<MarketEventDoc, MarketEvent>(
+    () => db.collection(ACTIVITY).where("policyId", "==", local).orderBy("atMs", "desc").limit(limit).get(),
+    marketEventFromDoc,
+  );
+  if (ordered.length) return onChain(ordered, desk);
   const rows = await queryMapped<MarketEventDoc, MarketEvent>(
     () => db.collection(ACTIVITY).where("policyId", "==", local).limit(limit).get(),
     marketEventFromDoc,
