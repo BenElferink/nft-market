@@ -45,14 +45,12 @@ describe("CollectionExplorer", () => {
         ]}
       />,
     );
-    expect(screen.getByTestId("collection-sort")).toHaveValue("volume");
+    expect(screen.getByTestId("collection-sort")).toHaveAttribute("data-value", "volume");
     expect(screen.getByTestId("collection-sort-dir")).toHaveAttribute("data-dir", "desc");
-    expect(screen.getByTestId("collection-policy-filter")).toHaveValue("all");
-    expect([...screen.getByTestId("collection-sort").querySelectorAll("option")].map((node) => node.textContent)).toEqual([
-      "Volume",
-      "Floor",
-      "Name",
-    ]);
+    expect(screen.getByTestId("collection-policy-filter")).toHaveAttribute("data-value", "all");
+    fireEvent.click(screen.getByTestId("collection-sort"));
+    expect(screen.getAllByRole("option").map((node) => node.textContent)).toEqual(["Volume", "Floor", "Name"]);
+    fireEvent.click(screen.getByTestId("collection-sort"));
     const titles = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
     expect(titles[0]).toBe("High vol");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
@@ -61,7 +59,8 @@ describe("CollectionExplorer", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
     expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)[0]).toBe("Low vol");
     fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
-    fireEvent.change(screen.getByTestId("collection-policy-filter"), { target: { value: "open" } });
+    fireEvent.click(screen.getByTestId("collection-policy-filter"));
+    fireEvent.click(screen.getByRole("option", { name: "Open" }));
     expect(screen.getByRole("heading", { name: "Low vol" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "High vol" })).not.toBeInTheDocument();
   });
@@ -206,19 +205,19 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    expect(screen.getByTestId("asset-sort")).toHaveValue("price");
+    expect(screen.getByTestId("asset-sort")).toHaveAttribute("data-value", "price");
     expect(screen.getByTestId("asset-sort-dir")).toHaveAttribute("data-dir", "asc");
-    expect([...screen.getByTestId("asset-sort").querySelectorAll("option")].map((node) => node.textContent)).toEqual([
-      "Price",
-      "Name",
-    ]);
+    fireEvent.click(screen.getByTestId("asset-sort"));
+    expect(screen.getAllByRole("option").map((node) => node.textContent)).toEqual(["Price", "Name"]);
+    fireEvent.click(screen.getByTestId("asset-sort"));
     expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
     expect(screen.getAllByTestId("listing-card")[0]).toHaveTextContent("Alpha");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
-    fireEvent.change(screen.getByTestId("asset-trait-Class"), { target: { value: "Captain" } });
+    fireEvent.click(screen.getByTestId("asset-trait-Class"));
+    fireEvent.click(screen.getByRole("option", { name: "Captain" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
     expect(screen.getByText("Bravo")).toBeInTheDocument();

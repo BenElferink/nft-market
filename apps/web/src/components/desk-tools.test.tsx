@@ -51,12 +51,13 @@ describe("desk tools", () => {
     expect(onChange).toHaveBeenCalledWith("desc");
   });
 
-  it("renders a glass select", () => {
+  it("renders a glass select and chooses from its menu", () => {
+    const onChange = vi.fn();
     render(
       <ToolSelect
         label="Sort"
         value="price"
-        onChange={() => {}}
+        onChange={onChange}
         testId="asset-sort"
         options={[
           { value: "price", label: "Price" },
@@ -64,7 +65,17 @@ describe("desk tools", () => {
         ]}
       />,
     );
-    expect(screen.getByTestId("asset-sort")).toHaveClass("tool-select");
-    expect(screen.getByTestId("asset-sort")).toHaveValue("price");
+    const select = screen.getByTestId("asset-sort");
+    expect(select).toHaveClass("tool-select");
+    expect(select).toHaveAttribute("data-value", "price");
+    expect(select).toHaveAttribute("aria-haspopup", "listbox");
+    fireEvent.click(select);
+    const menu = screen.getByTestId("asset-sort-menu");
+    expect(menu).toHaveClass("glass-strong", "tool-select-menu");
+    expect(menu.parentElement).toBe(document.body);
+    fireEvent.click(screen.getByRole("option", { name: "Name" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("name");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 });
