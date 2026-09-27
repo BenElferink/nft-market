@@ -137,10 +137,12 @@ describe("CollectionExplorer", () => {
       }),
     );
     render(<CollectionExplorer collections={collections} />);
-    const headings = screen.getAllByRole("heading", { level: 2 });
-    expect(headings.length).toBeGreaterThan(0);
-    expect(headings.length).toBeLessThan(80);
-    expect(screen.getByTestId("virtual-grid")).toHaveAttribute("style");
+    const grid = screen.getByTestId("virtual-grid");
+    const mounted = Number(grid.getAttribute("data-mounted"));
+    expect(Number(grid.getAttribute("data-total"))).toBe(80);
+    expect(mounted).toBeGreaterThan(0);
+    expect(mounted).toBeLessThan(80);
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(mounted);
   });
 });
 
@@ -239,9 +241,12 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    const cards = screen.getAllByTestId("listing-card");
-    expect(cards.length).toBeGreaterThan(0);
-    expect(cards.length).toBeLessThan(80);
+    const grid = screen.getByTestId("virtual-grid");
+    const mounted = Number(grid.getAttribute("data-mounted"));
+    expect(Number(grid.getAttribute("data-total"))).toBe(80);
+    expect(mounted).toBeGreaterThan(0);
+    expect(mounted).toBeLessThan(80);
+    expect(screen.getAllByTestId("listing-card")).toHaveLength(mounted);
   });
 
   it("shows No assets match and a Clear footer on the filters drawer", async () => {

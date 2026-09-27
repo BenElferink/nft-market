@@ -93,7 +93,7 @@ export default async function HomePage() {
           showMigrate
           tools={false}
           columns={{ min: 2, mid: 3, max: 5 }}
-          maxHeightClass="max-h-[42rem]"
+          height="42rem"
         />
       </section>
 

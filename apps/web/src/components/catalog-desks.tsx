@@ -31,13 +31,13 @@ export function ListingExplorer({
   listings,
   showMigrate,
   tools = true,
-  maxHeightClass,
+  height,
   columns = { min: 2, mid: 3, max: 4 },
 }: {
   listings: Listing[];
   showMigrate?: boolean;
   tools?: boolean;
-  maxHeightClass?: string;
+  height?: string;
   columns?: { min: number; mid: number; max: number };
 }) {
   const [query, setQuery] = useState("");
@@ -69,9 +69,9 @@ export function ListingExplorer({
       <VirtualGrid
         items={visible}
         getKey={(listing) => listing.id}
-        estimateRowHeight={280}
+        estimateRowHeight={360}
         columns={columns}
-        maxHeightClass={maxHeightClass}
+        height={height}
         empty={<p className="text-sm text-muted">No listings match.</p>}
         render={(listing) => (
           <ListingCard listing={listing} showMigrate={showMigrate} showChain={!chain} />
@@ -84,12 +84,10 @@ export function ListingExplorer({
 export function CollectionExplorer({
   collections,
   mintImages = {},
-  maxHeightClass,
 }: {
   collections: CollectionRecord[];
   mintImages?: Record<string, string>;
   tools?: boolean;
-  maxHeightClass?: string;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<CollectionSort>("volume");
@@ -130,9 +128,8 @@ export function CollectionExplorer({
       <VirtualGrid
         items={visible}
         getKey={(collection) => collection.policyId}
-        estimateRowHeight={200}
+        estimateRowHeight={280}
         columns={{ min: 2, mid: 3, max: 4 }}
-        maxHeightClass={maxHeightClass}
         empty={<p className="text-sm text-muted">No collections match.</p>}
         render={(collection) => (
           <CollectionCard
@@ -260,7 +257,7 @@ export function AssetExplorer({
       <VirtualGrid
         items={visible}
         getKey={(listing) => listing.id}
-        estimateRowHeight={280}
+        estimateRowHeight={360}
         columns={{ min: 2, mid: 3, max: 4 }}
         empty={<p className="text-sm text-muted">No assets match.</p>}
         render={(listing) => (
