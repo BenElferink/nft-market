@@ -1,4 +1,4 @@
-import { decodeAssetName } from "@aggro/types";
+import { decodeAssetName, joinMetadataText } from "@aggro/types";
 import { metadataFromOnchain, needsAssetMetadata, type AssetMetadata } from "./metadata.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -26,17 +26,38 @@ export function preferMetadata(current: AssetMetadata, incoming: AssetMetadata):
   };
 }
 
+function assetNameCandidates(assetNameHex: string): string[] {
+  const decoded = decodeAssetName(assetNameHex);
+  const hashed = decoded.replace(/(\D)(\d+)$/, "$1#$2");
+  return [...new Set([decoded, hashed, assetNameHex, assetNameHex.toLowerCase()].filter(Boolean))];
+}
+
 function lookupAsset(assets: Record<string, unknown>, names: string[]): unknown {
   for (const name of names) {
     if (name && Object.prototype.hasOwnProperty.call(assets, name)) return assets[name];
   }
   const wanted = new Set(names.filter(Boolean).map((name) => name.toLowerCase()));
-  if (!wanted.size) return undefined;
+  const compact = new Set([...wanted].map((name) => name.replaceAll("#", "")));
   for (const [key, value] of Object.entries(assets)) {
     if (key.toLowerCase() === "version") continue;
-    if (wanted.has(key.toLowerCase())) return value;
+    const lowered = key.toLowerCase();
+    if (wanted.has(lowered) || compact.has(lowered.replaceAll("#", ""))) return value;
   }
+  const only = Object.keys(assets).filter((key) => key.toLowerCase() !== "version");
+  if (only.length === 1) return assets[only[0]!];
   return undefined;
+}
+
+function normalizeEntry(entry: unknown): unknown {
+  const row = asRecord(entry);
+  if (!row) return entry;
+  const arweave = joinMetadataText(row.ArweaveID ?? row.arweaveId).trim();
+  return {
+    ...row,
+    name: row.name ?? row.Name ?? row.assetName,
+    image: row.image ?? row.Image ?? row.src ?? (arweave ? `ar://${arweave}` : undefined),
+    description: row.description ?? row.Description ?? row.assetDescription,
+  };
 }
 
 /** CIP-25 label 721: policy id → asset name → name/image/files. */
@@ -46,13 +67,70 @@ export function metadataFrom721(
   assetNameHex: string,
 ): AssetMetadata {
   const json = asRecord(root);
-  const label = asRecord(json?.["721"]);
+  if (!json) return {};
+  const from721 = metadataFromLabel(asRecord(json["721"]), policyId, assetNameHex);
+  if (!needsAssetMetadata(from721)) return from721;
+  return preferMetadata(from721, metadataFromLabel(asRecord(json["0"]), policyId, assetNameHex));
+}
+
+function metadataFromLabel(
+  label: Record<string, unknown> | null,
+  policyId: string,
+  assetNameHex: string,
+): AssetMetadata {
   if (!label) return {};
   const policy = asRecord(label[policyId] ?? label[policyId.toLowerCase()]);
-  if (!policy) return {};
-  const decoded = decodeAssetName(assetNameHex);
-  const entry = lookupAsset(policy, [decoded, assetNameHex, assetNameHex.toLowerCase()]);
-  return metadataFromOnchain(entry);
+  const nested = policy
+    ? metadataFromOnchain(normalizeEntry(lookupAsset(policy, assetNameCandidates(assetNameHex))))
+    : {};
+  if (!needsAssetMetadata(nested)) return nested;
+  return preferMetadata(nested, metadataFromCnft(label, policyId, assetNameHex));
+}
+
+function cnftMediaSrc(entry: Record<string, unknown>): string {
+  const direct = joinMetadataText(entry.image ?? entry.src).trim();
+  if (direct) return direct;
+  const ipfs = joinMetadataText(entry.ipfs).trim().replace(/^\//, "");
+  if (/^https?:\/\//i.test(ipfs) || ipfs.startsWith("ipfs://")) return ipfs;
+  const url = joinMetadataText(entry.url).trim();
+  if (ipfs && url) {
+    const base = url.endsWith("/") ? url : `${url}/`;
+    return `${base}${ipfs}`;
+  }
+  return ipfs;
+}
+
+/** CNFT format 0.01 keeps one `asset` object beside a `tokens` name map. */
+function metadataFromCnft(label: Record<string, unknown>, policyId: string, assetNameHex: string): AssetMetadata {
+  const declared = typeof label.policyId === "string" ? label.policyId.toLowerCase() : "";
+  if (declared && declared !== policyId.toLowerCase()) return {};
+  const asset = asRecord(label.asset);
+  if (!asset) return {};
+  const tokens = asRecord(label.tokens);
+  const tokenName = tokens ? lookupAsset(tokens, assetNameCandidates(assetNameHex)) : undefined;
+  if (!declared && !joinMetadataText(tokenName)) return {};
+  const gallery = Array.isArray(asset.gallery) ? asset.gallery : [];
+  const files = gallery
+    .map((item) => {
+      const row = asRecord(item);
+      if (!row) return joinMetadataText(item);
+      return {
+        src: cnftMediaSrc(row),
+        mediaType: joinMetadataText(row.mimeType ?? row.mediaType) || undefined,
+        name: joinMetadataText(row.name) || undefined,
+      };
+    })
+    .filter((item) => (typeof item === "string" ? item : item.src));
+  const attributes = asRecord(asset.attributes)
+    ?? (Array.isArray(asset.attributes) && asset.attributes.every((item) => asRecord(item)) ? asset.attributes : undefined);
+  return metadataFromOnchain({
+    name: joinMetadataText(tokenName) || joinMetadataText(asset.assetName) || joinMetadataText(asset.name),
+    image: cnftMediaSrc(asset),
+    mediaType: joinMetadataText(asset.mimeType ?? asset.mediaType),
+    description: asset.longDescription ?? asset.assetDescription ?? asset.description,
+    files,
+    attributes,
+  });
 }
 
 function metadataFromCip68(value: unknown): AssetMetadata {
