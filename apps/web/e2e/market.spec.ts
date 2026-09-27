@@ -144,7 +144,7 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
   await page.goto(assetPath(UNIT_BRAVO));
   await expect(page.getByRole("heading", { name: "Bravo" })).toBeVisible();
-  await expect(page.getByTestId("venue-badge")).toHaveText("JPG Store");
+  await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveText("NFT");
   await expect(page.getByTestId("asset-owner")).toHaveText("addr1q9p…tazkyh");
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
@@ -183,7 +183,7 @@ test("collection page shows assets first, offers on demand", async ({ page }) =>
   await expect(page.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
   await expect(page.getByRole("tab", { name: /^assets$/i })).toBeVisible();
   await expect(page.getByRole("tab", { name: /assets \d/i })).toHaveCount(0);
-  await expect(page.getByTestId("asset-sort")).toHaveValue("price");
+  await expect(page.getByTestId("asset-sort")).toHaveAttribute("data-value", "price");
   await expect(page.getByTestId("asset-sort-dir")).toHaveAttribute("data-dir", "asc");
   await expect(page.getByTestId("listing-card").first()).toContainText("Foxtrot");
   await page.getByTestId("listing-card").first().getByRole("button", { name: "Buy" }).click();
@@ -415,9 +415,9 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
   await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
   await expect(page.getByTestId("collection-quotes").first()).toBeVisible();
   await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("collection-sort")).toHaveValue("volume");
+  await expect(page.getByTestId("collection-sort")).toHaveAttribute("data-value", "volume");
   await expect(page.getByTestId("collection-sort-dir")).toHaveAttribute("data-dir", "desc");
-  await expect(page.getByTestId("collection-policy-filter")).toHaveValue("all");
+  await expect(page.getByTestId("collection-policy-filter")).toHaveAttribute("data-value", "all");
   await expect(page.getByRole("link", { name: /aggro heroes/i }).first()).toBeVisible();
   await expect(page.getByTestId("collection-quotes").first()).not.toContainText(/bid/i);
   await expect(page.getByTestId("collection-quotes").first()).not.toContainText(/assets/i);

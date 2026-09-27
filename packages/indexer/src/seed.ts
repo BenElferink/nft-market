@@ -132,7 +132,7 @@ export function seedCatalog(): Catalog {
       listedHoursAgo: 12,
       files: [
         {
-          src: art(`${HERO_POLICY}416c706861-alt`),
+          src: art(`${HERO_POLICY}416c706861-alt`, "logo"), // not token: that URL is already the listing image
           mime: "image/svg+xml",
           name: "Alternate",
         },
