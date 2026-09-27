@@ -75,7 +75,11 @@ export function SiteHeader() {
         testId="site-menu"
       >
         <div className="flex flex-col gap-4">
-          <GlobalSearch className="relative w-full" />
+          <div className="flex flex-wrap items-center gap-2">
+            <CartLink onOpen={() => setOpen(false)} />
+            <ThemeToggle />
+            <WalletButton />
+          </div>
           <nav className="flex flex-col gap-1">
             {NAV.map((item) => {
               const active = navActive(pathname, item.href);
@@ -98,11 +102,7 @@ export function SiteHeader() {
               onClick={() => setOpen(false)}
             />
           </nav>
-          <div className="flex flex-wrap items-center gap-2">
-            <CartLink onOpen={() => setOpen(false)} />
-            <ThemeToggle />
-            <WalletButton />
-          </div>
+          <GlobalSearch className="relative w-full" />
         </div>
       </Drawer>
     </header>
