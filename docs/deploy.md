@@ -55,7 +55,7 @@ Hobby Vercel only allows **daily** crons. Production should be **Pro**. Cron is 
 
 | Component                                | Needed?                                                                                                               | Alternatives | Why this                                                                                                                                                                       |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** `collections/{policyId}`, `assets/{unit}`, listings/offers/sales, CMS, `index/home` | Postgres | Owner CMS and indexer chain fields share the collection doc; `mergeCollectionCms` keeps them from clobbering each other |
+| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** Collections/assets/listings are `{chain}:{id}` with a `chain` field; Cardano index state is `index/cardano-run` (legacy `index/run` still reads). | Postgres | Owner CMS and indexer share the collection doc; `mergeCollectionCms` keeps them from clobbering each other |
 
 ### Wallets, txs, compilers (in the repo, not hosted)
 

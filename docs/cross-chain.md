@@ -16,7 +16,7 @@ Do not add a chain to `LIVE_CHAINS` until all of these exist:
 
 1. **`UtxoChainPort`** - parse addresses, `controlsPayment`, `sameAccount` (`packages/types/src/chain-port.ts`). Cardano stake keys are not Bitcoin xpubs.
 2. **Native connector** - `cip30` (Cardano), `psbt` (Bitcoin / Dogecoin). Wire a connect drawer branch; do not list CIP-30 wallets for the other desks.
-3. **Indexer** - Cardano is Blockfrost HTTP (no self-hosted node on the default path). Bitcoin/Dogecoin need an Electrs/Esplora-style UTXO index. `packages/indexer` stays Cardano-only until then. See `docs/deploy.md`.
+3. **Indexer** - Cardano is Kupo/Blockfrost HTTP (no self-hosted node on the default path). Bitcoin/Dogecoin need an Electrs/Esplora-style UTXO index. Do not add a chain to `LIVE_CHAINS` until that port exists. Cron/queues/Firestore are already **chain-scoped** (`start` jobs carry `chain`, docs are `{chain}:{id}`, index state is `{chain}-run|cursor|home`) so a second desk does not rewrite Cardano data. See `docs/deploy.md`.
 4. **Tx builders** - Evolution SDK is Cardano. Other chains get their own constructors behind `signConnectorFor` (`packages/tx/src/sign-port.ts`).
 5. **Venue adapters** - `adaptersForChain("cardano")` is the Plutus script map. Other chains register a separate decoder map.
 
@@ -27,6 +27,7 @@ Do not add a chain to `LIVE_CHAINS` until all of these exist:
 | Seam                      | Where                                         |
 | ------------------------- | --------------------------------------------- | ----- | ------------------ |
 | `ChainId` / `LIVE_CHAINS` | `packages/types/src/chains.ts`                |
+| Catalog doc ids           | `packages/types/src/catalog-id.ts`            |
 | Entity URLs               | `packages/types/src/routes.ts` (`/collections | asset | wallet/[chain]/…`) |
 | Connectors                | `packages/types/src/wallets.ts`               |
 | Ports + drawer mode       | `packages/types/src/chain-port.ts`            |

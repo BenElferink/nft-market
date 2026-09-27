@@ -2,6 +2,7 @@ import {
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
   ownerCollectionMedia,
+  resolveChain,
   type CollectionRecord,
   type Listing,
   type Sale,
@@ -145,25 +146,30 @@ function bestBidOf(catalog: Catalog, policyId: string): string | undefined {
 
 /** Build collection rows from live asks + sales. CMS fields on existing rows win. */
 export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
-  const existing = new Map(catalog.collections.map((row) => [row.policyId, row]));
+  const existing = new Map(
+    catalog.collections.map((row) => [`${resolveChain(row.chain)}:${row.policyId}`, row]),
+  );
   const listingsByPolicy = new Map<string, Listing[]>();
   for (const listing of catalog.listings) {
-    const list = listingsByPolicy.get(listing.collectionPolicyId) ?? [];
+    const key = `${resolveChain(listing.chain)}:${listing.collectionPolicyId}`;
+    const list = listingsByPolicy.get(key) ?? [];
     list.push(listing);
-    listingsByPolicy.set(listing.collectionPolicyId, list);
+    listingsByPolicy.set(key, list);
   }
   const salesByPolicy = new Map<string, Sale[]>();
   for (const sale of catalog.sales ?? []) {
-    const list = salesByPolicy.get(sale.collectionPolicyId) ?? [];
+    const key = `${resolveChain(sale.chain)}:${sale.collectionPolicyId}`;
+    const list = salesByPolicy.get(key) ?? [];
     list.push(sale);
-    salesByPolicy.set(sale.collectionPolicyId, list);
+    salesByPolicy.set(key, list);
   }
   const policies = new Set([...listingsByPolicy.keys(), ...salesByPolicy.keys(), ...existing.keys()]);
   const out: CollectionRecord[] = [];
-  for (const policyId of policies) {
-    const listings = listingsByPolicy.get(policyId) ?? [];
-    const sales = salesByPolicy.get(policyId) ?? [];
-    const prev = existing.get(policyId);
+  for (const key of policies) {
+    const listings = listingsByPolicy.get(key) ?? [];
+    const sales = salesByPolicy.get(key) ?? [];
+    const prev = existing.get(key);
+    const policyId = listings[0]?.collectionPolicyId ?? sales[0]?.collectionPolicyId ?? prev?.policyId ?? key;
     const names = [
       ...listings.map((row) => row.name),
       ...sales.map((row) => row.name),

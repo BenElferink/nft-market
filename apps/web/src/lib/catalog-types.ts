@@ -1,6 +1,6 @@
-import type { ChainId, CollectionRecord, Venue } from "@aggro/types";
+import type { ChainId, CollectionRecord, MarketEventKind, Venue } from "@aggro/types";
 
-export type ActivityKind = "list" | "bid" | "sale";
+export type ActivityKind = MarketEventKind;
 
 export type ActivityEvent = {
   id: string;

@@ -1,4 +1,5 @@
 import type { ChainId } from "@aggro/types";
+import { resolveChain, splitCardanoUnit } from "@aggro/types";
 import { catalogAsset, type CatalogAsset } from "./catalog-asset.ts";
 import {
   fetchAssetMeta,
@@ -27,19 +28,22 @@ export async function loadAssetPage(
     return { catalog, resolved: catalogAsset(catalog, unit, chain) };
   }
 
+  const desk = resolveChain(chain);
   const [listings, offers, sales, shell, stored] = await Promise.all([
-    fetchListingsByUnit(unit),
-    fetchOffersByUnit(unit),
-    fetchSalesByUnit(unit),
+    fetchListingsByUnit(unit, desk),
+    fetchOffersByUnit(unit, desk),
+    fetchSalesByUnit(unit, desk),
     loadShellCatalog(),
-    fetchAssetMeta(unit),
+    fetchAssetMeta(unit, desk),
   ]);
   const policyId =
     listings[0]?.collectionPolicyId ??
     sales[0]?.collectionPolicyId ??
     stored?.policyId ??
-    unit.slice(0, 56);
-  const collection = (await fetchCollection(policyId)) ?? shell.collections.find((row) => row.policyId === policyId);
+    (desk === "cardano" ? splitCardanoUnit(unit).policyId : "");
+  const collection =
+    (policyId ? await fetchCollection(policyId, desk) : null) ??
+    shell.collections.find((row) => row.policyId === policyId && resolveChain(row.chain) === desk);
   const catalog: Catalog = {
     listings: listings.length ? listings : stored ? [listingStubFromAsset(stored)] : [],
     offers,

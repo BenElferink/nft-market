@@ -19,14 +19,24 @@ import type { ActivityEvent } from "@/lib/catalog-types";
 
 const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
   list: "Listed",
-  bid: "Bid",
+  unlist: "Unlisted",
+  "update-price": "Updated",
   sale: "Sold",
+  bid: "Bid",
+  accept: "Accepted",
+  reject: "Rejected",
+  cancel: "Undone",
 };
 
 const KIND_CHIP: Record<ActivityEvent["kind"], string> = {
   list: "chip-down",
-  bid: "chip-accent",
+  unlist: "",
+  "update-price": "chip-accent",
   sale: "chip-up",
+  bid: "chip-accent",
+  accept: "chip-up",
+  reject: "chip-down",
+  cancel: "",
 };
 
 const PAGE = 36;

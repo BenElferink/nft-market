@@ -3,7 +3,7 @@ import type { Catalog } from "./seed.ts";
 import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
 import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
-import { isCollectionOwnerMedia, latestMintImageFromAssets, resolveChain } from "@aggro/types";
+import { catalogLocalId, isCardanoPolicyId, isCollectionOwnerMedia, latestMintImageFromAssets, resolveChain } from "@aggro/types";
 import {
   fetchCollection,
   fetchCollectionCatalog,
@@ -147,11 +147,14 @@ export async function loadShellCatalog(): Promise<Catalog> {
   return globalStore.__aggroShell ?? emptyCatalog();
 }
 
-const POLICY_ID = /^[0-9a-f]{56}$/;
-
-function uniquePolicyIds(policyIds: readonly string[]): string[] {
+function uniqueCollectionIds(policyIds: readonly string[], chain?: ChainId): string[] {
+  const desk = resolveChain(chain);
   return [
-    ...new Set(policyIds.map((id) => id.trim().toLowerCase()).filter((id) => POLICY_ID.test(id))),
+    ...new Set(
+      policyIds
+        .map((id) => catalogLocalId(id))
+        .filter((id) => (desk === "cardano" ? isCardanoPolicyId(id) : Boolean(id))),
+    ),
   ];
 }
 
@@ -170,15 +173,19 @@ export async function loadCollections(): Promise<CollectionRecord[]> {
 
 export async function loadCollectionsByPolicyIds(
   policyIds: readonly string[],
+  chain?: ChainId,
 ): Promise<CollectionRecord[]> {
-  const ids = uniquePolicyIds(policyIds);
+  const ids = uniqueCollectionIds(policyIds, chain);
   if (ids.length === 0) return [];
   if (usesSeedCatalog()) {
     const want = new Set(ids);
-    return (await loadCatalog()).collections.filter((row) => want.has(row.policyId.toLowerCase()));
+    const desk = chain ? resolveChain(chain) : undefined;
+    return (await loadCatalog()).collections.filter(
+      (row) => want.has(row.policyId.toLowerCase()) && (!desk || resolveChain(row.chain) === desk),
+    );
   }
   try {
-    return await fetchCollectionsByIds(ids);
+    return await fetchCollectionsByIds(ids, chain);
   } catch {
     return [];
   }
@@ -220,11 +227,11 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
     };
   }
   const [collection, listings, offers, sales, assets] = await Promise.all([
-    fetchCollection(policyId),
-    fetchListingsByPolicy(policyId),
-    fetchOffersByPolicy(policyId),
-    fetchSalesByPolicy(policyId),
-    fetchAssetsByPolicy(policyId, DESK_ASSET_CAP),
+    fetchCollection(policyId, desk),
+    fetchListingsByPolicy(policyId, 1_000, desk),
+    fetchOffersByPolicy(policyId, 1_000, desk),
+    fetchSalesByPolicy(policyId, 1_000, desk),
+    fetchAssetsByPolicy(policyId, DESK_ASSET_CAP, desk),
   ]);
   return {
     collection: collection && onDesk(collection) ? collection : undefined,
@@ -273,7 +280,7 @@ export async function loadLatestMintImages(collections: CollectionRecord[]): Pro
   for (let i = 0; i < needed.length; i += concurrency) {
     await Promise.all(
       needed.slice(i, i + concurrency).map(async (row) => {
-        const image = await fetchLatestMintImage(row.policyId);
+        const image = await fetchLatestMintImage(row.policyId, row.chain);
         if (image) out[row.policyId] = image;
       }),
     );
@@ -281,12 +288,13 @@ export async function loadLatestMintImages(collections: CollectionRecord[]): Pro
   return out;
 }
 
-export async function loadLatestMintImage(policyId: string): Promise<string> {
-  const id = policyId.trim().toLowerCase();
-  if (!POLICY_ID.test(id)) return "";
+export async function loadLatestMintImage(policyId: string, chain?: ChainId): Promise<string> {
+  const id = catalogLocalId(policyId);
+  if (resolveChain(chain) === "cardano" && !isCardanoPolicyId(id)) return "";
   const images = await loadLatestMintImages([
     {
       policyId: id,
+      chain: resolveChain(chain),
       title: "",
       description: "",
       logo: "",
@@ -328,7 +336,10 @@ export async function loadRecentOffers(limit: number): Promise<Catalog["offers"]
 
 export function upsertCollection(update: CollectionRecord): CollectionRecord {
   const catalog = getCatalog();
-  const idx = catalog.collections.findIndex((c) => c.policyId === update.policyId);
+  const desk = resolveChain(update.chain);
+  const idx = catalog.collections.findIndex(
+    (c) => c.policyId === update.policyId && resolveChain(c.chain) === desk,
+  );
   if (idx >= 0) catalog.collections[idx] = update;
   else catalog.collections.push(update);
   return update;
@@ -360,7 +371,7 @@ export async function loadCollectionByPolicy(
 ): Promise<CollectionRecord | undefined> {
   const desk = chain ? resolveChain(chain) : undefined;
   if (usesSeedCatalog()) return collectionByPolicy(policyId, chain);
-  const record = await fetchCollection(policyId);
+  const record = await fetchCollection(policyId, desk);
   if (!record) return undefined;
   if (desk && resolveChain(record.chain) !== desk) return undefined;
   return record;

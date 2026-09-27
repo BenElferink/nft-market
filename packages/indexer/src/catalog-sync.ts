@@ -2,6 +2,8 @@ import {
   cip67Label,
   displayAssetName,
   nftIdentityKey,
+  resolveChain,
+  splitCardanoUnit,
   type CollectionRecord,
   type Listing,
   type MetadataStandard,
@@ -60,12 +62,14 @@ export async function metadataFromMatch(
 }
 
 export function listingStubFromAsset(doc: AssetMetaDoc): Listing {
-  const policyId = doc.policyId ?? doc.unit.slice(0, 56);
-  const assetName = doc.assetName ?? doc.unit.slice(56);
+  const chain = resolveChain(doc.chain);
+  const parts = chain === "cardano" ? splitCardanoUnit(doc.unit) : { policyId: "", assetName: "" };
+  const policyId = doc.policyId ?? parts.policyId;
+  const assetName = doc.assetName ?? parts.assetName;
   return {
     id: `asset:${doc.unit}`,
     venue: "aggro",
-    chain: "cardano",
+    chain,
     utxo: { txHash: "0".repeat(64), index: 0 },
     asset: { policyId, assetName, unit: doc.unit },
     name: doc.name || displayAssetName(assetName, policyId.slice(0, 8)),
@@ -85,7 +89,7 @@ export function mergeDeskListings(listed: Listing[], assets: AssetMetaDoc[]): Li
     .filter((row) => {
       const unit = row.unit.toLowerCase();
       if (seen.has(unit)) return false;
-      const name = row.assetName ?? unit.slice(56);
+      const name = row.assetName ?? (resolveChain(row.chain) === "cardano" ? splitCardanoUnit(row.unit).assetName : row.unit);
       return cip67Label(name) !== 100;
     })
     .map(listingStubFromAsset);

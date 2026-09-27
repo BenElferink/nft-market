@@ -1,7 +1,20 @@
 import type { WriteBatch } from "firebase-admin/firestore";
-import { latestMintImageFromAssets, type CollectionRecord, type Listing, type Offer, type Sale } from "@aggro/types";
+import { latestMintImageFromAssets, type CollectionRecord, type Listing, type MarketEvent, type Offer, type Sale } from "@aggro/types";
+import {
+  catalogDocId,
+  catalogDocIdCandidates,
+  catalogLocalId,
+  indexStateDocId,
+  indexStateDocIdCandidates,
+  parseCatalogDocId,
+  LIVE_CHAINS,
+  resolveChain,
+  splitCardanoUnit,
+  type ChainId,
+} from "@aggro/types";
 import type { AssetMetadata } from "./metadata.ts";
 import { collectionStub, mergeCollectionCms, mergeCollectionDerived, type CollectionDerived } from "./collections.ts";
+import { mergeHomeRollups } from "./home.ts";
 import { sellerStakeOf } from "./stake.ts";
 import type { RankedCollection } from "./top-sold.ts";
 
@@ -9,6 +22,7 @@ const COLLECTIONS = "collections";
 const LISTINGS = "listings";
 const OFFERS = "offers";
 const SALES = "sales";
+const ACTIVITY = "activity";
 const ASSETS = "assets";
 const MEDIA = "media";
 const INDEX = "index";
@@ -76,12 +90,15 @@ export type MediaRecord = {
 export type IndexCursor = {
   addressTx: Record<string, { page: number; lastHash: string; done?: boolean }>;
   salesSlot?: number;
+  /** Per watch-address slot already folded into the activity log. */
+  activityByAddress?: Record<string, number>;
 };
 
 export type IndexRunPhase = "catalog" | "listings" | "sales" | "rollup" | "done";
 
 export type IndexRun = {
   runId: string;
+  chain: ChainId;
   phase: IndexRunPhase;
   catalogPending: number;
   listingPending: number;
@@ -120,6 +137,7 @@ export type SaleDoc = Sale & {
 
 export type AssetMetaDoc = AssetMetadata & {
   unit: string;
+  chain?: ChainId;
   policyId?: string;
   assetName?: string;
   complete?: boolean;
@@ -155,6 +173,14 @@ function docId(id: string): string {
   return id.replaceAll("/", "_").slice(0, 1500);
 }
 
+function marketDocId(chain: ChainId | undefined, id: string): string {
+  return docId(catalogDocId(chain, id));
+}
+
+function marketDocIdCandidates(chain: ChainId | undefined, id: string): string[] {
+  return catalogDocIdCandidates(chain, id).map(docId);
+}
+
 function numPrice(lovelace: string): number {
   const n = Number(lovelace);
   return Number.isFinite(n) ? n : 0;
@@ -162,9 +188,11 @@ function numPrice(lovelace: string): number {
 
 export function listingDocFrom(listing: Listing, runId: string, needsMeta: boolean): ListingDoc {
   const listedAtMs = listing.listedAt ? Date.parse(listing.listedAt) : Date.now();
-  const stake = sellerStakeOf(listing.seller);
+  const chain = resolveChain(listing.chain);
+  const stake = chain === "cardano" ? sellerStakeOf(listing.seller) : undefined;
   return jsonClone({
     ...listing,
+    chain,
     runId,
     unit: listing.asset.unit,
     needsMeta,
@@ -193,6 +221,7 @@ function saleFromDoc(data: SaleDoc): Sale {
 function offerDocFrom(offer: Offer, runId: string): OfferDoc {
   return jsonClone({
     ...offer,
+    chain: resolveChain(offer.chain),
     runId,
     unit: offer.kind === "asset" && offer.assetName ? `${offer.policyId}${offer.assetName}` : "",
   });
@@ -202,6 +231,7 @@ function saleDocFrom(sale: Sale): SaleDoc {
   const soldAtMs = Date.parse(sale.soldAt);
   return jsonClone({
     ...sale,
+    chain: resolveChain(sale.chain),
     unit: sale.asset.unit,
     soldAtMs: Number.isFinite(soldAtMs) ? soldAtMs : Date.now(),
   });
@@ -224,52 +254,107 @@ async function commitChunks<T>(
   return written;
 }
 
-export async function fetchCollection(policyId: string): Promise<CollectionRecord | null> {
+type FirestoreDb = NonNullable<Awaited<ReturnType<typeof firestore>>>;
+
+function onChain<T extends { chain?: ChainId }>(rows: T[], chain?: ChainId): T[] {
+  if (!chain) return rows;
+  const desk = resolveChain(chain);
+  return rows.filter((row) => resolveChain(row.chain) === desk);
+}
+
+async function readFirstExisting(db: FirestoreDb, collection: string, ids: string[]) {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return null;
+  const snaps = await db.getAll(...unique.map((id) => db.collection(collection).doc(id)));
+  return snaps.find((snap) => snap.exists) ?? null;
+}
+
+export async function fetchCollection(
+  policyId: string,
+  chain?: ChainId,
+): Promise<CollectionRecord | null> {
   const db = await firestore();
   if (!db) return null;
-  const snap = await db.collection(COLLECTIONS).doc(policyId.toLowerCase()).get();
-  if (!snap.exists) return null;
-  return snap.data() as CollectionRecord;
+  const desk = resolveChain(chain);
+  const snap = await readFirstExisting(db, COLLECTIONS, catalogDocIdCandidates(desk, policyId));
+  if (!snap) return null;
+  const record = collectionFromData(snap.id, snap.data() as Partial<CollectionRecord>);
+  if (resolveChain(record.chain) !== desk) return null;
+  return record;
 }
 
 export async function fetchCollectionsByPolicyPrefix(
   prefix: string,
   limit = 8,
+  chain?: ChainId,
 ): Promise<CollectionRecord[]> {
-  const id = prefix.trim().toLowerCase();
+  const id = catalogLocalId(prefix);
   if (!/^[0-9a-f]{8,56}$/.test(id)) return [];
   const db = await firestore();
   if (!db) return [];
-  const snap = await db
-    .collection(COLLECTIONS)
-    .orderBy("__name__")
-    .startAt(id)
-    .endAt(`${id}\uf8ff`)
-    .limit(limit)
-    .get();
-  return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
+  const desk = resolveChain(chain);
+  const out: CollectionRecord[] = [];
+  const seen = new Set<string>();
+  for (const start of catalogDocIdCandidates(desk, id)) {
+    const snap = await db
+      .collection(COLLECTIONS)
+      .orderBy("__name__")
+      .startAt(start)
+      .endAt(`${start}\uf8ff`)
+      .limit(limit)
+      .get();
+    for (const doc of snap.docs) {
+      const record = collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>);
+      if (resolveChain(record.chain) !== desk) continue;
+      const key = catalogDocId(record.chain, record.policyId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(record);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
 }
 
-export async function fetchAssetsByUnitPrefix(prefix: string, limit = 8): Promise<AssetMetaDoc[]> {
-  const id = prefix.trim().toLowerCase();
+export async function fetchAssetsByUnitPrefix(
+  prefix: string,
+  limit = 8,
+  chain?: ChainId,
+): Promise<AssetMetaDoc[]> {
+  const id = catalogLocalId(prefix);
   if (!/^[0-9a-f]{8,184}$/.test(id)) return [];
   const db = await firestore();
   if (!db) return [];
-  const snap = await db
-    .collection(ASSETS)
-    .orderBy("__name__")
-    .startAt(id)
-    .endAt(`${id}\uf8ff`)
-    .limit(limit)
-    .get();
-  return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
+  const desk = resolveChain(chain);
+  const out: AssetMetaDoc[] = [];
+  const seen = new Set<string>();
+  for (const start of catalogDocIdCandidates(desk, id)) {
+    const snap = await db
+      .collection(ASSETS)
+      .orderBy("__name__")
+      .startAt(start)
+      .endAt(`${start}\uf8ff`)
+      .limit(limit)
+      .get();
+    for (const doc of snap.docs) {
+      const raw = doc.data() as AssetMetaDoc;
+      const data = { ...raw, chain: resolveChain(raw.chain) };
+      if (data.chain !== desk) continue;
+      const key = catalogDocId(data.chain, data.unit);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(data);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
 }
 
 export async function fetchCollections(): Promise<CollectionRecord[]> {
   const db = await firestore();
   if (!db) return [];
   const snap = await db.collection(COLLECTIONS).get();
-  return snap.docs.map((doc) => doc.data() as CollectionRecord);
+  return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
 }
 
 const COLLECTION_CATALOG_FIELDS = [
@@ -292,9 +377,10 @@ const COLLECTION_CATALOG_FIELDS = [
 ] as const;
 
 function collectionFromData(id: string, data: Partial<CollectionRecord> | undefined): CollectionRecord {
+  const parsed = parseCatalogDocId(data?.policyId || id);
   return {
-    policyId: data?.policyId || id,
-    chain: data?.chain,
+    policyId: catalogLocalId(data?.policyId || id),
+    chain: resolveChain(data?.chain ?? parsed.chain),
     title: data?.title ?? "",
     description: data?.description ?? "",
     logo: data?.logo ?? "",
@@ -320,65 +406,92 @@ export async function fetchCollectionCatalog(): Promise<CollectionRecord[]> {
   return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
 }
 
-export async function fetchCollectionsByIds(policyIds: string[]): Promise<CollectionRecord[]> {
+export async function fetchCollectionsByIds(
+  policyIds: string[],
+  chain?: ChainId,
+): Promise<CollectionRecord[]> {
   const db = await firestore();
   if (!db || policyIds.length === 0) return [];
+  const desk = resolveChain(chain);
   const out: CollectionRecord[] = [];
-  for (let i = 0; i < policyIds.length; i += 80) {
-    const refs = policyIds.slice(i, i + 80).map((id) => db.collection(COLLECTIONS).doc(id));
-    const snaps = await db.getAll(...refs);
+  const seen = new Set<string>();
+  const refs = policyIds.flatMap((id) =>
+    catalogDocIdCandidates(desk, id).map((doc) => db.collection(COLLECTIONS).doc(doc)),
+  );
+  for (let i = 0; i < refs.length; i += 80) {
+    const snaps = await db.getAll(...refs.slice(i, i + 80));
     for (const snap of snaps) {
       if (!snap.exists) continue;
-      out.push(snap.data() as CollectionRecord);
+      const record = collectionFromData(snap.id, snap.data() as Partial<CollectionRecord>);
+      if (resolveChain(record.chain) !== desk) continue;
+      const key = catalogDocId(record.chain, record.policyId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(record);
     }
   }
   return out;
 }
 
 export async function persistCollection(record: CollectionRecord): Promise<CollectionRecord> {
-  const existing = (await fetchCollection(record.policyId)) ?? undefined;
-  const next = mergeCollectionCms(existing, record);
+  const chain = resolveChain(record.chain);
+  const existing = (await fetchCollection(record.policyId, chain)) ?? undefined;
+  const next = mergeCollectionCms(existing, { ...record, chain });
   const db = await firestore();
   if (!db) return next;
-  await db.collection(COLLECTIONS).doc(record.policyId).set(jsonClone(next), { merge: true });
+  await db.collection(COLLECTIONS).doc(catalogDocId(chain, record.policyId)).set(jsonClone(next), { merge: true });
   return next;
 }
 
 export async function persistCollectionDerived(
   policyId: string,
   derived: Partial<CollectionDerived>,
+  chain?: ChainId,
 ): Promise<void> {
   const db = await firestore();
   if (!db) return;
-  const existing = await fetchCollection(policyId);
+  const desk = resolveChain(chain);
+  const existing = await fetchCollection(policyId, desk);
   if (!existing) return;
   const next = mergeCollectionDerived(existing, derived);
   const { FieldValue } = await import("firebase-admin/firestore");
-  const payload: Record<string, unknown> = jsonClone(next);
+  const payload: Record<string, unknown> = jsonClone({ ...next, chain: desk });
   if (!next.floorLovelace) payload.floorLovelace = FieldValue.delete();
   if (!next.bestBidLovelace) payload.bestBidLovelace = FieldValue.delete();
-  await db.collection(COLLECTIONS).doc(policyId).set(payload, { merge: true });
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(payload, { merge: true });
 }
 
 export async function ensureCollections(
-  stubs: Array<{ policyId: string; listing?: Listing; sale?: Sale }>,
+  stubs: Array<{ policyId: string; chain?: ChainId; listing?: Listing; sale?: Sale }>,
 ): Promise<void> {
   const db = await firestore();
   if (!db || stubs.length === 0) return;
-  const unique = [...new Map(stubs.map((row) => [row.policyId, row])).values()];
+  const unique = [
+    ...new Map(
+      stubs.map((row) => {
+        const chain = resolveChain(row.chain ?? row.listing?.chain ?? row.sale?.chain);
+        return [catalogDocId(chain, row.policyId), { ...row, chain }] as const;
+      }),
+    ).values(),
+  ];
   const missing: CollectionRecord[] = [];
-  for (let i = 0; i < unique.length; i += 80) {
-    const slice = unique.slice(i, i + 80);
-    const refs = slice.map((row) => db.collection(COLLECTIONS).doc(row.policyId));
+  for (let i = 0; i < unique.length; i += 40) {
+    const slice = unique.slice(i, i + 40);
+    const refs = slice.flatMap((row) =>
+      catalogDocIdCandidates(row.chain, row.policyId).map((id) => db.collection(COLLECTIONS).doc(id)),
+    );
     const snaps = await db.getAll(...refs);
-    snaps.forEach((snap, offset) => {
-      if (snap.exists) return;
-      const row = slice[offset]!;
+    let offset = 0;
+    for (const row of slice) {
+      const candidates = catalogDocIdCandidates(row.chain, row.policyId);
+      const exists = candidates.some((_, index) => snaps[offset + index]?.exists);
+      offset += candidates.length;
+      if (exists) continue;
       missing.push(collectionStub(row.policyId, row.listing, row.sale));
-    });
+    }
   }
   await commitChunks(missing, (batch, record) => {
-    batch.set(db.collection(COLLECTIONS).doc(record.policyId), jsonClone(record));
+    batch.set(db.collection(COLLECTIONS).doc(catalogDocId(record.chain, record.policyId)), jsonClone(record));
   });
 }
 
@@ -386,7 +499,7 @@ export async function persistListings(docs: ListingDoc[]): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
   return commitChunks(docs, (batch, doc) => {
-    batch.set(db.collection(LISTINGS).doc(docId(doc.id)), jsonClone(doc));
+    batch.set(db.collection(LISTINGS).doc(marketDocId(doc.chain, doc.id)), jsonClone(doc));
   });
 }
 
@@ -394,7 +507,7 @@ export async function persistOffers(offers: Offer[], runId: string): Promise<num
   const db = await firestore();
   if (!db) return 0;
   return commitChunks(offers.map((offer) => offerDocFrom(offer, runId)), (batch, doc) => {
-    batch.set(db.collection(OFFERS).doc(docId(doc.id)), doc);
+    batch.set(db.collection(OFFERS).doc(marketDocId(doc.chain, doc.id)), doc);
   });
 }
 
@@ -402,42 +515,95 @@ export async function persistSales(sales: Sale[]): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
   return commitChunks(sales.map(saleDocFrom), (batch, doc) => {
-    batch.set(db.collection(SALES).doc(docId(doc.id)), doc);
+    batch.set(db.collection(SALES).doc(marketDocId(doc.chain, doc.id)), jsonClone(doc));
   });
 }
 
-export async function deleteListings(ids: string[]): Promise<number> {
+export type MarketEventDoc = MarketEvent & { atMs: number };
+
+function marketEventFromDoc(data: MarketEventDoc): MarketEvent {
+  const { atMs: _at, ...event } = data;
+  return event;
+}
+
+function marketEventDocFrom(event: MarketEvent): MarketEventDoc {
+  const atMs = Date.parse(event.at);
+  return jsonClone({
+    ...event,
+    chain: resolveChain(event.chain),
+    atMs: Number.isFinite(atMs) ? atMs : Date.now(),
+  });
+}
+
+export async function persistMarketEvents(events: MarketEvent[]): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
-  return commitChunks(ids, (batch, id) => {
-    batch.delete(db.collection(LISTINGS).doc(docId(id)));
+  const unique = [...new Map(events.map((event) => [event.id, event])).values()];
+  return commitChunks(unique.map(marketEventDocFrom), (batch, doc) => {
+    batch.set(db.collection(ACTIVITY).doc(marketDocId(doc.chain, doc.id)), jsonClone(doc));
   });
 }
 
-export async function deleteOffers(ids: string[]): Promise<number> {
+export async function fetchMarketEvents(
+  policyId: string,
+  limit = 1_000,
+  chain?: ChainId,
+): Promise<MarketEvent[]> {
+  const db = await firestore();
+  if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
+  if (desk) {
+    const scoped = await queryMapped<MarketEventDoc, MarketEvent>(
+      () =>
+        db.collection(ACTIVITY).where("chain", "==", desk).where("policyId", "==", local).limit(limit).get(),
+      marketEventFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  const rows = await queryMapped<MarketEventDoc, MarketEvent>(
+    () => db.collection(ACTIVITY).where("policyId", "==", local).limit(limit).get(),
+    marketEventFromDoc,
+  );
+  return onChain(rows, desk);
+}
+
+export async function deleteListings(ids: string[], chain?: ChainId): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
-  return commitChunks(ids, (batch, id) => {
-    batch.delete(db.collection(OFFERS).doc(docId(id)));
+  const desk = resolveChain(chain);
+  const refs = ids.flatMap((id) => marketDocIdCandidates(desk, id));
+  return commitChunks(refs, (batch, id) => {
+    batch.delete(db.collection(LISTINGS).doc(id));
   });
 }
 
-export async function fetchListing(id: string): Promise<ListingDoc | null> {
+export async function deleteOffers(ids: string[], chain?: ChainId): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const desk = resolveChain(chain);
+  const refs = ids.flatMap((id) => marketDocIdCandidates(desk, id));
+  return commitChunks(refs, (batch, id) => {
+    batch.delete(db.collection(OFFERS).doc(id));
+  });
+}
+
+export async function fetchListing(id: string, chain?: ChainId): Promise<ListingDoc | null> {
   const db = await firestore();
   if (!db) return null;
-  const snap = await db.collection(LISTINGS).doc(docId(id)).get();
-  if (!snap.exists) return null;
+  const snap = await readFirstExisting(db, LISTINGS, marketDocIdCandidates(chain, id));
+  if (!snap) return null;
   return snap.data() as ListingDoc;
 }
 
-export async function fetchListingDocs(ids: string[]): Promise<Map<string, ListingDoc>> {
+export async function fetchListingDocs(ids: string[], chain?: ChainId): Promise<Map<string, ListingDoc>> {
   const db = await firestore();
   const out = new Map<string, ListingDoc>();
   if (!db || ids.length === 0) return out;
-  const unique = [...new Set(ids)];
-  for (let i = 0; i < unique.length; i += 100) {
-    const slice = unique.slice(i, i + 100);
-    const snaps = await db.getAll(...slice.map((id) => db.collection(LISTINGS).doc(docId(id))));
+  const desk = resolveChain(chain);
+  const refs = ids.flatMap((id) => marketDocIdCandidates(desk, id).map((doc) => db.collection(LISTINGS).doc(doc)));
+  for (let i = 0; i < refs.length; i += 100) {
+    const snaps = await db.getAll(...refs.slice(i, i + 100));
     for (const snap of snaps) {
       if (!snap.exists) continue;
       const data = snap.data() as ListingDoc;
@@ -459,31 +625,73 @@ async function queryMapped<T, R>(
   }
 }
 
-export async function fetchRecentListings(limit: number): Promise<Listing[]> {
+export async function fetchRecentListings(limit: number, chain?: ChainId): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<ListingDoc, Listing>(
-    () => db.collection(LISTINGS).orderBy("listedAtMs", "desc").limit(limit).get(),
-    listingFromDoc,
+  const desk = chain ? resolveChain(chain) : undefined;
+  if (desk) {
+    const scoped = await queryMapped<ListingDoc, Listing>(
+      () => db.collection(LISTINGS).where("chain", "==", desk).orderBy("listedAtMs", "desc").limit(limit).get(),
+      listingFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<ListingDoc, Listing>(
+      () => db.collection(LISTINGS).orderBy("listedAtMs", "desc").limit(limit).get(),
+      listingFromDoc,
+    ),
+    desk,
   );
 }
 
-export async function fetchListingsByPolicy(policyId: string, limit = 1_000): Promise<Listing[]> {
+export async function fetchListingsByPolicy(
+  policyId: string,
+  limit = 1_000,
+  chain?: ChainId,
+): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
+  if (desk) {
+    const scoped = await queryMapped<ListingDoc, Listing>(
+      () =>
+        db
+          .collection(LISTINGS)
+          .where("chain", "==", desk)
+          .where("collectionPolicyId", "==", local)
+          .limit(limit)
+          .get(),
+      listingFromDoc,
+    );
+    if (scoped.length) return sortListings(scoped);
+  }
   const rows = await queryMapped<ListingDoc, Listing>(
-    () => db.collection(LISTINGS).where("collectionPolicyId", "==", policyId).limit(limit).get(),
+    () => db.collection(LISTINGS).where("collectionPolicyId", "==", local).limit(limit).get(),
     listingFromDoc,
   );
-  return sortListings(rows);
+  return sortListings(onChain(rows, desk));
 }
 
-export async function fetchListingsByUnit(unit: string): Promise<Listing[]> {
+export async function fetchListingsByUnit(unit: string, chain?: ChainId): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<ListingDoc, Listing>(
-    () => db.collection(LISTINGS).where("unit", "==", unit).get(),
-    listingFromDoc,
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(unit);
+  if (desk) {
+    const scoped = await queryMapped<ListingDoc, Listing>(
+      () => db.collection(LISTINGS).where("chain", "==", desk).where("unit", "==", local).get(),
+      listingFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<ListingDoc, Listing>(
+      () => db.collection(LISTINGS).where("unit", "==", local).get(),
+      listingFromDoc,
+    ),
+    desk,
   );
 }
 
@@ -511,103 +719,191 @@ function sortListings(rows: Listing[]): Listing[] {
   return [...rows].sort((left, right) => Date.parse(right.listedAt ?? "") - Date.parse(left.listedAt ?? ""));
 }
 
-export async function fetchListingsNeedingMeta(limit: number): Promise<ListingDoc[]> {
+export async function fetchListingsNeedingMeta(limit: number, chain?: ChainId): Promise<ListingDoc[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
   try {
-    const snap = await db.collection(LISTINGS).where("needsMeta", "==", true).limit(limit).get();
+    let query = db.collection(LISTINGS).where("needsMeta", "==", true);
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.limit(limit).get();
     return snap.docs.map((doc) => doc.data() as ListingDoc);
   } catch {
     return [];
   }
 }
 
-export async function fetchListingsWithOtherRunId(runId: string, limit: number): Promise<ListingDoc[]> {
+export async function fetchListingsWithOtherRunId(
+  runId: string,
+  limit: number,
+  chain?: ChainId,
+): Promise<ListingDoc[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
   try {
-    const snap = await db.collection(LISTINGS).where("runId", "!=", runId).limit(limit).get();
-    return snap.docs.map((doc) => doc.data() as ListingDoc);
+    let query = db.collection(LISTINGS).where("runId", "!=", runId);
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.limit(limit).get();
+    const rows = snap.docs.map((doc) => doc.data() as ListingDoc);
+    return onChain(rows, desk);
   } catch {
     return [];
   }
 }
 
-export async function fetchRecentOffers(limit: number): Promise<Offer[]> {
+export async function fetchRecentOffers(limit: number, chain?: ChainId): Promise<Offer[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
   try {
-    const snap = await db.collection(OFFERS).limit(limit).get();
-    return snap.docs.map((doc) => offerFromDoc(doc.data() as OfferDoc));
+    let query = db.collection(OFFERS).limit(limit);
+    if (desk) query = db.collection(OFFERS).where("chain", "==", desk).limit(limit);
+    const snap = await query.get();
+    return onChain(snap.docs.map((doc) => offerFromDoc(doc.data() as OfferDoc)), desk);
   } catch {
     return [];
   }
 }
 
-export async function fetchOffersByPolicy(policyId: string, limit = 1_000): Promise<Offer[]> {
+export async function fetchOffersByPolicy(
+  policyId: string,
+  limit = 1_000,
+  chain?: ChainId,
+): Promise<Offer[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<OfferDoc, Offer>(
-    () => db.collection(OFFERS).where("policyId", "==", policyId).limit(limit).get(),
-    offerFromDoc,
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
+  if (desk) {
+    const scoped = await queryMapped<OfferDoc, Offer>(
+      () => db.collection(OFFERS).where("chain", "==", desk).where("policyId", "==", local).limit(limit).get(),
+      offerFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<OfferDoc, Offer>(
+      () => db.collection(OFFERS).where("policyId", "==", local).limit(limit).get(),
+      offerFromDoc,
+    ),
+    desk,
   );
 }
 
-export async function fetchOffersByUnit(unit: string): Promise<Offer[]> {
+export async function fetchOffersByUnit(unit: string, chain?: ChainId): Promise<Offer[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<OfferDoc, Offer>(
-    () => db.collection(OFFERS).where("unit", "==", unit).get(),
-    offerFromDoc,
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(unit);
+  if (desk) {
+    const scoped = await queryMapped<OfferDoc, Offer>(
+      () => db.collection(OFFERS).where("chain", "==", desk).where("unit", "==", local).get(),
+      offerFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<OfferDoc, Offer>(
+      () => db.collection(OFFERS).where("unit", "==", local).get(),
+      offerFromDoc,
+    ),
+    desk,
   );
 }
 
-export async function fetchOffersWithOtherRunId(runId: string, limit: number): Promise<OfferDoc[]> {
+export async function fetchOffersWithOtherRunId(
+  runId: string,
+  limit: number,
+  chain?: ChainId,
+): Promise<OfferDoc[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
   try {
-    const snap = await db.collection(OFFERS).where("runId", "!=", runId).limit(limit).get();
-    return snap.docs.map((doc) => doc.data() as OfferDoc);
+    let query = db.collection(OFFERS).where("runId", "!=", runId);
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.limit(limit).get();
+    return onChain(snap.docs.map((doc) => doc.data() as OfferDoc), desk);
   } catch {
     return [];
   }
 }
 
-export async function fetchRecentSales(limit: number): Promise<Sale[]> {
+export async function fetchRecentSales(limit: number, chain?: ChainId): Promise<Sale[]> {
   const db = await firestore();
   if (!db) return [];
-  return queryMapped<SaleDoc, Sale>(
-    () => db.collection(SALES).orderBy("soldAtMs", "desc").limit(limit).get(),
-    saleFromDoc,
+  const desk = chain ? resolveChain(chain) : undefined;
+  if (desk) {
+    const scoped = await queryMapped<SaleDoc, Sale>(
+      () => db.collection(SALES).where("chain", "==", desk).orderBy("soldAtMs", "desc").limit(limit).get(),
+      saleFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<SaleDoc, Sale>(
+      () => db.collection(SALES).orderBy("soldAtMs", "desc").limit(limit).get(),
+      saleFromDoc,
+    ),
+    desk,
   );
 }
 
-export async function fetchSalesByPolicy(policyId: string, limit = 1_000): Promise<Sale[]> {
+export async function fetchSalesByPolicy(
+  policyId: string,
+  limit = 1_000,
+  chain?: ChainId,
+): Promise<Sale[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
+  if (desk) {
+    const scoped = await queryMapped<SaleDoc, Sale>(
+      () =>
+        db
+          .collection(SALES)
+          .where("chain", "==", desk)
+          .where("collectionPolicyId", "==", local)
+          .limit(limit)
+          .get(),
+      saleFromDoc,
+    );
+    if (scoped.length) return sortSales(scoped);
+  }
   const rows = await queryMapped<SaleDoc, Sale>(
-    () => db.collection(SALES).where("collectionPolicyId", "==", policyId).limit(limit).get(),
+    () => db.collection(SALES).where("collectionPolicyId", "==", local).limit(limit).get(),
     saleFromDoc,
   );
-  return sortSales(rows);
+  return sortSales(onChain(rows, desk));
 }
 
-export async function fetchSalesByUnit(unit: string): Promise<Sale[]> {
+export async function fetchSalesByUnit(unit: string, chain?: ChainId): Promise<Sale[]> {
   const db = await firestore();
   if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(unit);
+  if (desk) {
+    const scoped = await queryMapped<SaleDoc, Sale>(
+      () => db.collection(SALES).where("chain", "==", desk).where("unit", "==", local).get(),
+      saleFromDoc,
+    );
+    if (scoped.length) return sortSales(scoped);
+  }
   const rows = await queryMapped<SaleDoc, Sale>(
-    () => db.collection(SALES).where("unit", "==", unit).get(),
+    () => db.collection(SALES).where("unit", "==", local).get(),
     saleFromDoc,
   );
-  return sortSales(rows);
+  return sortSales(onChain(rows, desk));
 }
 
 function sortSales(rows: Sale[]): Sale[] {
   return [...rows].sort((left, right) => Date.parse(right.soldAt) - Date.parse(left.soldAt));
 }
 
-export async function fetchFloorListing(policyId: string): Promise<Listing | null> {
-  const listings = await fetchListingsByPolicy(policyId, 1_000);
+export async function fetchFloorListing(policyId: string, chain?: ChainId): Promise<Listing | null> {
+  const listings = await fetchListingsByPolicy(policyId, 1_000, chain);
   let floor: Listing | null = null;
   for (const listing of listings) {
     try {
@@ -621,26 +917,30 @@ export async function fetchFloorListing(policyId: string): Promise<Listing | nul
   return floor;
 }
 
-export async function fetchAssetMeta(unit: string): Promise<AssetMetaDoc | null> {
+export async function fetchAssetMeta(unit: string, chain?: ChainId): Promise<AssetMetaDoc | null> {
   const db = await firestore();
   if (!db) return null;
-  const snap = await db.collection(ASSETS).doc(unit.toLowerCase()).get();
-  if (!snap.exists) return null;
-  return snap.data() as AssetMetaDoc;
+  const desk = resolveChain(chain);
+  const snap = await readFirstExisting(db, ASSETS, catalogDocIdCandidates(desk, unit));
+  if (!snap) return null;
+  const data = snap.data() as AssetMetaDoc;
+  return { ...data, chain: resolveChain(data.chain ?? desk) };
 }
 
-export async function fetchAssetMetas(units: string[]): Promise<Map<string, AssetMetaDoc>> {
+export async function fetchAssetMetas(units: string[], chain?: ChainId): Promise<Map<string, AssetMetaDoc>> {
   const db = await firestore();
   const out = new Map<string, AssetMetaDoc>();
   if (!db || units.length === 0) return out;
-  const unique = [...new Set(units.map((unit) => unit.toLowerCase()))];
-  for (let i = 0; i < unique.length; i += 100) {
-    const slice = unique.slice(i, i + 100);
-    const snaps = await db.getAll(...slice.map((unit) => db.collection(ASSETS).doc(unit)));
+  const desk = resolveChain(chain);
+  const refs = units.flatMap((unit) =>
+    catalogDocIdCandidates(desk, unit).map((id) => db.collection(ASSETS).doc(id)),
+  );
+  for (let i = 0; i < refs.length; i += 100) {
+    const snaps = await db.getAll(...refs.slice(i, i + 100));
     for (const snap of snaps) {
       if (!snap.exists) continue;
       const data = snap.data() as AssetMetaDoc;
-      out.set(data.unit.toLowerCase(), data);
+      out.set(catalogLocalId(data.unit).toLowerCase(), { ...data, chain: resolveChain(data.chain ?? desk) });
     }
   }
   return out;
@@ -649,6 +949,7 @@ export async function fetchAssetMetas(units: string[]): Promise<Map<string, Asse
 export async function persistAssetMeta(
   unit: string,
   meta: AssetMetadata & {
+    chain?: ChainId;
     policyId?: string;
     assetName?: string;
     complete?: boolean;
@@ -657,56 +958,75 @@ export async function persistAssetMeta(
 ): Promise<void> {
   const db = await firestore();
   if (!db) return;
-  const policyId = meta.policyId ?? unit.slice(0, 56);
-  const assetName = meta.assetName ?? unit.slice(56);
+  const chain = resolveChain(meta.chain);
+  const local = catalogLocalId(unit);
+  const parts = chain === "cardano" ? splitCardanoUnit(local) : { policyId: meta.policyId ?? "", assetName: meta.assetName ?? "" };
+  const policyId = meta.policyId ?? parts.policyId;
+  const assetName = meta.assetName ?? parts.assetName;
   const doc: AssetMetaDoc = jsonClone({
     ...meta,
-    unit,
+    unit: local,
+    chain,
     policyId,
     assetName,
     fetchedAt: Date.now(),
   });
-  await db.collection(ASSETS).doc(unit.toLowerCase()).set(doc, { merge: true });
+  await db.collection(ASSETS).doc(catalogDocId(chain, local)).set(doc, { merge: true });
 }
 
-export async function fetchLatestMintImage(policyId: string): Promise<string> {
+export async function fetchLatestMintImage(policyId: string, chain?: ChainId): Promise<string> {
   const db = await firestore();
   if (!db) return "";
+  const desk = resolveChain(chain);
+  const local = catalogLocalId(policyId);
   try {
-    const snap = await db
-      .collection(ASSETS)
-      .where("policyId", "==", policyId)
-      .orderBy("fetchedAt", "desc")
-      .limit(32)
-      .get();
+    let query = db.collection(ASSETS).where("policyId", "==", local);
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.orderBy("fetchedAt", "desc").limit(32).get();
     return latestMintImageFromAssets(snap.docs.map((doc) => doc.data() as AssetMetaDoc));
   } catch {
-    return latestMintImageFromAssets(await fetchAssetsByPolicy(policyId, 80));
+    return latestMintImageFromAssets(await fetchAssetsByPolicy(local, 80, desk));
   }
 }
 
-export async function fetchAssetsByPolicy(policyId: string, limit = 2_000): Promise<AssetMetaDoc[]> {
+export async function fetchAssetsByPolicy(
+  policyId: string,
+  limit = 2_000,
+  chain?: ChainId,
+): Promise<AssetMetaDoc[]> {
   const db = await firestore();
   if (!db) return [];
-  const query = db.collection(ASSETS).where("policyId", "==", policyId);
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
+  const base = db.collection(ASSETS).where("policyId", "==", local);
+  const scoped = desk ? base.where("chain", "==", desk) : base;
   try {
-    const snap = await query.orderBy("fetchedAt", "desc").limit(limit).get();
-    return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
+    const snap = await scoped.orderBy("fetchedAt", "desc").limit(limit).get();
+    return onChain(snap.docs.map((doc) => doc.data() as AssetMetaDoc), desk);
   } catch {
     try {
-      const snap = await query.limit(limit).get();
-      return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
+      const snap = await scoped.limit(limit).get();
+      return onChain(snap.docs.map((doc) => doc.data() as AssetMetaDoc), desk);
     } catch {
-      return [];
+      try {
+        const snap = await base.limit(limit).get();
+        return onChain(snap.docs.map((doc) => doc.data() as AssetMetaDoc), desk);
+      } catch {
+        return [];
+      }
     }
   }
 }
 
-export async function countAssetsByPolicy(policyId: string): Promise<number> {
+export async function countAssetsByPolicy(policyId: string, chain?: ChainId): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = catalogLocalId(policyId);
   try {
-    const snap = await db.collection(ASSETS).where("policyId", "==", policyId).count().get();
+    let query = db.collection(ASSETS).where("policyId", "==", local);
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.count().get();
     return snap.data().count;
   } catch {
     return 0;
@@ -716,37 +1036,80 @@ export async function countAssetsByPolicy(policyId: string): Promise<number> {
 export async function fetchCollectionPage(
   afterPolicyId: string | undefined,
   limit: number,
+  chain?: ChainId,
 ): Promise<CollectionRecord[]> {
   const db = await firestore();
   if (!db) return [];
-  let query = db.collection(COLLECTIONS).orderBy("__name__").limit(limit);
-  if (afterPolicyId) query = query.startAfter(afterPolicyId);
-  const snap = await query.get();
-  return snap.docs.map((doc) => doc.data() as CollectionRecord);
+  const desk = chain ? resolveChain(chain) : undefined;
+  const after = afterPolicyId ? catalogLocalId(afterPolicyId) : undefined;
+  try {
+    let query = desk
+      ? db.collection(COLLECTIONS).where("chain", "==", desk).orderBy("policyId").limit(limit)
+      : db.collection(COLLECTIONS).orderBy("policyId").limit(limit);
+    if (after) query = query.startAfter(after);
+    const snap = await query.get();
+    return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
+  } catch {
+    let query = db.collection(COLLECTIONS).orderBy("__name__").limit(limit);
+    if (afterPolicyId) query = query.startAfter(catalogDocId(desk, afterPolicyId));
+    const snap = await query.get();
+    return onChain(
+      snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>)),
+      desk,
+    );
+  }
 }
 
-export async function persistIndexCursor(cursor: IndexCursor): Promise<void> {
+async function writeIndexDoc(kind: "run" | "cursor" | "home", chain: ChainId, data: object): Promise<void> {
   const db = await firestore();
   if (!db) return;
-  await db.collection(INDEX).doc("cursor").set(jsonClone(cursor));
+  const payload = jsonClone(data);
+  const ids = kind === "home" ? [indexStateDocId(kind, chain)] : indexStateDocIdCandidates(kind, chain);
+  for (const id of ids) {
+    await db.collection(INDEX).doc(id).set(payload);
+  }
 }
 
-export async function fetchIndexCursor(): Promise<IndexCursor | null> {
+async function readIndexDoc<T>(kind: "run" | "cursor" | "home", chain: ChainId): Promise<T | null> {
   const db = await firestore();
   if (!db) return null;
-  const snap = await db.collection(INDEX).doc("cursor").get();
-  if (!snap.exists) return null;
-  const stored = snap.data() as IndexCursor;
-  return { addressTx: stored.addressTx ?? {} };
+  const snap = await readFirstExisting(db, INDEX, indexStateDocIdCandidates(kind, chain));
+  if (!snap) return null;
+  return snap.data() as T;
 }
 
-export async function persistHome(home: HomeRollup): Promise<void> {
+export async function persistIndexCursor(cursor: IndexCursor, chain?: ChainId): Promise<void> {
+  await writeIndexDoc("cursor", resolveChain(chain), cursor);
+}
+
+export async function fetchIndexCursor(chain?: ChainId): Promise<IndexCursor | null> {
+  const stored = await readIndexDoc<IndexCursor>("cursor", resolveChain(chain));
+  if (!stored) return null;
+  return {
+    addressTx: stored.addressTx ?? {},
+    salesSlot: stored.salesSlot,
+    activityByAddress: stored.activityByAddress,
+  };
+}
+
+export async function persistHome(home: HomeRollup, chain?: ChainId): Promise<void> {
   const db = await firestore();
   if (!db) return;
-  await db.collection(INDEX).doc("home").set(jsonClone(home));
+  const desk = resolveChain(chain);
+  await writeIndexDoc("home", desk, home);
+  const parts = await Promise.all(LIVE_CHAINS.map((id) => fetchChainHome(id)));
+  const merged = mergeHomeRollups(parts.filter((part): part is HomeRollup => Boolean(part)));
+  await db.collection(INDEX).doc("home").set(jsonClone(merged));
+}
+
+async function fetchChainHome(chain: ChainId): Promise<HomeRollup | null> {
+  return readIndexDoc<HomeRollup>("home", chain);
 }
 
 export async function fetchHome(): Promise<HomeRollup | null> {
+  const parts = await Promise.all(LIVE_CHAINS.map((chain) => fetchChainHome(chain)));
+  const present = parts.filter((part): part is HomeRollup => Boolean(part));
+  if (present.length) return mergeHomeRollups(present);
   const db = await firestore();
   if (!db) return null;
   const snap = await db.collection(INDEX).doc("home").get();
@@ -754,18 +1117,15 @@ export async function fetchHome(): Promise<HomeRollup | null> {
   return snap.data() as HomeRollup;
 }
 
-export async function fetchRun(): Promise<IndexRun | null> {
-  const db = await firestore();
-  if (!db) return null;
-  const snap = await db.collection(INDEX).doc("run").get();
-  if (!snap.exists) return null;
-  return snap.data() as IndexRun;
+export async function fetchRun(chain?: ChainId): Promise<IndexRun | null> {
+  const run = await readIndexDoc<IndexRun>("run", resolveChain(chain));
+  if (!run) return null;
+  return { ...run, chain: resolveChain(run.chain ?? chain) };
 }
 
 export async function persistRun(run: IndexRun): Promise<void> {
-  const db = await firestore();
-  if (!db) return;
-  await db.collection(INDEX).doc("run").set(jsonClone(run));
+  const next = { ...run, chain: resolveChain(run.chain) };
+  await writeIndexDoc("run", next.chain, next);
 }
 
 export async function bumpRun(
@@ -774,63 +1134,85 @@ export async function bumpRun(
     Pick<IndexRun, "scanned" | "listings" | "offers" | "sales" | "assets" | "metaFetched" | "historicTxs">
   >,
   phase?: IndexRunPhase,
+  chain?: ChainId,
 ): Promise<void> {
   const db = await firestore();
   if (!db) return;
+  const desk = resolveChain(chain);
   const { FieldValue } = await import("firebase-admin/firestore");
-  const patch: Record<string, unknown> = { updatedAt: Date.now(), runId };
+  const patch: Record<string, unknown> = { updatedAt: Date.now(), runId, chain: desk };
   if (phase) patch.phase = phase;
   for (const [key, value] of Object.entries(counts)) {
     if (typeof value === "number" && value !== 0) patch[key] = FieldValue.increment(value);
   }
-  await db.collection(INDEX).doc("run").set(patch, { merge: true });
+  await db.collection(INDEX).doc(indexStateDocId("run", desk)).set(patch, { merge: true });
+  if (desk === "cardano") await db.collection(INDEX).doc("run").set(patch, { merge: true });
 }
 
-export async function finishScanAddress(runId: string): Promise<number> {
-  return adjustPending(runId, "listingPending");
+export async function finishScanAddress(runId: string, chain?: ChainId): Promise<number> {
+  return adjustPending(runId, "listingPending", chain);
 }
 
-export async function finishCatalogItem(runId: string): Promise<number> {
-  return adjustPending(runId, "catalogPending");
+export async function finishCatalogItem(runId: string, chain?: ChainId): Promise<number> {
+  return adjustPending(runId, "catalogPending", chain);
 }
 
-export async function finishSalesAddress(runId: string): Promise<number> {
-  return adjustPending(runId, "salesPending");
+export async function finishSalesAddress(runId: string, chain?: ChainId): Promise<number> {
+  return adjustPending(runId, "salesPending", chain);
 }
 
-export async function finishHistoricAddress(runId: string): Promise<number> {
-  return adjustPending(runId, "salesPending");
+export async function finishHistoricAddress(runId: string, chain?: ChainId): Promise<number> {
+  return adjustPending(runId, "salesPending", chain);
 }
 
 async function adjustPending(
   runId: string,
   field: "scanPending" | "historicPending" | "catalogPending" | "listingPending" | "salesPending",
+  chain?: ChainId,
 ): Promise<number> {
   const db = await firestore();
   if (!db) return -1;
-  const ref = db.collection(INDEX).doc("run");
+  const desk = resolveChain(chain);
+  const refs = indexStateDocIdCandidates("run", desk).map((id) => db.collection(INDEX).doc(id));
   return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.data() as IndexRun | undefined;
-    if (!data || data.runId !== runId) return -1;
-    const next = (data[field] ?? 1) - 1;
-    tx.update(ref, { [field]: next, updatedAt: Date.now() });
-    return next;
+    for (const ref of refs) {
+      const snap = await tx.get(ref);
+      const data = snap.data() as IndexRun | undefined;
+      if (!data || data.runId !== runId) continue;
+      const next = (data[field] ?? 1) - 1;
+      tx.update(ref, { [field]: next, updatedAt: Date.now(), chain: desk });
+      return next;
+    }
+    return -1;
   });
 }
 
-export async function countDocs(name: "listings" | "offers" | "sales"): Promise<number> {
+export async function countDocs(
+  name: "listings" | "offers" | "sales",
+  chain?: ChainId,
+): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
-  const snap = await db.collection(name).count().get();
-  return snap.data().count;
+  const desk = chain ? resolveChain(chain) : undefined;
+  try {
+    const snap = desk
+      ? await db.collection(name).where("chain", "==", desk).count().get()
+      : await db.collection(name).count().get();
+    return snap.data().count;
+  } catch {
+    const snap = await db.collection(name).count().get();
+    return snap.data().count;
+  }
 }
 
-export async function countCollectionBids(): Promise<number> {
+export async function countCollectionBids(chain?: ChainId): Promise<number> {
   const db = await firestore();
   if (!db) return 0;
+  const desk = chain ? resolveChain(chain) : undefined;
   try {
-    const snap = await db.collection(OFFERS).where("kind", "==", "collection").count().get();
+    let query = db.collection(OFFERS).where("kind", "==", "collection");
+    if (desk) query = query.where("chain", "==", desk);
+    const snap = await query.count().get();
     return snap.data().count;
   } catch {
     return 0;
@@ -887,6 +1269,7 @@ export async function clearFirebase(): Promise<{
   listings: number;
   offers: number;
   sales: number;
+  activity: number;
   assets: number;
   media: number;
   index: number;
@@ -896,6 +1279,7 @@ export async function clearFirebase(): Promise<{
   const listings = await deleteCollectionDocs(LISTINGS);
   const offers = await deleteCollectionDocs(OFFERS);
   const sales = await deleteCollectionDocs(SALES);
+  const activity = await deleteCollectionDocs(ACTIVITY);
   const assets = await deleteCollectionDocs(ASSETS);
   const media = await deleteCollectionDocs(MEDIA);
   const index = await deleteCollectionDocs(INDEX);
@@ -908,5 +1292,5 @@ export async function clearFirebase(): Promise<{
       files += 1;
     }
   }
-  return { collections, listings, offers, sales, assets, media, index, files };
+  return { collections, listings, offers, sales, activity, assets, media, index, files };
 }

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { activityForCollection, catalogActivity, loadCollectionDesk } from "@aggro/indexer";
+import { loadCollectionActivity, loadCollectionDesk } from "@aggro/indexer";
 import { collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
 import { CollectionDesk } from "@/components/collection-desk";
 import { requireUrlChain } from "@/lib/chain-route";
@@ -38,11 +38,7 @@ export default async function CollectionPage({
       collection={collection}
       listings={listings}
       offers={offers}
-      events={activityForCollection(
-        catalogActivity({ listings, offers, sales, collections: [collection] }),
-        policy,
-        chain,
-      )}
+      events={await loadCollectionActivity(policy, chain)}
       latestMintImage={latestMintImage}
     />
   );

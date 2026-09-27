@@ -29,6 +29,7 @@ export type KupoMatchQuery = {
   createdAfter?: number;
   createdBefore?: number;
   spentAfter?: number;
+  spentBefore?: number;
 };
 
 const HEALTH_MS = 15_000;
@@ -75,10 +76,13 @@ export function sanitizeKupoQuery(query: KupoMatchQuery): KupoMatchQuery {
     query.createdAfter != null && query.createdAfter >= MIN_SLOT ? query.createdAfter : undefined;
   const spentAfter =
     query.spentAfter != null && query.spentAfter >= MIN_SLOT ? query.spentAfter : undefined;
+  const spentBefore =
+    query.spentBefore != null && query.spentBefore > (spentAfter ?? 0) ? query.spentBefore : undefined;
   return {
     ...query,
     createdAfter,
     spentAfter,
+    spentBefore,
   };
 }
 
@@ -91,6 +95,7 @@ export function kupoMatchesQuery(query: KupoMatchQuery): string {
   if (q.createdAfter != null) parts.push(`created_after=${q.createdAfter}`);
   if (q.createdBefore != null) parts.push(`created_before=${q.createdBefore}`);
   if (q.spentAfter != null) parts.push(`spent_after=${q.spentAfter}`);
+  if (q.spentBefore != null) parts.push(`spent_before=${q.spentBefore}`);
   return parts.join("&");
 }
 
@@ -322,6 +327,21 @@ export async function fetchSpentMatches(
   const page = await fetchMatches(cfg, address, {
     spent: true,
     spentAfter,
+  });
+  return page.matches;
+}
+
+/** Throws when Kupo rejects the window so a backfill does not skip history. */
+export async function fetchSpentWindow(
+  cfg: KupoConfig,
+  address: string,
+  spentAfter: number,
+  spentBefore: number,
+): Promise<KupoMatch[]> {
+  const page = await fetchMatchPage(cfg, address, {
+    spent: true,
+    spentAfter,
+    spentBefore,
   });
   return page.matches;
 }

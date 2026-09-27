@@ -1,5 +1,5 @@
 import type { ChainId, Listing } from "@aggro/types";
-import { resolveChain } from "@aggro/types";
+import { resolveChain, splitCardanoUnit } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 import { withListingMetadata } from "./seed.ts";
 import { listingsFromSales } from "./top-sold.ts";
@@ -79,15 +79,15 @@ export function catalogAsset(
         chain: offer!.chain,
         utxo: offer!.utxo,
         asset: {
-          policyId: unit.slice(0, 56),
-          assetName: unit.slice(56),
+          policyId: splitCardanoUnit(unit).policyId,
+          assetName: splitCardanoUnit(unit).assetName,
           unit,
         },
         name: unit.slice(-16),
         image: "",
         priceLovelace: "0",
         seller: "",
-        collectionPolicyId: unit.slice(0, 56),
+        collectionPolicyId: splitCardanoUnit(unit).policyId,
       };
 
   return {

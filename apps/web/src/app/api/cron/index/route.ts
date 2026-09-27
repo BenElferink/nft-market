@@ -1,6 +1,7 @@
 import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
 import { INDEXER_TOPIC, type IndexerJob } from "@aggro/indexer";
+import { LIVE_CHAINS } from "@aggro/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 10;
@@ -15,6 +16,13 @@ export async function GET(req: Request) {
   } else if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") {
     return NextResponse.json({ error: "cron secret required" }, { status: 503 });
   }
-  await send<IndexerJob>(INDEXER_TOPIC, { type: "start" }, { idempotencyKey: `start:${Math.floor(Date.now() / 60_000)}` });
-  return NextResponse.json({ queued: true });
+  const minute = Math.floor(Date.now() / 60_000);
+  for (const chain of LIVE_CHAINS) {
+    await send<IndexerJob>(
+      INDEXER_TOPIC,
+      { type: "start", chain },
+      { idempotencyKey: `start:${chain}:${minute}` },
+    );
+  }
+  return NextResponse.json({ queued: true, chains: LIVE_CHAINS });
 }

@@ -812,6 +812,23 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   background: var(--up);
 }
 
+.kind-accept {
+  background: var(--up);
+}
+
+.kind-unlist,
+.kind-cancel {
+  background: var(--muted);
+}
+
+.kind-update-price {
+  background: var(--accent);
+}
+
+.kind-reject {
+  background: var(--down);
+}
+
 .kind-pool {
   background: var(--cardano);
 }

@@ -1,10 +1,18 @@
 import { formatAda } from "@aggro/tx";
 import type { ChainId, Venue } from "@aggro/types";
-import { assetPath, collectionPath, latestMintImageFromAssets, listingHasAsk, resolveChain, resolveCollectionMedia } from "@aggro/types";
+import {
+  assetPath,
+  collectionPath,
+  latestMintImageFromAssets,
+  listingHasAsk,
+  resolveChain,
+  resolveCollectionMedia,
+  type MarketEventKind,
+} from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 import { usesSeedCatalog } from "./store.ts";
 
-export type ActivityKind = "list" | "bid" | "sale";
+export type ActivityKind = MarketEventKind;
 
 export type ActivityEvent = {
   id: string;

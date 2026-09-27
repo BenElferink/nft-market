@@ -1,4 +1,5 @@
-import { assetPath, collectionPath, listingHasAsk, type CollectionRecord, type Listing } from "@aggro/types";
+import { assetPath, collectionPath, isCardanoPolicyId, listingHasAsk, type CollectionRecord, type Listing } from "@aggro/types";
+import { DEFAULT_CHAIN } from "@aggro/types";
 import { listingStubFromAsset } from "./catalog-sync.ts";
 import { catalogAsset } from "./catalog-asset.ts";
 import {
@@ -12,7 +13,6 @@ import type { Catalog } from "./seed.ts";
 import { searchCatalog, type SearchHit } from "./stats.ts";
 import { loadCatalog, loadShellCatalog, usesSeedCatalog } from "./store.ts";
 
-const POLICY_ID = /^[0-9a-f]{56}$/;
 const HEX = /^[0-9a-f]+$/;
 
 export function compactHexQuery(query: string): string {
@@ -46,7 +46,7 @@ async function lookupAsset(unit: string, catalog: Catalog): Promise<Listing | nu
       null
     );
   }
-  const [listings, stored] = await Promise.all([fetchListingsByUnit(unit), fetchAssetMeta(unit)]);
+  const [listings, stored] = await Promise.all([fetchListingsByUnit(unit, DEFAULT_CHAIN), fetchAssetMeta(unit, DEFAULT_CHAIN)]);
   const live = listings.find((row) => listingHasAsk(row));
   if (live) return live;
   if (listings[0]) return listings[0];
@@ -68,12 +68,12 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
     hits.push(hit);
   };
 
-  if (POLICY_ID.test(id)) {
+  if (isCardanoPolicyId(id)) {
     if (usesSeedCatalog()) {
       const row = catalog.collections.find((collection) => collection.policyId.toLowerCase() === id);
       if (row) add(collectionHit(row));
     } else {
-      const row = await fetchCollection(id);
+      const row = await fetchCollection(id, DEFAULT_CHAIN);
       if (row) add(collectionHit(row));
     }
   }
@@ -87,9 +87,9 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
 
   if (!usesSeedCatalog() && HEX.test(id) && id.length >= 8 && hits.length < limit) {
     if (id.length < 56) {
-      for (const row of await fetchCollectionsByPolicyPrefix(id, limit)) add(collectionHit(row));
+      for (const row of await fetchCollectionsByPolicyPrefix(id, limit, DEFAULT_CHAIN)) add(collectionHit(row));
     }
-    for (const doc of await fetchAssetsByUnitPrefix(id, Math.min(8, limit))) {
+    for (const doc of await fetchAssetsByUnitPrefix(id, Math.min(8, limit), DEFAULT_CHAIN)) {
       add(assetHit(listingStubFromAsset(doc)));
     }
   }

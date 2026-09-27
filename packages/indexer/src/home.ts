@@ -1,4 +1,5 @@
 import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
+import { resolveChain } from "@aggro/types";
 import { listingsForShell, SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import type { HomeRollup, HomeWindows } from "./firebase.ts";
 import { rankCollectionsBySales, topSoldSales } from "./top-sold.ts";
@@ -31,12 +32,14 @@ export function buildHomeRollup(input: {
     30: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 30 }),
   };
   const featuredIds = new Set<string>([
-    ...listings.map((row) => row.collectionPolicyId),
-    ...topCollections[1].map((row) => row.collection.policyId),
-    ...topCollections[7].map((row) => row.collection.policyId),
-    ...topCollections[30].map((row) => row.collection.policyId),
+    ...listings.map((row) => `${resolveChain(row.chain)}:${row.collectionPolicyId}`),
+    ...topCollections[1].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
+    ...topCollections[7].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
+    ...topCollections[30].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
   ]);
-  const collections = input.collections.filter((row) => featuredIds.has(row.policyId));
+  const collections = input.collections.filter((row) =>
+    featuredIds.has(`${resolveChain(row.chain)}:${row.policyId}`),
+  );
   return {
     listingCount: input.listingCount,
     offerCount: input.offerCount,
@@ -49,4 +52,32 @@ export function buildHomeRollup(input: {
     topCollections,
     updatedAt: now,
   };
+}
+
+export function mergeHomeRollups(parts: HomeRollup[]): HomeRollup {
+  const live = parts.filter(Boolean);
+  if (live.length <= 1) return live[0] ?? buildHomeRollup({
+    listings: [],
+    offers: [],
+    sales: [],
+    collections: [],
+    listingCount: 0,
+    offerCount: 0,
+    collectionBidCount: 0,
+  });
+  const collections = [
+    ...new Map(
+      live.flatMap((part) => part.collections).map((row) => [`${resolveChain(row.chain)}:${row.policyId}`, row]),
+    ).values(),
+  ];
+  return buildHomeRollup({
+    listings: live.flatMap((part) => part.listings),
+    offers: live.flatMap((part) => part.offers),
+    sales: live.flatMap((part) => part.sales),
+    collections,
+    listingCount: live.reduce((sum, part) => sum + part.listingCount, 0),
+    offerCount: live.reduce((sum, part) => sum + part.offerCount, 0),
+    collectionBidCount: live.reduce((sum, part) => sum + part.collectionBidCount, 0),
+    now: Math.max(...live.map((part) => part.updatedAt)),
+  });
 }

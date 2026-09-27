@@ -10,18 +10,25 @@ import { SHELL_LISTING_CAP } from "./shell.ts";
 describe("parseIndexerJob", () => {
   it("accepts start and address jobs", () => {
     expect(parseIndexerJob({ type: "start" })).toEqual({ type: "start" });
+    expect(parseIndexerJob({ type: "start", chain: "cardano" })).toEqual({
+      type: "start",
+      chain: "cardano",
+    });
     expect(parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1" })).toEqual({
       type: "discover-address",
+      chain: "cardano",
       runId: "1",
       address: "addr1",
     });
     expect(parseIndexerJob({ type: "sync-policy", runId: "1", policyId: "ab" })).toEqual({
       type: "sync-policy",
+      chain: "cardano",
       runId: "1",
       policyId: "ab",
     });
     expect(parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1" })).toEqual({
       type: "scan-listings",
+      chain: "cardano",
       runId: "1",
       address: "addr1",
     });
@@ -29,6 +36,7 @@ describe("parseIndexerJob", () => {
       parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1", createdAfter: 1 }),
     ).toEqual({
       type: "discover-address",
+      chain: "cardano",
       runId: "1",
       address: "addr1",
       createdAfter: 1,
@@ -37,14 +45,20 @@ describe("parseIndexerJob", () => {
       parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1", createdAfter: 5_000_001 }),
     ).toEqual({
       type: "scan-listings",
+      chain: "cardano",
       runId: "1",
       address: "addr1",
       createdAfter: 5_000_001,
     });
     expect(parseIndexerJob({ type: "scan-address", runId: "1", address: "addr1", page: 2 })).toEqual({
       type: "scan-listings",
+      chain: "cardano",
       runId: "1",
       address: "addr1",
+    });
+    expect(parseIndexerJob({ type: "start", chain: "bitcoin" })).toEqual({
+      type: "start",
+      chain: "bitcoin",
     });
   });
 });
@@ -65,6 +79,7 @@ describe("listing docs", () => {
       listedAt: "2026-01-01T00:00:00.000Z",
     };
     const doc = listingDocFrom(listing, "run-1", true);
+    expect(doc.chain).toBe("cardano");
     expect(doc.unit).toBe(listing.asset.unit);
     expect(doc.priceNum).toBe(40_000_000);
     expect(doc.needsMeta).toBe(true);
