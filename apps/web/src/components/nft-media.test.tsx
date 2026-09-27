@@ -44,6 +44,8 @@ describe("NftMedia", () => {
     );
     const img = container.querySelector("img");
     expect(img).toHaveAttribute("alt", "Alpha");
+    expect(img).toHaveAttribute("loading", "lazy");
+    expect(img).toHaveAttribute("decoding", "async");
     expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
     fireEvent.load(img!);
     expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();

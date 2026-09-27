@@ -239,6 +239,69 @@ export async function fetchCollections(): Promise<CollectionRecord[]> {
   return snap.docs.map((doc) => doc.data() as CollectionRecord);
 }
 
+const COLLECTION_CATALOG_FIELDS = [
+  "policyId",
+  "chain",
+  "title",
+  "description",
+  "logo",
+  "banner",
+  "socials",
+  "ownerAddress",
+  "royaltyBps",
+  "floorLovelace",
+  "bestBidLovelace",
+  "volumeLovelace",
+  "assetCount",
+  "onChainAssetCount",
+  "metadataStandard",
+  "policyLocked",
+] as const;
+
+function collectionFromData(id: string, data: Partial<CollectionRecord> | undefined): CollectionRecord {
+  return {
+    policyId: data?.policyId || id,
+    chain: data?.chain,
+    title: data?.title ?? "",
+    description: data?.description ?? "",
+    logo: data?.logo ?? "",
+    banner: data?.banner ?? "",
+    socials: data?.socials ?? {},
+    ownerAddress: data?.ownerAddress ?? "",
+    royaltyBps: data?.royaltyBps,
+    floorLovelace: data?.floorLovelace,
+    bestBidLovelace: data?.bestBidLovelace,
+    volumeLovelace: data?.volumeLovelace,
+    assetCount: data?.assetCount,
+    onChainAssetCount: data?.onChainAssetCount,
+    metadataStandard: data?.metadataStandard,
+    policyLocked: data?.policyLocked,
+  };
+}
+
+/** Storefront catalog fields only — skips indexer cursors and etags. */
+export async function fetchCollectionCatalog(): Promise<CollectionRecord[]> {
+  const db = await firestore();
+  if (!db) return [];
+  const snap = await db.collection(COLLECTIONS).select(...COLLECTION_CATALOG_FIELDS).get();
+  return snap.docs.map((doc) => collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>));
+}
+
+export async function fetchCollectionsByIds(policyIds: string[]): Promise<CollectionRecord[]> {
+  const db = await firestore();
+  if (!db || policyIds.length === 0) return [];
+  const out: CollectionRecord[] = [];
+  for (let i = 0; i < policyIds.length; i += 80) {
+    const refs = policyIds.slice(i, i + 80).map((id) => db.collection(COLLECTIONS).doc(id));
+    const snaps = await db.getAll(...refs);
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      out.push(snap.data() as CollectionRecord);
+    }
+  }
+  return out;
+}
+
 export async function persistCollection(record: CollectionRecord): Promise<CollectionRecord> {
   const existing = (await fetchCollection(record.policyId)) ?? undefined;
   const next = mergeCollectionCms(existing, record);
@@ -592,11 +655,17 @@ export async function fetchLatestMintImage(policyId: string): Promise<string> {
 export async function fetchAssetsByPolicy(policyId: string, limit = 2_000): Promise<AssetMetaDoc[]> {
   const db = await firestore();
   if (!db) return [];
+  const query = db.collection(ASSETS).where("policyId", "==", policyId);
   try {
-    const snap = await db.collection(ASSETS).where("policyId", "==", policyId).limit(limit).get();
+    const snap = await query.orderBy("fetchedAt", "desc").limit(limit).get();
     return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
   } catch {
-    return [];
+    try {
+      const snap = await query.limit(limit).get();
+      return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
+    } catch {
+      return [];
+    }
   }
 }
 

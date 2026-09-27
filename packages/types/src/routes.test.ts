@@ -3,6 +3,7 @@ import {
   assetPath,
   chainFromSegment,
   collectionApiPath,
+  collectionMintImageApiPath,
   collectionPath,
   collectionSettingsPath,
   walletHoldingsApiPath,
@@ -15,6 +16,7 @@ describe("entity routes", () => {
     expect(collectionPath("abc", "bitcoin")).toBe("/collections/bitcoin/abc");
     expect(collectionSettingsPath("abc", "dogecoin")).toBe("/collections/dogecoin/abc/settings");
     expect(collectionApiPath("abc", "cardano")).toBe("/api/collections/cardano/abc");
+    expect(collectionMintImageApiPath("abc", "bitcoin")).toBe("/api/collections/bitcoin/abc/mint-image");
     expect(assetPath("unit1")).toBe("/asset/cardano/unit1");
     expect(assetPath("unit1", "bitcoin", { migrate: true })).toBe("/asset/bitcoin/unit1?migrate=1");
     expect(assetPath("unit1", "cardano", { migrate: "1" })).toBe("/asset/cardano/unit1?migrate=1");

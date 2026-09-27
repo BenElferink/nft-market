@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { getCatalog, loadCatalog, resetCatalog, upsertCollection } from "./store.ts";
+import {
+  getCatalog,
+  loadCatalog,
+  loadCollectionsByPolicyIds,
+  resetCatalog,
+  upsertCollection,
+} from "./store.ts";
 import { DEFAULT_COLLECTION_OWNER, DEFAULT_COLLECTION_TWITTER } from "@aggro/types";
 import { HERO_POLICY } from "./seed.ts";
 import { saleWindowLabel, topSoldSales } from "./top-sold.ts";
@@ -93,6 +99,15 @@ describe("catalog store", () => {
     const hero = getCatalog().collections.find((c) => c.policyId === HERO_POLICY);
     expect(hero?.ownerAddress).toBe(DEFAULT_COLLECTION_OWNER);
     expect(hero?.socials.twitter).toBe(DEFAULT_COLLECTION_TWITTER);
+  });
+
+  it("loadCollectionsByPolicyIds returns only matching seed collections", async () => {
+    resetCatalog();
+    const hero = getCatalog().collections.find((row) => row.policyId === HERO_POLICY);
+    expect(hero).toBeTruthy();
+    const found = await loadCollectionsByPolicyIds([HERO_POLICY.toUpperCase(), "deadbeef", HERO_POLICY]);
+    expect(found.map((row) => row.policyId)).toEqual([HERO_POLICY]);
+    expect(await loadCollectionsByPolicyIds([])).toEqual([]);
   });
 
   it("upserts owner CMS fields", () => {

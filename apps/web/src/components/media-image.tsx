@@ -46,6 +46,8 @@ export function MediaImage({
           src={src}
           alt={alt}
           className={className}
+          loading="lazy"
+          decoding="async"
           onLoad={(event) => {
             setReady(true);
             onLoad?.(event);

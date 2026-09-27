@@ -127,6 +127,21 @@ describe("CollectionExplorer", () => {
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
+
+  it("virtualizes large catalogs instead of mounting every card", () => {
+    const collections = Array.from({ length: 80 }, (_, i) =>
+      collection({
+        policyId: `${i}`.padStart(4, "0"),
+        title: `Col ${i}`,
+        volumeLovelace: `${i}`,
+      }),
+    );
+    render(<CollectionExplorer collections={collections} />);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.length).toBeLessThan(80);
+    expect(screen.getByTestId("virtual-grid")).toHaveAttribute("style");
+  });
 });
 
 function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "priceLovelace">): Listing {
@@ -207,6 +222,26 @@ describe("AssetExplorer", () => {
     expect(screen.getByText("Bravo")).toBeInTheDocument();
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
     expect(screen.getByTestId("asset-filters-open")).toHaveTextContent("Filters · 1");
+  });
+
+  it("virtualizes large asset grids instead of mounting every card", () => {
+    const listings = Array.from({ length: 80 }, (_, i) =>
+      listing({
+        id: `${i}`,
+        name: `Asset ${i}`,
+        priceLovelace: `${(i + 1) * 1_000_000}`,
+      }),
+    );
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <AssetExplorer listings={listings} />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    const cards = screen.getAllByTestId("listing-card");
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.length).toBeLessThan(80);
   });
 
   it("shows No assets match and a Clear footer on the filters drawer", async () => {

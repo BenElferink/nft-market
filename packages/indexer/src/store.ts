@@ -6,7 +6,9 @@ import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
 import { isCollectionOwnerMedia, latestMintImageFromAssets, resolveChain } from "@aggro/types";
 import {
   fetchCollection,
+  fetchCollectionCatalog,
   fetchCollections,
+  fetchCollectionsByIds,
   fetchHome,
   fetchListingsByPolicy,
   fetchListingsBySeller,
@@ -145,14 +147,45 @@ export async function loadShellCatalog(): Promise<Catalog> {
   return globalStore.__aggroShell ?? emptyCatalog();
 }
 
+const POLICY_ID = /^[0-9a-f]{56}$/;
+
+function uniquePolicyIds(policyIds: readonly string[]): string[] {
+  return [
+    ...new Set(policyIds.map((id) => id.trim().toLowerCase()).filter((id) => POLICY_ID.test(id))),
+  ];
+}
+
 export async function loadCollections(): Promise<CollectionRecord[]> {
   if (usesSeedCatalog()) return (await loadCatalog()).collections;
   try {
-    return await fetchCollections();
+    return await fetchCollectionCatalog();
+  } catch {
+    try {
+      return await fetchCollections();
+    } catch {
+      return [];
+    }
+  }
+}
+
+export async function loadCollectionsByPolicyIds(
+  policyIds: readonly string[],
+): Promise<CollectionRecord[]> {
+  const ids = uniquePolicyIds(policyIds);
+  if (ids.length === 0) return [];
+  if (usesSeedCatalog()) {
+    const want = new Set(ids);
+    return (await loadCatalog()).collections.filter((row) => want.has(row.policyId.toLowerCase()));
+  }
+  try {
+    return await fetchCollectionsByIds(ids);
   } catch {
     return [];
   }
 }
+
+/** Latest indexed assets shown on a collection desk. Full catalogs stay on `/collections`. */
+export const DESK_ASSET_CAP = 400;
 
 export async function loadCollectionDesk(policyId: string, chain?: ChainId): Promise<{
   collection: CollectionRecord | undefined;
@@ -191,7 +224,7 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
     fetchListingsByPolicy(policyId),
     fetchOffersByPolicy(policyId),
     fetchSalesByPolicy(policyId),
-    fetchAssetsByPolicy(policyId),
+    fetchAssetsByPolicy(policyId, DESK_ASSET_CAP),
   ]);
   return {
     collection: collection && onDesk(collection) ? collection : undefined,
@@ -246,6 +279,23 @@ export async function loadLatestMintImages(collections: CollectionRecord[]): Pro
     );
   }
   return out;
+}
+
+export async function loadLatestMintImage(policyId: string): Promise<string> {
+  const id = policyId.trim().toLowerCase();
+  if (!POLICY_ID.test(id)) return "";
+  const images = await loadLatestMintImages([
+    {
+      policyId: id,
+      title: "",
+      description: "",
+      logo: "",
+      banner: "",
+      socials: {},
+      ownerAddress: "",
+    },
+  ]);
+  return images[id] ?? "";
 }
 
 export async function loadWalletListings(address: string): Promise<Listing[]> {

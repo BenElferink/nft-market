@@ -23,6 +23,7 @@ import { AssetExplorer } from "@/components/catalog-desks";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Drawer } from "@/components/drawer";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { VirtualList } from "@/components/virtual-grid";
 import { XGlyph } from "@/components/brand-marks";
 import { TruncatedAddress } from "@/components/truncated-address";
 import { OfferRowActions } from "@/components/offer-row-actions";
@@ -237,46 +238,45 @@ export function CollectionDesk({
         <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
-            {collectionOffers.length === 0 ? (
-              <p className="text-sm text-muted">No collection offers yet.</p>
-            ) : (
-              <ul className="space-y-2">
-                {collectionOffers.map((offer) => {
-                  const isOfferor = controlsPayment(identity, offer.offeror);
-                  const canFill = canFillOffers && !isOfferor;
-                  return (
-                    <li
-                      key={offer.id}
-                      data-testid="offer-row"
-                      className="glass flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm"
-                    >
-                      <span className="flex min-w-0 flex-wrap items-baseline gap-2">
-                        <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
-                        <TruncatedAddress address={offer.offeror} />
-                      </span>
-                      <OfferRowActions
-                        venue={offer.venue}
-                        onAccept={
-                          canFill
-                            ? () => setPending({ kind: "offer", action: "accept", offer })
-                            : undefined
-                        }
-                        onReject={
-                          canFill
-                            ? () => setPending({ kind: "offer", action: "reject", offer })
-                            : undefined
-                        }
-                        onCancel={
-                          isOfferor
-                            ? () => setPending({ kind: "offer", action: "cancel", offer })
-                            : undefined
-                        }
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <VirtualList
+              items={collectionOffers}
+              getKey={(offer) => offer.id}
+              estimateRowHeight={72}
+              empty={<p className="text-sm text-muted">No collection offers yet.</p>}
+              render={(offer) => {
+                const isOfferor = controlsPayment(identity, offer.offeror);
+                const canFill = canFillOffers && !isOfferor;
+                return (
+                  <div
+                    data-testid="offer-row"
+                    className="glass mb-2 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                      <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
+                      <TruncatedAddress address={offer.offeror} />
+                    </span>
+                    <OfferRowActions
+                      venue={offer.venue}
+                      onAccept={
+                        canFill
+                          ? () => setPending({ kind: "offer", action: "accept", offer })
+                          : undefined
+                      }
+                      onReject={
+                        canFill
+                          ? () => setPending({ kind: "offer", action: "reject", offer })
+                          : undefined
+                      }
+                      onCancel={
+                        isOfferor
+                          ? () => setPending({ kind: "offer", action: "cancel", offer })
+                          : undefined
+                      }
+                    />
+                  </div>
+                );
+              }}
+            />
           </div>
           <OfferDepthChart
             offers={collectionOffers}

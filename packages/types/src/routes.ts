@@ -12,6 +12,10 @@ export function collectionApiPath(policyId: string, chain?: ChainId): string {
   return `/api/collections/${resolveChain(chain)}/${policyId}`;
 }
 
+export function collectionMintImageApiPath(policyId: string, chain?: ChainId): string {
+  return `${collectionApiPath(policyId, chain)}/mint-image`;
+}
+
 export function assetPath(
   unit: string,
   chain?: ChainId,

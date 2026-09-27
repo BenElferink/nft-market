@@ -1,4 +1,4 @@
-import { loadCollections, loadLatestMintImages } from "@aggro/indexer";
+import { loadCollections } from "@aggro/indexer";
 import { CollectionExplorer } from "@/components/catalog-desks";
 import { PageIntro } from "@/components/page-intro";
 import { pageMetadata } from "@/lib/site";
@@ -11,11 +11,10 @@ export async function generateMetadata() {
 
 export default async function CollectionsPage() {
   const collections = await loadCollections();
-  const mintImages = await loadLatestMintImages(collections);
   return (
     <div className="space-y-5">
       <PageIntro kicker="Catalog" title="Collections" />
-      <CollectionExplorer collections={collections} mintImages={mintImages} />
+      <CollectionExplorer collections={collections} />
     </div>
   );
 }

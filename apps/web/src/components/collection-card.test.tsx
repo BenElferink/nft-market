@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { CollectionCard } from "./collection-card";
 import type { CollectionRecord } from "@aggro/types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function collection(overrides: Partial<CollectionRecord> = {}): CollectionRecord {
   return {
@@ -48,6 +51,38 @@ describe("CollectionCard", () => {
     const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
     expect(srcs).toContain("/api/art/aggro-stock?kind=banner");
     expect(srcs).toContain("/api/art/aggro-stock?kind=logo");
+  });
+
+  it("loads a mint thumbnail once the card is in view", async () => {
+    const observers: IntersectionObserverCallback[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          observers.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ image: "ipfs://mint" }),
+      }),
+    );
+    render(<CollectionCard collection={collection()} />);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    observers[0]?.(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    await waitFor(() => {
+      const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+      expect(srcs).toContain("https://ipfs.io/ipfs/mint");
+    });
   });
 
   it("keeps a CJK or empty title from stretching the card", () => {

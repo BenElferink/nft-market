@@ -18,6 +18,7 @@ import { MediaWell, NftMedia } from "@/components/nft-media";
 import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
 import { ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
@@ -31,11 +32,14 @@ import {
   type WalletHoldingsResponse,
 } from "@/lib/wallet-inventory";
 
+const EMPTY_COLLECTIONS: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[] =
+  [];
+
 export function WalletDesk({
   address,
   chain,
   listings,
-  collections = [],
+  collections = EMPTY_COLLECTIONS,
 }: {
   address: string;
   chain?: ChainId;
@@ -48,6 +52,7 @@ export function WalletDesk({
   const deskChain = chain ?? chainFromAddress(address);
   const [tab, setTab] = useState<"listed" | "unlisted">("listed");
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
+  const [royaltyCollections, setRoyaltyCollections] = useState(collections);
   const [pageAddresses, setPageAddresses] = useState<string[]>([address]);
   const [pageStake, setPageStake] = useState<string | null>(null);
   const [lookup, setLookup] = useState<string | null>("loading");
@@ -57,6 +62,7 @@ export function WalletDesk({
     setActiveKey(requestKey);
     setLookup("loading");
     setHoldings([]);
+    setRoyaltyCollections(collections);
     setPageAddresses([address]);
     setPageStake(null);
   }
@@ -92,6 +98,37 @@ export function WalletDesk({
     };
   }, [address, deskChain]);
 
+  useEffect(() => {
+    const have = new Set(royaltyCollections.map((row) => row.policyId.toLowerCase()));
+    const needed = [
+      ...new Set(
+        holdings
+          .map((row) => row.policyId.toLowerCase())
+          .filter((id) => /^[0-9a-f]{56}$/.test(id) && !have.has(id)),
+      ),
+    ].slice(0, 240);
+    if (needed.length === 0) return;
+    let cancelled = false;
+    void fetch("/api/collections", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ policyIds: needed }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { collections?: CollectionRecord[] } | null) => {
+        if (cancelled || !body?.collections?.length) return;
+        setRoyaltyCollections((current) => {
+          const map = new Map(current.map((row) => [row.policyId, row]));
+          for (const row of body.collections!) map.set(row.policyId, row);
+          return [...map.values()];
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [holdings, royaltyCollections]);
+
   const rows = tab === "listed" ? inventory.listed : inventory.unlisted;
 
   return (
@@ -119,25 +156,26 @@ export function WalletDesk({
       ) : lookup && lookup !== "loading" ? (
         <p className="text-sm text-danger">{lookup}</p>
       ) : null}
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted">
-          {tab === "listed" ? "No open asks from this wallet." : "No unlisted NFTs found in this wallet."}
-        </p>
-      ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {rows.map((item) => (
-            <li key={item.status === "listed" ? item.listing.id : item.holding.unit}>
-              <WalletAsset
-                item={item}
-                ownPage={ownPage}
-                pageAddress={address}
-                collections={collections}
-                chain={deskChain}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
+      <VirtualGrid
+        items={rows}
+        getKey={(item) => (item.status === "listed" ? item.listing.id : item.holding.unit)}
+        estimateRowHeight={380}
+        columns={{ min: 1, mid: 2, max: 3 }}
+        empty={
+          <p className="text-sm text-muted">
+            {tab === "listed" ? "No open asks from this wallet." : "No unlisted NFTs found in this wallet."}
+          </p>
+        }
+        render={(item) => (
+          <WalletAsset
+            item={item}
+            ownPage={ownPage}
+            pageAddress={address}
+            collections={royaltyCollections}
+            chain={deskChain}
+          />
+        )}
+      />
     </div>
   );
 }

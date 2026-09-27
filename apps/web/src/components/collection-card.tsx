@@ -1,6 +1,14 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { CollectionRecord } from "@aggro/types";
-import { collectionMediaRef, collectionPath } from "@aggro/types";
+import {
+  collectionMediaRef,
+  collectionMintImageApiPath,
+  collectionPath,
+  isCollectionOwnerMedia,
+} from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { ChainBadge } from "@/components/venue-badge";
@@ -15,44 +23,75 @@ export function CollectionCard({
   index?: number;
   showChain?: boolean;
 }) {
-  const banner = collectionMediaRef(collection.banner, latestMintImage);
-  const logo = collectionMediaRef(collection.logo, latestMintImage);
+  const [fetchedMint, setFetchedMint] = useState("");
+  const nodeRef = useRef<HTMLDivElement>(null);
+  const mintImage = latestMintImage?.trim() || fetchedMint;
+  const needsMint =
+    !mintImage &&
+    (!isCollectionOwnerMedia(collection.logo) || !isCollectionOwnerMedia(collection.banner));
+
+  useEffect(() => {
+    if (!needsMint) return;
+    const node = nodeRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        io.disconnect();
+        void fetch(collectionMintImageApiPath(collection.policyId, collection.chain))
+          .then((res) => (res.ok ? res.json() : null))
+          .then((body: { image?: string } | null) => {
+            const image = typeof body?.image === "string" ? body.image.trim() : "";
+            if (image) setFetchedMint(image);
+          })
+          .catch(() => {});
+      },
+      { rootMargin: "240px" },
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [needsMint, collection.policyId, collection.chain]);
+
+  const banner = collectionMediaRef(collection.banner, mintImage);
+  const logo = collectionMediaRef(collection.logo, mintImage);
   return (
-    <Link
-      href={collectionPath(collection.policyId, collection.chain)}
-      className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
-    >
-      <MediaWell aspect="aspect-[16/10]">
-        <NftMedia
-          seed={`${collection.policyId}-banner`}
-          name={collection.title}
-          image={banner}
-          kind="banner"
-        />
-        {showChain ? (
-          <div className="absolute left-2 top-2 z-10">
-            <ChainBadge chain={collection.chain} />
+    <div ref={nodeRef} className="h-full">
+      <Link
+        href={collectionPath(collection.policyId, collection.chain)}
+        className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
+      >
+        <MediaWell aspect="aspect-[16/10]">
+          <NftMedia
+            seed={`${collection.policyId}-banner`}
+            name={collection.title}
+            image={banner}
+            kind="banner"
+          />
+          {showChain ? (
+            <div className="absolute left-2 top-2 z-10">
+              <ChainBadge chain={collection.chain} />
+            </div>
+          ) : null}
+        </MediaWell>
+        <div className="px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-border">
+              <NftMedia
+                seed={collection.policyId}
+                name={`${collection.title} logo`}
+                image={logo}
+                kind="logo"
+              />
+            </div>
+            <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">
+              {collection.title}
+            </h2>
           </div>
-        ) : null}
-      </MediaWell>
-      <div className="px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-border">
-            <NftMedia
-              seed={collection.policyId}
-              name={`${collection.title} logo`}
-              image={logo}
-              kind="logo"
-            />
+          <div className="mt-2">
+            <CollectionQuotes collection={collection} />
           </div>
-          <h2 className="min-w-0 truncate text-sm font-semibold tracking-tight">
-            {collection.title}
-          </h2>
         </div>
-        <div className="mt-2">
-          <CollectionQuotes collection={collection} />
-        </div>
-      </div>
-    </Link>
+      </Link>
+    </div>
   );
 }

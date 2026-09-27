@@ -1,10 +1,7 @@
 "use client";
 
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-
-const GRID_VIRTUALIZE_AT = 32;
-const LIST_VIRTUALIZE_AT = 40;
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 function useColumnCount(min: number, mid: number, max: number) {
   const [cols, setCols] = useState(min);
@@ -19,6 +16,14 @@ function useColumnCount(min: number, mid: number, max: number) {
     return () => window.removeEventListener("resize", update);
   }, [min, mid, max]);
   return cols;
+}
+
+function subscribeMounted() {
+  return () => {};
+}
+
+function useMounted() {
+  return useSyncExternalStore(subscribeMounted, () => true, () => false);
 }
 
 export function VirtualGrid<T>({
@@ -37,6 +42,7 @@ export function VirtualGrid<T>({
   empty?: ReactNode;
   maxHeightClass?: string;
 }) {
+  const mounted = useMounted();
   const cols = useColumnCount(columns.min, columns.mid, columns.max);
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -44,33 +50,22 @@ export function VirtualGrid<T>({
 
   useLayoutEffect(() => {
     setScrollMargin(listRef.current?.offsetTop ?? 0);
-  }, [items.length, cols, rows]);
+  }, [items.length, cols, rows, mounted]);
 
   const virtualizer = useWindowVirtualizer({
-    count: items.length > GRID_VIRTUALIZE_AT ? rows : 0,
+    count: mounted ? rows : 0,
     estimateSize: () => estimateRowHeight,
     overscan: 8,
     scrollMargin,
+    initialRect: { width: 1280, height: 900 },
   });
 
   if (items.length === 0) return <>{empty}</>;
 
-  if (items.length <= GRID_VIRTUALIZE_AT) {
-    return (
-      <div
-        data-testid="virtual-grid"
-        className="grid gap-3"
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-      >
-        {items.map((item, i) => (
-          <div key={getKey(item)}>{render(item, i)}</div>
-        ))}
-      </div>
-    );
-  }
+  const height = mounted ? virtualizer.getTotalSize() : rows * estimateRowHeight;
 
   return (
-    <div ref={listRef} data-testid="virtual-grid" className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+    <div ref={listRef} data-testid="virtual-grid" className="relative w-full" style={{ height }}>
       {virtualizer.getVirtualItems().map((row) => {
         const start = row.index * cols;
         const slice = items.slice(start, start + cols);
@@ -109,45 +104,43 @@ export function VirtualList<T>({
   empty?: ReactNode;
   maxHeightClass?: string;
 }) {
+  const mounted = useMounted();
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
 
   useLayoutEffect(() => {
     setScrollMargin(listRef.current?.offsetTop ?? 0);
-  }, [items.length]);
+  }, [items.length, mounted]);
 
   const virtualizer = useWindowVirtualizer({
-    count: items.length > LIST_VIRTUALIZE_AT ? items.length : 0,
+    count: mounted ? items.length : 0,
     estimateSize: () => estimateRowHeight,
     overscan: 12,
     scrollMargin,
+    initialRect: { width: 1280, height: 900 },
   });
 
   if (items.length === 0) return <>{empty}</>;
 
-  if (items.length <= LIST_VIRTUALIZE_AT) {
-    return (
-      <div data-testid="virtual-list">
-        {items.map((item, i) => (
-          <div key={getKey(item)}>{render(item, i)}</div>
-        ))}
-      </div>
-    );
-  }
+  const height = mounted ? virtualizer.getTotalSize() : items.length * estimateRowHeight;
 
   return (
-    <div ref={listRef} data-testid="virtual-list" className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-      {virtualizer.getVirtualItems().map((row) => (
-        <div
-          key={row.key}
-          data-index={row.index}
-          ref={virtualizer.measureElement}
-          className="absolute top-0 left-0 w-full"
-          style={{ transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` }}
-        >
-          {render(items[row.index], row.index)}
-        </div>
-      ))}
+    <div ref={listRef} data-testid="virtual-list" className="relative w-full" style={{ height }}>
+      {virtualizer.getVirtualItems().map((row) => {
+        const item = items[row.index];
+        if (!item) return null;
+        return (
+          <div
+            key={getKey(item)}
+            data-index={row.index}
+            ref={virtualizer.measureElement}
+            className="absolute top-0 left-0 w-full"
+            style={{ transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` }}
+          >
+            {render(item, row.index)}
+          </div>
+        );
+      })}
     </div>
   );
 }

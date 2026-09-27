@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BurgerGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
 import { Wordmark } from "@/components/wordmark";
@@ -20,10 +20,11 @@ function navActive(pathname: string, href: string) {
 export function SiteHeader() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (seenPath !== pathname) {
+    setSeenPath(pathname);
     setOpen(false);
-  }, [pathname]);
+  }
 
   return (
     <header className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150">
