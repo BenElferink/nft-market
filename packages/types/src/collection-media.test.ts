@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CIP67_LABEL } from "./cip67.ts";
 import {
+  aggroStockPath,
   collectionMediaRef,
   collectionStockPath,
   isCollectionOwnerMedia,
@@ -36,6 +37,7 @@ describe("collection media", () => {
 
   it("falls back to stock paths when owner media and mints are missing", () => {
     expect(collectionMediaRef("", "")).toBe("");
+    expect(aggroStockPath("token")).toBe("/api/art/aggro-chain?kind=token");
     expect(resolveCollectionMedia({ logo: "", banner: "/api/art/x?kind=banner" }, "")).toEqual({
       logo: collectionStockPath("logo"),
       banner: collectionStockPath("banner"),

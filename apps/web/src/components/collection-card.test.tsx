@@ -49,8 +49,8 @@ describe("CollectionCard", () => {
   it("uses the locked Aggro stock art when the owner has no media", () => {
     render(<CollectionCard collection={collection()} />);
     const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-    expect(srcs).toContain("/api/art/aggro-stock?kind=banner");
-    expect(srcs).toContain("/api/art/aggro-stock?kind=logo");
+    expect(srcs).toContain("/api/art/aggro-chain?kind=banner");
+    expect(srcs).toContain("/api/art/aggro-chain?kind=logo");
   });
 
   it("loads a mint thumbnail once the card is in view", async () => {

@@ -18,6 +18,18 @@ describe("MediaImage", () => {
     expect(container.querySelector("img")).toBe(img);
   });
 
+  it("folds generated art onto the locked stock url", () => {
+    render(
+      <div className="relative h-10 w-10">
+        <MediaImage src="/api/art/unique-unit?kind=token" alt="Stock" />
+      </div>,
+    );
+    expect(screen.getByRole("img", { name: "Stock" })).toHaveAttribute(
+      "src",
+      "/api/art/aggro-chain?kind=token",
+    );
+  });
+
   it("hides the image and skeleton when loading fails", () => {
     const { container } = render(
       <div className="relative h-10 w-10">

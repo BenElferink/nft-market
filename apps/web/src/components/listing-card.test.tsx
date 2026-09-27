@@ -53,7 +53,10 @@ describe("ListingCard", () => {
     expect(screen.getByRole("link", { name: "Buy" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
     expect(screen.queryByText("Migrate")).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Hero" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Hero" })).toHaveAttribute(
+      "src",
+      "/api/art/aggro-chain?kind=token",
+    );
   });
 
   it("can omit the chain badge", () => {

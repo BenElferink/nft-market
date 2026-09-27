@@ -4,6 +4,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
+import { mediaSrc } from "@/lib/art";
 
 export function MediaSkeleton({ className = "" }: { className?: string }) {
   return (
@@ -21,13 +22,14 @@ type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
 };
 
 export function MediaImage({
-  src,
+  src: rawSrc,
   alt,
   className = "",
   onLoad,
   onError,
   ...rest
 }: MediaImageProps) {
+  const src = mediaSrc(rawSrc, rawSrc);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState(src);

@@ -2,6 +2,7 @@ import {
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
   SERVICE_ADDRESS,
+  aggroStockPath,
   type AssetMedia,
   type CollectionRecord,
   type Listing,
@@ -28,10 +29,10 @@ export type Catalog = {
 };
 
 function art(
-  seed: string,
+  _seed: string,
   kind: "token" | "banner" | "logo" = "token",
 ): string {
-  return `/api/art/${encodeURIComponent(seed)}?kind=${kind}`;
+  return aggroStockPath(kind);
 }
 
 const CLASSES = ["Captain", "Scout", "Keeper", "Pulse", "Relic"] as const;

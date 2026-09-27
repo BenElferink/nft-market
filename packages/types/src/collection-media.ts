@@ -1,11 +1,17 @@
 import { cip67Label } from "./cip67.ts";
 import { rewriteMediaUrl } from "./media-url.ts";
 
-/** Locked Aggro purple placeholder for collection logo/banner when nothing else applies. */
-export const AGGRO_STOCK_SEED = "aggro-stock";
+/** Locked Aggro purple placeholder when nothing else applies. */
+export const AGGRO_STOCK_SEED = "aggro-chain";
+
+export type StockArtKind = "token" | "banner" | "logo";
+
+export function aggroStockPath(kind: StockArtKind = "token"): string {
+  return `/api/art/${AGGRO_STOCK_SEED}?kind=${kind}`;
+}
 
 export function collectionStockPath(kind: "logo" | "banner"): string {
-  return `/api/art/${AGGRO_STOCK_SEED}?kind=${kind}`;
+  return aggroStockPath(kind);
 }
 
 /** Owner CMS uploads live under `/media/`. Anything else is not owner-set. */

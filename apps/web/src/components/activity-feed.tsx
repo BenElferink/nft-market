@@ -12,6 +12,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { matchesChain } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
+import { artPath, mediaSrc } from "@/lib/art";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
 import { ChainBadge, VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
