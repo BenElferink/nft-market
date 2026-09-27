@@ -62,7 +62,9 @@ import {
   type ListingDoc,
 } from "./firebase.ts";
 import { buildHomeRollup } from "./home.ts";
+import { fetchKoiosMetadata } from "./koios.ts";
 import { needsAssetMetadata } from "./metadata.ts";
+import { preferMetadata } from "./tx-metadata.ts";
 import {
   fetchMatches,
   fetchSpentMatches,
@@ -462,8 +464,9 @@ async function syncPolicy(
   const metas = await fetchAssetMetas(units, chain);
   const pendingUnits = units.filter((unit) => !metas.get(unit)?.complete);
   const cache = new Map<string, string | null>();
-  let written = 0;
-  for (const unit of pendingUnits.slice(0, ASSET_SLICE)) {
+  const slice = pendingUnits.slice(0, ASSET_SLICE);
+  const drafts: Array<{ unit: string; meta: ReturnType<typeof metadataFromKupoDatum>; slot?: number }> = [];
+  for (const unit of slice) {
     const match =
       page.matches.find((row) =>
         Object.keys(row.value.assets ?? {}).some(
@@ -473,15 +476,26 @@ async function syncPolicy(
     const datum = match ? await resolveMatchDatum(cfg, match, cache) : null;
     const meta = metadataFromKupoDatum(datum);
     const sibling = await cip68SiblingMeta(unit, page.matches, cache, cfg);
-    const merged = { ...meta, ...sibling };
-    const parts = splitCardanoUnit(unit);
-    await persistAssetMeta(unit, {
+    drafts.push({
+      unit,
+      meta: preferMetadata(meta, sibling),
+      slot: match?.created_at?.slot_no,
+    });
+  }
+  const missing = drafts.filter((row) => needsAssetMetadata(row.meta)).map((row) => row.unit);
+  const koios = missing.length ? await fetchKoiosMetadata(missing) : new Map();
+  let written = 0;
+  for (const draft of drafts) {
+    const lookedUp = koios.get(draft.unit.toLowerCase());
+    const merged = lookedUp ? preferMetadata(draft.meta, lookedUp.meta) : draft.meta;
+    const parts = splitCardanoUnit(draft.unit);
+    await persistAssetMeta(draft.unit, {
       ...merged,
       chain,
       policyId: job.policyId,
       assetName: parts.assetName,
-      complete: assetDocComplete(merged),
-      createdAtSlot: match?.created_at?.slot_no,
+      complete: assetDocComplete(merged) || Boolean(lookedUp),
+      createdAtSlot: draft.slot,
     });
     written += 1;
   }
