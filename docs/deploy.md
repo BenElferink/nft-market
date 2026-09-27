@@ -147,17 +147,16 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var — sitem
 
 Kupo does not list “every policy on Cardano.” It catalogs **known policies** (seen on a marketplace script, already in CMS, or listed in `MARKET_POLICIES`), then every asset currently in a UTxO under `policy.*` — including NFTs that never sat on a market script. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
 
-Pipeline (each box is a queue job, 60s):
+Three queues, one object per message. Caps: 2 address walks, 3 policy shards, 1 market address. Cursors live in Firestore, so a later cron does not start again at slot 1.
 
-1. **`start`** — no-op if a run updated in the last 15 minutes. Else enqueue `discover-address` per watch address.
-2. **`discover-address`** — Kupo unspent matches at a market script; `ensureCollections` for each policy. Last address enqueues **`refresh-policies`**.
-3. **`refresh-policies`** — page CMS collections. Skip `policyLocked && assetsComplete`. ETag 304 skip. Else enqueue **`sync-policy`**. When catalog pending is 0, enqueue listings.
-4. **`sync-policy`** — `GET /matches/{policy}.*?unspent`. Write missing `assets/{unit}` (CIP-68 datum when present). Slot-window / 40-asset slices. Then listings.
-5. **`scan-listings`** — unspent matches at market scripts → listings/offers, merge cached asset meta, incremental `index/home`.
-6. **`scan-sales`** — spent matches after `index/cursor.salesSlot` → sales; drop stale listings/offers.
-7. **`rollup`** — final `index/home`, phase `done`.
+1. **`start`** (`indexer-discover`) — keep the run. Claim up to 2 free address cursors, one seek per idle policy shard, and the single free market address. Schedule the next `start` 15 minutes out.
+2. **`discover-address`** — one 2M-slot window at one script. `ensureCollections` for policies in that window only, then enqueue the next window or the next address. Caught up: that address may take the one market slot.
+3. **`refresh-policies`** (`indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
+4. **`sync-policy`** — one 10M-slot window (or 40 assets) for one policy, then the next window or the shard's next policy. The resume slot is kept. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+5. **`scan-listings` / `scan-sales` / `scan-activity`** (`indexer-market`) — one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
+6. **`rollup`** — refresh `index/home`. It does not mark the run done.
 
-Cron is hourly. After the first successful run, set `"schedule": "* * * * *"` in `apps/web/vercel.json`. Subsequent minutes should mostly 304 / skip complete assets.
+Cron stays hourly (`0 * * * *`). The delayed `start` is the filler between hours. Messages expire after 20 minutes so a lost job can be queued again. The old `indexer` topic only acks and drops.
 
 Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Optional Ogmios for txs.
 

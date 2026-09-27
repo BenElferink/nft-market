@@ -1,20 +1,16 @@
-import { handleCallback, send } from "@vercel/queue";
-import { INDEXER_TOPIC, parseIndexerJob, processIndexerJob, type IndexerJob } from "@aggro/indexer";
+import { handleCallback } from "@vercel/queue";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+/** Old single-topic messages ack and stop. They must not restart a full catalog walk. */
 export const POST = handleCallback(
   async (payload: unknown) => {
-    const job = parseIndexerJob(payload);
-    if (!job) {
-      console.warn("[queues/indexer] ignored payload", payload);
-      return;
-    }
-    const result = await processIndexerJob(job, async (next, opts) => {
-      await send<IndexerJob>(INDEXER_TOPIC, next, { idempotencyKey: opts?.idempotencyKey });
-    });
-    console.info("[queues/indexer]", result);
+    const type =
+      payload && typeof payload === "object" && "type" in payload
+        ? String((payload as { type?: unknown }).type)
+        : "unknown";
+    console.info("[queues/indexer] dropped stale message", { type });
   },
-  { visibilityTimeoutSeconds: 90 },
+  { visibilityTimeoutSeconds: 30 },
 );

@@ -14,6 +14,19 @@ import {
 } from "@aggro/types";
 import type { AssetMetadata } from "./metadata.ts";
 import { collectionStub, mergeCollectionCms, mergeCollectionDerived, type CollectionDerived } from "./collections.ts";
+import {
+  type AddrCursor,
+  type MarketKind,
+  type PolicyShard,
+  LEASE_MS,
+  SHARD_IDLE_MS,
+  advanceDiscover,
+  advanceMarket,
+  claimDiscover,
+  claimMarket,
+  policyShard,
+  shardScanStart,
+} from "./schedule.ts";
 import { mergeHomeRollups } from "./home.ts";
 import { sellerStakeOf } from "./stake.ts";
 import type { RankedCollection } from "./top-sold.ts";
@@ -114,6 +127,8 @@ export type IndexRun = {
   historicTxs?: number;
   startedAt: number;
   updatedAt: number;
+  /** Pipeline revision. A mismatch means older queue messages must not continue. */
+  queueGeneration?: string;
 };
 
 export type ListingDoc = Listing & {
@@ -396,6 +411,9 @@ function collectionFromData(id: string, data: Partial<CollectionRecord> | undefi
     metadataStandard: data?.metadataStandard,
     policyLocked: data?.policyLocked,
     titleOwnerSet: data?.titleOwnerSet,
+    assetsComplete: data?.assetsComplete,
+    catalogCursorSlot: data?.catalogCursorSlot,
+    catalogEtag: data?.catalogEtag,
   };
 }
 
@@ -519,6 +537,15 @@ export async function persistSales(sales: Sale[]): Promise<number> {
   return commitChunks(sales.map(saleDocFrom), (batch, doc) => {
     batch.set(db.collection(SALES).doc(marketDocId(doc.chain, doc.id)), jsonClone(doc));
   });
+}
+
+/** Sales already stored must not be written again — a replay would double collection volume. */
+export async function salesNotStored(sales: Sale[]): Promise<Sale[]> {
+  const db = await firestore();
+  if (!db || sales.length === 0) return sales;
+  const refs = sales.map((sale) => db.collection(SALES).doc(marketDocId(sale.chain, sale.id)));
+  const snaps = await db.getAll(...refs);
+  return sales.filter((_, index) => !snaps[index]?.exists);
 }
 
 export type MarketEventDoc = MarketEvent & { atMs: number };
@@ -1329,4 +1356,278 @@ export async function clearFirebase(): Promise<{
     }
   }
   return { collections, listings, offers, sales, activity, assets, media, index, files };
+}
+
+type ShardState = {
+  after?: string;
+  leaseUntil: number;
+  idleUntil: number;
+  currentPolicy?: string;
+};
+
+function discoverDoc(chain: ChainId) {
+  return `${resolveChain(chain)}-discover`;
+}
+
+function shardDoc(chain: ChainId) {
+  return `${resolveChain(chain)}-policy-shards`;
+}
+
+function emptyShards(): ShardState[] {
+  return ([0, 1, 2] as PolicyShard[]).map((shard) => ({
+    after: shardScanStart(shard),
+    leaseUntil: 0,
+    idleUntil: 0,
+  }));
+}
+
+function mergeShards(stored?: Array<Partial<ShardState> | undefined>): ShardState[] {
+  return emptyShards().map((row, index) => {
+    const extra = stored?.[index];
+    if (!extra) return row;
+    return {
+      after: extra.after ?? row.after,
+      leaseUntil: extra.leaseUntil ?? 0,
+      idleUntil: extra.idleUntil ?? 0,
+      currentPolicy: extra.currentPolicy,
+    };
+  });
+}
+
+async function loadShards(chain: ChainId): Promise<ShardState[]> {
+  const db = await firestore();
+  if (!db) return emptyShards();
+  const snap = await db.collection(INDEX).doc(shardDoc(chain)).get();
+  const stored = (snap.data() as { shards?: Array<Partial<ShardState>> } | undefined)?.shards;
+  return mergeShards(stored);
+}
+
+async function withDiscover<T>(
+  chain: ChainId,
+  update: (map: Record<string, AddrCursor>) => { map: Record<string, AddrCursor>; result: T },
+): Promise<T> {
+  const db = await firestore();
+  if (!db) return update({}).result;
+  const ref = db.collection(INDEX).doc(discoverDoc(chain));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const current = ((snap.data() as { addresses?: Record<string, AddrCursor> } | undefined)?.addresses) ?? {};
+    const { map, result } = update(current);
+    if (map !== current) tx.set(ref, { addresses: map }, { merge: true });
+    return result;
+  });
+}
+
+export async function claimDiscoverWork(
+  chain: ChainId,
+  addresses: string[],
+  limit: number,
+  now = Date.now(),
+): Promise<Array<{ address: string; cursor: number }>> {
+  return withDiscover(chain, (map) => {
+    const claimed = claimDiscover(addresses, map, now, limit);
+    return { map: claimed.map, result: claimed.claimed };
+  });
+}
+
+export async function beginDiscoverCursor(
+  chain: ChainId,
+  address: string,
+  cursor: number,
+  now = Date.now(),
+): Promise<{ status: "owned" | "stale" | "wait" } | { status: "heal"; cursor: number }> {
+  return withDiscover<{ status: "owned" | "stale" | "wait" } | { status: "heal"; cursor: number }>(chain, (map) => {
+    const row = map[address];
+    if (row?.cursor === cursor) {
+      return {
+        map: { ...map, [address]: { ...row, leaseUntil: now + LEASE_MS } },
+        result: { status: "owned" as const },
+      };
+    }
+    if (row && row.cursor < cursor && !row.caughtUp) return { map, result: { status: "wait" as const } };
+    if (row && !row.caughtUp && row.leaseUntil <= now && row.cursor > cursor) {
+      return {
+        map: { ...map, [address]: { ...row, leaseUntil: now + LEASE_MS } },
+        result: { status: "heal" as const, cursor: row.cursor },
+      };
+    }
+    return { map, result: { status: "stale" as const } };
+  });
+}
+
+export async function advanceDiscoverCursor(
+  chain: ChainId,
+  addresses: string[],
+  address: string,
+  nextCursor: number,
+  caughtUp: boolean,
+  now = Date.now(),
+): Promise<{
+  nextDiscover?: { address: string; cursor: number };
+  nextMarket?: { address: string; kind: MarketKind; cursor: number };
+}> {
+  return withDiscover(chain, (map) => {
+    const applied = advanceDiscover(addresses, map, address, nextCursor, caughtUp, now);
+    return {
+      map: applied.map,
+      result: { nextDiscover: applied.nextDiscover, nextMarket: applied.nextMarket },
+    };
+  });
+}
+
+export async function advanceMarketCursor(
+  chain: ChainId,
+  address: string,
+  kind: MarketKind,
+  nextCursor: number,
+  caughtUp: boolean,
+  now = Date.now(),
+): Promise<{ address: string; kind: MarketKind; cursor: number } | undefined> {
+  return withDiscover(chain, (map) => {
+    const applied = advanceMarket(map, address, kind, nextCursor, caughtUp, now);
+    return { map: applied.map, result: applied.next };
+  });
+}
+
+export async function claimMarketWork(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<{ address: string; kind: MarketKind; cursor: number } | null> {
+  return withDiscover(chain, (map) => {
+    const claimed = claimMarket(map, now);
+    return { map: claimed.map, result: claimed.claimed };
+  });
+}
+
+export async function beginMarketCursor(
+  chain: ChainId,
+  address: string,
+  kind: MarketKind,
+  cursor: number,
+  now = Date.now(),
+): Promise<
+  { status: "owned" | "stale" | "wait" } | { status: "heal"; kind: MarketKind; cursor: number }
+> {
+  return withDiscover<
+    { status: "owned" | "stale" | "wait" } | { status: "heal"; kind: MarketKind; cursor: number }
+  >(chain, (map) => {
+    const row = map[address];
+    if (!row?.caughtUp || row.market === "wait" || row.market === "done") {
+      return { map, result: { status: "stale" as const } };
+    }
+    if (row.market === kind && row.marketCursor === cursor) {
+      return {
+        map: { ...map, [address]: { ...row, marketLeaseUntil: now + LEASE_MS } },
+        result: { status: "owned" as const },
+      };
+    }
+    if (row.market === kind && row.marketCursor < cursor) return { map, result: { status: "wait" as const } };
+    if (row.marketLeaseUntil <= now) {
+      return {
+        map: { ...map, [address]: { ...row, marketLeaseUntil: now + LEASE_MS } },
+        result: { status: "heal" as const, kind: row.market, cursor: row.marketCursor },
+      };
+    }
+    return { map, result: { status: "stale" as const } };
+  });
+}
+
+async function withShards<T>(
+  chain: ChainId,
+  update: (shards: ShardState[]) => { shards: ShardState[]; result: T },
+): Promise<T> {
+  const db = await firestore();
+  if (!db) return update(emptyShards()).result;
+  const ref = db.collection(INDEX).doc(shardDoc(chain));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const stored = (snap.data() as { shards?: Array<Partial<ShardState>> } | undefined)?.shards;
+    const current = mergeShards(stored);
+    const { shards, result } = update(current);
+    if (shards !== current) tx.set(ref, { shards }, { merge: true });
+    return result;
+  });
+}
+
+export async function policyShardsReady(chain: ChainId, now = Date.now()): Promise<PolicyShard[]> {
+  const shards = await loadShards(chain);
+  return ([0, 1, 2] as PolicyShard[]).filter(
+    (shard) => shards[shard]!.leaseUntil <= now && shards[shard]!.idleUntil <= now,
+  );
+}
+
+/** One sync per shard. Fails when another policy already holds the lease. */
+export async function claimPolicySync(
+  chain: ChainId,
+  shard: PolicyShard,
+  policyId: string,
+  now = Date.now(),
+): Promise<boolean> {
+  return withShards(chain, (shards) => {
+    const row = shards[shard]!;
+    if (row.leaseUntil > now && row.currentPolicy && row.currentPolicy !== policyId) {
+      return { shards, result: false };
+    }
+    const next = shards.slice();
+    next[shard] = { ...row, currentPolicy: policyId, leaseUntil: now + LEASE_MS };
+    return { shards: next, result: true };
+  });
+}
+
+export async function touchPolicyLease(
+  chain: ChainId,
+  shard: PolicyShard,
+  policyId: string,
+  now = Date.now(),
+): Promise<void> {
+  await claimPolicySync(chain, shard, policyId, now);
+}
+
+/** Policy window finished. The next seek starts after this id. */
+export async function finishPolicyShard(
+  chain: ChainId,
+  shard: PolicyShard,
+  policyId: string,
+): Promise<void> {
+  await withShards(chain, (shards) => {
+    const next = shards.slice();
+    next[shard] = {
+      ...next[shard]!,
+      after: policyId,
+      currentPolicy: undefined,
+      leaseUntil: 0,
+    };
+    return { shards: next, result: undefined };
+  });
+}
+
+export async function idlePolicyShard(chain: ChainId, shard: PolicyShard, now = Date.now()): Promise<void> {
+  await withShards(chain, (shards) => {
+    const next = shards.slice();
+    next[shard] = {
+      ...next[shard]!,
+      after: shardScanStart(shard),
+      currentPolicy: undefined,
+      leaseUntil: 0,
+      idleUntil: now + SHARD_IDLE_MS,
+    };
+    return { shards: next, result: undefined };
+  });
+}
+
+export async function readPolicyShard(chain: ChainId, shard: PolicyShard): Promise<ShardState> {
+  const shards = await loadShards(chain);
+  return shards[shard]!;
+}
+
+/** Discover saw a policy while its shard was idle. Returns true when a seek should be queued. */
+export async function wakePolicyShard(chain: ChainId, policyId: string, now = Date.now()): Promise<PolicyShard | null> {
+  const shard = policyShard(policyId);
+  return withShards(chain, (shards) => {
+    const row = shards[shard]!;
+    if (row.leaseUntil > now || row.idleUntil <= now) return { shards, result: null };
+    const next = shards.slice();
+    next[shard] = { ...row, idleUntil: 0 };
+    return { shards: next, result: shard };
+  });
 }

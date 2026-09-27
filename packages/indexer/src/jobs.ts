@@ -23,14 +23,20 @@ import {
 import { marketWatchAddresses, kupoConfig } from "./config.ts";
 import { derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
 import {
+  advanceDiscoverCursor,
+  advanceMarketCursor,
+  beginDiscoverCursor,
+  beginMarketCursor,
   bumpRun,
+  claimDiscoverWork,
+  claimMarketWork,
+  claimPolicySync,
   countCollectionBids,
   countDocs,
   deleteListings,
   deleteOffers,
   emptyIndexCursor,
   ensureCollections,
-  finishScanAddress,
   fetchAssetMetas,
   fetchCollection,
   fetchCollectionPage,
@@ -46,9 +52,9 @@ import {
   fetchRecentOffers,
   fetchRecentSales,
   fetchRun,
-  finishCatalogItem,
-  finishSalesAddress,
+  finishPolicyShard,
   firebaseConfigured,
+  idlePolicyShard,
   listingDocFrom,
   persistAssetMeta,
   persistCollectionDerived,
@@ -59,6 +65,11 @@ import {
   persistOffers,
   persistRun,
   persistSales,
+  policyShardsReady,
+  readPolicyShard,
+  salesNotStored,
+  touchPolicyLease,
+  wakePolicyShard,
   type IndexRun,
   type ListingDoc,
 } from "./firebase.ts";
@@ -68,7 +79,6 @@ import { needsAssetMetadata } from "./metadata.ts";
 import { preferMetadata } from "./tx-metadata.ts";
 import {
   fetchMatches,
-  fetchSpentMatches,
   fetchSpentWindow,
   kupoPolicyPattern,
   kupoTipSlot,
@@ -87,6 +97,20 @@ import {
   type TxOutput,
 } from "./market-activity.ts";
 import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
+import {
+  DISCOVER_PARALLEL,
+  DISCOVER_SLOT_WINDOW,
+  FILL_DELAY_SECONDS,
+  MARKET_SLOT_WINDOW,
+  POLICY_SEEK_PAGE,
+  POLICY_SLOT_WINDOW,
+  QUEUE_GENERATION,
+  pickPolicy,
+  policyShard,
+  shardScanStart,
+  type MarketKind,
+  type PolicyShard,
+} from "./schedule.ts";
 
 export const INDEXER_TOPIC = "indexer";
 
@@ -96,14 +120,17 @@ export const INDEXER_HALTED = false;
 export type IndexerJob =
   | { type: "start"; chain?: ChainId }
   | { type: "discover-address"; chain: ChainId; runId: string; address: string; createdAfter?: number }
-  | { type: "refresh-policies"; chain: ChainId; runId: string; afterPolicyId?: string }
-  | { type: "sync-policy"; chain: ChainId; runId: string; policyId: string; createdAfter?: number }
+  | { type: "refresh-policies"; chain: ChainId; runId: string; afterPolicyId?: string; shard?: PolicyShard }
+  | { type: "sync-policy"; chain: ChainId; runId: string; policyId: string; createdAfter?: number; shard?: PolicyShard }
   | { type: "scan-listings"; chain: ChainId; runId: string; address: string; createdAfter?: number }
-  | { type: "scan-sales"; chain: ChainId; runId: string; address: string }
+  | { type: "scan-sales"; chain: ChainId; runId: string; address: string; createdAfter?: number }
   | { type: "scan-activity"; chain: ChainId; runId: string; address: string; spentAfter?: number }
   | { type: "rollup"; chain: ChainId; runId: string };
 
-export type Enqueue = (job: IndexerJob, opts?: { idempotencyKey?: string }) => Promise<void>;
+export type Enqueue = (
+  job: IndexerJob,
+  opts?: { idempotencyKey?: string; delaySeconds?: number },
+) => Promise<void>;
 
 export type IndexerJobResult = {
   type: IndexerJob["type"] | "skipped";
@@ -116,14 +143,26 @@ export type IndexerJobResult = {
   queued?: number;
 };
 
-const LIVE_MS = 15 * 60_000;
-const POLICY_PAGE = 12;
 const ASSET_SLICE = 40;
-const SLOT_WINDOW = 30_000_000;
-const MARKET_SLOT_WINDOW = 5_000_000;
 
 function optionalSlot(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function parseShard(value: unknown): PolicyShard | undefined {
+  return value === 0 || value === 1 || value === 2 ? value : undefined;
+}
+
+function generationRunId(run: IndexRun | null): string | undefined {
+  const value = run?.queueGeneration;
+  const prefix = `${QUEUE_GENERATION}:`;
+  if (!value?.startsWith(prefix)) return undefined;
+  const runId = value.slice(prefix.length);
+  return runId || undefined;
+}
+
+function sameRun(run: IndexRun | null, runId: string): run is IndexRun {
+  return generationRunId(run) === runId;
 }
 
 function jobChain(job: IndexerJob): ChainId {
@@ -147,6 +186,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     createdAfter?: unknown;
     spentAfter?: unknown;
     page?: unknown;
+    shard?: unknown;
   };
   if (row.type === "start") {
     const chain = parseChainParam(typeof row.chain === "string" ? row.chain : undefined);
@@ -155,11 +195,13 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
   if (typeof row.runId !== "string" || !row.runId) return null;
   const chain = parseJobChain(row);
   if (row.type === "refresh-policies") {
+    const shard = parseShard(row.shard);
     return {
       type: "refresh-policies",
       chain,
       runId: row.runId,
       ...(typeof row.afterPolicyId === "string" ? { afterPolicyId: row.afterPolicyId } : {}),
+      ...(shard != null ? { shard } : {}),
     };
   }
   if (row.type === "rollup") return { type: "rollup", chain, runId: row.runId };
@@ -170,6 +212,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       runId: row.runId,
       policyId: row.policyId.toLowerCase(),
       ...(optionalSlot(row.createdAfter) != null ? { createdAfter: optionalSlot(row.createdAfter) } : {}),
+      ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
     };
   }
   if (typeof row.address !== "string" || !row.address) return null;
@@ -192,7 +235,15 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...(createdAfter != null ? { createdAfter } : {}),
     };
   }
-  if (row.type === "scan-sales") return { type: "scan-sales", chain, runId: row.runId, address: row.address };
+  if (row.type === "scan-sales") {
+    return {
+      type: "scan-sales",
+      chain,
+      runId: row.runId,
+      address: row.address,
+      ...(createdAfter != null ? { createdAfter } : {}),
+    };
+  }
   if (row.type === "scan-activity") {
     const spentAfter = optionalSlot(row.spentAfter);
     return {
@@ -256,102 +307,128 @@ async function startRun(enqueue: Enqueue, chain?: ChainId): Promise<IndexerJobRe
 
 async function startChainRun(chain: ChainId, enqueue: Enqueue): Promise<IndexerJobResult> {
   if (!chainIndexerReady(chain)) return { type: "start", queued: 0 };
-  const current = await fetchRun(chain);
-  if (current && current.phase !== "done" && Date.now() - current.updatedAt < LIVE_MS) {
-    return { type: "start", runId: current.runId, queued: 0 };
-  }
   const addresses = chain === "cardano" ? marketWatchAddresses() : [];
   if (!addresses.length) return { type: "start", queued: 0 };
-  const runId = current && current.phase !== "done" ? current.runId : `${chain}-${Date.now()}`;
+  const current = await fetchRun(chain);
   const now = Date.now();
-  const run: IndexRun = {
-    runId,
-    chain,
-    phase: "catalog",
-    catalogPending: addresses.length,
-    listingPending: 0,
-    salesPending: 0,
-    scanned: current?.scanned ?? 0,
-    listings: current?.listings ?? 0,
-    offers: current?.offers ?? 0,
-    sales: current?.sales ?? 0,
-    assets: current?.assets ?? 0,
-    startedAt: current?.startedAt ?? now,
-    updatedAt: now,
-  };
-  await persistRun(run);
-  for (const address of addresses) {
-    await enqueue(
-      { type: "discover-address", chain, runId, address, createdAfter: 1 },
-      { idempotencyKey: `disc:${chain}:${runId}:${address}:1` },
-    );
-  }
-  return { type: "start", runId, queued: addresses.length };
-}
-
-async function maybeRefresh(runId: string, chain: ChainId, enqueue: Enqueue): Promise<void> {
-  const pending = await finishCatalogItem(runId, chain);
-  if (pending !== 0) return;
-  await enqueue({ type: "refresh-policies", chain, runId }, { idempotencyKey: `refresh:${chain}:${runId}` });
-}
-
-async function beginListings(runId: string, chain: ChainId, enqueue: Enqueue): Promise<void> {
-  const addresses = chain === "cardano" ? marketWatchAddresses() : [];
-  const current = await fetchRun(chain);
-  if (current && current.runId === runId) {
+  const bound = generationRunId(current);
+  const runId = bound ?? `${chain}-${Date.now()}`;
+  if (!bound) {
     await persistRun({
-      ...current,
+      runId,
       chain,
-      phase: "listings",
-      listingPending: addresses.length,
+      phase: "catalog",
       catalogPending: 0,
-      updatedAt: Date.now(),
+      listingPending: 0,
+      salesPending: 0,
+      scanned: 0,
+      listings: current?.listings ?? 0,
+      offers: current?.offers ?? 0,
+      sales: current?.sales ?? 0,
+      assets: current?.assets ?? 0,
+      startedAt: now,
+      updatedAt: now,
+      queueGeneration: `${QUEUE_GENERATION}:${runId}`,
     });
+    await ensureCollections(extraPolicyIds().map((policyId) => ({ policyId, chain })));
+  } else {
+    await bumpRun(runId, {}, undefined, chain);
   }
-  for (const address of addresses) {
-    await enqueue(
-      { type: "scan-listings", chain, runId, address, createdAfter: 1 },
-      { idempotencyKey: `list:${chain}:${runId}:${address}:1` },
-    );
+  let queued = 0;
+  const claimed = await claimDiscoverWork(chain, addresses, DISCOVER_PARALLEL, now);
+  for (const row of claimed) {
+    await enqueueDiscover(chain, runId, row.address, row.cursor, enqueue);
+    queued += 1;
   }
+  const bucket = Math.floor(now / (FILL_DELAY_SECONDS * 1000));
+  for (const shard of await policyShardsReady(chain, now)) {
+    await enqueuePolicySeek(chain, runId, shard, enqueue, `b${bucket}`);
+    queued += 1;
+  }
+  const market = await claimMarketWork(chain, now);
+  if (market) {
+    await enqueueMarket(chain, runId, market, enqueue);
+    queued += 1;
+  }
+  await enqueue(
+    { type: "start", chain },
+    { idempotencyKey: `start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_SECONDS },
+  );
+  await enqueue(
+    { type: "rollup", chain, runId },
+    { idempotencyKey: `rollup:${chain}:${Math.floor(now / 3_600_000)}` },
+  );
+  return { type: "start", runId, queued: queued + 2 };
 }
 
-async function maybeListings(runId: string, chain: ChainId, enqueue: Enqueue): Promise<void> {
-  const pending = await finishCatalogItem(runId, chain);
-  if (pending !== 0) return;
-  await beginListings(runId, chain, enqueue);
+async function enqueueDiscover(
+  chain: ChainId,
+  runId: string,
+  address: string,
+  cursor: number,
+  enqueue: Enqueue,
+): Promise<void> {
+  await enqueue(
+    { type: "discover-address", chain, runId, address, createdAfter: cursor },
+    { idempotencyKey: `disc:${chain}:${address}:${cursor}` },
+  );
 }
 
-async function maybeSales(runId: string, chain: ChainId, enqueue: Enqueue): Promise<void> {
-  const pending = await finishScanAddress(runId, chain);
-  if (pending !== 0) return;
-  const addresses = chain === "cardano" ? marketWatchAddresses() : [];
-  const current = await fetchRun(chain);
-  if (current && current.runId === runId) {
-    await persistRun({
-      ...current,
+async function enqueuePolicySeek(
+  chain: ChainId,
+  runId: string,
+  shard: PolicyShard,
+  enqueue: Enqueue,
+  key: string,
+  afterPolicyId?: string,
+): Promise<void> {
+  await enqueue(
+    {
+      type: "refresh-policies",
       chain,
-      phase: "sales",
-      salesPending: addresses.length,
-      updatedAt: Date.now(),
-    });
-  }
-  for (const address of addresses) {
-    await enqueue(
-      { type: "scan-sales", chain, runId, address },
-      { idempotencyKey: `sale:${chain}:${runId}:${address}` },
-    );
-    await enqueue(
-      { type: "scan-activity", chain, runId, address },
-      { idempotencyKey: `act:${chain}:${runId}:${address}` },
-    );
-  }
+      runId,
+      shard,
+      ...(afterPolicyId ? { afterPolicyId } : {}),
+    },
+    { idempotencyKey: `seek:${chain}:${shard}:${key}` },
+  );
 }
 
-async function maybeRollup(runId: string, chain: ChainId, enqueue: Enqueue): Promise<void> {
-  const pending = await finishSalesAddress(runId, chain);
-  if (pending !== 0) return;
-  await enqueue({ type: "rollup", chain, runId }, { idempotencyKey: `rollup:${chain}:${runId}` });
+async function enqueueMarket(
+  chain: ChainId,
+  runId: string,
+  step: { address: string; kind: MarketKind; cursor: number },
+  enqueue: Enqueue,
+): Promise<void> {
+  if (step.kind === "listings") {
+    await enqueue(
+      { type: "scan-listings", chain, runId, address: step.address, createdAfter: step.cursor },
+      { idempotencyKey: `list:${chain}:${step.address}:${step.cursor}` },
+    );
+    return;
+  }
+  if (step.kind === "sales") {
+    await enqueue(
+      { type: "scan-sales", chain, runId, address: step.address, createdAfter: step.cursor },
+      { idempotencyKey: `sale:${chain}:${step.address}:${step.cursor}` },
+    );
+    return;
+  }
+  await enqueue(
+    { type: "scan-activity", chain, runId, address: step.address, spentAfter: step.cursor },
+    { idempotencyKey: `act:${chain}:${step.address}:${step.cursor}` },
+  );
+}
+
+async function handoffPolicy(
+  chain: ChainId,
+  runId: string,
+  policyId: string,
+  enqueue: Enqueue,
+): Promise<void> {
+  const shard = policyShard(policyId);
+  await finishPolicyShard(chain, shard, policyId);
+  await enqueuePolicySeek(chain, runId, shard, enqueue, policyId, policyId);
 }
 
 async function discoverAddress(
@@ -361,28 +438,53 @@ async function discoverAddress(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "discover-address", runId: job.runId };
+  if (!sameRun(run, job.runId)) return { type: "discover-address", runId: job.runId };
   const createdAfter = job.createdAfter ?? 1;
-  const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
+  const claim = await beginDiscoverCursor(chain, job.address, createdAfter);
+  if (claim.status === "heal") {
+    await enqueueDiscover(chain, job.runId, job.address, claim.cursor, enqueue);
+    return { type: "discover-address", runId: job.runId, queued: 1 };
+  }
+  if (claim.status === "wait") throw new Error(`discover cursor for ${job.address} is not at ${createdAfter} yet`);
+  if (claim.status !== "owned") return { type: "discover-address", runId: job.runId };
+  const createdBefore = createdAfter + DISCOVER_SLOT_WINDOW;
   const page = await fetchMatches(cfg, job.address, {
     unspent: true,
     createdAfter,
     createdBefore,
   });
   const matches = page.matches;
-  const policies = [...new Set([...policiesFromMatches(matches), ...extraPolicyIds()])];
-  await ensureCollections(policies.map((policyId) => ({ policyId, chain })));
+  const policies = policiesFromMatches(matches);
+  if (policies.length) await ensureCollections(policies.map((policyId) => ({ policyId, chain })));
   await bumpRun(job.runId, { scanned: matches.length }, undefined, chain);
   const tip = await kupoTipSlot(cfg);
-  if (createdBefore < tip) {
-    await enqueue(
-      { type: "discover-address", chain, runId: job.runId, address: job.address, createdAfter: createdBefore },
-      { idempotencyKey: `disc:${chain}:${job.runId}:${job.address}:${createdBefore}` },
-    );
-    return { type: "discover-address", runId: job.runId, scanned: matches.length, queued: 1 };
+  const caughtUp = catalogCaughtUp(createdBefore, tip);
+  if (!caughtUp) await enqueueDiscover(chain, job.runId, job.address, createdBefore, enqueue);
+  const advanced = await advanceDiscoverCursor(
+    chain,
+    marketWatchAddresses(),
+    job.address,
+    createdBefore,
+    caughtUp,
+  );
+  let queued = caughtUp ? 0 : 1;
+  if (advanced.nextDiscover && advanced.nextDiscover.address !== job.address) {
+    await enqueueDiscover(chain, job.runId, advanced.nextDiscover.address, advanced.nextDiscover.cursor, enqueue);
+    queued += 1;
   }
-  await maybeRefresh(job.runId, chain, enqueue);
-  return { type: "discover-address", runId: job.runId, scanned: matches.length, queued: policies.length };
+  if (advanced.nextMarket) {
+    await enqueueMarket(chain, job.runId, advanced.nextMarket, enqueue);
+    queued += 1;
+  }
+  const first = policies[0];
+  if (first) {
+    const shard = await wakePolicyShard(chain, first);
+    if (shard != null) {
+      await enqueuePolicySeek(chain, job.runId, shard, enqueue, `wake:${Math.floor(Date.now() / 3_600_000)}`);
+      queued += 1;
+    }
+  }
+  return { type: "discover-address", runId: job.runId, scanned: matches.length, queued };
 }
 
 async function refreshPolicies(
@@ -392,47 +494,61 @@ async function refreshPolicies(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "refresh-policies", runId: job.runId };
-  const page = await fetchCollectionPage(job.afterPolicyId, POLICY_PAGE, chain);
-  let queued = 0;
-  for (const collection of page) {
-    if (collection.assetsComplete && collection.policyLocked) continue;
-    if (collection.assetsComplete && collection.catalogEtag) {
-      const probe = await fetchMatches(
-        cfg,
-        kupoPolicyPattern(collection.policyId),
-        { unspent: true },
-        collection.catalogEtag,
+  if (!sameRun(run, job.runId)) return { type: "refresh-policies", runId: job.runId };
+  const shard = job.shard ?? 0;
+  const now = Date.now();
+  const state = await readPolicyShard(chain, shard);
+  if (state.currentPolicy && state.leaseUntil > now) {
+    const held = await fetchCollection(state.currentPolicy, chain);
+    const heldCursor = held?.catalogCursorSlot;
+    const heldAfter = heldCursor && heldCursor > 0 ? heldCursor : undefined;
+    await enqueue(
+      {
+        type: "sync-policy",
+        chain,
+        runId: job.runId,
+        policyId: state.currentPolicy,
+        shard,
+        ...(heldAfter ? { createdAfter: heldAfter } : {}),
+      },
+      { idempotencyKey: `pol:${chain}:${state.currentPolicy}:${heldAfter ?? 0}` },
+    );
+    return { type: "refresh-policies", runId: job.runId, queued: 1 };
+  }
+  if (state.idleUntil > now) return { type: "refresh-policies", runId: job.runId, queued: 0 };
+  const tip = await kupoTipSlot(cfg);
+  let after = job.afterPolicyId ?? state.after ?? shardScanStart(shard);
+  for (let pageNo = 0; pageNo < 8; pageNo += 1) {
+    const page = await fetchCollectionPage(after, POLICY_SEEK_PAGE, chain);
+    const pick = pickPolicy(shard, page, POLICY_SEEK_PAGE, tip);
+    if ("policyId" in pick) {
+      const row = page.find((collection) => collection.policyId === pick.policyId);
+      const cursor = row?.catalogCursorSlot;
+      const createdAfter = cursor && cursor > 0 ? cursor : undefined;
+      const claimed = await claimPolicySync(chain, shard, pick.policyId, now);
+      if (!claimed) return { type: "refresh-policies", runId: job.runId, queued: 0 };
+      await enqueue(
+        {
+          type: "sync-policy",
+          chain,
+          runId: job.runId,
+          policyId: pick.policyId,
+          shard,
+          ...(createdAfter ? { createdAfter } : {}),
+        },
+        { idempotencyKey: `pol:${chain}:${pick.policyId}:${createdAfter ?? 0}` },
       );
-      if (probe.notModified) continue;
+      return { type: "refresh-policies", runId: job.runId, queued: 1 };
     }
-    await enqueue(
-      { type: "sync-policy", chain, runId: job.runId, policyId: collection.policyId },
-      { idempotencyKey: `pol:${chain}:${job.runId}:${collection.policyId}` },
-    );
-    queued += 1;
-  }
-  if (queued) {
-    const current = await fetchRun(chain);
-    if (current && current.runId === job.runId) {
-      await persistRun({
-        ...current,
-        catalogPending: (current.catalogPending ?? 0) + queued,
-        updatedAt: Date.now(),
-      });
+    if ("seekAfter" in pick) {
+      after = pick.seekAfter;
+      continue;
     }
+    await idlePolicyShard(chain, shard, now);
+    return { type: "refresh-policies", runId: job.runId, queued: 0 };
   }
-  if (page.length === POLICY_PAGE) {
-    const afterPolicyId = page.at(-1)?.policyId;
-    await enqueue(
-      { type: "refresh-policies", chain, runId: job.runId, afterPolicyId },
-      { idempotencyKey: `refresh:${chain}:${job.runId}:${afterPolicyId}` },
-    );
-    return { type: "refresh-policies", runId: job.runId, queued };
-  }
-  const current = await fetchRun(chain);
-  if ((current?.catalogPending ?? 0) === 0) await beginListings(job.runId, chain, enqueue);
-  return { type: "refresh-policies", runId: job.runId, queued };
+  await enqueuePolicySeek(chain, job.runId, shard, enqueue, after ?? "page", after);
+  return { type: "refresh-policies", runId: job.runId, queued: 1 };
 }
 
 async function syncPolicy(
@@ -442,10 +558,12 @@ async function syncPolicy(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "sync-policy", runId: job.runId };
+  if (!sameRun(run, job.runId)) return { type: "sync-policy", runId: job.runId };
+  const shard = job.shard ?? policyShard(job.policyId);
+  await touchPolicyLease(chain, shard, job.policyId);
   const existing = await fetchCollection(job.policyId, chain);
   const createdAfter = job.createdAfter ?? existing?.catalogCursorSlot ?? 0;
-  const createdBefore = createdAfter + SLOT_WINDOW;
+  const createdBefore = createdAfter + POLICY_SLOT_WINDOW;
   const page = await fetchMatches(
     cfg,
     kupoPolicyPattern(job.policyId),
@@ -457,9 +575,16 @@ async function syncPolicy(
     createdAfter === 0 ? existing?.catalogEtag : undefined,
   );
   if (page.notModified) {
-    await persistCollectionDerived(job.policyId, { assetsComplete: true, catalogEtag: page.etag }, chain);
-    await maybeListings(job.runId, chain, enqueue);
-    return { type: "sync-policy", runId: job.runId, assets: 0 };
+    const tip = await kupoTipSlot(cfg);
+    await refreshStoredCollection(
+      cfg,
+      job.policyId,
+      chain,
+      { assetsComplete: true, catalogEtag: page.etag, catalogCursorSlot: tip },
+      true,
+    );
+    await handoffPolicy(chain, job.runId, job.policyId, enqueue);
+    return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
   }
   const units = unitsFromMatches(page.matches, job.policyId);
   const metas = await fetchAssetMetas(units, chain);
@@ -503,8 +628,8 @@ async function syncPolicy(
   if (pendingUnits.length > ASSET_SLICE) {
     await refreshStoredCollection(cfg, job.policyId, chain);
     await enqueue(
-      { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter },
-      { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdAfter}:${pendingUnits[ASSET_SLICE]}` },
+      { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, shard, createdAfter },
+      { idempotencyKey: `pol:${chain}:${job.policyId}:${createdAfter}:${pendingUnits[ASSET_SLICE]}` },
     );
     await bumpRun(job.runId, { assets: written }, undefined, chain);
     return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
@@ -516,8 +641,8 @@ async function syncPolicy(
       catalogEtag: page.etag,
     });
     await enqueue(
-      { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, createdAfter: createdBefore },
-      { idempotencyKey: `pol:${chain}:${job.runId}:${job.policyId}:${createdBefore}` },
+      { type: "sync-policy", chain, runId: job.runId, policyId: job.policyId, shard, createdAfter: createdBefore },
+      { idempotencyKey: `pol:${chain}:${job.policyId}:${createdBefore}` },
     );
     await bumpRun(job.runId, { assets: written }, undefined, chain);
     return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
@@ -525,11 +650,11 @@ async function syncPolicy(
   await refreshStoredCollection(cfg, job.policyId, chain, {
     assetsComplete: true,
     catalogEtag: page.etag,
-    catalogCursorSlot: 0,
+    catalogCursorSlot: createdBefore,
   }, true);
   await bumpRun(job.runId, { assets: written }, undefined, chain);
-  await maybeListings(job.runId, chain, enqueue);
-  return { type: "sync-policy", runId: job.runId, assets: written };
+  await handoffPolicy(chain, job.runId, job.policyId, enqueue);
+  return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
 }
 
 async function refreshStoredCollection(
@@ -756,8 +881,15 @@ async function scanListings(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "scan-listings", runId: job.runId };
+  if (!sameRun(run, job.runId)) return { type: "scan-listings", runId: job.runId };
   const createdAfter = job.createdAfter ?? 1;
+  const claim = await beginMarketCursor(chain, job.address, "listings", createdAfter);
+  if (claim.status === "heal") {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: claim.kind, cursor: claim.cursor }, enqueue);
+    return { type: "scan-listings", runId: job.runId, queued: 1 };
+  }
+  if (claim.status === "wait") throw new Error(`listings cursor for ${job.address} is not at ${createdAfter} yet`);
+  if (claim.status !== "owned") return { type: "scan-listings", runId: job.runId };
   const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
   const page = await fetchMatches(cfg, job.address, {
     unspent: true,
@@ -798,27 +930,19 @@ async function scanListings(
   }, undefined, chain);
   if (listings.length || offers.length) await writeHome(chain);
   const tip = await kupoTipSlot(cfg);
-  if (createdBefore < tip) {
-    await enqueue(
-      { type: "scan-listings", chain, runId: job.runId, address: job.address, createdAfter: createdBefore },
-      { idempotencyKey: `list:${chain}:${job.runId}:${job.address}:${createdBefore}` },
-    );
-    return {
-      type: "scan-listings",
-      runId: job.runId,
-      scanned: matches.length,
-      listings: listings.length,
-      offers: offers.length,
-      queued: 1,
-    };
+  const caughtUp = catalogCaughtUp(createdBefore, tip);
+  if (!caughtUp) {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: "listings", cursor: createdBefore }, enqueue);
   }
-  await maybeSales(job.runId, chain, enqueue);
+  const next = await advanceMarketCursor(chain, job.address, "listings", caughtUp ? 1 : createdBefore, caughtUp);
+  if (next && (caughtUp || next.address !== job.address)) await enqueueMarket(chain, job.runId, next, enqueue);
   return {
     type: "scan-listings",
     runId: job.runId,
     scanned: matches.length,
     listings: listings.length,
     offers: offers.length,
+    queued: next ? 1 : 0,
   };
 }
 
@@ -829,13 +953,22 @@ async function scanSales(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "scan-sales", runId: job.runId };
+  if (!sameRun(run, job.runId)) return { type: "scan-sales", runId: job.runId };
+  const createdAfter = job.createdAfter ?? 1;
+  const claim = await beginMarketCursor(chain, job.address, "sales", createdAfter);
+  if (claim.status === "heal") {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: claim.kind, cursor: claim.cursor }, enqueue);
+    return { type: "scan-sales", runId: job.runId, queued: 1 };
+  }
+  if (claim.status === "wait") throw new Error(`sales cursor for ${job.address} is not at ${createdAfter} yet`);
+  if (claim.status !== "owned") return { type: "scan-sales", runId: job.runId };
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
-  const spentAfter = cursor.salesSlot;
-  const spent = await fetchSpentMatches(cfg, job.address, spentAfter);
+  const from = createdAfter > 1 ? createdAfter : Math.max(1, cursor.salesSlot ?? 1);
+  const to = from + MARKET_SLOT_WINDOW;
+  const spent = await fetchSpentWindow(cfg, job.address, from, to);
   const watch = new Set(marketWatchAddresses());
   const sales: Sale[] = [];
-  let maxSlot = spentAfter ?? 0;
+  let maxSlot = cursor.salesSlot ?? 0;
   const cache = new Map<string, string | null>();
   for (const match of spent) {
     const slot = match.spent_at?.slot_no ?? 0;
@@ -851,26 +984,35 @@ async function scanSales(
     const soldAt = new Date().toISOString();
     sales.push({ ...saleFromListing(decoded.listing, spendTx, soldAt), chain });
   }
-  if (sales.length) {
-    await persistSales(sales);
-    for (const sale of sales) {
+  const fresh = await salesNotStored(sales);
+  if (fresh.length) {
+    await persistSales(fresh);
+    for (const sale of fresh) {
       const existing = await fetchCollection(sale.collectionPolicyId, chain);
       const current = BigInt(existing?.volumeLovelace ?? "0");
       await persistCollectionDerived(sale.collectionPolicyId, {
         volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
       }, chain);
     }
-    await ensureCollections(sales.map((sale) => ({ policyId: sale.collectionPolicyId, chain, sale })));
+    await ensureCollections(fresh.map((sale) => ({ policyId: sale.collectionPolicyId, chain, sale })));
   }
   await recordSpendActivity(cfg, spent, chain);
-  const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, chain);
-  if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), chain);
-  const vanished = await fetchListingsWithOtherRunId(job.runId, 400, chain);
-  if (vanished.length) await deleteListings(vanished.map((listing) => listing.id), chain);
-  if (maxSlot) await persistIndexCursor({ ...cursor, salesSlot: maxSlot }, chain);
-  await bumpRun(job.runId, { sales: sales.length, scanned: spent.length }, undefined, chain);
-  await maybeRollup(job.runId, chain, enqueue);
-  return { type: "scan-sales", runId: job.runId, sales: sales.length, scanned: spent.length };
+  const tip = await kupoTipSlot(cfg);
+  const caughtUp = catalogCaughtUp(to, tip);
+  if (caughtUp) {
+    const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, chain);
+    if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), chain);
+    const vanished = await fetchListingsWithOtherRunId(job.runId, 400, chain);
+    if (vanished.length) await deleteListings(vanished.map((listing) => listing.id), chain);
+  }
+  if (maxSlot) await persistIndexCursor({ ...cursor, salesSlot: Math.max(maxSlot, to) }, chain);
+  await bumpRun(job.runId, { sales: fresh.length, scanned: spent.length }, undefined, chain);
+  if (!caughtUp) {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: "sales", cursor: to }, enqueue);
+  }
+  const next = await advanceMarketCursor(chain, job.address, "sales", caughtUp ? 1 : to, caughtUp);
+  if (next && (caughtUp || next.address !== job.address)) await enqueueMarket(chain, job.runId, next, enqueue);
+  return { type: "scan-sales", runId: job.runId, sales: fresh.length, scanned: spent.length, queued: next ? 1 : 0 };
 }
 
 async function scanActivity(
@@ -880,9 +1022,17 @@ async function scanActivity(
 ): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "scan-activity", runId: job.runId };
+  if (!sameRun(run, job.runId)) return { type: "scan-activity", runId: job.runId };
+  const spentAfter = job.spentAfter ?? 1;
+  const claim = await beginMarketCursor(chain, job.address, "activity", spentAfter);
+  if (claim.status === "heal") {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: claim.kind, cursor: claim.cursor }, enqueue);
+    return { type: "scan-activity", runId: job.runId, queued: 1 };
+  }
+  if (claim.status === "wait") throw new Error(`activity cursor for ${job.address} is not at ${spentAfter} yet`);
+  if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
-  const from = job.spentAfter ?? cursor.activityByAddress?.[job.address] ?? 1;
+  const from = spentAfter > 1 ? spentAfter : Math.max(1, cursor.activityByAddress?.[job.address] ?? 1);
   const to = from + MARKET_SLOT_WINDOW;
   const matches = await fetchSpentWindow(cfg, job.address, from, to);
   await recordSpendActivity(cfg, matches, chain);
@@ -895,25 +1045,22 @@ async function scanActivity(
     chain,
   );
   const tip = await kupoTipSlot(cfg);
-  if (to < tip) {
-    await enqueue(
-      { type: "scan-activity", chain, runId: job.runId, address: job.address, spentAfter: to },
-      { idempotencyKey: `act:${chain}:${job.runId}:${job.address}:${to}` },
-    );
-    return { type: "scan-activity", runId: job.runId, scanned: matches.length, queued: 1 };
+  const caughtUp = catalogCaughtUp(to, tip);
+  if (!caughtUp) {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: "activity", cursor: to }, enqueue);
   }
-  return { type: "scan-activity", runId: job.runId, scanned: matches.length };
+  const next = await advanceMarketCursor(chain, job.address, "activity", caughtUp ? 1 : to, caughtUp);
+  if (next && (caughtUp || next.address !== job.address)) await enqueueMarket(chain, job.runId, next, enqueue);
+  return { type: "scan-activity", runId: job.runId, scanned: matches.length, queued: next ? 1 : 0 };
 }
 
 async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<IndexerJobResult> {
   const chain = job.chain;
   const run = await fetchRun(chain);
-  if (!run || run.runId !== job.runId) return { type: "rollup", runId: job.runId };
-  await bumpRun(job.runId, {}, "rollup", chain);
+  if (!sameRun(run, job.runId)) return { type: "rollup", runId: job.runId };
+  await bumpRun(job.runId, {}, undefined, chain);
   await writeHome(chain);
   const home = await fetchHome();
-  const current = (await fetchRun(chain)) ?? run;
-  await persistRun({ ...current, chain, phase: "done", updatedAt: Date.now() });
   return {
     type: "rollup",
     runId: job.runId,

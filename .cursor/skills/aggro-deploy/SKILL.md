@@ -34,7 +34,7 @@ Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios 
 
 ## Vercel
 
-Root Directory is **`apps/web`**. Cron `GET /api/cron/index` hourly (`0 * * * *`); after the first catalog catch-up, reschedule to `* * * * *`. Queue topic `indexer` on `src/app/api/queues/indexer/route.ts` (`queue/v2beta`, 60s). Node 20. **Node runtime**, not Edge.
+Root Directory is **`apps/web`**. Cron `GET /api/cron/index` stays hourly (`0 * * * *`). A delayed `start` fills the gaps. Queues are `indexer-discover`, `indexer-policy`, and `indexer-market` (one object per message; caps 2 / 3 / 1). The old `indexer` topic only acks. Node 20. **Node runtime**, not Edge.
 
 ## Sign
 
@@ -42,8 +42,6 @@ Root Directory is **`apps/web`**. Cron `GET /api/cron/index` hourly (`0 * * * *`
 
 ## Indexer
 
-Order per run: **catalog** (policies → assets) → **listings** → **sales** → `index/home` rollup.
-
-Policy discovery: marketplace script matches + existing CMS collections + `MARKET_POLICIES`. Then `GET /matches/{policy}.*` for every asset under that policy (including NFTs that never sat on a market script). Skip assets that already have `complete` docs. ETag 304 skips unchanged policies. Listings/sales run only after catalog pending hits 0.
+Address discovery, policy sync, and market scans run at the same time. Each message is one address or one policy and one slot window. Cursors are per address and per policy, so a later cron does not start again at slot 1. Listings start for an address when that address's discover walk reaches the tip, not when every address is done.
 
 Storefront reads `index/home`, `collections/{policyId}`, `assets/{unit}`, and listing/offer/sale queries.
