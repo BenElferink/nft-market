@@ -25,6 +25,32 @@ describe("VirtualGrid", () => {
     expect(screen.getByText("Item 0")).toBeInTheDocument();
     expect(screen.queryByText("Item 199")).not.toBeInTheDocument();
   });
+
+  it("spaces rows by the measured card height, not the estimate", () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get: () => 420,
+    });
+    try {
+      const items = Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, title: `Item ${i}` }));
+      render(
+        <VirtualGrid
+          items={items}
+          getKey={(item) => item.id}
+          estimateRowHeight={80}
+          columns={{ min: 2, mid: 2, max: 2 }}
+          height="240px"
+          render={(item) => <p>{item.title}</p>}
+        />,
+      );
+      const second = document.querySelector("[data-index='1']");
+      expect(second).toHaveStyle({ transform: "translateY(420px)" });
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+      else delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+    }
+  });
 });
 
 describe("VirtualList", () => {

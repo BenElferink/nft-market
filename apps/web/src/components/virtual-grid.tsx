@@ -1,7 +1,7 @@
 "use client";
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 const VIEWPORT = { width: 1280, height: 720 };
 const GRID_HEIGHT = "min(70dvh, 52rem)";
@@ -26,6 +26,12 @@ function measuredScroller(ref: RefObject<HTMLDivElement | null>): HTMLDivElement
   const el = ref.current;
   if (!el || el.clientHeight < 64) return null;
   return el;
+}
+
+/** Real row box, or the estimate when layout has not produced a height yet (jsdom). */
+function rowHeight(element: Element, fallback: number): number {
+  const height = element instanceof HTMLElement ? element.offsetHeight : 0;
+  return height > 0 ? height : fallback;
 }
 
 export function VirtualGrid<T>({
@@ -53,9 +59,19 @@ export function VirtualGrid<T>({
     count: rows,
     getScrollElement: () => measuredScroller(scrollerRef),
     estimateSize: () => estimateRowHeight,
+    measureElement: (element) => rowHeight(element, estimateRowHeight),
     overscan: 3,
     initialRect: VIEWPORT,
   });
+
+  useLayoutEffect(() => {
+    const root = scrollerRef.current;
+    if (!root) return;
+    virtualizer.measure();
+    for (const node of root.querySelectorAll<HTMLElement>("[data-index]")) {
+      virtualizer.measureElement(node);
+    }
+  }, [cols, virtualizer]);
 
   if (items.length === 0) return <>{empty}</>;
 
@@ -82,6 +98,7 @@ export function VirtualGrid<T>({
             <div
               key={row.key}
               data-index={row.index}
+              ref={virtualizer.measureElement}
               className="absolute top-0 left-0 grid w-full gap-3 pb-3"
               style={{
                 transform: `translateY(${row.start}px)`,
@@ -120,6 +137,7 @@ export function VirtualList<T>({
     count: items.length,
     getScrollElement: () => measuredScroller(scrollerRef),
     estimateSize: () => estimateRowHeight,
+    measureElement: (element) => rowHeight(element, estimateRowHeight),
     overscan: 6,
     initialRect: VIEWPORT,
   });
@@ -145,6 +163,7 @@ export function VirtualList<T>({
             <div
               key={getKey(item)}
               data-index={row.index}
+              ref={virtualizer.measureElement}
               className="absolute top-0 left-0 w-full"
               style={{ transform: `translateY(${row.start}px)` }}
             >

@@ -81,11 +81,11 @@ export function CollectionQuotes({
         ? "grid-cols-2"
         : "grid-cols-1";
   const box = header
-    ? "glass flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2.5"
-    : "glass flex min-w-0 flex-col overflow-hidden rounded-lg px-2 py-1.5";
+    ? "glass flex min-w-[10rem] flex-1 basis-[10rem] items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2.5"
+    : "glass flex min-w-0 flex-col overflow-hidden rounded-lg px-1.5 py-1.5";
   const label = header
     ? "shrink-0 truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-muted"
-    : "truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-muted";
+    : "text-[10px] font-semibold uppercase leading-none text-muted";
   const value = header
     ? "min-w-0 flex-1 text-right text-sm font-medium tabular"
     : "mt-0.5 text-xs font-medium tabular";
@@ -116,7 +116,7 @@ export function CollectionQuotes({
     <div
       className={
         header
-          ? "flex w-full min-w-0 items-stretch justify-between gap-2"
+          ? "flex w-full min-w-0 flex-wrap items-stretch justify-between gap-2"
           : `grid w-full min-w-0 ${cols} gap-1.5`
       }
       data-testid="collection-quotes"
