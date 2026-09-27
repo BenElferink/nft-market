@@ -26,6 +26,34 @@ describe("catalogActivity", () => {
     expect(story.events.every((event) => event.unit === alpha.asset.unit)).toBe(true);
   });
 
+  it("skips unlisted desk stubs priced at zero", () => {
+    const catalog = seedCatalog();
+    const base = catalog.listings[0]!;
+    const stub = {
+      ...base,
+      id: "asset:never-listed",
+      name: "Never Listed",
+      seller: "",
+      priceLovelace: "0",
+    };
+    const events = catalogActivity({
+      listings: [stub, base],
+      offers: [],
+      sales: [],
+      collections: catalog.collections,
+    });
+    expect(events.some((event) => event.label.includes("Never Listed"))).toBe(false);
+    expect(events.some((event) => event.label.includes("₳0"))).toBe(false);
+    expect(events.some((event) => event.kind === "list" && event.label.includes(base.name))).toBe(true);
+
+    const story = assetMarketStory(
+      { listings: [stub], offers: [], sales: [], collections: catalog.collections },
+      stub.asset.unit,
+    );
+    expect(story.headline).toBe("No recorded market activity yet.");
+    expect(story.events.some((event) => event.kind === "list")).toBe(false);
+  });
+
   it("labels amounts with the listing chain currency", () => {
     const catalog = seedCatalog();
     const listing = { ...catalog.listings[0]!, chain: "bitcoin" as const, priceLovelace: "42000000" };

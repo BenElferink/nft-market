@@ -1,6 +1,6 @@
 import { formatAda } from "@aggro/tx";
 import type { ChainId, Venue } from "@aggro/types";
-import { assetPath, collectionPath, latestMintImageFromAssets, resolveChain, resolveCollectionMedia } from "@aggro/types";
+import { assetPath, collectionPath, latestMintImageFromAssets, listingHasAsk, resolveChain, resolveCollectionMedia } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 import { usesSeedCatalog } from "./store.ts";
 
@@ -81,7 +81,8 @@ function collectionImage(catalog: Catalog, policyId?: string): string | undefine
 
 function liveEvents(catalog: Catalog, now: number): ActivityEvent[] {
   const events: Omit<ActivityEvent, "ago">[] = [
-    ...catalog.listings.map((listing) => ({
+    // Collection desks include unlisted assets as seller-less rows priced at 0.
+    ...catalog.listings.filter((listing) => listingHasAsk(listing)).map((listing) => ({
       id: listing.id,
       label: `Listed ${listing.name} at ${formatAda(listing.priceLovelace, listing.chain)}`,
       venue: listing.venue,
@@ -163,9 +164,11 @@ export function catalogActivity(catalog: Catalog, now = Date.now()): ActivityEve
     }
   }
   const relists = usesSeedCatalog()
-    ? catalog.listings.flatMap((listing) =>
-        relistsForListing(listing, lastSaleAt.get(listing.asset.unit), now).map((event) => withAgo(event, now)),
-      )
+    ? catalog.listings
+        .filter((listing) => listingHasAsk(listing))
+        .flatMap((listing) =>
+          relistsForListing(listing, lastSaleAt.get(listing.asset.unit), now).map((event) => withAgo(event, now)),
+        )
     : [];
   return [...live, ...relists].sort((a, b) => b.at - a.at);
 }
@@ -211,7 +214,8 @@ export function assetMarketStory(catalog: Catalog, unit: string, now = Date.now(
     (event) => event.kind === "list" && event.at > lastSaleAt,
   );
   const offerCount = events.filter((event) => event.kind === "bid").length;
-  const ask = listing ? formatAda(listing.priceLovelace, listing.chain) : null;
+  const ask =
+    listing && listingHasAsk(listing) ? formatAda(listing.priceLovelace, listing.chain) : null;
   const lastPrice = lastSale ? formatAda(lastSale.priceLovelace, lastSale.chain) : null;
   const lastAgo = lastSale ? formatAgo(Date.parse(lastSale.soldAt), now) : null;
 
