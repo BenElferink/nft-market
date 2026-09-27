@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | Fly, Railway, a VPS with Node 20 | App Router + Cron live here; Edge is **not** used (`firebase-admin` and Evolution need Node) |
 | **Node 20** + **pnpm 10.17.1** | Yes | npm/yarn | Lockfile and `packageManager` field are pnpm |
 
-Hobby Vercel only allows **daily** crons. `apps/web/vercel.json` is `0 0 * * 0` (Sunday 00:00 UTC). That route only **enqueues** `{ type: "start" }` on the `indexer` Vercel Queue. Trigger `/api/cron/index` with `CRON_SECRET` when you need a scan sooner. `pnpm indexer` drains the same job handlers in-process.
+Hobby Vercel only allows **daily** crons. **The indexer cron and `indexer` queue are halted** (`apps/web/vercel.json` is empty). Do not re-enable until a local-node/Kupo worker exists — Blockfrost cannot index every marketplace script UTxO.
 
 ### Cardano chain reads (no node)
 

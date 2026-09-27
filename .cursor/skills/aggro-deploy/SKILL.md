@@ -16,7 +16,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 
 ## Do not
 
-- Do not run `cardano-node` on Vercel or as a required production service. Default index is **Vercel Cron → Vercel Queue (`indexer`) → Blockfrost**, writing per-item Firestore docs.
+- Do not run `cardano-node` on **Vercel**. The marketplace index does not run on Vercel Cron/Queues + Blockfrost (rate limits; empty `index/home`).
 - Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel. Use `BLOCKFROST_PROJECT_ID_MAINNET` when `NEXT_PUBLIC_NETWORK=mainnet`.
 - Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env. They are compile-time (`packages/types/src/constants.ts`) and Aiken parameters.
 - Do not point a mainnet deploy at preview Blockfrost. `blockfrostProjectId` selects by network; still scope Vercel env to Production vs Preview.
@@ -32,7 +32,7 @@ Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/regis
 
 ## Vercel
 
-Root Directory is **`apps/web`** (Next.js auto-detect). Cron lives in `apps/web/vercel.json` (`0 0 * * 0` weekly) and only enqueues the `indexer` queue. The consumer is `src/app/api/queues/indexer/route.ts`. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
+Root Directory is **`apps/web`** (Next.js auto-detect). **No cron / no indexer queue** in `apps/web/vercel.json` until a node+Kupo worker is in place. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
 
 ## Sign
 

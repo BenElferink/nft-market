@@ -55,6 +55,9 @@ import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 
 export const INDEXER_TOPIC = "indexer";
 
+/** Blockfrost+Queues indexer is off. Do not scan from Vercel. */
+export const INDEXER_HALTED = true;
+
 export type IndexerJob =
   | { type: "start" }
   | { type: "scan-address"; runId: string; address: string; page: number }
@@ -107,6 +110,7 @@ function watchSet(cfg: BlockfrostConfig): Set<string> {
 }
 
 export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Promise<IndexerJobResult> {
+  if (INDEXER_HALTED) return { type: "skipped" };
   if (!firebaseConfigured()) return { type: "skipped" };
   const cfg = indexerConfig();
   if (!cfg) return { type: "skipped" };
