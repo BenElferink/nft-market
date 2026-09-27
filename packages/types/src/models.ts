@@ -86,6 +86,12 @@ export type CollectionRecord = {
   firstMintAt?: string;
   /** ISO-8601 most recent mint under this policy. */
   lastMintAt?: string;
+  /** True when every known asset under the policy has an `assets/{unit}` doc. */
+  assetsComplete?: boolean;
+  /** Kupo matches ETag so later catalog passes can 304. */
+  catalogEtag?: string;
+  /** Slot cursor while paging `policy.*` matches. */
+  catalogCursorSlot?: number;
   /** True when the minting policy can no longer mint. */
   policyLocked?: boolean;
   /** All-time sale volume in lovelace across Aggro and third-party venues. */

@@ -65,11 +65,13 @@ describe("synthesizeCollections", () => {
       royaltyBps: 200,
       floorLovelace: "40000000",
       volumeLovelace: "120000000",
+      assetsComplete: true,
     };
     const saved = mergeCollectionCms(existing, { ...existing, title: "Renamed", floorLovelace: "1" });
     expect(saved.title).toBe("Renamed");
     expect(saved.floorLovelace).toBe("40000000");
     expect(saved.volumeLovelace).toBe("120000000");
     expect(saved.royaltyBps).toBe(200);
+    expect(saved.assetsComplete).toBe(true);
   });
 });

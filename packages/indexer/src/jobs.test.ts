@@ -10,14 +10,26 @@ import { SHELL_LISTING_CAP } from "./shell.ts";
 describe("parseIndexerJob", () => {
   it("accepts start and address jobs", () => {
     expect(parseIndexerJob({ type: "start" })).toEqual({ type: "start" });
-    expect(parseIndexerJob({ type: "scan-address", runId: "1", address: "addr1", page: 2 })).toEqual({
-      type: "scan-address",
+    expect(parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1" })).toEqual({
+      type: "discover-address",
       runId: "1",
       address: "addr1",
-      page: 2,
     });
-    expect(parseIndexerJob({ type: "scan-address", runId: "1" })).toBeNull();
-    expect(parseIndexerJob({ type: "enrich-meta", runId: "9" })).toEqual({ type: "enrich-meta", runId: "9" });
+    expect(parseIndexerJob({ type: "sync-policy", runId: "1", policyId: "ab" })).toEqual({
+      type: "sync-policy",
+      runId: "1",
+      policyId: "ab",
+    });
+    expect(parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1" })).toEqual({
+      type: "scan-listings",
+      runId: "1",
+      address: "addr1",
+    });
+    expect(parseIndexerJob({ type: "scan-address", runId: "1", address: "addr1", page: 2 })).toEqual({
+      type: "scan-listings",
+      runId: "1",
+      address: "addr1",
+    });
   });
 });
 

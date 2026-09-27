@@ -1,11 +1,13 @@
 import type { ChainId } from "@aggro/types";
 import { catalogAsset, type CatalogAsset } from "./catalog-asset.ts";
 import {
+  fetchAssetMeta,
   fetchCollection,
   fetchListingsByUnit,
   fetchOffersByUnit,
   fetchSalesByUnit,
 } from "./firebase.ts";
+import { listingStubFromAsset } from "./catalog-sync.ts";
 import { getCatalog, loadCatalog, loadShellCatalog, usesSeedCatalog } from "./store.ts";
 import type { Catalog } from "./seed.ts";
 
@@ -25,16 +27,21 @@ export async function loadAssetPage(
     return { catalog, resolved: catalogAsset(catalog, unit, chain) };
   }
 
-  const [listings, offers, sales, shell] = await Promise.all([
+  const [listings, offers, sales, shell, stored] = await Promise.all([
     fetchListingsByUnit(unit),
     fetchOffersByUnit(unit),
     fetchSalesByUnit(unit),
     loadShellCatalog(),
+    fetchAssetMeta(unit),
   ]);
-  const policyId = listings[0]?.collectionPolicyId ?? sales[0]?.collectionPolicyId ?? unit.slice(0, 56);
+  const policyId =
+    listings[0]?.collectionPolicyId ??
+    sales[0]?.collectionPolicyId ??
+    stored?.policyId ??
+    unit.slice(0, 56);
   const collection = (await fetchCollection(policyId)) ?? shell.collections.find((row) => row.policyId === policyId);
   const catalog: Catalog = {
-    listings,
+    listings: listings.length ? listings : stored ? [listingStubFromAsset(stored)] : [],
     offers,
     sales,
     collections: collection ? [collection] : shell.collections,

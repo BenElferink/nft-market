@@ -144,5 +144,6 @@ export function decodeBidDatum(raw: unknown): BidDatumFields | null {
   return null;
 }
 
+export { metadataRecordFromDatumCbor } from "./onchain-metadata.ts";
 export { normalizeMarketDatum, marketDatumFromData } from "./market-datum.ts";
 export type { MarketDatum } from "./market-datum.ts";

@@ -2,10 +2,10 @@
 name: aggro-deploy
 description: >-
   Mainnet and production deploy for Aggro: private GitHub benelferink/nft-market,
-  Vercel Node storefront, Demeter Kupo indexer worker, Blockfrost for tx/holdings,
-  env vars, Firebase CMS, MARKET_ADDRESSES extras, Evolution + CIP-30 sign.
+  Vercel Node storefront, Demeter Kupo indexer via cron/queues, optional Ogmios
+  (Kupmios) for txs, Firebase CMS, MARKET_ADDRESSES extras, Evolution + CIP-30.
   Use when changing deploy docs, .env.example, apps/web/vercel.json, CI, Blockfrost keys,
-  KUPO_URL, CRON_SECRET, or production/mainnet instructions.
+  KUPO_URL, OGMIOS_URL, CRON_SECRET, or production/mainnet instructions.
 ---
 
 # Aggro production / mainnet
@@ -16,34 +16,34 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 
 ## Do not
 
-- Do not run `cardano-node` or the indexer on **Vercel**. Cron/Queues stay halted (`apps/web/vercel.json` is `{}`).
-- Do not bulk-index marketplace UTxOs with Blockfrost (429s; empty `index/home`). Use Demeter Kupo + `pnpm indexer`.
-- Do not set `KUPO_URL` / `KUPO_API_KEY` on Vercel. Those are worker-only.
-- Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel. Use `BLOCKFROST_PROJECT_ID_MAINNET` when `NEXT_PUBLIC_NETWORK=mainnet`.
-- Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env. They are compile-time (`packages/types/src/constants.ts`) and Aiken parameters.
-- Do not point a mainnet deploy at preview Blockfrost. `blockfrostProjectId` selects by network; still scope Vercel env to Production vs Preview.
+- Do not run `cardano-node` on **Vercel**. Kupo/Ogmios are Demeter HTTP/WebSocket ports.
+- Do not bulk-index with Blockfrost (429s). Indexer jobs call Demeter Kupo.
+- Do not put asset id arrays on the collection document (Firestore 1MB). Assets are `assets/{unit}` with `policyId`.
+- Do not let CMS writes overwrite chain fields (`floorLovelace`, `assetsComplete`, `catalogEtag`, …). `mergeCollectionCms` keeps them.
+- Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
+- Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env.
 
 ## Required production env
 
 - `NEXT_PUBLIC_NETWORK=mainnet`
-- `BLOCKFROST_PROJECT_ID_MAINNET`
-- `CRON_SECRET` — mandatory on mainnet (`/api/cron/index` 503 without it)
+- `KUPO_URL`, `KUPO_API_KEY` — Demeter Kupo Port (indexer + wallet holdings)
+- `CRON_SECRET`
 - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 
-Optional: `ADA_USD_RATE`, `MARKET_ADDRESSES` (extra script bech32; Ask/Bid/registry are derived from the blueprint). Firebase Admin is required on Vercel so listings/offers/sales and `index/home` survive across serverless instances. Collection CMS (title, royalty, socials) is the same `collections/{policyId}` document; the indexer only patches floor/volume.
+Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`, `MARKET_ADDRESSES`, `MARKET_POLICIES`.
 
 ## Vercel
 
-Root Directory is **`apps/web`** (Next.js auto-detect). **No cron / no indexer queue** in `apps/web/vercel.json`. A repo-root `vercel.json` is ignored. Node 20. **Node runtime**, not Edge. GitHub app must see the private repo.
+Root Directory is **`apps/web`**. Cron `GET /api/cron/index` hourly (`0 * * * *`); after the first catalog catch-up, reschedule to `* * * * *`. Queue topic `indexer` on `src/app/api/queues/indexer/route.ts` (`queue/v2beta`, 60s). Node 20. **Node runtime**, not Edge.
 
 ## Sign
 
-`evaluateSubmit` → `POST /api/tx/build` (Evolution + Blockfrost, Node) → CIP-30 `signTx` → `POST /api/tx/submit`. Live on Aggro Ask/Bid: list, unlist, buy, offer, update-price, cancel/accept/reject. Third-party spend/migrate still errors.
+`evaluateSubmit` → `POST /api/tx/build` (Evolution + Kupmios or Blockfrost) → CIP-30 `signTx` → `POST /api/tx/submit`. Kupo alone cannot submit or evaluate scripts.
 
 ## Indexer
 
-`defaultWatchAddresses` = third-party **mainnet** scripts in `venues.ts` plus derived Aggro Ask/Bid/registry plus `MARKET_ADDRESSES`. Extra addresses with no venue map decode as **Aggro**. Production never serves the demo seed catalog. Storefront reads `index/home` and per-policy/unit queries — never a full snapshot hydrate.
+Order per run: **catalog** (policies → assets) → **listings** → **sales** → `index/home` rollup.
 
-Run **`pnpm indexer`** with `KUPO_URL` + `KUPO_API_KEY` (Demeter Kupo Port) and the same Firebase Admin env as Vercel. The worker writes listings/offers incrementally and refreshes `index/home` after each productive address. `INDEXER_ONCE=1` for a single pass. Do not re-enable Vercel queues.
+Policy discovery: marketplace script matches + existing CMS collections + `MARKET_POLICIES`. Then `GET /matches/{policy}.*` for every asset under that policy (including NFTs that never sat on a market script). Skip assets that already have `complete` docs. ETag 304 skips unchanged policies. Listings/sales run only after catalog pending hits 0.
 
-Blockfrost stays on Vercel for `POST /api/tx/build`, submit, and wallet holdings — not for bulk `/addresses/.../utxos` indexing.
+Storefront reads `index/home`, `collections/{policyId}`, `assets/{unit}`, and listing/offer/sale queries.

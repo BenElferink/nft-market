@@ -34,6 +34,7 @@ export { runIndexer } from "./run.ts";
 export { indexFromKupo } from "./kupo-index.ts";
 export type { KupoIndexResult } from "./kupo-index.ts";
 export { kupoConfig, marketWatchAddresses } from "./config.ts";
+export { fetchUnspentMatches, amountFromKupoValue } from "./kupo.ts";
 export { catalogActivity, activityForAsset, activityForCollection, assetMarketStory, formatAgo } from "./activity.ts";
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";
 export { attachCollectionStats, collectionMarketStats, searchCatalog, statsForCollection } from "./stats.ts";

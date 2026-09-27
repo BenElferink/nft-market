@@ -43,6 +43,9 @@ export function mergeCollectionCms(
     firstMintAt: existing?.firstMintAt ?? cms.firstMintAt,
     lastMintAt: existing?.lastMintAt ?? cms.lastMintAt,
     policyLocked: existing?.policyLocked ?? cms.policyLocked,
+    assetsComplete: existing?.assetsComplete ?? cms.assetsComplete,
+    catalogEtag: existing?.catalogEtag ?? cms.catalogEtag,
+    catalogCursorSlot: existing?.catalogCursorSlot ?? cms.catalogCursorSlot,
     volumeLovelace: existing?.volumeLovelace ?? cms.volumeLovelace,
   };
 }
@@ -74,6 +77,9 @@ export type CollectionDerived = Pick<
   | "firstMintAt"
   | "lastMintAt"
   | "policyLocked"
+  | "assetsComplete"
+  | "catalogEtag"
+  | "catalogCursorSlot"
   | "logo"
 >;
 
@@ -92,6 +98,10 @@ export function mergeCollectionDerived(
     firstMintAt: derived.firstMintAt ?? existing.firstMintAt,
     lastMintAt: derived.lastMintAt ?? existing.lastMintAt,
     policyLocked: derived.policyLocked ?? existing.policyLocked,
+    assetsComplete: derived.assetsComplete ?? existing.assetsComplete,
+    catalogEtag: derived.catalogEtag ?? existing.catalogEtag,
+    catalogCursorSlot:
+      "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
     logo: existing.logo || derived.logo || existing.logo,
   };
 }

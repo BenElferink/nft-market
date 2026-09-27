@@ -36,12 +36,22 @@ export function catalogAsset(
   chain?: ChainId,
 ): CatalogAsset | null {
   const live = catalog.listings.find(
-    (item) => item.asset.unit === unit && onDesk(chain, item),
+    (item) => item.asset.unit === unit && onDesk(chain, item) && item.priceLovelace !== "0",
   );
   if (live) {
     return {
       listing: usesSeedCatalog() ? withListingMetadata(live) : live,
       listed: true,
+    };
+  }
+
+  const held = catalog.listings.find(
+    (item) => item.asset.unit === unit && onDesk(chain, item),
+  );
+  if (held) {
+    return {
+      listing: usesSeedCatalog() ? withListingMetadata(held) : held,
+      listed: false,
     };
   }
 

@@ -24,13 +24,15 @@ export type KupoMatch = {
 
 export type KupoMatchQuery = {
   unspent?: boolean;
+  spent?: boolean;
   resolveHashes?: boolean;
   createdAfter?: number;
   createdBefore?: number;
+  spentAfter?: number;
 };
 
 const HEALTH_MS = 15_000;
-const MATCH_MS = 180_000;
+const MATCH_MS = 40_000;
 const DATUM_MS = 15_000;
 const SLOT_WINDOW = 30_000_000;
 
@@ -71,10 +73,30 @@ export function matchToBfUtxo(match: KupoMatch, datum?: string | null): BfUtxo {
 export function kupoMatchesQuery(query: KupoMatchQuery): string {
   const parts: string[] = [];
   if (query.unspent) parts.push("unspent");
+  if (query.spent) parts.push("spent");
   if (query.resolveHashes) parts.push("resolve_hashes");
   if (query.createdAfter != null) parts.push(`created_after=${query.createdAfter}`);
   if (query.createdBefore != null) parts.push(`created_before=${query.createdBefore}`);
+  if (query.spentAfter != null) parts.push(`spent_after=${query.spentAfter}`);
   return parts.join("&");
+}
+
+export function kupoPolicyPattern(policyId: string): string {
+  return `${policyId.toLowerCase()}.*`;
+}
+
+export function unitsFromMatches(matches: KupoMatch[], policyId?: string): string[] {
+  const units = new Set<string>();
+  const policy = policyId?.toLowerCase();
+  for (const match of matches) {
+    for (const [key] of Object.entries(match.value.assets ?? {})) {
+      const unit = unitFromKupoAssetKey(key).toLowerCase();
+      if (unit.length < 56) continue;
+      if (policy && !unit.startsWith(policy)) continue;
+      units.add(unit);
+    }
+  }
+  return [...units];
 }
 
 function headers(cfg: KupoConfig): HeadersInit {
@@ -83,17 +105,32 @@ function headers(cfg: KupoConfig): HeadersInit {
   return out;
 }
 
+export type KupoMatchPage = {
+  matches: KupoMatch[];
+  etag?: string;
+  notModified: boolean;
+};
+
+async function kupoGetRaw(
+  cfg: KupoConfig,
+  path: string,
+  timeoutMs: number,
+  extraHeaders?: Record<string, string>,
+): Promise<Response> {
+  return fetch(`${cfg.baseUrl}${path}`, {
+    headers: { ...headers(cfg), ...extraHeaders },
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
 async function kupoGet<T>(
   cfg: KupoConfig,
   path: string,
   empty: T,
   timeoutMs: number,
 ): Promise<T> {
-  const res = await fetch(`${cfg.baseUrl}${path}`, {
-    headers: headers(cfg),
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const res = await kupoGetRaw(cfg, path, timeoutMs);
   if (res.status === 404) return empty;
   if (!res.ok) {
     throw new Error(`Kupo ${path} ${res.status}`);
@@ -154,51 +191,87 @@ function isKupoStatus(err: unknown, statuses: number[]): boolean {
 
 async function fetchMatchPage(
   cfg: KupoConfig,
-  address: string,
+  pattern: string,
   query: KupoMatchQuery,
-): Promise<KupoMatch[]> {
+  ifNoneMatch?: string,
+): Promise<KupoMatchPage> {
   const qs = kupoMatchesQuery(query);
   const paths = [
-    `/matches/${encodeURIComponent(address)}${qs ? `?${qs}` : ""}`,
-    `/matches/${address}${qs ? `?${qs}` : ""}`,
+    `/matches/${encodeURIComponent(pattern)}${qs ? `?${qs}` : ""}`,
+    `/matches/${pattern}${qs ? `?${qs}` : ""}`,
   ];
   let lastErr: unknown;
   for (const path of [...new Set(paths)]) {
     try {
-      return await kupoGet<KupoMatch[]>(cfg, path, [], MATCH_MS);
+      const extra = ifNoneMatch ? { "If-None-Match": ifNoneMatch } : undefined;
+      const res = await kupoGetRaw(cfg, path, MATCH_MS, extra);
+      if (res.status === 304) return { matches: [], etag: ifNoneMatch, notModified: true };
+      if (res.status === 404) return { matches: [], notModified: false };
+      if (!res.ok) throw new Error(`Kupo ${path} ${res.status}`);
+      const matches = (await res.json()) as KupoMatch[];
+      return {
+        matches: Array.isArray(matches) ? matches : [],
+        etag: res.headers.get("etag") ?? undefined,
+        notModified: false,
+      };
     } catch (err) {
       lastErr = err;
       if (!isKupoStatus(err, [400])) throw err;
     }
   }
   if (query.resolveHashes) {
-    return fetchMatchPage(cfg, address, { ...query, resolveHashes: false });
+    return fetchMatchPage(cfg, pattern, { ...query, resolveHashes: false }, ifNoneMatch);
   }
   throw lastErr instanceof Error ? lastErr : new Error("Kupo matches failed");
 }
 
-async function fetchUnspentWindows(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
+async function fetchUnspentWindows(cfg: KupoConfig, pattern: string): Promise<KupoMatch[]> {
   const tip = await kupoTipSlot(cfg);
   const out: KupoMatch[] = [];
   for (let after = 0; after < tip; after += SLOT_WINDOW) {
-    const batch = await fetchMatchPage(cfg, address, {
+    const page = await fetchMatchPage(cfg, pattern, {
       unspent: true,
       resolveHashes: true,
       createdAfter: after,
       createdBefore: after + SLOT_WINDOW,
     });
-    out.push(...batch);
+    out.push(...page.matches);
   }
   return out;
 }
 
-export async function fetchUnspentMatches(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
+export async function fetchMatches(
+  cfg: KupoConfig,
+  pattern: string,
+  query: KupoMatchQuery,
+  ifNoneMatch?: string,
+): Promise<KupoMatchPage> {
   try {
-    return await fetchMatchPage(cfg, address, { unspent: true, resolveHashes: true });
+    return await fetchMatchPage(cfg, pattern, query, ifNoneMatch);
   } catch (err) {
     if (!isTimeoutLike(err) && !isKupoStatus(err, [413, 429, 502, 503, 504])) throw err;
-    return fetchUnspentWindows(cfg, address);
+    if (ifNoneMatch || query.spent) throw err;
+    const matches = await fetchUnspentWindows(cfg, pattern);
+    return { matches, notModified: false };
   }
+}
+
+export async function fetchUnspentMatches(cfg: KupoConfig, address: string): Promise<KupoMatch[]> {
+  const page = await fetchMatches(cfg, address, { unspent: true, resolveHashes: true });
+  return page.matches;
+}
+
+export async function fetchSpentMatches(
+  cfg: KupoConfig,
+  address: string,
+  spentAfter?: number,
+): Promise<KupoMatch[]> {
+  const page = await fetchMatches(cfg, address, {
+    spent: true,
+    resolveHashes: true,
+    spentAfter,
+  });
+  return page.matches;
 }
 
 export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Promise<BfUtxo[]> {

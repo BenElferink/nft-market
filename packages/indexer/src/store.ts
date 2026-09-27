@@ -16,7 +16,9 @@ import {
   fetchRecentOffers,
   fetchSalesByPolicy,
   persistCollection,
+  fetchAssetsByPolicy,
 } from "./firebase.ts";
+import { mergeDeskListings } from "./catalog-sync.ts";
 import { toShellCatalog } from "./shell.ts";
 import { sellerStakeOf } from "./stake.ts";
 
@@ -168,15 +170,16 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
       sales: (catalog.sales ?? []).filter((item) => item.collectionPolicyId === policyId && onDesk(item)),
     };
   }
-  const [collection, listings, offers, sales] = await Promise.all([
+  const [collection, listings, offers, sales, assets] = await Promise.all([
     fetchCollection(policyId),
     fetchListingsByPolicy(policyId),
     fetchOffersByPolicy(policyId),
     fetchSalesByPolicy(policyId),
+    fetchAssetsByPolicy(policyId),
   ]);
   return {
     collection: collection && onDesk(collection) ? collection : undefined,
-    listings: listings.filter(onDesk),
+    listings: mergeDeskListings(listings.filter(onDesk), assets),
     offers: offers.filter(onDesk),
     sales: sales.filter(onDesk),
   };

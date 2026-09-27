@@ -1,6 +1,6 @@
 import { kupoConfig } from "./config.ts";
 import { firebaseConfigured } from "./firebase.ts";
-import { indexFromKupo } from "./kupo-index.ts";
+import { indexOnce } from "./jobs.ts";
 
 export async function runIndexer(): Promise<
   { scanned: number; listings: number; offers: number; complete: boolean } | { skipped: true; reason: string }
@@ -11,7 +11,7 @@ export async function runIndexer(): Promise<
   if (!kupoConfig()) {
     return { skipped: true, reason: "kupo" };
   }
-  const result = await indexFromKupo();
+  const result = await indexOnce();
   return {
     scanned: result.scanned,
     listings: result.listings,

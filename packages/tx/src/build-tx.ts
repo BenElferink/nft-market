@@ -13,7 +13,7 @@ import {
 import type { Listing, Offer, TxBuildSpec, TxIntent, Venue } from "@aggro/types";
 import { SERVICE_ADDRESS, TX_SERVICE_FEE, VENUE_LABEL } from "@aggro/types";
 import { aggroServiceFee } from "./fees.ts";
-import { makeBlockfrostClient } from "./evolution.ts";
+import { type ChainClient } from "./evolution.ts";
 import { splitUnit } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
 import {
@@ -44,7 +44,7 @@ export type BuiltTx = {
   hash: string;
 };
 
-type QueryClient = ReturnType<typeof makeBlockfrostClient>;
+type QueryClient = ChainClient;
 
 const WALLET_ADDRESS_CAP = 24;
 

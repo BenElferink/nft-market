@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import type { TxIntent } from "@aggro/types";
-import { blockfrostProjectId, readAppNetwork } from "@aggro/tx";
+import { readAppNetwork } from "@aggro/tx";
 import { buildUnsignedTx } from "@aggro/tx/build";
-import { makeBlockfrostClient } from "@aggro/tx/evolution";
+import { makeChainClient } from "@aggro/tx/evolution";
 
 export const runtime = "nodejs";
 
@@ -24,10 +24,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "intent and changeAddress are required" }, { status: 400 });
   }
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  const projectId = blockfrostProjectId(network);
-  if (!projectId) {
+  const client = makeChainClient(network);
+  if (!client) {
     return NextResponse.json(
-      { error: "Blockfrost is not configured for this network." },
+      { error: "Set OGMIOS_URL + KUPO_URL (Demeter) or a Blockfrost project id for this network." },
       { status: 503 },
     );
   }
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
         stakeAddress: body.stakeAddress,
       },
       network,
-      client: makeBlockfrostClient(network, projectId),
+      client,
     });
     return NextResponse.json(built);
   } catch (error) {

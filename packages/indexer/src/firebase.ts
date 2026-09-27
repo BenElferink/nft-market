@@ -75,21 +75,26 @@ export type MediaRecord = {
 
 export type IndexCursor = {
   addressTx: Record<string, { page: number; lastHash: string; done?: boolean }>;
+  salesSlot?: number;
 };
 
-export type IndexRunPhase = "scan" | "enrich" | "historic" | "reconcile" | "rollup" | "done";
+export type IndexRunPhase = "catalog" | "listings" | "sales" | "rollup" | "done";
 
 export type IndexRun = {
   runId: string;
   phase: IndexRunPhase;
-  scanPending: number;
-  historicPending: number;
+  catalogPending: number;
+  listingPending: number;
+  salesPending: number;
+  scanPending?: number;
+  historicPending?: number;
   scanned: number;
   listings: number;
   offers: number;
   sales: number;
-  metaFetched: number;
-  historicTxs: number;
+  assets: number;
+  metaFetched?: number;
+  historicTxs?: number;
   startedAt: number;
   updatedAt: number;
 };
@@ -115,6 +120,9 @@ export type SaleDoc = Sale & {
 
 export type AssetMetaDoc = AssetMetadata & {
   unit: string;
+  policyId?: string;
+  assetName?: string;
+  complete?: boolean;
   fetchedAt: number;
 };
 
@@ -540,15 +548,56 @@ export async function fetchAssetMetas(units: string[]): Promise<Map<string, Asse
   return out;
 }
 
-export async function persistAssetMeta(unit: string, meta: AssetMetadata): Promise<void> {
+export async function persistAssetMeta(
+  unit: string,
+  meta: AssetMetadata & { policyId?: string; assetName?: string; complete?: boolean },
+): Promise<void> {
   const db = await firestore();
   if (!db) return;
+  const policyId = meta.policyId ?? unit.slice(0, 56);
+  const assetName = meta.assetName ?? unit.slice(56);
   const doc: AssetMetaDoc = jsonClone({
     ...meta,
     unit,
+    policyId,
+    assetName,
     fetchedAt: Date.now(),
   });
-  await db.collection(ASSETS).doc(unit.toLowerCase()).set(doc);
+  await db.collection(ASSETS).doc(unit.toLowerCase()).set(doc, { merge: true });
+}
+
+export async function fetchAssetsByPolicy(policyId: string, limit = 2_000): Promise<AssetMetaDoc[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db.collection(ASSETS).where("policyId", "==", policyId).limit(limit).get();
+    return snap.docs.map((doc) => doc.data() as AssetMetaDoc);
+  } catch {
+    return [];
+  }
+}
+
+export async function countAssetsByPolicy(policyId: string): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  try {
+    const snap = await db.collection(ASSETS).where("policyId", "==", policyId).count().get();
+    return snap.data().count;
+  } catch {
+    return 0;
+  }
+}
+
+export async function fetchCollectionPage(
+  afterPolicyId: string | undefined,
+  limit: number,
+): Promise<CollectionRecord[]> {
+  const db = await firestore();
+  if (!db) return [];
+  let query = db.collection(COLLECTIONS).orderBy("__name__").limit(limit);
+  if (afterPolicyId) query = query.startAfter(afterPolicyId);
+  const snap = await query.get();
+  return snap.docs.map((doc) => doc.data() as CollectionRecord);
 }
 
 export async function persistIndexCursor(cursor: IndexCursor): Promise<void> {
@@ -596,7 +645,9 @@ export async function persistRun(run: IndexRun): Promise<void> {
 
 export async function bumpRun(
   runId: string,
-  counts: Partial<Pick<IndexRun, "scanned" | "listings" | "offers" | "sales" | "metaFetched" | "historicTxs">>,
+  counts: Partial<
+    Pick<IndexRun, "scanned" | "listings" | "offers" | "sales" | "assets" | "metaFetched" | "historicTxs">
+  >,
   phase?: IndexRunPhase,
 ): Promise<void> {
   const db = await firestore();
@@ -611,14 +662,25 @@ export async function bumpRun(
 }
 
 export async function finishScanAddress(runId: string): Promise<number> {
-  return adjustPending(runId, "scanPending");
+  return adjustPending(runId, "listingPending");
+}
+
+export async function finishCatalogItem(runId: string): Promise<number> {
+  return adjustPending(runId, "catalogPending");
+}
+
+export async function finishSalesAddress(runId: string): Promise<number> {
+  return adjustPending(runId, "salesPending");
 }
 
 export async function finishHistoricAddress(runId: string): Promise<number> {
-  return adjustPending(runId, "historicPending");
+  return adjustPending(runId, "salesPending");
 }
 
-async function adjustPending(runId: string, field: "scanPending" | "historicPending"): Promise<number> {
+async function adjustPending(
+  runId: string,
+  field: "scanPending" | "historicPending" | "catalogPending" | "listingPending" | "salesPending",
+): Promise<number> {
   const db = await firestore();
   if (!db) return -1;
   const ref = db.collection(INDEX).doc("run");

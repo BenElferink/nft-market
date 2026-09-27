@@ -1,1 +1,21 @@
-{}
+{
+  "crons": [
+    {
+      "path": "/api/cron/index",
+      "schedule": "0 * * * *"
+    }
+  ],
+  "functions": {
+    "src/app/api/queues/indexer/route.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "indexer",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 8
+        }
+      ]
+    }
+  }
+}

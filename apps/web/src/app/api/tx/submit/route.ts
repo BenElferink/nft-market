@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { blockfrostProjectId, readAppNetwork } from "@aggro/tx";
-import { makeBlockfrostClient } from "@aggro/tx/evolution";
+import { readAppNetwork } from "@aggro/tx";
+import { makeChainClient } from "@aggro/tx/evolution";
 import { assembleSignedCbor } from "@aggro/tx/witness";
 import { submitSignedCbor } from "@aggro/tx/build";
 
@@ -20,10 +20,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  const projectId = blockfrostProjectId(network);
-  if (!projectId) {
+  const client = makeChainClient(network);
+  if (!client) {
     return NextResponse.json(
-      { error: "Blockfrost is not configured for this network." },
+      { error: "Set OGMIOS_URL + KUPO_URL (Demeter) or a Blockfrost project id for this network." },
       { status: 503 },
     );
   }
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    const hash = await submitSignedCbor(makeBlockfrostClient(network, projectId), signed);
+    const hash = await submitSignedCbor(client, signed);
     return NextResponse.json({ hash, cbor: signed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Submit failed.";

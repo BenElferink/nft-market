@@ -1,4 +1,5 @@
 import { readAppNetwork, blockfrostBaseUrl, blockfrostProjectId } from "@aggro/tx";
+import { amountFromKupoValue, fetchUnspentMatches, kupoConfig } from "@aggro/indexer";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 import { collectNativeHolding, type WalletHolding, type WalletHoldingsResponse } from "@/lib/wallet-inventory";
 
@@ -20,14 +21,38 @@ const ASSET_PAGES = 20;
 const UTXO_PAGES = 20;
 
 export async function loadWalletHoldings(address: string): Promise<WalletHoldingsResponse> {
-  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  const projectId = blockfrostProjectId(network);
   const localStake = stakeAddressFrom(address);
   const fallback: WalletHoldingsResponse = {
     assets: [],
     addresses: [address],
     stakeAddress: localStake,
   };
+  const kupo = kupoConfig();
+  if (kupo) {
+    try {
+      const stakeAddress = isStakeAddress(address) ? address : localStake;
+      const pattern = stakeAddress || address;
+      const matches = await fetchUnspentMatches(kupo, pattern);
+      const assets = new Map<string, WalletHolding>();
+      const addresses = new Set<string>([address]);
+      for (const match of matches) {
+        addresses.add(match.address);
+        for (const row of amountFromKupoValue(match.value)) {
+          collectNativeHolding(assets, row.unit, row.quantity);
+        }
+      }
+      return {
+        assets: [...assets.values()],
+        addresses: [...addresses],
+        stakeAddress,
+      };
+    } catch {
+      return { ...fallback, reason: "lookup-failed", error: "Wallet lookup failed." };
+    }
+  }
+
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  const projectId = blockfrostProjectId(network);
   if (!projectId) return { ...fallback, reason: "no-indexer" };
 
   const baseUrl = blockfrostBaseUrl(network);
