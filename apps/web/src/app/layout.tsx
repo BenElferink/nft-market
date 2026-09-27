@@ -13,6 +13,7 @@ import { Shell } from "@/components/shell";
 import { siteOrigin, siteUrl } from "@/lib/site";
 import { catalogForShell } from "@/lib/catalog-shell";
 import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -109,7 +110,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         >
           <div className="site-content">
             <Shell>{children}</Shell>
+
+            {/* Vercel stuff (plugins) */}
             <Analytics />
+            <SpeedInsights />
           </div>
         </Providers>
       </body>
