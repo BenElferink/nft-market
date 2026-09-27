@@ -1374,11 +1374,19 @@ function shardDoc(chain: ChainId) {
 }
 
 function emptyShards(): ShardState[] {
-  return ([0, 1, 2] as PolicyShard[]).map((shard) => ({
-    after: shardScanStart(shard),
-    leaseUntil: 0,
-    idleUntil: 0,
-  }));
+  return ([0, 1, 2] as PolicyShard[]).map((shard) => {
+    const after = shardScanStart(shard);
+    return { ...(after ? { after } : {}), leaseUntil: 0, idleUntil: 0 };
+  });
+}
+
+function cleanShard(row: ShardState): ShardState {
+  return {
+    leaseUntil: row.leaseUntil ?? 0,
+    idleUntil: row.idleUntil ?? 0,
+    ...(row.after ? { after: row.after } : {}),
+    ...(row.currentPolicy ? { currentPolicy: row.currentPolicy } : {}),
+  };
 }
 
 function mergeShards(stored?: Array<Partial<ShardState> | undefined>): ShardState[] {
@@ -1544,7 +1552,7 @@ async function withShards<T>(
     const stored = (snap.data() as { shards?: Array<Partial<ShardState>> } | undefined)?.shards;
     const current = mergeShards(stored);
     const { shards, result } = update(current);
-    if (shards !== current) tx.set(ref, { shards }, { merge: true });
+    if (shards !== current) tx.set(ref, { shards: shards.map(cleanShard) }, { merge: true });
     return result;
   });
 }
