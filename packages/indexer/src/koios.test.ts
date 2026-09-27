@@ -38,6 +38,30 @@ describe("Koios asset metadata", () => {
     expect(found.get(unit)?.meta.image).toBe("https://ipfs.io/ipfs/QmMint");
   });
 
+  it("splits a batch Koios rejects as too large", async () => {
+    const other = "cd".repeat(28);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const body = JSON.parse(init.body) as { _asset_list: string[][] };
+        if (body._asset_list.length > 1) return new Response("too big", { status: 413 });
+        const [policyId, asset] = body._asset_list[0] ?? [];
+        return Response.json([
+          {
+            policy_id: policyId,
+            asset_name: asset,
+            minting_tx_metadata: {
+              "721": { [policyId ?? ""]: { HoC000: { name: "One", image: "ipfs://QmOne" } } },
+            },
+          },
+        ]);
+      }),
+    );
+    const found = await fetchKoiosMetadata([unit, `${other}${assetName}`], { NEXT_PUBLIC_NETWORK: "mainnet" });
+    expect(found.get(unit)?.meta.image).toBe("https://ipfs.io/ipfs/QmOne");
+    expect(found.get(`${other}${assetName}`)?.meta.name).toBe("One");
+  });
+
   it("throws when Koios is unavailable so the job retries", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 429 })));
     await expect(fetchKoiosMetadata([unit], { NEXT_PUBLIC_NETWORK: "mainnet" })).rejects.toThrow(/429/);

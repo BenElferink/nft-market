@@ -30,7 +30,7 @@ export async function fetchKoiosMetadata(
   if (!url || units.length === 0) return out;
   for (let i = 0; i < units.length; i += KOIOS_BATCH) {
     const slice = units.slice(i, i + KOIOS_BATCH);
-    const rows = await fetchKoiosBatch(url, slice);
+    const rows = await fetchKoiosBatchOrSplit(url, slice);
     for (const row of rows) {
       const policyId = row.policy_id?.toLowerCase() ?? "";
       const assetName = row.asset_name?.toLowerCase() ?? "";
@@ -39,6 +39,22 @@ export async function fetchKoiosMetadata(
     }
   }
   return out;
+}
+
+async function fetchKoiosBatchOrSplit(url: string, units: string[]): Promise<KoiosAssetRow[]> {
+  try {
+    return await fetchKoiosBatch(url, units);
+  } catch (err) {
+    const tooLarge = err instanceof Error && err.message.includes(" 413");
+    if (!tooLarge || units.length <= 1) {
+      if (tooLarge) return [];
+      throw err;
+    }
+    const mid = Math.ceil(units.length / 2);
+    const left = await fetchKoiosBatchOrSplit(url, units.slice(0, mid));
+    const right = await fetchKoiosBatchOrSplit(url, units.slice(mid));
+    return [...left, ...right];
+  }
 }
 
 async function fetchKoiosBatch(url: string, units: string[]): Promise<KoiosAssetRow[]> {
