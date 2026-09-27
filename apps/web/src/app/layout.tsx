@@ -12,6 +12,7 @@ import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { siteOrigin, siteUrl } from "@/lib/site";
 import { catalogForShell } from "@/lib/catalog-shell";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -36,7 +37,15 @@ export async function generateMetadata(): Promise<Metadata> {
       template: `%s · ${SITE_NAME}`,
     },
     description: SITE_DESCRIPTION,
-    keywords: [SITE_NAME, "Cardano", "NFT", "marketplace", "Buy", "Sell", "Offer"],
+    keywords: [
+      SITE_NAME,
+      "Cardano",
+      "NFT",
+      "marketplace",
+      "Buy",
+      "Sell",
+      "Offer",
+    ],
     authors: [{ name: SITE_NAME, url: origin }],
     creator: SITE_NAME,
     publisher: SITE_NAME,
@@ -100,6 +109,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         >
           <div className="site-content">
             <Shell>{children}</Shell>
+            <Analytics />
           </div>
         </Providers>
       </body>
