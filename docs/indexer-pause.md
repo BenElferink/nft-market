@@ -77,6 +77,18 @@ On resume, `startChainRun` reuses this run and continues from saved cursors.
 
 ---
 
+## Firestore consistency audit
+
+While paused (or after resume), you can scan production Firestore for collection/asset/index drift without running the indexer:
+
+```bash
+pnpm exec tsx packages/indexer/src/audit-firestore.ts
+```
+
+Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`) from `.env` or Vercel. The script prints JSON: asset/collection counts, home rollup vs DB listing totals, `assetCount` mismatches, and pause run state (leases, cursors). It is read-only.
+
+---
+
 ## Notes
 
 - **Do not** use `INDEXER_HALTED` — removed from Vercel production env.
