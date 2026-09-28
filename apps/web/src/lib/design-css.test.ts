@@ -179,6 +179,7 @@ describe("component chrome", () => {
     for (const selector of [
       ".headline-feed",
       ".brand-orb",
+      ".brand-orb-speck",
       ".pro-tag",
       ".pulse-dot",
       ".aggro-mark-orbit",
@@ -251,6 +252,10 @@ describe("component chrome", () => {
   it("sizes brand orbs, media shimmer, and drawers", () => {
     expect(cssBlock(css, ".brand-orbs {")).toContain("z-index: 0");
     expect(cssBlock(css, ".brand-orbs {")).toContain("pointer-events: none");
+    expect(css).toContain('.brand-orbs[data-desk="guest"] .brand-orb-speck');
+    expect(css).toContain("@keyframes guest-speck-drift");
+    expect(css).toContain("var(--speck-size");
+    expect(css).toContain("var(--accent)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"1\"] {")).toContain("var(--accent)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"2\"] {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"3\"] {")).toContain("var(--midnight-blob)");
