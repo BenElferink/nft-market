@@ -737,20 +737,20 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
 }
 
 .hero-nexus {
-  min-height: 30rem;
+  min-height: 24rem;
 }
 
 .hero-nexus canvas {
   display: block;
   -webkit-mask-image:
     linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
   -webkit-mask-composite: source-in;
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-size: 100% 100%;
   mask-image:
     linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%),
-    linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
   mask-composite: intersect;
   mask-repeat: no-repeat;
   mask-size: 100% 100%;
@@ -763,10 +763,10 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   .hero-nexus canvas {
     -webkit-mask-image:
       linear-gradient(to right, transparent 0%, #000 12%, #000 90%, transparent 100%),
-      linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+      linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
     mask-image:
       linear-gradient(to right, transparent 0%, #000 12%, #000 90%, transparent 100%),
-      linear-gradient(to bottom, transparent 0%, #000 8%, #000 92%, transparent 100%);
+      linear-gradient(to bottom, transparent 0%, #000 5%, #000 95%, transparent 100%);
   }
 }
 

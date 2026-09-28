@@ -29,14 +29,14 @@ test.describe("responsive chrome", () => {
     expect(searchBox?.width).toBeLessThan(320);
   });
 
-  test("390px hero is at least 30rem tall, full width, and copy stays on top", async ({
+  test("390px hero is at least 24rem tall, full width, and copy stays on top", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openDesign(page, "/");
     const nexus = page.getByTestId("hero-nexus");
     const min = await nexus.evaluate((el) => getComputedStyle(el).minHeight);
-    expect(min).toBe("480px");
+    expect(min).toBe("384px");
     const copy = page.getByRole("heading", { name: /one feed/i });
     const copyBox = await copy.boundingBox();
     const nexusBox = await nexus.boundingBox();

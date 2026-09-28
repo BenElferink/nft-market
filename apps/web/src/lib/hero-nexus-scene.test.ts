@@ -355,6 +355,13 @@ describe("hero nexus math", () => {
     expect(phone.scale * phone.leafR).toBeLessThan(desktop.scale * desktop.leafR);
   });
 
+  it("centers Aggro on the canvas x axis", () => {
+    for (const width of [390, 768, 948, 1280]) {
+      const { cx } = heroLayout(width, 576);
+      expect(cx).toBe(width / 2);
+    }
+  });
+
   it("keeps the scaled scene inside the unfaded frame", () => {
     const samples = [
       { width: 948, height: 768 },

@@ -590,8 +590,7 @@ export function heroLayout(
   height: number,
   pointer = { x: 0, y: 0 },
 ): HeroLayout {
-  const wide = width > height * 1.15;
-  const baseX = width * (wide ? 0.54 : 0.5);
+  const baseX = width * 0.5;
   const baseY = height * 0.5;
   const cx = baseX + pointer.x * 14;
   const cy = baseY + pointer.y * 10;

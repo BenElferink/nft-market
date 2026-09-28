@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe("HeroBand", () => {
-  it("keeps copy in a left column and the nexus on a 30rem stage", () => {
+  it("keeps copy in a left column and the nexus on a 24rem stage", () => {
     vi.stubGlobal(
       "matchMedia",
       (query: string) =>
@@ -41,15 +41,20 @@ describe("HeroBand", () => {
       </HeroBand>,
     );
     const section = container.querySelector("section");
-    expect(section).toHaveClass("min-h-[30rem]", "md:min-h-[52rem]");
+    expect(section).toHaveClass("md:min-h-[40rem]", "md:items-center");
     expect(container.querySelector(".hero-stage")).toHaveClass(
-      "h-[30rem]",
+      "h-[24rem]",
       "-mx-4",
       "w-[calc(100%+2rem)]",
       "md:w-[76%]",
     );
     expect(screen.getByRole("heading", { name: "One feed." }).parentElement).toHaveClass(
+      "mx-auto",
+      "items-center",
+      "text-center",
       "md:w-[28%]",
+      "md:items-start",
+      "md:text-left",
     );
     expect(screen.getByTestId("hero-nexus")).toBeInTheDocument();
   });

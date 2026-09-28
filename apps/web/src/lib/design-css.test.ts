@@ -159,10 +159,10 @@ describe("component chrome", () => {
 
   it("sizes the hero canvas and fades its edges", () => {
     expect(cssBlock(css, ".hero-stage {")).toContain("max-width: 100vw");
-    expect(cssBlock(css, ".hero-nexus {")).toContain("min-height: 30rem");
+    expect(cssBlock(css, ".hero-nexus {")).toContain("min-height: 24rem");
     expect(css).toContain("transparent 0%, #000 4%, #000 96%, transparent 100%");
     expect(css).toContain("transparent 0%, #000 12%, #000 90%, transparent 100%");
-    expect(css).toContain("@media (min-width: 1024px)");
+    expect(css).toContain("@media (min-width: 768px)");
   });
 
   it("snaps the sold carousel and hides its scrollbar", () => {
