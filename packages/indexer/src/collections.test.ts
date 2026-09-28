@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assetNameStem,
   collectionTitleFromAssetNames,
   derivedCollectionTitle,
   mergeCollectionCms,
@@ -130,11 +131,55 @@ describe("collection titles from asset names", () => {
 
   it("uses the shared stem after the edition number", () => {
     expect(collectionTitleFromAssetNames(["Clay #1", "Clay #12", "Clay#3"], policy)).toBe("Clay");
+    expect(assetNameStem("Cardano Kidz 3D #0008")).toBe("Cardano Kidz 3D");
+    expect(assetNameStem("DeathQueensCardsS1#10")).toBe("DeathQueensCardsS1");
+    expect(assetNameStem("OldsMobile Rocket 1949 #011")).toBe("OldsMobile Rocket 1949");
+    expect(assetNameStem("MADinArt Story Comic - Page 1 #018")).toBe("MADinArt Story Comic - Page 1");
+    expect(assetNameStem("0ldgranpas Garage #0003")).toBe("0ldgranpas Garage");
+    expect(assetNameStem("Charli3 Cuties #0007")).toBe("Charli3 Cuties");
+    expect(assetNameStem("MedicUkraine2022 #004 NFT")).toBe("MedicUkraine2022");
+    expect(assetNameStem("MedicUkraine2022 #013 cNFT")).toBe("MedicUkraine2022");
   });
 
-  it("falls back when any name is missing or different", () => {
+  it("trims indexes and coordinates even when only one asset is named", () => {
+    expect(collectionTitleFromAssetNames(["Attack on Vitalik 001.0850", ""], policy)).toBe(
+      "Attack on Vitalik",
+    );
+    expect(collectionTitleFromAssetNames(["BabyAlien08122"], policy)).toBe("BabyAlien");
+    expect(collectionTitleFromAssetNames(["CARDANOWHEELS001"], policy)).toBe("CARDANOWHEELS");
+    expect(collectionTitleFromAssetNames(["Marina001"], policy)).toBe("Marina");
+    expect(collectionTitleFromAssetNames(["NFTID001"], policy)).toBe("NFTID");
+    expect(collectionTitleFromAssetNames(["TikiCabales_Scribble_0017", ""], policy)).toBe(
+      "TikiCabales_Scribble",
+    );
+    expect(collectionTitleFromAssetNames(["HypeVoodoo_5"], policy)).toBe("HypeVoodoo");
+    expect(collectionTitleFromAssetNames(["EK BADGE G-01"], policy)).toBe("EK BADGE G");
+    expect(collectionTitleFromAssetNames(["Golden bull rider variant1"], policy)).toBe(
+      "Golden bull rider",
+    );
+    expect(collectionTitleFromAssetNames(["#5 Brush World DANTE 6/10"], policy)).toBe(
+      "Brush World DANTE",
+    );
+    for (const name of ["PAVIA -218 -178", "PAVIA -234 118", "PAVIA -33 32", "PAVIA 6 17", "PAVIA 70 13"]) {
+      expect(collectionTitleFromAssetNames([name], policy)).toBe("PAVIA");
+    }
+  });
+
+  it("keeps digits that belong to the shared name", () => {
+    expect(assetNameStem("Guns N Roses M249")).toBe("Guns N Roses M249");
+    expect(assetNameStem("D20")).toBe("D20");
+    expect(assetNameStem("Cardano Potion 3")).toBe("Cardano Potion 3");
+    expect(assetNameStem("FaceMare 8")).toBe("FaceMare 8");
+    expect(assetNameStem("Golden Season 1")).toBe("Golden Season 1");
+    expect(assetNameStem("My 9YO's Inspiration")).toBe("My 9YO's Inspiration");
+    expect(assetNameStem("0010 Avengers Loki")).toBe("0010 Avengers Loki");
+    expect(assetNameStem("010-Sneak Peek")).toBe("010-Sneak Peek");
+  });
+
+  it("falls back when named assets do not share a stem", () => {
     expect(collectionTitleFromAssetNames(["Banksy", "Batman"], policy)).toBe("Policy 01ef3d1c");
-    expect(collectionTitleFromAssetNames(["Clay #1", ""], policy)).toBe("Policy 01ef3d1c");
+    expect(collectionTitleFromAssetNames(["Clay #1", ""], policy)).toBe("Clay");
+    expect(collectionTitleFromAssetNames(["", ""], policy)).toBe("Policy 01ef3d1c");
     expect(collectionTitleFromAssetNames([], policy)).toBe("Policy 01ef3d1c");
   });
 

@@ -107,9 +107,43 @@ export function mergeCollectionDerived(
   };
 }
 
-/** Drop a trailing CIP-25 edition marker (`#12`, `# 004`). */
+/**
+ * Drop the per-asset suffix so every token in a collection can share one title.
+ * `#12` and `Name #004 NFT` lose the edition. Zero-padded indexes (`001`, `001.0850`,
+ * `BabyAlien08122`), print fractions (`6/10`), and land coordinates (`PAVIA -218 -178`,
+ * `PAVIA 6 17`) come off too. A plain trailing number such as `1949` or `Page 1` stays,
+ * because those are part of the shared name once the `#` edition is gone.
+ */
 export function assetNameStem(name: string): string {
-  return name.replace(/\s*#\s*\d+\s*$/u, "").trim();
+  const hadEdition = /#\s*\d/u.test(name);
+  let stem = name.trim().replace(/\s+/gu, " ");
+  for (let pass = 0; pass < 8 && stem; pass += 1) {
+    const next = peelAssetSuffix(stem, hadEdition);
+    if (next === stem) break;
+    stem = next;
+  }
+  return stem;
+}
+
+function peelAssetSuffix(stem: string, hadEdition: boolean): string {
+  const rules: RegExp[] = [
+    /\s*#\s*\d+\b/u,
+    /\s+\d+\s*\/\s*\d+\s*$/u,
+    /\s+[+-]?\d+\s*[, ]\s*[+-]?\d+\s*$/u,
+    /\s+\d+\.\d+\s*$/u,
+    /\s+0\d+\s*$/u,
+    /(?<=\p{L})0\d+\s*$/u,
+    /[_-]0\d+\s*$/u,
+    /_\d+\s*$/u,
+    /\s+variant\s*\d+\s*$/iu,
+  ];
+  if (hadEdition) rules.push(/\s+c?nft\s*$/iu);
+  for (const rule of rules) {
+    if (!rule.test(stem)) continue;
+    const stripped = stem.replace(rule, "").trim();
+    if (stripped) return stripped;
+  }
+  return stem;
 }
 
 export function defaultCollectionTitle(policyId: string): string {
@@ -117,13 +151,13 @@ export function defaultCollectionTitle(policyId: string): string {
 }
 
 /**
- * Collection title from asset names. Every asset must share one stem.
- * A blank name, or any stem that differs, falls back to `Policy` + 8 hex chars.
+ * Collection title from asset names. Blank names are ignored, and every remaining
+ * name must share one stem. A missing name does not block the title. Any stem that
+ * differs falls back to `Policy` + 8 hex chars.
  */
 export function collectionTitleFromAssetNames(names: string[], policyId: string): string {
   const fallback = defaultCollectionTitle(policyId);
-  if (!names.length) return fallback;
-  const stems = names.map((name) => assetNameStem(name));
+  const stems = names.map((name) => assetNameStem(name)).filter((stem) => stem.length > 0);
   const first = stems[0] ?? "";
   if (!first || stems.some((stem) => stem !== first)) return fallback;
   return first;
