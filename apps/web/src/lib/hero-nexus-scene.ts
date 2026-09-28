@@ -20,7 +20,7 @@ export type NexusHandle = {
 
 type Kind = "list" | "buy" | "sell" | "offer";
 type Role = "hub" | "chain" | "venue" | "soon";
-type Tint = "accent" | "cardano" | "midnight" | "layer" | "muted";
+type Tint = "accent" | "cardano" | "midnight" | "muted";
 
 const CHAIN_MARK_SRC: Record<string, string> = {
   cardano: "/brands/chains/cardano.svg",
@@ -70,7 +70,7 @@ export const NEXUS_VENUES = [
   { id: "crashr", label: "Crashr" },
 ] as const;
 
-export const HERO_CHAINS = ["midnight", "cardano", "layer"] as const;
+export const HERO_CHAINS = ["midnight", "cardano"] as const;
 export type HeroChainId = (typeof HERO_CHAINS)[number];
 
 export const HERO_FOCUS_PACKETS = 5;
@@ -93,6 +93,131 @@ export function lerp(a: number, b: number, t: number): number {
 /** Sample a packet on the straight cable between two nodes. */
 export function alongCable(from: Vec, to: Vec, t: number): Vec {
   return { x: lerp(from.x, to.x, t), y: lerp(from.y, to.y, t) };
+}
+
+/** Aggro ↔ chain hops use a wavy cable; everything else stays straight. */
+export function isHubChainHop(fromId: string, toId: string): boolean {
+  if (fromId === toId) return false;
+  const chains = HERO_CHAINS as readonly string[];
+  return (
+    (fromId === "aggro" && chains.includes(toId)) ||
+    (toId === "aggro" && chains.includes(fromId))
+  );
+}
+
+export function trimToRadius(from: Vec, to: Vec, radius: number): Vec {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  return {
+    x: from.x + (dx / dist) * radius,
+    y: from.y + (dy / dist) * radius,
+  };
+}
+
+/** Trimmed ends for the Aggro ↔ chain cable (chain edge → hub edge). */
+export function hubChainCableEnds(
+  chain: Vec,
+  hub: Vec,
+  chainRadius: number,
+  hubRadius: number,
+): { chain: Vec; hub: Vec } {
+  return {
+    chain: trimToRadius(chain, hub, chainRadius),
+    hub: trimToRadius(hub, chain, hubRadius),
+  };
+}
+
+function cubicAt(p0: Vec, p1: Vec, p2: Vec, p3: Vec, t: number): Vec {
+  const u = 1 - t;
+  const uu = u * u;
+  const tt = t * t;
+  return {
+    x: uu * u * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + tt * t * p3.x,
+    y: uu * u * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + tt * t * p3.y,
+  };
+}
+
+export type HubChainCable = {
+  points: Vec[];
+  at: (t: number) => Vec;
+};
+
+/** Smooth double wave (two cubics) sampled with arc-length `t`. */
+export function buildHubChainCable(from: Vec, to: Vec): HubChainCable {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const amp = len * 0.14;
+  const mid = alongCable(from, to, 0.5);
+  const c1 = {
+    x: alongCable(from, to, 0.2).x + nx * amp,
+    y: alongCable(from, to, 0.2).y + ny * amp,
+  };
+  const c2 = {
+    x: alongCable(from, to, 0.38).x + nx * amp * 0.4,
+    y: alongCable(from, to, 0.38).y + ny * amp * 0.4,
+  };
+  const c3 = {
+    x: alongCable(from, to, 0.62).x - nx * amp * 0.4,
+    y: alongCable(from, to, 0.62).y - ny * amp * 0.4,
+  };
+  const c4 = {
+    x: alongCable(from, to, 0.8).x - nx * amp,
+    y: alongCable(from, to, 0.8).y - ny * amp,
+  };
+
+  const samples = 72;
+  const points: Vec[] = [];
+  for (let i = 0; i <= samples; i += 1) {
+    const u = i / samples;
+    points.push(
+      u <= 0.5
+        ? cubicAt(from, c1, c2, mid, u * 2)
+        : cubicAt(mid, c3, c4, to, (u - 0.5) * 2),
+    );
+  }
+  points[0] = from;
+  points[points.length - 1] = to;
+
+  const cumulative = [0];
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]!;
+    const next = points[i]!;
+    cumulative.push(
+      cumulative[i - 1]! + Math.hypot(next.x - prev.x, next.y - prev.y),
+    );
+  }
+  const total = cumulative.at(-1)! || 1;
+
+  function at(t: number): Vec {
+    if (t <= 0) return points[0]!;
+    if (t >= 1) return points.at(-1)!;
+    const target = t * total;
+    let lo = 0;
+    let hi = cumulative.length - 1;
+    while (lo < hi - 1) {
+      const midIdx = (lo + hi) >> 1;
+      if (cumulative[midIdx]! <= target) lo = midIdx;
+      else hi = midIdx;
+    }
+    const segLen = cumulative[hi]! - cumulative[lo]!;
+    const local = segLen > 1e-6 ? (target - cumulative[lo]!) / segLen : 0;
+    return alongCable(points[lo]!, points[hi]!, local);
+  }
+
+  return { points, at };
+}
+
+/** Cable is stored chain → hub; flip when the hop starts at Aggro. */
+export function sampleHubChainCable(
+  cable: HubChainCable,
+  fromId: string,
+  t: number,
+): Vec {
+  return fromId === "aggro" ? cable.at(1 - t) : cable.at(t);
 }
 
 function mixHex(
@@ -157,8 +282,8 @@ export function withAlpha(color: string, alpha: number): string {
 export function heroDeskChain(id: string): HeroChainId | null {
   if ((HERO_CHAINS as readonly string[]).includes(id)) return id as HeroChainId;
   if (NEXUS_VENUES.some((venue) => venue.id === id)) return "cardano";
-  const soon = /^(midnight|cardano|layer)-soon-\d+$/.exec(id);
-  if (soon?.[1] === "midnight" || soon?.[1] === "cardano" || soon?.[1] === "layer") {
+  const soon = /^(midnight|cardano)-soon-\d+$/.exec(id);
+  if (soon?.[1] === "midnight" || soon?.[1] === "cardano") {
     return soon[1];
   }
   return null;
@@ -209,8 +334,6 @@ export function hopTrafficTint(fromId: string, toId: string): Tint {
   const ids = [fromId, toId];
   if (ids.some((id) => id === "midnight" || id.startsWith("midnight-")))
     return "midnight";
-  if (ids.some((id) => id === "layer" || id.startsWith("layer-")))
-    return "layer";
   return "cardano";
 }
 
@@ -232,7 +355,6 @@ export function readNexusTheme(el: HTMLElement): NexusTheme {
 function tintColor(theme: NexusTheme, tint: Tint): string {
   if (tint === "cardano") return theme.cardano;
   if (tint === "midnight") return theme.midnight;
-  if (tint === "layer") return theme.muted;
   if (tint === "muted") return theme.muted;
   return theme.accent;
 }
@@ -243,7 +365,7 @@ export function heroChainTint(
   focus: HeroChainId | null,
 ): Tint {
   if (focus === chainId) return chainId;
-  if (chainId === "midnight" || chainId === "layer") return "muted";
+  if (chainId === "midnight") return "muted";
   return chainId;
 }
 
@@ -298,28 +420,11 @@ function heroChainNodeAlphas(paint: HeroChainNodePaint, dark: boolean) {
   };
 }
 
-export function heroChainNodeUnknown(chainId: HeroChainId): boolean {
-  return chainId === "layer";
-}
-
 /** Chain logo + color overrides on top of the shared Cardano node recipe. */
 export function heroChainNodePaint(
   theme: NexusTheme,
   chainId: HeroChainId,
-  unknown = heroChainNodeUnknown(chainId),
 ): HeroChainNodePaint {
-  if (unknown) {
-    return {
-      aura: theme.muted,
-      ink: theme.foreground,
-      unknown: true,
-      radius: HERO_CHAIN_NODE.unknownRadius,
-      dashStroke: true,
-      markKey: null,
-      fallbackLetter: "?",
-      fallbackFontSize: 34,
-    };
-  }
   if (chainId === "midnight") {
     return {
       aura: theme.muted,
@@ -350,11 +455,10 @@ function pick<T>(items: readonly T[], random: () => number): T {
   return items[Math.floor(random() * items.length) % items.length]!;
 }
 
-/** Rest pose: Midnight at the crown, Cardano bottom-left, future layer bottom-right. */
+/** Rest pose: Midnight left, Cardano right — parallel through Aggro. */
 export const HERO_CHAIN_ANGLE = {
-  midnight: -Math.PI / 2,
-  cardano: (5 * Math.PI) / 6,
-  layer: Math.PI / 6,
+  midnight: Math.PI,
+  cardano: 0,
 } as const;
 
 /** rad/s. Chains clockwise around Aggro; desks counter-spin around their chain. */
@@ -577,7 +681,6 @@ function deskTint(
   focus: HeroChainId | null,
 ): Tint {
   if (desk.id === HERO_AGGRO_DESK) return "accent";
-  if (chainId === "layer") return "layer";
   if (chainId === "midnight" && focus !== "midnight") return "muted";
   return chainId;
 }
@@ -597,8 +700,7 @@ function buildBodies(focus: HeroChainId | null): Body[] {
   for (const chain of HERO_CHAINS) {
     nodes.push({
       id: chain,
-      label:
-        chain === "midnight" ? "Midnight" : chain === "cardano" ? "Cardano" : "Future layer",
+      label: chain === "midnight" ? "Midnight" : "Cardano",
       role: "chain",
       parentId: "aggro",
       angle: HERO_CHAIN_ANGLE[chain],
@@ -863,7 +965,63 @@ export function createNexus(options: {
     return { tw, pw: tw + 14, ph: 18 };
   }
 
-  function drawCables(pos: Map<string, Vec>) {
+  function strokeCable(
+    points: Vec[] | null,
+    from: Vec,
+    to: Vec,
+    color: string,
+    dashed: boolean,
+  ) {
+    if (!ctx) return;
+    ctx.beginPath();
+    if (points && points.length > 1) {
+      ctx.moveTo(points[0]!.x, points[0]!.y);
+      for (let i = 1; i < points.length; i += 1) {
+        ctx.lineTo(points[i]!.x, points[i]!.y);
+      }
+    } else {
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+    }
+    ctx.strokeStyle = withAlpha(
+      color,
+      dashed
+        ? theme.dark
+          ? 0.2
+          : 0.24
+        : theme.dark
+          ? 0.3
+          : 0.34,
+    );
+    ctx.lineWidth = dashed ? 1.15 : 1.45;
+    ctx.setLineDash(dashed ? [5, 6] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function hubChainCables(
+    pos: Map<string, Vec>,
+  ): Map<HeroChainId, HubChainCable> {
+    const hubRadius = hubMarkNow / 2 + 4;
+    const cables = new Map<HeroChainId, HubChainCable>();
+    for (const chain of HERO_CHAINS) {
+      const chainPos = pos.get(chain);
+      if (!chainPos) continue;
+      const ends = hubChainCableEnds(
+        chainPos,
+        { x: 0, y: 0 },
+        HERO_CHAIN_NODE.radius,
+        hubRadius,
+      );
+      cables.set(chain, buildHubChainCable(ends.chain, ends.hub));
+    }
+    return cables;
+  }
+
+  function drawCables(
+    pos: Map<string, Vec>,
+    hubCables: Map<HeroChainId, HubChainCable>,
+  ) {
     if (!ctx) return;
     for (const body of bodies) {
       if (!body.parentId) continue;
@@ -875,7 +1033,10 @@ export function createNexus(options: {
       const compactChain =
         body.role === "chain" && focus !== (body.id as HeroChainId);
       const dashed = soon || compactChain;
+      const hubChain = body.role === "chain" && body.parentId === "aggro";
       let from = a;
+      let to = b;
+      let curve: Vec[] | null = null;
       if (body.role === "venue") {
         const { pw, ph } = venueBadge(body.label);
         const dist = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -884,24 +1045,15 @@ export function createNexus(options: {
           x: a.x + ((b.x - a.x) / dist) * reach,
           y: a.y + ((b.y - a.y) / dist) * reach,
         };
+      } else if (hubChain) {
+        const cable = hubCables.get(body.id as HeroChainId);
+        if (cable) {
+          curve = cable.points;
+          from = cable.points[0]!;
+          to = cable.points.at(-1)!;
+        }
       }
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = withAlpha(
-        color,
-        dashed
-          ? theme.dark
-            ? 0.2
-            : 0.24
-          : theme.dark
-            ? 0.3
-            : 0.34,
-      );
-      ctx.lineWidth = dashed ? 1.15 : 1.45;
-      ctx.setLineDash(dashed ? [5, 6] : []);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      strokeCable(curve, from, to, color, dashed);
     }
   }
 
@@ -1133,7 +1285,8 @@ export function createNexus(options: {
         theme.dark ? 0.28 : 0.22,
       );
     }
-    drawCables(pos);
+    const hubCables = hubChainCables(pos);
+    drawCables(pos, hubCables);
 
     for (const packet of packets) {
       const hop = hopAtProgress(packet.path, Math.min(1, packet.t));
@@ -1142,7 +1295,18 @@ export function createNexus(options: {
       const from = pos.get(hop.fromId);
       const to = pos.get(hop.toId);
       if (!from || !to) continue;
-      const loc = alongCable(from, to, hop.localT);
+      let loc: Vec;
+      if (isHubChainHop(hop.fromId, hop.toId)) {
+        const chainId = (
+          hop.fromId === "aggro" ? hop.toId : hop.fromId
+        ) as HeroChainId;
+        const cable = hubCables.get(chainId);
+        loc = cable
+          ? sampleHubChainCable(cable, hop.fromId, hop.localT)
+          : alongCable(from, to, hop.localT);
+      } else {
+        loc = alongCable(from, to, hop.localT);
+      }
       drawPacket(packet, loc, hop.localT);
     }
 

@@ -4,15 +4,17 @@ import {
   HERO_AGGRO_DESK,
   HERO_CHAIN_ANGLE,
   HERO_CHAINS,
-  HERO_CHAIN_NODE,
   HERO_DESIGN,
   HERO_FOCUS_PACKETS,
   HERO_GUEST_HUB_KEEPOUT,
   HERO_HUB_KEEPOUT,
   HERO_ORBIT,
+  buildHubChainCable,
   heroChainNodePaint,
-  heroChainNodeUnknown,
   heroChainR,
+  hubChainCableEnds,
+  isHubChainHop,
+  sampleHubChainCable,
   heroChainTint,
   heroHubGlow,
   heroHubMark,
@@ -58,10 +60,27 @@ describe("hero nexus math", () => {
     expect(withAlpha("#6d4aff", 0.5)).toBe("rgba(109, 74, 255, 0.5)");
   });
 
-  it("puts Midnight at the crown and Cardano bottom-left", () => {
-    expect(HERO_CHAIN_ANGLE.midnight).toBeCloseTo(-Math.PI / 2);
-    expect(HERO_CHAIN_ANGLE.cardano).toBeCloseTo((5 * Math.PI) / 6);
-    expect(HERO_CHAIN_ANGLE.layer).toBeCloseTo(Math.PI / 6);
+  it("places Midnight and Cardano parallel through Aggro", () => {
+    expect(HERO_CHAIN_ANGLE.midnight).toBeCloseTo(Math.PI);
+    expect(HERO_CHAIN_ANGLE.cardano).toBeCloseTo(0);
+  });
+
+  it("draws and animates Aggro ↔ chain cables on the same arc-length path", () => {
+    const chain = { x: -200, y: 0 };
+    const hub = { x: 0, y: 0 };
+    const ends = hubChainCableEnds(chain, hub, 44, 34);
+    const cable = buildHubChainCable(ends.chain, ends.hub);
+    expect(isHubChainHop("aggro", "cardano")).toBe(true);
+    expect(isHubChainHop("cardano", "aggro")).toBe(true);
+    expect(isHubChainHop("cardano", "jpg")).toBe(false);
+    expect(cable.at(0)).toEqual(ends.chain);
+    expect(cable.at(1)).toEqual(ends.hub);
+    expect(cable.at(0.25).y).toBeGreaterThan(0);
+    expect(cable.at(0.75).y).toBeLessThan(0);
+    expect(sampleHubChainCable(cable, "aggro", 0)).toEqual(ends.hub);
+    expect(sampleHubChainCable(cable, "aggro", 1)).toEqual(ends.chain);
+    expect(sampleHubChainCable(cable, "cardano", 0)).toEqual(ends.chain);
+    expect(sampleHubChainCable(cable, "cardano", 1)).toEqual(ends.hub);
   });
 
   it("spaces Cardano venues evenly around the chain", () => {
@@ -118,7 +137,6 @@ describe("hero nexus math", () => {
     expect(isLiveTxHop("aggro", "jpg", cardano)).toBe(false);
     expect(isLiveTxHop("aggro", "midnight", guest)).toBe(false);
     expect(isLiveTxHop("midnight", "midnight-soon-0", guest)).toBe(false);
-    expect(isLiveTxHop("layer", "aggro", guest)).toBe(false);
     expect(isLiveTxHop("aggro", "midnight", cardano)).toBe(false);
     expect(isLiveTxHop("midnight", "midnight-soon-0", cardano)).toBe(false);
     expect(isLiveTxHop("cardano", "cardano-soon-0", guest)).toBe(false);
@@ -161,7 +179,6 @@ describe("hero nexus math", () => {
     expect(heroDeskChain(HERO_AGGRO_DESK)).toBe("cardano");
     expect(heroDeskChain("aggro")).toBeNull();
     expect(heroDeskChain("midnight-soon-2")).toBe("midnight");
-    expect(heroDeskChain("layer-soon-1")).toBe("layer");
     expect(heroDeskChain("cardano-soon-0")).toBe("cardano");
   });
 
@@ -209,14 +226,11 @@ describe("hero nexus math", () => {
     expect(heroUnknownCount("cardano", "cardano")).toBe(0);
     expect(heroUnknownCount("midnight", "cardano")).toBe(HERO_SHRUNK_UNKNOWNS);
     expect(heroDesksForChain("midnight", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
-    expect(heroDesksForChain("layer", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
     expect(heroDesksForChain("midnight", "midnight")).toEqual([]);
     expect(heroLeafR("cardano", null)).toBe(HERO_DESIGN.soonLeafR);
     expect(heroLeafR("midnight", null)).toBe(HERO_DESIGN.soonLeafR);
-    expect(heroLeafR("layer", null)).toBe(HERO_DESIGN.soonLeafR);
     expect(heroLeafR("cardano", "cardano")).toBe(HERO_DESIGN.leafR);
     expect(heroLeafR("midnight", "cardano")).toBe(HERO_DESIGN.soonLeafR);
-    expect(heroLeafR("layer", "cardano")).toBe(HERO_DESIGN.soonLeafR);
     expect(HERO_DESIGN.soonLeafR).toBeLessThan(HERO_DESIGN.leafR);
     expect(HERO_DESIGN.soonLeafR).toBeGreaterThan(70);
   });
@@ -245,8 +259,6 @@ describe("hero nexus math", () => {
     expect([...heroTrafficChains(null)]).toEqual([]);
     expect([...heroTrafficChains("cardano")]).toEqual(["cardano"]);
     expect([...heroTrafficChains("midnight")]).toEqual(["midnight"]);
-    expect(isLiveTxHop("aggro", "layer", heroTrafficChains(null))).toBe(false);
-    expect(isLiveTxHop("aggro", "layer", heroTrafficChains("cardano"))).toBe(false);
   });
 
   it("measures a pill from center to its outline", () => {
@@ -277,7 +289,6 @@ describe("hero nexus math", () => {
     };
     const cardano = heroChainNodePaint(theme, "cardano");
     const midnight = heroChainNodePaint(theme, "midnight");
-    const unknown = heroChainNodePaint(theme, "layer");
     expect(cardano.aura).toBe(theme.cardano);
     expect(cardano.stroke).toBeUndefined();
     expect(cardano.markKey).toBe("cardano");
@@ -296,12 +307,8 @@ describe("hero nexus math", () => {
       "midnight",
     );
     expect(darkMidnight.ink).toBe("#ffffff");
-    expect(unknown.unknown).toBe(true);
-    expect(unknown.markKey).toBeNull();
-    expect(unknown.dashStroke).toBe(true);
-    expect(unknown.radius).toBe(HERO_CHAIN_NODE.unknownRadius);
-    expect(heroChainNodeUnknown("layer")).toBe(true);
-    expect(heroChainNodeUnknown("cardano")).toBe(false);
+    expect(cardano.unknown).toBe(false);
+    expect(midnight.unknown).toBe(false);
   });
 
   it("keeps Midnight muted until that chain is in session", () => {
@@ -310,7 +317,6 @@ describe("hero nexus math", () => {
     expect(heroChainTint("midnight", "midnight")).toBe("midnight");
     expect(heroChainTint("cardano", "cardano")).toBe("cardano");
     expect(heroChainTint("cardano", null)).toBe("cardano");
-    expect(heroChainTint("layer", null)).toBe("muted");
   });
 
   it("compacts the guest hub orbit and mark without touching connected sizing", () => {

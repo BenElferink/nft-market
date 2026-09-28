@@ -44,7 +44,7 @@ describe("HeroNexus", () => {
     expect(screen.getByTestId("hero-nexus").querySelector("canvas")).toBeInTheDocument();
     expect(screen.queryByTestId("hero-nexus-live")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/compact unknown desks orbit midnight, cardano, and future layers until a wallet connects/i),
+      screen.getByText(/compact unknown desks orbit midnight and cardano until a wallet connects/i),
     ).toBeInTheDocument();
   });
 
@@ -58,6 +58,6 @@ describe("HeroNexus", () => {
     expect(
       screen.getByText(/cardano venues trade through it/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/midnight and future layers stay compact/i)).toBeInTheDocument();
+    expect(screen.getByText(/midnight stays compact/i)).toBeInTheDocument();
   });
 });
