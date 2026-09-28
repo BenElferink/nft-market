@@ -6,8 +6,12 @@ import {
   HERO_CHAINS,
   HERO_DESIGN,
   HERO_FOCUS_PACKETS,
+  HERO_GUEST_HUB_KEEPOUT,
   HERO_HUB_KEEPOUT,
   HERO_ORBIT,
+  heroChainR,
+  heroHubGlow,
+  heroHubMark,
   HERO_PACKET_SPEED,
   HERO_SHRUNK_UNKNOWNS,
   heroDesksForChain,
@@ -251,6 +255,18 @@ describe("hero nexus math", () => {
   it("keeps inward desks outside the Aggro mark", () => {
     expect(HERO_DESIGN.chainR - HERO_DESIGN.leafR).toBe(HERO_HUB_KEEPOUT);
     expect(HERO_HUB_KEEPOUT).toBeGreaterThanOrEqual(100);
+    expect(HERO_GUEST_HUB_KEEPOUT).toBe(
+      HERO_DESIGN.guestChainR - HERO_DESIGN.soonLeafR,
+    );
+    expect(HERO_GUEST_HUB_KEEPOUT).toBeGreaterThan(HERO_DESIGN.guestHubMark / 2);
+  });
+
+  it("compacts the guest hub orbit and mark without touching connected sizing", () => {
+    expect(heroChainR(null)).toBe(HERO_DESIGN.guestChainR);
+    expect(heroChainR("cardano")).toBe(HERO_DESIGN.chainR);
+    expect(heroHubMark(null)).toBe(HERO_DESIGN.guestHubMark);
+    expect(heroHubMark("midnight")).toBe(HERO_DESIGN.hubMark);
+    expect(heroHubGlow(null)).toBeLessThan(heroHubGlow("cardano"));
   });
 
   it("keeps Aggro and chain orbits large", () => {

@@ -324,10 +324,16 @@ export function heroDesksForChain(
  */
 export const HERO_DESIGN = {
   chainR: 270,
+  /** Tighter Aggro → chain orbit while guest; keeps inward unknown desks off the mark. */
+  guestChainR: 240,
   /** Live chain desk orbit (Cardano). */
   leafR: 150,
   /** Placeholder orbit on reserved chains; use leafR once that desk is live. */
   soonLeafR: 100,
+  hubMark: 68,
+  guestHubMark: 58,
+  hubGlow: 88,
+  guestHubGlow: 74,
 } as const;
 
 /**
@@ -342,8 +348,25 @@ export function heroLeafR(
   return HERO_DESIGN.soonLeafR;
 }
 
+/** Aggro → chain orbit radius; guest compacts inward without crowding unknown desks. */
+export function heroChainR(focus: HeroChainId | null): number {
+  return focus ? HERO_DESIGN.chainR : HERO_DESIGN.guestChainR;
+}
+
+export function heroHubMark(focus: HeroChainId | null): number {
+  return focus ? HERO_DESIGN.hubMark : HERO_DESIGN.guestHubMark;
+}
+
+export function heroHubGlow(focus: HeroChainId | null): number {
+  return focus ? HERO_DESIGN.hubGlow : HERO_DESIGN.guestHubGlow;
+}
+
 /** Minimum gap from Aggro’s mark to an inward venue center, at scale 1. */
 export const HERO_HUB_KEEPOUT = HERO_DESIGN.chainR - HERO_DESIGN.leafR;
+
+/** Guest unknown desks stay outside the compact hub mark. */
+export const HERO_GUEST_HUB_KEEPOUT =
+  HERO_DESIGN.guestChainR - HERO_DESIGN.soonLeafR;
 
 const HERO_SCENE_PAD = 24;
 const HERO_FADE_X = 0.045;
@@ -512,6 +535,9 @@ export function createNexus(options: {
   const leafRNow = Object.fromEntries(
     HERO_CHAINS.map((chain) => [chain, heroLeafR(chain, focus)]),
   ) as Record<HeroChainId, number>;
+  let chainRNow = heroChainR(focus);
+  let hubMarkNow = heroHubMark(focus);
+  let hubGlowNow = heroHubGlow(focus);
   const stamp = document.createElement("canvas");
   const logos = new Map<string, HTMLImageElement>();
 
@@ -737,6 +763,8 @@ export function createNexus(options: {
       if (!a || !b) continue;
       const color = tintColor(theme, body.tint);
       const soon = body.role === "soon";
+      const guestCable = !focus && body.role === "chain";
+      const dashed = soon || guestCable;
       let from = a;
       if (body.role === "venue") {
         const { pw, ph } = venueBadge(body.label);
@@ -752,10 +780,16 @@ export function createNexus(options: {
       ctx.lineTo(b.x, b.y);
       ctx.strokeStyle = withAlpha(
         color,
-        soon ? (theme.dark ? 0.2 : 0.24) : theme.dark ? 0.3 : 0.34,
+        dashed
+          ? theme.dark
+            ? 0.2
+            : 0.24
+          : theme.dark
+            ? 0.3
+            : 0.34,
       );
-      ctx.lineWidth = soon ? 1.15 : 1.45;
-      ctx.setLineDash(soon ? [5, 6] : []);
+      ctx.lineWidth = dashed ? 1.15 : 1.45;
+      ctx.setLineDash(dashed ? [5, 6] : []);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -947,15 +981,21 @@ export function createNexus(options: {
     theme = readNexusTheme(options.host);
     if (!options.reduced) {
       time += dt;
+      const hubEase = 1 - Math.exp(-dt * HERO_LEAF_EASE);
       for (const chain of HERO_CHAINS) {
         const target = heroLeafR(chain, focus);
-        leafRNow[chain] = lerp(
-          leafRNow[chain],
-          target,
-          1 - Math.exp(-dt * HERO_LEAF_EASE),
-        );
+        leafRNow[chain] = lerp(leafRNow[chain], target, hubEase);
         if (Math.abs(leafRNow[chain] - target) < 0.2) leafRNow[chain] = target;
       }
+      const chainTarget = heroChainR(focus);
+      chainRNow = lerp(chainRNow, chainTarget, hubEase);
+      if (Math.abs(chainRNow - chainTarget) < 0.2) chainRNow = chainTarget;
+      const markTarget = heroHubMark(focus);
+      hubMarkNow = lerp(hubMarkNow, markTarget, hubEase);
+      if (Math.abs(hubMarkNow - markTarget) < 0.2) hubMarkNow = markTarget;
+      const glowTarget = heroHubGlow(focus);
+      hubGlowNow = lerp(hubGlowNow, glowTarget, hubEase);
+      if (Math.abs(hubGlowNow - glowTarget) < 0.2) hubGlowNow = glowTarget;
       for (const packet of packets) {
         const legs = Math.max(1, packet.path.length - 1);
         packet.t += (packet.speed * dt) / legs;
@@ -968,16 +1008,19 @@ export function createNexus(options: {
       for (const chain of HERO_CHAINS) {
         leafRNow[chain] = heroLeafR(chain, focus);
       }
+      chainRNow = heroChainR(focus);
+      hubMarkNow = heroHubMark(focus);
+      hubGlowNow = heroHubGlow(focus);
     }
-    const { cx, cy, scale, chainR } = layout();
-    const pos = placeAll(0, 0, chainR);
+    const { cx, cy, scale } = layout();
+    const pos = placeAll(0, 0, chainRNow);
 
     ctx.clearRect(0, 0, width, height);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
-    glow(0, 0, chainR * 1.12, theme.accent, theme.dark ? 0.13 : 0.08);
-    drawOrbit(0, 0, chainR, theme.accent, theme.dark ? 0.16 : 0.14);
+    glow(0, 0, chainRNow * 1.12, theme.accent, theme.dark ? 0.13 : 0.08);
+    drawOrbit(0, 0, chainRNow, theme.accent, theme.dark ? 0.16 : 0.14);
     for (const body of bodies) {
       if (body.role !== "chain") continue;
       const loc = pos.get(body.id);
@@ -1020,8 +1063,8 @@ export function createNexus(options: {
     }
 
     const pulse = options.reduced ? 1 : 1 + Math.sin(time * 2.1) * 0.05;
-    glow(0, 0, 88 * pulse, theme.accent, 0.24);
-    drawMark(0, 0, 68 * pulse);
+    glow(0, 0, hubGlowNow * pulse, theme.accent, 0.24);
+    drawMark(0, 0, hubMarkNow * pulse);
     ctx.font = "700 12px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1073,6 +1116,9 @@ export function createNexus(options: {
       for (const chain of HERO_CHAINS) {
         leafRNow[chain] = heroLeafR(chain, focus);
       }
+      chainRNow = heroChainR(focus);
+      hubMarkNow = heroHubMark(focus);
+      hubGlowNow = heroHubGlow(focus);
     }
     if (running) draw(0);
   }
