@@ -1,10 +1,17 @@
 "use client";
 
 import {
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
 } from "react";
 import { mediaSrc } from "@/lib/art";
+
+export function imageLoadState(img: HTMLImageElement | null): "pending" | "ready" | "failed" {
+  if (!img?.complete) return "pending";
+  return img.naturalWidth > 0 ? "ready" : "failed";
+}
 
 export function MediaSkeleton({ className = "" }: { className?: string }) {
   return (
@@ -30,6 +37,7 @@ export function MediaImage({
   ...rest
 }: MediaImageProps) {
   const src = mediaSrc(rawSrc, rawSrc);
+  const imgRef = useRef<HTMLImageElement>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState(src);
@@ -39,12 +47,19 @@ export function MediaImage({
     setFailed(false);
   }
 
+  useLayoutEffect(() => {
+    const state = imageLoadState(imgRef.current);
+    if (state === "ready") setReady(true);
+    else if (state === "failed") setFailed(true);
+  }, [src]);
+
   return (
     <>
       {failed ? null : (
         // Generated SVG, stored media, or CIP-30 wallet icons. Env is not required.
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={src}
           alt={alt}
           className={className}

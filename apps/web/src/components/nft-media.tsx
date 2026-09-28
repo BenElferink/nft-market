@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
@@ -36,6 +36,10 @@ function Poster({ src, className = "" }: { src: string; className?: string }) {
   );
 }
 
+function videoLoadState(video: HTMLVideoElement | null): boolean {
+  return !!video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+}
+
 function PendingVideo({
   src,
   name,
@@ -51,6 +55,7 @@ function PendingVideo({
   controls: boolean;
   poster: string;
 }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState(src);
   if (src !== loadedSrc) {
@@ -58,9 +63,14 @@ function PendingVideo({
     setReady(false);
   }
 
+  useLayoutEffect(() => {
+    if (videoLoadState(videoRef.current)) setReady(true);
+  }, [src]);
+
   return (
     <>
       <video
+        ref={videoRef}
         src={src}
         aria-label={name}
         className={`${fill} bg-background ${className}`}
@@ -78,7 +88,17 @@ function PendingVideo({
   );
 }
 
+function iframeLoadState(frame: HTMLIFrameElement | null): boolean {
+  if (!frame) return false;
+  try {
+    return frame.contentDocument?.readyState === "complete";
+  } catch {
+    return false;
+  }
+}
+
 function PendingIframe({ src, name, className }: { src: string; name: string; className: string }) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [loadedSrc, setLoadedSrc] = useState(src);
   if (src !== loadedSrc) {
@@ -86,9 +106,14 @@ function PendingIframe({ src, name, className }: { src: string; name: string; cl
     setReady(false);
   }
 
+  useLayoutEffect(() => {
+    if (iframeLoadState(frameRef.current)) setReady(true);
+  }, [src]);
+
   return (
     <>
       <iframe
+        ref={frameRef}
         src={src}
         title={name}
         sandbox="allow-scripts allow-popups-to-escape-sandbox"
