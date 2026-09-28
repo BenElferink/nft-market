@@ -73,12 +73,11 @@ export const NEXUS_VENUES = [
 export const HERO_CHAINS = ["midnight", "cardano", "layer"] as const;
 export type HeroChainId = (typeof HERO_CHAINS)[number];
 
-export const HERO_GUEST_PACKETS = 3;
 export const HERO_FOCUS_PACKETS = 5;
 export const HERO_PACKET_SPEED = 0.48;
 
 export function heroPacketSlots(focus: HeroChainId | null): number {
-  return focus ? HERO_FOCUS_PACKETS : HERO_GUEST_PACKETS;
+  return focus ? HERO_FOCUS_PACKETS : 0;
 }
 
 /** Even progress around the round trip so packets never bunch on a cable. */
@@ -260,8 +259,7 @@ export const HERO_ORBIT = {
   venue: -0.2,
 } as const;
 
-/** Guest rings. Shrunk rings after a wallet connects. */
-export const HERO_GUEST_UNKNOWNS = 5;
+/** Unknown desks on every chain until the wallet’s chain expands. */
 export const HERO_SHRUNK_UNKNOWNS = 3;
 
 export function heroUnknownCount(
@@ -269,14 +267,14 @@ export function heroUnknownCount(
   focus: HeroChainId | null,
 ): number {
   if (focus === chainId) return 0;
-  return focus === null ? HERO_GUEST_UNKNOWNS : HERO_SHRUNK_UNKNOWNS;
+  return HERO_SHRUNK_UNKNOWNS;
 }
 
-/** Guest: traffic on every chain. Connected: only the wallet’s chain. */
+/** Guest: no traffic. Connected: only the wallet’s chain. */
 export function heroTrafficChains(
   focus: HeroChainId | null,
 ): readonly HeroChainId[] {
-  return focus ? [focus] : HERO_CHAINS;
+  return focus ? [focus] : [];
 }
 
 export function heroFocusChain(
@@ -299,7 +297,7 @@ export type HeroDeskSpec = {
   role: "venue" | "soon";
 };
 
-/** Named desks only on the connected chain; others keep guest or shrunk unknowns. */
+/** Named desks only on the connected chain; others keep compact unknowns. */
 export function heroDesksForChain(
   chainId: HeroChainId,
   focus: HeroChainId | null,
@@ -333,14 +331,14 @@ export const HERO_DESIGN = {
 } as const;
 
 /**
- * Guest and the connected chain use the full desk ring. Unrelated chains
- * compress until that wallet is the one in session.
+ * Only the connected chain uses the full desk ring. Guest and unrelated chains
+ * stay compact until that wallet is the one in session.
  */
 export function heroLeafR(
   chainId: HeroChainId,
   focus: HeroChainId | null,
 ): number {
-  if (focus === null || focus === chainId) return HERO_DESIGN.leafR;
+  if (focus === chainId) return HERO_DESIGN.leafR;
   return HERO_DESIGN.soonLeafR;
 }
 

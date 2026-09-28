@@ -6,8 +6,6 @@ import {
   HERO_CHAINS,
   HERO_DESIGN,
   HERO_FOCUS_PACKETS,
-  HERO_GUEST_PACKETS,
-  HERO_GUEST_UNKNOWNS,
   HERO_HUB_KEEPOUT,
   HERO_ORBIT,
   HERO_PACKET_SPEED,
@@ -98,7 +96,8 @@ describe("hero nexus math", () => {
   it("animates Aggro ↔ a traffic chain ↔ that chain’s desks", () => {
     const guest = heroTrafficChains(null);
     const cardano = heroTrafficChains("cardano");
-    expect(isLiveTxHop("aggro", "cardano", guest)).toBe(true);
+    expect(guest).toEqual([]);
+    expect(isLiveTxHop("aggro", "cardano", guest)).toBe(false);
     expect(isLiveTxHop("cardano", "jpg", cardano)).toBe(true);
     expect(isLiveTxHop("jpg", "cardano", cardano)).toBe(true);
     expect(isLiveTxHop("cardano", "tokhun", cardano)).toBe(true);
@@ -109,12 +108,12 @@ describe("hero nexus math", () => {
     expect(isLiveTxHop("cardano", HERO_AGGRO_DESK, cardano)).toBe(true);
     expect(isLiveTxHop("aggro", HERO_AGGRO_DESK, cardano)).toBe(false);
     expect(isLiveTxHop("aggro", "jpg", cardano)).toBe(false);
-    expect(isLiveTxHop("aggro", "midnight", guest)).toBe(true);
-    expect(isLiveTxHop("midnight", "midnight-soon-0", guest)).toBe(true);
-    expect(isLiveTxHop("layer", "aggro", guest)).toBe(true);
+    expect(isLiveTxHop("aggro", "midnight", guest)).toBe(false);
+    expect(isLiveTxHop("midnight", "midnight-soon-0", guest)).toBe(false);
+    expect(isLiveTxHop("layer", "aggro", guest)).toBe(false);
     expect(isLiveTxHop("aggro", "midnight", cardano)).toBe(false);
     expect(isLiveTxHop("midnight", "midnight-soon-0", cardano)).toBe(false);
-    expect(isLiveTxHop("cardano", "cardano-soon-0", guest)).toBe(true);
+    expect(isLiveTxHop("cardano", "cardano-soon-0", guest)).toBe(false);
   });
 
   it("sends each packet Aggro → Cardano → a desk → Cardano → Aggro", () => {
@@ -170,25 +169,24 @@ describe("hero nexus math", () => {
     expect(hopTrafficTint("midnight", "midnight-soon-0")).toBe("midnight");
   });
 
-  it("spaces five unknown desks around every chain until a wallet connects", () => {
-    expect(HERO_GUEST_UNKNOWNS).toBe(5);
+  it("spaces three compact unknown desks around every chain until a wallet connects", () => {
     expect(HERO_SHRUNK_UNKNOWNS).toBe(3);
-    const step = (Math.PI * 2) / HERO_GUEST_UNKNOWNS;
-    const angles = [0, 1, 2, 3, 4].map((index) =>
-      evenRingAngle(index, HERO_GUEST_UNKNOWNS),
+    const step = (Math.PI * 2) / HERO_SHRUNK_UNKNOWNS;
+    const angles = [0, 1, 2].map((index) =>
+      evenRingAngle(index, HERO_SHRUNK_UNKNOWNS),
     );
     for (let i = 1; i < angles.length; i += 1) {
       expect(angles[i]! - angles[i - 1]!).toBeCloseTo(step);
     }
     for (const chain of HERO_CHAINS) {
-      expect(heroUnknownCount(chain, null)).toBe(HERO_GUEST_UNKNOWNS);
+      expect(heroUnknownCount(chain, null)).toBe(HERO_SHRUNK_UNKNOWNS);
       const desks = heroDesksForChain(chain, null);
-      expect(desks).toHaveLength(HERO_GUEST_UNKNOWNS);
+      expect(desks).toHaveLength(HERO_SHRUNK_UNKNOWNS);
       expect(desks.every((desk) => desk.role === "soon" && desk.label === "?")).toBe(
         true,
       );
       expect(desks.map((desk) => desk.id)).toEqual(
-        [0, 1, 2, 3, 4].map((index) => heroSoonDeskId(chain, index)),
+        [0, 1, 2].map((index) => heroSoonDeskId(chain, index)),
       );
     }
   });
@@ -205,9 +203,9 @@ describe("hero nexus math", () => {
     expect(heroDesksForChain("midnight", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
     expect(heroDesksForChain("layer", "cardano")).toHaveLength(HERO_SHRUNK_UNKNOWNS);
     expect(heroDesksForChain("midnight", "midnight")).toEqual([]);
-    expect(heroLeafR("cardano", null)).toBe(HERO_DESIGN.leafR);
-    expect(heroLeafR("midnight", null)).toBe(HERO_DESIGN.leafR);
-    expect(heroLeafR("layer", null)).toBe(HERO_DESIGN.leafR);
+    expect(heroLeafR("cardano", null)).toBe(HERO_DESIGN.soonLeafR);
+    expect(heroLeafR("midnight", null)).toBe(HERO_DESIGN.soonLeafR);
+    expect(heroLeafR("layer", null)).toBe(HERO_DESIGN.soonLeafR);
     expect(heroLeafR("cardano", "cardano")).toBe(HERO_DESIGN.leafR);
     expect(heroLeafR("midnight", "cardano")).toBe(HERO_DESIGN.soonLeafR);
     expect(heroLeafR("layer", "cardano")).toBe(HERO_DESIGN.soonLeafR);
@@ -216,9 +214,8 @@ describe("hero nexus math", () => {
   });
 
   it("keeps parallel packets evenly spaced on a chain", () => {
-    expect(HERO_GUEST_PACKETS).toBe(3);
     expect(HERO_FOCUS_PACKETS).toBe(5);
-    expect(heroPacketSlots(null)).toBe(3);
+    expect(heroPacketSlots(null)).toBe(0);
     expect(heroPacketSlots("cardano")).toBe(5);
     expect(HERO_PACKET_SPEED).toBeGreaterThan(0.3);
     const gap = (times: number[]) => {
@@ -237,10 +234,10 @@ describe("hero nexus math", () => {
         expect(Math.min(local, 1 - local)).toBeGreaterThanOrEqual(0.08);
       }
     }
-    expect([...heroTrafficChains(null)]).toEqual([...HERO_CHAINS]);
+    expect([...heroTrafficChains(null)]).toEqual([]);
     expect([...heroTrafficChains("cardano")]).toEqual(["cardano"]);
     expect([...heroTrafficChains("midnight")]).toEqual(["midnight"]);
-    expect(isLiveTxHop("aggro", "layer", heroTrafficChains(null))).toBe(true);
+    expect(isLiveTxHop("aggro", "layer", heroTrafficChains(null))).toBe(false);
     expect(isLiveTxHop("aggro", "layer", heroTrafficChains("cardano"))).toBe(false);
   });
 

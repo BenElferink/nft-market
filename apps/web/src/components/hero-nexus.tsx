@@ -18,7 +18,7 @@ function heroChainLabel(chain: HeroChainId): string {
 
 function nexusCaption(focus: HeroChainId | null): string {
   if (!focus) {
-    return "Aggro sits at the center. Unknown desks orbit Midnight, Cardano, and future Cardano layers.";
+    return "Aggro sits at the center. Compact unknown desks orbit Midnight, Cardano, and future layers until a wallet connects.";
   }
   const others = HERO_CHAINS.filter((chain) => chain !== focus).map(heroChainLabel);
   return `Aggro sits at the center. ${heroChainLabel(focus)} venues trade through it. ${others[0]} and ${others[1]} stay compact.`;
