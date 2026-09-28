@@ -127,6 +127,9 @@ export function assetNameStem(name: string): string {
 
 function peelAssetSuffix(stem: string, hadEdition: boolean): string {
   const rules: RegExp[] = [
+    /\s*#\s*\d+\s*\/\s*\d+\b/u,
+    /\s*\[\s*#\s*\d+\s*\]/u,
+    /\s*\[\s*\]\s*$/u,
     /\s*#\s*\d+\b/u,
     /\s+\d+\s*\/\s*\d+\s*$/u,
     /\s+[+-]?\d+\s*[, ]\s*[+-]?\d+\s*$/u,

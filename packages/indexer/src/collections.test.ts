@@ -139,6 +139,8 @@ describe("collection titles from asset names", () => {
     expect(assetNameStem("Charli3 Cuties #0007")).toBe("Charli3 Cuties");
     expect(assetNameStem("MedicUkraine2022 #004 NFT")).toBe("MedicUkraine2022");
     expect(assetNameStem("MedicUkraine2022 #013 cNFT")).toBe("MedicUkraine2022");
+    expect(assetNameStem("Monster Corp. [#0009]")).toBe("Monster Corp.");
+    expect(assetNameStem("Dorian Nakamoto #10/32")).toBe("Dorian Nakamoto");
   });
 
   it("trims indexes and coordinates even when only one asset is named", () => {
