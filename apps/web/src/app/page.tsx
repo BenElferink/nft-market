@@ -11,7 +11,7 @@ import { ListingExplorer } from "@/components/catalog-desks";
 import { HeroBand } from "@/components/hero-band";
 import { HomeCollectionsDesk } from "@/components/home-collections-desk";
 import { TopSoldDesk } from "@/components/top-sold-desk";
-import { ActivityToggle, GlobalActivityFeed } from "@/components/activity-drawer";
+import { ActivityToggle } from "@/components/activity-drawer";
 import { SiteActions } from "@/components/wordmark";
 import { catalogForShell } from "@/lib/catalog-shell";
 
@@ -37,7 +37,9 @@ export default async function HomePage() {
     }),
   };
   const mintImages = await loadLatestMintImages(
-    Object.values(collectionWindows).flatMap((rows) => rows.map((row) => row.collection)),
+    Object.values(collectionWindows).flatMap((rows) =>
+      rows.map((row) => row.collection),
+    ),
   );
 
   return (
@@ -63,12 +65,14 @@ export default async function HomePage() {
         </div>
         <dl className="mt-8 flex flex-wrap gap-2">
           <span className="chip">
-            {compactNumber(catalog.listingCount ?? catalog.listings.length)} listings
+            {compactNumber(catalog.listingCount ?? catalog.listings.length)}{" "}
+            listings
           </span>
           <span className="chip">
             {compactNumber(
               catalog.collectionBidCount ??
-                catalog.offers.filter((offer) => offer.kind === "collection").length,
+                catalog.offers.filter((offer) => offer.kind === "collection")
+                  .length,
             )}{" "}
             collection bids
           </span>
@@ -77,7 +81,10 @@ export default async function HomePage() {
 
       <TopSoldDesk windows={windows} />
 
-      <HomeCollectionsDesk windows={collectionWindows} mintImages={mintImages} />
+      <HomeCollectionsDesk
+        windows={collectionWindows}
+        mintImages={mintImages}
+      />
 
       <section>
         <div className="mb-4">
@@ -92,23 +99,6 @@ export default async function HomePage() {
           columns={{ min: 2, mid: 3, max: 5 }}
           height="42rem"
         />
-      </section>
-
-      <section data-testid="home-activity" className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-xl font-semibold tracking-tight">
-              Recent activity
-            </h2>
-            <p className="mt-1 max-w-lg text-sm text-muted">
-              Lists, unlists, price updates, sales, and bids across every collection.
-            </p>
-          </div>
-          <ActivityToggle className="btn-ghost px-3 py-1.5 text-sm">
-            Full
-          </ActivityToggle>
-        </div>
-        <GlobalActivityFeed />
       </section>
     </div>
   );
