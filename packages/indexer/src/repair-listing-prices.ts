@@ -1,4 +1,12 @@
-import { venueFromAddress, type Listing, type Venue } from "@aggro/types";
+import {
+  CNFTIO_ADDRESSES,
+  FLIPR_ADDRESSES,
+  GENESISHOUSE_ADDRESSES,
+  TOKHUN_ADDRESSES,
+  venueFromAddress,
+  type Listing,
+  type Venue,
+} from "@aggro/types";
 import { loadIndexerEnv } from "./load-env.ts";
 import { indexerConfig } from "./config.ts";
 import {
@@ -13,14 +21,19 @@ import {
 } from "./blockfrost.ts";
 import { applyAssetCache } from "./catalog-sync.ts";
 import { buildHomeRollup } from "./home.ts";
-import { fetchKupoDatum, kupoConfig } from "./kupo.ts";
+import {
+  fetchKupoDatum,
+  fetchUnspentMatches,
+  kupoConfig,
+  matchesToUtxos,
+  type KupoConfig,
+} from "./kupo.ts";
 import {
   countCollectionBids,
   countDocs,
   deleteListings,
   fetchAssetMetas,
   fetchCollections,
-  fetchListingDocs,
   fetchRecentListings,
   fetchRecentOffers,
   fetchRecentSales,
@@ -38,6 +51,12 @@ import { resolveChain } from "@aggro/types";
 loadIndexerEnv();
 
 const REPAIR_VENUES: Venue[] = ["flipr", "cnftio", "genesishouse", "tokhun"];
+const VENUE_ADDRESSES = [
+  ...FLIPR_ADDRESSES,
+  ...CNFTIO_ADDRESSES,
+  ...GENESISHOUSE_ADDRESSES,
+  ...TOKHUN_ADDRESSES,
+] as const;
 const SUSPECT_MAX_LOVELACE = 5_000_000n;
 
 type BfOutput = {
@@ -56,16 +75,17 @@ type BfTxUtxosFull = {
 type RepairResult = {
   id: string;
   venue: Venue;
-  action: "updated" | "deleted" | "unchanged" | "failed";
+  action: "updated" | "deleted" | "unchanged" | "failed" | "inserted";
   beforeAda?: number;
   afterAda?: number;
   error?: string;
 };
 
-function parseArgs(): { dryRun: boolean; allVenueRows: boolean } {
+function parseArgs(): { dryRun: boolean; allVenueRows: boolean; resyncOnly: boolean } {
   const dryRun = process.argv.includes("--dry-run");
   const allVenueRows = process.argv.includes("--all");
-  return { dryRun, allVenueRows };
+  const resyncOnly = !process.argv.includes("--repair-existing");
+  return { dryRun, allVenueRows, resyncOnly };
 }
 
 function suspectPrice(doc: ListingDoc): boolean {
@@ -74,6 +94,10 @@ function suspectPrice(doc: ListingDoc): boolean {
   } catch {
     return true;
   }
+}
+
+function utxoKey(txHash: string, index: number): string {
+  return `${txHash}#${index}`;
 }
 
 async function firestore() {
@@ -104,18 +128,9 @@ async function loadRepairTargets(allVenueRows: boolean): Promise<ListingDoc[]> {
   return out;
 }
 
-async function outputStillUnspent(
-  bfCfg: BlockfrostConfig,
-  address: string,
-  txHash: string,
-  outputIndex: number,
-): Promise<boolean> {
-  const row = await bf<{ address?: string } | null>(
-    bfCfg,
-    `/addresses/${address}/utxos/${txHash}/${outputIndex}`,
-    null,
-  );
-  return Boolean(row?.address);
+async function unspentKeysForAddress(kupo: KupoConfig, address: string): Promise<Set<string>> {
+  const matches = await fetchUnspentMatches(kupo, address);
+  return new Set(matches.map((match) => utxoKey(match.transaction_id, match.output_index)));
 }
 
 async function fetchListingUtxo(
@@ -148,7 +163,6 @@ async function decodeListingAtUtxo(
     if (kupo) {
       datum = await fetchKupoDatum(kupo, utxo.data_hash, cache, bfCfg);
     } else {
-      const { fetchBlockfrostDatumCbor } = await import("./blockfrost.ts");
       datum = await fetchBlockfrostDatumCbor(bfCfg, utxo.data_hash);
     }
   }
@@ -156,14 +170,73 @@ async function decodeListingAtUtxo(
     ...utxo,
     ...(datum ? { inline_datum: datum } : {}),
   };
-  const venue = venueFromAddress(utxo.address);
-  if (!venue) return null;
+  if (!venueFromAddress(utxo.address)) return null;
   return listingFromUtxo(withDatum, utxo.address).listing ?? null;
+}
+
+async function persistDecodedListings(
+  listings: Listing[],
+  runId: string,
+  dryRun: boolean,
+): Promise<number> {
+  if (dryRun || listings.length === 0) return listings.length;
+  const chain = "cardano" as const;
+  const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
+  const docs = listings.map((listing) => {
+    const cached = metas.get(listing.asset.unit.toLowerCase());
+    const withMeta = applyAssetCache(listing, cached);
+    return listingDocFrom(withMeta, runId, !cached?.complete);
+  });
+  await persistListings(docs);
+  return docs.length;
+}
+
+async function resyncVenueListings(
+  kupo: KupoConfig,
+  bfCfg: BlockfrostConfig,
+  runId: string,
+  dryRun: boolean,
+): Promise<RepairResult[]> {
+  const results: RepairResult[] = [];
+  for (const address of VENUE_ADDRESSES) {
+    const venue = venueFromAddress(address);
+    if (!venue || !REPAIR_VENUES.includes(venue)) continue;
+    const matches = await fetchUnspentMatches(kupo, address);
+    const utxos = await matchesToUtxos(kupo, matches, bfCfg);
+    const listings: Listing[] = [];
+    for (const utxo of utxos) {
+      const decoded = listingFromUtxo(utxo, address);
+      if (decoded.listing) listings.push({ ...decoded.listing, chain: "cardano" });
+    }
+    if (!dryRun) {
+      await persistDecodedListings(listings, runId, false);
+    }
+    for (const listing of listings) {
+      results.push({
+        id: listing.id,
+        venue: listing.venue,
+        action: "inserted",
+        afterAda: Number(listing.priceLovelace) / 1e6,
+      });
+    }
+    console.log(
+      JSON.stringify({
+        phase: "resync",
+        address: address.slice(0, 24),
+        venue,
+        unspent: matches.length,
+        decoded: listings.length,
+      }),
+    );
+  }
+  return results;
 }
 
 async function repairOne(
   doc: ListingDoc,
   bfCfg: BlockfrostConfig,
+  kupo: KupoConfig,
+  unspentByAddress: Map<string, Set<string>>,
   runId: string,
   cache: Map<string, string | null>,
   dryRun: boolean,
@@ -176,8 +249,12 @@ async function repairOne(
       if (!dryRun) await deleteListings([doc.id], doc.chain);
       return { id: doc.id, venue: doc.venue, action: "deleted", beforeAda, error: "output missing" };
     }
-    const live = await outputStillUnspent(bfCfg, utxo.address, txHash, index);
+    let live = unspentByAddress.get(utxo.address);
     if (!live) {
+      live = await unspentKeysForAddress(kupo, utxo.address);
+      unspentByAddress.set(utxo.address, live);
+    }
+    if (!live.has(utxoKey(txHash, index))) {
       if (!dryRun) await deleteListings([doc.id], doc.chain);
       return { id: doc.id, venue: doc.venue, action: "deleted", beforeAda, error: "utxo spent" };
     }
@@ -193,7 +270,6 @@ async function repairOne(
     if (dryRun) {
       return { id: doc.id, venue: doc.venue, action: "updated", beforeAda, afterAda };
     }
-    const previous = new Map([[doc.id, doc]]);
     const metas = await fetchAssetMetas([decoded.asset.unit], doc.chain);
     const merged = applyAssetCache(
       applyCachedMetadata(decoded, listingFromDoc(doc), metas.get(decoded.asset.unit.toLowerCase())),
@@ -251,12 +327,13 @@ async function refreshHome(): Promise<void> {
 
 async function main() {
   if (!firebaseConfigured()) throw new Error("Firebase admin env is not configured");
+  const kupo = kupoConfig();
+  if (!kupo) throw new Error("KUPO_URL is not configured");
   const bfCfg = indexerConfig();
   if (!bfCfg) throw new Error("BLOCKFROST_PROJECT_ID_* is not configured");
-  const { dryRun, allVenueRows } = parseArgs();
+  const { dryRun, allVenueRows, resyncOnly } = parseArgs();
   const run = await fetchRun("cardano");
   const runId = run?.runId ?? `repair-${Date.now()}`;
-  const targets = await loadRepairTargets(allVenueRows);
   const cache = new Map<string, string | null>();
   const results: RepairResult[] = [];
 
@@ -265,27 +342,35 @@ async function main() {
       {
         dryRun,
         runId,
-        targets: targets.length,
+        mode: resyncOnly ? "resync" : "resync+repair-existing",
         venues: REPAIR_VENUES,
-        suspectOnly: !allVenueRows,
       },
       null,
       2,
     ),
   );
 
-  await mapPool(targets, 6, async (doc) => {
-    results.push(await repairOne(doc, bfCfg, runId, cache, dryRun));
-  });
+  results.push(...(await resyncVenueListings(kupo, bfCfg, runId, dryRun)));
+
+  if (!resyncOnly) {
+    const targets = await loadRepairTargets(allVenueRows);
+    const unspentByAddress = new Map<string, Set<string>>();
+    await mapPool(targets, 4, async (doc) => {
+      results.push(
+        await repairOne(doc, bfCfg, kupo, unspentByAddress, runId, cache, dryRun),
+      );
+    });
+  }
 
   const summary = {
+    inserted: results.filter((row) => row.action === "inserted").length,
     updated: results.filter((row) => row.action === "updated").length,
     deleted: results.filter((row) => row.action === "deleted").length,
     unchanged: results.filter((row) => row.action === "unchanged").length,
     failed: results.filter((row) => row.action === "failed").length,
   };
 
-  if (!dryRun && (summary.updated > 0 || summary.deleted > 0)) {
+  if (!dryRun && (summary.inserted > 0 || summary.updated > 0 || summary.deleted > 0)) {
     await refreshHome();
   }
 
@@ -294,6 +379,7 @@ async function main() {
       {
         summary,
         samples: {
+          inserted: results.filter((row) => row.action === "inserted").slice(0, 10),
           updated: results.filter((row) => row.action === "updated").slice(0, 10),
           deleted: results.filter((row) => row.action === "deleted").slice(0, 10),
           failed: results.filter((row) => row.action === "failed").slice(0, 10),

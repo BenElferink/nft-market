@@ -87,13 +87,20 @@ pnpm exec tsx packages/indexer/src/audit-firestore.ts
 
 Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`) from `.env` or Vercel. The script prints JSON: asset/collection counts, home rollup vs DB listing totals, `assetCount` mismatches, and pause run state (leases, cursors). It is read-only.
 
-After deploying the datum-resolution fix, re-decode suspect marketplace listings in production:
+After deploying the datum-resolution fix, re-sync live marketplace listings from Kupo (default) or patch existing Firestore rows:
 
 ```bash
+# Re-index all unspent Flipr / CNFT.io / Genesis House / Tokhun listings with correct prices
 pnpm exec tsx packages/indexer/src/repair-listing-prices.ts
+
+# Also walk existing Firestore rows (uses Kupo for spent checks, not Blockfrost script lookups)
+pnpm exec tsx packages/indexer/src/repair-listing-prices.ts --repair-existing
+
+# Preview only
+pnpm exec tsx packages/indexer/src/repair-listing-prices.ts --dry-run
 ```
 
-By default this targets Flipr, CNFT.io, Genesis House, and Tokhun listings under 5 ₳ (likely min-ADA fallbacks). Pass `--all` to re-decode every listing for those venues. Use `--dry-run` to preview changes without writing Firestore.
+By default this re-scans unspent UTxOs at each affected venue address. Pass `--repair-existing` to also update/delete stored rows under 5 ₳ for those venues.
 
 ---
 
