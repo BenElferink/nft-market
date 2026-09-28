@@ -53,22 +53,21 @@ function qtyOf(unit: string, assets: Array<{ unit: string; quantity: string }>):
 /** Largest wallet holder in these UTxOs. Script outputs contribute their datum seller. */
 export function holderFromUtxos(unit: string, utxos: RawUtxo[]): AssetHolder | null {
   let best: { address: string; qty: bigint } | null = null;
-  const consider = (address: string | undefined, qty: bigint) => {
-    if (!address || qty <= 0n) return;
-    if (!best || qty > best.qty) best = { address, qty };
-  };
   for (const utxo of utxos) {
     const qty = qtyOf(unit, utxo.assets);
     if (qty <= 0n) continue;
     const wallet = walletOwnerAddress(utxo.address);
+    let address: string | undefined;
     if (wallet) {
-      consider(wallet, qty);
-      continue;
+      address = wallet;
+    } else {
+      const venue = venueFromAddress(utxo.address);
+      if (!venue) continue;
+      const listing = adapters[venue].decodeListing(utxo);
+      address = walletOwnerAddress(listing?.seller);
     }
-    const venue = venueFromAddress(utxo.address);
-    if (!venue) continue;
-    const listing = adapters[venue].decodeListing(utxo);
-    consider(walletOwnerAddress(listing?.seller), qty);
+    if (!address) continue;
+    if (!best || qty > best.qty) best = { address, qty };
   }
   return best ? toHolder(best.address) : null;
 }
