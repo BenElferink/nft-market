@@ -756,7 +756,7 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   mask-size: 100% 100%;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .hero-nexus {
     min-height: 100%;
   }

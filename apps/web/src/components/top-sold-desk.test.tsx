@@ -44,6 +44,7 @@ describe("TopSoldDesk", () => {
     expect(screen.getByTestId("top-sold-carousel")).toHaveClass("sale-carousel");
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
     expect(screen.getByTestId("sale-sold-at")).toHaveClass("uppercase", "text-muted");
+    expect(screen.getByTestId("sale-sold-at")).toHaveTextContent(/ago$/);
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");

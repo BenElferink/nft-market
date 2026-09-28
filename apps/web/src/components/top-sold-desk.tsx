@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Sale } from "@aggro/types";
 import { assetPath, matchesChain } from "@aggro/types";
-import { formatAda } from "@aggro/tx";
+import { formatAda, formatAgo } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
 import { VenueFilter } from "@/components/venue-filter";
@@ -30,8 +30,8 @@ const ROTATE_MS = 5500;
 
 function soldLabel(soldAt: string): string {
   const at = Date.parse(soldAt);
-  if (!Number.isFinite(at)) return "Sold";
-  return new Date(at).toISOString().slice(0, 10);
+  if (!Number.isFinite(at)) return "recently";
+  return formatAgo(at);
 }
 
 function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showChain: boolean }) {

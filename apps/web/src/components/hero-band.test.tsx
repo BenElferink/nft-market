@@ -41,15 +41,15 @@ describe("HeroBand", () => {
       </HeroBand>,
     );
     const section = container.querySelector("section");
-    expect(section).toHaveClass("min-h-[30rem]", "lg:min-h-[52rem]");
+    expect(section).toHaveClass("min-h-[30rem]", "md:min-h-[52rem]");
     expect(container.querySelector(".hero-stage")).toHaveClass(
       "h-[30rem]",
       "-mx-4",
       "w-[calc(100%+2rem)]",
-      "lg:w-[76%]",
+      "md:w-[76%]",
     );
     expect(screen.getByRole("heading", { name: "One feed." }).parentElement).toHaveClass(
-      "lg:w-[28%]",
+      "md:w-[28%]",
     );
     expect(screen.getByTestId("hero-nexus")).toBeInTheDocument();
   });
