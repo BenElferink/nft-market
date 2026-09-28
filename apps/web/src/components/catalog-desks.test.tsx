@@ -280,7 +280,7 @@ describe("AssetExplorer", () => {
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
-    expect(screen.getByText("Sort & attributes")).toHaveClass("uppercase");
+    expect(screen.getByText("Attributes")).toHaveClass("uppercase");
     expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary");
   });

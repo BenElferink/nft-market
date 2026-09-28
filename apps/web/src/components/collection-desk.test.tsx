@@ -123,6 +123,32 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
   });
 
+  it("uses one filters drawer on assets with venue, sort, and attributes together", async () => {
+    renderDesk(
+      [],
+      [
+        listing({
+          traits: [{ trait: "Class", value: "Scout" }],
+        }),
+        listing({
+          id: "t2",
+          name: "Bravo",
+          venue: "jpg-v3",
+          priceLovelace: "120000000",
+          traits: [{ trait: "Class", value: "Captain" }],
+        }),
+      ],
+    );
+    expect(screen.getAllByTestId("asset-filters-open")).toHaveLength(1);
+    expect(screen.queryByTestId("collection-venue-filters-open")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
+    expect(screen.getByTestId("venue-filter-wrap")).toBeInTheDocument();
+    expect(screen.getByTestId("asset-trait-Class")).toBeInTheDocument();
+    expect(screen.getByTestId("asset-sort")).toBeInTheDocument();
+    expect(screen.queryByTestId("collection-venue-filters-drawer")).not.toBeInTheDocument();
+  });
+
   it("shows the X button only when the collection handle is not the platform default", () => {
     render(
       <ToastProvider>

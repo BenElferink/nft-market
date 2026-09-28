@@ -98,6 +98,7 @@ export function CollectionDesk({
   const [tab, setTab] = useState<Tab>("assets");
   const [activityOpen, setActivityOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [assetActiveFilters, setAssetActiveFilters] = useState(0);
   const [venue, setVenue] = useState<Venue | undefined>();
   const [pending, setPending] = useState<Pending | null>(null);
   const filteredListings = useMemo(
@@ -231,6 +232,7 @@ export function CollectionDesk({
               data-active={tab === id && !activityOpen}
               onClick={() => {
                 setActivityOpen(false);
+                setFiltersOpen(false);
                 setTab(id);
               }}
             >
@@ -250,25 +252,32 @@ export function CollectionDesk({
         </div>
         <FilterButton
           onClick={() => setFiltersOpen(true)}
-          activeCount={venue ? 1 : 0}
-          testId="collection-venue-filters-open"
+          activeCount={tab === "assets" ? assetActiveFilters : venue ? 1 : 0}
+          testId={tab === "assets" ? "asset-filters-open" : "collection-venue-filters-open"}
         />
       </div>
 
-      <FilterDrawer
-        open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-        testId="collection-venue-filters-drawer"
-        clearDisabled={!venue}
-        onClear={() => setVenue(undefined)}
-      >
-        <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
-      </FilterDrawer>
+      {tab === "assets" ? null : (
+        <FilterDrawer
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          testId="collection-venue-filters-drawer"
+          clearDisabled={!venue}
+          onClear={() => setVenue(undefined)}
+        >
+          <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
+        </FilterDrawer>
+      )}
 
       {tab === "assets" ? (
         <AssetExplorer
           listings={filteredListings}
           showMigrate
+          venue={venue}
+          onVenueChange={setVenue}
+          filtersOpen={filtersOpen}
+          onFiltersOpenChange={setFiltersOpen}
+          onActiveFiltersChange={setAssetActiveFilters}
           onBuy={(item) => setPending({ kind: "buy", listing: item })}
         />
       ) : null}

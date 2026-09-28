@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -11,7 +11,7 @@ import { ChainFilter, useChainFilter } from "@/components/chain-filter";
 import { useFeedChainFilter, useFeedRange, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
-import { FilterButton, FilterDrawer, TimeRangeFilter } from "@/components/filter-drawer";
+import { FilterButton, FilterDrawer, FilterDrawerSection, TimeRangeFilter } from "@/components/filter-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
 import {
   ASSET_SORTS,
@@ -186,15 +186,6 @@ export function CollectionExplorer({
       >
         <ChainFilter value={chain} onChange={setChain} stacked />
         <ToolSelect
-          label="Sort"
-          value={sort}
-          onChange={(value) => setSort(value as CollectionSort)}
-          options={COLLECTION_SORTS}
-          testId="collection-sort"
-          stacked
-        />
-        <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" stacked />
-        <ToolSelect
           label="Policy"
           value={policy}
           onChange={(value) => setPolicy(value as PolicyFilter)}
@@ -202,6 +193,17 @@ export function CollectionExplorer({
           testId="collection-policy-filter"
           stacked
         />
+        <FilterDrawerSection>
+          <ToolSelect
+            label="Sort"
+            value={sort}
+            onChange={(value) => setSort(value as CollectionSort)}
+            options={COLLECTION_SORTS}
+            testId="collection-sort"
+            stacked
+          />
+          <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" stacked />
+        </FilterDrawerSection>
       </FilterDrawer>
       <VirtualGrid
         items={visible}
@@ -225,17 +227,33 @@ export function AssetExplorer({
   listings,
   showMigrate,
   onBuy,
+  venue,
+  onVenueChange,
+  filtersOpen: filtersOpenProp,
+  onFiltersOpenChange,
+  onActiveFiltersChange,
+  filterButtonTestId = "asset-filters-open",
 }: {
   listings: Listing[];
   showMigrate?: boolean;
   onBuy?: (listing: Listing) => void;
+  venue?: Venue;
+  onVenueChange?: (venue: Venue | undefined) => void;
+  filtersOpen?: boolean;
+  onFiltersOpenChange?: (open: boolean) => void;
+  onActiveFiltersChange?: (count: number) => void;
+  filterButtonTestId?: string;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<AssetSort>("price");
   const [dir, setDir] = useState<SortDir>("asc");
   const [traits, setTraits] = useState<Record<string, string>>({});
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpenLocal, setFiltersOpenLocal] = useState(false);
   const [facetQuery, setFacetQuery] = useState("");
+  const filtersOpen = filtersOpenProp ?? filtersOpenLocal;
+  const setFiltersOpen = onFiltersOpenChange ?? setFiltersOpenLocal;
+  const showVenueFilter = onVenueChange !== undefined;
+  const externalFilterControl = onFiltersOpenChange !== undefined;
   const deferred = useDeferredValue(query);
   const facets = useMemo(() => traitFacets(listings), [listings]);
   const visible = useMemo(
@@ -243,7 +261,17 @@ export function AssetExplorer({
     [listings, deferred, traits, sort, dir],
   );
   const traitCount = Object.values(traits).filter(Boolean).length;
-  const activeFilters = [sort !== "price", dir !== "asc", traitCount > 0].filter(Boolean).length;
+  const activeFilters = [
+    sort !== "price",
+    dir !== "asc",
+    traitCount > 0,
+    showVenueFilter && venue !== undefined,
+  ].filter(Boolean).length;
+  const hasFiltersAboveSort = showVenueFilter || facets.length > 0;
+
+  useEffect(() => {
+    onActiveFiltersChange?.(activeFilters);
+  }, [activeFilters, onActiveFiltersChange]);
   const shownFacets = useMemo(() => {
     const needle = facetQuery.trim().toLowerCase();
     if (!needle) return facets;
@@ -268,6 +296,7 @@ export function AssetExplorer({
     setDir("asc");
     setTraits({});
     setFacetQuery("");
+    if (showVenueFilter) onVenueChange(undefined);
   }
 
   return (
@@ -277,31 +306,27 @@ export function AssetExplorer({
         onQuery={setQuery}
         placeholder="Search assets"
         actions={
-          <FilterButton
-            onClick={() => setFiltersOpen(true)}
-            activeCount={activeFilters}
-            testId="asset-filters-open"
-          />
+          externalFilterControl ? undefined : (
+            <FilterButton
+              onClick={() => setFiltersOpen(true)}
+              activeCount={activeFilters}
+              testId={filterButtonTestId}
+            />
+          )
         }
       />
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         title="Filters"
-        kicker={facets.length > 0 ? "Sort & attributes" : "Sort"}
+        kicker={facets.length > 0 ? "Attributes" : undefined}
         testId="asset-filters-drawer"
         clearDisabled={activeFilters === 0}
         onClear={clearFilters}
       >
-        <ToolSelect
-          label="Sort"
-          value={sort}
-          onChange={(value) => setSort(value as AssetSort)}
-          options={ASSET_SORTS}
-          testId="asset-sort"
-          stacked
-        />
-        <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" stacked />
+        {showVenueFilter ? (
+          <VenueFilter value={venue} onChange={onVenueChange} stacked className="w-full" />
+        ) : null}
         {facets.length > 0 ? (
           <>
             {facets.length > 5 ? (
@@ -324,6 +349,17 @@ export function AssetExplorer({
             )}
           </>
         ) : null}
+        <FilterDrawerSection divided={hasFiltersAboveSort}>
+          <ToolSelect
+            label="Sort"
+            value={sort}
+            onChange={(value) => setSort(value as AssetSort)}
+            options={ASSET_SORTS}
+            testId="asset-sort"
+            stacked
+          />
+          <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" stacked />
+        </FilterDrawerSection>
       </FilterDrawer>
       <VirtualGrid
         items={visible}

@@ -102,6 +102,18 @@ export function TimeRangeFilter<T extends number>({
   );
 }
 
+export function FilterDrawerSection({
+  children,
+  divided = true,
+}: {
+  children: ReactNode;
+  divided?: boolean;
+}) {
+  return (
+    <div className={`space-y-4 ${divided ? "border-t border-border pt-4" : ""}`}>{children}</div>
+  );
+}
+
 export function FilterDrawer({
   open,
   onClose,
