@@ -3,9 +3,11 @@ import {
   loadLatestMintImages,
   loadShellCatalog,
   rankCollectionsBySales,
+  sumOfferTvlLovelace,
+  sumSaleVolumeLovelace,
   topSoldSales,
 } from "@aggro/indexer";
-import { compactNumber } from "@aggro/tx";
+import { formatAda } from "@aggro/tx";
 import { SITE_BLURB, SITE_HEADLINE } from "@aggro/types";
 import { ListingExplorer } from "@/components/catalog-desks";
 import { HeroBand } from "@/components/hero-band";
@@ -36,6 +38,11 @@ export default async function HomePage() {
       windowDays: 30,
     }),
   };
+  const offerTvlLovelace =
+    catalog.offerTvlLovelace ?? sumOfferTvlLovelace(catalog.offers);
+  const volume24hLovelace =
+    catalog.volume24hLovelace ?? sumSaleVolumeLovelace(sales, 1);
+
   const mintImages = await loadLatestMintImages(
     Object.values(collectionWindows).flatMap((rows) =>
       rows.map((row) => row.collection),
@@ -64,18 +71,8 @@ export default async function HomePage() {
           <ActivityToggle className="btn-ghost px-4 py-2 text-sm" />
         </div>
         <dl className="mt-8 flex flex-wrap gap-2">
-          <span className="chip">
-            {compactNumber(catalog.listingCount ?? catalog.listings.length)}{" "}
-            listings
-          </span>
-          <span className="chip">
-            {compactNumber(
-              catalog.collectionBidCount ??
-                catalog.offers.filter((offer) => offer.kind === "collection")
-                  .length,
-            )}{" "}
-            collection bids
-          </span>
+          <span className="chip">{formatAda(volume24hLovelace)} volume (24h)</span>
+          <span className="chip">{formatAda(offerTvlLovelace)} TVL</span>
         </dl>
       </HeroBand>
 

@@ -332,9 +332,8 @@ async function repairOne(
 
 async function refreshHome(): Promise<void> {
   const chain = "cardano" as const;
-  const [listingCount, offerCount, collectionBidCount, listings, offers, sales, collections] =
+  const [offerCount, collectionBidCount, listings, offers, sales, collections] =
     await Promise.all([
-      countDocs("listings", chain),
       countDocs("offers", chain),
       countCollectionBids(chain),
       fetchRecentListings(SHELL_LISTING_CAP, chain),
@@ -348,7 +347,6 @@ async function refreshHome(): Promise<void> {
       offers,
       sales,
       collections: collections.filter((row) => resolveChain(row.chain) === chain),
-      listingCount,
       offerCount,
       collectionBidCount,
     }),

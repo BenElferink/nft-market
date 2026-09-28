@@ -255,12 +255,14 @@ export function venueCan(venue: Venue, action: VenueAction): boolean {
   return VENUE_CAPABILITIES[venue][action];
 }
 
-/** Stable order for venue filter controls. */
-export const VENUE_ORDER: Venue[] = [
+/** JPG v2 and v3 share one filter option and badge label. */
+export const JPG_VENUES: readonly Venue[] = ["jpg-v2", "jpg-v3"];
+
+/** Stable order for venue filter controls. JPG appears once (jpg-v3 key covers both). */
+export const VENUE_FILTER_ORDER: Venue[] = [
   "aggro",
   "jamonbread",
   "jpg-v3",
-  "jpg-v2",
   "wayup",
   "flipr",
   "crashr",
@@ -270,9 +272,17 @@ export const VENUE_ORDER: Venue[] = [
   "tokenriot",
 ];
 
+/** @deprecated Prefer `VENUE_FILTER_ORDER` for filter menus. */
+export const VENUE_ORDER: Venue[] = VENUE_FILTER_ORDER;
+
+function jpgVenue(venue: Venue): boolean {
+  return JPG_VENUES.includes(venue);
+}
+
 /** `undefined` selected means every venue (the All view). */
 export function matchesVenue(venue: Venue, selected?: Venue): boolean {
   if (!selected) return true;
+  if (jpgVenue(selected)) return jpgVenue(venue);
   return venue === selected;
 }
 

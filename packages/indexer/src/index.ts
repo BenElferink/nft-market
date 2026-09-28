@@ -54,7 +54,14 @@ export type { KupoMatch, KupoValue } from "./kupo.ts";
 export { catalogActivity, activityForAsset, activityForCollection, assetMarketStory, formatAgo } from "./activity.ts";
 export { loadAssetActivity, loadCollectionActivity, loadGlobalActivity } from "./collection-activity.ts";
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";
-export { attachCollectionStats, collectionMarketStats, searchCatalog, statsForCollection } from "./stats.ts";
+export {
+  attachCollectionStats,
+  collectionMarketStats,
+  searchCatalog,
+  statsForCollection,
+  sumOfferTvlLovelace,
+  sumSaleVolumeLovelace,
+} from "./stats.ts";
 export type { CollectionMarketStats, SearchHit } from "./stats.ts";
 export { searchMarket, compactHexQuery } from "./search.ts";
 export {

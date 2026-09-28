@@ -1,5 +1,6 @@
 import type { Listing } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
+import { sumOfferTvlLovelace, sumSaleVolumeLovelace } from "./stats.ts";
 
 export const SHELL_LISTING_CAP = 240;
 export const SHELL_SALE_CAP = 2_000;
@@ -29,7 +30,8 @@ export function toShellCatalog(catalog: Catalog): Catalog {
     offers: catalog.offers.slice(0, SHELL_LISTING_CAP),
     collections: catalog.collections,
     sales: sales.slice(0, SHELL_SALE_CAP),
-    listingCount: catalog.listingCount ?? catalog.listings.length,
     offerCount: catalog.offerCount ?? catalog.offers.length,
+    offerTvlLovelace: catalog.offerTvlLovelace ?? sumOfferTvlLovelace(catalog.offers),
+    volume24hLovelace: catalog.volume24hLovelace ?? sumSaleVolumeLovelace(sales, 1),
   };
 }

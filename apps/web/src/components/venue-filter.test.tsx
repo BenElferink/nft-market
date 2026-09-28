@@ -15,6 +15,7 @@ describe("VenueFilter", () => {
     fireEvent.click(select);
     const menu = screen.getByTestId("venue-filter-menu");
     expect(menu).toHaveClass("tool-select-menu");
+    expect(screen.getAllByRole("option", { name: "JPG Store" })).toHaveLength(1);
     expect(screen.getByRole("option", { name: "Jam on Bread" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("option", { name: "Jam on Bread" }));

@@ -1,4 +1,4 @@
-import type { WriteBatch } from "firebase-admin/firestore";
+import type { QueryDocumentSnapshot, WriteBatch } from "firebase-admin/firestore";
 import {
   latestMintImageFromAssets,
   type CollectionRecord,
@@ -182,9 +182,10 @@ export type AssetMetaDoc = AssetMetadata & {
 export type HomeWindows<T> = { 1: T; 7: T; 30: T };
 
 export type HomeRollup = {
-  listingCount: number;
   offerCount: number;
   collectionBidCount: number;
+  offerTvlLovelace: string;
+  volume24hLovelace: string;
   listings: Listing[];
   offers: Offer[];
   sales: Sale[];
@@ -1107,6 +1108,70 @@ export async function fetchOffersWithOtherRunId(
   } catch {
     return [];
   }
+}
+
+export async function sumOfferLovelace(chain?: ChainId): Promise<string> {
+  const db = await firestore();
+  if (!db) return "0";
+  const desk = chain ? resolveChain(chain) : undefined;
+  let total = 0n;
+  const pageSize = 500;
+  let cursor: QueryDocumentSnapshot | undefined;
+  while (true) {
+    let query = db.collection(OFFERS).orderBy("__name__").limit(pageSize);
+    if (desk) query = db.collection(OFFERS).where("chain", "==", desk).orderBy("__name__").limit(pageSize);
+    if (cursor) query = query.startAfter(cursor);
+    const snap = await query.get();
+    if (snap.empty) break;
+    for (const doc of snap.docs) {
+      const amount = (doc.data() as OfferDoc).amountLovelace;
+      try {
+        total += BigInt(amount ?? "0");
+      } catch {
+        // Skip malformed rows.
+      }
+    }
+    if (snap.size < pageSize) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+  return total.toString();
+}
+
+export async function fetchSalesSince(
+  sinceMs: number,
+  limit = 10_000,
+  chain?: ChainId,
+): Promise<Sale[]> {
+  const db = await firestore();
+  if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  if (desk) {
+    const scoped = await queryMapped<SaleDoc, Sale>(
+      () =>
+        db
+          .collection(SALES)
+          .where("chain", "==", desk)
+          .where("soldAtMs", ">=", sinceMs)
+          .orderBy("soldAtMs", "desc")
+          .limit(limit)
+          .get(),
+      saleFromDoc,
+    );
+    if (scoped.length) return scoped;
+  }
+  return onChain(
+    await queryMapped<SaleDoc, Sale>(
+      () =>
+        db
+          .collection(SALES)
+          .where("soldAtMs", ">=", sinceMs)
+          .orderBy("soldAtMs", "desc")
+          .limit(limit)
+          .get(),
+      saleFromDoc,
+    ),
+    desk,
+  );
 }
 
 export async function fetchRecentSales(

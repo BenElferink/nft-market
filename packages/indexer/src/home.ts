@@ -2,6 +2,7 @@ import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
 import { listingsForShell, SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import type { HomeRollup, HomeWindows } from "./firebase.ts";
+import { sumOfferTvlLovelace, sumSaleVolumeLovelace } from "./stats.ts";
 import { rankCollectionsBySales, topSoldSales } from "./top-sold.ts";
 import type { RankedCollection } from "./top-sold.ts";
 
@@ -10,12 +11,15 @@ export function buildHomeRollup(input: {
   offers: Offer[];
   sales: Sale[];
   collections: CollectionRecord[];
-  listingCount: number;
   offerCount: number;
   collectionBidCount: number;
+  offerTvlLovelace?: string;
+  volume24hLovelace?: string;
   now?: number;
 }): HomeRollup {
   const now = input.now ?? Date.now();
+  const offerTvlLovelace = input.offerTvlLovelace ?? sumOfferTvlLovelace(input.offers);
+  const volume24hLovelace = input.volume24hLovelace ?? sumSaleVolumeLovelace(input.sales, 1, now);
   const listings = listingsForShell(input.listings, SHELL_LISTING_CAP);
   const offers = input.offers.slice(0, SHELL_LISTING_CAP);
   const sales = [...input.sales]
@@ -41,9 +45,10 @@ export function buildHomeRollup(input: {
     featuredIds.has(`${resolveChain(row.chain)}:${row.policyId}`),
   );
   return {
-    listingCount: input.listingCount,
     offerCount: input.offerCount,
     collectionBidCount: input.collectionBidCount,
+    offerTvlLovelace,
+    volume24hLovelace,
     listings,
     offers,
     sales,
@@ -61,7 +66,6 @@ export function mergeHomeRollups(parts: HomeRollup[]): HomeRollup {
     offers: [],
     sales: [],
     collections: [],
-    listingCount: 0,
     offerCount: 0,
     collectionBidCount: 0,
   });
@@ -75,9 +79,14 @@ export function mergeHomeRollups(parts: HomeRollup[]): HomeRollup {
     offers: live.flatMap((part) => part.offers),
     sales: live.flatMap((part) => part.sales),
     collections,
-    listingCount: live.reduce((sum, part) => sum + part.listingCount, 0),
     offerCount: live.reduce((sum, part) => sum + part.offerCount, 0),
     collectionBidCount: live.reduce((sum, part) => sum + part.collectionBidCount, 0),
+    offerTvlLovelace: live
+      .reduce((sum, part) => sum + BigInt(part.offerTvlLovelace ?? "0"), 0n)
+      .toString(),
+    volume24hLovelace: live
+      .reduce((sum, part) => sum + BigInt(part.volume24hLovelace ?? "0"), 0n)
+      .toString(),
     now: Math.max(...live.map((part) => part.updatedAt)),
   });
 }

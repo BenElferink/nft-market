@@ -17,6 +17,8 @@ import {
   venueCan,
   venueFromAddress,
   venueActionUnavailable,
+  matchesVenue,
+  VENUE_FILTER_ORDER,
 } from "./venues.ts";
 
 describe("third-party venues", () => {
@@ -76,6 +78,16 @@ describe("third-party venues", () => {
     ]) {
       expect(watched.has(address)).toBe(true);
     }
+  });
+
+  it("shows JPG Store once in the venue filter and matches both contracts", () => {
+    const jpgLabels = VENUE_FILTER_ORDER.filter((venue) => venue.startsWith("jpg")).map(
+      (venue) => VENUE_LABEL[venue],
+    );
+    expect(jpgLabels).toEqual(["JPG Store"]);
+    expect(matchesVenue("jpg-v2", "jpg-v3")).toBe(true);
+    expect(matchesVenue("jpg-v3", "jpg-v3")).toBe(true);
+    expect(matchesVenue("aggro", "jpg-v3")).toBe(false);
   });
 
   it("gates actions by scripts we actually watch", () => {

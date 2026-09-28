@@ -52,7 +52,9 @@ import {
   fetchRecentListings,
   fetchRecentOffers,
   fetchRecentSales,
+  fetchSalesSince,
   fetchRun,
+  sumOfferLovelace,
   finishPolicyShard,
   firebaseConfigured,
   idlePolicyShard,
@@ -75,6 +77,7 @@ import {
   type ListingDoc,
 } from "./firebase.ts";
 import { buildHomeRollup } from "./home.ts";
+import { sumSaleVolumeLovelace } from "./stats.ts";
 import { fetchKoiosMetadata, fetchPolicyLocks } from "./koios.ts";
 import { needsAssetMetadata } from "./metadata.ts";
 import { preferMetadata } from "./tx-metadata.ts";
@@ -772,25 +775,36 @@ async function persistDecoded(runId: string, chain: ChainId, listings: Listing[]
 }
 
 async function writeHome(chain: ChainId): Promise<void> {
-  const [listingCount, offerCount, collectionBidCount, listings, offers, sales, collections] =
-    await Promise.all([
-      countDocs("listings", chain),
-      countDocs("offers", chain),
-      countCollectionBids(chain),
-      fetchRecentListings(SHELL_LISTING_CAP, chain),
-      fetchRecentOffers(SHELL_LISTING_CAP, chain),
-      fetchRecentSales(SHELL_SALE_CAP, chain),
-      fetchCollections(),
-    ]);
+  const since24h = Date.now() - 24 * 60 * 60 * 1000;
+  const [
+    offerCount,
+    collectionBidCount,
+    listings,
+    offers,
+    sales,
+    collections,
+    offerTvlLovelace,
+    sales24h,
+  ] = await Promise.all([
+    countDocs("offers", chain),
+    countCollectionBids(chain),
+    fetchRecentListings(SHELL_LISTING_CAP, chain),
+    fetchRecentOffers(SHELL_LISTING_CAP, chain),
+    fetchRecentSales(SHELL_SALE_CAP, chain),
+    fetchCollections(),
+    sumOfferLovelace(chain),
+    fetchSalesSince(since24h, 10_000, chain),
+  ]);
   await persistHome(
     buildHomeRollup({
       listings,
       offers,
       sales,
       collections: collections.filter((row) => resolveChain(row.chain) === chain),
-      listingCount,
       offerCount,
       collectionBidCount,
+      offerTvlLovelace,
+      volume24hLovelace: sumSaleVolumeLovelace(sales24h, 1),
     }),
     chain,
   );
@@ -1080,11 +1094,14 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
   if (!sameRun(run, job.runId)) return { type: "rollup", runId: job.runId };
   await bumpRun(job.runId, {}, undefined, chain);
   await writeHome(chain);
-  const home = await fetchHome();
+  const [home, listings] = await Promise.all([
+    fetchHome(),
+    countDocs("listings", chain),
+  ]);
   return {
     type: "rollup",
     runId: job.runId,
-    listings: home?.listingCount ?? 0,
+    listings,
     offers: home?.offerCount ?? 0,
     sales: home?.sales.length ?? 0,
   };
@@ -1122,7 +1139,6 @@ export async function indexOnce(): Promise<IndexOnceResult> {
   const home = await fetchHome();
   return {
     ...totals,
-    listings: home?.listingCount ?? totals.listings,
     offers: home?.offerCount ?? totals.offers,
   };
 }

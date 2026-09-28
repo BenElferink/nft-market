@@ -276,15 +276,13 @@ async function main(): Promise<void> {
         : null,
       homeChain: homeChain
         ? {
-            listingCount: homeChain.listingCount,
             offerCount: homeChain.offerCount,
-            listingDelta: listingTotal - homeChain.listingCount,
             offerDelta: offerTotal - homeChain.offerCount,
             updatedAt: homeChain.updatedAt,
           }
         : null,
       homeMerged: homeMerged
-        ? { listingCount: homeMerged.listingCount, offerCount: homeMerged.offerCount, updatedAt: homeMerged.updatedAt }
+        ? { offerCount: homeMerged.offerCount, updatedAt: homeMerged.updatedAt }
         : null,
       discoverAddresses: Object.keys(discover?.addresses ?? {}).length,
       activeDiscoverLeases: activeDiscoverLeases.length,

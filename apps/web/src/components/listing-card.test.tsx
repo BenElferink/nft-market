@@ -22,6 +22,7 @@ const listing: Listing = {
   priceLovelace: "42000000",
   seller: "addr_test",
   collectionPolicyId: "a".repeat(56),
+  listedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
 };
 
 describe("ListingCard", () => {
@@ -50,6 +51,7 @@ describe("ListingCard", () => {
       "/brands/chains/cardano.svg",
     );
     expect(screen.getByText("₳42")).toBeInTheDocument();
+    expect(screen.getByTestId("listed-ago")).toHaveTextContent(/ago$/);
     expect(screen.getByRole("link", { name: "Buy" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
     expect(screen.queryByText("Migrate")).not.toBeInTheDocument();

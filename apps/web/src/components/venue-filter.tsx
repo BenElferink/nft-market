@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import type { Venue } from "@aggro/types";
-import { VENUE_LABEL, VENUE_ORDER, matchesVenue } from "@aggro/types";
+import { VENUE_LABEL, VENUE_FILTER_ORDER, matchesVenue } from "@aggro/types";
 import { ToolSelect } from "@/components/desk-tools";
 
 const ALL_VENUES = "all";
@@ -14,7 +14,7 @@ function venueValue(value?: Venue): string {
 export function VenueFilter({
   value,
   onChange,
-  venues = VENUE_ORDER,
+  venues = VENUE_FILTER_ORDER,
   testId = "venue-filter",
   label = "Venue",
   className = "shrink-0",

@@ -1,6 +1,39 @@
-import type { CollectionRecord, Listing, Sale } from "@aggro/types";
+import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
 import { assetPath, collectionHasAssets, collectionPath, isCip68AssetName, nftIdentityKey } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function sumOfferTvlLovelace(offers: readonly Offer[]): string {
+  let total = 0n;
+  for (const offer of offers) {
+    try {
+      total += BigInt(offer.amountLovelace);
+    } catch {
+      // Skip malformed rows.
+    }
+  }
+  return total.toString();
+}
+
+export function sumSaleVolumeLovelace(
+  sales: readonly Sale[],
+  windowDays: number,
+  now = Date.now(),
+): string {
+  const cutoff = now - windowDays * DAY_MS;
+  let total = 0n;
+  for (const sale of sales) {
+    const at = Date.parse(sale.soldAt);
+    if (!Number.isFinite(at) || at < cutoff || at > now) continue;
+    try {
+      total += BigInt(sale.priceLovelace);
+    } catch {
+      // Skip malformed rows.
+    }
+  }
+  return total.toString();
+}
 
 export type CollectionMarketStats = {
   assetCount: number;

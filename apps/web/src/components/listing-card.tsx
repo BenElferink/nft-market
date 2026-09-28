@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
 import { assetPath, listingHasAsk } from "@aggro/types";
-import { formatAda } from "@aggro/tx";
+import { formatAda, formatAgo } from "@aggro/tx";
 import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
 import { MediaWell, NftMedia } from "@/components/nft-media";
@@ -25,6 +25,8 @@ export function ListingCard({
   const session = useWalletSession();
   const access = listingAccessForSession(listing, session);
   const listed = listingHasAsk(listing);
+  const listedAt = listing.listedAt ? Date.parse(listing.listedAt) : NaN;
+  const listedAgo = listed && Number.isFinite(listedAt) ? formatAgo(listedAt) : undefined;
   const href = assetPath(listing.asset.unit, listing.chain);
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
@@ -60,7 +62,14 @@ export function ListingCard({
           {listing.name}
         </Link>
         {listed ? (
-          <p className="tabular text-base font-semibold">{formatAda(listing.priceLovelace, listing.chain)}</p>
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="tabular text-base font-semibold">{formatAda(listing.priceLovelace, listing.chain)}</p>
+            {listedAgo ? (
+              <p className="shrink-0 text-[11px] text-muted" data-testid="listed-ago">
+                {listedAgo}
+              </p>
+            ) : null}
+          </div>
         ) : null}
         <div className="relative z-[1] mt-auto flex flex-wrap gap-1.5 text-sm">
           {showBuy ? (

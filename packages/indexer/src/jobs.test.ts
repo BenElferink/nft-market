@@ -134,12 +134,10 @@ describe("buildHomeRollup", () => {
       offers: [],
       sales,
       collections,
-      listingCount: listings.length,
       offerCount: 0,
       collectionBidCount: 0,
     });
     expect(home.listings).toHaveLength(SHELL_LISTING_CAP);
-    expect(home.listingCount).toBe(listings.length);
     expect(home.topSold[1][0]?.name).toBe("N0");
     expect(home.topCollections[1][0]?.collection.title).toBe("Demo");
     expect(home.collections).toHaveLength(1);

@@ -3,7 +3,7 @@ import { toShellCatalog, SHELL_LISTING_CAP } from "./shell.ts";
 import { seedCatalog } from "./seed.ts";
 
 describe("toShellCatalog", () => {
-  it("caps listings and keeps a listingCount", () => {
+  it("caps listings for the shell feed", () => {
     const catalog = seedCatalog();
     const listings = Array.from({ length: SHELL_LISTING_CAP + 40 }, (_, i) => ({
       ...catalog.listings[0]!,
@@ -13,7 +13,6 @@ describe("toShellCatalog", () => {
     }));
     const shell = toShellCatalog({ ...catalog, listings });
     expect(shell.listings).toHaveLength(SHELL_LISTING_CAP);
-    expect(shell.listingCount).toBe(listings.length);
     expect(shell.collections.length).toBe(catalog.collections.length);
   });
 });
