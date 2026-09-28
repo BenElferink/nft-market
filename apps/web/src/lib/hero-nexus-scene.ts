@@ -128,56 +128,48 @@ export function hubChainCableEnds(
   };
 }
 
-function cubicAt(p0: Vec, p1: Vec, p2: Vec, p3: Vec, t: number): Vec {
-  const u = 1 - t;
-  const uu = u * u;
-  const tt = t * t;
-  return {
-    x: uu * u * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + tt * t * p3.x,
-    y: uu * u * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + tt * t * p3.y,
-  };
-}
-
 export type HubChainCable = {
   points: Vec[];
   at: (t: number) => Vec;
 };
 
-/** Smooth double wave (two cubics) sampled with arc-length `t`. */
+/** Outer ring of the Aggro crest mark — matches drawMark arc(16,16,13.95). */
+export function heroHubCableRadius(markSize: number): number {
+  return (13.95 / 32) * markSize + 0.85;
+}
+
+/** Chain node outline where the cable should meet the stroke. */
+export function heroChainCableRadius(): number {
+  return HERO_CHAIN_NODE.radius + HERO_CHAIN_NODE.lineWidth / 2;
+}
+
+/** Offset along the chord normal; zero value and slope at both ends. */
+export function hubChainWaveOffset(
+  t: number,
+  span: number,
+  waves = 2,
+  amplitude = 0.09,
+): number {
+  if (t <= 0 || t >= 1) return 0;
+  const envelope = Math.sin(Math.PI * t) ** 2;
+  return amplitude * span * envelope * Math.sin(Math.PI * t * 2 * waves);
+}
+
+/** Double wave on the chord between trimmed endpoints; tangents stay radial. */
 export function buildHubChainCable(from: Vec, to: Vec): HubChainCable {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
-  const amp = len * 0.14;
-  const mid = alongCable(from, to, 0.5);
-  const c1 = {
-    x: alongCable(from, to, 0.2).x + nx * amp,
-    y: alongCable(from, to, 0.2).y + ny * amp,
-  };
-  const c2 = {
-    x: alongCable(from, to, 0.38).x + nx * amp * 0.4,
-    y: alongCable(from, to, 0.38).y + ny * amp * 0.4,
-  };
-  const c3 = {
-    x: alongCable(from, to, 0.62).x - nx * amp * 0.4,
-    y: alongCable(from, to, 0.62).y - ny * amp * 0.4,
-  };
-  const c4 = {
-    x: alongCable(from, to, 0.8).x - nx * amp,
-    y: alongCable(from, to, 0.8).y - ny * amp,
-  };
 
-  const samples = 72;
+  const samples = 80;
   const points: Vec[] = [];
   for (let i = 0; i <= samples; i += 1) {
-    const u = i / samples;
-    points.push(
-      u <= 0.5
-        ? cubicAt(from, c1, c2, mid, u * 2)
-        : cubicAt(mid, c3, c4, to, (u - 0.5) * 2),
-    );
+    const t = i / samples;
+    const base = alongCable(from, to, t);
+    const offset = hubChainWaveOffset(t, len);
+    points.push({ x: base.x + nx * offset, y: base.y + ny * offset });
   }
   points[0] = from;
   points[points.length - 1] = to;
@@ -975,6 +967,8 @@ export function createNexus(options: {
     if (!ctx) return;
     ctx.beginPath();
     if (points && points.length > 1) {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.moveTo(points[0]!.x, points[0]!.y);
       for (let i = 1; i < points.length; i += 1) {
         ctx.lineTo(points[i]!.x, points[i]!.y);
@@ -997,12 +991,15 @@ export function createNexus(options: {
     ctx.setLineDash(dashed ? [5, 6] : []);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
   }
 
   function hubChainCables(
     pos: Map<string, Vec>,
   ): Map<HeroChainId, HubChainCable> {
-    const hubRadius = hubMarkNow / 2 + 4;
+    const hubRadius = heroHubCableRadius(hubMarkNow);
+    const chainRadius = heroChainCableRadius();
     const cables = new Map<HeroChainId, HubChainCable>();
     for (const chain of HERO_CHAINS) {
       const chainPos = pos.get(chain);
@@ -1010,7 +1007,7 @@ export function createNexus(options: {
       const ends = hubChainCableEnds(
         chainPos,
         { x: 0, y: 0 },
-        HERO_CHAIN_NODE.radius,
+        chainRadius,
         hubRadius,
       );
       cables.set(chain, buildHubChainCable(ends.chain, ends.hub));

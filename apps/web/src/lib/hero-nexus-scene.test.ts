@@ -10,9 +10,12 @@ import {
   HERO_HUB_KEEPOUT,
   HERO_ORBIT,
   buildHubChainCable,
+  heroChainCableRadius,
   heroChainNodePaint,
   heroChainR,
+  heroHubCableRadius,
   hubChainCableEnds,
+  hubChainWaveOffset,
   isHubChainHop,
   sampleHubChainCable,
   heroChainTint,
@@ -68,15 +71,23 @@ describe("hero nexus math", () => {
   it("draws and animates Aggro ↔ chain cables on the same arc-length path", () => {
     const chain = { x: -200, y: 0 };
     const hub = { x: 0, y: 0 };
-    const ends = hubChainCableEnds(chain, hub, 44, 34);
+    const chainR = heroChainCableRadius();
+    const hubR = heroHubCableRadius(68);
+    const ends = hubChainCableEnds(chain, hub, chainR, hubR);
     const cable = buildHubChainCable(ends.chain, ends.hub);
     expect(isHubChainHop("aggro", "cardano")).toBe(true);
     expect(isHubChainHop("cardano", "aggro")).toBe(true);
     expect(isHubChainHop("cardano", "jpg")).toBe(false);
+    expect(hubChainWaveOffset(0, 100)).toBe(0);
+    expect(hubChainWaveOffset(1, 100)).toBe(0);
     expect(cable.at(0)).toEqual(ends.chain);
     expect(cable.at(1)).toEqual(ends.hub);
-    expect(cable.at(0.25).y).toBeGreaterThan(0);
-    expect(cable.at(0.75).y).toBeLessThan(0);
+    const span = Math.hypot(ends.hub.x - ends.chain.x, ends.hub.y - ends.chain.y);
+    expect(Math.abs(hubChainWaveOffset(0.001, span))).toBeLessThan(
+      Math.abs(hubChainWaveOffset(0.22, span)) * 0.08,
+    );
+    expect(cable.at(0.15).y).toBeGreaterThan(ends.chain.y);
+    expect(cable.at(0.35).y).toBeLessThan(ends.chain.y);
     expect(sampleHubChainCable(cable, "aggro", 0)).toEqual(ends.hub);
     expect(sampleHubChainCable(cable, "aggro", 1)).toEqual(ends.chain);
     expect(sampleHubChainCable(cable, "cardano", 0)).toEqual(ends.chain);
