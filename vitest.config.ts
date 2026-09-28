@@ -20,6 +20,7 @@ export default defineConfig({
     alias: {
       "@aggro/types": path.resolve(__dirname, "packages/types/src/index.ts"),
       "@aggro/tx/build": path.resolve(__dirname, "packages/tx/src/build-tx.ts"),
+      "@aggro/tx/venue-spend": path.resolve(__dirname, "packages/tx/src/venue-spend.ts"),
       "@aggro/tx/evolution": path.resolve(__dirname, "packages/tx/src/evolution.ts"),
       "@aggro/tx/scripts": path.resolve(__dirname, "packages/tx/src/scripts.ts"),
       "@aggro/tx/plutus-data": path.resolve(__dirname, "packages/tx/src/plutus-data.ts"),

@@ -4,6 +4,8 @@ import {
   Data,
   InlineDatum,
   KeyHash,
+  PlutusV2,
+  PlutusV3,
   Transaction,
   TransactionBody,
   TransactionHash,
@@ -27,7 +29,6 @@ import {
   askRedeemer,
   bidDatum,
   bidRedeemer,
-  parseAskDatum,
   parseBidDatum,
   type BidDatumFields,
 } from "./plutus-data.ts";
@@ -38,6 +39,13 @@ import {
   paymentKeyHashHex,
   type AggroScripts,
 } from "./scripts.ts";
+import {
+  listingFieldsFrom,
+  resolveVenueScript,
+  sellerPayAddress,
+  venueRedeemer,
+  type ListingFields,
+} from "./venue-spend.ts";
 
 export type BuildWallet = {
   changeAddress: string;
@@ -95,15 +103,11 @@ function quantityOf(listing: Listing): bigint {
   return BigInt(listing.asset.quantity ?? "1");
 }
 
-function foreignVenue(venue: Venue | string, action: string): never {
-  const label = (VENUE_LABEL as Record<string, string>)[venue] ?? venue;
-  fail(
-    `${action} on ${label} is not wired yet. Aggro signs list, buy, and offer on Aggro Ask/Bid.`,
-  );
-}
-
 function requireAggro(venue: Venue | string, action: string): void {
-  if (venue !== "aggro") foreignVenue(venue, action);
+  if (venue !== "aggro") {
+    const label = (VENUE_LABEL as Record<string, string>)[venue] ?? venue;
+    fail(`${action} on ${label} is only supported on Aggro Ask/Bid.`);
+  }
 }
 
 function inlineData(utxo: UTxO.UTxO) {
@@ -191,22 +195,8 @@ function nftAssets(
   return Assets.fromHexStrings(policyId, assetName, quantity, lovelace);
 }
 
-function askFieldsFrom(utxo: UTxO.UTxO, listing: Listing) {
-  const parsed = (() => {
-    const data = inlineData(utxo);
-    return data ? parseAskDatum(data) : null;
-  })();
-  if (parsed) return parsed;
-  try {
-    return {
-      sellerVkh: paymentKeyHashHex(listing.seller),
-      policyId: listing.asset.policyId,
-      assetName: listing.asset.assetName,
-      price: BigInt(listing.priceLovelace),
-    };
-  } catch {
-    fail("Ask datum is missing a seller payment key.");
-  }
+function askFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFields {
+  return listingFieldsFrom(utxo, listing);
 }
 
 function bidFieldsFrom(utxo: UTxO.UTxO, offer: Offer): BidDatumFields {
@@ -322,30 +312,41 @@ async function buildBuy(
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
   if (!listings.length) fail("Buy needs at least one listing.");
-  let builder = client.newTx().attachScript({ script: scripts.ask });
+  let builder = client.newTx();
   const buyer = addr(wallet.changeAddress);
+  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
   for (const listing of listings) {
-    requireAggro(listing.venue, "Buy");
     const utxo = await fetchUtxo(client, listing.utxo);
-    const fields = askFieldsFrom(utxo, listing);
+    const fields = listingFieldsFrom(utxo, listing);
     const quantity = quantityOf(listing);
-    builder = builder
-      .collectFrom({
+    const seller = addr(sellerPayAddress(fields, listing, scripts.network));
+    if (listing.venue === "aggro") {
+      builder = builder.attachScript({ script: scripts.ask }).collectFrom({
         inputs: [utxo],
         redeemer: askRedeemer.buy(),
         label: `buy ${listing.name}`,
-      })
+      });
+    } else {
+      const script = await resolveVenueScript(
+        client,
+        utxo,
+        scriptCache,
+        scripts.network,
+      );
+      builder = builder.attachScript({ script }).collectFrom({
+        inputs: [utxo],
+        redeemer: venueRedeemer(listing.venue, "buy"),
+        label: `buy ${listing.name}`,
+      });
+    }
+    builder = builder
       .payToAddress({
         address: buyer,
         assets: nftAssets(fields.policyId, fields.assetName, quantity),
         autoMinUtxo: true,
       })
       .payToAddress({
-        address: addr(
-          listing.seller.startsWith("addr")
-            ? listing.seller
-            : enterpriseFromKeyHashHex(fields.sellerVkh, scripts.network),
-        ),
+        address: seller,
         assets: Assets.fromLovelace(fields.price),
       });
   }
@@ -361,17 +362,32 @@ async function buildUnlist(
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
   if (!listings.length) fail("Unlist needs at least one listing.");
-  let builder = client.newTx().attachScript({ script: scripts.ask });
+  let builder = client.newTx();
+  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
+  const chargeService = listings.some((listing) => listing.venue === "aggro");
   for (const listing of listings) {
-    requireAggro(listing.venue, "Unlist");
     const utxo = await fetchUtxo(client, listing.utxo);
-    const fields = askFieldsFrom(utxo, listing);
-    builder = builder
-      .collectFrom({
+    const fields = listingFieldsFrom(utxo, listing);
+    if (listing.venue === "aggro") {
+      builder = builder.attachScript({ script: scripts.ask }).collectFrom({
         inputs: [utxo],
         redeemer: askRedeemer.cancel(),
         label: `unlist ${listing.name}`,
-      })
+      });
+    } else {
+      const script = await resolveVenueScript(
+        client,
+        utxo,
+        scriptCache,
+        scripts.network,
+      );
+      builder = builder.attachScript({ script }).collectFrom({
+        inputs: [utxo],
+        redeemer: venueRedeemer(listing.venue, "cancel"),
+        label: `unlist ${listing.name}`,
+      });
+    }
+    builder = builder
       .addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) })
       .payToAddress({
         address: addr(wallet.changeAddress),
@@ -383,7 +399,9 @@ async function buildUnlist(
         autoMinUtxo: true,
       });
   }
-  builder = payService(builder, aggroServiceFee(listings.length));
+  if (chargeService) {
+    builder = payService(builder, aggroServiceFee(listings.length));
+  }
   return finish(builder, wallet, available);
 }
 
@@ -560,6 +578,59 @@ async function buildAcceptOffer(
   return finish(builder, wallet, available);
 }
 
+async function buildMigrate(
+  client: QueryClient,
+  scripts: AggroScripts,
+  listing: Listing,
+  wallet: BuildWallet,
+  available: UTxO.UTxO[],
+): Promise<BuiltTx> {
+  if (listing.venue === "aggro") {
+    fail("This listing is already on Aggro.");
+  }
+  const utxo = await fetchUtxo(client, listing.utxo);
+  const fields = listingFieldsFrom(utxo, listing);
+  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
+  const foreignScript = await resolveVenueScript(
+    client,
+    utxo,
+    scriptCache,
+    scripts.network,
+  );
+  const builder = payService(
+    client
+      .newTx()
+      .attachScript({ script: foreignScript })
+      .attachScript({ script: scripts.ask })
+      .collectFrom({
+        inputs: [utxo],
+        redeemer: venueRedeemer(listing.venue, "cancel"),
+        label: `migrate ${listing.name}`,
+      })
+      .addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) })
+      .payToAddress({
+        address: addr(scripts.askAddress),
+        assets: nftAssets(
+          fields.policyId,
+          fields.assetName,
+          quantityOf(listing),
+          Assets.lovelaceOf(utxo.assets),
+        ),
+        datum: inlineDatum(
+          askDatum({
+            sellerVkh: fields.sellerVkh,
+            policyId: fields.policyId,
+            assetName: fields.assetName,
+            price: fields.price,
+          }),
+        ),
+        autoMinUtxo: true,
+      }),
+    TX_SERVICE_FEE,
+  );
+  return finish(builder, wallet, available);
+}
+
 async function buildRejectOffer(
   client: QueryClient,
   scripts: AggroScripts,
@@ -699,7 +770,13 @@ export async function buildUnsignedTx(opts: {
           available,
         );
       case "migrate":
-        foreignVenue(spec.listing.venue, "Migrate");
+        return await buildMigrate(
+          opts.client,
+          scripts,
+          spec.listing,
+          opts.wallet,
+          available,
+        );
     }
   } catch (error) {
     fail(causeMessage(error));

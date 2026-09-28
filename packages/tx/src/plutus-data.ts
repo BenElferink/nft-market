@@ -76,6 +76,24 @@ export const bidRedeemer = {
   accept: () => constr(2, []),
 };
 
+/** Flipr v2, JPG, Wayup, Crashr, Jam on Bread InstantBuy, Genesis House, Token Riot. */
+export const marketRedeemer = {
+  buy: () => constr(1, []),
+  cancel: () => constr(0, []),
+};
+
+/** CNFT.io: buy and cancel share Constr 0; cancel requires the seller signature. */
+export const cnftioRedeemer = {
+  buy: () => constr(0, []),
+  cancel: () => constr(0, []),
+};
+
+/** Tokhun buy uses an empty redeemer; cancel uses Constr 0 plus seller signature. */
+export const tokhunRedeemer = {
+  buy: () => new Uint8Array(0),
+  cancel: () => constr(0, []),
+};
+
 export type EscrowListingDatumFields = {
   sellerVkh: string;
   price: bigint;
