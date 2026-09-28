@@ -4,12 +4,16 @@ import {
   HERO_AGGRO_DESK,
   HERO_CHAIN_ANGLE,
   HERO_CHAINS,
+  HERO_CHAIN_NODE,
   HERO_DESIGN,
   HERO_FOCUS_PACKETS,
   HERO_GUEST_HUB_KEEPOUT,
   HERO_HUB_KEEPOUT,
   HERO_ORBIT,
+  heroChainNodePaint,
+  heroChainNodeUnknown,
   heroChainR,
+  heroChainTint,
   heroHubGlow,
   heroHubMark,
   HERO_PACKET_SPEED,
@@ -259,6 +263,54 @@ describe("hero nexus math", () => {
       HERO_DESIGN.guestChainR - HERO_DESIGN.soonLeafR,
     );
     expect(HERO_GUEST_HUB_KEEPOUT).toBeGreaterThan(HERO_DESIGN.guestHubMark / 2);
+  });
+
+  it("paints chain nodes from one Cardano recipe with chain overrides", () => {
+    const theme = {
+      accent: "#6d4aff",
+      cardano: "#3d6cf0",
+      midnight: "#000000",
+      foreground: "#f5f2ff",
+      muted: "#a8a2bd",
+      background: "#07060b",
+      dark: true,
+    };
+    const cardano = heroChainNodePaint(theme, "cardano");
+    const midnight = heroChainNodePaint(theme, "midnight");
+    const unknown = heroChainNodePaint(theme, "layer");
+    expect(cardano.aura).toBe(theme.cardano);
+    expect(cardano.stroke).toBeUndefined();
+    expect(cardano.markKey).toBe("cardano");
+    expect(midnight.aura).toBe(theme.muted);
+    expect(midnight.stroke).toBe(theme.midnight);
+    expect(midnight.ink).toBe(theme.midnight);
+    expect(midnight.strokeAlpha).toBe(0.48);
+    expect(midnight.markKey).toBe("midnight");
+    const lightMidnight = heroChainNodePaint(
+      { ...theme, midnight: "#000000", dark: false },
+      "midnight",
+    );
+    expect(lightMidnight.ink).toBe("#000000");
+    const darkMidnight = heroChainNodePaint(
+      { ...theme, midnight: "#ffffff", dark: true },
+      "midnight",
+    );
+    expect(darkMidnight.ink).toBe("#ffffff");
+    expect(unknown.unknown).toBe(true);
+    expect(unknown.markKey).toBeNull();
+    expect(unknown.dashStroke).toBe(true);
+    expect(unknown.radius).toBe(HERO_CHAIN_NODE.unknownRadius);
+    expect(heroChainNodeUnknown("layer")).toBe(true);
+    expect(heroChainNodeUnknown("cardano")).toBe(false);
+  });
+
+  it("keeps Midnight muted until that chain is in session", () => {
+    expect(heroChainTint("midnight", null)).toBe("muted");
+    expect(heroChainTint("midnight", "cardano")).toBe("muted");
+    expect(heroChainTint("midnight", "midnight")).toBe("midnight");
+    expect(heroChainTint("cardano", "cardano")).toBe("cardano");
+    expect(heroChainTint("cardano", null)).toBe("cardano");
+    expect(heroChainTint("layer", null)).toBe("muted");
   });
 
   it("compacts the guest hub orbit and mark without touching connected sizing", () => {

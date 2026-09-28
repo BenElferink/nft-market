@@ -237,9 +237,113 @@ function tintColor(theme: NexusTheme, tint: Tint): string {
   return theme.accent;
 }
 
-/** Pure B/W midnight reads harsh on canvas — match the muted glass aura used by layer. */
-function chainBackdropColor(theme: NexusTheme, chainId: HeroChainId): string {
-  return chainId === "midnight" || chainId === "layer" ? theme.muted : tintColor(theme, chainId);
+/** Live chain keeps its brand aura; reserved chains stay on muted glass. */
+export function heroChainTint(
+  chainId: HeroChainId,
+  focus: HeroChainId | null,
+): Tint {
+  if (focus === chainId) return chainId;
+  if (chainId === "midnight" || chainId === "layer") return "muted";
+  return chainId;
+}
+
+function chainBackdropColor(
+  theme: NexusTheme,
+  chainId: HeroChainId,
+  focus: HeroChainId | null,
+): string {
+  return tintColor(theme, heroChainTint(chainId, focus));
+}
+
+/** Cardano node recipe — shared glow, fill, stroke, and mark layout. */
+export const HERO_CHAIN_NODE = {
+  radius: 44,
+  unknownRadius: 52,
+  inset: 12,
+  glowScale: 2.1,
+  glowAlphaDark: 0.22,
+  glowAlphaLight: 0.16,
+  fillAlphaDark: 0.32,
+  fillAlphaLight: 0.2,
+  strokeAlpha: 0.95,
+  lineWidth: 1.7,
+} as const;
+
+export type HeroChainNodePaint = {
+  /** Soft glow + tinted fill (Cardano recipe). */
+  aura: string;
+  /** Ring color; defaults to aura. Midnight uses brand on a muted aura. */
+  stroke?: string;
+  ink: string;
+  unknown: boolean;
+  radius: number;
+  glowAlpha?: { dark: number; light: number };
+  fillAlpha?: { dark: number; light: number };
+  strokeAlpha?: number;
+  dashStroke: boolean;
+  markKey: string | null;
+  fallbackLetter: string;
+  fallbackFontSize: number;
+};
+
+function heroChainNodeAlphas(paint: HeroChainNodePaint, dark: boolean) {
+  return {
+    glow: dark
+      ? (paint.glowAlpha?.dark ?? HERO_CHAIN_NODE.glowAlphaDark)
+      : (paint.glowAlpha?.light ?? HERO_CHAIN_NODE.glowAlphaLight),
+    fill: dark
+      ? (paint.fillAlpha?.dark ?? HERO_CHAIN_NODE.fillAlphaDark)
+      : (paint.fillAlpha?.light ?? HERO_CHAIN_NODE.fillAlphaLight),
+    stroke: paint.strokeAlpha ?? HERO_CHAIN_NODE.strokeAlpha,
+  };
+}
+
+export function heroChainNodeUnknown(chainId: HeroChainId): boolean {
+  return chainId === "layer";
+}
+
+/** Chain logo + color overrides on top of the shared Cardano node recipe. */
+export function heroChainNodePaint(
+  theme: NexusTheme,
+  chainId: HeroChainId,
+  unknown = heroChainNodeUnknown(chainId),
+): HeroChainNodePaint {
+  if (unknown) {
+    return {
+      aura: theme.muted,
+      ink: theme.foreground,
+      unknown: true,
+      radius: HERO_CHAIN_NODE.unknownRadius,
+      dashStroke: true,
+      markKey: null,
+      fallbackLetter: "?",
+      fallbackFontSize: 34,
+    };
+  }
+  if (chainId === "midnight") {
+    return {
+      aura: theme.muted,
+      stroke: theme.midnight,
+      strokeAlpha: 0.48,
+      ink: theme.midnight,
+      unknown: false,
+      radius: HERO_CHAIN_NODE.radius,
+      dashStroke: false,
+      markKey: "midnight",
+      fallbackLetter: "M",
+      fallbackFontSize: 11,
+    };
+  }
+  return {
+    aura: theme.cardano,
+    ink: theme.dark ? "#f5f2ff" : "#ffffff",
+    unknown: false,
+    radius: HERO_CHAIN_NODE.radius,
+    dashStroke: false,
+    markKey: "cardano",
+    fallbackLetter: "C",
+    fallbackFontSize: 11,
+  };
 }
 
 function pick<T>(items: readonly T[], random: () => number): T {
@@ -467,9 +571,14 @@ export function spunAngle(
   return reduced ? base : base + rate * t;
 }
 
-function deskTint(chainId: HeroChainId, desk: HeroDeskSpec): Tint {
+function deskTint(
+  chainId: HeroChainId,
+  desk: HeroDeskSpec,
+  focus: HeroChainId | null,
+): Tint {
   if (desk.id === HERO_AGGRO_DESK) return "accent";
   if (chainId === "layer") return "layer";
+  if (chainId === "midnight" && focus !== "midnight") return "muted";
   return chainId;
 }
 
@@ -494,7 +603,7 @@ function buildBodies(focus: HeroChainId | null): Body[] {
       parentId: "aggro",
       angle: HERO_CHAIN_ANGLE[chain],
       orbit: 1,
-      tint: chain,
+      tint: heroChainTint(chain, focus),
     });
     const desks = heroDesksForChain(chain, focus);
     desks.forEach((desk, index) => {
@@ -505,7 +614,7 @@ function buildBodies(focus: HeroChainId | null): Body[] {
         parentId: chain,
         angle: evenRingAngle(index, desks.length),
         orbit: 1,
-        tint: deskTint(chain, desk),
+        tint: deskTint(chain, desk, focus),
       });
     });
   }
@@ -763,8 +872,9 @@ export function createNexus(options: {
       if (!a || !b) continue;
       const color = tintColor(theme, body.tint);
       const soon = body.role === "soon";
-      const guestCable = !focus && body.role === "chain";
-      const dashed = soon || guestCable;
+      const compactChain =
+        body.role === "chain" && focus !== (body.id as HeroChainId);
+      const dashed = soon || compactChain;
       let from = a;
       if (body.role === "venue") {
         const { pw, ph } = venueBadge(body.label);
@@ -843,6 +953,50 @@ export function createNexus(options: {
     return true;
   }
 
+  function drawChainNode(chainId: HeroChainId, loc: Vec) {
+    if (!ctx) return;
+    const paint = heroChainNodePaint(theme, chainId);
+    const { radius: r } = paint;
+    const inset = HERO_CHAIN_NODE.inset;
+    const alphas = heroChainNodeAlphas(paint, theme.dark);
+
+    glow(loc.x, loc.y, r * HERO_CHAIN_NODE.glowScale, paint.aura, alphas.glow);
+    ctx.beginPath();
+    ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(paint.aura, alphas.fill);
+    ctx.fill();
+
+    const markSize = (r - inset) * 2;
+    if (paint.markKey && !paint.unknown) {
+      if (
+        !stampLogo(logos.get(paint.markKey), loc.x, loc.y, markSize, paint.ink)
+      ) {
+        ctx.font = `700 ${paint.fallbackFontSize}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = withAlpha(paint.ink, 0.92);
+        ctx.fillText(paint.fallbackLetter, loc.x, loc.y + 0.5);
+      }
+    } else {
+      ctx.font = `700 ${paint.fallbackFontSize}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = withAlpha(paint.ink, 0.88);
+      ctx.fillText(paint.fallbackLetter, loc.x, loc.y + (paint.unknown ? 1 : 0.5));
+    }
+
+    ctx.beginPath();
+    ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = withAlpha(
+      paint.stroke ?? paint.aura,
+      alphas.stroke,
+    );
+    ctx.lineWidth = HERO_CHAIN_NODE.lineWidth;
+    if (paint.dashStroke) ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   function drawNode(body: Body, loc: Vec) {
     if (!ctx || body.role === "hub") return;
     const color = tintColor(theme, body.tint);
@@ -864,71 +1018,7 @@ export function createNexus(options: {
       return;
     }
     if (body.role === "chain") {
-      const chainId = body.id as HeroChainId;
-      if (body.id === "layer") {
-        const r = 52;
-        const blob = chainBackdropColor(theme, chainId);
-        glow(loc.x, loc.y, r * 2.2, blob, theme.dark ? 0.16 : 0.12);
-        ctx.beginPath();
-        ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = withAlpha(theme.background, theme.dark ? 0.62 : 0.78);
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(blob, 0.72);
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([5, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = "700 34px ui-sans-serif, system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = withAlpha(theme.foreground, 0.88);
-        ctx.fillText("?", loc.x, loc.y + 1);
-        return;
-      }
-      if (body.id === "midnight") {
-        const r = 44;
-        const inset = 12;
-        const blob = chainBackdropColor(theme, chainId);
-        glow(loc.x, loc.y, r * 2.2, blob, theme.dark ? 0.16 : 0.12);
-        ctx.beginPath();
-        ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = withAlpha(theme.background, theme.dark ? 0.62 : 0.78);
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(blob, 0.72);
-        ctx.lineWidth = 1.7;
-        ctx.stroke();
-        const markSize = (r - inset) * 2;
-        const ink = theme.foreground;
-        if (!stampLogo(logos.get(body.id), loc.x, loc.y, markSize, ink)) {
-          ctx.font = "700 11px ui-sans-serif, system-ui, sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillStyle = withAlpha(ink, 0.88);
-          ctx.fillText("M", loc.x, loc.y + 0.5);
-        }
-        return;
-      }
-      const r = 44;
-      const inset = 12;
-      glow(loc.x, loc.y, r * 2.1, color, theme.dark ? 0.22 : 0.16);
-      ctx.beginPath();
-      ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = withAlpha(color, theme.dark ? 0.32 : 0.2);
-      ctx.fill();
-      const ink = theme.dark ? "#f5f2ff" : "#ffffff";
-      const markSize = (r - inset) * 2;
-      if (!stampLogo(logos.get(body.id), loc.x, loc.y, markSize, ink)) {
-        ctx.font = "700 11px ui-sans-serif, system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = withAlpha(ink, 0.92);
-        ctx.fillText(body.label.slice(0, 1), loc.x, loc.y + 0.5);
-      }
-      ctx.beginPath();
-      ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
-      ctx.strokeStyle = withAlpha(color, 0.95);
-      ctx.lineWidth = 1.7;
-      ctx.stroke();
+      drawChainNode(body.id as HeroChainId, loc);
       return;
     }
     const { tw, pw, ph } = venueBadge(body.label);
@@ -1027,7 +1117,7 @@ export function createNexus(options: {
       if (!loc) continue;
       const chainId = body.id as HeroChainId;
       const deskR = leafRNow[chainId];
-      const aura = chainBackdropColor(theme, chainId);
+      const aura = chainBackdropColor(theme, chainId, focus);
       glow(
         loc.x,
         loc.y,
