@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import type { ChainId } from "@aggro/types";
 import { CHAIN_LABEL, CHAIN_ORDER, isChainLive } from "@aggro/types";
 import { ChainMark } from "@/components/brand-marks";
+import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
 import { useWalletSession } from "@/components/wallet-session";
 
 export function useChainFilter() {
@@ -32,6 +33,7 @@ export function ChainFilter({
   optionTestId,
   label = "Chain",
   className = "seg shrink-0",
+  stacked = false,
 }: {
   value?: ChainId;
   onChange: (chain?: ChainId) => void;
@@ -40,10 +42,16 @@ export function ChainFilter({
   optionTestId?: (id: "all" | ChainId) => string;
   label?: string;
   className?: string;
+  stacked?: boolean;
 }) {
   const tid = (id: "all" | ChainId) => optionTestId?.(id) ?? `${testId}-${id}`;
-  return (
-    <div className={className} role="radiogroup" aria-label={label} data-testid={testId}>
+  const seg = (
+    <div
+      className={stacked ? stackedSegClass : className}
+      role="radiogroup"
+      aria-label={label}
+      data-testid={testId}
+    >
       {showAll ? (
         <button
           type="button"
@@ -78,6 +86,15 @@ export function ChainFilter({
           </button>
         );
       })}
+    </div>
+  );
+  if (!stacked) return seg;
+  return (
+    <div className={stackedFieldClass}>
+      <span className="shrink-0" aria-hidden="true">
+        {label}
+      </span>
+      {seg}
     </div>
   );
 }

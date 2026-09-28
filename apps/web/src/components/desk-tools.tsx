@@ -2,21 +2,24 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
 import type { SortDir } from "@/lib/catalog-sort";
 
 export function SearchField({
   value,
   onChange,
   placeholder,
+  className = "",
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
+  className?: string;
 }) {
   return (
     <input
       type="search"
-      className="search-field"
+      className={`search-field ${className}`.trim()}
       value={value}
       placeholder={placeholder}
       onChange={(event) => onChange(event.target.value)}
@@ -142,7 +145,7 @@ export function ToolSelect({
     <div
       className={
         stacked
-          ? "flex min-w-0 flex-col gap-1.5 text-sm text-muted"
+          ? stackedFieldClass
           : "flex min-w-0 items-center gap-2 text-sm text-muted"
       }
     >
@@ -236,13 +239,23 @@ export function SortDirToggle({
   value,
   onChange,
   testId,
+  label = "Direction",
+  stacked = false,
 }: {
   value: SortDir;
   onChange: (dir: SortDir) => void;
   testId?: string;
+  label?: string;
+  stacked?: boolean;
 }) {
-  return (
-    <div className="seg shrink-0" role="radiogroup" aria-label="Sort direction" data-testid={testId} data-dir={value}>
+  const seg = (
+    <div
+      className={stacked ? stackedSegClass : "seg shrink-0"}
+      role="radiogroup"
+      aria-label={label}
+      data-testid={testId}
+      data-dir={value}
+    >
       <button
         type="button"
         role="radio"
@@ -265,25 +278,32 @@ export function SortDirToggle({
       </button>
     </div>
   );
+  if (!stacked) return seg;
+  return (
+    <div className={stackedFieldClass}>
+      <span className="shrink-0" aria-hidden="true">
+        {label}
+      </span>
+      {seg}
+    </div>
+  );
 }
 
 export function DeskTools({
   query,
   onQuery,
   placeholder,
-  children,
+  actions,
 }: {
   query: string;
   onQuery: (value: string) => void;
   placeholder: string;
-  children?: ReactNode;
+  actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-      <div className="min-w-0 flex-1">
-        <SearchField value={query} onChange={onQuery} placeholder={placeholder} />
-      </div>
-      {children ? <div className="flex flex-wrap items-center gap-2">{children}</div> : null}
+    <div className="flex items-center gap-2">
+      <SearchField value={query} onChange={onQuery} placeholder={placeholder} className="min-w-0 flex-1" />
+      {actions}
     </div>
   );
 }

@@ -47,6 +47,8 @@ describe("HomeCollectionsDesk", () => {
     expect(ranks[0]).toHaveClass("text-accent");
     expect(ranks[1]).toHaveClass("text-cardano");
     expect(screen.getByText("Heroes")).toHaveClass("truncate");
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
+    expect(screen.getByTestId("home-collections-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
@@ -79,15 +81,21 @@ describe("HomeCollectionsDesk", () => {
     expect(
       screen.getAllByTestId("collection-quotes")[0]?.parentElement?.previousElementSibling,
     ).toHaveAttribute("data-testid", "chain-badge");
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-all"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByText("Relics")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "Carousel" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "List" })).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Relics")).toBeInTheDocument();
     expect(screen.getByText("5 sales")).toBeInTheDocument();
     expect(screen.getAllByText("₳500").length).toBeGreaterThan(0);

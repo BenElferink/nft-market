@@ -87,6 +87,13 @@ export function listingRecency(listing: Listing): number {
   return Number.isFinite(at) ? at : 0;
 }
 
+export function listingWithinDays(listing: Listing, days: number, now = Date.now()): boolean {
+  if (!listing.listedAt) return true;
+  const at = Date.parse(listing.listedAt);
+  if (!Number.isFinite(at)) return true;
+  return at >= now - days * 86_400_000;
+}
+
 /** Newest asks first. Listings without `listedAt` sort last. */
 export function sortListingsByRecent(listings: readonly Listing[]): Listing[] {
   return [...listings].sort((left, right) => {

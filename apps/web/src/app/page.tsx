@@ -12,6 +12,7 @@ import { SITE_BLURB, SITE_HEADLINE } from "@aggro/types";
 import { ListingExplorer } from "@/components/catalog-desks";
 import { HeroBand } from "@/components/hero-band";
 import { HomeCollectionsDesk } from "@/components/home-collections-desk";
+import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { SiteActions } from "@/components/wordmark";
@@ -76,27 +77,22 @@ export default async function HomePage() {
         </dl>
       </HeroBand>
 
-      <TopSoldDesk windows={windows} />
+      <HomePageFeeds>
+        <TopSoldDesk windows={windows} />
 
-      <HomeCollectionsDesk
-        windows={collectionWindows}
-        mintImages={mintImages}
-      />
+        <HomeCollectionsDesk windows={collectionWindows} mintImages={mintImages} />
 
-      <section>
-        <div className="mb-4">
-          <h2 className="text-xl font-semibold tracking-tight">
-            Live listings
-          </h2>
-        </div>
-        <ListingExplorer
-          listings={listings}
-          showMigrate
-          tools={false}
-          columns={{ min: 2, mid: 3, max: 5 }}
-          height="42rem"
-        />
-      </section>
+        <section>
+          <ListingExplorer
+            listings={listings}
+            showMigrate
+            tools={false}
+            title="Live listings"
+            columns={{ min: 2, mid: 3, max: 5 }}
+            height="42rem"
+          />
+        </section>
+      </HomePageFeeds>
     </div>
   );
 }

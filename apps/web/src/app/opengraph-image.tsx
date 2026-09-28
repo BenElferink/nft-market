@@ -73,6 +73,7 @@ export default function OpenGraphImage() {
           <span style={{ color: BRAND_DOWN }}>Sell</span>
           <span style={{ color: "#a8a2bd" }}>•</span>
           <span style={{ color: BRAND_VIOLET }}>Offer</span>
+          <span style={{ color: "#a8a2bd" }}>• only on Aggro</span>
         </div>
         <div style={{ marginTop: 8, fontSize: 32, color: "#a8a2bd" }}>{SITE_BLURB}</div>
       </div>

@@ -84,6 +84,7 @@ export function SiteActions({ className = "" }: { className?: string }) {
       <span className="text-down">Sell</span>
       <span className="text-muted"> • </span>
       <span className="text-accent">Offer</span>
+      <span className="text-muted"> • only on Aggro</span>
     </span>
   );
 }

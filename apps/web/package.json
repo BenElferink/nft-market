@@ -2,7 +2,7 @@
   "name": "web",
   "version": "0.1.0",
   "private": true,
-  "description": "Aggro storefront - One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.",
+  "description": "Aggro storefront - One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

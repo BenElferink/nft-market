@@ -2,25 +2,20 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { useFeedChainFilter, useFeedRange, useFeedRangeClear, type FeedRange } from "@/components/home-feed-filters";
 import type { Sale } from "@aggro/types";
 import { assetPath, matchesChain } from "@aggro/types";
 import { formatAda, formatAgo } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
-import { ChainFilter, useChainFilter } from "@/components/chain-filter";
-import { VenueFilter } from "@/components/venue-filter";
-import type { Venue } from "@aggro/types";
-import { matchesVenue } from "@aggro/types";
+import { ChainFilter } from "@/components/chain-filter";
 import { ListingBadges } from "@/components/venue-badge";
+import {
+  FilterButton,
+  FilterDrawer,
+  TimeRangeFilter,
+} from "@/components/filter-drawer";
 
-const RANGES = [
-  { days: 1, label: "24h" },
-  { days: 7, label: "7d" },
-  { days: 30, label: "30d" },
-] as const;
-
-type SaleRange = (typeof RANGES)[number]["days"];
-
-function rangePhrase(days: SaleRange): string {
+function rangePhrase(days: FeedRange): string {
   if (days === 1) return "the last 24 hours";
   if (days === 7) return "the last 7 days";
   return "the last 30 days";
@@ -65,15 +60,15 @@ function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showCha
   );
 }
 
-export function TopSoldDesk({ windows }: { windows: Record<SaleRange, Sale[]> }) {
-  const [range, setRange] = useState<SaleRange>(1);
-  const [chain, setChain] = useChainFilter();
-  const [venue, setVenue] = useState<Venue | undefined>();
+export function TopSoldDesk({ windows }: { windows: Record<FeedRange, Sale[]> }) {
+  const [range, setRange] = useFeedRange();
+  const [chain, setChain] = useFeedChainFilter();
+  const clearShared = useFeedRangeClear();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  const sales = windows[range].filter(
-    (sale) => matchesChain(sale.chain, chain) && matchesVenue(sale.venue, venue),
-  );
+  const sales = windows[range].filter((sale) => matchesChain(sale.chain, chain));
+  const activeFilters = [chain !== undefined, range !== 1].filter(Boolean).length;
 
   useEffect(() => {
     const el = scroller.current;
@@ -111,25 +106,23 @@ export function TopSoldDesk({ windows }: { windows: Record<SaleRange, Sale[]> })
             Top 10 unique sales by price in {rangePhrase(range)}.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ChainFilter value={chain} onChange={setChain} />
-          <VenueFilter value={venue} onChange={setVenue} />
-          <div className="seg" role="radiogroup" aria-label="Sale range">
-            {RANGES.map((item) => (
-              <button
-                key={item.days}
-                type="button"
-                role="radio"
-                aria-checked={range === item.days}
-                data-active={range === item.days}
-                onClick={() => setRange(item.days)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <FilterButton
+          onClick={() => setFiltersOpen(true)}
+          activeCount={activeFilters}
+          testId="top-sold-filters-open"
+        />
       </div>
+
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        testId="top-sold-filters-drawer"
+        clearDisabled={activeFilters === 0}
+        onClear={clearShared}
+      >
+        <ChainFilter value={chain} onChange={setChain} stacked />
+        <TimeRangeFilter value={range} onChange={setRange} />
+      </FilterDrawer>
 
       {sales.length === 0 ? (
         <p className="text-sm text-muted">No sales in this range.</p>

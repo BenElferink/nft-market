@@ -2,7 +2,7 @@
   "name": "aggro",
   "private": true,
   "version": "0.1.0",
-  "description": "Aggro - One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.",
+  "description": "Aggro - One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
   "scripts": {
     "dev": "pnpm --filter web dev",
     "build": "pnpm --filter web build",

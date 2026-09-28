@@ -2,7 +2,7 @@
 
 Cardano NFT market. Repo folder is `nft-market`. Brand is **Aggro** (`aggro.pro`). Source of truth is the private GitHub repo **[benelferink/nft-market](https://github.com/benelferink/nft-market)** (`main`).
 
-One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro. Collection and per-asset offers stay. Canonical URLs use the request origin (`window.location.origin` in the browser).
+One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon. Collection and per-asset offers stay. Canonical URLs use the request origin (`window.location.origin` in the browser).
 
 List, unlist, buy, offer, accept/reject/cancel, and price-update on **Aggro** always target Aggro Ask/Bid. New asset and collection **offers always lock on Aggro Bid**. If the asset is listed on a third-party venue, buy/unlist/migrate (and **settle** of existing bids, when that venue has an offer script) go to **that** contract. Connected wallets migrate third-party asks onto Aggro.
 

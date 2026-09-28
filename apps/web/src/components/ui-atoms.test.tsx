@@ -178,11 +178,11 @@ describe("Wordmark", () => {
 describe("SiteActions", () => {
   it("keeps buy/sell/offer on up/down/accent with middots", () => {
     const { container } = render(<SiteActions />);
-    expect(container.textContent).toBe("Buy • Sell • Offer");
+    expect(container.textContent).toBe("Buy • Sell • Offer • only on Aggro");
     expect(screen.getByText("Buy")).toHaveClass("text-up");
     expect(screen.getByText("Sell")).toHaveClass("text-down");
     expect(screen.getByText("Offer")).toHaveClass("text-accent");
-    expect(container.querySelectorAll(".text-muted")).toHaveLength(2);
+    expect(container.querySelectorAll(".text-muted")).toHaveLength(3);
   });
 });
 

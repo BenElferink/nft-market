@@ -15,7 +15,7 @@ describe("Wordmark", () => {
 describe("SiteActions", () => {
   it("keeps buy sell offer as one phrase", () => {
     const { container } = render(<SiteActions />);
-    expect(container.textContent).toBe("Buy • Sell • Offer");
+    expect(container.textContent).toBe("Buy • Sell • Offer • only on Aggro");
   });
 
   it("matches activity tones: buy up, sell down, offer accent", () => {

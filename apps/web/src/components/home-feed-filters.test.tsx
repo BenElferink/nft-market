@@ -1,0 +1,54 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { HomePageFeeds } from "./home-page-feeds";
+import { TopSoldDesk } from "./top-sold-desk";
+import { HomeCollectionsDesk } from "./home-collections-desk";
+import { ListingExplorer } from "./catalog-desks";
+import type { Sale } from "@aggro/types";
+
+afterEach(cleanup);
+
+const now = Date.parse("2026-09-21T12:00:00.000Z");
+
+function sale(name: string, unit: string, price: string, hoursAgo: number): Sale {
+  return {
+    id: unit,
+    venue: "aggro",
+    chain: "cardano",
+    asset: { policyId: "aa", assetName: unit, unit },
+    name,
+    image: "",
+    priceLovelace: price,
+    soldAt: new Date(now - hoursAgo * 3_600_000).toISOString(),
+    collectionPolicyId: "aa",
+  };
+}
+
+describe("HomePageFeeds", () => {
+  it("keeps chain and time range in sync across homepage feeds", () => {
+    render(
+      <HomePageFeeds>
+        <TopSoldDesk windows={{ 1: [sale("Delta", "delta", "1", 3)], 7: [], 30: [] }} />
+        <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />
+        <ListingExplorer listings={[]} tools={false} title="Live listings" />
+      </HomePageFeeds>,
+    );
+
+    fireEvent.click(screen.getByTestId("top-sold-filters-open"));
+    fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(screen.getByTestId("home-collections-filters-open"));
+    expect(screen.getByRole("radio", { name: "7d" })).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByTestId("listing-filters-open"));
+    expect(screen.getByRole("radio", { name: "7d" })).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(screen.getByTestId("top-sold-filters-open"));
+    expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
+  });
+});

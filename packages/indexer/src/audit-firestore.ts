@@ -23,7 +23,7 @@ type PolicyAgg = {
   onChain: number;
   units: string[];
   names: string[];
-  images: Array<{ image?: string; assetName?: string; fetchedAt?: number }>;
+  images: Array<{ unit: string; image?: string; assetName?: string; fetchedAt?: number }>;
   firstSlot?: number;
   lastSlot?: number;
 };
@@ -65,7 +65,7 @@ async function countCollection(
   name: string,
   chain?: ChainId,
 ): Promise<number> {
-  let query = db.collection(name);
+  let query: import("firebase-admin/firestore").Query = db.collection(name);
   if (chain) query = query.where("chain", "==", chain);
   const snap = await query.count().get();
   return snap.data().count;
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
       agg.units.push(unit);
       if (row.name) agg.names.push(row.name);
       if (row.image) {
-        agg.images.push({ image: row.image, assetName: row.assetName, fetchedAt: row.fetchedAt });
+        agg.images.push({ unit, image: row.image, assetName: row.assetName, fetchedAt: row.fetchedAt });
       }
       const slot = row.createdAtSlot;
       if (typeof slot === "number") {
@@ -201,6 +201,7 @@ async function main(): Promise<void> {
 
     if (agg && !collectionMediaLocked(col)) {
       const mintRows = agg.images.map((row) => ({
+        unit: row.unit,
         image: row.image,
         assetName: row.assetName,
       }));

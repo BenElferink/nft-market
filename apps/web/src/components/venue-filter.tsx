@@ -18,6 +18,7 @@ export function VenueFilter({
   testId = "venue-filter",
   label = "Venue",
   className = "shrink-0",
+  stacked = false,
 }: {
   value?: Venue;
   onChange: (venue?: Venue) => void;
@@ -25,6 +26,7 @@ export function VenueFilter({
   testId?: string;
   label?: string;
   className?: string;
+  stacked?: boolean;
 }) {
   const options = useMemo(
     () => [
@@ -42,6 +44,7 @@ export function VenueFilter({
         onChange={(next) => onChange(next === ALL_VENUES ? undefined : (next as Venue))}
         options={options}
         testId={testId}
+        stacked={stacked}
       />
     </div>
   );

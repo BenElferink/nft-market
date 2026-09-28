@@ -2,10 +2,10 @@ export const SITE_NAME = "Aggro";
 
 export const SITE_HEADLINE = "One feed.";
 
-export const SITE_ACTIONS = "Buy • Sell • Offer";
+export const SITE_ACTIONS = "Buy • Sell • Offer • only on Aggro";
 
 export const SITE_BLURB =
-  "From every venue on Cardano - and Midnight soon - only on Aggro.";
+  "From every venue on Cardano - and Midnight coming soon.";
 
 export const SITE_DESCRIPTION = `${SITE_HEADLINE} ${SITE_ACTIONS} ${SITE_BLURB}`;
 

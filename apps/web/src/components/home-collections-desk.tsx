@@ -2,21 +2,22 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import {
+  useFeedChainFilter,
+  useFeedRange,
+  useFeedRangeClear,
+  type FeedRange,
+} from "@/components/home-feed-filters";
 import { collectionMediaLocked, collectionMediaRef, collectionPath, matchesChain } from "@aggro/types";
 import { compactNumber } from "@aggro/tx";
-import type { RankedCollection, SaleRangeDays } from "@/lib/catalog-types";
+import type { RankedCollection } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
-import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { ChainFilter } from "@/components/chain-filter";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { ChainBadge } from "@/components/venue-badge";
+import { FilterButton, FilterDrawer, TimeRangeFilter } from "@/components/filter-drawer";
 
-const RANGES = [
-  { days: 1, label: "24h" },
-  { days: 7, label: "7d" },
-  { days: 30, label: "30d" },
-] as const;
-
-function rangePhrase(days: (typeof RANGES)[number]["days"]): string {
+function rangePhrase(days: FeedRange): string {
   if (days === 1) return "the last 24 hours";
   if (days === 7) return "the last 7 days";
   return "the last 30 days";
@@ -26,12 +27,15 @@ export function HomeCollectionsDesk({
   windows,
   mintImages = {},
 }: {
-  windows: Record<SaleRangeDays, RankedCollection[]>;
+  windows: Record<FeedRange, RankedCollection[]>;
   mintImages?: Record<string, string>;
 }) {
-  const [range, setRange] = useState<SaleRangeDays>(1);
-  const [chain, setChain] = useChainFilter();
+  const [range, setRange] = useFeedRange();
+  const [chain, setChain] = useFeedChainFilter();
+  const clearShared = useFeedRangeClear();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const rows = windows[range].filter((row) => matchesChain(row.collection.chain, chain));
+  const activeFilters = [chain !== undefined, range !== 1].filter(Boolean).length;
 
   return (
     <section data-testid="collection-discovery" className="space-y-4">
@@ -48,26 +52,27 @@ export function HomeCollectionsDesk({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ChainFilter value={chain} onChange={setChain} />
-          <div className="seg" role="radiogroup" aria-label="Collection volume range">
-            {RANGES.map((item) => (
-              <button
-                key={item.days}
-                type="button"
-                role="radio"
-                aria-checked={range === item.days}
-                data-active={range === item.days}
-                onClick={() => setRange(item.days)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <FilterButton
+            onClick={() => setFiltersOpen(true)}
+            activeCount={activeFilters}
+            testId="home-collections-filters-open"
+          />
           <Link href="/collections" className="hidden text-sm text-muted hover:text-foreground sm:inline">
             All
           </Link>
         </div>
       </div>
+
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        testId="home-collections-filters-drawer"
+        clearDisabled={activeFilters === 0}
+        onClear={clearShared}
+      >
+        <ChainFilter value={chain} onChange={setChain} stacked />
+        <TimeRangeFilter value={range} onChange={setRange} />
+      </FilterDrawer>
 
       {rows.length === 0 ? (
         <p className="text-sm text-muted">No collections sold in this range.</p>

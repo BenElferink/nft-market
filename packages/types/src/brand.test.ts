@@ -16,12 +16,12 @@ describe("site copy", () => {
   it("keeps the public tagline in one description", () => {
     expect(SITE_NAME).toBe("Aggro");
     expect(SITE_HEADLINE).toBe("One feed.");
-    expect(SITE_ACTIONS).toBe("Buy • Sell • Offer");
+    expect(SITE_ACTIONS).toBe("Buy • Sell • Offer • only on Aggro");
     expect(SITE_BLURB).toBe(
-      "From every venue on Cardano - and Midnight soon - only on Aggro.",
+      "From every venue on Cardano - and Midnight coming soon.",
     );
     expect(SITE_DESCRIPTION).toBe(
-      "One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro.",
+      "One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
     );
     expect(BRAND_VIOLET).toBe("#6d4aff");
     expect(BRAND_CARDANO).toBe("#3d6cf0");

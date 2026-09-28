@@ -46,6 +46,8 @@ describe("CollectionExplorer", () => {
         ]}
       />,
     );
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
+    expect(screen.getByTestId("collection-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("collection-sort")).toHaveAttribute("data-value", "volume");
     expect(screen.getByTestId("collection-sort-dir")).toHaveAttribute("data-dir", "desc");
     expect(screen.getByTestId("collection-policy-filter")).toHaveAttribute("data-value", "all");
@@ -99,10 +101,13 @@ describe("CollectionExplorer", () => {
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Ordinals" })).toBeInTheDocument();
     expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 
@@ -122,6 +127,7 @@ describe("CollectionExplorer", () => {
         />
       </MockWalletSession>,
     );
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
@@ -175,7 +181,9 @@ describe("ListingExplorer", () => {
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Ordinal")).toBeInTheDocument();
     expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("listing-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
@@ -206,24 +214,25 @@ describe("AssetExplorer", () => {
         </CartProvider>
       </ToastProvider>,
     );
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("asset-sort")).toHaveAttribute("data-value", "price");
     expect(screen.getByTestId("asset-sort-dir")).toHaveAttribute("data-dir", "asc");
     fireEvent.click(screen.getByTestId("asset-sort"));
     expect(screen.getAllByRole("option").map((node) => node.textContent)).toEqual(["Price", "Name"]);
     fireEvent.click(screen.getByTestId("asset-sort"));
-    expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
+    expect(screen.getByTestId("asset-trait-Class")).toBeInTheDocument();
     expect(screen.getAllByTestId("listing-card")[0]).toHaveTextContent("Alpha");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("asset-filters-open"));
-    await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("asset-trait-Class"));
     fireEvent.click(screen.getByRole("option", { name: "Captain" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
+    expect(screen.queryByTestId("asset-trait-Class")).not.toBeInTheDocument();
     expect(screen.getByText("Bravo")).toBeInTheDocument();
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
-    expect(screen.getByTestId("asset-filters-open")).toHaveTextContent("Filters · 1");
+    expect(screen.getByTestId("asset-filters-open")).toHaveAttribute("aria-label", "Filters, 1 active");
   });
 
   it("virtualizes large asset grids instead of mounting every card", () => {
@@ -271,7 +280,7 @@ describe("AssetExplorer", () => {
     fireEvent.change(screen.getByPlaceholderText("Search assets"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("asset-filters-open"));
     await waitFor(() => expect(screen.getByTestId("asset-filters-drawer")).toBeInTheDocument());
-    expect(screen.getByText("Attributes")).toHaveClass("uppercase");
+    expect(screen.getByText("Sort & attributes")).toHaveClass("uppercase");
     expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary");
   });

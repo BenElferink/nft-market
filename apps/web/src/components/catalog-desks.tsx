@@ -8,9 +8,10 @@ import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { useFeedChainFilter, useFeedRange, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
-import { Drawer } from "@/components/drawer";
+import { FilterButton, FilterDrawer, TimeRangeFilter } from "@/components/filter-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
 import {
   ASSET_SORTS,
@@ -20,6 +21,7 @@ import {
   filterCollections,
   sortAssets,
   sortCollections,
+  listingWithinDays,
   sortListingsByRecent,
   traitFacets,
   type AssetSort,
@@ -34,22 +36,29 @@ export function ListingExplorer({
   tools = true,
   height,
   columns = { min: 2, mid: 3, max: 4 },
+  title,
 }: {
   listings: Listing[];
   showMigrate?: boolean;
   tools?: boolean;
   height?: string;
   columns?: { min: number; mid: number; max: number };
+  title?: string;
 }) {
   const [query, setQuery] = useState("");
-  const [chain, setChain] = useChainFilter();
+  const [chain, setChain] = useFeedChainFilter();
   const [venue, setVenue] = useState<Venue | undefined>();
+  const [range, setRange] = useFeedRange();
+  const clearShared = useFeedRangeClear();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const deferred = useDeferredValue(query);
+  const activeFilters = [chain !== undefined, range !== 1, venue !== undefined].filter(Boolean).length;
   const visible = useMemo(() => {
     const needle = deferred.trim().toLowerCase();
     const filtered = listings.filter((listing) => {
       if (!matchesChain(listing.chain, chain)) return false;
       if (!matchesVenue(listing.venue, venue)) return false;
+      if (!listingWithinDays(listing, range)) return false;
       if (!needle) return true;
       return (
         listing.name.toLowerCase().includes(needle) ||
@@ -58,21 +67,55 @@ export function ListingExplorer({
       );
     });
     return sortListingsByRecent(filtered);
-  }, [listings, deferred, chain, venue]);
+  }, [listings, deferred, chain, venue, range]);
+
+  const filterDrawer = (
+    <FilterDrawer
+      open={filtersOpen}
+      onClose={() => setFiltersOpen(false)}
+      testId="listing-filters-drawer"
+      clearDisabled={activeFilters === 0}
+      onClear={() => {
+        clearShared();
+        setVenue(undefined);
+      }}
+    >
+      <ChainFilter value={chain} onChange={setChain} stacked />
+      <TimeRangeFilter value={range} onChange={setRange} />
+      <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
+    </FilterDrawer>
+  );
 
   return (
     <div className="space-y-4">
       {tools ? (
-        <DeskTools query={query} onQuery={setQuery} placeholder="Search listings">
-          <ChainFilter value={chain} onChange={setChain} />
-          <VenueFilter value={venue} onChange={setVenue} />
-        </DeskTools>
+        <DeskTools
+          query={query}
+          onQuery={setQuery}
+          placeholder="Search listings"
+          actions={
+            <FilterButton
+              onClick={() => setFiltersOpen(true)}
+              activeCount={activeFilters}
+              testId="listing-filters-open"
+            />
+          }
+        />
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <ChainFilter value={chain} onChange={setChain} />
-          <VenueFilter value={venue} onChange={setVenue} />
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          {title ? (
+            <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+          ) : (
+            <div />
+          )}
+          <FilterButton
+            onClick={() => setFiltersOpen(true)}
+            activeCount={activeFilters}
+            testId="listing-filters-open"
+          />
         </div>
       )}
+      {filterDrawer}
       <VirtualGrid
         items={visible}
         getKey={(listing) => listing.id}
@@ -94,14 +137,17 @@ export function CollectionExplorer({
 }: {
   collections: CollectionRecord[];
   mintImages?: Record<string, string>;
-  tools?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<CollectionSort>("volume");
   const [dir, setDir] = useState<SortDir>("desc");
   const [policy, setPolicy] = useState<PolicyFilter>("all");
   const [chain, setChain] = useChainFilter();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const deferred = useDeferredValue(query);
+  const activeFilters = [chain !== undefined, policy !== "all", sort !== "volume", dir !== "desc"].filter(
+    Boolean,
+  ).length;
   const visible = useMemo(
     () =>
       sortCollections(
@@ -114,24 +160,49 @@ export function CollectionExplorer({
 
   return (
     <div className="space-y-4">
-      <DeskTools query={query} onQuery={setQuery} placeholder="Search collections">
-        <ChainFilter value={chain} onChange={setChain} />
+      <DeskTools
+        query={query}
+        onQuery={setQuery}
+        placeholder="Search collections"
+        actions={
+          <FilterButton
+            onClick={() => setFiltersOpen(true)}
+            activeCount={activeFilters}
+            testId="collection-filters-open"
+          />
+        }
+      />
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        testId="collection-filters-drawer"
+        clearDisabled={activeFilters === 0}
+        onClear={() => {
+          setChain(undefined);
+          setSort("volume");
+          setDir("desc");
+          setPolicy("all");
+        }}
+      >
+        <ChainFilter value={chain} onChange={setChain} stacked />
         <ToolSelect
           label="Sort"
           value={sort}
           onChange={(value) => setSort(value as CollectionSort)}
           options={COLLECTION_SORTS}
           testId="collection-sort"
+          stacked
         />
-        <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" />
+        <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" stacked />
         <ToolSelect
           label="Policy"
           value={policy}
           onChange={(value) => setPolicy(value as PolicyFilter)}
           options={POLICY_FILTERS}
           testId="collection-policy-filter"
+          stacked
         />
-      </DeskTools>
+      </FilterDrawer>
       <VirtualGrid
         items={visible}
         getKey={(collection) => collection.policyId}
@@ -171,7 +242,8 @@ export function AssetExplorer({
     () => sortAssets(filterAssets(listings, { query: deferred, traits }), sort, dir),
     [listings, deferred, traits, sort, dir],
   );
-  const activeFilters = Object.values(traits).filter(Boolean).length;
+  const traitCount = Object.values(traits).filter(Boolean).length;
+  const activeFilters = [sort !== "price", dir !== "asc", traitCount > 0].filter(Boolean).length;
   const shownFacets = useMemo(() => {
     const needle = facetQuery.trim().toLowerCase();
     if (!needle) return facets;
@@ -191,76 +263,68 @@ export function AssetExplorer({
     });
   }
 
+  function clearFilters() {
+    setSort("price");
+    setDir("asc");
+    setTraits({});
+    setFacetQuery("");
+  }
+
   return (
     <div className="space-y-4">
-      <DeskTools query={query} onQuery={setQuery} placeholder="Search assets">
+      <DeskTools
+        query={query}
+        onQuery={setQuery}
+        placeholder="Search assets"
+        actions={
+          <FilterButton
+            onClick={() => setFiltersOpen(true)}
+            activeCount={activeFilters}
+            testId="asset-filters-open"
+          />
+        }
+      />
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title="Filters"
+        kicker={facets.length > 0 ? "Sort & attributes" : "Sort"}
+        testId="asset-filters-drawer"
+        clearDisabled={activeFilters === 0}
+        onClear={clearFilters}
+      >
         <ToolSelect
           label="Sort"
           value={sort}
           onChange={(value) => setSort(value as AssetSort)}
           options={ASSET_SORTS}
           testId="asset-sort"
+          stacked
         />
-        <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" />
+        <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" stacked />
         {facets.length > 0 ? (
-          <button
-            type="button"
-            className="btn-ghost px-3 py-1.5 text-sm"
-            data-testid="asset-filters-open"
-            aria-haspopup="dialog"
-            onClick={() => setFiltersOpen(true)}
-          >
-            Filters{activeFilters ? ` · ${activeFilters}` : ""}
-          </button>
+          <>
+            {facets.length > 5 ? (
+              <SearchField value={facetQuery} onChange={setFacetQuery} placeholder="Search attributes" />
+            ) : null}
+            {shownFacets.length === 0 ? (
+              <p className="text-sm text-muted">No attributes match.</p>
+            ) : (
+              shownFacets.map((facet) => (
+                <ToolSelect
+                  key={facet.trait}
+                  label={facet.trait}
+                  stacked
+                  value={traits[facet.trait] ?? ""}
+                  onChange={(value) => setTrait(facet.trait, value)}
+                  options={[{ value: "", label: "All" }, ...facet.values.map((value) => ({ value, label: value }))]}
+                  testId={`asset-trait-${facet.trait}`}
+                />
+              ))
+            )}
+          </>
         ) : null}
-      </DeskTools>
-      <Drawer
-        open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-        title="Filters"
-        kicker="Attributes"
-        testId="asset-filters-drawer"
-        footer={
-          <div className="flex gap-2">
-            <button
-              type="button"
-              className="btn-ghost flex-1 px-4 py-2.5 text-sm"
-              disabled={activeFilters === 0}
-              onClick={() => setTraits({})}
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              className="btn-primary flex-1 px-4 py-2.5 text-sm"
-              onClick={() => setFiltersOpen(false)}
-            >
-              Done
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          {facets.length > 5 ? (
-            <SearchField value={facetQuery} onChange={setFacetQuery} placeholder="Search attributes" />
-          ) : null}
-          {shownFacets.length === 0 ? (
-            <p className="text-sm text-muted">No attributes match.</p>
-          ) : (
-            shownFacets.map((facet) => (
-              <ToolSelect
-                key={facet.trait}
-                label={facet.trait}
-                stacked
-                value={traits[facet.trait] ?? ""}
-                onChange={(value) => setTrait(facet.trait, value)}
-                options={[{ value: "", label: "All" }, ...facet.values.map((value) => ({ value, label: value }))]}
-                testId={`asset-trait-${facet.trait}`}
-              />
-            ))
-          )}
-        </div>
-      </Drawer>
+      </FilterDrawer>
       <VirtualGrid
         items={visible}
         getKey={(listing) => listing.id}

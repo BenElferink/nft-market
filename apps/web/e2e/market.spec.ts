@@ -36,18 +36,18 @@ test("aggregated home lists venues", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible();
   await expect(page.locator("header").getByText("PRO")).toBeVisible();
-  await expect(page.getByText("Buy • Sell • Offer").first()).toBeVisible();
+  await expect(page.getByText("Buy • Sell • Offer • only on Aggro").first()).toBeVisible();
   await expect(
     page
       .getByText(
-        "From every venue on Cardano - and Midnight soon - only on Aggro.",
+        "From every venue on Cardano - and Midnight coming soon.",
       )
       .first(),
   ).toBeVisible();
   await expect(page).toHaveTitle(/one feed/i);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
-    "One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro.",
+    "One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
   );
   await expect(page.getByTestId("listing-card").first()).toBeVisible();
   await expect(page.getByTestId("listing-card").first()).toContainText(

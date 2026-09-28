@@ -635,6 +635,18 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     border: 1px solid var(--border);
   }
 
+  .seg-field {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .seg-field button {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+  }
+
   .seg button {
     display: inline-flex;
     align-items: center;

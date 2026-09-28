@@ -40,6 +40,7 @@ import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
 import { sessionHoldsPolicy } from "@/lib/wallet-balance";
 import { ChainBadge } from "@/components/venue-badge";
 import { VenueFilter } from "@/components/venue-filter";
+import { FilterButton, FilterDrawer } from "@/components/filter-drawer";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForCollection } from "@/lib/offers";
 import { useWalletSession } from "@/components/wallet-session";
@@ -96,6 +97,7 @@ export function CollectionDesk({
   });
   const [tab, setTab] = useState<Tab>("assets");
   const [activityOpen, setActivityOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [venue, setVenue] = useState<Venue | undefined>();
   const [pending, setPending] = useState<Pending | null>(null);
   const filteredListings = useMemo(
@@ -213,42 +215,55 @@ export function CollectionDesk({
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <VenueFilter value={venue} onChange={setVenue} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="seg seg-accent">
+          {(
+            [
+              ["assets", "Assets"],
+              ["offers", "Offers"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id && !activityOpen}
+              data-active={tab === id && !activityOpen}
+              onClick={() => {
+                setActivityOpen(false);
+                setTab(id);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            data-testid="collection-activity-open"
+            data-active={activityOpen}
+            aria-expanded={activityOpen}
+            aria-haspopup="dialog"
+            onClick={() => setActivityOpen((open) => !open)}
+          >
+            Activity
+          </button>
+        </div>
+        <FilterButton
+          onClick={() => setFiltersOpen(true)}
+          activeCount={venue ? 1 : 0}
+          testId="collection-venue-filters-open"
+        />
       </div>
 
-      <div className="seg seg-accent">
-        {(
-          [
-            ["assets", "Assets"],
-            ["offers", "Offers"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id && !activityOpen}
-            data-active={tab === id && !activityOpen}
-            onClick={() => {
-              setActivityOpen(false);
-              setTab(id);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          type="button"
-          data-testid="collection-activity-open"
-          data-active={activityOpen}
-          aria-expanded={activityOpen}
-          aria-haspopup="dialog"
-          onClick={() => setActivityOpen((open) => !open)}
-        >
-          Activity
-        </button>
-      </div>
+      <FilterDrawer
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        testId="collection-venue-filters-drawer"
+        clearDisabled={!venue}
+        onClear={() => setVenue(undefined)}
+      >
+        <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
+      </FilterDrawer>
 
       {tab === "assets" ? (
         <AssetExplorer

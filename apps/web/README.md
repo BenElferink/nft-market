@@ -1,6 +1,6 @@
 # Aggro web
 
-Next.js App Router storefront. One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro.
+Next.js App Router storefront. One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.
 
 Market, collections, wallets, and activity. Cardano wallets via Weld CIP-30. Midnight and other Cardano layers will use native connectors when live.
 
