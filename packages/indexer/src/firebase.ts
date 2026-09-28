@@ -242,22 +242,20 @@ export function listingDocFrom(
   runId: string,
   needsMeta: boolean,
 ): ListingDoc {
-  const listedAtMs = listing.listedAt
-    ? Date.parse(listing.listedAt)
-    : Date.now();
-  const normalizedMs = Number.isFinite(listedAtMs) ? listedAtMs : Date.now();
-  const listedAt = listing.listedAt ?? new Date(normalizedMs).toISOString();
+  const listedAt = listing.listedAt?.trim();
+  const parsedMs = listedAt ? Date.parse(listedAt) : NaN;
+  const normalizedMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
   const chain = resolveChain(listing.chain);
   const stake = chain === "cardano" ? sellerStakeOf(listing.seller) : undefined;
   return jsonClone({
     ...listing,
-    listedAt,
     chain,
     runId,
     unit: listing.asset.unit,
     needsMeta,
     priceNum: numPrice(listing.priceLovelace),
     listedAtMs: normalizedMs,
+    ...(listedAt && Number.isFinite(parsedMs) ? { listedAt } : {}),
     ...(stake ? { sellerStake: stake } : {}),
   });
 }
@@ -418,6 +416,17 @@ export async function backfillSaleSoldAt(dryRun = false): Promise<TimestampBackf
     (data) => soldAtFromDoc(data as Pick<SaleDoc, "soldAt" | "soldAtMs">),
     dryRun,
   );
+}
+
+export async function patchListingListedAtTimestamps(
+  patches: Array<{ ref: QueryDocumentSnapshot["ref"]; listedAt: string; listedAtMs: number }>,
+): Promise<number> {
+  return commitChunks(patches, (writeBatch, patch) => {
+    writeBatch.update(patch.ref, {
+      listedAt: patch.listedAt,
+      listedAtMs: patch.listedAtMs,
+    });
+  });
 }
 
 async function commitChunks<T>(

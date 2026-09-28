@@ -7,8 +7,10 @@ import {
   type Listing,
   type Venue,
 } from "@aggro/types";
+import { readAppNetwork } from "@aggro/tx";
 import { loadIndexerEnv } from "./load-env.ts";
 import { indexerConfig } from "./config.ts";
+import { slotToIso } from "./market-activity.ts";
 import {
   applyCachedMetadata,
   bf,
@@ -38,6 +40,7 @@ import {
   fetchRecentListings,
   fetchRecentOffers,
   fetchRecentSales,
+  fetchListingDocs,
   fetchRun,
   firebaseConfigured,
   listingDocFrom,
@@ -196,11 +199,19 @@ async function persistDecodedListings(
 ): Promise<number> {
   if (dryRun || listings.length === 0) return listings.length;
   const chain = "cardano" as const;
+  const previous = await fetchListingDocs(listings.map((listing) => listing.id), chain);
   const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
   const docs = listings.map((listing) => {
+    const prev = previous.get(listing.id);
     const cached = metas.get(listing.asset.unit.toLowerCase());
     const withMeta = applyAssetCache(listing, cached);
-    return listingDocFrom(withMeta, runId, !cached?.complete);
+    const withTime = {
+      ...withMeta,
+      listedAt: prev?.listedAt ?? withMeta.listedAt,
+    };
+    const doc = listingDocFrom(withTime, runId, !cached?.complete);
+    if (!doc.listedAt && prev?.listedAtMs) return { ...doc, listedAtMs: prev.listedAtMs };
+    return doc;
   });
   await persistListings(docs);
   return docs.length;
@@ -213,6 +224,7 @@ async function resyncVenueListings(
   dryRun: boolean,
 ): Promise<RepairResult[]> {
   const results: RepairResult[] = [];
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
   for (const address of VENUE_ADDRESSES) {
     const venue = venueFromAddress(address);
     if (!venue || !REPAIR_VENUES.includes(venue)) continue;
@@ -223,9 +235,18 @@ async function resyncVenueListings(
       const slice = matches.slice(offset, offset + batchSize);
       const utxos = await withKupoRetry(() => matchesToUtxos(kupo, slice, bfCfg, 3));
       const listings: Listing[] = [];
-      for (const utxo of utxos) {
+      for (let i = 0; i < utxos.length; i += 1) {
+        const utxo = utxos[i]!;
+        const match = slice[i];
         const decoded = listingFromUtxo(utxo, address);
-        if (decoded.listing) listings.push({ ...decoded.listing, chain: "cardano" });
+        const listedAt = slotToIso(match?.created_at?.slot_no, network);
+        if (decoded.listing) {
+          listings.push({
+            ...decoded.listing,
+            chain: "cardano",
+            ...(listedAt ? { listedAt } : {}),
+          });
+        }
       }
       decodedCount += listings.length;
       if (!dryRun && listings.length) {

@@ -89,7 +89,7 @@ describe("listing docs", () => {
     expect(listingFromDoc(doc).listedAt).toBe(listing.listedAt);
   });
 
-  it("writes listedAt when building a doc without the string field", () => {
+  it("omits listedAt when the listing has no on-chain time yet", () => {
     const doc = listingDocFrom(
       {
         id: "jpg-v3:aa#1",
@@ -106,8 +106,9 @@ describe("listing docs", () => {
       "run-1",
       false,
     );
-    expect(doc.listedAt).toBe(new Date(doc.listedAtMs).toISOString());
-    expect(listingFromDoc(doc).listedAt).toBe(doc.listedAt);
+    expect(doc.listedAt).toBeUndefined();
+    expect(doc.listedAtMs).toBeTypeOf("number");
+    expect(listingFromDoc(doc).listedAt).toBe(new Date(doc.listedAtMs).toISOString());
   });
 
   it("reconstructs listedAt from listedAtMs when the string field is missing", () => {

@@ -748,9 +748,11 @@ async function persistDecoded(runId: string, chain: ChainId, listings: Listing[]
     const withTime = {
       ...merged,
       chain,
-      listedAt: prev?.listedAt ?? merged.listedAt ?? new Date().toISOString(),
+      listedAt: prev?.listedAt ?? merged.listedAt,
     };
-    return listingDocFrom(withTime, runId, needsAssetMetadata(withTime) && !cached);
+    const doc = listingDocFrom(withTime, runId, needsAssetMetadata(withTime) && !cached);
+    if (!doc.listedAt && prev?.listedAtMs) return { ...doc, listedAtMs: prev.listedAtMs };
+    return doc;
   });
   await persistListings(docs);
   await persistOffers(offers.map((offer) => ({ ...offer, chain })), runId);
@@ -930,11 +932,21 @@ async function scanListings(
   });
   const matches = page.matches;
   const utxos = await matchesToUtxos(cfg, matches, bfCfg);
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
   const listings: Listing[] = [];
   const offers: Offer[] = [];
-  for (const utxo of utxos) {
+  for (let i = 0; i < utxos.length; i += 1) {
+    const utxo = utxos[i]!;
+    const match = matches[i];
     const decoded = listingFromUtxo(utxo, job.address);
-    if (decoded.listing) listings.push({ ...decoded.listing, chain });
+    const listedAt = slotToIso(match?.created_at?.slot_no, network);
+    if (decoded.listing) {
+      listings.push({
+        ...decoded.listing,
+        chain,
+        ...(listedAt ? { listedAt } : {}),
+      });
+    }
     if (decoded.offer?.policyId) offers.push({ ...decoded.offer, chain });
   }
   const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
@@ -942,7 +954,6 @@ async function scanListings(
     applyAssetCache(listing, metas.get(listing.asset.unit.toLowerCase())),
   );
   await persistDecoded(job.runId, chain, withMeta, offers);
-  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
   const opened = eventsFromOpen({
     listings: withMeta,
     offers,

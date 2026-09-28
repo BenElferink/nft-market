@@ -36,7 +36,7 @@ const globalStore = globalThis as typeof globalThis & {
   __aggroCatalog?: Catalog;
   __aggroHydrate?: Promise<void>;
   __aggroShell?: Catalog;
-  __aggroShellHydrate?: Promise<void>;
+  __aggroShellUpdatedAt?: number;
 };
 
 /** Demo listings stay on preview. Production / mainnet start empty and overlay chain. */
@@ -66,7 +66,7 @@ export function resetCatalog(next: Catalog = initialCatalog()): Catalog {
   globalStore.__aggroCatalog = next;
   globalStore.__aggroHydrate = undefined;
   globalStore.__aggroShell = undefined;
-  globalStore.__aggroShellHydrate = undefined;
+  globalStore.__aggroShellUpdatedAt = undefined;
   return next;
 }
 
@@ -134,24 +134,28 @@ export async function loadShellCatalog(): Promise<Catalog> {
   if (usesSeedCatalog()) {
     return toShellCatalog(await loadCatalog());
   }
-  globalStore.__aggroShellHydrate ??= (async () => {
-    try {
-      const home = await Promise.race([
-        fetchHome(),
-        timeoutMs(12_000).then(() => {
-          throw new Error("firebase home timeout");
-        }),
-      ]);
-      if (home) {
-        globalStore.__aggroShell = homeToCatalog(home);
-        return;
+  try {
+    const home = await Promise.race([
+      fetchHome(),
+      timeoutMs(12_000).then(() => {
+        throw new Error("firebase home timeout");
+      }),
+    ]);
+    if (home) {
+      if (
+        globalStore.__aggroShell &&
+        globalStore.__aggroShellUpdatedAt === home.updatedAt
+      ) {
+        return globalStore.__aggroShell;
       }
-    } catch {
-      // Empty shell when Firebase is down.
+      const shell = homeToCatalog(home);
+      globalStore.__aggroShell = shell;
+      globalStore.__aggroShellUpdatedAt = home.updatedAt;
+      return shell;
     }
-    globalStore.__aggroShell = emptyCatalog();
-  })();
-  await globalStore.__aggroShellHydrate;
+  } catch {
+    // Fall back to the last shell when Firebase is down.
+  }
   return globalStore.__aggroShell ?? emptyCatalog();
 }
 
