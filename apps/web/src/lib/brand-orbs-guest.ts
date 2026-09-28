@@ -1,6 +1,6 @@
-export const GUEST_SPECK_COUNT = 32;
-export const GUEST_SPECK_MIN_PX = 10;
-export const GUEST_SPECK_MAX_PX = 52;
+export const GUEST_SPECK_COUNT = 42;
+export const GUEST_SPECK_MIN_PX = 32;
+export const GUEST_SPECK_MAX_PX = 160;
 
 export type GuestSpeck = {
   id: number;
@@ -36,20 +36,21 @@ export function buildGuestSpecks(
 ): GuestSpeck[] {
   const rand = seeded(seed);
   return Array.from({ length: count }, (_, id) => {
-    const sizeT = rand() ** 1.6;
+    const sizeT = rand() ** 1.2;
     const size = lerp(GUEST_SPECK_MIN_PX, GUEST_SPECK_MAX_PX, sizeT);
-    const blur = lerp(18, 36, size / GUEST_SPECK_MAX_PX);
+    const sizeNorm = (size - GUEST_SPECK_MIN_PX) / (GUEST_SPECK_MAX_PX - GUEST_SPECK_MIN_PX);
+    const blur = lerp(36, 96, sizeNorm);
     return {
       id,
-      x: lerp(-8, 92, rand()),
-      y: lerp(-6, 96, rand()),
+      x: lerp(-12, 96, rand()),
+      y: lerp(-10, 100, rand()),
       size,
-      opacity: lerp(0.06, 0.16, rand()),
+      opacity: lerp(0.22, 0.48, rand()),
       blur,
-      duration: lerp(34, 58, rand()),
-      delay: lerp(-40, 0, rand()),
-      dx: lerp(-4.5, 4.5, rand()),
-      dy: lerp(-3.5, 3.5, rand()),
+      duration: lerp(38, 64, rand()),
+      delay: lerp(-48, 0, rand()),
+      dx: lerp(-6, 6, rand()),
+      dy: lerp(-5, 5, rand()),
     };
   });
 }

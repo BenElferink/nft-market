@@ -15,8 +15,8 @@ describe("buildGuestSpecks", () => {
     for (const speck of first) {
       expect(speck.size).toBeGreaterThanOrEqual(GUEST_SPECK_MIN_PX);
       expect(speck.size).toBeLessThanOrEqual(GUEST_SPECK_MAX_PX);
-      expect(speck.opacity).toBeGreaterThan(0.05);
-      expect(speck.opacity).toBeLessThan(0.2);
+      expect(speck.opacity).toBeGreaterThan(0.2);
+      expect(speck.opacity).toBeLessThan(0.5);
     }
     expect(new Set(first.map((speck) => speck.size)).size).toBeGreaterThan(6);
   });

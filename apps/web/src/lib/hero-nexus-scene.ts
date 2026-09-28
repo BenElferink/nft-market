@@ -564,15 +564,6 @@ export function createNexus(options: {
     return pos;
   }
 
-  const stars = Array.from({ length: 56 }, () => ({
-    x: random(),
-    y: random(),
-    r: 0.45 + random() * 1.35,
-    a: 0.05 + random() * 0.16,
-    p: random() * Math.PI * 2,
-    s: 0.5 + random() * 1.8,
-  }));
-
   function paintSize() {
     const rect = options.canvas.getBoundingClientRect();
     if (rect.width < 4 || rect.height < 4) return;
@@ -919,23 +910,6 @@ export function createNexus(options: {
     ctx.fillText(body.label, loc.x, loc.y + 0.5, tw);
   }
 
-  function drawStars() {
-    if (!ctx) return;
-    const mx = 0.1;
-    const my = 0.12;
-    for (const star of stars) {
-      if (star.x < mx || star.x > 1 - mx || star.y < my || star.y > 1 - my)
-        continue;
-      const twinkle = options.reduced
-        ? 1
-        : 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(time * star.s + star.p));
-      ctx.beginPath();
-      ctx.arc(star.x * width, star.y * height, star.r, 0, Math.PI * 2);
-      ctx.fillStyle = withAlpha(theme.foreground, star.a * twinkle);
-      ctx.fill();
-    }
-  }
-
   function fadeEdges() {
     if (!ctx) return;
     ctx.save();
@@ -999,7 +973,6 @@ export function createNexus(options: {
     const pos = placeAll(0, 0, chainR);
 
     ctx.clearRect(0, 0, width, height);
-    drawStars();
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);

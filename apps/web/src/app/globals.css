@@ -176,12 +176,28 @@ body {
   width: var(--speck-size, 24px);
   height: var(--speck-size, 24px);
   border-radius: 50%;
-  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
-  opacity: var(--speck-opacity, 0.12);
-  filter: blur(var(--speck-blur, 28px));
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--accent) 88%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 48%, transparent) 38%,
+    color-mix(in srgb, var(--accent) 18%, transparent) 62%,
+    transparent 78%
+  );
+  opacity: var(--speck-opacity, 0.32);
+  filter: blur(var(--speck-blur, 48px));
   will-change: transform, opacity;
   animation: guest-speck-drift var(--speck-duration, 42s) ease-in-out infinite;
   animation-delay: var(--speck-delay, 0s);
+}
+
+html.dark .brand-orbs[data-desk="guest"] .brand-orb-speck {
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--accent) 92%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 52%, transparent) 40%,
+    color-mix(in srgb, var(--accent) 22%, transparent) 64%,
+    transparent 80%
+  );
 }
 
 .brand-orb {
