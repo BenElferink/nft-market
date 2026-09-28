@@ -66,6 +66,11 @@ export type CollectionRecord = {
   title: string;
   /** True after the owner saves a title in collection settings. Derived names never replace it. */
   titleOwnerSet?: boolean;
+  /**
+   * True after the owner uploads a logo or banner. Derived last-mint art never
+   * replaces either file once this is set.
+   */
+  mediaOwnerSet?: boolean;
   description: string;
   logo: string;
   banner: string;

@@ -7,7 +7,7 @@ import {
   catalogLocalId,
   collectionHasAssets,
   isCardanoPolicyId,
-  isCollectionOwnerMedia,
+  collectionNeedsMintImage,
   latestMintImageFromAssets,
   resolveChain,
 } from "@aggro/types";
@@ -254,12 +254,12 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
   };
 }
 
-/** Latest mint thumbnails for collections that have no owner-set logo or banner. Not persisted. */
+/** Latest mint thumbnails for collections that still have no stored logo or banner. */
 export async function loadLatestMintImages(collections: CollectionRecord[]): Promise<Record<string, string>> {
   const needed = [
     ...new Map(
       collections
-        .filter((row) => !isCollectionOwnerMedia(row.logo) || !isCollectionOwnerMedia(row.banner))
+        .filter((row) => collectionNeedsMintImage(row))
         .map((row) => [row.policyId, row] as const),
     ).values(),
   ];

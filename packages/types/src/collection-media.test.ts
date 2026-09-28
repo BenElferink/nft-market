@@ -3,11 +3,13 @@ import { CIP67_LABEL } from "./cip67.ts";
 import {
   aggroStockPath,
   collectionMediaRef,
+  collectionNeedsMintImage,
   collectionStockPath,
   isCollectionOwnerMedia,
   latestMintImageFromAssets,
   ownerCollectionMedia,
   resolveCollectionMedia,
+  storedCollectionMedia,
 } from "./collection-media.ts";
 
 describe("collection media", () => {
@@ -42,9 +44,41 @@ describe("collection media", () => {
       logo: collectionStockPath("logo"),
       banner: collectionStockPath("banner"),
     });
-    expect(resolveCollectionMedia({ logo: "/media/logo" }, "ipfs://mint")).toEqual({
-      logo: "/media/logo",
+    expect(resolveCollectionMedia({ logo: "https://cdn.example/a.png" }, "ipfs://mint")).toEqual({
+      logo: "https://cdn.example/a.png",
       banner: "https://gateway.pinata.cloud/ipfs/mint",
     });
+    expect(resolveCollectionMedia({ logo: "/media/logo" }, "ipfs://mint")).toEqual({
+      logo: "/media/logo",
+      banner: collectionStockPath("banner"),
+    });
+    expect(storedCollectionMedia("https://ipfs.io/ipfs/QmFloor")).toBe(
+      "https://gateway.pinata.cloud/ipfs/QmFloor",
+    );
+    expect(storedCollectionMedia("/api/art/aggro-chain?kind=logo")).toBe("");
+    expect(collectionMediaRef("https://cdn.example/logo.png", "ipfs://other")).toBe(
+      "https://cdn.example/logo.png",
+    );
+    expect(collectionMediaRef("", "ipfs://mint", { mediaOwnerSet: true })).toBe("");
+    expect(
+      resolveCollectionMedia(
+        { logo: "/media/logo", banner: "", mediaOwnerSet: true },
+        "ipfs://mint",
+      ),
+    ).toEqual({
+      logo: "/media/logo",
+      banner: collectionStockPath("banner"),
+    });
+    expect(collectionNeedsMintImage({ logo: "", banner: "" })).toBe(true);
+    expect(
+      collectionNeedsMintImage({
+        logo: "https://cdn.example/a.png",
+        banner: "https://cdn.example/a.png",
+      }),
+    ).toBe(false);
+    expect(collectionNeedsMintImage({ logo: "/media/logo", banner: "", mediaOwnerSet: true })).toBe(
+      false,
+    );
+    expect(collectionNeedsMintImage({ logo: "/media/logo", banner: "" })).toBe(false);
   });
 });

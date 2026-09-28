@@ -12,7 +12,13 @@ import {
   policyRoyalty,
   rejectOfferIntent,
 } from "@aggro/tx";
-import { isDefaultCollectionTwitter, ownerCollectionMedia, collectionMediaRef, xProfileUrl } from "@aggro/types";
+import {
+  collectionMediaLocked,
+  collectionMediaRef,
+  isDefaultCollectionTwitter,
+  ownerCollectionMedia,
+  xProfileUrl,
+} from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
 import { CopyButton } from "@/components/copy-button";
@@ -115,7 +121,9 @@ export function CollectionDesk({
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
-            image={collectionMediaRef(collection.banner, latestMintImage)}
+            image={collectionMediaRef(collection.banner, latestMintImage, {
+              mediaOwnerSet: collectionMediaLocked(collection),
+            })}
             kind="banner"
           />
         </div>
@@ -125,7 +133,9 @@ export function CollectionDesk({
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
-                image={collectionMediaRef(collection.logo, latestMintImage)}
+                image={collectionMediaRef(collection.logo, latestMintImage, {
+                  mediaOwnerSet: collectionMediaLocked(collection),
+                })}
                 kind="logo"
               />
             </div>

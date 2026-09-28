@@ -1,4 +1,4 @@
-import { xUsername } from "@aggro/types";
+import { collectionMediaLocked, storedCollectionMedia, xUsername } from "@aggro/types";
 
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const TAGS = /<[^>]*>/g;
@@ -35,10 +35,34 @@ export function sanitizeMediaRef(input: unknown): string {
   return sanitizeUrl(text) ?? "";
 }
 
-/** Owner collection logo/banner only. Never persist generated art or asset fallbacks. */
+/** New owner uploads only. Stored last-mint URLs are kept by `collectionMediaForSave`. */
 export function sanitizeCollectionMediaRef(input: unknown): string {
   const text = sanitizeMediaRef(input);
   return text.startsWith("/media/") ? text : "";
+}
+
+/**
+ * A settings save keeps the stored logo and banner unless the owner uploaded a
+ * new `/media/` file. Changing either file sets `mediaOwnerSet`, which stops
+ * the indexer from assigning art from an asset.
+ */
+export function collectionMediaForSave(
+  incomingLogo: unknown,
+  incomingBanner: unknown,
+  existing?: { logo?: string; banner?: string; mediaOwnerSet?: boolean },
+): { logo: string; banner: string; mediaOwnerSet?: boolean } {
+  const uploadedLogo = sanitizeCollectionMediaRef(incomingLogo);
+  const uploadedBanner = sanitizeCollectionMediaRef(incomingBanner);
+  const previousLogo = storedCollectionMedia(existing?.logo);
+  const previousBanner = storedCollectionMedia(existing?.banner);
+  const changed =
+    (uploadedLogo !== "" && uploadedLogo !== previousLogo) ||
+    (uploadedBanner !== "" && uploadedBanner !== previousBanner);
+  return {
+    logo: uploadedLogo || previousLogo,
+    banner: uploadedBanner || previousBanner,
+    mediaOwnerSet: collectionMediaLocked(existing ?? {}) || changed || undefined,
+  };
 }
 
 export function sanitizeUrl(input: unknown): string | undefined {

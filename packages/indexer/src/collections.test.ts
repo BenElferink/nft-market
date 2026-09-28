@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assetNameStem,
   collectionTitleFromAssetNames,
+  derivedCollectionMedia,
   derivedCollectionTitle,
   mergeCollectionCms,
   mergeCollectionDerived,
@@ -121,8 +122,44 @@ describe("synthesizeCollections", () => {
       { floorLovelace: "2" },
     );
     expect(next.logo).toBe("");
-    expect(next.banner).toBe("");
+    expect(next.banner).toBe("https://gateway.pinata.cloud/ipfs/QmFloor");
     expect(next.floorLovelace).toBe("2");
+  });
+
+  it("stores the latest mint as logo and banner until the owner sets media", () => {
+    const policy = "ab".repeat(28);
+    const rows = [
+      { unit: `${policy}01`, image: "ipfs://older", createdAtSlot: 10 },
+      { unit: `${policy}02`, image: "ipfs://newer", createdAtSlot: 40 },
+    ];
+    const open = {
+      policyId: policy,
+      title: "X",
+      description: "",
+      logo: "",
+      banner: "",
+      socials: {},
+      ownerAddress: DEFAULT_COLLECTION_OWNER,
+    };
+    expect(derivedCollectionMedia(open, rows)).toEqual({
+      logo: "https://gateway.pinata.cloud/ipfs/newer",
+      banner: "https://gateway.pinata.cloud/ipfs/newer",
+    });
+    expect(
+      derivedCollectionMedia(
+        { ...open, logo: "https://gateway.pinata.cloud/ipfs/newer", banner: "https://gateway.pinata.cloud/ipfs/newer" },
+        rows,
+      ),
+    ).toBeUndefined();
+    expect(derivedCollectionMedia({ ...open, mediaOwnerSet: true, logo: "/media/logo" }, rows)).toBeUndefined();
+    const locked = mergeCollectionDerived(
+      { ...open, mediaOwnerSet: true, logo: "/media/logo", banner: "" },
+      { logo: "https://cdn.example/mint.png", banner: "https://cdn.example/mint.png" },
+    );
+    expect(locked.logo).toBe("/media/logo");
+    expect(locked.banner).toBe("");
+    expect(locked.mediaOwnerSet).toBe(true);
+    expect(derivedCollectionMedia({ ...open, logo: "/media/logo", banner: "" }, rows)).toBeUndefined();
   });
 });
 

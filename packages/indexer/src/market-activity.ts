@@ -338,7 +338,13 @@ function eventLabel(event: MarketEvent): string {
 /** Collection bids and their accept, reject, and undo rows use the collection logo. */
 export function withCollectionLogos(
   events: MarketEvent[],
-  collections: Array<{ policyId: string; chain?: ChainId; logo?: string; banner?: string }>,
+  collections: Array<{
+    policyId: string;
+    chain?: ChainId;
+    logo?: string;
+    banner?: string;
+    mediaOwnerSet?: boolean;
+  }>,
   mintByPolicy: Record<string, string> = {},
 ): MarketEvent[] {
   return events.map((event) => {
@@ -351,7 +357,11 @@ export function withCollectionLogos(
     return {
       ...event,
       image: resolveCollectionMedia(
-        { logo: collection?.logo, banner: collection?.banner },
+        {
+          logo: collection?.logo,
+          banner: collection?.banner,
+          mediaOwnerSet: collection?.mediaOwnerSet,
+        },
         mintByPolicy[event.policyId],
       ).logo,
     };

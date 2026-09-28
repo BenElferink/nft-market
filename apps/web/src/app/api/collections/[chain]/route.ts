@@ -5,7 +5,7 @@ import { isCollectionOwner } from "@/lib/owner";
 import {
   sanitizeAddress,
   sanitizeBps,
-  sanitizeCollectionMediaRef,
+  collectionMediaForSave,
   sanitizeMultiline,
   sanitizePolicyId,
   sanitizeSocial,
@@ -66,13 +66,14 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string }
   if (!twitter) {
     return NextResponse.json({ error: "X username is required" }, { status: 400 });
   }
+  const media = collectionMediaForSave(body.logo, body.banner, existing);
   const saved = await saveCollection({
     policyId: policy,
     chain: existing?.chain ?? "cardano",
     title: sanitizeText(body.title ?? existing?.title ?? "", 120),
     description: sanitizeMultiline(body.description ?? existing?.description ?? "", 4000),
-    logo: sanitizeCollectionMediaRef(body.logo ?? existing?.logo ?? ""),
-    banner: sanitizeCollectionMediaRef(body.banner ?? existing?.banner ?? ""),
+    logo: media.logo,
+    banner: media.banner,
     socials: {
       twitter,
       discord: sanitizeSocial(body.discord ?? existing?.socials.discord),
@@ -90,6 +91,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string }
     policyLocked: existing?.policyLocked,
     volumeLovelace: existing?.volumeLovelace,
     titleOwnerSet: true,
+    mediaOwnerSet: media.mediaOwnerSet,
   });
   return NextResponse.json(saved);
 }

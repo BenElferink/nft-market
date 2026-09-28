@@ -21,7 +21,7 @@ import {
   txUtxosFromMatches,
 } from "./catalog-sync.ts";
 import { marketWatchAddresses, kupoConfig } from "./config.ts";
-import { derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
+import { derivedCollectionMedia, derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
 import {
   advanceDiscoverCursor,
   advanceMarketCursor,
@@ -685,6 +685,16 @@ async function refreshStoredCollection(
     if (locked != null) policyLocked = locked;
   }
   const title = derivedCollectionTitle(existing, namesForCollectionTitle(rows));
+  const media = derivedCollectionMedia(
+    existing,
+    rows.map((row) => ({
+      unit: row.unit || `${policyId}${row.assetName}`,
+      image: row.image,
+      assetName: row.assetName,
+      createdAtSlot: row.createdAtSlot,
+      fetchedAt: row.fetchedAt,
+    })),
+  );
   await persistCollectionDerived(
     policyId,
     {
@@ -693,7 +703,8 @@ async function refreshStoredCollection(
       onChainAssetCount: rows.length,
       metadataStandard: collectionStandardFromUnits(units),
       ...(policyLocked != null ? { policyLocked } : {}),
-      ...(title ? { title } : {}),
+      ...(title && title !== existing.title ? { title } : {}),
+      ...(media ?? {}),
     },
     chain,
   );

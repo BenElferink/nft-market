@@ -53,6 +53,14 @@ describe("CollectionCard", () => {
     expect(srcs).toContain("/api/art/aggro-chain?kind=logo");
   });
 
+  it("uses a stored last-mint image and does not fetch assets", () => {
+    const image = "https://cdn.example/latest.png";
+    render(<CollectionCard collection={collection({ logo: image, banner: image })} />);
+    const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+    expect(srcs).toContain(image);
+    expect(srcs).not.toContain("/api/art/aggro-chain?kind=banner");
+  });
+
   it("loads a mint thumbnail once the card is in view", async () => {
     const observers: IntersectionObserverCallback[] = [];
     vi.stubGlobal(

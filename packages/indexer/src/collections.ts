@@ -2,10 +2,13 @@ import {
   cip67Label,
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
-  ownerCollectionMedia,
+  collectionMediaLocked,
+  latestMintImageFromAssets,
   resolveChain,
+  storedCollectionMedia,
   type CollectionRecord,
   type Listing,
+  type MintImageSource,
   type Sale,
 } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
@@ -17,8 +20,8 @@ export function cmsFields(record: CollectionRecord): Pick<
   return {
     title: record.title,
     description: record.description,
-    logo: ownerCollectionMedia(record.logo),
-    banner: ownerCollectionMedia(record.banner),
+    logo: storedCollectionMedia(record.logo),
+    banner: storedCollectionMedia(record.banner),
     socials: record.socials,
     ownerAddress: record.ownerAddress,
     royaltyBps: record.royaltyBps,
@@ -49,6 +52,9 @@ export function mergeCollectionCms(
     catalogCursorSlot: existing?.catalogCursorSlot ?? cms.catalogCursorSlot,
     volumeLovelace: existing?.volumeLovelace ?? cms.volumeLovelace,
     titleOwnerSet: cms.titleOwnerSet || existing?.titleOwnerSet || undefined,
+    mediaOwnerSet: cms.mediaOwnerSet || existing?.mediaOwnerSet || undefined,
+    logo: storedCollectionMedia(cms.logo) || storedCollectionMedia(existing?.logo),
+    banner: storedCollectionMedia(cms.banner) || storedCollectionMedia(existing?.banner),
   };
 }
 
@@ -85,8 +91,19 @@ export type CollectionDerived = Pick<
 
 export function mergeCollectionDerived(
   existing: CollectionRecord,
-  derived: Partial<CollectionDerived>,
+  derived: Partial<CollectionDerived> & { logo?: string; banner?: string },
 ): CollectionRecord {
+  const locked = collectionMediaLocked(existing);
+  const logo = locked
+    ? storedCollectionMedia(existing.logo)
+    : "logo" in derived
+      ? storedCollectionMedia(derived.logo)
+      : storedCollectionMedia(existing.logo);
+  const banner = locked
+    ? storedCollectionMedia(existing.banner)
+    : "banner" in derived
+      ? storedCollectionMedia(derived.banner)
+      : storedCollectionMedia(existing.banner);
   return {
     ...existing,
     floorLovelace: "floorLovelace" in derived ? derived.floorLovelace || undefined : existing.floorLovelace,
@@ -102,9 +119,28 @@ export function mergeCollectionDerived(
     catalogEtag: derived.catalogEtag ?? existing.catalogEtag,
     catalogCursorSlot:
       "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
-    logo: ownerCollectionMedia(existing.logo),
-    banner: ownerCollectionMedia(existing.banner),
+    logo,
+    banner,
+    mediaOwnerSet: locked || undefined,
   };
+}
+
+/**
+ * Last-mint image for both logo and banner. Skipped once the owner has
+ * changed either file, and never writes the purple stock placeholder.
+ * Returns undefined when there is nothing new to store.
+ */
+export function derivedCollectionMedia(
+  existing: Pick<CollectionRecord, "logo" | "banner" | "mediaOwnerSet">,
+  rows: MintImageSource[],
+): { logo: string; banner: string } | undefined {
+  if (collectionMediaLocked(existing)) return undefined;
+  const image = storedCollectionMedia(latestMintImageFromAssets(rows));
+  if (!image) return undefined;
+  if (storedCollectionMedia(existing.logo) === image && storedCollectionMedia(existing.banner) === image) {
+    return undefined;
+  }
+  return { logo: image, banner: image };
 }
 
 /**

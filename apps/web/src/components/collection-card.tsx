@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { CollectionRecord } from "@aggro/types";
 import {
+  collectionMediaLocked,
   collectionMediaRef,
   collectionMintImageApiPath,
+  collectionNeedsMintImage,
   collectionPath,
-  isCollectionOwnerMedia,
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { MediaWell, NftMedia } from "@/components/nft-media";
@@ -26,9 +27,7 @@ export function CollectionCard({
   const [fetchedMint, setFetchedMint] = useState("");
   const nodeRef = useRef<HTMLDivElement>(null);
   const mintImage = latestMintImage?.trim() || fetchedMint;
-  const needsMint =
-    !mintImage &&
-    (!isCollectionOwnerMedia(collection.logo) || !isCollectionOwnerMedia(collection.banner));
+  const needsMint = !mintImage && collectionNeedsMintImage(collection);
 
   useEffect(() => {
     if (!needsMint) return;
@@ -52,8 +51,9 @@ export function CollectionCard({
     return () => io.disconnect();
   }, [needsMint, collection.policyId, collection.chain]);
 
-  const banner = collectionMediaRef(collection.banner, mintImage);
-  const logo = collectionMediaRef(collection.logo, mintImage);
+  const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
+  const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);
+  const logo = collectionMediaRef(collection.logo, mintImage, mediaOptions);
   return (
     <div ref={nodeRef} className="h-full">
       <Link

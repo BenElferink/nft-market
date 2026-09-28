@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { collectionMediaRef, collectionPath, matchesChain } from "@aggro/types";
+import { collectionMediaLocked, collectionMediaRef, collectionPath, matchesChain } from "@aggro/types";
 import { compactNumber } from "@aggro/tx";
 import type { RankedCollection, SaleRangeDays } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
@@ -91,7 +91,9 @@ export function HomeCollectionsDesk({
                   <NftMedia
                     seed={row.collection.policyId}
                     name={`${row.collection.title} logo`}
-                    image={collectionMediaRef(row.collection.logo, mintImages[row.collection.policyId])}
+                    image={collectionMediaRef(row.collection.logo, mintImages[row.collection.policyId], {
+                      mediaOwnerSet: collectionMediaLocked(row.collection),
+                    })}
                     kind="logo"
                   />
                 </span>

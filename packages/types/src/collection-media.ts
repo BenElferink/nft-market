@@ -14,13 +14,56 @@ export function collectionStockPath(kind: "logo" | "banner"): string {
   return aggroStockPath(kind);
 }
 
-/** Owner CMS uploads live under `/media/`. Anything else is not owner-set. */
+/** Owner CMS uploads live under `/media/`. Anything else is not an owner upload. */
 export function isCollectionOwnerMedia(ref: string | undefined): boolean {
   return Boolean(ref?.startsWith("/media/"));
 }
 
 export function ownerCollectionMedia(ref: string | undefined): string {
   return isCollectionOwnerMedia(ref) ? ref! : "";
+}
+
+/** Purple Aggro stock art. Display-only — never written on a collection doc. */
+export function isStockCollectionArt(ref: string | undefined): boolean {
+  if (!ref) return false;
+  return ref.includes("/api/art/") || ref.includes(AGGRO_STOCK_SEED);
+}
+
+/**
+ * Media that may live on the collection doc: an owner upload, or a stored
+ * last-mint URL. Stock art and empty refs become `""`.
+ */
+export function storedCollectionMedia(ref: string | undefined): string {
+  const raw = ref?.trim() ?? "";
+  if (!raw || isStockCollectionArt(raw)) return "";
+  if (raw.startsWith("/media/")) return raw;
+  const next = rewriteMediaUrl(raw);
+  if (!next || isStockCollectionArt(next)) return "";
+  if (/^https?:\/\//i.test(next) || next.startsWith("/media/") || next.startsWith("data:")) return next;
+  return "";
+}
+
+/** Owner changed a logo or banner, including a `/media/` upload saved before the flag existed. */
+export function collectionMediaLocked(collection: {
+  logo?: string;
+  banner?: string;
+  mediaOwnerSet?: boolean;
+}): boolean {
+  return Boolean(
+    collection.mediaOwnerSet ||
+      isCollectionOwnerMedia(collection.logo) ||
+      isCollectionOwnerMedia(collection.banner),
+  );
+}
+
+/** True when a list view still needs an asset lookup to paint logo or banner. */
+export function collectionNeedsMintImage(collection: {
+  logo?: string;
+  banner?: string;
+  mediaOwnerSet?: boolean;
+}): boolean {
+  if (collectionMediaLocked(collection)) return false;
+  return !storedCollectionMedia(collection.logo) || !storedCollectionMedia(collection.banner);
 }
 
 export type MintImageSource = {
@@ -54,22 +97,30 @@ export function latestMintImageFromAssets(assets: MintImageSource[]): string {
   return image ? rewriteMediaUrl(image) : "";
 }
 
-/** Owner upload, else latest mint image, else empty (UI uses the locked stock art). */
+/**
+ * Stored logo/banner (owner upload or last-mint URL), else the latest-mint
+ * argument, else empty. The UI uses locked stock art only for that empty case.
+ * Once the owner has set either file, the empty one stays empty instead of
+ * borrowing an asset image.
+ */
 export function collectionMediaRef(
-  ownerRef: string | undefined,
+  stored: string | undefined,
   latestMintImage?: string,
+  options?: { mediaOwnerSet?: boolean },
 ): string {
-  if (isCollectionOwnerMedia(ownerRef)) return ownerRef!;
+  const kept = storedCollectionMedia(stored);
+  if (kept) return kept;
+  if (options?.mediaOwnerSet) return "";
   return latestMintImage?.trim() ? rewriteMediaUrl(latestMintImage) : "";
 }
 
 export function resolveCollectionMedia(
-  collection: { logo?: string; banner?: string },
+  collection: { logo?: string; banner?: string; mediaOwnerSet?: boolean },
   latestMintImage?: string,
 ): { logo: string; banner: string } {
-  const mint = latestMintImage?.trim() ? rewriteMediaUrl(latestMintImage) : "";
+  const options = { mediaOwnerSet: collectionMediaLocked(collection) };
   return {
-    logo: collectionMediaRef(collection.logo, mint) || collectionStockPath("logo"),
-    banner: collectionMediaRef(collection.banner, mint) || collectionStockPath("banner"),
+    logo: collectionMediaRef(collection.logo, latestMintImage, options) || collectionStockPath("logo"),
+    banner: collectionMediaRef(collection.banner, latestMintImage, options) || collectionStockPath("banner"),
   };
 }

@@ -389,6 +389,7 @@ const COLLECTION_CATALOG_FIELDS = [
   "onChainAssetCount",
   "metadataStandard",
   "policyLocked",
+  "mediaOwnerSet",
 ] as const;
 
 function collectionFromData(id: string, data: Partial<CollectionRecord> | undefined): CollectionRecord {
@@ -411,6 +412,7 @@ function collectionFromData(id: string, data: Partial<CollectionRecord> | undefi
     metadataStandard: data?.metadataStandard,
     policyLocked: data?.policyLocked,
     titleOwnerSet: data?.titleOwnerSet,
+    mediaOwnerSet: data?.mediaOwnerSet,
     assetsComplete: data?.assetsComplete,
     catalogCursorSlot: data?.catalogCursorSlot,
     catalogEtag: data?.catalogEtag,
@@ -464,7 +466,7 @@ export async function persistCollection(record: CollectionRecord): Promise<Colle
 
 export async function persistCollectionDerived(
   policyId: string,
-  derived: Partial<CollectionDerived> & { title?: string },
+  derived: Partial<CollectionDerived> & { title?: string; logo?: string; banner?: string },
   chain?: ChainId,
 ): Promise<void> {
   const db = await firestore();
@@ -1068,28 +1070,46 @@ export async function countAssetsByPolicy(policyId: string, chain?: ChainId): Pr
   }
 }
 
+export type PolicyAssetRow = {
+  assetName: string;
+  name?: string;
+  unit?: string;
+  image?: string;
+  createdAtSlot?: number;
+  fetchedAt?: number;
+};
+
 export async function fetchPolicyAssetRows(
   policyId: string,
   chain?: ChainId,
-): Promise<Array<{ assetName: string; name?: string }>> {
+): Promise<PolicyAssetRow[]> {
   const db = await firestore();
   if (!db) return [];
   const desk = resolveChain(chain);
   const local = catalogLocalId(policyId);
-  const mapRows = (docs: Array<{ assetName?: string; name?: string }>) =>
+  const mapRows = (docs: Array<Partial<PolicyAssetRow>>) =>
     docs.flatMap((data) => {
       const assetName = data.assetName?.trim();
       if (!assetName) return [];
-      return [{ assetName, name: data.name?.trim() || undefined }];
+      return [
+        {
+          assetName,
+          name: data.name?.trim() || undefined,
+          unit: data.unit?.trim() || undefined,
+          image: data.image?.trim() || undefined,
+          createdAtSlot: typeof data.createdAtSlot === "number" ? data.createdAtSlot : undefined,
+          fetchedAt: typeof data.fetchedAt === "number" ? data.fetchedAt : undefined,
+        },
+      ];
     });
   try {
     const snap = await db
       .collection(ASSETS)
       .where("policyId", "==", local)
       .where("chain", "==", desk)
-      .select("assetName", "name")
+      .select("assetName", "name", "unit", "image", "createdAtSlot", "fetchedAt")
       .get();
-    return mapRows(snap.docs.map((doc) => doc.data() as { assetName?: string; name?: string }));
+    return mapRows(snap.docs.map((doc) => doc.data() as Partial<PolicyAssetRow>));
   } catch {
     const docs = await fetchAssetsByPolicy(local, 10_000, desk);
     return mapRows(docs);
