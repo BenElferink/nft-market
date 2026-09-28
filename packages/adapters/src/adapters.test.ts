@@ -195,6 +195,43 @@ describe("adapter buy settlement", () => {
     expect(adapters.tokenriot.buildOffer("10000000", target).venue).toBe("aggro");
   });
 
+  it("does not turn an ask into a bid", () => {
+    const asks = [
+      jpgV2ListingFixture,
+      jpgV3ListingFixture,
+      wayupListingFixture,
+      fliprListingFixture,
+      jamonbreadListingFixture,
+      crashrListingFixture,
+      tokhunListingFixture,
+      cnftioListingFixture,
+      genesisHouseListingFixture,
+      tokenRiotListingFixture,
+    ];
+    for (const utxo of asks) {
+      const venue = adapterForAddress(utxo.address)!.venue;
+      expect(adapters[venue].decodeOffer(utxo), venue).toBeNull();
+    }
+    expect(
+      adapters.jamonbread.decodeOffer({
+        ...jamonbreadListingFixture,
+        address: VENUE_ADDRESSES["jamonbread-ib"],
+        datum: {
+          policyId: "a".repeat(56),
+          assetName: "0a0b",
+          amount: "77000000",
+          beneficier: "addr_seller",
+        },
+      }),
+    ).toBeNull();
+    expect(
+      adapters.cnftio.decodeOffer({
+        ...cnftioListingFixture,
+        datum: { policyId: "a".repeat(56), amount: "1000000", owner: "addr_seller" },
+      }),
+    ).toBeNull();
+  });
+
   it("decodes existing bids on venues that watch an offer script", () => {
     const utxo = {
       address: VENUE_ADDRESSES["jpg-v2-offers-v1"],

@@ -7,6 +7,7 @@ import {
   FLIPR_ADDRESSES,
   GENESISHOUSE_ADDRESSES,
   JAMONBREAD_ADDRESSES,
+  JAMONBREAD_OFFER_ADDRESSES,
   JPG_V3_ADDRESSES,
   TOKENRIOT_ADDRESSES,
   TOKHUN_ADDRESSES,
@@ -163,6 +164,15 @@ function txFns() {
   };
 }
 
+/** Ask scripts are watched on every venue. Only these payment addresses lock bids. */
+const OFFER_SCRIPT_ADDRESSES: Partial<Record<Venue, ReadonlySet<string>>> = {
+  "jpg-v2": new Set([
+    VENUE_ADDRESSES["jpg-v2-offers-v1"],
+    VENUE_ADDRESSES["jpg-v2-offers-v1-enterprise"],
+  ]),
+  jamonbread: new Set(JAMONBREAD_OFFER_ADDRESSES),
+};
+
 function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
   return {
     venue,
@@ -172,12 +182,16 @@ function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
       return baseListing(venue, utxo, price, seller);
     },
     decodeOffer(utxo) {
+      // A listing UTxO holds the NFT on an ask script. Treating that as a bid
+      // records the ask price twice: once as a list, once as a bid.
+      if (!OFFER_SCRIPT_ADDRESSES[venue]?.has(utxo.address)) return null;
       const datum = normalizeMarketDatum(utxo.datum) as ListingDatum & {
         assetName?: string;
         policyId?: string;
       };
       const fromUnit = utxo.assets[0]?.unit;
       const policyId = datum.policyId ?? fromUnit?.slice(0, 56) ?? "";
+      if (!policyId) return null;
       const assetName =
         datum.assetName ??
         (fromUnit && fromUnit.length > 56 ? fromUnit.slice(56) : undefined);
