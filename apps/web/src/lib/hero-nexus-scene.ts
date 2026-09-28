@@ -238,6 +238,11 @@ function tintColor(theme: NexusTheme, tint: Tint): string {
   return theme.accent;
 }
 
+/** Pure B/W midnight reads harsh on canvas — match the muted glass aura used by layer. */
+function chainBackdropColor(theme: NexusTheme, chainId: HeroChainId): string {
+  return chainId === "midnight" || chainId === "layer" ? theme.muted : tintColor(theme, chainId);
+}
+
 function pick<T>(items: readonly T[], random: () => number): T {
   return items[Math.floor(random() * items.length) % items.length]!;
 }
@@ -836,14 +841,16 @@ export function createNexus(options: {
       return;
     }
     if (body.role === "chain") {
+      const chainId = body.id as HeroChainId;
       if (body.id === "layer") {
         const r = 52;
-        glow(loc.x, loc.y, r * 2.2, color, theme.dark ? 0.16 : 0.12);
+        const blob = chainBackdropColor(theme, chainId);
+        glow(loc.x, loc.y, r * 2.2, blob, theme.dark ? 0.16 : 0.12);
         ctx.beginPath();
         ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
         ctx.fillStyle = withAlpha(theme.background, theme.dark ? 0.62 : 0.78);
         ctx.fill();
-        ctx.strokeStyle = withAlpha(color, 0.72);
+        ctx.strokeStyle = withAlpha(blob, 0.72);
         ctx.lineWidth = 1.8;
         ctx.setLineDash([5, 4]);
         ctx.stroke();
@@ -855,6 +862,29 @@ export function createNexus(options: {
         ctx.fillText("?", loc.x, loc.y + 1);
         return;
       }
+      if (body.id === "midnight") {
+        const r = 44;
+        const inset = 12;
+        const blob = chainBackdropColor(theme, chainId);
+        glow(loc.x, loc.y, r * 2.2, blob, theme.dark ? 0.16 : 0.12);
+        ctx.beginPath();
+        ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(theme.background, theme.dark ? 0.62 : 0.78);
+        ctx.fill();
+        ctx.strokeStyle = withAlpha(blob, 0.72);
+        ctx.lineWidth = 1.7;
+        ctx.stroke();
+        const markSize = (r - inset) * 2;
+        const ink = theme.foreground;
+        if (!stampLogo(logos.get(body.id), loc.x, loc.y, markSize, ink)) {
+          ctx.font = "700 11px ui-sans-serif, system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = withAlpha(ink, 0.88);
+          ctx.fillText("M", loc.x, loc.y + 0.5);
+        }
+        return;
+      }
       const r = 44;
       const inset = 12;
       glow(loc.x, loc.y, r * 2.1, color, theme.dark ? 0.22 : 0.16);
@@ -862,12 +892,7 @@ export function createNexus(options: {
       ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
       ctx.fillStyle = withAlpha(color, theme.dark ? 0.32 : 0.2);
       ctx.fill();
-      const ink =
-        body.id === "midnight" && theme.dark
-          ? theme.background
-          : theme.dark
-            ? "#f5f2ff"
-            : "#ffffff";
+      const ink = theme.dark ? "#f5f2ff" : "#ffffff";
       const markSize = (r - inset) * 2;
       if (!stampLogo(logos.get(body.id), loc.x, loc.y, markSize, ink)) {
         ctx.font = "700 11px ui-sans-serif, system-ui, sans-serif";
@@ -986,19 +1011,21 @@ export function createNexus(options: {
       if (body.role !== "chain") continue;
       const loc = pos.get(body.id);
       if (!loc) continue;
-      const deskR = leafRNow[body.id as HeroChainId];
+      const chainId = body.id as HeroChainId;
+      const deskR = leafRNow[chainId];
+      const aura = chainBackdropColor(theme, chainId);
       glow(
         loc.x,
         loc.y,
         deskR * 0.85,
-        tintColor(theme, body.tint),
+        aura,
         theme.dark ? 0.12 : 0.08,
       );
       drawOrbit(
         loc.x,
         loc.y,
         deskR,
-        tintColor(theme, body.tint),
+        aura,
         theme.dark ? 0.28 : 0.22,
       );
     }
