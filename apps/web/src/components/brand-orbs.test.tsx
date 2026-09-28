@@ -10,7 +10,7 @@ describe("brandDesk", () => {
     expect(brandDesk(false, null)).toBe("guest");
     expect(brandDesk(false, "cardano")).toBe("guest");
     expect(brandDesk(true, null)).toBe("guest");
-    expect(brandDesk(true, "cardano")).toBe("midnight");
+    expect(brandDesk(true, "cardano")).toBe("cardano");
     expect(brandDesk(true, "midnight")).toBe("midnight");
   });
 });
@@ -35,9 +35,9 @@ describe("BrandOrbs", () => {
         <BrandOrbs />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "midnight");
+    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "cardano");
     rerender(
-      <MockWalletSession address="bc1qaggro" chain="midnight">
+      <MockWalletSession address="addr_test1qz0" chain="midnight">
         <BrandOrbs />
       </MockWalletSession>,
     );

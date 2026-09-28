@@ -215,6 +215,11 @@ body {
   animation-delay: -8s;
 }
 
+.brand-orbs[data-desk="cardano"] {
+  --desk-tone: var(--cardano);
+  --desk-mark: url("/brands/chains/cardano.svg");
+}
+
 .brand-orbs[data-desk="midnight"] {
   --desk-tone: var(--midnight-blob);
   --desk-mark: url("/brands/chains/midnight.svg");

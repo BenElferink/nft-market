@@ -6,8 +6,8 @@ import { useWalletSession } from "@/components/wallet-session";
 export function brandDesk(
   isConnected: boolean,
   chain: ChainId | null,
-): "guest" | "midnight" {
-  return isConnected && chain ? "midnight" : "guest";
+): "guest" | ChainId {
+  return isConnected && chain ? chain : "guest";
 }
 
 export function BrandOrbs() {

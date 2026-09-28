@@ -255,6 +255,12 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".brand-orb[data-orb=\"2\"] {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"3\"] {")).toContain("var(--midnight-blob)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"4\"] {")).toContain("var(--muted)");
+    expect(cssBlock(css, ".brand-orbs[data-desk=\"cardano\"] {")).toContain(
+      "--desk-tone: var(--cardano)",
+    );
+    expect(cssBlock(css, ".brand-orbs[data-desk=\"cardano\"] {")).toContain(
+      "--desk-mark: url(\"/brands/chains/cardano.svg\")",
+    );
     expect(cssBlock(css, ".brand-orbs[data-desk=\"midnight\"] {")).toContain(
       "--desk-tone: var(--midnight-blob)",
     );
@@ -269,6 +275,7 @@ describe("component chrome", () => {
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb-mark[data-mark=\"1\"]");
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb-mark[data-mark=\"2\"]");
     expect(css).not.toContain('.brand-orbs[data-desk="guest"] .brand-orb-mark');
+    expect(css).toContain('url("/brands/chains/cardano.svg")');
     expect(css).toContain('url("/brands/chains/midnight.svg")');
     expect(css).toContain("@media (min-width: 1280px)");
     expect(css).toContain(
