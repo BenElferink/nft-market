@@ -9,8 +9,7 @@ test.describe("chrome geometry", () => {
     await expect(orbs).toHaveAttribute("data-desk", "guest");
     await expect(orbs).toHaveCSS("z-index", "0");
     await expect(orbs).toHaveCSS("pointer-events", "none");
-    await expect(orbs.locator(".brand-orb-speck")).not.toHaveCount(0);
-    await expect(orbs.locator(".brand-orb")).toHaveCount(0);
+    await expect(orbs.locator(".brand-orb")).toHaveCount(4);
     await expect(orbs.locator(".brand-orb-mark")).toHaveCount(0);
     const content = page.locator(".site-content");
     await expect(content).toHaveCSS("z-index", "1");

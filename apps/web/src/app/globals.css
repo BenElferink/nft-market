@@ -168,36 +168,8 @@ body {
   overflow: hidden;
 }
 
-.brand-orbs[data-desk="guest"] .brand-orb-speck {
-  position: absolute;
-  display: block;
-  left: var(--speck-x, 50%);
-  top: var(--speck-y, 50%);
-  width: var(--speck-size, 24px);
-  height: var(--speck-size, 24px);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 50% 50%,
-    color-mix(in srgb, var(--accent) 88%, transparent) 0%,
-    color-mix(in srgb, var(--accent) 48%, transparent) 38%,
-    color-mix(in srgb, var(--accent) 18%, transparent) 62%,
-    transparent 78%
-  );
-  opacity: var(--speck-opacity, 0.32);
-  filter: blur(var(--speck-blur, 48px));
-  will-change: transform, opacity;
-  animation: guest-speck-drift var(--speck-duration, 42s) ease-in-out infinite;
-  animation-delay: var(--speck-delay, 0s);
-}
-
-html.dark .brand-orbs[data-desk="guest"] .brand-orb-speck {
-  background: radial-gradient(
-    circle at 50% 50%,
-    color-mix(in srgb, var(--accent) 92%, transparent) 0%,
-    color-mix(in srgb, var(--accent) 52%, transparent) 40%,
-    color-mix(in srgb, var(--accent) 22%, transparent) 64%,
-    transparent 80%
-  );
+.brand-orbs[data-desk="guest"] {
+  --desk-tone: var(--accent);
 }
 
 .brand-orb {
@@ -257,19 +229,19 @@ html.dark .brand-orbs[data-desk="guest"] .brand-orb-speck {
   --desk-mark: url("/brands/chains/midnight.svg");
 }
 
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"],
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="3"],
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="4"] {
+.brand-orbs .brand-orb[data-orb="2"],
+.brand-orbs .brand-orb[data-orb="3"],
+.brand-orbs .brand-orb[data-orb="4"] {
   opacity: 0;
 }
 
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="1"],
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"] {
+.brand-orbs .brand-orb[data-orb="1"],
+.brand-orbs .brand-orb[data-orb="2"] {
   background-color: color-mix(in srgb, var(--desk-tone) 32%, transparent);
   animation-name: orb-morph;
 }
 
-.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"] {
+.brand-orbs .brand-orb[data-orb="2"] {
   animation-name: orb-morph-b;
 }
 
@@ -315,7 +287,7 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
 }
 
 @media (min-width: 1280px) {
-  .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"] {
+  .brand-orbs .brand-orb[data-orb="2"] {
     opacity: 1;
   }
 
@@ -1121,16 +1093,6 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   }
 }
 
-@keyframes guest-speck-drift {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(var(--speck-dx, 0), var(--speck-dy, 0), 0) scale(1.04);
-  }
-}
-
 @keyframes orb-morph {
   0%,
   100% {
@@ -1235,14 +1197,9 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   .headline-feed,
   .pro-tag,
   .brand-orb,
-  .brand-orb-mark,
-  .brand-orb-speck {
+  .brand-orb-mark {
     animation: none;
     transition: none;
-  }
-  .brand-orbs[data-desk="guest"] .brand-orb-speck {
-    will-change: auto;
-    transform: none;
   }
   .brand-orb {
     will-change: auto;
@@ -1265,8 +1222,8 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   .brand-orb[data-orb="4"] {
     background-color: color-mix(in srgb, var(--muted) 22%, transparent);
   }
-  .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="1"],
-  .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"] {
+  .brand-orbs .brand-orb[data-orb="1"],
+  .brand-orbs .brand-orb[data-orb="2"] {
     background-color: color-mix(in srgb, var(--desk-tone) 28%, transparent);
   }
   .card-hover:hover,

@@ -179,7 +179,6 @@ describe("component chrome", () => {
     for (const selector of [
       ".headline-feed",
       ".brand-orb",
-      ".brand-orb-speck",
       ".pro-tag",
       ".pulse-dot",
       ".aggro-mark-orbit",
@@ -192,7 +191,7 @@ describe("component chrome", () => {
     expect(reduced).toContain(".brand-orb[data-orb=\"1\"]");
     expect(reduced).toContain(".brand-orb[data-orb=\"4\"]");
     expect(reduced).toContain(".brand-orb-mark");
-    expect(reduced).toContain('.brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="1"]');
+    expect(reduced).toContain('.brand-orbs .brand-orb[data-orb="1"]');
   });
 
   it("outlines keyboard focus with the accent ring", () => {
@@ -252,10 +251,9 @@ describe("component chrome", () => {
   it("sizes brand orbs, media shimmer, and drawers", () => {
     expect(cssBlock(css, ".brand-orbs {")).toContain("z-index: 0");
     expect(cssBlock(css, ".brand-orbs {")).toContain("pointer-events: none");
-    expect(css).toContain('.brand-orbs[data-desk="guest"] .brand-orb-speck');
-    expect(css).toContain("@keyframes guest-speck-drift");
-    expect(css).toContain("var(--speck-size");
-    expect(css).toContain("var(--accent)");
+    expect(cssBlock(css, '.brand-orbs[data-desk="guest"] {')).toContain(
+      "--desk-tone: var(--accent)",
+    );
     expect(cssBlock(css, ".brand-orb[data-orb=\"1\"] {")).toContain("var(--accent)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"2\"] {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"3\"] {")).toContain("var(--midnight-blob)");
@@ -272,8 +270,8 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".brand-orbs[data-desk=\"midnight\"] {")).toContain(
       "--desk-mark: url(\"/brands/chains/midnight.svg\")",
     );
-    expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"2\"]");
-    expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"3\"]");
+    expect(css).toContain('.brand-orbs .brand-orb[data-orb="2"]');
+    expect(css).toContain('.brand-orbs .brand-orb[data-orb="3"]');
     expect(css).not.toContain("@keyframes orb-tint");
     expect(cssBlock(css, ".brand-orb {")).toContain("animation: orb-morph");
     expect(cssBlock(css, ".brand-orb-mark {")).toContain("mask-image: var(--desk-mark)");
@@ -283,9 +281,7 @@ describe("component chrome", () => {
     expect(css).toContain('url("/brands/chains/cardano.svg")');
     expect(css).toContain('url("/brands/chains/midnight.svg")');
     expect(css).toContain("@media (min-width: 1280px)");
-    expect(css).toContain(
-      ".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"2\"] {\n    opacity: 1;",
-    );
+    expect(css).toContain('.brand-orbs .brand-orb[data-orb="2"] {\n    opacity: 1;');
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--midnight-blob)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--accent)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--cardano)");

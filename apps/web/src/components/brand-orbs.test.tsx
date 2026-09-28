@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { BrandOrbs, brandDesk } from "./brand-orbs";
 import { MockWalletSession } from "./wallet-session";
-import { GUEST_SPECK_COUNT } from "@/lib/brand-orbs-guest";
 
 afterEach(cleanup);
 
@@ -17,7 +16,7 @@ describe("brandDesk", () => {
 });
 
 describe("BrandOrbs", () => {
-  it("paints many accent specks for a guest", () => {
+  it("paints accent desk blobs for a guest without a chain mark", () => {
     render(
       <MockWalletSession>
         <BrandOrbs />
@@ -26,12 +25,11 @@ describe("BrandOrbs", () => {
     const host = screen.getByTestId("brand-orbs");
     expect(host).toHaveAttribute("data-desk", "guest");
     expect(host).toHaveAttribute("aria-hidden", "true");
-    expect(host.querySelectorAll(".brand-orb-speck")).toHaveLength(GUEST_SPECK_COUNT);
-    expect(host.querySelectorAll(".brand-orb")).toHaveLength(0);
+    expect(host.querySelectorAll(".brand-orb")).toHaveLength(4);
     expect(host.querySelectorAll(".brand-orb-mark")).toHaveLength(0);
   });
 
-  it("switches to the connected chain desk", () => {
+  it("switches to the connected chain desk with marks", () => {
     const { rerender } = render(
       <MockWalletSession address="addr_test1qz0" chain="cardano">
         <BrandOrbs />
@@ -41,7 +39,6 @@ describe("BrandOrbs", () => {
     expect(connected).toHaveAttribute("data-desk", "cardano");
     expect(connected.querySelectorAll(".brand-orb")).toHaveLength(4);
     expect(connected.querySelectorAll(".brand-orb-mark")).toHaveLength(4);
-    expect(connected.querySelectorAll(".brand-orb-speck")).toHaveLength(0);
     rerender(
       <MockWalletSession address="addr_test1qz0" chain="midnight">
         <BrandOrbs />
