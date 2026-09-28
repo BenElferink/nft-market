@@ -24,6 +24,7 @@ import { buildHomeRollup } from "./home.ts";
 import {
   fetchKupoDatum,
   fetchUnspentMatches,
+  isRetryableKupoError,
   kupoConfig,
   matchesToUtxos,
   type KupoConfig,
@@ -98,6 +99,20 @@ function suspectPrice(doc: ListingDoc): boolean {
 
 function utxoKey(txHash: string, index: number): string {
   return `${txHash}#${index}`;
+}
+
+async function withKupoRetry<T>(fn: () => Promise<T>, attempts = 6): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableKupoError(err) || attempt + 1 >= attempts) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * (attempt + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Kupo retry failed");
 }
 
 async function firestore() {
@@ -201,12 +216,12 @@ async function resyncVenueListings(
   for (const address of VENUE_ADDRESSES) {
     const venue = venueFromAddress(address);
     if (!venue || !REPAIR_VENUES.includes(venue)) continue;
-    const matches = await fetchUnspentMatches(kupo, address);
+    const matches = await withKupoRetry(() => fetchUnspentMatches(kupo, address));
     const batchSize = 200;
     let decodedCount = 0;
     for (let offset = 0; offset < matches.length; offset += batchSize) {
       const slice = matches.slice(offset, offset + batchSize);
-      const utxos = await matchesToUtxos(kupo, slice, bfCfg, 3);
+      const utxos = await withKupoRetry(() => matchesToUtxos(kupo, slice, bfCfg, 3));
       const listings: Listing[] = [];
       for (const utxo of utxos) {
         const decoded = listingFromUtxo(utxo, address);
@@ -233,6 +248,7 @@ async function resyncVenueListings(
           batchDecoded: listings.length,
         }),
       );
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
     console.log(
       JSON.stringify({
