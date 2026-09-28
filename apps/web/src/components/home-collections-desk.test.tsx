@@ -31,7 +31,7 @@ function row(title: string, policyId: string, salesCount: number, volumeLovelace
 describe("HomeCollectionsDesk", () => {
   it("shows an empty range copy and tints the #1 rank", () => {
     const { rerender } = render(
-      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />,
+      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />,
     );
     expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
     rerender(
@@ -40,6 +40,7 @@ describe("HomeCollectionsDesk", () => {
           1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
           7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
           30: [row("Relics", "bb", 4, "900000000")],
+          90: [row("Relics", "bb", 4, "900000000")],
         }}
       />,
     );
@@ -60,6 +61,7 @@ describe("HomeCollectionsDesk", () => {
           1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
           7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
           30: [row("Relics", "bb", 4, "900000000")],
+          90: [row("Relics", "bb", 4, "900000000")],
         }}
       />,
     );
@@ -110,6 +112,7 @@ describe("HomeCollectionsDesk", () => {
           1: [row("Heroes", "aa", 1, "1"), row("Ion", "cc", 1, "1"), row("Relics", "bb", 1, "1")],
           7: [],
           30: [],
+          90: [],
         }}
       />,
     );
@@ -119,7 +122,7 @@ describe("HomeCollectionsDesk", () => {
     expect(ranks[2]).toHaveClass("text-muted");
     expect(screen.getByText("Heroes")).toHaveClass("truncate");
     rerender(
-      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />,
+      <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />,
     );
     expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
   });

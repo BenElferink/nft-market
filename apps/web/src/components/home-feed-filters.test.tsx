@@ -24,12 +24,14 @@ function sale(name: string, unit: string, price: string, hoursAgo: number): Sale
   };
 }
 
+const emptyWindows = { 1: [], 7: [], 30: [], 90: [] };
+
 describe("HomePageFeeds", () => {
-  it("keeps chain and time range in sync across homepage feeds", () => {
+  it("keeps chain and time range in sync across activity feeds", () => {
     render(
       <HomePageFeeds>
-        <TopSoldDesk windows={{ 1: [sale("Delta", "delta", "1", 3)], 7: [], 30: [] }} />
-        <HomeCollectionsDesk windows={{ 1: [], 7: [], 30: [] }} />
+        <TopSoldDesk windows={{ ...emptyWindows, 1: [sale("Delta", "delta", "1", 3)] }} />
+        <HomeCollectionsDesk windows={emptyWindows} />
         <ListingExplorer listings={[]} tools={false} title="Live listings" />
       </HomePageFeeds>,
     );
@@ -43,7 +45,7 @@ describe("HomePageFeeds", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByTestId("listing-filters-open"));
-    expect(screen.getByRole("radio", { name: "7d" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("radio", { name: "7d" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

@@ -8,10 +8,10 @@ import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
-import { useFeedChainFilter, useFeedRange, useFeedRangeClear } from "@/components/home-feed-filters";
+import { useFeedChainFilter, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
-import { FilterButton, FilterDrawer, FilterDrawerSection, TimeRangeFilter } from "@/components/filter-drawer";
+import { FilterButton, FilterDrawer, FilterDrawerSection } from "@/components/filter-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
 import {
   ASSET_SORTS,
@@ -21,7 +21,6 @@ import {
   filterCollections,
   sortAssets,
   sortCollections,
-  listingWithinDays,
   sortListingsByRecent,
   traitFacets,
   type AssetSort,
@@ -48,17 +47,15 @@ export function ListingExplorer({
   const [query, setQuery] = useState("");
   const [chain, setChain] = useFeedChainFilter();
   const [venue, setVenue] = useState<Venue | undefined>();
-  const [range, setRange] = useFeedRange();
   const clearShared = useFeedRangeClear();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const deferred = useDeferredValue(query);
-  const activeFilters = [chain !== undefined, range !== 1, venue !== undefined].filter(Boolean).length;
+  const activeFilters = [chain !== undefined, venue !== undefined].filter(Boolean).length;
   const visible = useMemo(() => {
     const needle = deferred.trim().toLowerCase();
     const filtered = listings.filter((listing) => {
       if (!matchesChain(listing.chain, chain)) return false;
       if (!matchesVenue(listing.venue, venue)) return false;
-      if (!listingWithinDays(listing, range)) return false;
       if (!needle) return true;
       return (
         listing.name.toLowerCase().includes(needle) ||
@@ -67,7 +64,7 @@ export function ListingExplorer({
       );
     });
     return sortListingsByRecent(filtered);
-  }, [listings, deferred, chain, venue, range]);
+  }, [listings, deferred, chain, venue]);
 
   const filterDrawer = (
     <FilterDrawer
@@ -81,7 +78,6 @@ export function ListingExplorer({
       }}
     >
       <ChainFilter value={chain} onChange={setChain} stacked />
-      <TimeRangeFilter value={range} onChange={setRange} />
       <VenueFilter value={venue} onChange={setVenue} stacked className="w-full" />
     </FilterDrawer>
   );

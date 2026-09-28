@@ -28,7 +28,7 @@ const relic = sale("Relic #1", "relic", "400000000", 200);
 describe("TopSoldDesk", () => {
   it("shows an empty range copy and ranks the first sale in accent", () => {
     const { rerender } = render(
-      <TopSoldDesk windows={{ 1: [], 7: [], 30: [] }} />,
+      <TopSoldDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />,
     );
     expect(screen.getByText("No sales in this range.")).toHaveClass("text-muted");
     expect(screen.queryByTestId("top-sold-carousel")).not.toBeInTheDocument();
@@ -38,6 +38,7 @@ describe("TopSoldDesk", () => {
           1: [delta],
           7: [charlie, delta],
           30: [relic, charlie, delta],
+          90: [relic, charlie, delta],
         }}
       />,
     );
@@ -63,6 +64,7 @@ describe("TopSoldDesk", () => {
           1: [delta],
           7: [charlie, delta],
           30: [relic, charlie, delta],
+          90: [relic, charlie, delta],
         }}
       />,
     );
@@ -89,6 +91,7 @@ describe("TopSoldDesk", () => {
           1: [delta, charlie],
           7: [],
           30: [],
+          90: [],
         }}
       />,
     );
@@ -99,7 +102,7 @@ describe("TopSoldDesk", () => {
   });
 
   it("shows a quiet empty range", () => {
-    render(<TopSoldDesk windows={{ 1: [], 7: [], 30: [] }} />);
+    render(<TopSoldDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />);
     expect(screen.getByText("No sales in this range.")).toHaveClass("text-muted");
   });
 
@@ -116,6 +119,7 @@ describe("TopSoldDesk", () => {
           1: [delta, ordinal],
           7: [],
           30: [],
+          90: [],
         }}
       />,
     );

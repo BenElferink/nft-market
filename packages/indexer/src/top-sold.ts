@@ -2,7 +2,7 @@ import type { ChainId, CollectionRecord, Listing, Sale } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
 
 export const SALE_WINDOWS_DAYS = [1, 7, 30, 90, 365, Number.POSITIVE_INFINITY] as const;
-export const SALE_RANGE_DAYS = [1, 7, 30] as const;
+export const SALE_RANGE_DAYS = [1, 7, 30, 90] as const;
 
 export type SaleWindowDays = (typeof SALE_WINDOWS_DAYS)[number];
 export type SaleRangeDays = (typeof SALE_RANGE_DAYS)[number];

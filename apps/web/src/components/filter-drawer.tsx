@@ -69,6 +69,7 @@ export const TIME_RANGES = [
   { days: 1, label: "24h" },
   { days: 7, label: "7d" },
   { days: 30, label: "30d" },
+  { days: 90, label: "90d" },
 ] as const;
 
 export function TimeRangeFilter<T extends number>({

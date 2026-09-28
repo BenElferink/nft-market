@@ -18,7 +18,8 @@ import {
 function rangePhrase(days: FeedRange): string {
   if (days === 1) return "the last 24 hours";
   if (days === 7) return "the last 7 days";
-  return "the last 30 days";
+  if (days === 30) return "the last 30 days";
+  return "the last 90 days";
 }
 
 const ROTATE_MS = 5500;
@@ -67,7 +68,7 @@ export function TopSoldDesk({ windows }: { windows: Record<FeedRange, Sale[]> })
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  const sales = windows[range].filter((sale) => matchesChain(sale.chain, chain));
+  const sales = (windows[range] ?? []).filter((sale) => matchesChain(sale.chain, chain));
   const activeFilters = [chain !== undefined, range !== 1].filter(Boolean).length;
 
   useEffect(() => {

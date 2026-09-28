@@ -29,17 +29,20 @@ export function buildHomeRollup(input: {
     1: topSoldSales(input.sales, { now, limit: 10, windowDays: 1 }).sales,
     7: topSoldSales(input.sales, { now, limit: 10, windowDays: 7 }).sales,
     30: topSoldSales(input.sales, { now, limit: 10, windowDays: 30 }).sales,
+    90: topSoldSales(input.sales, { now, limit: 10, windowDays: 90 }).sales,
   };
   const topCollections: HomeWindows<RankedCollection[]> = {
     1: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 1 }),
     7: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 7 }),
     30: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 30 }),
+    90: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 90 }),
   };
   const featuredIds = new Set<string>([
     ...listings.map((row) => `${resolveChain(row.chain)}:${row.collectionPolicyId}`),
     ...topCollections[1].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
     ...topCollections[7].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
     ...topCollections[30].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
+    ...topCollections[90].map((row) => `${resolveChain(row.collection.chain)}:${row.collection.policyId}`),
   ]);
   const collections = input.collections.filter((row) =>
     featuredIds.has(`${resolveChain(row.chain)}:${row.policyId}`),

@@ -179,7 +179,7 @@ export type AssetMetaDoc = AssetMetadata & {
   createdAtSlot?: number;
 };
 
-export type HomeWindows<T> = { 1: T; 7: T; 30: T };
+export type HomeWindows<T> = { 1: T; 7: T; 30: T; 90: T };
 
 export type HomeRollup = {
   offerCount: number;

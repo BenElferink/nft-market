@@ -188,6 +188,28 @@ describe("ListingExplorer", () => {
     expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
+
+  it("shows live listings regardless of listedAt age", () => {
+    render(
+      <ToastProvider>
+        <CartProvider>
+          <ListingExplorer
+            listings={[
+              listing({
+                id: "1",
+                name: "Stale ask",
+                priceLovelace: "40000000",
+                listedAt: "2025-01-01T00:00:00.000Z",
+              }),
+            ]}
+            tools={false}
+            title="Live listings"
+          />
+        </CartProvider>
+      </ToastProvider>,
+    );
+    expect(screen.getByText("Stale ask")).toBeInTheDocument();
+  });
 });
 
 describe("AssetExplorer", () => {

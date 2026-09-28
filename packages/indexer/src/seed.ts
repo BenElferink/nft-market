@@ -25,8 +25,8 @@ export type Catalog = {
   collectionBidCount?: number;
   offerTvlLovelace?: string;
   volume24hLovelace?: string;
-  topSold?: { 1: Sale[]; 7: Sale[]; 30: Sale[] };
-  topCollections?: { 1: RankedCollection[]; 7: RankedCollection[]; 30: RankedCollection[] };
+  topSold?: { 1: Sale[]; 7: Sale[]; 30: Sale[]; 90: Sale[] };
+  topCollections?: { 1: RankedCollection[]; 7: RankedCollection[]; 30: RankedCollection[]; 90: RankedCollection[] };
 };
 
 function art(

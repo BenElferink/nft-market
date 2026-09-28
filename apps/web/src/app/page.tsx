@@ -26,18 +26,19 @@ export default async function HomePage() {
   const listings = shell.listings;
   const collections = catalog.collections;
   const sales = catalog.sales ?? [];
-  const windows = catalog.topSold ?? {
+  const windows = {
     1: topSoldSales(sales, { limit: 10, windowDays: 1 }).sales,
     7: topSoldSales(sales, { limit: 10, windowDays: 7 }).sales,
     30: topSoldSales(sales, { limit: 10, windowDays: 30 }).sales,
+    90: topSoldSales(sales, { limit: 10, windowDays: 90 }).sales,
+    ...catalog.topSold,
   };
-  const collectionWindows = catalog.topCollections ?? {
+  const collectionWindows = {
     1: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 1 }),
     7: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 7 }),
-    30: rankCollectionsBySales(collections, sales, {
-      limit: 10,
-      windowDays: 30,
-    }),
+    30: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 30 }),
+    90: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 90 }),
+    ...catalog.topCollections,
   };
   const offerTvlLovelace =
     catalog.offerTvlLovelace ?? sumOfferTvlLovelace(catalog.offers);

@@ -20,7 +20,8 @@ import { FilterButton, FilterDrawer, TimeRangeFilter } from "@/components/filter
 function rangePhrase(days: FeedRange): string {
   if (days === 1) return "the last 24 hours";
   if (days === 7) return "the last 7 days";
-  return "the last 30 days";
+  if (days === 30) return "the last 30 days";
+  return "the last 90 days";
 }
 
 export function HomeCollectionsDesk({
@@ -34,7 +35,7 @@ export function HomeCollectionsDesk({
   const [chain, setChain] = useFeedChainFilter();
   const clearShared = useFeedRangeClear();
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const rows = windows[range].filter((row) => matchesChain(row.collection.chain, chain));
+  const rows = (windows[range] ?? []).filter((row) => matchesChain(row.collection.chain, chain));
   const activeFilters = [chain !== undefined, range !== 1].filter(Boolean).length;
 
   return (
