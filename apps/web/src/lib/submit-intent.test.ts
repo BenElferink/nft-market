@@ -100,14 +100,14 @@ describe("evaluateSubmit", () => {
 
   it("refuses to sign a non-Cardano UTXO intent with CIP-30", async () => {
     const result = await evaluateSubmit({
-      intent: { ...intent, chain: "bitcoin" },
+      intent: { ...intent, chain: "midnight" },
       connected: true,
       address: "addr_test1qz0",
       networkId: 0,
       appNetwork: "preview",
     });
     expect(result.status).toBe("error");
-    expect(result.status === "error" && result.message).toMatch(/psbt/i);
+    expect(result.status === "error" && result.message).toMatch(/native/i);
     expect(result.status === "error" && result.message).toMatch(/cannot sign/i);
   });
 });

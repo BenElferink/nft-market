@@ -48,7 +48,7 @@ describe("HomeCollectionsDesk", () => {
     expect(ranks[1]).toHaveClass("text-cardano");
     expect(screen.getByText("Heroes")).toHaveClass("truncate");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("chain-filter-dogecoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 
   it("pins the selected range and stays in list view", () => {

@@ -3,8 +3,7 @@ export type Vec = { x: number; y: number };
 export type NexusTheme = {
   accent: string;
   cardano: string;
-  bitcoin: string;
-  dogecoin: string;
+  midnight: string;
   foreground: string;
   muted: string;
   background: string;
@@ -21,16 +20,12 @@ export type NexusHandle = {
 
 type Kind = "list" | "buy" | "sell" | "offer";
 type Role = "hub" | "chain" | "venue" | "soon";
-type Tint = "accent" | "cardano" | "bitcoin" | "dogecoin" | "muted";
+type Tint = "accent" | "cardano" | "midnight" | "layer" | "muted";
 
 const CHAIN_MARK_SRC: Record<string, string> = {
   cardano: "/brands/chains/cardano.svg",
-  bitcoin: "/brands/chains/bitcoin.svg",
-  dogecoin: "/brands/chains/dogecoin.svg",
+  midnight: "/brands/chains/midnight.svg",
 };
-
-/** Full-color pictorial marks. Monograms stamp white. */
-const CHAIN_MARK_FULL_COLOR = new Set(["dogecoin"]);
 
 type Body = {
   id: string;
@@ -75,7 +70,7 @@ export const NEXUS_VENUES = [
   { id: "crashr", label: "Crashr" },
 ] as const;
 
-export const HERO_CHAINS = ["bitcoin", "cardano", "dogecoin"] as const;
+export const HERO_CHAINS = ["midnight", "cardano", "layer"] as const;
 export type HeroChainId = (typeof HERO_CHAINS)[number];
 
 export const HERO_GUEST_PACKETS = 3;
@@ -163,8 +158,8 @@ export function withAlpha(color: string, alpha: number): string {
 export function heroDeskChain(id: string): HeroChainId | null {
   if ((HERO_CHAINS as readonly string[]).includes(id)) return id as HeroChainId;
   if (NEXUS_VENUES.some((venue) => venue.id === id)) return "cardano";
-  const soon = /^(bitcoin|cardano|dogecoin)-soon-\d+$/.exec(id);
-  if (soon?.[1] === "bitcoin" || soon?.[1] === "cardano" || soon?.[1] === "dogecoin") {
+  const soon = /^(midnight|cardano|layer)-soon-\d+$/.exec(id);
+  if (soon?.[1] === "midnight" || soon?.[1] === "cardano" || soon?.[1] === "layer") {
     return soon[1];
   }
   return null;
@@ -213,10 +208,10 @@ export function hopTrafficTint(fromId: string, toId: string): Tint {
   if (fromId === "aggro" || toId === "aggro") return "accent";
   if (fromId === HERO_AGGRO_DESK || toId === HERO_AGGRO_DESK) return "accent";
   const ids = [fromId, toId];
-  if (ids.some((id) => id === "bitcoin" || id.startsWith("bitcoin-")))
-    return "bitcoin";
-  if (ids.some((id) => id === "dogecoin" || id.startsWith("dogecoin-")))
-    return "dogecoin";
+  if (ids.some((id) => id === "midnight" || id.startsWith("midnight-")))
+    return "midnight";
+  if (ids.some((id) => id === "layer" || id.startsWith("layer-")))
+    return "layer";
   return "cardano";
 }
 
@@ -225,8 +220,7 @@ export function readNexusTheme(el: HTMLElement): NexusTheme {
   return {
     accent: styles.getPropertyValue("--accent").trim() || "#6d4aff",
     cardano: styles.getPropertyValue("--cardano").trim() || "#3d6cf0",
-    bitcoin: styles.getPropertyValue("--bitcoin").trim() || "#f7931a",
-    dogecoin: styles.getPropertyValue("--dogecoin").trim() || "#c9b07a",
+    midnight: styles.getPropertyValue("--midnight-blob").trim() || "#161221",
     foreground: styles.getPropertyValue("--foreground").trim() || "#f5f2ff",
     muted: styles.getPropertyValue("--muted").trim() || "#a8a2bd",
     background: styles.getPropertyValue("--background").trim() || "#07060b",
@@ -238,8 +232,8 @@ export function readNexusTheme(el: HTMLElement): NexusTheme {
 
 function tintColor(theme: NexusTheme, tint: Tint): string {
   if (tint === "cardano") return theme.cardano;
-  if (tint === "bitcoin") return theme.bitcoin;
-  if (tint === "dogecoin") return theme.dogecoin;
+  if (tint === "midnight") return theme.midnight;
+  if (tint === "layer") return theme.muted;
   if (tint === "muted") return theme.muted;
   return theme.accent;
 }
@@ -248,11 +242,11 @@ function pick<T>(items: readonly T[], random: () => number): T {
   return items[Math.floor(random() * items.length) % items.length]!;
 }
 
-/** Rest pose: Bitcoin at the crown, Cardano bottom-left, Dogecoin bottom-right. */
+/** Rest pose: Midnight at the crown, Cardano bottom-left, future layer bottom-right. */
 export const HERO_CHAIN_ANGLE = {
-  bitcoin: -Math.PI / 2,
+  midnight: -Math.PI / 2,
   cardano: (5 * Math.PI) / 6,
-  dogecoin: Math.PI / 6,
+  layer: Math.PI / 6,
 } as const;
 
 /** rad/s. Chains clockwise around Aggro; desks counter-spin around their chain. */
@@ -449,6 +443,7 @@ export function spunAngle(
 
 function deskTint(chainId: HeroChainId, desk: HeroDeskSpec): Tint {
   if (desk.id === HERO_AGGRO_DESK) return "accent";
+  if (chainId === "layer") return "layer";
   return chainId;
 }
 
@@ -467,7 +462,8 @@ function buildBodies(focus: HeroChainId | null): Body[] {
   for (const chain of HERO_CHAINS) {
     nodes.push({
       id: chain,
-      label: chain === "bitcoin" ? "Bitcoin" : chain === "cardano" ? "Cardano" : "Dogecoin",
+      label:
+        chain === "midnight" ? "Midnight" : chain === "cardano" ? "Cardano" : "Future layer",
       role: "chain",
       parentId: "aggro",
       angle: HERO_CHAIN_ANGLE[chain],
@@ -840,21 +836,44 @@ export function createNexus(options: {
       return;
     }
     if (body.role === "chain") {
+      if (body.id === "layer") {
+        const r = 52;
+        glow(loc.x, loc.y, r * 2.2, color, theme.dark ? 0.16 : 0.12);
+        ctx.beginPath();
+        ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(theme.background, theme.dark ? 0.62 : 0.78);
+        ctx.fill();
+        ctx.strokeStyle = withAlpha(color, 0.72);
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "700 34px ui-sans-serif, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = withAlpha(theme.foreground, 0.88);
+        ctx.fillText("?", loc.x, loc.y + 1);
+        return;
+      }
       const r = 44;
       const inset = 12;
-      const fullColor = CHAIN_MARK_FULL_COLOR.has(body.id);
       glow(loc.x, loc.y, r * 2.1, color, theme.dark ? 0.22 : 0.16);
       ctx.beginPath();
       ctx.arc(loc.x, loc.y, r, 0, Math.PI * 2);
       ctx.fillStyle = withAlpha(color, theme.dark ? 0.32 : 0.2);
       ctx.fill();
-      const ink = fullColor ? null : theme.dark ? "#f5f2ff" : "#ffffff";
+      const ink =
+        body.id === "midnight" && theme.dark
+          ? theme.background
+          : theme.dark
+            ? "#f5f2ff"
+            : "#ffffff";
       const markSize = (r - inset) * 2;
       if (!stampLogo(logos.get(body.id), loc.x, loc.y, markSize, ink)) {
         ctx.font = "700 11px ui-sans-serif, system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = withAlpha(theme.foreground, 0.92);
+        ctx.fillStyle = withAlpha(ink, 0.92);
         ctx.fillText(body.label.slice(0, 1), loc.x, loc.y + 0.5);
       }
       ctx.beginPath();

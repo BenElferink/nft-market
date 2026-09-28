@@ -290,8 +290,8 @@ describe("breakdown conservation", () => {
   });
 
   it("formats checkout amounts with the intent chain symbol", () => {
-    const intent = buyIntent([{ ...aggro, chain: "bitcoin" }], 0n, "addr_royalty");
-    expect(breakdownLines(intent).rows.map((row) => row.value)).toEqual(["₿200", "₿2"]);
-    expect(breakdownLines(buyIntent([{ ...aggro, chain: "dogecoin" }])).rows[0]?.value).toBe("Ð200");
+    const intent = buyIntent([{ ...aggro, chain: "midnight" }], 0n, "addr_royalty");
+    expect(breakdownLines(intent).rows.map((row) => row.value)).toEqual(["◆200", "◆2"]);
+    expect(breakdownLines(buyIntent([{ ...aggro, chain: "midnight" }])).rows[0]?.value).toBe("◆200");
   });
 });

@@ -15,8 +15,7 @@ test.describe("painted tokens", () => {
     expect(await cssVar(page, "--accent")).toBe("#a78bff");
     expect(await cssVar(page, "--accent-ink")).toBe("#1a1038");
     expect(await cssVar(page, "--cardano")).toBe("#7aa3ff");
-    expect(await cssVar(page, "--bitcoin")).toBe("#f5b44a");
-    expect(await cssVar(page, "--dogecoin")).toBe("#e6d4a8");
+    expect(await cssVar(page, "--midnight-blob")).toBe("#ffffff");
     expect(await cssVar(page, "--up")).toBe("#34d399");
     expect(await cssVar(page, "--down")).toBe("#f0a8c0");
     expect(await cssVar(page, "--danger")).toBe("#fb7185");
@@ -30,8 +29,7 @@ test.describe("painted tokens", () => {
     expect(await cssVar(page, "--foreground")).toBe("#161221");
     expect(await cssVar(page, "--accent")).toBe("#6d4aff");
     expect(await cssVar(page, "--cardano")).toBe("#3d6cf0");
-    expect(await cssVar(page, "--bitcoin")).toBe("#c47a0e");
-    expect(await cssVar(page, "--dogecoin")).toBe("#9a7d45");
+    expect(await cssVar(page, "--midnight-blob")).toBe("#000000");
     expect(await cssVar(page, "--up")).toBe("#0f9f6e");
     expect(await cssVar(page, "--down")).toBe("#c45d82");
     await expect(page.locator("body")).toHaveCSS("background-color", LIGHT.background);

@@ -11,14 +11,17 @@ import {
   type NexusHandle,
 } from "@/lib/hero-nexus-scene";
 
+function heroChainLabel(chain: HeroChainId): string {
+  if (chain === "layer") return "future layers";
+  return CHAIN_LABEL[chain];
+}
+
 function nexusCaption(focus: HeroChainId | null): string {
   if (!focus) {
-    return "Aggro sits at the center. Unknown desks orbit Bitcoin, Cardano, and Dogecoin.";
+    return "Aggro sits at the center. Unknown desks orbit Midnight, Cardano, and future Cardano layers.";
   }
-  const others = HERO_CHAINS.filter((chain) => chain !== focus).map(
-    (chain) => CHAIN_LABEL[chain],
-  );
-  return `Aggro sits at the center. ${CHAIN_LABEL[focus]} venues trade through it. ${others[0]} and ${others[1]} stay compact.`;
+  const others = HERO_CHAINS.filter((chain) => chain !== focus).map(heroChainLabel);
+  return `Aggro sits at the center. ${heroChainLabel(focus)} venues trade through it. ${others[0]} and ${others[1]} stay compact.`;
 }
 
 export function HeroNexus() {

@@ -14,8 +14,8 @@ test.describe("overlays", () => {
     await expect(page.getByTestId("wallet-chain-cardano")).toBeVisible();
     await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute("data-active", "true");
-    await expect(page.getByTestId("wallet-chain-bitcoin")).toBeDisabled();
-    await expect(page.getByTestId("wallet-chain-dogecoin")).toBeDisabled();
+    await expect(page.getByTestId("wallet-chain-midnight")).toBeDisabled();
+    await expect(page.getByTestId("wallet-chain-midnight")).toBeDisabled();
     await expect(page.getByTestId("wallet-native-needed")).toHaveCount(0);
     await expect(page.getByTestId("wallet-detected")).toHaveCount(0);
   });

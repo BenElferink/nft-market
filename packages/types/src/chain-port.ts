@@ -6,7 +6,7 @@ import { CONNECTOR_FOR_CHAIN, type WalletConnector } from "./wallets.ts";
  * as independently spendable. Cardano stake keys do **not** map 1:1 onto
  * Bitcoin xpubs - each port implements its own predicate.
  */
-export type ChainAccountModel = "cip1852-stake" | "bip32-account";
+export type ChainAccountModel = "cip1852-stake" | "midnight-account";
 
 export type ChainCapabilities = {
   /** CIP-30 `signTx` can submit this chain. True only for Cardano. */
@@ -21,15 +21,10 @@ export const CHAIN_CAPABILITIES: Record<ChainId, ChainCapabilities> = {
     nativeConnector: CONNECTOR_FOR_CHAIN.cardano,
     accountModel: "cip1852-stake",
   },
-  bitcoin: {
+  midnight: {
     cardanoWalletCanSign: false,
-    nativeConnector: CONNECTOR_FOR_CHAIN.bitcoin,
-    accountModel: "bip32-account",
-  },
-  dogecoin: {
-    cardanoWalletCanSign: false,
-    nativeConnector: CONNECTOR_FOR_CHAIN.dogecoin,
-    accountModel: "bip32-account",
+    nativeConnector: CONNECTOR_FOR_CHAIN.midnight,
+    accountModel: "midnight-account",
   },
 };
 
@@ -38,9 +33,8 @@ export function chainCanUseCardanoWallet(chain: ChainId): boolean {
 }
 
 /**
- * Connect drawer: CIP-30 list only for live Cardano. Other reserved UTXO
- * desks stay “soon” until they are live **and** a native connector exists.
- * Never fall back to `window.cardano` for Bitcoin / Dogecoin.
+ * Connect drawer: CIP-30 list only for live Cardano. Midnight and other
+ * Cardano layers stay “soon” until they are live **and** a native connector exists.
  */
 export type ConnectDrawerMode = "cip30" | "native-soon" | "chain-soon";
 
@@ -59,16 +53,15 @@ export type ChainWalletSession = {
   /** Spendable payment (or UTXO-owning) addresses the connector actually returned. */
   addresses: string[];
   /**
-   * Account grouping id when the chain has one: Cardano stake bech32, Bitcoin
-   * account xpub fingerprint.
+   * Account grouping id when the chain has one: Cardano stake bech32, etc.
    */
   accountId: string | null;
 };
 
 /**
- * Indexer + identity surface each UTXO chain must implement before it is
+ * Indexer + identity surface each Cardano desk must implement before it is
  * added to `LIVE_CHAINS`. Cardano is wired through CIP-30 + Blockfrost today;
- * other ports stay unimplemented until a native connector and an indexer exist.
+ * Midnight and other layers stay unimplemented until a native connector and indexer exist.
  */
 export type UtxoChainPort = {
   chain: ChainId;

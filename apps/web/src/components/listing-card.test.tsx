@@ -98,13 +98,13 @@ describe("ListingCard", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={{ ...listing, chain: "bitcoin" }} />
+          <ListingCard listing={{ ...listing, chain: "midnight" }} />
         </CartProvider>
       </ToastProvider>,
     );
     expect(screen.getByRole("button", { name: "Soon" })).toBeDisabled();
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "bitcoin");
-    expect(screen.getByText("₿42")).toBeInTheDocument();
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "midnight");
+    expect(screen.getByText("◆42")).toBeInTheDocument();
     expect(screen.queryByText("₳42")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
@@ -230,16 +230,16 @@ describe("ListingCard", () => {
     const { rerender } = render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={{ ...listing, chain: "dogecoin" }} />
+          <ListingCard listing={{ ...listing, chain: "midnight" }} />
         </CartProvider>
       </ToastProvider>,
     );
     expect(screen.getByRole("button", { name: "Soon" })).toHaveClass("btn-ghost");
-    expect(screen.getByText("Ð42")).toBeInTheDocument();
+    expect(screen.getByText("◆42")).toBeInTheDocument();
     expect(screen.queryByText("₳42")).not.toBeInTheDocument();
     rerender(
       <ToastProvider>
-        <MockWalletSession address="bc1qaggro" chain="bitcoin">
+        <MockWalletSession address="bc1qaggro" chain="midnight">
           <CartProvider>
             <ListingCard listing={listing} />
           </CartProvider>

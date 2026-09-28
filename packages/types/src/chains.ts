@@ -1,39 +1,29 @@
 /**
- * Aggro desks **UTXO-model chains only**. Account-model networks are out of
- * product scope.
- *
- * Live today: Cardano. Reserved (badges / `?chain=` / ports, not trading):
- * Bitcoin, Dogecoin.
- *
- * A CIP-30 Cardano wallet cannot sign those other chains. Cardano payment
- * keys are Ed25519; Bitcoin/Dogecoin spend secp256k1, with different
- * address encodings and tx serializers. Cross-chain needs a `UtxoChainPort`
- * plus a **chain-native** wallet connector - see `chain-port.ts`.
+ * Aggro is a **Cardano-focused** NFT aggregator. Cardano is the only live L1.
+ * Midnight (Cardano’s privacy layer) is reserved for future support alongside
+ * other Cardano layers we may add later.
  */
-export type ChainId = "cardano" | "bitcoin" | "dogecoin";
+export type ChainId = "cardano" | "midnight";
 
 export const DEFAULT_CHAIN: ChainId = "cardano";
 
 export const CHAIN_LABEL: Record<ChainId, string> = {
   cardano: "Cardano",
-  bitcoin: "Bitcoin",
-  dogecoin: "Dogecoin",
+  midnight: "Midnight",
 };
 
-export const CHAIN_ORDER: ChainId[] = ["cardano", "bitcoin", "dogecoin"];
+export const CHAIN_ORDER: ChainId[] = ["cardano", "midnight"];
 
-/** CSS tone name for each desk - Cardano blue, Bitcoin gold, Dogecoin beige. */
-export const CHAIN_TONE: Record<ChainId, "cardano" | "bitcoin" | "dogecoin"> = {
+/** CSS tone name for each desk. */
+export const CHAIN_TONE: Record<ChainId, "cardano" | "midnight"> = {
   cardano: "cardano",
-  bitcoin: "bitcoin",
-  dogecoin: "dogecoin",
+  midnight: "midnight",
 };
 
 /** Native currency symbol shown on every amount. */
 export const CHAIN_CURRENCY_SYMBOL: Record<ChainId, string> = {
   cardano: "₳",
-  bitcoin: "₿",
-  dogecoin: "Ð",
+  midnight: "◆",
 };
 
 export function chainCurrencySymbol(chain: ChainId | undefined): string {
@@ -55,14 +45,11 @@ export function resolveChain(chain: ChainId | undefined): ChainId {
   return chain ?? DEFAULT_CHAIN;
 }
 
-/** A wallet address belongs to one UTXO desk. Unknown encodings stay Cardano. */
+/** A wallet address belongs to one desk. Unknown encodings stay Cardano. */
 export function chainFromAddress(address: string | null | undefined): ChainId {
   if (!address) return DEFAULT_CHAIN;
   const value = address.trim();
-  if (/^(addr1|addr_test1|stake1|stake_test1|DdzFF)/i.test(value))
-    return "cardano";
-  if (/^(bc1|tb1|bcrt1)/i.test(value)) return "bitcoin";
-  if (/^D(?!dzFF)/i.test(value)) return "dogecoin";
+  if (/^(addr1|addr_test1|stake1|stake_test1|DdzFF)/i.test(value)) return "cardano";
   return DEFAULT_CHAIN;
 }
 

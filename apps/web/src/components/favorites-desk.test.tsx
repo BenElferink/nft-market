@@ -95,7 +95,7 @@ describe("FavoritesDesk", () => {
   });
 
   it("withholds buy and cart on the wrong chain", async () => {
-    renderDesk("addr_buyer", "addr_seller", "bitcoin");
+    renderDesk("addr_buyer", "addr_seller", "midnight");
     await screen.findByText("Spoopy");
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("add-to-cart")).not.toBeInTheDocument();

@@ -37,11 +37,11 @@ Offer **place** blocks `identitySameAccount` with the listing seller (cannot bid
 
 - `/wallet/[chain]/[address]` is the public wallet (listed + unlisted). Truncated addrs (`shortAddr`: `slice(0,8)…slice(-6)` when length ≥ 16) link here - including stake bech32. `walletPath(address)` infers `chain` from the address.
 - `/inventory` is a connect-gate stub; after connect, replace to `walletPath(changeAddress)`.
-- Holdings: `/api/wallet/[chain]/holdings?address=`. Cardano uses Blockfrost `accounts/{stake}/addresses` + `…/addresses/assets` so the page is the whole account, not one payment addr. No stake → that address’s UTxOs only. Other desks return empty holdings until a native indexer exists. Production Blockfrost key is `BLOCKFROST_PROJECT_ID_MAINNET` — [aggro-deploy](../aggro-deploy/SKILL.md).
+- Holdings: `/api/wallet/[chain]/holdings?address=`. Cardano uses Blockfrost `accounts/{stake}/addresses` + `…/addresses/assets` so the page is the whole account, not one payment addr. No stake → that address’s UTxOs only. Other desks return empty holdings until a native indexer exists. Production Blockfrost key is `BLOCKFROST_PROJECT_ID_MAINNET` - [aggro-deploy](../aggro-deploy/SKILL.md).
 - `splitWalletInventory` groups **listed** asks with `identitySameAccount` against `listing.seller` (datum wallet, never the venue script).
 
 `MockWalletSession` must pass `addresses` (and `stakeAddress` when needed) to test spend vs same-stake view. A single `address` is only the change key.
 
-## Other UTXO chains
+## Other Cardano layers
 
-CIP-30 is Cardano-only. Bitcoin / Dogecoin need native `psbt` connectors. See [aggro-utxo](../aggro-utxo/SKILL.md).
+CIP-30 is Cardano-only. Midnight and future layers need native connectors when live. See [aggro-utxo](../aggro-utxo/SKILL.md).

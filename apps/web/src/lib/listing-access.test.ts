@@ -63,7 +63,7 @@ describe("listingAccess", () => {
     const access = listingAccess({
       listing,
       connectedAddress: "bc1qaggro000000000000000000000000000000",
-      connectedChain: "bitcoin",
+      connectedChain: "midnight",
     });
     expect(access.reason).toBe("wrong-chain");
     expect(access.canBuy).toBe(false);
@@ -74,7 +74,7 @@ describe("listingAccess", () => {
   });
 
   it("is view-only when the listing chain is not live yet", () => {
-    const access = listingAccess({ listing: { ...listing, chain: "bitcoin" } });
+    const access = listingAccess({ listing: { ...listing, chain: "midnight" } });
     expect(access.reason).toBe("soon");
     expect(access.canBuy).toBe(false);
     expect(access.canOffer).toBe(false);

@@ -131,10 +131,10 @@ describe("fee primitives", () => {
     expect(formatAda(2_300n * ADA)).toBe("₳2.3k");
     expect(formatAda(1_150_000n * ADA)).toBe("₳1.15m");
     expect(formatAda(1_000n * ADA)).toBe("₳1k");
-    expect(formatAda(ADA, "bitcoin")).toBe("₿1");
-    expect(formatAda(ADA, "dogecoin")).toBe("Ð1");
-    expect(formatAda(2_300n * ADA, "bitcoin")).toBe("₿2.3k");
-    expect(formatAda("83600000", "dogecoin")).toBe("Ð83.6");
+    expect(formatAda(ADA, "midnight")).toBe("◆1");
+    expect(formatAda(ADA, "midnight")).toBe("◆1");
+    expect(formatAda(2_300n * ADA, "midnight")).toBe("◆2.3k");
+    expect(formatAda("83600000", "midnight")).toBe("◆83.6");
   });
 });
 
@@ -560,11 +560,11 @@ describe("per-asset offers", () => {
     const fat = offerIntent(String(70n * ADA), asset);
     expect(fat.notes[0]).toMatch(/₳70/);
     expect(
-      offerIntent(String(70n * ADA), asset, { chain: "bitcoin" }).notes[0],
-    ).toMatch(/₿70/);
+      offerIntent(String(70n * ADA), asset, { chain: "midnight" }).notes[0],
+    ).toMatch(/◆70/);
     expect(
-      offerIntent(String(70n * ADA), asset, { chain: "dogecoin" }).notes[0],
-    ).toMatch(/Ð70/);
+      offerIntent(String(70n * ADA), asset, { chain: "midnight" }).notes[0],
+    ).toMatch(/◆70/);
   });
 
   it("refuses an asset offer with no policy or asset name", () => {

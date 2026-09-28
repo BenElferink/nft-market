@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogActivity, assetMarketStory } from "./activity.ts";
+import { activityForAsset, catalogActivity, assetMarketStory } from "./activity.ts";
 import { attachCollectionStats, searchCatalog, collectionMarketStats } from "./stats.ts";
 import { seedCatalog, HERO_POLICY } from "./seed.ts";
 
@@ -18,7 +18,7 @@ describe("catalogActivity", () => {
   it("tells the Alpha buyer the last sale and relists since", () => {
     const catalog = seedCatalog();
     const alpha = catalog.listings.find((listing) => listing.name === "Alpha")!;
-    const story = assetMarketStory(catalog, alpha.asset.unit);
+    const story = assetMarketStory(activityForAsset(catalogActivity(catalog), alpha.asset.unit), catalog, alpha.asset.unit);
     expect(story.headline).toMatch(/last sold/i);
     expect(story.headline).toMatch(/relisted/i);
     expect(story.headline).toMatch(/no completed sale/i);
@@ -46,8 +46,10 @@ describe("catalogActivity", () => {
     expect(events.some((event) => event.label.includes("₳0"))).toBe(false);
     expect(events.some((event) => event.kind === "list" && event.label.includes(base.name))).toBe(true);
 
+    const scoped = { listings: [stub], offers: [], sales: [], collections: catalog.collections };
     const story = assetMarketStory(
-      { listings: [stub], offers: [], sales: [], collections: catalog.collections },
+      activityForAsset(catalogActivity(scoped), stub.asset.unit),
+      scoped,
       stub.asset.unit,
     );
     expect(story.headline).toBe("No recorded market activity yet.");
@@ -56,9 +58,9 @@ describe("catalogActivity", () => {
 
   it("labels amounts with the listing chain currency", () => {
     const catalog = seedCatalog();
-    const listing = { ...catalog.listings[0]!, chain: "bitcoin" as const, priceLovelace: "42000000" };
+    const listing = { ...catalog.listings[0]!, chain: "midnight" as const, priceLovelace: "42000000" };
     const events = catalogActivity({ ...catalog, listings: [listing], offers: [], sales: [] });
-    expect(events.some((event) => event.label.includes("₿42"))).toBe(true);
+    expect(events.some((event) => event.label.includes("◆42"))).toBe(true);
     expect(events.every((event) => !event.label.includes("₳"))).toBe(true);
   });
 });

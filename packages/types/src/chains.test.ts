@@ -15,40 +15,35 @@ import {
 } from "./chains.ts";
 
 describe("chains", () => {
-  it("defaults unset listings to Cardano and reserves other UTXO desks", () => {
+  it("defaults unset listings to Cardano and reserves Midnight", () => {
     expect(DEFAULT_CHAIN).toBe("cardano");
     expect(chainLabel(undefined)).toBe("Cardano");
-    expect(CHAIN_LABEL.bitcoin).toBe("Bitcoin");
-    expect(CHAIN_LABEL.dogecoin).toBe("Dogecoin");
+    expect(CHAIN_LABEL.midnight).toBe("Midnight");
     expect(CHAIN_TONE.cardano).toBe("cardano");
-    expect(CHAIN_TONE.bitcoin).toBe("bitcoin");
-    expect(CHAIN_TONE.dogecoin).toBe("dogecoin");
+    expect(CHAIN_TONE.midnight).toBe("midnight");
     expect(CHAIN_CURRENCY_SYMBOL.cardano).toBe("₳");
-    expect(CHAIN_CURRENCY_SYMBOL.bitcoin).toBe("₿");
-    expect(CHAIN_CURRENCY_SYMBOL.dogecoin).toBe("Ð");
+    expect(CHAIN_CURRENCY_SYMBOL.midnight).toBe("◆");
     expect(chainCurrencySymbol(undefined)).toBe("₳");
-    expect(chainCurrencySymbol("bitcoin")).toBe("₿");
-    expect(chainCurrencySymbol("dogecoin")).toBe("Ð");
+    expect(chainCurrencySymbol("midnight")).toBe("◆");
     expect(resolveChain(undefined)).toBe("cardano");
-    expect(parseChainParam("bitcoin")).toBe("bitcoin");
-    expect(parseChainParam("dogecoin")).toBe("dogecoin");
+    expect(parseChainParam("midnight")).toBe("midnight");
     expect(parseChainParam("nope")).toBeUndefined();
     expect(parseChainParam(undefined)).toBeUndefined();
     expect(isChainLive("cardano")).toBe(true);
-    expect(isChainLive("bitcoin")).toBe(false);
+    expect(isChainLive("midnight")).toBe(false);
     expect(parseLiveChainParam("cardano")).toBe("cardano");
-    expect(parseLiveChainParam("bitcoin")).toBeUndefined();
+    expect(parseLiveChainParam("midnight")).toBeUndefined();
     expect(matchesChain(undefined, undefined)).toBe(true);
-    expect(matchesChain("bitcoin", undefined)).toBe(true);
-    expect(matchesChain("bitcoin", "cardano")).toBe(false);
+    expect(matchesChain("midnight", undefined)).toBe(true);
+    expect(matchesChain("midnight", "cardano")).toBe(false);
     expect(matchesChain(undefined, "cardano")).toBe(true);
-    expect(matchesChain("dogecoin", "dogecoin")).toBe(true);
+    expect(matchesChain("midnight", "midnight")).toBe(true);
     expect(chainFromAddress("addr1q9p9yq4lz8")).toBe("cardano");
     expect(chainFromAddress("addr_test1qz0")).toBe("cardano");
     expect(chainFromAddress("stake1u9abc")).toBe("cardano");
     expect(chainFromAddress("DdzFF123")).toBe("cardano");
-    expect(chainFromAddress("bc1qaggro")).toBe("bitcoin");
-    expect(chainFromAddress("DAggro")).toBe("dogecoin");
+    expect(chainFromAddress("bc1qaggro")).toBe("cardano");
+    expect(chainFromAddress("DAggro")).toBe("cardano");
     expect(chainFromAddress("")).toBe("cardano");
   });
 });

@@ -3,6 +3,7 @@ import {
   DEFAULT_COLLECTION_OWNER,
   DEFAULT_COLLECTION_TWITTER,
   collectionMediaLocked,
+  defaultCollectionTitle,
   latestMintImageFromAssets,
   resolveChain,
   storedCollectionMedia,
@@ -183,10 +184,6 @@ function peelAssetSuffix(stem: string, hadEdition: boolean): string {
     if (stripped) return stripped;
   }
   return stem;
-}
-
-export function defaultCollectionTitle(policyId: string): string {
-  return `Policy ${policyId.slice(0, 8)}`;
 }
 
 /**

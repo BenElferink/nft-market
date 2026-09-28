@@ -2,8 +2,22 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import type { ChainId, CollectionRecord, Listing, TxIntent } from "@aggro/types";
-import { assetPath, assetKindFromQuantity, chainCurrencySymbol, chainFromAddress, listingHasAsk, walletHoldingsApiPath } from "@aggro/types";
+import type {
+  ChainId,
+  CollectionRecord,
+  Listing,
+  TxIntent,
+} from "@aggro/types";
+import {
+  assetPath,
+  assetKindFromQuantity,
+  chainCurrencySymbol,
+  chainFromAddress,
+  collectionPath,
+  defaultCollectionTitle,
+  listingHasAsk,
+  walletHoldingsApiPath,
+} from "@aggro/types";
 import {
   collectionRoyalty,
   compactNumber,
@@ -15,7 +29,11 @@ import {
   updatePriceIntent,
 } from "@aggro/tx";
 import { MediaWell, NftMedia } from "@/components/nft-media";
-import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
+import {
+  AssetKindBadge,
+  ChainBadge,
+  ListingBadges,
+} from "@/components/venue-badge";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
@@ -32,8 +50,10 @@ import {
   type WalletHoldingsResponse,
 } from "@/lib/wallet-inventory";
 
-const EMPTY_COLLECTIONS: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[] =
-  [];
+const EMPTY_COLLECTIONS: readonly Pick<
+  CollectionRecord,
+  "policyId" | "title" | "royaltyBps" | "ownerAddress"
+>[] = [];
 
 export function WalletDesk({
   address,
@@ -44,7 +64,10 @@ export function WalletDesk({
   address: string;
   chain?: ChainId;
   listings: Listing[];
-  collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  collections?: readonly Pick<
+    CollectionRecord,
+    "policyId" | "title" | "royaltyBps" | "ownerAddress"
+  >[];
 }) {
   const session = useWalletSession();
   const connected = sessionIdentity(session);
@@ -80,7 +103,9 @@ export function WalletDesk({
     let cancelled = false;
     void fetch(walletHoldingsApiPath(address, deskChain))
       .then(async (res) => {
-        const json = (await res.json()) as WalletHoldingsResponse & { error?: string };
+        const json = (await res.json()) as WalletHoldingsResponse & {
+          error?: string;
+        };
         if (cancelled) return;
         setHoldings(json.assets ?? []);
         setPageAddresses(json.addresses?.length ? json.addresses : [address]);
@@ -99,7 +124,9 @@ export function WalletDesk({
   }, [address, deskChain]);
 
   useEffect(() => {
-    const have = new Set(royaltyCollections.map((row) => row.policyId.toLowerCase()));
+    const have = new Set(
+      royaltyCollections.map((row) => row.policyId.toLowerCase()),
+    );
     const needed = [
       ...new Set(
         holdings
@@ -133,18 +160,32 @@ export function WalletDesk({
 
   return (
     <div className="space-y-5">
-      <PageIntro kicker="Wallet" title={shortAddr(address)} badge={<ChainBadge chain={deskChain} />}>
-        {ownPage ? "Listed and unlisted assets in this wallet." : "Public listed and unlisted assets for this wallet."}
+      <PageIntro
+        kicker="Wallet"
+        title={shortAddr(address)}
+        badge={<ChainBadge chain={deskChain} />}
+      >
+        {ownPage
+          ? "Listed and unlisted assets in this wallet."
+          : "Public listed and unlisted assets for this wallet."}
       </PageIntro>
       <p className="break-all font-mono text-xs text-muted" title={address}>
         {address}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <div className="seg">
-          <button type="button" data-active={tab === "listed"} onClick={() => setTab("listed")}>
+          <button
+            type="button"
+            data-active={tab === "listed"}
+            onClick={() => setTab("listed")}
+          >
             Listed {compactNumber(inventory.listed.length)}
           </button>
-          <button type="button" data-active={tab === "unlisted"} onClick={() => setTab("unlisted")}>
+          <button
+            type="button"
+            data-active={tab === "unlisted"}
+            onClick={() => setTab("unlisted")}
+          >
             Unlisted {compactNumber(inventory.unlisted.length)}
           </button>
         </div>
@@ -158,12 +199,16 @@ export function WalletDesk({
       ) : null}
       <VirtualGrid
         items={rows}
-        getKey={(item) => (item.status === "listed" ? item.listing.id : item.holding.unit)}
+        getKey={(item) =>
+          item.status === "listed" ? item.listing.id : item.holding.unit
+        }
         estimateRowHeight={380}
         columns={{ min: 1, mid: 2, max: 3 }}
         empty={
           <p className="text-sm text-muted">
-            {tab === "listed" ? "No open asks from this wallet." : "No unlisted NFTs found in this wallet."}
+            {tab === "listed"
+              ? "No open asks from this wallet."
+              : "No unlisted NFTs found in this wallet."}
           </p>
         }
         render={(item) => (
@@ -198,24 +243,41 @@ function WalletAsset({
   item: InventoryItem;
   ownPage: boolean;
   pageAddress: string;
-  collections: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  collections: readonly Pick<
+    CollectionRecord,
+    "policyId" | "title" | "royaltyBps" | "ownerAddress"
+  >[];
   chain?: ChainId;
 }) {
   const session = useWalletSession();
   const listing = item.status === "listed" ? item.listing : null;
-  const holding = item.status === "unlisted" ? item.holding : listingToHolding(item.listing);
-  const href = assetPath(holding.unit, listing?.chain ?? chain);
+  const holding =
+    item.status === "unlisted" ? item.holding : listingToHolding(item.listing);
+  const deskChain = listing?.chain ?? chain;
+  const assetHref = assetPath(holding.unit, deskChain);
+  const collection = collections.find(
+    (row) => row.policyId.toLowerCase() === holding.policyId.toLowerCase(),
+  );
+  const collectionHref = collectionPath(holding.policyId, deskChain);
+  const collectionLabel =
+    collection?.title ?? defaultCollectionTitle(holding.policyId);
   const access = listing ? listingAccessForSession(listing, session) : null;
   const canUnlist = Boolean(ownPage && listing && access?.canUnlist);
   const canUpdatePrice = Boolean(ownPage && listing && access?.canUpdatePrice);
   const canMigrate = Boolean(ownPage && listing && access?.canMigrate);
-  const canList = ownPage && item.status === "unlisted" && assetKindFromQuantity(holding.quantity) !== "burned";
+  const canList =
+    ownPage &&
+    item.status === "unlisted" &&
+    assetKindFromQuantity(holding.quantity) !== "burned";
   const canBuy = Boolean(listing && access?.canBuy);
   const canOfferUnlisted = !ownPage && item.status === "unlisted";
-  const offerUnlistedOk = canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft";
+  const offerUnlistedOk =
+    canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft";
   const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;
   const currencyChain = listing?.chain ?? session.connectedChain ?? undefined;
-  const [ada, setAda] = useState(listing ? adaAmount(listing.priceLovelace) : "42");
+  const [ada, setAda] = useState(
+    listing ? adaAmount(listing.priceLovelace) : "42",
+  );
   const [pending, setPending] = useState<TxIntent | null>(null);
   const parsed = parseAdaAmount(ada);
   const canPrice = "lovelace" in parsed;
@@ -231,15 +293,25 @@ function WalletAsset({
             : "Confirm price";
 
   return (
-    <article data-testid="wallet-asset" className="glass flex h-full flex-col overflow-hidden rounded-2xl">
-      <Link href={href} className="block">
+    <article
+      data-testid="wallet-asset"
+      className="glass flex h-full flex-col overflow-hidden rounded-2xl"
+    >
+      <Link href={assetHref} className="block">
         <MediaWell>
-          <NftMedia seed={holding.unit} name={holding.name} image={holding.image} />
+          <NftMedia
+            seed={holding.unit}
+            name={holding.name}
+            image={holding.image}
+          />
         </MediaWell>
       </Link>
       <div className="flex flex-1 flex-col gap-2 p-3">
         <div className="flex items-start justify-between gap-2">
-          <Link href={href} className="truncate text-sm font-semibold tracking-tight">
+          <Link
+            href={assetHref}
+            className="truncate text-sm font-semibold tracking-tight"
+          >
             {holding.name}
           </Link>
           {listing ? (
@@ -256,11 +328,16 @@ function WalletAsset({
             </span>
           )}
         </div>
-          {listing && listingHasAsk(listing) ? (
-            <p className="tabular text-sm text-muted">{formatAda(listing.priceLovelace, listing.chain)}</p>
-          ) : null}
+        <Link href={collectionHref} className="truncate text-xs tracking-tight">
+          {collectionLabel}
+        </Link>
+        {listing && listingHasAsk(listing) ? (
+          <p className="tabular text-sm text-muted">
+            {formatAda(listing.priceLovelace, listing.chain)}
+          </p>
+        ) : null}
         {showPrice ? (
-          <label className="text-xs text-muted">
+          <label className="text-xs text-muted flex items-center gap-2">
             {chainCurrencySymbol(currencyChain)}
             <input
               className="mt-1 w-full rounded-xl border border-border bg-background/50 px-3 py-2 text-sm text-foreground"
@@ -313,7 +390,9 @@ function WalletAsset({
               disabled={!canPrice}
               onClick={() => {
                 if (!canPrice) return;
-                setPending(updatePriceIntent(listing, parsed.lovelace.toString()));
+                setPending(
+                  updatePriceIntent(listing, parsed.lovelace.toString()),
+                );
               }}
             >
               Update price
@@ -331,7 +410,10 @@ function WalletAsset({
           ) : null}
           {canBuy && listing ? (
             <>
-              <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
+              <Link
+                href={assetHref}
+                className="btn-primary px-2.5 py-1 text-xs"
+              >
                 Buy
               </Link>
               <AddToCart listing={listing} />
@@ -372,7 +454,10 @@ function WalletAsset({
                       quantity: holding.quantity,
                       chain: currencyChain,
                       royalty: collectionRoyalty(
-                        { collectionPolicyId: holding.policyId, seller: pageAddress },
+                        {
+                          collectionPolicyId: holding.policyId,
+                          seller: pageAddress,
+                        },
                         collections,
                       ),
                     },

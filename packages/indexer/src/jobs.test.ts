@@ -56,9 +56,9 @@ describe("parseIndexerJob", () => {
       runId: "1",
       address: "addr1",
     });
-    expect(parseIndexerJob({ type: "start", chain: "bitcoin" })).toEqual({
+    expect(parseIndexerJob({ type: "start", chain: "midnight" })).toEqual({
       type: "start",
-      chain: "bitcoin",
+      chain: "midnight",
     });
   });
 });

@@ -18,10 +18,8 @@ describe("brand marks", () => {
     const { rerender, container } = render(<ChainMark chain="cardano" />);
     expect(container.querySelector("img")).toHaveAttribute("src", "/brands/chains/cardano.svg");
     expect(container.querySelector("img")).toHaveAttribute("alt", "");
-    rerender(<ChainMark chain="bitcoin" />);
-    expect(container.querySelector("img")).toHaveAttribute("src", "/brands/chains/bitcoin.svg");
-    rerender(<ChainMark chain="dogecoin" />);
-    expect(container.querySelector("img")).toHaveAttribute("src", "/brands/chains/dogecoin.svg");
+    rerender(<ChainMark chain="midnight" />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "/brands/chains/midnight.svg");
   });
 
   it("freezes the Aggro glyph and keeps lock/cart/wallet/X on a 24 viewBox", () => {

@@ -117,8 +117,8 @@ describe("OfferForm", () => {
   });
 
   it("prefixes the amount with the chain currency symbol", () => {
-    const { rerender } = renderForm({ chain: "bitcoin" });
-    expect(screen.getByText("₿")).toHaveClass("shrink-0");
+    const { rerender } = renderForm({ chain: "midnight" });
+    expect(screen.getByText("◆")).toHaveClass("shrink-0");
     expect(screen.queryByText("₳")).not.toBeInTheDocument();
     rerender(
       <ToastProvider>
@@ -126,10 +126,10 @@ describe("OfferForm", () => {
           policyId={"a".repeat(56)}
           assetLabel="Alpha"
           royalty={{ bps: 500n, address: "addr_royalty" }}
-          chain="dogecoin"
+          chain="midnight"
         />
       </ToastProvider>,
     );
-    expect(screen.getByText("Ð")).toHaveClass("shrink-0");
+    expect(screen.getByText("◆")).toHaveClass("shrink-0");
   });
 });

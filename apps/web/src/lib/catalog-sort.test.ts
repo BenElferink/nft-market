@@ -104,14 +104,14 @@ describe("catalog sort", () => {
   it("filters collections and assets by chain, treating omit as Cardano", () => {
     const rows = [
       collection({ policyId: "ada", title: "Ada", chain: "cardano" }),
-      collection({ policyId: "btc", title: "Btc", chain: "bitcoin" }),
+      collection({ policyId: "btc", title: "Btc", chain: "midnight" }),
     ];
     expect(filterCollections(rows, {}).map((row) => row.title)).toEqual(["Ada", "Btc"]);
     expect(filterCollections(rows, { chain: "cardano" }).map((row) => row.title)).toEqual(["Ada"]);
-    expect(filterCollections(rows, { chain: "bitcoin" }).map((row) => row.title)).toEqual(["Btc"]);
+    expect(filterCollections(rows, { chain: "midnight" }).map((row) => row.title)).toEqual(["Btc"]);
     const listings = [
       listing({ id: "1", name: "Alpha", priceLovelace: "40" }),
-      listing({ id: "2", name: "Ordinal", priceLovelace: "1", chain: "bitcoin" }),
+      listing({ id: "2", name: "Ordinal", priceLovelace: "1", chain: "midnight" }),
     ];
     expect(filterAssets(listings, { chain: "cardano" }).map((row) => row.name)).toEqual(["Alpha"]);
     expect(filterAssets(listings, {}).map((row) => row.name)).toEqual(["Alpha", "Ordinal"]);

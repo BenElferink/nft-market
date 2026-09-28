@@ -1,8 +1,8 @@
 # Aggro web
 
-Next.js App Router storefront. One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.
+Next.js App Router storefront. One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro.
 
-Market, collections, wallets, and activity. Cardano wallets via Weld CIP-30. Future desks are UTXO-only (Bitcoin, Dogecoin) with native connectors — a Cardano wallet cannot sign those chains.
+Market, collections, wallets, and activity. Cardano wallets via Weld CIP-30. Midnight and other Cardano layers will use native connectors when live.
 
 Listing and offer buttons follow `VENUE_CAPABILITIES` in `@aggro/types`. **New offers always place on Aggro Bid** (asset and collection). Third-party listed assets buy/unlist/migrate on that venue; existing foreign bids still settle on `offer.venue` when that venue has a bid script. Wallet pages owned by the connected CIP-30 set show **Migrate to Aggro**. Favicon is `public/brands/aggro.svg` via `app/icon.svg`.
 

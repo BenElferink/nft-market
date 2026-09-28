@@ -64,11 +64,11 @@ describe("dedupeFavorites", () => {
       { chain: "cardano", unit: `${"b".repeat(56)}aa` },
       { chain: "cardano", unit: "zz" },
       { chain: "cardano", unit: `${"B".repeat(56)}AA` },
-      { chain: "bitcoin", unit: `${"b".repeat(56)}aa` },
+      { chain: "midnight", unit: `${"b".repeat(56)}aa` },
     ]);
     expect(rows).toEqual([
       { chain: "cardano", unit: `${"b".repeat(56)}aa` },
-      { chain: "bitcoin", unit: `${"b".repeat(56)}aa` },
+      { chain: "midnight", unit: `${"b".repeat(56)}aa` },
     ]);
   });
 });

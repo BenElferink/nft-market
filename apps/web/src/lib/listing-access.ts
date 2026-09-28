@@ -234,8 +234,7 @@ export function chainConnectHint(chain: ChainId = DEFAULT_CHAIN): string {
   }
   const names: Record<ChainId, string> = {
     cardano: "a Cardano wallet",
-    bitcoin: "a Bitcoin wallet",
-    dogecoin: "a Dogecoin wallet",
+    midnight: "a Midnight wallet",
   };
   return `Connect ${names[chain]} to trade this NFT.`;
 }

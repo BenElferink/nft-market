@@ -45,7 +45,7 @@ describe("TopSoldDesk", () => {
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
     expect(screen.getByTestId("sale-sold-at")).toHaveClass("uppercase", "text-muted");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByText("#1").parentElement).toHaveClass("absolute", "left-2", "top-2");
     expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
@@ -103,7 +103,7 @@ describe("TopSoldDesk", () => {
       ...delta,
       id: "ord",
       name: "Ordinal",
-      chain: "bitcoin",
+      chain: "midnight",
     };
     render(
       <TopSoldDesk
@@ -120,6 +120,6 @@ describe("TopSoldDesk", () => {
     expect(screen.getByText("Delta")).toBeInTheDocument();
     expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 });

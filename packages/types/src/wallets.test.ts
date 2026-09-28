@@ -20,11 +20,11 @@ describe("CatalogWallet", () => {
       key: "unisat",
       displayName: "UniSat",
       website: "https://unisat.io",
-      chain: "bitcoin",
-      connector: "psbt",
+      chain: "midnight",
+      connector: "native",
       live: false,
     };
     expect(unisat.live).toBe(false);
-    expect(unisat.connector).toBe("psbt");
+    expect(unisat.connector).toBe("native");
   });
 });

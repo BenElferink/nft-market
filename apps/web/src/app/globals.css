@@ -10,10 +10,8 @@
   --accent-ink: #ffffff;
   --cardano: #3d6cf0;
   --cardano-ink: #ffffff;
-  --bitcoin: #c47a0e;
-  --bitcoin-ink: #ffffff;
-  --dogecoin: #9a7d45;
-  --dogecoin-ink: #ffffff;
+  --midnight-blob: #000000;
+  --midnight-ink: #ffffff;
   --danger: #e11d48;
   --up: #0f9f6e;
   --up-ink: #ffffff;
@@ -21,8 +19,7 @@
   --down-ink: #ffffff;
   --glow: rgba(109, 74, 255, 0.22);
   --glow-cardano: rgba(61, 108, 240, 0.22);
-  --glow-bitcoin: rgba(196, 122, 14, 0.22);
-  --glow-dogecoin: rgba(154, 125, 69, 0.22);
+  --glow-midnight: rgba(0, 0, 0, 0.16);
   --glow-down: rgba(196, 93, 130, 0.18);
   --glass: rgba(255, 255, 255, 0.48);
   --glass-strong: rgba(255, 255, 255, 0.78);
@@ -43,10 +40,8 @@ html.dark {
   --accent-ink: #1a1038;
   --cardano: #7aa3ff;
   --cardano-ink: #0a1428;
-  --bitcoin: #f5b44a;
-  --bitcoin-ink: #2a1a08;
-  --dogecoin: #e6d4a8;
-  --dogecoin-ink: #241e14;
+  --midnight-blob: #ffffff;
+  --midnight-ink: #07060b;
   --danger: #fb7185;
   --up: #34d399;
   --up-ink: #062418;
@@ -54,8 +49,7 @@ html.dark {
   --down-ink: #2a1018;
   --glow: rgba(167, 139, 255, 0.22);
   --glow-cardano: rgba(122, 163, 255, 0.2);
-  --glow-bitcoin: rgba(245, 180, 74, 0.2);
-  --glow-dogecoin: rgba(230, 212, 168, 0.18);
+  --glow-midnight: rgba(255, 255, 255, 0.14);
   --glow-down: rgba(240, 168, 192, 0.16);
   --glass: rgba(18, 14, 28, 0.5);
   --glass-strong: rgba(22, 18, 34, 0.78);
@@ -75,10 +69,8 @@ html.dark {
   --color-accent-ink: var(--accent-ink);
   --color-cardano: var(--cardano);
   --color-cardano-ink: var(--cardano-ink);
-  --color-bitcoin: var(--bitcoin);
-  --color-bitcoin-ink: var(--bitcoin-ink);
-  --color-dogecoin: var(--dogecoin);
-  --color-dogecoin-ink: var(--dogecoin-ink);
+  --color-midnight-blob: var(--midnight-blob);
+  --color-midnight-ink: var(--midnight-ink);
   --color-danger: var(--danger);
   --color-up: var(--up);
   --color-up-ink: var(--up-ink);
@@ -208,7 +200,7 @@ body {
   height: min(34rem, 70vw);
   left: 16%;
   bottom: -26%;
-  background-color: color-mix(in srgb, var(--bitcoin) 28%, transparent);
+  background-color: color-mix(in srgb, var(--midnight-blob) 18%, transparent);
   animation-name: orb-morph-c;
   animation-delay: -27s;
 }
@@ -218,24 +210,14 @@ body {
   height: min(32rem, 64vw);
   right: 10%;
   bottom: -18%;
-  background-color: color-mix(in srgb, var(--dogecoin) 28%, transparent);
+  background-color: color-mix(in srgb, var(--muted) 22%, transparent);
   animation-name: orb-morph-d;
   animation-delay: -8s;
 }
 
-.brand-orbs[data-desk="cardano"] {
-  --desk-tone: var(--cardano);
-  --desk-mark: url("/brands/chains/cardano.svg");
-}
-
-.brand-orbs[data-desk="bitcoin"] {
-  --desk-tone: var(--bitcoin);
-  --desk-mark: url("/brands/chains/bitcoin.svg");
-}
-
-.brand-orbs[data-desk="dogecoin"] {
-  --desk-tone: var(--dogecoin);
-  --desk-mark: url("/brands/chains/dogecoin.svg");
+.brand-orbs[data-desk="midnight"] {
+  --desk-tone: var(--midnight-blob);
+  --desk-mark: url("/brands/chains/midnight.svg");
 }
 
 .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"],
@@ -271,16 +253,6 @@ body {
   will-change: transform, opacity;
   animation: orb-mark-drift 48s ease-in-out infinite;
   transition: opacity 0.7s ease;
-}
-
-.brand-orbs[data-desk="dogecoin"] .brand-orb-mark {
-  background-color: transparent;
-  background-image: var(--desk-mark);
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 
 .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
@@ -627,16 +599,10 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     color: var(--cardano);
   }
 
-  .chip-bitcoin {
-    background: color-mix(in srgb, var(--bitcoin) 32%, var(--chip-fill));
-    border-color: color-mix(in srgb, var(--bitcoin) 48%, var(--border));
-    color: var(--bitcoin);
-  }
-
-  .chip-dogecoin {
-    background: color-mix(in srgb, var(--dogecoin) 32%, var(--chip-fill));
-    border-color: color-mix(in srgb, var(--dogecoin) 48%, var(--border));
-    color: var(--dogecoin);
+  .chip-midnight {
+    background: color-mix(in srgb, var(--midnight-blob) 24%, var(--chip-fill));
+    border-color: color-mix(in srgb, var(--midnight-blob) 38%, var(--border));
+    color: var(--foreground);
   }
 
   .chip-up {
@@ -713,7 +679,7 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     inset 0 1px 0 var(--glass-shine),
     0 18px 40px -26px var(--glow),
     0 10px 28px -24px var(--glow-cardano),
-    0 10px 28px -24px var(--glow-bitcoin);
+    0 10px 28px -24px var(--glow-midnight);
 }
 
 .card-hover:active {
@@ -747,7 +713,7 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   background-image: linear-gradient(
     105deg,
     transparent 6%,
-    color-mix(in srgb, var(--bitcoin) 22%, transparent) 28%,
+    color-mix(in srgb, var(--midnight-blob) 16%, transparent) 28%,
     color-mix(in srgb, var(--accent) 30%, transparent) 50%,
     color-mix(in srgb, var(--cardano) 22%, transparent) 72%,
     transparent 92%
@@ -912,14 +878,9 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   --pro-tone: var(--cardano);
 }
 
-.pro-tag[data-tone="bitcoin"],
-.footer-pro[data-tone="bitcoin"] {
-  --pro-tone: var(--bitcoin);
-}
-
-.pro-tag[data-tone="dogecoin"],
-.footer-pro[data-tone="dogecoin"] {
-  --pro-tone: var(--dogecoin);
+.pro-tag[data-tone="midnight"],
+.footer-pro[data-tone="midnight"] {
+  --pro-tone: var(--midnight-blob);
 }
 
 .pro-tag {
@@ -949,8 +910,8 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     110deg,
     var(--cardano) 0%,
     var(--accent) 32%,
-    var(--bitcoin) 58%,
-    var(--dogecoin) 82%,
+    var(--midnight-blob) 58%,
+    var(--muted) 82%,
     var(--cardano) 100%
   );
   background-size: 220% 100%;
@@ -977,8 +938,8 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     90deg,
     color-mix(in srgb, var(--cardano) 70%, transparent),
     color-mix(in srgb, var(--accent) 90%, transparent) 36%,
-    color-mix(in srgb, var(--bitcoin) 75%, transparent) 68%,
-    color-mix(in srgb, var(--dogecoin) 70%, transparent)
+    color-mix(in srgb, var(--midnight-blob) 55%, transparent) 68%,
+    color-mix(in srgb, var(--muted) 70%, transparent)
   );
   opacity: 0.75;
 }
@@ -1247,10 +1208,10 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
     background-color: color-mix(in srgb, var(--cardano) 28%, transparent);
   }
   .brand-orb[data-orb="3"] {
-    background-color: color-mix(in srgb, var(--bitcoin) 28%, transparent);
+    background-color: color-mix(in srgb, var(--midnight-blob) 18%, transparent);
   }
   .brand-orb[data-orb="4"] {
-    background-color: color-mix(in srgb, var(--dogecoin) 28%, transparent);
+    background-color: color-mix(in srgb, var(--muted) 22%, transparent);
   }
   .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="1"],
   .brand-orbs:not([data-desk="guest"]) .brand-orb[data-orb="2"] {

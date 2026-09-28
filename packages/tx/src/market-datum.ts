@@ -78,7 +78,10 @@ function collect(data: Data.Data): {
     }
     const body = asConstr(node);
     if (!body) return;
-    const lovelaceFields = body.fields.filter((field): field is bigint => typeof field === "bigint" && isLovelace(field));
+    const lovelaceFields = body.fields.filter(
+      (field): field is bigint =>
+        typeof field === "bigint" && isLovelace(field),
+    );
     if (lovelaceFields.length === 1) payouts.push(lovelaceFields[0]!);
     for (const field of body.fields) walk(field);
   };
@@ -92,7 +95,10 @@ function sellerFrom(extracted: ReturnType<typeof collect>): string | undefined {
   const vkh = extracted.vkhs[0];
   if (!vkh) return undefined;
   try {
-    return enterpriseFromKeyHashHex(vkh, readAppNetwork(process.env.NEXT_PUBLIC_NETWORK));
+    return enterpriseFromKeyHashHex(
+      vkh,
+      readAppNetwork(process.env.NEXT_PUBLIC_NETWORK),
+    );
   } catch {
     return undefined;
   }
@@ -100,9 +106,13 @@ function sellerFrom(extracted: ReturnType<typeof collect>): string | undefined {
 
 export function marketDatumFromData(data: Data.Data): MarketDatum {
   const extracted = collect(data);
-  const payouts = extracted.payouts.map((amount) => ({ amount: amount.toString() }));
+  const payouts = extracted.payouts.map((amount) => ({
+    amount: amount.toString(),
+  }));
   const payoutSum = extracted.payouts.reduce((sum, amount) => sum + amount, 0n);
-  const fromInts = extracted.ints.filter(isLovelace).sort((left, right) => (left < right ? 1 : -1))[0];
+  const fromInts = extracted.ints
+    .filter(isLovelace)
+    .sort((left, right) => (left < right ? 1 : -1))[0];
   const amount = payoutSum > 0n ? payoutSum : fromInts;
   const seller = sellerFrom(extracted);
   const out: MarketDatum = {};
@@ -121,7 +131,12 @@ export function marketDatumFromData(data: Data.Data): MarketDatum {
 }
 
 function isPlainDatum(raw: unknown): raw is MarketDatum {
-  return Boolean(raw) && typeof raw === "object" && !Array.isArray(raw) && !(raw instanceof Uint8Array);
+  return (
+    Boolean(raw) &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    !(raw instanceof Uint8Array)
+  );
 }
 
 /** Map Blockfrost inline_datum CBOR (or a JSON fixture) into adapter listing/offer fields. */
@@ -135,7 +150,7 @@ export function normalizeMarketDatum(raw: unknown): MarketDatum {
       const parsed = JSON.parse(trimmed) as unknown;
       if (isPlainDatum(parsed)) return parsed;
     } catch {
-      // Not JSON — treat as CBOR hex.
+      // Not JSON - treat as CBOR hex.
     }
   }
   const data = (() => {

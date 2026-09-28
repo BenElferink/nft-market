@@ -33,29 +33,29 @@ Every dependency that is not this repo. Default production uses the **bold** row
 
 ### Hosting and git
 
-| Component                                               | Needed?                            | Alternatives                         | Why this                                                                                                            |
-| ------------------------------------------------------- | ---------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **GitHub** (`benelferink/nft-market`, private)          | Yes, for CI and Vercel git deploys | SourceHut, GitLab, local zip uploads | Vercel + Actions expect GitHub; private keeps scripts and env discussion off the public internet                    |
-| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront and indexer queues | Fly, Railway, a VPS with Node 20 | App Router + cron/queues live here; Edge is **not** used |
-| **Node 20** + **pnpm 10.17.1**                          | Yes                                | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                                        |
+| Component                                               | Needed?                                   | Alternatives                         | Why this                                                                                         |
+| ------------------------------------------------------- | ----------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| **GitHub** (`benelferink/nft-market`, private)          | Yes, for CI and Vercel git deploys        | SourceHut, GitLab, local zip uploads | Vercel + Actions expect GitHub; private keeps scripts and env discussion off the public internet |
+| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront and indexer queues | Fly, Railway, a VPS with Node 20     | App Router + cron/queues live here; Edge is **not** used                                         |
+| **Node 20** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
 
 Hobby Vercel only allows **daily** crons. Production should be **Pro**. Cron is hourly (`0 * * * *`); after the first catalog catch-up, change `apps/web/vercel.json` to `* * * * *`.
 
 ### Cardano chain reads
 
-| Component                                                                     | Needed?                                          | Alternatives                              | Why this                                                                                                                                           |
-| ----------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Demeter Kupo Port** (`KUPO_URL` + `KUPO_API_KEY`) | **Yes on Vercel** for catalog, listings, sales, wallet holdings | Self-hosted node+Kupo | Unspent/spent matches at scripts and `policy.*` without Blockfrost 429s |
-| **Demeter Ogmios Port** (`OGMIOS_URL` + `OGMIOS_API_KEY`) | Optional; **required to drop Blockfrost for txs** | Stay on Blockfrost | Evolution `withKupmios`. Kupo cannot submit or evaluate scripts alone |
-| **Blockfrost** | Fallback for tx build/submit when Ogmios is unset | Kupmios | Not used for bulk indexing |
-| `cardano-node` | No, Demeter operates the node | Run your own | Do not run a node on Vercel |
-| Aggro **Ask/Bid** script addresses | Derived from `plutus.json` | Seed catalog | Extra watch addresses: `MARKET_ADDRESSES`. Extra catalog policies: `MARKET_POLICIES` |
+| Component                                                 | Needed?                                                         | Alternatives          | Why this                                                                             |
+| --------------------------------------------------------- | --------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------ |
+| **Demeter Kupo Port** (`KUPO_URL` + `KUPO_API_KEY`)       | **Yes on Vercel** for catalog, listings, sales, wallet holdings | Self-hosted node+Kupo | Unspent/spent matches at scripts and `policy.*` without Blockfrost 429s              |
+| **Demeter Ogmios Port** (`OGMIOS_URL` + `OGMIOS_API_KEY`) | Optional; **required to drop Blockfrost for txs**               | Stay on Blockfrost    | Evolution `withKupmios`. Kupo cannot submit or evaluate scripts alone                |
+| **Blockfrost**                                            | Fallback for tx build/submit when Ogmios is unset               | Kupmios               | Not used for bulk indexing                                                           |
+| `cardano-node`                                            | No, Demeter operates the node                                   | Run your own          | Do not run a node on Vercel                                                          |
+| Aggro **Ask/Bid** script addresses                        | Derived from `plutus.json`                                      | Seed catalog          | Extra watch addresses: `MARKET_ADDRESSES`. Extra catalog policies: `MARKET_POLICIES` |
 
 ### Optional CMS
 
-| Component                                | Needed?                                                                                                               | Alternatives | Why this                                                                                                                                                                       |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** Collections/assets/listings are `{chain}:{id}` with a `chain` field; Cardano index state is `index/cardano-run` (legacy `index/run` still reads). | Postgres | Owner CMS and indexer share the collection doc; `mergeCollectionCms` keeps them from clobbering each other |
+| Component                                | Needed?                                                                                                                                                                         | Alternatives | Why this                                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------- |
+| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** Collections/assets/listings are `{chain}:{id}` with a `chain` field; Cardano index state is `index/cardano-run` (legacy `index/run` still reads). | Postgres     | Owner CMS and indexer share the collection doc; `mergeCollectionCms` keeps them from clobbering each other |
 
 ### Wallets, txs, compilers (in the repo, not hosted)
 
@@ -78,7 +78,7 @@ Hobby Vercel only allows **daily** crons. Production should be **Pro**. Cron is 
 
 1. [Vercel](https://vercel.com) → **Add New** → **Project** → Import **`benelferink/nft-market`**. Install the Vercel GitHub app on that **private** repo if prompted.
 2. **Framework Preset:** Next.js.
-3. **Root Directory:** `apps/web` (Next.js auto-detect). Cron config must live in `apps/web/vercel.json` — a repo-root `vercel.json` is ignored.
+3. **Root Directory:** `apps/web` (Next.js auto-detect). Cron config must live in `apps/web/vercel.json` - a repo-root `vercel.json` is ignored.
 4. **Build Command:** leave default (Next in `apps/web`). Workspace packages are transpiled (`transpilePackages`).
 5. **Install Command:** leave default (`pnpm install` from the detected workspace).
 6. **Output:** Next default.
@@ -139,22 +139,22 @@ Do these in order.
 10. Before locking large value in Aggro scripts: third-party audit, freeze service payment key + default collection owner, `aiken build`, commit `plutus.json`.
 11. Confirm `VENUE_CAPABILITIES` still matches watched third-party scripts before enabling a new foreign action.
 
-DNS: point `aggro.pro` at Vercel when you are ready. No origin env var — sitemap, robots, and metadata use the host of the request.
+DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap, robots, and metadata use the host of the request.
 
 ---
 
 ## 5. Indexer: Demeter Kupo on Vercel cron + queues
 
-Kupo does not list “every policy on Cardano.” It catalogs **known policies** (seen on a marketplace script, already in CMS, or listed in `MARKET_POLICIES`), then every asset currently in a UTxO under `policy.*` — including NFTs that never sat on a market script. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
+Kupo does not list “every policy on Cardano.” It catalogs **known policies** (seen on a marketplace script, already in CMS, or listed in `MARKET_POLICIES`), then every asset currently in a UTxO under `policy.*` - including NFTs that never sat on a market script. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
 
 Three queues, one object per message. Caps: 2 address walks, 3 policy shards, 1 market address. Cursors live in Firestore, so a later cron does not start again at slot 1.
 
-1. **`start`** (`indexer-discover`) — keep the run. Claim up to 2 free address cursors, one seek per idle policy shard, and the single free market address. Schedule the next `start` 15 minutes out.
-2. **`discover-address`** — one 2M-slot window at one script. `ensureCollections` for policies in that window only, then enqueue the next window or the next address. Caught up: that address may take the one market slot.
-3. **`refresh-policies`** (`indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
-4. **`sync-policy`** — one 10M-slot window (or 40 assets) for one policy, then the next window or the shard's next policy. The resume slot is kept. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
-5. **`scan-listings` / `scan-sales` / `scan-activity`** (`indexer-market`) — one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
-6. **`rollup`** — refresh `index/home`. It does not mark the run done.
+1. **`start`** (`indexer-discover`) - keep the run. Claim up to 2 free address cursors, one seek per idle policy shard, and the single free market address. Schedule the next `start` 15 minutes out.
+2. **`discover-address`** - one 2M-slot window at one script. `ensureCollections` for policies in that window only, then enqueue the next window or the next address. Caught up: that address may take the one market slot.
+3. **`refresh-policies`** (`indexer-policy`) - one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
+4. **`sync-policy`** - one 10M-slot window (or 40 assets) for one policy, then the next window or the shard's next policy. The resume slot is kept. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+5. **`scan-listings` / `scan-sales` / `scan-activity`** (`indexer-market`) - one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
+6. **`rollup`** - refresh `index/home`. It does not mark the run done.
 
 Cron stays hourly (`0 * * * *`). The delayed `start` is the filler between hours. Messages expire after 20 minutes so a lost job can be queued again. The old `indexer` topic only acks and drops.
 
@@ -176,4 +176,4 @@ Local and Vercel Preview: `NEXT_PUBLIC_NETWORK=preview` + `BLOCKFROST_PROJECT_ID
 
 ---
 
-Cross-chain is UTXO-only and not live. Do not add a second indexer until a native wallet connector exists for that chain. See [cross-chain.md](./cross-chain.md).
+Midnight and other Cardano layers are not live. Do not add a second indexer until a native wallet connector exists for that layer. See [cross-chain.md](./cross-chain.md).

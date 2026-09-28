@@ -7,6 +7,9 @@ import { assetPath, matchesChain } from "@aggro/types";
 import { formatAda } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { VenueFilter } from "@/components/venue-filter";
+import type { Venue } from "@aggro/types";
+import { matchesVenue } from "@aggro/types";
 import { ListingBadges } from "@/components/venue-badge";
 
 const RANGES = [
@@ -65,9 +68,12 @@ function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showCha
 export function TopSoldDesk({ windows }: { windows: Record<SaleRange, Sale[]> }) {
   const [range, setRange] = useState<SaleRange>(1);
   const [chain, setChain] = useChainFilter();
+  const [venue, setVenue] = useState<Venue | undefined>();
   const [paused, setPaused] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  const sales = windows[range].filter((sale) => matchesChain(sale.chain, chain));
+  const sales = windows[range].filter(
+    (sale) => matchesChain(sale.chain, chain) && matchesVenue(sale.venue, venue),
+  );
 
   useEffect(() => {
     const el = scroller.current;
@@ -107,6 +113,7 @@ export function TopSoldDesk({ windows }: { windows: Record<SaleRange, Sale[]> })
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ChainFilter value={chain} onChange={setChain} />
+          <VenueFilter value={venue} onChange={setVenue} />
           <div className="seg" role="radiogroup" aria-label="Sale range">
             {RANGES.map((item) => (
               <button

@@ -11,8 +11,8 @@ describe("proTone", () => {
     expect(proTone(false, "cardano")).toBe("accent");
     expect(proTone(true, null)).toBe("accent");
     expect(proTone(true, "cardano")).toBe("cardano");
-    expect(proTone(true, "bitcoin")).toBe("bitcoin");
-    expect(proTone(true, "dogecoin")).toBe("dogecoin");
+    expect(proTone(true, "midnight")).toBe("midnight");
+    expect(proTone(true, "midnight")).toBe("midnight");
   });
 });
 
@@ -34,18 +34,18 @@ describe("ProTag", () => {
     expect(screen.getByTestId("pro-tag")).toHaveAttribute("data-tone", "cardano");
 
     rerender(
-      <MockWalletSession address="bc1qaggro" chain="bitcoin">
+      <MockWalletSession address="bc1qaggro" chain="midnight">
         <ProTag />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("pro-tag")).toHaveAttribute("data-tone", "bitcoin");
+    expect(screen.getByTestId("pro-tag")).toHaveAttribute("data-tone", "midnight");
 
     rerender(
-      <MockWalletSession address="DAggro" chain="dogecoin">
+      <MockWalletSession address="DAggro" chain="midnight">
         <ProTag />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("pro-tag")).toHaveAttribute("data-tone", "dogecoin");
+    expect(screen.getByTestId("pro-tag")).toHaveAttribute("data-tone", "midnight");
   });
 });
 

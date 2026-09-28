@@ -79,7 +79,7 @@ describe("ActivityFeed", () => {
     expect(screen.getByTestId("activity-feed-scroller")).toBeInTheDocument();
     expect(screen.getByText("Tape")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     expect(screen.getAllByTestId("activity-row").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("activity-row").length).toBeLessThan(events.length);
   });
@@ -170,7 +170,7 @@ describe("ActivityFeed", () => {
         heightPx={300}
         events={[
           event(1),
-          { ...event(2), id: "btc", label: "Listed ordinal", chain: "bitcoin" },
+          { ...event(2), id: "btc", label: "Listed ordinal", chain: "midnight" },
         ]}
       />,
     );

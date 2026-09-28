@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { CollectionRecord, Listing, Offer, TxIntent } from "@aggro/types";
+import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
+import { matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import {
   acceptOfferIntent,
@@ -38,6 +39,7 @@ import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
 import { sessionHoldsPolicy } from "@/lib/wallet-balance";
 import { ChainBadge } from "@/components/venue-badge";
+import { VenueFilter } from "@/components/venue-filter";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForCollection } from "@/lib/offers";
 import { useWalletSession } from "@/components/wallet-session";
@@ -94,7 +96,16 @@ export function CollectionDesk({
   });
   const [tab, setTab] = useState<Tab>("assets");
   const [activityOpen, setActivityOpen] = useState(false);
+  const [venue, setVenue] = useState<Venue | undefined>();
   const [pending, setPending] = useState<Pending | null>(null);
+  const filteredListings = useMemo(
+    () => listings.filter((listing) => matchesVenue(listing.venue, venue)),
+    [listings, venue],
+  );
+  const filteredEvents = useMemo(
+    () => events.filter((event) => matchesVenue(event.venue, venue)),
+    [events, venue],
+  );
   const collectionOffers = useMemo(
     () => offersForCollection(offers, collection.policyId),
     [offers, collection.policyId],
@@ -202,6 +213,10 @@ export function CollectionDesk({
         </div>
       </section>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <VenueFilter value={venue} onChange={setVenue} />
+      </div>
+
       <div className="seg seg-accent">
         {(
           [
@@ -237,7 +252,7 @@ export function CollectionDesk({
 
       {tab === "assets" ? (
         <AssetExplorer
-          listings={listings}
+          listings={filteredListings}
           showMigrate
           onBuy={(item) => setPending({ kind: "buy", listing: item })}
         />
@@ -311,7 +326,7 @@ export function CollectionDesk({
         wide
         fill
       >
-        <ActivityFeed events={events} fillParent showChain={false} />
+        <ActivityFeed events={filteredEvents} fillParent showChain={false} />
       </Drawer>
     </div>
   );

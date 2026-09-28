@@ -23,17 +23,16 @@ function PickerHost({ initial = "cardano" }: { initial?: ChainId }) {
 }
 
 describe("ChainFilter", () => {
-  it("defaults to All and keeps Bitcoin and Dogecoin disabled", () => {
+  it("defaults to All and keeps Midnight disabled", () => {
     render(<FilterHost />);
     const group = screen.getByTestId("chain-filter");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "false");
     expect(screen.getByTestId("chain-filter-cardano")).not.toBeDisabled();
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
-    expect(screen.getByTestId("chain-filter-dogecoin")).toBeDisabled();
-    expect(screen.getByTestId("chain-filter-bitcoin")).toHaveAttribute(
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toHaveAttribute(
       "title",
-      "Bitcoin is coming soon",
+      "Midnight is coming soon",
     );
     expect(screen.getByTestId("chain-filter-cardano").querySelector("img")).toHaveAttribute(
       "src",
@@ -47,7 +46,7 @@ describe("ChainFilter", () => {
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(screen.getByTestId("chain-filter-bitcoin"));
+    fireEvent.click(screen.getByTestId("chain-filter-midnight"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByTestId("chain-filter-all"));
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
@@ -127,22 +126,20 @@ describe("ConnectChainPicker", () => {
     expect(screen.getByTestId("wallet-chain-cardano")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("wallet-chain-cardano")).toHaveAttribute("data-active", "true");
     expect(screen.getByTestId("wallet-chain-cardano")).not.toHaveClass("chip");
-    expect(screen.getByTestId("wallet-chain-bitcoin")).toBeDisabled();
-    expect(screen.getByTestId("wallet-chain-bitcoin")).toHaveAttribute("data-active", "false");
-    expect(screen.getByTestId("wallet-chain-dogecoin")).toBeDisabled();
-    expect(screen.getByTestId("wallet-chain-bitcoin").querySelector("img")).toHaveAttribute(
+    expect(screen.getByTestId("wallet-chain-midnight")).toBeDisabled();
+    expect(screen.getByTestId("wallet-chain-midnight")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("wallet-chain-midnight").querySelector("img")).toHaveAttribute(
       "src",
-      "/brands/chains/bitcoin.svg",
+      "/brands/chains/midnight.svg",
     );
-    fireEvent.click(screen.getByTestId("wallet-chain-bitcoin"));
+    fireEvent.click(screen.getByTestId("wallet-chain-midnight"));
     expect(screen.getByTestId("target")).toHaveTextContent("cardano");
   });
 
   it("marks a selected reserved chain on the same segment", () => {
-    render(<ConnectChainPicker target="bitcoin" onSelect={() => {}} />);
+    render(<ConnectChainPicker target="midnight" onSelect={() => {}} />);
     expect(screen.getByTestId("wallet-chain-picker")).toHaveClass("seg");
-    expect(screen.getByTestId("wallet-chain-bitcoin")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("wallet-chain-midnight")).toHaveAttribute("data-active", "true");
     expect(screen.getByTestId("wallet-chain-cardano")).toHaveAttribute("data-active", "false");
-    expect(screen.getByTestId("wallet-chain-dogecoin")).toHaveAttribute("data-active", "false");
   });
 });

@@ -1,36 +1,34 @@
-# Cross-chain (UTXO only)
+# Cardano layers
 
-Aggro desks **UTXO-model chains** only: Cardano (live), Bitcoin, Dogecoin (reserved). Account-model networks are out of product scope.
+Aggro is a **Cardano-focused** NFT aggregator. Cardano is the only live L1 today. **Midnight** (Cardano’s privacy layer) and other Cardano layers are reserved for future support.
 
-## Can a Cardano wallet operate the other chains?
+Account-model networks and non-Cardano UTXO chains (Bitcoin, Dogecoin, etc.) are out of product scope.
 
-**Not through CIP-30.** `window.cardano.signTx` signs Cardano CBOR with **Ed25519** payment keys. Bitcoin and Dogecoin spend **secp256k1** keys, with different address encodings and serializers (PSBT). CIP-30 has no `signPsbt`.
+## Can a Cardano wallet operate Midnight?
 
-A wallet vendor may derive CIP-1852 and BIP-84 from one mnemonic. That product still exposes **two** browser APIs. Aggro must not route a Bitcoin spend through Weld.
-
-Hashed-timelock atomic swaps between UTXO chains are a later protocol concern. They still need a native signer on each side.
+**Not through CIP-30 alone.** When Midnight goes live it will need a **native connector** and indexer, similar to how Cardano uses CIP-30 + Blockfrost today. Do not route Midnight spends through `window.cardano.signTx` until that port exists.
 
 ## Scale-out checklist
 
 Do not add a chain to `LIVE_CHAINS` until all of these exist:
 
-1. **`UtxoChainPort`** - parse addresses, `controlsPayment`, `sameAccount` (`packages/types/src/chain-port.ts`). Cardano stake keys are not Bitcoin xpubs.
-2. **Native connector** - `cip30` (Cardano), `psbt` (Bitcoin / Dogecoin). Wire a connect drawer branch; do not list CIP-30 wallets for the other desks.
-3. **Indexer** - Cardano is Kupo/Blockfrost HTTP (no self-hosted node on the default path). Bitcoin/Dogecoin need an Electrs/Esplora-style UTXO index. Do not add a chain to `LIVE_CHAINS` until that port exists. Cron/queues/Firestore are already **chain-scoped** (`start` jobs carry `chain`, docs are `{chain}:{id}`, index state is `{chain}-run|cursor|home`) so a second desk does not rewrite Cardano data. See `docs/deploy.md`.
-4. **Tx builders** - Evolution SDK is Cardano. Other chains get their own constructors behind `signConnectorFor` (`packages/tx/src/sign-port.ts`).
-5. **Venue adapters** - `adaptersForChain("cardano")` is the Plutus script map. Other chains register a separate decoder map.
+1. **`UtxoChainPort`** - parse addresses, `controlsPayment`, `sameAccount` (`packages/types/src/chain-port.ts`).
+2. **Native connector** - `cip30` (Cardano), `native` (Midnight and future layers). Wire a connect drawer branch; do not list CIP-30 wallets for desks that are not live.
+3. **Indexer** - Cardano is Kupo/Blockfrost HTTP. Midnight needs its own index when the network is available. Cron/queues/Firestore are **chain-scoped** (`start` jobs carry `chain`, docs are `{chain}:{id}`).
+4. **Tx builders** - Evolution SDK is Cardano. Other layers get their own constructors behind `signConnectorFor` (`packages/tx/src/sign-port.ts`).
+5. **Venue adapters** - `adaptersForChain("cardano")` is the Plutus script map. Other layers register a separate decoder map.
 
-`listingAccess` uses Cardano CIP-30 identity only while `chainCanUseCardanoWallet` is true. Other live desks stay “soon” until their port is plugged in.
+`listingAccess` uses Cardano CIP-30 identity while `chainCanUseCardanoWallet` is true. Midnight stays “soon” until its port is plugged in.
 
 ## Code map
 
-| Seam                      | Where                                         |
-| ------------------------- | --------------------------------------------- | ----- | ------------------ |
-| `ChainId` / `LIVE_CHAINS` | `packages/types/src/chains.ts`                |
-| Catalog doc ids           | `packages/types/src/catalog-id.ts`            |
-| Entity URLs               | `packages/types/src/routes.ts` (`/collections | asset | wallet/[chain]/…`) |
-| Connectors                | `packages/types/src/wallets.ts`               |
-| Ports + drawer mode       | `packages/types/src/chain-port.ts`            |
-| Sign routing              | `packages/tx/src/sign-port.ts`                |
-| Venue adapters            | `packages/adapters` `adaptersForChain`        |
-| Connect UI                | `apps/web/src/components/wallet-session.tsx`  |
+| Seam                      | Where                                        |
+| ------------------------- | -------------------------------------------- |
+| `ChainId` / `LIVE_CHAINS` | `packages/types/src/chains.ts`               |
+| Catalog doc ids           | `packages/types/src/catalog-id.ts`           |
+| Entity URLs               | `packages/types/src/routes.ts`               |
+| Connectors                | `packages/types/src/wallets.ts`              |
+| Ports + drawer mode       | `packages/types/src/chain-port.ts`           |
+| Sign routing              | `packages/tx/src/sign-port.ts`               |
+| Venue adapters            | `packages/adapters` `adaptersForChain`       |
+| Connect UI                | `apps/web/src/components/wallet-session.tsx` |

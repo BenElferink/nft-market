@@ -56,22 +56,22 @@ describe("CollectionQuotes", () => {
 
   it("uses the collection chain currency symbol", () => {
     const { rerender } = render(
-      <CollectionQuotes collection={collection({ chain: "bitcoin" })} />,
+      <CollectionQuotes collection={collection({ chain: "midnight" })} />,
     );
     const quotes = screen.getByTestId("collection-quotes");
-    expect(quotes.querySelector("[data-quote=floor]")).toHaveTextContent("₿42");
+    expect(quotes.querySelector("[data-quote=floor]")).toHaveTextContent("◆42");
     expect(quotes.querySelector("[data-quote=volume]")).toHaveTextContent(
-      "₿880",
+      "◆880",
     );
     expect(quotes).not.toHaveTextContent("₳42");
     rerender(
-      <CollectionQuotes collection={collection({ chain: "dogecoin" })} />,
+      <CollectionQuotes collection={collection({ chain: "midnight" })} />,
     );
     expect(
       screen
         .getByTestId("collection-quotes")
         .querySelector("[data-quote=floor]"),
-    ).toHaveTextContent("Ð42");
+    ).toHaveTextContent("◆42");
   });
 
   it("adds CIP-68 assets and policy on the collection header without mint dates", () => {

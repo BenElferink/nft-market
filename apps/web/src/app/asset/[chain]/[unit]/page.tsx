@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { assetMarketStory, loadAssetPage } from "@aggro/indexer";
+import { assetMarketStory, loadAssetActivity, loadAssetPage } from "@aggro/indexer";
 import { adapters } from "@aggro/adapters";
 import { collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
 import { assetPath, collectionPath, SITE_DESCRIPTION, venueCan } from "@aggro/types";
@@ -57,7 +57,8 @@ export default async function AssetPage({
   const migrateTx =
     listed && venueCan(listing.venue, "migrate") ? migrateIntent(listing) : undefined;
 
-  const story = assetMarketStory(catalog, unit);
+  const events = await loadAssetActivity(unit, chain);
+  const story = assetMarketStory(events, catalog, unit);
   const owner = assetOwnerAddress(listing);
 
   return (

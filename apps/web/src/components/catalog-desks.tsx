@@ -1,13 +1,14 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import type { CollectionRecord, Listing } from "@aggro/types";
-import { matchesChain } from "@aggro/types";
+import type { CollectionRecord, Listing, Venue } from "@aggro/types";
+import { matchesChain, matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
 import { Drawer } from "@/components/drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
@@ -42,11 +43,13 @@ export function ListingExplorer({
 }) {
   const [query, setQuery] = useState("");
   const [chain, setChain] = useChainFilter();
+  const [venue, setVenue] = useState<Venue | undefined>();
   const deferred = useDeferredValue(query);
   const visible = useMemo(() => {
     const needle = deferred.trim().toLowerCase();
     const filtered = listings.filter((listing) => {
       if (!matchesChain(listing.chain, chain)) return false;
+      if (!matchesVenue(listing.venue, venue)) return false;
       if (!needle) return true;
       return (
         listing.name.toLowerCase().includes(needle) ||
@@ -55,16 +58,20 @@ export function ListingExplorer({
       );
     });
     return sortListingsByRecent(filtered);
-  }, [listings, deferred, chain]);
+  }, [listings, deferred, chain, venue]);
 
   return (
     <div className="space-y-4">
       {tools ? (
         <DeskTools query={query} onQuery={setQuery} placeholder="Search listings">
           <ChainFilter value={chain} onChange={setChain} />
+          <VenueFilter value={venue} onChange={setVenue} />
         </DeskTools>
       ) : (
-        <ChainFilter value={chain} onChange={setChain} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ChainFilter value={chain} onChange={setChain} />
+          <VenueFilter value={venue} onChange={setVenue} />
+        </div>
       )}
       <VirtualGrid
         items={visible}

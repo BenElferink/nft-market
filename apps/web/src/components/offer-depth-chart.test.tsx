@@ -53,7 +53,7 @@ describe("OfferDepthChart", () => {
   it("labels ticks with the chain currency symbol", () => {
     render(
       <OfferDepthChart
-        chain="bitcoin"
+        chain="midnight"
         floorLovelace="42000000"
         offers={[
           offer({ id: "low", amountLovelace: "35000000" }),
@@ -61,8 +61,8 @@ describe("OfferDepthChart", () => {
         ]}
       />,
     );
-    expect(screen.getByTestId("offer-depth-chart")).toHaveTextContent("₿42");
-    expect(screen.getByTestId("offer-depth-chart")).toHaveTextContent("₿35");
+    expect(screen.getByTestId("offer-depth-chart")).toHaveTextContent("◆42");
+    expect(screen.getByTestId("offer-depth-chart")).toHaveTextContent("◆35");
     expect(screen.getByTestId("offer-depth-chart")).not.toHaveTextContent("₳");
   });
 

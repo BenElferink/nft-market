@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  BRAND_BITCOIN,
+  BRAND_MIDNIGHT,
   BRAND_CARDANO,
-  BRAND_DOGE,
   BRAND_DOWN,
   BRAND_UP,
   BRAND_VIOLET,
@@ -18,14 +17,15 @@ describe("site copy", () => {
     expect(SITE_NAME).toBe("Aggro");
     expect(SITE_HEADLINE).toBe("One feed.");
     expect(SITE_ACTIONS).toBe("Buy • Sell • Offer");
-    expect(SITE_BLURB).toBe("From every venue, cross-chain, only on Aggro.");
+    expect(SITE_BLURB).toBe(
+      "From every venue on Cardano - and Midnight soon - only on Aggro.",
+    );
     expect(SITE_DESCRIPTION).toBe(
-      "One feed. Buy • Sell • Offer From every venue, cross-chain, only on Aggro.",
+      "One feed. Buy • Sell • Offer From every venue on Cardano - and Midnight soon - only on Aggro.",
     );
     expect(BRAND_VIOLET).toBe("#6d4aff");
     expect(BRAND_CARDANO).toBe("#3d6cf0");
-    expect(BRAND_BITCOIN).toBe("#f7931a");
-    expect(BRAND_DOGE).toBe("#c9b07a");
+    expect(BRAND_MIDNIGHT).toBe("#161221");
     expect(BRAND_UP).toBe("#0f9f6e");
     expect(BRAND_DOWN).toBe("#c45d82");
   });

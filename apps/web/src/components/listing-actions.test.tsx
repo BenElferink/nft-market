@@ -114,7 +114,7 @@ describe("ListingActions", () => {
   });
 
   it("is view-only on the wrong chain and offers a chain-specific connect", () => {
-    renderActions("bc1qaggro000000000000000000000000000000", "bitcoin");
+    renderActions("bc1qaggro000000000000000000000000000000", "midnight");
     expect(screen.getByRole("button", { name: /connect cardano wallet/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
@@ -126,7 +126,7 @@ describe("ListingActions", () => {
         <CartProvider>
           <MockWalletSession>
             <ListingActions
-              listing={{ ...listing, chain: "dogecoin" }}
+              listing={{ ...listing, chain: "midnight" }}
               buy={intent}
               unlist={unlist}
               migrate={migrate}
@@ -135,7 +135,7 @@ describe("ListingActions", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    expect(screen.getByRole("button", { name: /dogecoin soon/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /midnight soon/i })).toBeDisabled();
     expect(screen.getByTestId("listing-actions")).toHaveTextContent(/coming/i);
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
   });

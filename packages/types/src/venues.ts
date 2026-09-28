@@ -255,6 +255,27 @@ export function venueCan(venue: Venue, action: VenueAction): boolean {
   return VENUE_CAPABILITIES[venue][action];
 }
 
+/** Stable order for venue filter controls. */
+export const VENUE_ORDER: Venue[] = [
+  "aggro",
+  "jamonbread",
+  "jpg-v3",
+  "jpg-v2",
+  "wayup",
+  "flipr",
+  "crashr",
+  "tokhun",
+  "cnftio",
+  "genesishouse",
+  "tokenriot",
+];
+
+/** `undefined` selected means every venue (the All view). */
+export function matchesVenue(venue: Venue, selected?: Venue): boolean {
+  if (!selected) return true;
+  return venue === selected;
+}
+
 export function venueActionUnavailable(venue: Venue, action: VenueAction): string {
   if (action === "offer" || action === "collectionOffer") {
     return `Offers are not available on ${VENUE_LABEL[venue]}`;

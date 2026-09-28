@@ -145,7 +145,7 @@ describe("WalletDesk", () => {
         </MockWalletSession>
       </ToastProvider>,
     );
-    expect(await screen.findByTestId("chain-badge")).toHaveAttribute("data-chain", "bitcoin");
+    expect(await screen.findByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
   });
 });

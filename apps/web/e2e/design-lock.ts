@@ -31,8 +31,7 @@ export const LIGHT = {
   up: hexRgb("#0f9f6e"),
   down: hexRgb("#c45d82"),
   danger: hexRgb("#e11d48"),
-  bitcoin: hexRgb("#c47a0e"),
-  dogecoin: hexRgb("#9a7d45"),
+  midnightBlob: hexRgb("#000000"),
 } as const;
 
 export const DARK = {
@@ -45,8 +44,7 @@ export const DARK = {
   up: hexRgb("#34d399"),
   down: hexRgb("#f0a8c0"),
   danger: hexRgb("#fb7185"),
-  bitcoin: hexRgb("#f5b44a"),
-  dogecoin: hexRgb("#e6d4a8"),
+  midnightBlob: hexRgb("#ffffff"),
 } as const;
 
 export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark") {

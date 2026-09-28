@@ -15,21 +15,21 @@ describe("catalog ids", () => {
     const policy = "ab".repeat(28);
     expect(catalogDocId("cardano", policy)).toBe(`cardano:${policy}`);
     expect(catalogDocId("cardano", `cardano:${policy}`)).toBe(`cardano:${policy}`);
-    expect(catalogDocId("bitcoin", policy)).toBe(`bitcoin:${policy}`);
-    expect(catalogLocalId(`dogecoin:${policy}`)).toBe(policy);
+    expect(catalogDocId("midnight", policy)).toBe(`midnight:${policy}`);
+    expect(catalogLocalId(`midnight:${policy}`)).toBe(policy);
     expect(parseCatalogDocId("jpg-v3:ask:1")).toEqual({
       chain: "cardano",
       localId: "jpg-v3:ask:1",
     });
     expect(catalogDocId("cardano", "jpg-v3:ask:1")).toBe("cardano:jpg-v3:ask:1");
     expect(catalogDocIdCandidates("cardano", policy)).toEqual([`cardano:${policy}`, policy]);
-    expect(catalogDocIdCandidates("bitcoin", "ord-1")).toEqual(["bitcoin:ord-1"]);
+    expect(catalogDocIdCandidates("midnight", "ord-1")).toEqual(["midnight:ord-1"]);
   });
 
   it("keeps Cardano index singletons readable after the chain prefix", () => {
     expect(indexStateDocId("run", "cardano")).toBe("cardano-run");
     expect(indexStateDocIdCandidates("home", "cardano")).toEqual(["cardano-home", "home"]);
-    expect(indexStateDocIdCandidates("cursor", "bitcoin")).toEqual(["bitcoin-cursor"]);
+    expect(indexStateDocIdCandidates("cursor", "midnight")).toEqual(["midnight-cursor"]);
   });
 
   it("splits Cardano units and rejects short ids as policies", () => {

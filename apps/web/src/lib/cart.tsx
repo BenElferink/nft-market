@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import type { CollectionRecord, Listing } from "@aggro/types";
 import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
@@ -31,10 +38,20 @@ function isStoredListing(value: unknown): value is Listing {
   const row = value as Listing;
   if (typeof row.id !== "string" || !row.id) return false;
   if (!(row.venue in VENUE_LABEL)) return false;
-  if (typeof row.name !== "string" || typeof row.priceLovelace !== "string") return false;
-  if (typeof row.seller !== "string" || typeof row.collectionPolicyId !== "string") return false;
+  if (typeof row.name !== "string" || typeof row.priceLovelace !== "string")
+    return false;
+  if (
+    typeof row.seller !== "string" ||
+    typeof row.collectionPolicyId !== "string"
+  )
+    return false;
   if (typeof row.image !== "string") return false;
-  if (!row.utxo || typeof row.utxo.txHash !== "string" || typeof row.utxo.index !== "number") return false;
+  if (
+    !row.utxo ||
+    typeof row.utxo.txHash !== "string" ||
+    typeof row.utxo.index !== "number"
+  )
+    return false;
   if (
     !row.asset ||
     typeof row.asset.policyId !== "string" ||
@@ -71,7 +88,9 @@ let cartCache: Listing[] = EMPTY_CART;
 let lastCartRaw: string | null = null;
 
 function sameListings(a: Listing[], b: Listing[]): boolean {
-  return a.length === b.length && a.every((item, index) => item.id === b[index]?.id);
+  return (
+    a.length === b.length && a.every((item, index) => item.id === b[index]?.id)
+  );
 }
 
 function emitCart() {
@@ -105,7 +124,7 @@ function commitCart(items: Listing[]): void {
     }
     lastCartRaw = next;
   } catch {
-    /* private mode / quota — keep the in-memory cart */
+    /* private mode / quota - keep the in-memory cart */
   }
   emitCart();
 }
@@ -113,7 +132,8 @@ function commitCart(items: Listing[]): void {
 function onCartStorage(event: StorageEvent) {
   if (event.storageArea && event.storageArea !== localStorage) return;
   if (event.key !== CART_STORAGE_KEY && event.key !== null) return;
-  const next = event.key === null ? EMPTY_CART : parseStoredCart(event.newValue);
+  const next =
+    event.key === null ? EMPTY_CART : parseStoredCart(event.newValue);
   lastCartRaw = event.key === null ? "" : (event.newValue ?? "");
   if (sameListings(cartCache, next)) return;
   cartCache = next;
@@ -138,10 +158,17 @@ export function CartProvider({
   collections = [],
 }: {
   children: ReactNode;
-  collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  collections?: readonly Pick<
+    CollectionRecord,
+    "policyId" | "royaltyBps" | "ownerAddress"
+  >[];
 }) {
   const toast = useToast();
-  const items = useSyncExternalStore(subscribeCart, getCartSnapshot, getServerCartSnapshot);
+  const items = useSyncExternalStore(
+    subscribeCart,
+    getCartSnapshot,
+    getServerCartSnapshot,
+  );
   const [open, setOpen] = useState(false);
 
   const value = useMemo<CartState>(
@@ -218,7 +245,9 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
     <button
       type="button"
       className="btn-ghost relative px-2.5 py-1.5"
-      aria-label={cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"}
+      aria-label={
+        cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"
+      }
       onClick={() => {
         cart.setOpen(true);
         onOpen?.();
@@ -237,17 +266,24 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
 function CartDrawer({
   collections,
 }: {
-  collections: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
+  collections: readonly Pick<
+    CollectionRecord,
+    "policyId" | "royaltyBps" | "ownerAddress"
+  >[];
 }) {
   const cart = useCart();
   const session = useWalletSession();
   const toast = useToast();
   const intent =
     cart.items.length > 0
-      ? buyIntent(cart.items, (listing) => collectionRoyalty(listing, collections))
+      ? buyIntent(cart.items, (listing) =>
+          collectionRoyalty(listing, collections),
+        )
       : null;
   const identity = sessionIdentity(session);
-  const ownItem = cart.items.some((item) => identitySameAccount(identity, item.seller));
+  const ownItem = cart.items.some((item) =>
+    identitySameAccount(identity, item.seller),
+  );
   const canSign =
     session.isConnected &&
     session.connectedChain === "cardano" &&
@@ -255,9 +291,16 @@ function CartDrawer({
     cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
 
   return (
-    <Drawer open={cart.open} onClose={() => cart.setOpen(false)} title="Cart" testId="cart-drawer">
+    <Drawer
+      open={cart.open}
+      onClose={() => cart.setOpen(false)}
+      title="Cart"
+      testId="cart-drawer"
+    >
       {cart.items.length === 0 ? (
-        <p className="text-sm text-muted">Nothing here yet. Add listings from the market.</p>
+        <p className="text-sm text-muted">
+          Nothing here yet. Add listings from the market.
+        </p>
       ) : (
         <div className="grid gap-3">
           {cart.items.map((listing) => (
@@ -267,7 +310,9 @@ function CartDrawer({
       )}
       {cart.items.length > 0 ? (
         <div className="mt-4 space-y-3">
-          {intent ? <FeeBreakdown intent={intent} collapsible={false} combine /> : null}
+          {intent ? (
+            <FeeBreakdown intent={intent} collapsible={false} combine />
+          ) : null}
           <button
             type="button"
             data-testid="cart-sign"
@@ -294,7 +339,11 @@ function CartDrawer({
               })();
             }}
           >
-            {canSign ? "Sign bulk buy" : ownItem ? "Remove your own listings" : "Connect Cardano wallet"}
+            {canSign
+              ? "Sign bulk buy"
+              : ownItem
+                ? "Remove your own listings"
+                : "Connect Cardano wallet"}
           </button>
         </div>
       ) : null}

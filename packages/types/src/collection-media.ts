@@ -23,7 +23,7 @@ export function ownerCollectionMedia(ref: string | undefined): string {
   return isCollectionOwnerMedia(ref) ? ref! : "";
 }
 
-/** Purple Aggro stock art. Display-only — never written on a collection doc. */
+/** Purple Aggro stock art. Display-only - never written on a collection doc. */
 export function isStockCollectionArt(ref: string | undefined): boolean {
   if (!ref) return false;
   return ref.includes("/api/art/") || ref.includes(AGGRO_STOCK_SEED);
@@ -39,7 +39,12 @@ export function storedCollectionMedia(ref: string | undefined): string {
   if (raw.startsWith("/media/")) return raw;
   const next = rewriteMediaUrl(raw);
   if (!next || isStockCollectionArt(next)) return "";
-  if (/^https?:\/\//i.test(next) || next.startsWith("/media/") || next.startsWith("data:")) return next;
+  if (
+    /^https?:\/\//i.test(next) ||
+    next.startsWith("/media/") ||
+    next.startsWith("data:")
+  )
+    return next;
   return "";
 }
 
@@ -51,8 +56,8 @@ export function collectionMediaLocked(collection: {
 }): boolean {
   return Boolean(
     collection.mediaOwnerSet ||
-      isCollectionOwnerMedia(collection.logo) ||
-      isCollectionOwnerMedia(collection.banner),
+    isCollectionOwnerMedia(collection.logo) ||
+    isCollectionOwnerMedia(collection.banner),
   );
 }
 
@@ -63,7 +68,10 @@ export function collectionNeedsMintImage(collection: {
   mediaOwnerSet?: boolean;
 }): boolean {
   if (collectionMediaLocked(collection)) return false;
-  return !storedCollectionMedia(collection.logo) || !storedCollectionMedia(collection.banner);
+  return (
+    !storedCollectionMedia(collection.logo) ||
+    !storedCollectionMedia(collection.banner)
+  );
 }
 
 export type MintImageSource = {
@@ -120,7 +128,11 @@ export function resolveCollectionMedia(
 ): { logo: string; banner: string } {
   const options = { mediaOwnerSet: collectionMediaLocked(collection) };
   return {
-    logo: collectionMediaRef(collection.logo, latestMintImage, options) || collectionStockPath("logo"),
-    banner: collectionMediaRef(collection.banner, latestMintImage, options) || collectionStockPath("banner"),
+    logo:
+      collectionMediaRef(collection.logo, latestMintImage, options) ||
+      collectionStockPath("logo"),
+    banner:
+      collectionMediaRef(collection.banner, latestMintImage, options) ||
+      collectionStockPath("banner"),
   };
 }

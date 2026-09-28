@@ -25,8 +25,8 @@ describe("VenueBadge", () => {
       expect(badge).toHaveTextContent(VENUE_LABEL[venue]);
       expect(badge).toHaveClass("chip");
       expect(badge).not.toHaveClass("chip-cardano");
-      expect(badge).not.toHaveClass("chip-bitcoin");
-      expect(badge).not.toHaveClass("chip-dogecoin");
+      expect(badge).not.toHaveClass("chip-midnight");
+      expect(badge).not.toHaveClass("chip-midnight");
       expect(badge.querySelector("img")).toBeNull();
     }
     expect(VENUE_LABEL["jpg-v2"]).toBe(VENUE_LABEL["jpg-v3"]);
@@ -84,21 +84,13 @@ describe("ChainBadge", () => {
       "/brands/chains/cardano.svg",
     );
 
-    rerender(<ChainBadge chain="bitcoin" />);
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "bitcoin");
-    expect(screen.getByTestId("chain-badge")).toHaveTextContent("Bitcoin");
-    expect(screen.getByTestId("chain-badge")).toHaveClass("chip-bitcoin");
+    rerender(<ChainBadge chain="midnight" />);
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "midnight");
+    expect(screen.getByTestId("chain-badge")).toHaveTextContent("Midnight");
+    expect(screen.getByTestId("chain-badge")).toHaveClass("chip-midnight");
     expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
       "src",
-      "/brands/chains/bitcoin.svg",
-    );
-
-    rerender(<ChainBadge chain="dogecoin" />);
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "dogecoin");
-    expect(screen.getByTestId("chain-badge")).toHaveClass("chip-dogecoin");
-    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/dogecoin.svg",
+      "/brands/chains/midnight.svg",
     );
   });
 });

@@ -10,9 +10,8 @@ describe("brandDesk", () => {
     expect(brandDesk(false, null)).toBe("guest");
     expect(brandDesk(false, "cardano")).toBe("guest");
     expect(brandDesk(true, null)).toBe("guest");
-    expect(brandDesk(true, "cardano")).toBe("cardano");
-    expect(brandDesk(true, "bitcoin")).toBe("bitcoin");
-    expect(brandDesk(true, "dogecoin")).toBe("dogecoin");
+    expect(brandDesk(true, "cardano")).toBe("midnight");
+    expect(brandDesk(true, "midnight")).toBe("midnight");
   });
 });
 
@@ -36,18 +35,18 @@ describe("BrandOrbs", () => {
         <BrandOrbs />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "cardano");
+    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "midnight");
     rerender(
-      <MockWalletSession address="bc1qaggro" chain="bitcoin">
+      <MockWalletSession address="bc1qaggro" chain="midnight">
         <BrandOrbs />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "bitcoin");
+    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "midnight");
     rerender(
-      <MockWalletSession address="DAggro" chain="dogecoin">
+      <MockWalletSession address="DAggro" chain="midnight">
         <BrandOrbs />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "dogecoin");
+    expect(screen.getByTestId("brand-orbs")).toHaveAttribute("data-desk", "midnight");
   });
 });

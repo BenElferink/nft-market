@@ -26,7 +26,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 ## Required production env
 
 - `NEXT_PUBLIC_NETWORK=mainnet`
-- `KUPO_URL`, `KUPO_API_KEY` — Demeter Kupo Port (indexer + wallet holdings)
+- `KUPO_URL`, `KUPO_API_KEY` - Demeter Kupo Port (indexer + wallet holdings)
 - `CRON_SECRET`
 - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 

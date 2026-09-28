@@ -201,31 +201,30 @@ export type AssetMarketStory = {
   headline: string;
 };
 
-export function assetMarketStory(catalog: Catalog, unit: string, now = Date.now()): AssetMarketStory {
+export function assetMarketStory(
+  events: ActivityEvent[],
+  catalog: Catalog,
+  unit: string,
+  now = Date.now(),
+): AssetMarketStory {
   const listing = catalog.listings.find((item) => item.asset.unit === unit);
-  const offers = catalog.offers.filter(
-    (item) => item.kind === "asset" && item.assetName && `${item.policyId}${item.assetName}` === unit,
-  );
-  const sales = [...(catalog.sales ?? [])]
-    .filter((item) => item.asset.unit === unit)
-    .sort((a, b) => Date.parse(b.soldAt) - Date.parse(a.soldAt));
-  const scoped: Catalog = {
-    listings: listing ? [listing] : [],
-    offers,
-    sales,
-    collections: catalog.collections,
-  };
-  const events = activityForAsset(catalogActivity(scoped, now), unit);
-  const lastSale = sales[0];
-  const lastSaleAt = lastSale ? Date.parse(lastSale.soldAt) : 0;
-  const relists = events.filter(
-    (event) => event.kind === "list" && event.at > lastSaleAt,
-  );
-  const offerCount = events.filter((event) => event.kind === "bid").length;
+  const sorted = [...events].sort((a, b) => b.at - a.at);
+  const saleEvents = sorted.filter((event) => event.kind === "sale");
+  const lastSaleEvent = saleEvents[0];
+  const lastSaleAt = lastSaleEvent?.at ?? 0;
+  const relists = sorted.filter((event) => event.kind === "list" && event.at > lastSaleAt);
+  const offerCount = sorted.filter((event) => event.kind === "bid").length;
   const ask =
     listing && listingHasAsk(listing) ? formatAda(listing.priceLovelace, listing.chain) : null;
-  const lastPrice = lastSale ? formatAda(lastSale.priceLovelace, lastSale.chain) : null;
-  const lastAgo = lastSale ? formatAgo(Date.parse(lastSale.soldAt), now) : null;
+  const lastSale = [...(catalog.sales ?? [])]
+    .filter((item) => item.asset.unit === unit)
+    .sort((a, b) => Date.parse(b.soldAt) - Date.parse(a.soldAt))[0];
+  const lastPrice = lastSale
+    ? formatAda(lastSale.priceLovelace, lastSale.chain)
+    : lastSaleEvent
+      ? (lastSaleEvent.label.match(/for (.+)$/)?.[1]?.trim() ?? null)
+      : null;
+  const lastAgo = lastSaleEvent ? formatAgo(lastSaleEvent.at, now) : null;
 
   let headline: string;
   if (lastAgo && lastPrice && relists.length > 0 && ask) {
@@ -241,5 +240,5 @@ export function assetMarketStory(catalog: Catalog, unit: string, now = Date.now(
     headline = "No recorded market activity yet.";
   }
 
-  return { events, headline };
+  return { events: sorted, headline };
 }

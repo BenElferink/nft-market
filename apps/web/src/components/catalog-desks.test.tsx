@@ -55,8 +55,8 @@ describe("CollectionExplorer", () => {
     const titles = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
     expect(titles[0]).toBe("High vol");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
-    expect(screen.getByTestId("chain-filter-dogecoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
     expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)[0]).toBe("Low vol");
     fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
@@ -90,7 +90,7 @@ describe("CollectionExplorer", () => {
           collection({
             policyId: "btc",
             title: "Ordinals",
-            chain: "bitcoin",
+            chain: "midnight",
             volumeLovelace: "8",
           }),
         ]}
@@ -103,7 +103,7 @@ describe("CollectionExplorer", () => {
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
-    expect(screen.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 
   it("defaults a connected wallet to its chain and hides other desks", () => {
@@ -115,7 +115,7 @@ describe("CollectionExplorer", () => {
             collection({
               policyId: "btc",
               title: "Ordinals",
-              chain: "bitcoin",
+              chain: "midnight",
               volumeLovelace: "8",
             }),
           ]}
@@ -166,7 +166,7 @@ describe("ListingExplorer", () => {
           <ListingExplorer
             listings={[
               listing({ id: "1", name: "Alpha", priceLovelace: "40000000" }),
-              listing({ id: "2", name: "Ordinal", priceLovelace: "100000000", chain: "bitcoin" }),
+              listing({ id: "2", name: "Ordinal", priceLovelace: "100000000", chain: "midnight" }),
             ]}
           />
         </CartProvider>

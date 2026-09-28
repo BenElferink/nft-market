@@ -28,8 +28,8 @@ test.describe("page geometry", () => {
     await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
     await expect(page.getByTestId("chain-filter").first()).toBeVisible();
     await expect(page.getByTestId("chain-filter-all").first()).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("chain-filter-bitcoin").first()).toBeDisabled();
-    await expect(page.getByTestId("chain-filter-dogecoin").first()).toBeDisabled();
+    await expect(page.getByTestId("chain-filter-midnight").first()).toBeDisabled();
+    await expect(page.getByTestId("chain-filter-midnight").first()).toBeDisabled();
     await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Lend" })).toHaveCount(0);
@@ -63,7 +63,7 @@ test.describe("page geometry", () => {
     await expect(page.getByText("Catalog")).toHaveCSS("text-transform", "uppercase");
     await expect(page.getByTestId("chain-filter")).toBeVisible();
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("chain-filter-bitcoin")).toBeDisabled();
+    await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
     await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
     await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
     const quotes = page.getByTestId("collection-quotes").first();

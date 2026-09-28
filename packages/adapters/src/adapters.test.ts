@@ -255,7 +255,7 @@ describe("adapter buy settlement", () => {
 
   it("exposes venue adapters only for Cardano", () => {
     expect(adaptersForChain("cardano")).toBe(adapters);
-    expect(adaptersForChain("bitcoin")).toBeNull();
-    expect(adaptersForChain("dogecoin")).toBeNull();
+    expect(adaptersForChain("midnight")).toBeNull();
+    expect(adaptersForChain("midnight")).toBeNull();
   });
 });

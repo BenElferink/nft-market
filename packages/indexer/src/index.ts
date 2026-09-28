@@ -50,7 +50,7 @@ export {
 } from "./kupo.ts";
 export type { KupoMatch, KupoValue } from "./kupo.ts";
 export { catalogActivity, activityForAsset, activityForCollection, assetMarketStory, formatAgo } from "./activity.ts";
-export { loadCollectionActivity, loadGlobalActivity } from "./collection-activity.ts";
+export { loadAssetActivity, loadCollectionActivity, loadGlobalActivity } from "./collection-activity.ts";
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";
 export { attachCollectionStats, collectionMarketStats, searchCatalog, statsForCollection } from "./stats.ts";
 export type { CollectionMarketStats, SearchHit } from "./stats.ts";

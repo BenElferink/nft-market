@@ -3,8 +3,7 @@ import { AggroMark } from "@/components/wordmark";
 
 const CHAIN_SRC: Record<ChainId, string> = {
   cardano: "/brands/chains/cardano.svg",
-  bitcoin: "/brands/chains/bitcoin.svg",
-  dogecoin: "/brands/chains/dogecoin.svg",
+  midnight: "/brands/chains/midnight.svg",
 };
 
 export function ChainMark({
@@ -15,7 +14,7 @@ export function ChainMark({
   className?: string;
 }) {
   return (
-    // ADA / BTC monograms; Dogecoin uses the official Kabosu (transparent SVG).
+    // Cardano and Midnight chain marks.
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={CHAIN_SRC[chain]}

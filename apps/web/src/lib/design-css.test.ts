@@ -2,9 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  BRAND_BITCOIN,
   BRAND_CARDANO,
-  BRAND_DOGE,
   BRAND_DOWN,
   BRAND_UP,
   BRAND_VIOLET,
@@ -52,15 +50,12 @@ describe("painted design tokens", () => {
     expect(root.muted).toBe("#6b6580");
     expect(root["accent-ink"]).toBe("#ffffff");
     expect(root["cardano-ink"]).toBe("#ffffff");
-    expect(root["bitcoin-ink"]).toBe("#ffffff");
-    expect(root["dogecoin-ink"]).toBe("#ffffff");
+    expect(root["midnight-ink"]).toBe("#ffffff");
     expect(root["up-ink"]).toBe("#ffffff");
     expect(root["down-ink"]).toBe("#ffffff");
     expect(root.danger).toBe("#e11d48");
-    expect(root.bitcoin).toBe("#c47a0e");
-    expect(root.dogecoin).toBe("#9a7d45");
-    expect(root.bitcoin).not.toBe(BRAND_BITCOIN);
-    expect(root.dogecoin).not.toBe(BRAND_DOGE);
+    expect(root["midnight-blob"]).toBe("#000000");
+    expect(root["midnight-blob"]).not.toBe(BRAND_CARDANO);
   });
 
   it("lifts chain and accent inks for dark glass", () => {
@@ -71,10 +66,8 @@ describe("painted design tokens", () => {
     expect(dark["accent-ink"]).toBe("#1a1038");
     expect(dark.cardano).toBe("#7aa3ff");
     expect(dark["cardano-ink"]).toBe("#0a1428");
-    expect(dark.bitcoin).toBe("#f5b44a");
-    expect(dark["bitcoin-ink"]).toBe("#2a1a08");
-    expect(dark.dogecoin).toBe("#e6d4a8");
-    expect(dark["dogecoin-ink"]).toBe("#241e14");
+    expect(dark["midnight-blob"]).toBe("#ffffff");
+    expect(dark["midnight-ink"]).toBe("#07060b");
     expect(dark.danger).toBe("#fb7185");
     expect(dark.up).toBe("#34d399");
     expect(dark["up-ink"]).toBe("#062418");
@@ -93,8 +86,7 @@ describe("painted design tokens", () => {
       expect(theme["glass-shine"]).toMatch(/^rgba\(/);
       expect(theme.glow).toMatch(/^rgba\(/);
       expect(theme["glow-cardano"]).toMatch(/^rgba\(/);
-      expect(theme["glow-bitcoin"]).toMatch(/^rgba\(/);
-      expect(theme["glow-dogecoin"]).toMatch(/^rgba\(/);
+      expect(theme["glow-midnight"]).toMatch(/^rgba\(/);
       expect(theme["glow-down"]).toMatch(/^rgba\(/);
     }
     expect(root["scrollbar-size"]).toBe("10px");
@@ -129,8 +121,8 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".chip-accent {")).toContain("var(--accent)");
     expect(cssBlock(css, ".chip-cardano {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".chip-cardano {")).toContain("var(--chip-fill)");
-    expect(cssBlock(css, ".chip-bitcoin {")).toContain("var(--bitcoin)");
-    expect(cssBlock(css, ".chip-dogecoin {")).toContain("var(--dogecoin)");
+    expect(cssBlock(css, ".chip-midnight {")).toContain("var(--midnight-blob)");
+    expect(cssBlock(css, ".chip-midnight {")).toContain("var(--foreground)");
     expect(cssBlock(css, ".chip-up {")).toContain("var(--up)");
     expect(cssBlock(css, ".chip-down {")).toContain("var(--down)");
   });
@@ -144,8 +136,8 @@ describe("component chrome", () => {
     const headline = cssBlock(css, ".headline-feed {");
     expect(headline).toContain("var(--cardano)");
     expect(headline).toContain("var(--accent)");
-    expect(headline).toContain("var(--bitcoin)");
-    expect(headline).toContain("var(--dogecoin)");
+    expect(headline).toContain("var(--midnight-blob)");
+    expect(headline).toContain("var(--muted)");
     expect(headline).toContain("color: transparent");
     const pro = cssBlock(css, ".pro-tag {");
     expect(pro).toContain("font-size: 10px");
@@ -154,8 +146,7 @@ describe("component chrome", () => {
     expect(pro).toContain("background: color-mix(in srgb, var(--pro-tone)");
     expect(cssBlock(css, ".pro-tag,")).toContain("--pro-tone: var(--accent)");
     expect(css).toContain('.pro-tag[data-tone="cardano"]');
-    expect(css).toContain('.pro-tag[data-tone="bitcoin"]');
-    expect(css).toContain('.pro-tag[data-tone="dogecoin"]');
+    expect(css).toContain('.pro-tag[data-tone="midnight"]');
     expect(css).toContain(".footer-pro {\n  color: var(--pro-tone);");
   });
 
@@ -262,36 +253,28 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".brand-orbs {")).toContain("pointer-events: none");
     expect(cssBlock(css, ".brand-orb[data-orb=\"1\"] {")).toContain("var(--accent)");
     expect(cssBlock(css, ".brand-orb[data-orb=\"2\"] {")).toContain("var(--cardano)");
-    expect(cssBlock(css, ".brand-orb[data-orb=\"3\"] {")).toContain("var(--bitcoin)");
-    expect(cssBlock(css, ".brand-orb[data-orb=\"4\"] {")).toContain("var(--dogecoin)");
-    expect(cssBlock(css, ".brand-orbs[data-desk=\"cardano\"] {")).toContain(
-      "--desk-tone: var(--cardano)",
+    expect(cssBlock(css, ".brand-orb[data-orb=\"3\"] {")).toContain("var(--midnight-blob)");
+    expect(cssBlock(css, ".brand-orb[data-orb=\"4\"] {")).toContain("var(--muted)");
+    expect(cssBlock(css, ".brand-orbs[data-desk=\"midnight\"] {")).toContain(
+      "--desk-tone: var(--midnight-blob)",
     );
-    expect(cssBlock(css, ".brand-orbs[data-desk=\"bitcoin\"] {")).toContain(
-      "--desk-mark: url(\"/brands/chains/bitcoin.svg\")",
-    );
-    expect(cssBlock(css, ".brand-orbs[data-desk=\"dogecoin\"] {")).toContain(
-      "--desk-tone: var(--dogecoin)",
+    expect(cssBlock(css, ".brand-orbs[data-desk=\"midnight\"] {")).toContain(
+      "--desk-mark: url(\"/brands/chains/midnight.svg\")",
     );
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"2\"]");
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"3\"]");
     expect(css).not.toContain("@keyframes orb-tint");
     expect(cssBlock(css, ".brand-orb {")).toContain("animation: orb-morph");
     expect(cssBlock(css, ".brand-orb-mark {")).toContain("mask-image: var(--desk-mark)");
-    expect(cssBlock(css, ".brand-orbs[data-desk=\"dogecoin\"] .brand-orb-mark {")).toContain(
-      "background-image: var(--desk-mark)",
-    );
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb-mark[data-mark=\"1\"]");
     expect(css).toContain(".brand-orbs:not([data-desk=\"guest\"]) .brand-orb-mark[data-mark=\"2\"]");
     expect(css).not.toContain('.brand-orbs[data-desk="guest"] .brand-orb-mark');
-    expect(css).toContain('url("/brands/chains/cardano.svg")');
-    expect(css).toContain('url("/brands/chains/bitcoin.svg")');
-    expect(css).toContain('url("/brands/chains/dogecoin.svg")');
+    expect(css).toContain('url("/brands/chains/midnight.svg")');
     expect(css).toContain("@media (min-width: 1280px)");
     expect(css).toContain(
       ".brand-orbs:not([data-desk=\"guest\"]) .brand-orb[data-orb=\"2\"] {\n    opacity: 1;",
     );
-    expect(cssBlock(css, ".media-skeleton {")).toContain("var(--bitcoin)");
+    expect(cssBlock(css, ".media-skeleton {")).toContain("var(--midnight-blob)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--accent)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".site-content {")).toContain("z-index: 1");

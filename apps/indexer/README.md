@@ -2,7 +2,7 @@
 
 Same code as `packages/indexer`. Default production does **not** use this process: Vercel Cron hits `GET /api/cron/index` with Blockfrost (no Cardano node).
 
-Use this long-running entry when you outgrow Vercel’s schedule or Blockfrost rate limits — see `docs/deploy.md` (optional Demeter/Fly). Today the worker still speaks Blockfrost, not Kupo.
+Use this long-running entry when you outgrow Vercel’s schedule or Blockfrost rate limits - see `docs/deploy.md` (optional Demeter/Fly). Today the worker still speaks Blockfrost, not Kupo.
 
 ```bash
 pnpm --filter @aggro/indexer start
