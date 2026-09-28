@@ -1,16 +1,54 @@
 {
+  "crons": [
+    {
+      "path": "/api/cron/index",
+      "schedule": "0 * * * *"
+    }
+  ],
   "functions": {
     "src/app/api/queues/indexer/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "indexer",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 3
+        }
+      ]
     },
     "src/app/api/queues/indexer-discover/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "indexer-discover",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     },
     "src/app/api/queues/indexer-policy/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "indexer-policy",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     },
     "src/app/api/queues/indexer-market/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "indexer-market",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     }
   }
 }
