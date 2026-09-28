@@ -2139,3 +2139,43 @@ export async function wakePolicyShard(
     return { shards: next, result: shard };
   });
 }
+
+/** Clear in-flight leases so a paused run can resume from saved cursors. */
+export async function releaseIndexerLocks(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<{ addresses: number; shards: number; runId?: string }> {
+  const db = await firestore();
+  if (!db) return { addresses: 0, shards: 0 };
+
+  let addresses = 0;
+  await withDiscover(chain, (map) => {
+    const next: Record<string, AddrCursor> = {};
+    for (const [address, row] of Object.entries(map)) {
+      next[address] = { ...row, leaseUntil: 0, marketLeaseUntil: 0 };
+      addresses += 1;
+    }
+    return { map: next, result: undefined };
+  });
+
+  let shards = 0;
+  await withShards(chain, (stored) => {
+    const next = stored.map((row) => {
+      shards += 1;
+      return {
+        ...row,
+        leaseUntil: 0,
+        idleUntil: 0,
+        currentPolicy: undefined,
+      };
+    });
+    return { shards: next, result: undefined };
+  });
+
+  const run = await fetchRun(chain);
+  if (run) {
+    await persistRun({ ...run, updatedAt: now });
+  }
+
+  return { addresses, shards, runId: run?.runId };
+}
