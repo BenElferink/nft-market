@@ -114,10 +114,8 @@ import {
 
 export const INDEXER_TOPIC = "indexer";
 
-/** Vercel cron/queues run the Kupo catalog. Set INDEXER_HALTED=true to pause. */
-export function indexerHalted(): boolean {
-  return process.env.INDEXER_HALTED === "true";
-}
+/** Vercel cron/queues run the Kupo catalog. False = enabled. */
+export const INDEXER_HALTED = false;
 
 export type IndexerJob =
   | { type: "start"; chain?: ChainId }
@@ -269,7 +267,6 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
 }
 
 export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Promise<IndexerJobResult> {
-  if (indexerHalted()) return { type: "skipped" };
   if (!firebaseConfigured()) return { type: "skipped" };
   if (job.type === "start") {
     return startRun(enqueue, job.chain);

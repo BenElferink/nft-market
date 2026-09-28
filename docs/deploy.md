@@ -162,6 +162,8 @@ Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Option
 
 `pnpm indexer` / `pnpm indexer:once` drain the same jobs in-process (useful if you want a laptop catch-up before queues).
 
+**Pause / resume:** To stop cron, queues, and Firebase writes (e.g. billing limits), see [indexer-pause.md](./indexer-pause.md). Use Vercel dashboard cron disable + delete old queue deployments; production deploy `dpl_7nm9zWdfLMiqXykQ4zGKGjugaUQp` has triggers removed.
+
 ---
 
 ## 6. Preview network (before mainnet scripts)

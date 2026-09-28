@@ -1,7 +1,6 @@
 import { handleCallback, send } from "@vercel/queue";
 import {
   MESSAGE_RETENTION_SECONDS,
-  indexerHalted,
   indexerTopic,
   parseIndexerJob,
   processIndexerJob,
@@ -11,10 +10,6 @@ import {
 export function consumeIndexer(label: string) {
   return handleCallback(
     async (payload: unknown) => {
-      if (indexerHalted()) {
-        console.info(`[queues/${label}] halted`);
-        return;
-      }
       const job = parseIndexerJob(payload);
       if (!job) {
         console.warn(`[queues/${label}] ignored payload`, payload);

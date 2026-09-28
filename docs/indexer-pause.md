@@ -1,0 +1,85 @@
+# Indexer pause and resume
+
+Production indexer was paused on **28 Sep 2026** to stay under Firebase billing limits. The storefront keeps serving cached catalog data from Firestore; only the Kupo walk and Firebase writes stop.
+
+**Initial pause attempt (reverted):** [`8664c4f`](https://github.com/BenElferink/nft-market/commit/8664c4ff86c7961969c87a978ba3c3d90e603871) — added `INDEXER_HALTED` env guard. That was unnecessary; Vercel-native controls below are sufficient.
+
+**Production deployment (paused config):** `dpl_7nm9zWdfLMiqXykQ4zGKGjugaUQp`
+
+---
+
+## Why queues kept running after 8664c4f
+
+Vercel Queues **pin messages to the deployment that published them**. Removing `experimentalTriggers` from a new deploy stops *new* consumers on that deploy, but **older production deployments keep receiving callbacks** until you delete them or their messages expire.
+
+Logs showed work on `dpl_KX7BnvKmXjGLcLJe4bUkEA3YpjHW` and `dpl_214n6uyxNYgfLqdajsJp9JcjB3xQ`, not the pause deploy. See [Vercel Queues — Stopping deliveries to a deployment](https://vercel.com/docs/queues/concepts#stopping-deliveries-to-a-deployment).
+
+---
+
+## How to pause (Vercel-native)
+
+### 1. Crons
+
+**Dashboard:** Project → **Settings** → **Cron Jobs** → **Disable Cron Jobs**.
+
+No env var or application code required. Disabled crons stay listed but do not fire.
+
+Current production deploy (`8664c4f`) also removed the `crons` block from `apps/web/vercel.json`, so `vercel crons ls` shows none until you restore the config on resume.
+
+### 2. Queues
+
+There is **no dashboard “pause queues” toggle**. Push-mode consumers are registered via `experimentalTriggers` in `apps/web/vercel.json`.
+
+To stop compute immediately:
+
+1. **Deploy without `experimentalTriggers`** (current paused `vercel.json`), **or** promote that deployment to production.
+2. **Delete old production deployments** that still had queue consumers:
+
+```bash
+cd apps/web
+vercel link --yes --project nft-market --scope yulegent
+vercel rm dpl_<old-id> ... --yes   # every prior prod deploy except the paused one
+```
+
+Vercel stops invoking deleted deployments immediately. Pending messages expire (indexer retention is 20 minutes).
+
+### 3. Firestore run state (resume-safe)
+
+Before pausing, release in-flight leases so resume does not wait on stale workers. Cursors and `queueGeneration` are preserved.
+
+```bash
+pnpm exec tsx packages/indexer/src/pause-indexer.ts
+```
+
+---
+
+## Firestore state at pause
+
+| Field | Value |
+| ----- | ----- |
+| **runId** | `cardano-1790522804057` |
+| **phase** | `catalog` |
+| **queueGeneration** | `v2:cardano-1790522804057` |
+| **Discover addresses** | 48 (leases cleared) |
+| **Policy shards** | 3 (leases + idle cleared) |
+
+On resume, `startChainRun` reuses this run and continues from saved cursors.
+
+---
+
+## How to resume (~2 weeks)
+
+1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore `crons` in `apps/web/vercel.json`.
+2. **Re-enable queue consumers:** Restore `experimentalTriggers` in `apps/web/vercel.json` (pre-pause config in commit `9c1e1e6`).
+3. **Deploy** production.
+4. Confirm: `GET /api/cron/index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true }`.
+5. Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
+
+---
+
+## Notes
+
+- **Do not** use `INDEXER_HALTED` — removed from Vercel production env.
+- **Do not** bump `QUEUE_GENERATION` on resume — that orphans saved cursors.
+- **Storefront** still reads Firestore while paused; data goes stale until indexing resumes.
+- General indexer architecture: [deploy.md §5](./deploy.md#5-indexer-demeter-kupo-on-vercel-cron--queues).
