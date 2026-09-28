@@ -70,6 +70,27 @@ describe("venue adapters", () => {
     expect(adapters.tokenriot.decodeListing(tokenRiotListingFixture)?.priceLovelace).toBe("64000000");
   });
 
+  it("skips listings when datum price is missing instead of using min-ADA", () => {
+    expect(
+      adapters.flipr.decodeListing({
+        ...fliprListingFixture,
+        datum: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      adapters.cnftio.decodeListing({
+        ...cnftioListingFixture,
+        datum: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      adapters["jpg-v2"].decodeListing({
+        ...jpgV2ListingFixture,
+        datum: undefined,
+      }),
+    ).toBeNull();
+  });
+
   it("resolves adapters for Wayup stake variants and CNFT.io scripts", () => {
     expect(adapterForAddress(VENUE_ADDRESSES.wayup)?.venue).toBe("wayup");
     expect(

@@ -9,7 +9,7 @@ import {
   type MetadataStandard,
 } from "@aggro/types";
 import { metadataRecordFromDatumCbor } from "@aggro/tx/plutus-data";
-import { applyCachedMetadata, listingFromUtxo, type BfTxUtxos } from "./blockfrost.ts";
+import { applyCachedMetadata, listingFromUtxo, type BfTxUtxos, type BlockfrostConfig } from "./blockfrost.ts";
 import type { AssetMetaDoc } from "./firebase.ts";
 import { metadataFromOnchain, needsAssetMetadata, type AssetMetadata } from "./metadata.ts";
 import {
@@ -70,8 +70,9 @@ export async function metadataFromMatch(
   cfg: KupoConfig,
   match: KupoMatch,
   cache: Map<string, string | null>,
+  bfCfg?: BlockfrostConfig | null,
 ): Promise<AssetMetadata> {
-  const cbor = await resolveMatchDatum(cfg, match, cache);
+  const cbor = await resolveMatchDatum(cfg, match, cache, bfCfg);
   return metadataFromKupoDatum(cbor);
 }
 

@@ -160,7 +160,12 @@ export async function loadAssetHolder(chain: ChainId, unit: string): Promise<Ass
       if (wallet) return wallet;
       const scripts = page.matches.filter((match) => !walletOwnerAddress(match.address)).slice(0, 8);
       if (scripts.length) {
-        const utxos = await matchesToUtxos(kupo, scripts);
+        const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+        const projectId = blockfrostProjectId(network);
+        const bfCfg = projectId
+          ? { projectId, baseUrl: blockfrostBaseUrl(network) }
+          : null;
+        const utxos = await matchesToUtxos(kupo, scripts, bfCfg);
         const decoded = holderFromUtxos(parsed.unit, utxos.map(toRaw));
         if (decoded) return decoded;
       }

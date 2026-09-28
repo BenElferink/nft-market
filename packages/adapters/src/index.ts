@@ -26,7 +26,7 @@ import {
   type OfferTarget,
   type SaleRoyalty,
 } from "@aggro/tx";
-import { decodeAskDatum, decodeBidDatum, normalizeMarketDatum } from "@aggro/tx/plutus-data";
+import { decodeAskDatum, decodeBidDatum, decodeEscrowListingDatum, normalizeMarketDatum } from "@aggro/tx/plutus-data";
 import { enterpriseFromKeyHashHex } from "@aggro/tx/scripts";
 
 export type RawUtxo = {
@@ -129,7 +129,7 @@ function listingSeller(datum: ListingDatum): string {
   return candidate?.trim() ?? "unknown";
 }
 
-function listingPrice(utxo: RawUtxo): { price: string; seller: string } {
+function listingPrice(utxo: RawUtxo): { price: string; seller: string } | null {
   const datum = normalizeMarketDatum(utxo.datum) as ListingDatum;
   const fromPayouts = datum.payouts?.reduce(
     (s, p) => s + BigInt(p.amount ?? "0"),
@@ -138,9 +138,21 @@ function listingPrice(utxo: RawUtxo): { price: string; seller: string } {
   const price =
     (datum.amount != null ? String(datum.amount) : undefined) ??
     datum.price ??
-    (fromPayouts && fromPayouts > 0n ? fromPayouts.toString() : undefined) ??
-    utxo.lovelace;
+    (fromPayouts && fromPayouts > 0n ? fromPayouts.toString() : undefined);
+  if (!price) return null;
   return { price, seller: listingSeller(datum) };
+}
+
+function listingFromEscrowDatum(venue: Venue, utxo: RawUtxo): Listing | null {
+  const escrow = decodeEscrowListingDatum(utxo.datum);
+  if (!escrow) return null;
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  return baseListing(
+    venue,
+    utxo,
+    escrow.price.toString(),
+    enterpriseFromKeyHashHex(escrow.sellerVkh, network),
+  );
 }
 
 function txFns() {
@@ -178,8 +190,9 @@ function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
     venue,
     addresses,
     decodeListing(utxo) {
-      const { price, seller } = listingPrice(utxo);
-      return baseListing(venue, utxo, price, seller);
+      const parsed = listingPrice(utxo);
+      if (!parsed) return null;
+      return baseListing(venue, utxo, parsed.price, parsed.seller);
     },
     decodeOffer(utxo) {
       // A listing UTxO holds the NFT on an ask script. Treating that as a bid
@@ -195,6 +208,9 @@ function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
       const assetName =
         datum.assetName ??
         (fromUnit && fromUnit.length > 56 ? fromUnit.slice(56) : undefined);
+      const amountLovelace =
+        datum.amount != null ? String(datum.amount) : datum.price != null ? String(datum.price) : null;
+      if (!amountLovelace) return null;
       return {
         id: `${venue}-offer:${utxo.txHash}#${utxo.index}`,
         venue,
@@ -203,12 +219,21 @@ function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
         kind: "asset",
         policyId,
         assetName,
-        amountLovelace:
-          datum.amount != null ? String(datum.amount) : utxo.lovelace,
+        amountLovelace,
         offeror: datum.beneficier ?? datum.owner ?? "unknown",
       };
     },
     ...txFns(),
+  };
+}
+
+function escrowMarketAdapter(venue: Venue, addresses: string[]): Adapter {
+  const base = p2pAdapter(venue, addresses);
+  return {
+    ...base,
+    decodeListing(utxo) {
+      return listingFromEscrowDatum(venue, utxo) ?? base.decodeListing(utxo);
+    },
   };
 }
 
@@ -226,7 +251,7 @@ export const jpgV3: Adapter = {
 
 export const wayup: Adapter = p2pAdapter("wayup", [...WAYUP_ADDRESSES]);
 
-export const flipr: Adapter = p2pAdapter("flipr", [...FLIPR_ADDRESSES]);
+export const flipr: Adapter = escrowMarketAdapter("flipr", [...FLIPR_ADDRESSES]);
 
 export const jamonbread: Adapter = p2pAdapter("jamonbread", [
   ...JAMONBREAD_ADDRESSES,
@@ -236,7 +261,7 @@ export const crashr: Adapter = p2pAdapter("crashr", [...CRASHR_ADDRESSES]);
 
 export const tokhun: Adapter = p2pAdapter("tokhun", [...TOKHUN_ADDRESSES]);
 
-export const cnftio: Adapter = p2pAdapter("cnftio", [...CNFTIO_ADDRESSES]);
+export const cnftio: Adapter = escrowMarketAdapter("cnftio", [...CNFTIO_ADDRESSES]);
 
 export const genesishouse: Adapter = p2pAdapter("genesishouse", [
   ...GENESISHOUSE_ADDRESSES,
@@ -264,8 +289,9 @@ export const aggro: Adapter = {
     if (!datum.seller && !datum.owner && datum.price == null && datum.amount == null) {
       return null;
     }
-    const { price, seller } = listingPrice(utxo);
-    return baseListing("aggro", utxo, price, seller);
+    const parsed = listingPrice(utxo);
+    if (!parsed) return null;
+    return baseListing("aggro", utxo, parsed.price, parsed.seller);
   },
   decodeOffer(utxo) {
     const chain = decodeBidDatum(utxo.datum);
@@ -291,6 +317,8 @@ export const aggro: Adapter = {
       kind?: "asset" | "collection";
     };
     if (!datum.offeror || !datum.policyId) return null;
+    const amountLovelace = datum.amount != null ? String(datum.amount) : null;
+    if (!amountLovelace) return null;
     return {
       id: `aggro-offer:${utxo.txHash}#${utxo.index}`,
       venue: "aggro",
@@ -299,8 +327,7 @@ export const aggro: Adapter = {
       kind: datum.kind ?? "asset",
       policyId: datum.policyId,
       assetName: datum.assetName,
-      amountLovelace:
-        datum.amount != null ? String(datum.amount) : utxo.lovelace,
+      amountLovelace,
       offeror: datum.offeror,
     };
   },

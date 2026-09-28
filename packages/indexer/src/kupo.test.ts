@@ -183,4 +183,22 @@ describe("Demeter Kupo responses", () => {
     vi.stubGlobal("fetch", async () => new Response("null", { status: 200 }));
     expect(await fetchKupoDatum(cfg, "ab".repeat(32), new Map())).toBeNull();
   });
+
+  it("falls back to Blockfrost when Kupo returns null", async () => {
+    const hash = "cd".repeat(32);
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("/datums/")) return new Response("null", { status: 200 });
+      if (url.includes("/scripts/datum/") && url.endsWith("/cbor")) {
+        return new Response(JSON.stringify({ cbor: "d87980" }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const bfCfg = { projectId: "mainnetTest", baseUrl: "https://cardano-mainnet.blockfrost.io/api/v0" };
+    expect(await fetchKupoDatum(cfg, hash, new Map(), bfCfg)).toBe("d87980");
+    expect(urls.some((url) => url.includes("/datums/"))).toBe(true);
+    expect(urls.some((url) => url.includes("/scripts/datum/"))).toBe(true);
+  });
 });

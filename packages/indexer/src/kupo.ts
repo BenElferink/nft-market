@@ -1,4 +1,9 @@
-import type { BfAmount, BfUtxo } from "./blockfrost.ts";
+import {
+  fetchBlockfrostDatumCbor,
+  type BfAmount,
+  type BfUtxo,
+  type BlockfrostConfig,
+} from "./blockfrost.ts";
 
 export type KupoConfig = {
   baseUrl: string;
@@ -218,28 +223,36 @@ export async function fetchKupoDatum(
   cfg: KupoConfig,
   hash: string,
   cache: Map<string, string | null>,
+  bfCfg?: BlockfrostConfig | null,
 ): Promise<string | null> {
   if (cache.has(hash)) return cache.get(hash) ?? null;
+  let datum: string | null = null;
   try {
     const body = await kupoGet<unknown>(cfg, `/datums/${hash}`, null, DATUM_MS);
-    const datum = datumFromKupoBody(body);
-    cache.set(hash, datum);
-    return datum;
+    datum = datumFromKupoBody(body);
   } catch (err) {
     if (isRetryableKupoError(err)) throw err;
-    cache.set(hash, null);
-    return null;
   }
+  if (!datum && bfCfg) {
+    try {
+      datum = await fetchBlockfrostDatumCbor(bfCfg, hash);
+    } catch {
+      datum = null;
+    }
+  }
+  cache.set(hash, datum);
+  return datum;
 }
 
 export async function resolveMatchDatum(
   cfg: KupoConfig,
   match: KupoMatch,
   cache: Map<string, string | null>,
+  bfCfg?: BlockfrostConfig | null,
 ): Promise<string | null> {
   if (match.datum) return match.datum;
   if (!match.datum_hash) return null;
-  return fetchKupoDatum(cfg, match.datum_hash, cache);
+  return fetchKupoDatum(cfg, match.datum_hash, cache, bfCfg);
 }
 
 function isTimeoutLike(err: unknown): boolean {
@@ -338,7 +351,11 @@ export async function fetchSpentWindow(
   return page.matches;
 }
 
-export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Promise<BfUtxo[]> {
+export async function matchesToUtxos(
+  cfg: KupoConfig,
+  matches: KupoMatch[],
+  bfCfg?: BlockfrostConfig | null,
+): Promise<BfUtxo[]> {
   const cache = new Map<string, string | null>();
   const utxos: BfUtxo[] = new Array(matches.length);
   let index = 0;
@@ -349,7 +366,7 @@ export async function matchesToUtxos(cfg: KupoConfig, matches: KupoMatch[]): Pro
       if (current >= matches.length) return;
       const match = matches[current]!;
       try {
-        const datum = await resolveMatchDatum(cfg, match, cache);
+        const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
         utxos[current] = matchToBfUtxo(match, datum);
       } catch (err) {
         if (isRetryableKupoError(err)) throw err;

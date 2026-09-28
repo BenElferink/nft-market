@@ -7,8 +7,10 @@ import {
   askRedeemer,
   bidDatum,
   bidRedeemer,
+  decodeEscrowListingDatum,
   parseAskDatum,
   parseBidDatum,
+  parseEscrowListingDatum,
 } from "./plutus-data.ts";
 
 const seller = "aa".repeat(28);
@@ -75,5 +77,27 @@ describe("marketplace CBOR datums", () => {
     expect(mapped.price).toBe("42000000");
     expect(mapped.payouts?.[0]?.amount).toBe("42000000");
     expect(mapped.owner).toMatch(/^addr/);
+  });
+
+  it("round-trips Flipr / CNFT.io escrow listing datums", () => {
+    const encoded = new Data.Constr({
+      index: 0n,
+      fields: [
+        hexToBytes(seller),
+        33_000_000n,
+        hexToBytes(policy),
+        hexToBytes(name),
+        hexToBytes(seller),
+        0n,
+      ],
+    });
+    const hex = Data.toCBORHex(encoded);
+    expect(parseEscrowListingDatum(Data.fromCBORHex(hex))).toEqual({
+      sellerVkh: seller,
+      price: 33_000_000n,
+      policyId: policy,
+      assetName: name,
+    });
+    expect(decodeEscrowListingDatum(hex)?.price).toBe(33_000_000n);
   });
 });

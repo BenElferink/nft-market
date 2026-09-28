@@ -7,6 +7,7 @@ import {
   classifySpend,
   listingFromUtxo,
   saleFromListing,
+  type BlockfrostConfig,
 } from "./blockfrost.ts";
 import {
   applyAssetCache,
@@ -20,7 +21,7 @@ import {
   policiesFromMatches,
   txUtxosFromMatches,
 } from "./catalog-sync.ts";
-import { marketWatchAddresses, kupoConfig } from "./config.ts";
+import { marketWatchAddresses, indexerConfig, kupoConfig } from "./config.ts";
 import { derivedCollectionMedia, derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
 import {
   advanceDiscoverCursor,
@@ -274,6 +275,7 @@ export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Prom
   const chain = jobChain(job);
   if (!chainIndexerReady(chain)) return { type: "skipped" };
   const cfg = kupoConfig();
+  const bfCfg = indexerConfig();
   if (chain === "cardano" && !cfg) return { type: "skipped" };
   switch (job.type) {
     case "discover-address":
@@ -281,13 +283,13 @@ export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Prom
     case "refresh-policies":
       return refreshPolicies(cfg!, job, enqueue);
     case "sync-policy":
-      return syncPolicy(cfg!, job, enqueue);
+      return syncPolicy(cfg!, bfCfg, job, enqueue);
     case "scan-listings":
-      return scanListings(cfg!, job, enqueue);
+      return scanListings(cfg!, bfCfg, job, enqueue);
     case "scan-sales":
-      return scanSales(cfg!, job, enqueue);
+      return scanSales(cfg!, bfCfg, job, enqueue);
     case "scan-activity":
-      return scanActivity(cfg!, job, enqueue);
+      return scanActivity(cfg!, bfCfg, job, enqueue);
     case "rollup":
       return rollup(job);
   }
@@ -553,6 +555,7 @@ async function refreshPolicies(
 
 async function syncPolicy(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   job: Extract<IndexerJob, { type: "sync-policy" }>,
   enqueue: Enqueue,
 ): Promise<IndexerJobResult> {
@@ -599,9 +602,9 @@ async function syncPolicy(
           (key) => unitFromKupoAssetKey(key).toLowerCase() === unit,
         ),
       ) ?? page.matches[0];
-    const datum = match ? await resolveMatchDatum(cfg, match, cache) : null;
+    const datum = match ? await resolveMatchDatum(cfg, match, cache, bfCfg) : null;
     const meta = metadataFromKupoDatum(datum);
-    const sibling = await cip68SiblingMeta(unit, page.matches, cache, cfg);
+    const sibling = await cip68SiblingMeta(unit, page.matches, cache, cfg, bfCfg);
     drafts.push({
       unit,
       meta: preferMetadata(meta, sibling),
@@ -715,6 +718,7 @@ async function cip68SiblingMeta(
   matches: KupoMatchLike[],
   cache: Map<string, string | null>,
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
 ): Promise<ReturnType<typeof metadataFromKupoDatum>> {
   const name = unit.slice(56);
   if (cip67Label(name) !== 222) return {};
@@ -725,7 +729,7 @@ async function cip68SiblingMeta(
     ),
   );
   if (!match) return {};
-  const datum = await resolveMatchDatum(cfg, match, cache);
+  const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
   return metadataFromKupoDatum(datum);
 }
 
@@ -821,6 +825,7 @@ async function decorateEvents(events: MarketEvent[], chain: ChainId): Promise<Ma
 
 async function spendObservation(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   txHash: string,
   inputs: KupoMatch[],
   cache: Map<string, string | null>,
@@ -832,7 +837,7 @@ async function spendObservation(
   const spentListings: SpendObservation["spentListings"] = [];
   const spentOffers: SpendObservation["spentOffers"] = [];
   for (const match of inputs) {
-    const datum = await resolveMatchDatum(cfg, match, cache);
+    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
     const decoded = decodeListingMatch(match, match.address, datum);
     const postedAt = slotToIso(match.created_at?.slot_no, network);
     if (decoded.listing) spentListings.push({ ...decoded.listing, postedAt });
@@ -843,7 +848,7 @@ async function spendObservation(
   const outputs: TxOutput[] = [];
   for (const match of page.matches) {
     outputs.push(txOutput(match));
-    const datum = await resolveMatchDatum(cfg, match, cache);
+    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
     const decoded = decodeListingMatch(match, match.address, datum);
     if (decoded.listing) createdListings.push(decoded.listing);
     if (decoded.offer?.policyId) createdOffers.push(decoded.offer);
@@ -862,6 +867,7 @@ async function spendObservation(
 
 async function recordSpendActivity(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   matches: KupoMatch[],
   chain: ChainId,
 ): Promise<void> {
@@ -877,7 +883,7 @@ async function recordSpendActivity(
   const cache = new Map<string, string | null>();
   const events: MarketEvent[] = [];
   for (const [txHash, inputs] of groups) {
-    const observation = await spendObservation(cfg, txHash, inputs, cache, network);
+    const observation = await spendObservation(cfg, bfCfg, txHash, inputs, cache, network);
     if (!observation) continue;
     events.push(...eventsFromSpend(observation));
   }
@@ -887,6 +893,7 @@ async function recordSpendActivity(
 
 async function scanListings(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   job: Extract<IndexerJob, { type: "scan-listings" }>,
   enqueue: Enqueue,
 ): Promise<IndexerJobResult> {
@@ -908,7 +915,7 @@ async function scanListings(
     createdBefore,
   });
   const matches = page.matches;
-  const utxos = await matchesToUtxos(cfg, matches);
+  const utxos = await matchesToUtxos(cfg, matches, bfCfg);
   const listings: Listing[] = [];
   const offers: Offer[] = [];
   for (const utxo of utxos) {
@@ -959,6 +966,7 @@ async function scanListings(
 
 async function scanSales(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   job: Extract<IndexerJob, { type: "scan-sales" }>,
   enqueue: Enqueue,
 ): Promise<IndexerJobResult> {
@@ -985,7 +993,7 @@ async function scanSales(
     const slot = match.spent_at?.slot_no ?? 0;
     if (slot > maxSlot) maxSlot = slot;
     const spendTx = match.spent_at?.transaction_id;
-    const datum = await resolveMatchDatum(cfg, match, cache);
+    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
     const decoded = decodeListingMatch(match, job.address, datum);
     if (!decoded.listing) continue;
     if (!spendTx) continue;
@@ -1007,7 +1015,7 @@ async function scanSales(
     }
     await ensureCollections(fresh.map((sale) => ({ policyId: sale.collectionPolicyId, chain, sale })));
   }
-  await recordSpendActivity(cfg, spent, chain);
+  await recordSpendActivity(cfg, bfCfg, spent, chain);
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(to, tip);
   if (caughtUp) {
@@ -1028,6 +1036,7 @@ async function scanSales(
 
 async function scanActivity(
   cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
   job: Extract<IndexerJob, { type: "scan-activity" }>,
   enqueue: Enqueue,
 ): Promise<IndexerJobResult> {
@@ -1046,7 +1055,7 @@ async function scanActivity(
   const from = spentAfter > 1 ? spentAfter : Math.max(1, cursor.activityByAddress?.[job.address] ?? 1);
   const to = from + MARKET_SLOT_WINDOW;
   const matches = await fetchSpentWindow(cfg, job.address, from, to);
-  await recordSpendActivity(cfg, matches, chain);
+  await recordSpendActivity(cfg, bfCfg, matches, chain);
   const latest = (await fetchIndexCursor(chain)) ?? cursor;
   await persistIndexCursor(
     {

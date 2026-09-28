@@ -11,6 +11,18 @@ export type BlockfrostConfig = {
 
 const BF_TIMEOUT_MS = 8_000;
 
+type BfDatumCbor = { cbor?: string };
+
+/** Datum CBOR by hash when Kupo has not indexed the body yet. */
+export async function fetchBlockfrostDatumCbor(
+  cfg: BlockfrostConfig,
+  hash: string,
+): Promise<string | null> {
+  const body = await bf<BfDatumCbor | null>(cfg, `/scripts/datum/${hash}/cbor`, null);
+  const cbor = body?.cbor?.trim();
+  return cbor || null;
+}
+
 export async function bf<T>(cfg: BlockfrostConfig, path: string, empty: T): Promise<T> {
   const res = await fetch(`${cfg.baseUrl}${path}`, {
     headers: { project_id: cfg.projectId },

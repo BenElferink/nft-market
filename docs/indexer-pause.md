@@ -87,6 +87,14 @@ pnpm exec tsx packages/indexer/src/audit-firestore.ts
 
 Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`) from `.env` or Vercel. The script prints JSON: asset/collection counts, home rollup vs DB listing totals, `assetCount` mismatches, and pause run state (leases, cursors). It is read-only.
 
+After deploying the datum-resolution fix, re-decode suspect marketplace listings in production:
+
+```bash
+pnpm exec tsx packages/indexer/src/repair-listing-prices.ts
+```
+
+By default this targets Flipr, CNFT.io, Genesis House, and Tokhun listings under 5 ₳ (likely min-ADA fallbacks). Pass `--all` to re-decode every listing for those venues. Use `--dry-run` to preview changes without writing Firestore.
+
 ---
 
 ## Notes

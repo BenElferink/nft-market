@@ -76,6 +76,31 @@ export const bidRedeemer = {
   accept: () => constr(2, []),
 };
 
+export type EscrowListingDatumFields = {
+  sellerVkh: string;
+  price: bigint;
+  policyId: string;
+  assetName: string;
+};
+
+/** Flipr / CNFT.io listing datum: Constr 0 [seller, price, policy, name, seller, reserved]. */
+export function parseEscrowListingDatum(data: Data.Data): EscrowListingDatumFields | null {
+  const body = asConstr(data);
+  if (!body || body.index !== 0n || body.fields.length < 4) return null;
+  const sellerVkh = hexField(body.fields[0]!);
+  const price = asInt(body.fields[1]!);
+  const policyId = hexField(body.fields[2]!);
+  const assetName = hexField(body.fields[3]!);
+  if (!sellerVkh || price == null || price <= 0n || !policyId || assetName == null) return null;
+  return { sellerVkh, price, policyId, assetName };
+}
+
+export function decodeEscrowListingDatum(raw: unknown): EscrowListingDatumFields | null {
+  if (typeof raw !== "string") return null;
+  const data = datumFromCborHex(raw);
+  return data ? parseEscrowListingDatum(data) : null;
+}
+
 export function parseAskDatum(data: Data.Data): AskDatumFields | null {
   const body = asConstr(data);
   if (!body || body.index !== 0n || body.fields.length !== 4) return null;
