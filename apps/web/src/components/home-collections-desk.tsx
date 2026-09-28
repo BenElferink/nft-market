@@ -52,14 +52,14 @@ export function HomeCollectionsDesk({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link href="/collections" className="hidden text-sm text-muted hover:text-foreground sm:inline">
+            All
+          </Link>
           <FilterButton
             onClick={() => setFiltersOpen(true)}
             activeCount={activeFilters}
             testId="home-collections-filters-open"
           />
-          <Link href="/collections" className="hidden text-sm text-muted hover:text-foreground sm:inline">
-            All
-          </Link>
         </div>
       </div>
 
