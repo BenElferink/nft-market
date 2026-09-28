@@ -223,6 +223,20 @@ function numPrice(lovelace: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export function listedAtFromDoc(
+  data: Pick<ListingDoc, "listedAt" | "listedAtMs">,
+): string | undefined {
+  if (data.listedAt) return data.listedAt;
+  if (Number.isFinite(data.listedAtMs)) return new Date(data.listedAtMs).toISOString();
+  return undefined;
+}
+
+export function soldAtFromDoc(data: Pick<SaleDoc, "soldAt" | "soldAtMs">): string | undefined {
+  if (data.soldAt) return data.soldAt;
+  if (Number.isFinite(data.soldAtMs)) return new Date(data.soldAtMs).toISOString();
+  return undefined;
+}
+
 export function listingDocFrom(
   listing: Listing,
   runId: string,
@@ -231,16 +245,19 @@ export function listingDocFrom(
   const listedAtMs = listing.listedAt
     ? Date.parse(listing.listedAt)
     : Date.now();
+  const normalizedMs = Number.isFinite(listedAtMs) ? listedAtMs : Date.now();
+  const listedAt = listing.listedAt ?? new Date(normalizedMs).toISOString();
   const chain = resolveChain(listing.chain);
   const stake = chain === "cardano" ? sellerStakeOf(listing.seller) : undefined;
   return jsonClone({
     ...listing,
+    listedAt,
     chain,
     runId,
     unit: listing.asset.unit,
     needsMeta,
     priceNum: numPrice(listing.priceLovelace),
-    listedAtMs: Number.isFinite(listedAtMs) ? listedAtMs : Date.now(),
+    listedAtMs: normalizedMs,
     ...(stake ? { sellerStake: stake } : {}),
   });
 }
@@ -255,7 +272,28 @@ export function listingFromDoc(data: ListingDoc): Listing {
     sellerStake: _s,
     ...listing
   } = data;
+  const listedAt = listedAtFromDoc(data);
+  if (listedAt) listing.listedAt = listedAt;
   return listing;
+}
+
+async function hydrateListingListedAt(listings: Listing[]): Promise<Listing[]> {
+  const missing = listings.filter((listing) => !listing.listedAt);
+  if (missing.length === 0) return listings;
+  const docs = await fetchListingDocs(missing.map((listing) => listing.id));
+  if (docs.size === 0) return listings;
+  return listings.map((listing) => {
+    if (listing.listedAt) return listing;
+    const doc = docs.get(listing.id);
+    const listedAt = doc ? listedAtFromDoc(doc) : undefined;
+    return listedAt ? { ...listing, listedAt } : listing;
+  });
+}
+
+async function hydrateHome(home: HomeRollup): Promise<HomeRollup> {
+  const listings = await hydrateListingListedAt(home.listings);
+  if (listings === home.listings) return home;
+  return { ...home, listings };
 }
 
 function offerFromDoc(data: OfferDoc): Offer {
@@ -264,7 +302,9 @@ function offerFromDoc(data: OfferDoc): Offer {
 }
 
 function saleFromDoc(data: SaleDoc): Sale {
-  const { unit: _u, soldAtMs: _s, ...sale } = data;
+  const { unit: _u, soldAtMs: _m, ...sale } = data;
+  const soldAt = soldAtFromDoc(data);
+  if (soldAt) sale.soldAt = soldAt;
   return sale;
 }
 
@@ -282,12 +322,102 @@ function offerDocFrom(offer: Offer, runId: string): OfferDoc {
 
 function saleDocFrom(sale: Sale): SaleDoc {
   const soldAtMs = Date.parse(sale.soldAt);
+  const normalizedMs = Number.isFinite(soldAtMs) ? soldAtMs : Date.now();
+  const soldAt = sale.soldAt && Number.isFinite(soldAtMs)
+    ? sale.soldAt
+    : new Date(normalizedMs).toISOString();
   return jsonClone({
     ...sale,
+    soldAt,
     chain: resolveChain(sale.chain),
     unit: sale.asset.unit,
-    soldAtMs: Number.isFinite(soldAtMs) ? soldAtMs : Date.now(),
+    soldAtMs: normalizedMs,
   });
+}
+
+export type TimestampBackfillStats = {
+  scanned: number;
+  updated: number;
+  skipped: number;
+};
+
+async function backfillTimestampField(
+  collection: string,
+  field: "listedAt" | "soldAt",
+  msField: "listedAtMs" | "soldAtMs",
+  resolveValue: (data: Record<string, unknown>) => string | undefined,
+  dryRun: boolean,
+): Promise<TimestampBackfillStats> {
+  const db = await firestore();
+  const stats: TimestampBackfillStats = { scanned: 0, updated: 0, skipped: 0 };
+  if (!db) return stats;
+
+  const pageSize = 500;
+  let cursor: QueryDocumentSnapshot | undefined;
+  const pending: Array<{ ref: QueryDocumentSnapshot["ref"]; value: string }> = [];
+
+  async function flush(): Promise<void> {
+    if (pending.length === 0) return;
+    const patches = pending.splice(0, pending.length);
+    stats.updated += patches.length;
+    if (dryRun) return;
+    await commitChunks(patches, (writeBatch, patch) => {
+      writeBatch.update(patch.ref, { [field]: patch.value });
+    });
+  }
+
+  while (true) {
+    let query = db.collection(collection).orderBy("__name__").limit(pageSize);
+    if (cursor) query = query.startAfter(cursor);
+    const snap = await query.get();
+    if (snap.empty) break;
+
+    for (const doc of snap.docs) {
+      stats.scanned += 1;
+      const data = doc.data() as Record<string, unknown>;
+      if (typeof data[field] === "string" && data[field]) {
+        stats.skipped += 1;
+        continue;
+      }
+      const value = resolveValue(data);
+      if (!value) {
+        stats.skipped += 1;
+        continue;
+      }
+      if (typeof data[msField] !== "number" || !Number.isFinite(data[msField])) {
+        stats.skipped += 1;
+        continue;
+      }
+      pending.push({ ref: doc.ref, value });
+      if (pending.length >= FIRESTORE_BATCH) await flush();
+    }
+
+    if (snap.size < pageSize) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+
+  await flush();
+  return stats;
+}
+
+export async function backfillListingListedAt(dryRun = false): Promise<TimestampBackfillStats> {
+  return backfillTimestampField(
+    LISTINGS,
+    "listedAt",
+    "listedAtMs",
+    (data) => listedAtFromDoc(data as Pick<ListingDoc, "listedAt" | "listedAtMs">),
+    dryRun,
+  );
+}
+
+export async function backfillSaleSoldAt(dryRun = false): Promise<TimestampBackfillStats> {
+  return backfillTimestampField(
+    SALES,
+    "soldAt",
+    "soldAtMs",
+    (data) => soldAtFromDoc(data as Pick<SaleDoc, "soldAt" | "soldAtMs">),
+    dryRun,
+  );
 }
 
 async function commitChunks<T>(
@@ -1614,12 +1744,12 @@ export async function fetchHome(): Promise<HomeRollup | null> {
     LIVE_CHAINS.map((chain) => fetchChainHome(chain)),
   );
   const present = parts.filter((part): part is HomeRollup => Boolean(part));
-  if (present.length) return mergeHomeRollups(present);
+  if (present.length) return hydrateHome(mergeHomeRollups(present));
   const db = await firestore();
   if (!db) return null;
   const snap = await db.collection(INDEX).doc("home").get();
   if (!snap.exists) return null;
-  return snap.data() as HomeRollup;
+  return hydrateHome(snap.data() as HomeRollup);
 }
 
 export async function fetchRun(chain?: ChainId): Promise<IndexRun | null> {

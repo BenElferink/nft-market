@@ -102,6 +102,19 @@ pnpm exec tsx packages/indexer/src/repair-listing-prices.ts --dry-run
 
 By default this re-scans unspent UTxOs at each affected venue address. Pass `--repair-existing` to also update/delete stored rows under 5 ₳ for those venues.
 
+After deploying the `listedAt` / `soldAt` read-path fix, backfill existing Firestore rows (requires Firebase admin env from `.env` or Vercel):
+
+```bash
+# Preview counts
+pnpm indexer:repair-listed-at -- --dry-run
+
+# Backfill listings + sales, then refresh index/home
+pnpm indexer:repair-listed-at
+
+# Listings only (live listing cards)
+pnpm indexer:repair-listed-at -- --listings-only
+```
+
 ---
 
 ## Notes

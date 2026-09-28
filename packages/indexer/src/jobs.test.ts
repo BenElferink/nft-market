@@ -86,6 +86,49 @@ describe("listing docs", () => {
     expect(doc.sellerStake).toBe("stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y");
     expect(listingFromDoc(doc).id).toBe(listing.id);
     expect(listingFromDoc(doc).priceLovelace).toBe("40000000");
+    expect(listingFromDoc(doc).listedAt).toBe(listing.listedAt);
+  });
+
+  it("writes listedAt when building a doc without the string field", () => {
+    const doc = listingDocFrom(
+      {
+        id: "jpg-v3:aa#1",
+        venue: "jpg-v3",
+        chain: "cardano",
+        utxo: { txHash: "aa", index: 1 },
+        asset: { policyId: "p".repeat(56), assetName: "01", unit: `${"p".repeat(56)}01` },
+        name: "Bud",
+        image: "",
+        priceLovelace: "40000000",
+        seller: DEFAULT_COLLECTION_OWNER,
+        collectionPolicyId: "p".repeat(56),
+      },
+      "run-1",
+      false,
+    );
+    expect(doc.listedAt).toBe(new Date(doc.listedAtMs).toISOString());
+    expect(listingFromDoc(doc).listedAt).toBe(doc.listedAt);
+  });
+
+  it("reconstructs listedAt from listedAtMs when the string field is missing", () => {
+    const doc = listingDocFrom(
+      {
+        id: "jpg-v3:aa#1",
+        venue: "jpg-v3",
+        chain: "cardano",
+        utxo: { txHash: "aa", index: 1 },
+        asset: { policyId: "p".repeat(56), assetName: "01", unit: `${"p".repeat(56)}01` },
+        name: "Bud",
+        image: "",
+        priceLovelace: "40000000",
+        seller: DEFAULT_COLLECTION_OWNER,
+        collectionPolicyId: "p".repeat(56),
+      },
+      "run-1",
+      false,
+    );
+    delete doc.listedAt;
+    expect(listingFromDoc(doc).listedAt).toBe(new Date(doc.listedAtMs).toISOString());
   });
 });
 

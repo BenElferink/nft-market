@@ -17,6 +17,7 @@
     "contracts:build": "cd packages/contracts && aiken build",
     "indexer": "pnpm --filter @aggro/indexer start",
     "indexer:once": "INDEXER_ONCE=1 pnpm --filter @aggro/indexer start",
+    "indexer:repair-listed-at": "pnpm exec tsx packages/indexer/src/repair-listed-at.ts",
     "check:no-mesh": "node scripts/check-no-mesh.mjs"
   },
   "devDependencies": {
