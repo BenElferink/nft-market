@@ -202,22 +202,37 @@ async function resyncVenueListings(
     const venue = venueFromAddress(address);
     if (!venue || !REPAIR_VENUES.includes(venue)) continue;
     const matches = await fetchUnspentMatches(kupo, address);
-    const utxos = await matchesToUtxos(kupo, matches, bfCfg);
-    const listings: Listing[] = [];
-    for (const utxo of utxos) {
-      const decoded = listingFromUtxo(utxo, address);
-      if (decoded.listing) listings.push({ ...decoded.listing, chain: "cardano" });
-    }
-    if (!dryRun) {
-      await persistDecodedListings(listings, runId, false);
-    }
-    for (const listing of listings) {
-      results.push({
-        id: listing.id,
-        venue: listing.venue,
-        action: "inserted",
-        afterAda: Number(listing.priceLovelace) / 1e6,
-      });
+    const batchSize = 200;
+    let decodedCount = 0;
+    for (let offset = 0; offset < matches.length; offset += batchSize) {
+      const slice = matches.slice(offset, offset + batchSize);
+      const utxos = await matchesToUtxos(kupo, slice, bfCfg, 3);
+      const listings: Listing[] = [];
+      for (const utxo of utxos) {
+        const decoded = listingFromUtxo(utxo, address);
+        if (decoded.listing) listings.push({ ...decoded.listing, chain: "cardano" });
+      }
+      decodedCount += listings.length;
+      if (!dryRun && listings.length) {
+        await persistDecodedListings(listings, runId, false);
+      }
+      for (const listing of listings) {
+        results.push({
+          id: listing.id,
+          venue: listing.venue,
+          action: "inserted",
+          afterAda: Number(listing.priceLovelace) / 1e6,
+        });
+      }
+      console.log(
+        JSON.stringify({
+          phase: "resync",
+          address: address.slice(0, 24),
+          venue,
+          progress: `${Math.min(offset + batchSize, matches.length)}/${matches.length}`,
+          batchDecoded: listings.length,
+        }),
+      );
     }
     console.log(
       JSON.stringify({
@@ -225,7 +240,7 @@ async function resyncVenueListings(
         address: address.slice(0, 24),
         venue,
         unspent: matches.length,
-        decoded: listings.length,
+        decoded: decodedCount,
       }),
     );
   }

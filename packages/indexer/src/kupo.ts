@@ -231,7 +231,7 @@ export async function fetchKupoDatum(
     const body = await kupoGet<unknown>(cfg, `/datums/${hash}`, null, DATUM_MS);
     datum = datumFromKupoBody(body);
   } catch (err) {
-    if (isRetryableKupoError(err)) throw err;
+    if (isRetryableKupoError(err) && !isKupoStatus(err, [429])) throw err;
   }
   if (!datum && bfCfg) {
     try {
@@ -355,11 +355,12 @@ export async function matchesToUtxos(
   cfg: KupoConfig,
   matches: KupoMatch[],
   bfCfg?: BlockfrostConfig | null,
+  concurrency = 16,
 ): Promise<BfUtxo[]> {
   const cache = new Map<string, string | null>();
   const utxos: BfUtxo[] = new Array(matches.length);
   let index = 0;
-  const workers = Array.from({ length: Math.min(16, Math.max(1, matches.length)) }, async () => {
+  const workers = Array.from({ length: Math.min(concurrency, Math.max(1, matches.length)) }, async () => {
     for (;;) {
       const current = index;
       index += 1;
