@@ -1,7 +1,15 @@
 "use client";
 
+import { useMemo } from "react";
 import type { Venue } from "@aggro/types";
 import { VENUE_LABEL, VENUE_ORDER, matchesVenue } from "@aggro/types";
+import { ToolSelect } from "@/components/desk-tools";
+
+const ALL_VENUES = "all";
+
+function venueValue(value?: Venue): string {
+  return value ?? ALL_VENUES;
+}
 
 export function VenueFilter({
   value,
@@ -9,7 +17,7 @@ export function VenueFilter({
   venues = VENUE_ORDER,
   testId = "venue-filter",
   label = "Venue",
-  className = "seg shrink-0",
+  className = "shrink-0",
 }: {
   value?: Venue;
   onChange: (venue?: Venue) => void;
@@ -18,31 +26,23 @@ export function VenueFilter({
   label?: string;
   className?: string;
 }) {
+  const options = useMemo(
+    () => [
+      { value: ALL_VENUES, label: "All" },
+      ...venues.map((venue) => ({ value: venue, label: VENUE_LABEL[venue] })),
+    ],
+    [venues],
+  );
+
   return (
-    <div className={className} role="radiogroup" aria-label={label} data-testid={testId}>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={!value}
-        data-active={!value}
-        data-testid={`${testId}-all`}
-        onClick={() => onChange(undefined)}
-      >
-        All
-      </button>
-      {venues.map((venue) => (
-        <button
-          key={venue}
-          type="button"
-          role="radio"
-          aria-checked={value === venue}
-          data-active={value === venue}
-          data-testid={`${testId}-${venue}`}
-          onClick={() => onChange(venue)}
-        >
-          {VENUE_LABEL[venue]}
-        </button>
-      ))}
+    <div className={className} data-testid={`${testId}-wrap`}>
+      <ToolSelect
+        label={label}
+        value={venueValue(value)}
+        onChange={(next) => onChange(next === ALL_VENUES ? undefined : (next as Venue))}
+        options={options}
+        testId={testId}
+      />
     </div>
   );
 }
