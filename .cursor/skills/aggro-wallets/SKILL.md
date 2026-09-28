@@ -27,6 +27,10 @@ Same-stake sibling that is **not** in CIP-30: `ownAccount` true, `isSeller` fals
 
 `listingAccess`: `ownAccount` ← `identitySameAccount`; `isSeller` ← `controlsPayment`. Spend actions require `isSeller`.
 
+Button ownership on cards uses the connected CIP-30 balance (`session.heldUnits`, quantity 1 only). A held NFT can be listed and cannot be bought or carted. A listed ask is not in that balance: unlist / migrate / update-price still require `controlsPayment` on `listing.seller`. Do not look up every asset's holder to decide those buttons.
+
+The asset page displays the current holder with one request, `GET /api/asset/[chain]/[unit]/owner` (Kupo asset pattern, then Blockfrost `/assets/{unit}/addresses`). That result is not written to the index. The indexed seller is only the fallback when the lookup misses.
+
 Offer **place** blocks `identitySameAccount` with the listing seller (cannot bid on your own NFT from another payment addr). Offer **cancel** requires `controlsPayment` on `offer.offeror`.
 
 ## Routes and lookup

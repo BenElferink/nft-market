@@ -97,6 +97,11 @@ export function ListingCard({
               Soon
             </button>
           ) : null}
+          {access.canList ? (
+            <Link href={href} className="btn-primary px-2.5 py-1 text-xs" title="This wallet holds this asset">
+              List
+            </Link>
+          ) : null}
           {listed && access.canUnlist ? (
             <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
               Unlist

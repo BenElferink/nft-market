@@ -40,27 +40,15 @@ const offer: Offer = {
 
 const royalty = { bps: 500n, address: "addr_royalty" };
 
-function mockHoldings(assets: unknown[] = []) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue({
-      json: async () => ({
-        assets,
-        addresses: ["addr_alex"],
-        stakeAddress: null,
-      }),
-    }),
-  );
-}
-
 function renderOffers(
   address: string | null = null,
   chain: "cardano" | null = null,
   listingOverride: Listing = listing,
+  heldUnits?: readonly string[],
 ) {
   return render(
     <ToastProvider>
-      <MockWalletSession address={address} chain={chain}>
+      <MockWalletSession address={address} chain={chain} heldUnits={heldUnits}>
         <AssetOffers listing={listingOverride} offers={[offer]} royalty={royalty} />
       </MockWalletSession>
     </ToastProvider>,
@@ -90,7 +78,6 @@ describe("AssetOffers", () => {
   });
 
   it("lets the connected holder accept or reject, and hides the bid form", async () => {
-    mockHoldings();
     renderOffers("addr_seller", "cardano");
     expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
@@ -112,7 +99,6 @@ describe("AssetOffers", () => {
   });
 
   it("lets the offeror cancel their own bid", async () => {
-    mockHoldings();
     renderOffers("addr_offeror", "cardano");
     expect(screen.getByTestId("offer-form")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("btn-down");
@@ -159,15 +145,7 @@ describe("AssetOffers", () => {
   });
 
   it("lets the buyer accept remaining offers after taking the NFT off the listing contract", async () => {
-    mockHoldings([
-      {
-        unit: listing.asset.unit,
-        policyId: listing.asset.policyId,
-        assetName: listing.asset.assetName,
-        name: "Alpha",
-      },
-    ]);
-    renderOffers("addr_alex", "cardano");
+    renderOffers("addr_alex", "cardano", listing, [listing.asset.unit]);
     expect(await screen.findByRole("button", { name: "Accept" })).toBeInTheDocument();
     expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
@@ -176,7 +154,6 @@ describe("AssetOffers", () => {
   });
 
   it("does not let the listing script accept, even if it currently holds the UTxO", async () => {
-    mockHoldings();
     renderOffers("addr_alex", "cardano", { ...listing, seller: VENUE_ADDRESSES["jpg-v3"] });
     expect(screen.getByTestId("offer-form")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();

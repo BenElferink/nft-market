@@ -36,7 +36,7 @@ import { OfferRowActions } from "@/components/offer-row-actions";
 import { listingAccessForSession } from "@/lib/listing-access";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
-import { sessionHoldsPolicyNft, useSessionHoldings } from "@/lib/session-holdings";
+import { sessionHoldsPolicy } from "@/lib/wallet-balance";
 import { ChainBadge } from "@/components/venue-badge";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForCollection } from "@/lib/offers";
@@ -78,9 +78,8 @@ export function CollectionDesk({
   const session = useWalletSession();
   const identity = sessionIdentity(session);
   const royalty = policyRoyalty(collection);
-  const holdings = useSessionHoldings(collection.chain);
   const fillListing = listings.find((item) => listingAccessForSession(item, session).isSeller);
-  const holdsPolicyNft = sessionHoldsPolicyNft(holdings, collection.policyId);
+  const holdsPolicyNft = sessionHoldsPolicy(session.heldUnits, collection.policyId);
   const canFillOffers = sessionCanFillOffer({
     identity,
     connectedChain: session.connectedChain,

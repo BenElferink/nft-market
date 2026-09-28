@@ -21,6 +21,8 @@ export {
   collectionByPolicy,
 } from "./store.ts";
 export { loadAssetPage } from "./asset-load.ts";
+export { loadFavoriteAssets, chooseFavoriteListing, dedupeFavorites, FAVORITE_LIMIT } from "./favorites.ts";
+export type { FavoriteRef } from "./favorites.ts";
 export {
   firebaseConfigured,
   persistMediaObject,
@@ -39,7 +41,14 @@ export { runIndexer } from "./run.ts";
 export { indexFromKupo } from "./kupo-index.ts";
 export type { KupoIndexResult } from "./kupo-index.ts";
 export { kupoConfig, marketWatchAddresses } from "./config.ts";
-export { fetchUnspentMatches, amountFromKupoValue } from "./kupo.ts";
+export {
+  fetchMatches,
+  fetchUnspentMatches,
+  matchesToUtxos,
+  amountFromKupoValue,
+  unitFromKupoAssetKey,
+} from "./kupo.ts";
+export type { KupoMatch, KupoValue } from "./kupo.ts";
 export { catalogActivity, activityForAsset, activityForCollection, assetMarketStory, formatAgo } from "./activity.ts";
 export { loadCollectionActivity, loadGlobalActivity } from "./collection-activity.ts";
 export type { ActivityEvent, ActivityKind, AssetMarketStory } from "./activity.ts";

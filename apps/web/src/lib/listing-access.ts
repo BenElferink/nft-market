@@ -13,6 +13,7 @@ import {
   venueCan,
 } from "@aggro/types";
 import { walletOwnerAddress } from "@/lib/asset-owner";
+import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import {
   controlsPayment,
   identityFromAddresses,
@@ -37,6 +38,7 @@ export type ListingAccess = {
   canUnlist: boolean;
   canMigrate: boolean;
   canUpdatePrice: boolean;
+  canList: boolean;
   canCart: boolean;
   reason: "guest" | "seller" | "buyer" | "wrong-chain" | "soon";
 };
@@ -44,7 +46,7 @@ export type ListingAccess = {
 type ListingKey = Pick<Listing, "seller" | "venue"> & {
   chain?: ChainId;
   priceLovelace?: string;
-  asset?: Pick<Listing["asset"], "quantity">;
+  asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
 };
 
 function tradeFlags(listing: ListingKey) {
@@ -75,6 +77,8 @@ export function listingAccess(opts: {
   connectedAddresses?: string[];
   connectedChain?: ChainId | null;
   identity?: WalletIdentity;
+  /** Connected CIP-30 wallet currently holds this NFT (quantity 1). */
+  holdsAsset?: boolean;
 }): ListingAccess {
   const chain = resolveChain(opts.listing.chain);
   // Cardano identity (stake + CIP-30 payment set) does not apply to other UTXO
@@ -91,6 +95,7 @@ export function listingAccess(opts: {
       canUnlist: false,
       canMigrate: false,
       canUpdatePrice: false,
+      canList: false,
       canCart: false,
       reason: "soon",
     };
@@ -122,8 +127,27 @@ export function listingAccess(opts: {
       canUnlist: false,
       canMigrate: false,
       canUpdatePrice: false,
+      canList: false,
       canCart: false,
       reason: "wrong-chain",
+    };
+  }
+
+  if (connected && chainMatch && opts.holdsAsset) {
+    return {
+      chain,
+      isSeller: false,
+      ownAccount: true,
+      chainMatch: true,
+      canBuy: false,
+      canOffer: false,
+      showOffer: false,
+      canUnlist: false,
+      canMigrate: false,
+      canUpdatePrice: false,
+      canList: !flags.burned,
+      canCart: false,
+      reason: "seller",
     };
   }
 
@@ -139,6 +163,7 @@ export function listingAccess(opts: {
       canUnlist: listed && isSeller && venueCan(opts.listing.venue, "unlist"),
       canMigrate: listed && isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
       canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
+      canList: false,
       canCart: false,
       reason: "seller",
     };
@@ -158,6 +183,7 @@ export function listingAccess(opts: {
       canUnlist: false,
       canMigrate: false,
       canUpdatePrice: false,
+      canList: false,
       canCart: listed && flags.buyOk,
       reason: "guest",
     };
@@ -176,6 +202,7 @@ export function listingAccess(opts: {
     canUnlist: false,
     canMigrate: false,
     canUpdatePrice: false,
+    canList: false,
     canCart: listed && flags.buyOk,
     reason: "buyer",
   };
@@ -188,6 +215,7 @@ export function listingAccessForSession(
     stakeAddress?: string | null;
     addresses?: string[];
     connectedChain?: ChainId | null;
+    heldUnits?: ReadonlySet<string>;
   },
 ): ListingAccess {
   return listingAccess({
@@ -196,6 +224,7 @@ export function listingAccessForSession(
     connectedStake: session.stakeAddress,
     connectedAddresses: session.addresses,
     connectedChain: session.connectedChain,
+    holdsAsset: sessionHoldsUnit(session.heldUnits, listing.asset?.unit),
   });
 }
 

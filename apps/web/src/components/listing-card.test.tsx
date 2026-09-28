@@ -4,7 +4,7 @@ import { ListingCard } from "./listing-card";
 import { CartProvider } from "@/lib/cart";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
-import type { Listing } from "@aggro/types";
+import { assetPath, type Listing } from "@aggro/types";
 
 afterEach(cleanup);
 
@@ -136,6 +136,26 @@ describe("ListingCard", () => {
     expect(screen.getByText("Migrate")).toBeInTheDocument();
     expect(screen.queryByText("Buy")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
+  });
+
+  it("offers list instead of buy when the connected wallet holds the nft", () => {
+    render(
+      <ToastProvider>
+        <MockWalletSession address="addr_buyer" chain="cardano" heldUnits={[listing.asset.unit]}>
+          <CartProvider>
+            <ListingCard listing={listing} />
+          </CartProvider>
+        </MockWalletSession>
+      </ToastProvider>,
+    );
+    expect(screen.getByRole("link", { name: "List" })).toHaveAttribute(
+      "href",
+      assetPath(listing.asset.unit, "cardano"),
+    );
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Unlist" })).not.toBeInTheDocument();
   });
 
   it("opens buy from a callback instead of the asset page", () => {

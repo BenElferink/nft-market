@@ -41,6 +41,7 @@ import {
 import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
 import { cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
+import { EMPTY_HELD_UNITS, nftUnitsFromBalance } from "@/lib/wallet-balance";
 import { useClientReady } from "@/lib/use-client-ready";
 
 type WalletSession = {
@@ -55,6 +56,8 @@ type WalletSession = {
   address: string | null;
   stakeAddress: string | null;
   addresses: string[];
+  /** NFT units currently in this CIP-30 balance. Listed NFTs are not included. */
+  heldUnits: ReadonlySet<string>;
   displayName: string | null;
   disconnect: () => void;
   submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
@@ -77,6 +80,7 @@ const GUEST: WalletSession = {
   address: null,
   stakeAddress: null,
   addresses: [],
+  heldUnits: EMPTY_HELD_UNITS,
   displayName: null,
   disconnect: () => {},
   submitIntent: async () => ({ status: "need-wallet" }),
@@ -94,6 +98,7 @@ export function MockWalletSession({
   networkId = null,
   stakeAddress = null,
   addresses,
+  heldUnits,
   submitIntent,
   children,
 }: {
@@ -102,16 +107,23 @@ export function MockWalletSession({
   networkId?: Cip30NetworkId | null;
   stakeAddress?: string | null;
   addresses?: string[];
+  heldUnits?: readonly string[];
   submitIntent?: WalletSession["submitIntent"];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [connectTarget, setConnectTarget] = useState<ChainId>(chain ?? DEFAULT_CHAIN);
+  const heldKey = heldUnits?.join("\n") ?? "";
+  const held = useMemo(
+    () => (heldKey ? new Set(heldKey.split("\n").map((unit) => unit.toLowerCase())) : EMPTY_HELD_UNITS),
+    [heldKey],
+  );
   const value = useMemo<WalletSession>(() => {
     const payment = addresses ?? (address ? [address] : []);
     const stake = stakeAddress ?? (address ? stakeAddressFrom(address) : null);
     return {
       ...GUEST,
+      heldUnits: held,
       open,
       openConnect: (opts) => {
         if (opts?.chain) setConnectTarget(opts.chain);
@@ -139,7 +151,7 @@ export function MockWalletSession({
             stakeAddress: stake,
           })),
     };
-  }, [address, addresses, chain, connectTarget, networkId, open, stakeAddress, submitIntent]);
+  }, [address, addresses, chain, connectTarget, held, networkId, open, stakeAddress, submitIntent]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -220,6 +232,7 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
         address,
         stakeAddress,
         addresses,
+        heldUnits: EMPTY_HELD_UNITS,
         displayName: cardano.displayName,
       };
     }
@@ -230,9 +243,14 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
       address: null,
       stakeAddress: null,
       addresses: [] as string[],
+      heldUnits: EMPTY_HELD_UNITS,
       displayName: null,
     };
   }, [cardano, cip30Addresses, clientReady]);
+  const heldUnits = useMemo(
+    () => (sessionSlice.isConnected ? nftUnitsFromBalance(cardano.balanceDecoded) : EMPTY_HELD_UNITS),
+    [sessionSlice.isConnected, cardano.balanceDecoded],
+  );
 
   const submitIntent = useCallback(
     async (intent: TxIntent) => {
@@ -267,6 +285,7 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
       connectTarget,
       setConnectTarget,
       ...sessionSlice,
+      heldUnits,
     }),
     [
       open,
@@ -280,6 +299,7 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
       connectTarget,
       setConnectTarget,
       sessionSlice,
+      heldUnits,
     ],
   );
 
@@ -484,6 +504,14 @@ export function WalletButton() {
                     onClick={() => setMenu(false)}
                   >
                     Inventory
+                  </Link>
+                  <Link
+                    href="/favorites"
+                    role="menuitem"
+                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    onClick={() => setMenu(false)}
+                  >
+                    Favorites
                   </Link>
                   <button
                     type="button"

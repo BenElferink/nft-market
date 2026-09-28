@@ -155,6 +155,23 @@ describe("listingAccess", () => {
     expect(withKeys.canMigrate).toBe(true);
   });
 
+  it("lets a wallet that holds the nft list it, and hides buy", () => {
+    const access = listingAccess({
+      listing: { ...listing, asset: { unit: "ab", quantity: "1" } },
+      connectedAddress: "addr1buyer",
+      connectedChain: "cardano",
+      holdsAsset: true,
+    });
+    expect(access.ownAccount).toBe(true);
+    expect(access.isSeller).toBe(false);
+    expect(access.canList).toBe(true);
+    expect(access.canBuy).toBe(false);
+    expect(access.canCart).toBe(false);
+    expect(access.canUnlist).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.reason).toBe("seller");
+  });
+
   it("does not treat a venue script as the listing seller", () => {
     const access = listingAccess({
       listing: { ...listing, seller: VENUE_ADDRESSES["jpg-v3"] },

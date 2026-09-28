@@ -18,7 +18,13 @@ describe("WalletButton", () => {
     expect(menu).toBeInTheDocument();
     expect(menu.parentElement).toBe(document.body);
     expect(screen.getByRole("menuitem", { name: "Inventory" })).toHaveAttribute("href", "/wallet/cardano/addr_test1qz0");
+    expect(screen.getByRole("menuitem", { name: "Favorites" })).toHaveAttribute("href", "/favorites");
     expect(screen.getByRole("menuitem", { name: "Disconnect" })).toBeInTheDocument();
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Inventory",
+      "Favorites",
+      "Disconnect",
+    ]);
   });
 
   it("keeps the portaled menu open when clicking inside it", () => {

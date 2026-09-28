@@ -5,13 +5,14 @@ import { adapters } from "@aggro/adapters";
 import { collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
 import { assetPath, collectionPath, SITE_DESCRIPTION, venueCan } from "@aggro/types";
 import { AssetOffers } from "@/components/asset-offers";
-import { ListingDesk } from "@/components/listing-desk";
+import { AssetMarketControls } from "@/components/asset-market-controls";
+import { AssetOwner } from "@/components/asset-owner";
 import { AssetKindBadge, ChainBadge, VenueBadge } from "@/components/venue-badge";
 import { AssetMediaGallery } from "@/components/asset-media-gallery";
 import { AssetTraits } from "@/components/asset-traits";
 import { MarketActivity } from "@/components/market-activity";
-import { TruncatedAddress } from "@/components/truncated-address";
 import { UsdHint } from "@/components/ada-usd";
+import { FavoriteButton } from "@/components/favorite-button";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { onDesk, requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
@@ -65,7 +66,10 @@ export default async function AssetPage({
         <AssetMediaGallery listing={listing} />
         <div className="flex flex-col gap-6">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight">{listing.name}</h1>
+            <div className="flex items-start justify-between gap-3">
+              <h1 className="min-w-0 text-3xl font-semibold tracking-tight">{listing.name}</h1>
+              <FavoriteButton chain={listing.chain ?? chain} unit={listing.asset.unit} />
+            </div>
             {collection ? (
               <Link
                 href={collectionPath(collection.policyId, chain)}
@@ -74,14 +78,7 @@ export default async function AssetPage({
                 {collection.title}
               </Link>
             ) : null}
-            {owner ? (
-              <div className="mt-2 flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Owner
-                </span>
-                <TruncatedAddress address={owner} testId="asset-owner" />
-              </div>
-            ) : null}
+            <AssetOwner chain={chain} unit={listing.asset.unit} fallback={owner} />
             <div className="mt-3 flex flex-wrap gap-1.5" data-testid="asset-identity-badges">
               <ChainBadge chain={listing.chain} />
               <AssetKindBadge quantity={listing.asset.quantity} />
@@ -108,20 +105,17 @@ export default async function AssetPage({
                 <UsdHint lovelace={listing.priceLovelace} size="lg" />
               </p>
             </div>
-            {buy && unlist ? (
-              <ListingDesk
-                listing={listing}
-                unlist={unlist}
-                migrate={migrateTx}
-                buy={buy}
-                preferMigrate={migrate === "1" && listing.venue !== "aggro"}
-              />
-            ) : null}
+            <AssetMarketControls
+              listing={listing}
+              listed
+              buy={buy}
+              unlist={unlist}
+              migrate={migrateTx}
+              preferMigrate={migrate === "1" && listing.venue !== "aggro"}
+            />
           </div>
         ) : (
-          <p className="text-sm text-muted" data-testid="asset-unlisted">
-            Unlisted. Open offers stay live for the current owner.
-          </p>
+          <AssetMarketControls listing={listing} listed={false} />
         )}
         <AssetOffers listing={listing} offers={catalog.offers} royalty={royalty} />
         <MarketActivity events={story.events} headline={story.headline} />

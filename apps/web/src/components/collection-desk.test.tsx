@@ -195,27 +195,10 @@ describe("CollectionDesk", () => {
   });
 
   it("lets a wallet that holds an unlisted policy NFT fill a collection bid after a buy", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        json: async () => ({
-          assets: [
-            {
-              unit: `${policy}416c706861`,
-              policyId: policy,
-              assetName: "416c706861",
-              name: "Alpha",
-            },
-          ],
-          addresses: ["addr_alex"],
-          stakeAddress: null,
-        }),
-      }),
-    );
     render(
       <ToastProvider>
         <CartProvider>
-          <MockWalletSession address="addr_alex" chain="cardano">
+          <MockWalletSession address="addr_alex" chain="cardano" heldUnits={[`${policy}416c706861`]}>
             <CollectionDesk
               collection={collection()}
               listings={[]}

@@ -711,6 +711,24 @@ export async function fetchListingsByPolicy(
   return sortListings(onChain(rows, desk));
 }
 
+export async function fetchListingsByUnits(units: string[], chain?: ChainId): Promise<Listing[]> {
+  const db = await firestore();
+  if (!db || units.length === 0) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const local = [...new Set(units.map((unit) => catalogLocalId(unit)).filter(Boolean))];
+  const rows: Listing[] = [];
+  for (let i = 0; i < local.length; i += 30) {
+    const batch = local.slice(i, i + 30);
+    rows.push(
+      ...(await queryMapped<ListingDoc, Listing>(
+        () => db.collection(LISTINGS).where("unit", "in", batch).get(),
+        listingFromDoc,
+      )),
+    );
+  }
+  return onChain(rows, desk);
+}
+
 export async function fetchListingsByUnit(unit: string, chain?: ChainId): Promise<Listing[]> {
   const db = await firestore();
   if (!db) return [];

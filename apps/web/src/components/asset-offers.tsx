@@ -12,7 +12,7 @@ import {
 import { listingAccessForSession } from "@/lib/listing-access";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
-import { sessionHoldsAsset, useSessionHoldings } from "@/lib/session-holdings";
+import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForAsset } from "@/lib/offers";
 import { OfferForm } from "@/components/offer-form";
@@ -47,8 +47,7 @@ export function AssetOffers({
   const session = useWalletSession();
   const identity = sessionIdentity(session);
   const access = listingAccessForSession(listing, session);
-  const holdings = useSessionHoldings(listing.chain);
-  const holdsAsset = sessionHoldsAsset(holdings, listing.asset.unit);
+  const holdsAsset = sessionHoldsUnit(session.heldUnits, listing.asset.unit);
   const canFill = sessionCanFillOffer({
     identity,
     connectedChain: session.connectedChain,
