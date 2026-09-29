@@ -1144,7 +1144,7 @@ async function enqueueSyncAssets(
   let queued = 0;
   for (let i = 0; i < items.length; i += SYNC_ASSET_BATCH_SIZE) {
     const batch = items.slice(i, i + SYNC_ASSET_BATCH_SIZE);
-    const batchKey = batch.map((item) => item.unit).join(",");
+    const batchIndex = i / SYNC_ASSET_BATCH_SIZE;
     await enqueue(
       withCronFlow(
         {
@@ -1160,7 +1160,9 @@ async function enqueueSyncAssets(
         },
         ctx.cronFlow,
       ),
-      { idempotencyKey: `asset:${ctx.chain}:${ctx.createdAfter}:${batchKey}` },
+      {
+        idempotencyKey: `asset:${ctx.chain}:${ctx.policyId}:${ctx.createdAfter}:${ctx.createdBefore}:${batchIndex}`,
+      },
     );
     queued += 1;
   }

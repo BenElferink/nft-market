@@ -1039,7 +1039,7 @@ export async function runScanListings(
     );
     return { type: "scan-listings", runId: job.runId, queued: 1 };
   }
-  if (claim.status === "wait") throw new Error(`listings cursor for ${job.address} is not at ${createdAfter} yet`);
+  if (claim.status === "wait") return { type: "scan-listings", runId: job.runId, queued: 0 };
   if (claim.status !== "owned") return { type: "scan-listings", runId: job.runId };
   const openWindow = await fetchMarketWindow(job.chain, job.address);
   if (openWindow?.kind === "listings" && openWindow.pending > 0) {
@@ -1249,7 +1249,7 @@ export async function runScanSales(
     );
     return { type: "scan-sales", runId: job.runId, queued: 1 };
   }
-  if (claim.status === "wait") throw new Error(`sales cursor for ${job.address} is not at ${createdAfter} yet`);
+  if (claim.status === "wait") return { type: "scan-sales", runId: job.runId, queued: 0 };
   if (claim.status !== "owned") return { type: "scan-sales", runId: job.runId };
   if (!(await kupoSpentSupported(cfg))) {
     if (!bfCfg) return { type: "scan-sales", runId: job.runId };
@@ -1366,7 +1366,7 @@ export async function runScanActivity(
     );
     return { type: "scan-activity", runId: job.runId, queued: 1 };
   }
-  if (claim.status === "wait") throw new Error(`activity cursor for ${job.address} is not at ${spentAfter} yet`);
+  if (claim.status === "wait") return { type: "scan-activity", runId: job.runId, queued: 0 };
   if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
   if (!(await kupoSpentSupported(cfg))) {
     const next = await advanceMarketCursor(job.chain, job.address, "activity", 1, true);
