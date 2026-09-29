@@ -32,7 +32,6 @@ import {
   claimDiscoverWork,
   claimMarketWork,
   claimPolicySync,
-  countCollectionBids,
   countDocs,
   deleteListings,
   deleteOffers,
@@ -41,7 +40,6 @@ import {
   fetchAssetMetas,
   fetchCollection,
   fetchCollectionPage,
-  fetchCollections,
   fetchFloorListing,
   fetchHome,
   fetchIndexCursor,
@@ -49,19 +47,13 @@ import {
   fetchListingsWithOtherRunId,
   fetchOffersWithOtherRunId,
   fetchPolicyAssetRows,
-  fetchRecentListings,
-  fetchRecentOffers,
-  fetchRecentSales,
-  fetchSalesSince,
   fetchRun,
-  sumOfferLovelace,
   finishPolicyShard,
   firebaseConfigured,
   idlePolicyShard,
   listingDocFrom,
   persistAssetMeta,
   persistCollectionDerived,
-  persistHome,
   persistIndexCursor,
   persistListings,
   persistMarketEvents,
@@ -76,8 +68,7 @@ import {
   type IndexRun,
   type ListingDoc,
 } from "./firebase.ts";
-import { buildHomeRollup } from "./home.ts";
-import { sumSaleVolumeLovelace } from "./stats.ts";
+import { refreshHomeForChain } from "./refresh-home.ts";
 import { fetchKoiosMetadata, fetchPolicyLocks } from "./koios.ts";
 import { needsAssetMetadata } from "./metadata.ts";
 import { preferMetadata } from "./tx-metadata.ts";
@@ -100,7 +91,6 @@ import {
   type SpendObservation,
   type TxOutput,
 } from "./market-activity.ts";
-import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import {
   DISCOVER_PARALLEL,
   DISCOVER_SLOT_WINDOW,
@@ -145,6 +135,8 @@ export type IndexerJobResult = {
   sales?: number;
   assets?: number;
   queued?: number;
+  offerTvlLovelace?: string;
+  volume24hLovelace?: string;
 };
 
 const ASSET_SLICE = 40;
@@ -777,39 +769,7 @@ async function persistDecoded(runId: string, chain: ChainId, listings: Listing[]
 }
 
 async function writeHome(chain: ChainId): Promise<void> {
-  const since24h = Date.now() - 24 * 60 * 60 * 1000;
-  const [
-    offerCount,
-    collectionBidCount,
-    listings,
-    offers,
-    sales,
-    collections,
-    offerTvlLovelace,
-    sales24h,
-  ] = await Promise.all([
-    countDocs("offers", chain),
-    countCollectionBids(chain),
-    fetchRecentListings(SHELL_LISTING_CAP, chain),
-    fetchRecentOffers(SHELL_LISTING_CAP, chain),
-    fetchRecentSales(SHELL_SALE_CAP, chain),
-    fetchCollections(),
-    sumOfferLovelace(chain),
-    fetchSalesSince(since24h, 10_000, chain),
-  ]);
-  await persistHome(
-    buildHomeRollup({
-      listings,
-      offers,
-      sales,
-      collections: collections.filter((row) => resolveChain(row.chain) === chain),
-      offerCount,
-      collectionBidCount,
-      offerTvlLovelace,
-      volume24hLovelace: sumSaleVolumeLovelace(sales24h, 1),
-    }),
-    chain,
-  );
+  await refreshHomeForChain(chain);
 }
 
 function txOutput(match: KupoMatch): TxOutput {
@@ -1115,6 +1075,8 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
     listings,
     offers: home?.offerCount ?? 0,
     sales: home?.sales.length ?? 0,
+    offerTvlLovelace: home?.offerTvlLovelace,
+    volume24hLovelace: home?.volume24hLovelace,
   };
 }
 

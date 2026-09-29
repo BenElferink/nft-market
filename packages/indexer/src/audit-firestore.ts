@@ -15,7 +15,15 @@ import {
   derivedCollectionTitle,
   namesForCollectionTitle,
 } from "./collections.ts";
-import { firebaseConfigured, type AssetMetaDoc, type HomeRollup, type IndexRun } from "./firebase.ts";
+import {
+  firebaseConfigured,
+  fetchSalesSince,
+  sumOfferLovelace,
+  type AssetMetaDoc,
+  type HomeRollup,
+  type IndexRun,
+} from "./firebase.ts";
+import { sumSaleVolumeLovelace } from "./stats.ts";
 
 loadIndexerEnv();
 
@@ -240,6 +248,12 @@ async function main(): Promise<void> {
   } | undefined;
 
   const now = Date.now();
+  const since24h = now - 24 * 60 * 60 * 1000;
+  const [dbOfferTvlLovelace, sales24h] = await Promise.all([
+    sumOfferLovelace(chain),
+    fetchSalesSince(since24h, 10_000, chain),
+  ]);
+  const dbVolume24hLovelace = sumSaleVolumeLovelace(sales24h, 1, now);
   const activeDiscoverLeases = Object.entries(discover?.addresses ?? {}).filter(
     ([, row]) => (row.leaseUntil ?? 0) > now || (row.marketLeaseUntil ?? 0) > now,
   );
@@ -279,12 +293,29 @@ async function main(): Promise<void> {
         ? {
             offerCount: homeChain.offerCount,
             offerDelta: offerTotal - homeChain.offerCount,
+            offerTvlLovelace: homeChain.offerTvlLovelace,
+            volume24hLovelace: homeChain.volume24hLovelace,
+            offerTvlDelta: (
+              BigInt(homeChain.offerTvlLovelace ?? "0") - BigInt(dbOfferTvlLovelace)
+            ).toString(),
+            volume24hDelta: (
+              BigInt(homeChain.volume24hLovelace ?? "0") - BigInt(dbVolume24hLovelace)
+            ).toString(),
             updatedAt: homeChain.updatedAt,
           }
         : null,
       homeMerged: homeMerged
-        ? { offerCount: homeMerged.offerCount, updatedAt: homeMerged.updatedAt }
+        ? {
+            offerCount: homeMerged.offerCount,
+            offerTvlLovelace: homeMerged.offerTvlLovelace,
+            volume24hLovelace: homeMerged.volume24hLovelace,
+            updatedAt: homeMerged.updatedAt,
+          }
         : null,
+      homeHeroStatsDb: {
+        offerTvlLovelace: dbOfferTvlLovelace,
+        volume24hLovelace: dbVolume24hLovelace,
+      },
       discoverAddresses: Object.keys(discover?.addresses ?? {}).length,
       activeDiscoverLeases: activeDiscoverLeases.length,
       activeShardLeases: activeShardLeases.length,

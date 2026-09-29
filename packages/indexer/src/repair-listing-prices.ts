@@ -22,7 +22,6 @@ import {
   type BlockfrostConfig,
 } from "./blockfrost.ts";
 import { applyAssetCache } from "./catalog-sync.ts";
-import { buildHomeRollup } from "./home.ts";
 import {
   fetchKupoDatum,
   fetchUnspentMatches,
@@ -32,25 +31,17 @@ import {
   type KupoConfig,
 } from "./kupo.ts";
 import {
-  countCollectionBids,
-  countDocs,
   deleteListings,
   fetchAssetMetas,
-  fetchCollections,
-  fetchRecentListings,
-  fetchRecentOffers,
-  fetchRecentSales,
   fetchListingDocs,
   fetchRun,
   firebaseConfigured,
   listingDocFrom,
   listingFromDoc,
-  persistHome,
   persistListings,
   type ListingDoc,
 } from "./firebase.ts";
-import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
-import { resolveChain } from "@aggro/types";
+import { refreshHomeForChain } from "./refresh-home.ts";
 
 loadIndexerEnv();
 
@@ -352,27 +343,7 @@ async function repairOne(
 }
 
 async function refreshHome(): Promise<void> {
-  const chain = "cardano" as const;
-  const [offerCount, collectionBidCount, listings, offers, sales, collections] =
-    await Promise.all([
-      countDocs("offers", chain),
-      countCollectionBids(chain),
-      fetchRecentListings(SHELL_LISTING_CAP, chain),
-      fetchRecentOffers(SHELL_LISTING_CAP, chain),
-      fetchRecentSales(SHELL_SALE_CAP, chain),
-      fetchCollections(),
-    ]);
-  await persistHome(
-    buildHomeRollup({
-      listings,
-      offers,
-      sales,
-      collections: collections.filter((row) => resolveChain(row.chain) === chain),
-      offerCount,
-      collectionBidCount,
-    }),
-    chain,
-  );
+  await refreshHomeForChain("cardano");
 }
 
 async function main() {
