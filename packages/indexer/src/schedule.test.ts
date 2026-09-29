@@ -9,6 +9,7 @@ import {
   FILL_DELAY_SECONDS,
   indexerTopic,
   MARKET_FILL_DELAY_SECONDS,
+  marketIndexerInProcess,
   restartMarketIfIdle,
   pickPolicy,
   policyShard,
@@ -116,6 +117,23 @@ describe("discover pool", () => {
     const finished = advanceMarket(activity.map, "a", "activity", 0, true, now);
     expect(finished.next).toBeUndefined();
     expect(finished.map.a?.market).toBe("done");
+  });
+
+  it("detects an in-flight market walk", () => {
+    const now = 1_000_000;
+    let map = ensureMarketAddresses(["a"], {});
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
+    map = advanceMarket(map, "a", "listings", 0, true, now).map;
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
+    map = advanceMarket(map, "a", "sales", 0, true, now).map;
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
+    map = advanceMarket(map, "a", "activity", 0, true, now).map;
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(false);
+    map = {
+      ...map,
+      a: { ...map.a!, market: "done", marketLeaseUntil: now + 10_000 },
+    };
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
   });
 
   it("restarts listings when every address finished a market cycle", () => {

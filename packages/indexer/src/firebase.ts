@@ -38,6 +38,7 @@ import {
   claimDiscover,
   claimMarketIndependent,
   ensureMarketAddresses,
+  marketIndexerInProcess,
   POLICY_SHARDS,
   policyShard,
   restartMarketIfIdle,
@@ -2259,6 +2260,27 @@ export async function advanceMarketCursor(
     );
     return { map: applied.map, result: applied.next };
   });
+}
+
+export async function readDiscoverAddresses(
+  chain: ChainId,
+): Promise<Record<string, AddrCursor>> {
+  const db = await firestore();
+  if (!db) return {};
+  const snap = await db.collection(INDEX).doc(discoverDoc(chain)).get();
+  return (
+    (snap.data() as { addresses?: Record<string, AddrCursor> } | undefined)
+      ?.addresses ?? {}
+  );
+}
+
+export async function isMarketIndexerInProcess(
+  chain: ChainId,
+  addresses: string[],
+  now = Date.now(),
+): Promise<boolean> {
+  const map = await readDiscoverAddresses(chain);
+  return marketIndexerInProcess(addresses, map, now);
 }
 
 export async function prepareMarketWork(

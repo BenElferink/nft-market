@@ -218,6 +218,23 @@ export function ensureMarketAddresses(
   return changed ? next : map;
 }
 
+/** True while a venue is mid-cycle or still holds a market lease. */
+export function marketIndexerInProcess(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now = Date.now(),
+): boolean {
+  if (
+    addresses.some((address) => {
+      const row = map[address];
+      return row && row.market !== "wait" && row.market !== "done";
+    })
+  ) {
+    return true;
+  }
+  return addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now);
+}
+
 /** Restart market walks when every address finished a full listings→sales→activity cycle. */
 export function restartMarketIfIdle(
   addresses: string[],

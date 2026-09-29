@@ -33,6 +33,7 @@ export {
   clearFirebase,
   releaseIndexerLocks,
   fetchRun,
+  isMarketIndexerInProcess,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
 export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC, INDEXER_HALTED } from "./jobs.ts";
@@ -45,6 +46,7 @@ export {
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
   indexerTopic,
+  marketIndexerInProcess,
 } from "./schedule.ts";
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 export { prepareCollectionResync } from "./resync-collection.ts";
