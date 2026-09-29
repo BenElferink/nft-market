@@ -54,7 +54,7 @@ pnpm exec tsx packages/indexer/src/reset-market-indexer.ts          # dry-run
 pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply
 ```
 
-If the chain indexer stalls after queue consumers were deleted (policy shard leases, catalog discover leases, stale pending counters), reset chain pipeline state. Preserves `runId`, `queueGeneration`, mint-discover offset, and policy seek cursors. Does **not** modify market fields on discover addresses.
+If the chain indexer stalls after queue consumers were deleted (policy shard leases, catalog discover leases, stale pending counters), reset chain pipeline state. Preserves `runId`, `queueGeneration`, mint-discover cursor (`phase`, `nativeOffset`, `plutusOffset`), and policy seek cursors. Does **not** modify market fields on discover addresses.
 
 ```bash
 pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts          # dry-run
@@ -95,6 +95,8 @@ pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply
 ```
 
 Verify `stillInProcess: false` in the market reset output. Chain reset clears pinned policy shard leases.
+
+After deploying script-list discovery (replacing Koios `asset_list`), reset the mint-discover cursor — legacy `offset` values are incompatible with the new dual-cursor schema. Set `index/cardano-mint-discover` to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` in Firestore, or rely on the automatic legacy migration (resets to native phase at offset 0 when `phase` is absent).
 
 ### 3. Restore Vercel crons and queue consumers
 

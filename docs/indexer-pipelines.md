@@ -30,7 +30,7 @@ flowchart TB
 
   subgraph chain [Blockchain APIs]
     KUPO["Demeter Kupo<br/>matches, datums, tip"]
-    KOIOS["Koios<br/>asset_list, asset_info, script_info"]
+    KOIOS["Koios<br/>script_list, asset_info, script_info"]
     BF["Blockfrost fallback<br/>datums, historic sales"]
   end
 
@@ -85,12 +85,12 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `asset_list` | 500 rows | Extract policy ids, stub collections | `discover-mints` at `offset + 500` **only when fewer than 4 policy shards hold a lease** |
+| Koios `native_script_list` / `plutus_script_list` | 1000 rows | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when fewer than 4 policy shards hold a lease** |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
 | Kupo policy catalog window | **2M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg) | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
-| Kupo venue listings window | **2M slots** (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue `scan-listing` per UTxO | Last worker → next window or step |
-| Kupo venue listing UTxO | **1 match** | Skip if listing doc has current `runId`; else decode + persist | Decrement `marketWindow.pending` |
+| Kupo venue listings window | **2M slots** (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue batched `scan-listing` (12 matches/msg, parallel fan-out) | Last worker → next window or step |
+| Kupo venue listing batch | **Up to 12 matches** | Skip if listing doc has current `runId`; else decode + persist (datum concurrency 8) | Decrement `marketWindow.pending` once per batch |
 | Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
 | Kupo venue activity window | **2M slots** spent | Enqueue `scan-activity-tx` per spend tx | Last worker → next window or address |
 | Blockfrost sales fallback | 25 txs (`scanHistoricPage`) | Walk tx inputs for sales | Re-enqueue sales step |
@@ -125,7 +125,7 @@ sequenceDiagram
     QD-->>QD: skip start (no mint/seek, no filler)
   else idle
     QD->>QD: bind chain run
-    QD->>QD: discover-mints (Koios offset, skip if all 4 shards busy)
+    QD->>QD: discover-mints (Koios script-list cursor, skip if all 4 shards busy)
     QD->>QP: refresh-policies (per idle shard, max 4)
     QP->>QP: sync-policy (Kupo window)
     QP->>QP: sync-asset × N (one per incomplete unit)
@@ -144,7 +144,7 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | | |
 | --- | --- |
 | **Chain reads** | None |
-| **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover.offset`, `policyShardsReady` |
+| **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover` (phase + offsets), `policyShardsReady` |
 | **DB writes** | `persistRun` / `bumpRun` on chain run (`cronFlow` only) |
 | **Enqueues** | `discover-mints` (unless all 4 policy shards leased), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
 
@@ -152,12 +152,12 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 
 | | |
 | --- | --- |
-| **Chain reads** | **Koios** `GET /asset_list?limit=500&offset=N` — one page |
+| **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (`limit=1000`, phase-specific offset) — one page |
 | **DB reads** | `fetchChainRun`, `fetchCollectionsByIds` |
-| **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverOffset`, `bumpRun` |
-| **Enqueues** | Next `discover-mints` if page length ≥ 500 **and** fewer than 4 policy shards hold a lease; optional `refresh-policies` wake |
+| **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverState`, `bumpRun` |
+| **Enqueues** | Next `discover-mints` if page length ≥ 1000 **and** fewer than 4 policy shards hold a lease; optional `refresh-policies` wake |
 
-Mint pagination wraps: empty page resets offset to 0.
+Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
 
 #### `refresh-policies` → `chain-indexer-policy`
 
@@ -209,7 +209,7 @@ flowchart LR
 flowchart LR
   subgraph indexDocs [index/* pipeline state]
     CR["cardano-chain-run<br/>runId, phase, counters, queueGeneration"]
-    MD["cardano-mint-discover<br/>offset"]
+    MD["cardano-mint-discover<br/>phase, nativeOffset, plutusOffset"]
     PS["cardano-policy-shards<br/>after, lease, currentPolicy"]
   end
 
@@ -293,16 +293,20 @@ stateDiagram-v2
 | **Chain reads** | **Kupo** unspent matches at one script address, 2M-slot window |
 | **DB reads** | Market run, open `marketWindow` on discover address |
 | **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
-| **Enqueues** | One **`scan-listing`** per match; advance when pending = 0 |
+| **Enqueues** | Batched **`scan-listing`** (12 matches/msg, up to 32 parallel sends); `pending` = batch count; advance when pending = 0 |
+| **Timing fields** | `kupoFetchMs`, `matchCount`, `fanOutMs`, `fanOutQueued` on coordinator result |
 
 #### `scan-listing` → `market-indexer`
 
 | | |
 | --- | --- |
-| **Chain reads** | Datum for one match (`matchesToUtxos` + decode) |
-| **DB reads** | Listing doc — **skip write if `runId` already matches** |
-| **DB writes** | `listings/*`, `offers/*`, activity events, `bumpRun` |
-| **Enqueues** | None; last worker in window advances cursor |
+| **Chain reads** | Datum for up to 12 matches (`matchesToUtxos`, concurrency 8) |
+| **DB reads** | Listing docs — **skip write if `runId` already matches** |
+| **DB writes** | `listings/*`, `offers/*`, activity events; last batch triggers `bumpRun` via window advance |
+| **Enqueues** | None; last batch in window advances cursor |
+| **Timing fields** | `datumMs`, `persistMs`, `skip`, `remaining` on worker result |
+
+**Home rollup:** `index/home` is rebuilt by the hourly **`rollup`** job only (not on each listings window advance). Hero stats may lag by up to ~1 hour during active market indexing.
 
 #### `scan-sales` / `scan-sale` → `market-indexer`
 
@@ -366,7 +370,7 @@ flowchart LR
 | API | Used by | Endpoints / pattern |
 | --- | ------- | ------------------- |
 | **Kupo** | Both pipelines | `/matches/{pattern}` (policy, address, tx), `/datums/{hash}`, tip |
-| **Koios** | Chain mainly | `GET /asset_list`, `POST /asset_info`, `POST /script_info` |
+| **Koios** | Chain mainly | `GET /native_script_list`, `GET /plutus_script_list`, `POST /asset_info`, `POST /script_info` |
 | **Blockfrost** | Fallback | Datum CBOR; historic sales when Kupo spent unsupported |
 
 Production bulk indexing uses **Kupo + Koios**, not Blockfrost list walks.

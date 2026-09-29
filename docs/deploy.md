@@ -143,7 +143,7 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap
 
 ## 5. Indexer: two pipelines on Vercel cron + queues
 
-Kupo indexes assets for **known policies** (discovered via Koios `asset_list` mint pagination or owner CMS), then walks every unspent UTxO under `policy.*`. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
+Kupo indexes assets for **known policies** (discovered via Koios `native_script_list` / `plutus_script_list` pagination or owner CMS), then walks every unspent UTxO under `policy.*`. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
 
 The indexer is split into **two independent pipelines**. Each has its own cron, queues, and Firestore run state (`index/cardano-chain-run`, `index/cardano-market-run`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
 
@@ -155,8 +155,8 @@ Daily cron (`0 0 * * *`): `GET /api/cron/chain-index` → `{ type: "chain-start"
 
 Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 4 policy shards concurrently.
 
-1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 4 concurrent). Schedule the next `chain-start` 15 minutes out.
-2. **`discover-mints`** — paginate Koios `asset_list` (500 rows/message). Every minted asset row yields a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover`. Owner CMS also creates collection stubs immediately.
+1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved script-list cursor and one seek per idle policy shard (max 4 concurrent). Schedule the next `chain-start` 15 minutes out.
+2. **`discover-mints`** — paginate Koios `native_script_list` then `plutus_script_list` (1000 rows/message). Each `script_hash` is a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover` (`phase`, `nativeOffset`, `plutusOffset`). Owner CMS also creates collection stubs immediately.
 3. **`refresh-policies`** (`chain-indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
 4. **`sync-policy`** — one 2M-slot Kupo window for one policy; enqueues batched **`sync-asset`** messages (DB skip when already complete). Last asset in the window advances the cursor or marks the policy complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
 
@@ -193,7 +193,7 @@ Architecture: [indexer-architecture.md](./indexer-architecture.md).
 | State | Written when |
 | ----- | ------------ |
 | `index/{chain}-chain-run` / `index/{chain}-market-run` (`persistRun`, `bumpRun`) | `cronFlow` only |
-| `index/{chain}-mint-discover.offset` | `cronFlow` only |
+| `index/{chain}-mint-discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
 | `index/{chain}-policy-shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases lease via `releasePolicyShardLease` |
 | `index/{chain}-discover` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
 | `index/{chain}-cursor` sales/activity slots | `cronFlow` only |

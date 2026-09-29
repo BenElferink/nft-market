@@ -1,15 +1,88 @@
 import { describe, expect, it } from "vitest";
-import { policiesFromAssetList } from "./mint-discover.ts";
+import {
+  discoverStateFromJob,
+  emptyMintDiscoverState,
+  mintDiscoverCursorKey,
+  MINT_DISCOVER_PAGE,
+  nextMintDiscoverState,
+  policiesFromScriptList,
+  shouldSelfChainDiscover,
+} from "./mint-discover.ts";
 
-describe("policiesFromAssetList", () => {
-  it("extracts unique policy ids from Koios asset_list rows", () => {
+describe("policiesFromScriptList", () => {
+  it("extracts unique policy ids from Koios script_list rows", () => {
     const policy = "ab".repeat(28);
     expect(
-      policiesFromAssetList([
-        { policy_id: policy, asset_name: "01" },
-        { policy_id: policy, asset_name: "02" },
-        { policy_id: "x", asset_name: "01" },
+      policiesFromScriptList([
+        { script_hash: policy, creation_tx_hash: "tx1" },
+        { script_hash: policy, creation_tx_hash: "tx2" },
+        { script_hash: "x", creation_tx_hash: "tx3" },
       ]),
     ).toEqual([policy]);
+  });
+
+  it("rejects invalid script hashes", () => {
+    expect(policiesFromScriptList([{ script_hash: "abc" }])).toEqual([]);
+  });
+});
+
+describe("discoverStateFromJob", () => {
+  it("reads explicit phase and offsets", () => {
+    expect(
+      discoverStateFromJob({ phase: "plutus", nativeOffset: 10, plutusOffset: 20 }),
+    ).toEqual({ phase: "plutus", nativeOffset: 10, plutusOffset: 20 });
+  });
+
+  it("maps legacy offset to native phase", () => {
+    expect(discoverStateFromJob({ offset: 5000 })).toEqual({
+      phase: "native",
+      nativeOffset: 5000,
+      plutusOffset: 0,
+    });
+  });
+});
+
+describe("nextMintDiscoverState", () => {
+  it("advances native offset on a full page", () => {
+    expect(
+      nextMintDiscoverState({ phase: "native", nativeOffset: 1000, plutusOffset: 0 }, 1000),
+    ).toEqual({ phase: "native", nativeOffset: 2000, plutusOffset: 0 });
+  });
+
+  it("moves native to plutus when native list is empty", () => {
+    expect(
+      nextMintDiscoverState({ phase: "native", nativeOffset: 5000, plutusOffset: 0 }, 0),
+    ).toEqual({ phase: "plutus", nativeOffset: 5000, plutusOffset: 0 });
+  });
+
+  it("wraps to native when plutus list is empty", () => {
+    expect(
+      nextMintDiscoverState({ phase: "plutus", nativeOffset: 5000, plutusOffset: 9000 }, 0),
+    ).toEqual(emptyMintDiscoverState());
+  });
+
+  it("advances plutus offset on a full page", () => {
+    expect(
+      nextMintDiscoverState({ phase: "plutus", nativeOffset: 0, plutusOffset: 2000 }, 1000),
+    ).toEqual({ phase: "plutus", nativeOffset: 0, plutusOffset: 3000 });
+  });
+});
+
+describe("shouldSelfChainDiscover", () => {
+  it("self-chains only when the page is full", () => {
+    expect(shouldSelfChainDiscover(MINT_DISCOVER_PAGE)).toBe(true);
+    expect(shouldSelfChainDiscover(MINT_DISCOVER_PAGE - 1)).toBe(false);
+    expect(shouldSelfChainDiscover(0)).toBe(false);
+  });
+});
+
+describe("mintDiscoverCursorKey", () => {
+  it("keys native and plutus cursors separately", () => {
+    expect(mintDiscoverCursorKey({ phase: "native", nativeOffset: 42, plutusOffset: 0 })).toBe(
+      "native:42",
+    );
+    expect(mintDiscoverCursorKey({ phase: "plutus", nativeOffset: 42, plutusOffset: 7 })).toBe(
+      "plutus:7",
+    );
   });
 });

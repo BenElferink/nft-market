@@ -2,7 +2,7 @@ import { LIVE_CHAINS } from "@aggro/types";
 import { chainIndexerReady } from "./chain-index.ts";
 import {
   fetchChainRun,
-  fetchMintDiscoverOffset,
+  fetchMintDiscoverState,
   firebaseConfigured,
   isChainIndexerBlocked,
   isChainIndexerInProcess,
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
   for (const chain of LIVE_CHAINS) {
     if (!chainIndexerReady(chain)) continue;
     const beforeRun = await fetchChainRun(chain);
-    const beforeOffset = await fetchMintDiscoverOffset(chain);
+    const beforeDiscoverState = await fetchMintDiscoverState(chain);
     const beforeShards = await Promise.all(POLICY_SHARDS.map((shard) => readPolicyShard(chain, shard)));
     const beforeMap = await readDiscoverAddresses(chain);
     const blocked = await isChainIndexerBlocked(chain, now);
@@ -41,7 +41,7 @@ async function main(): Promise<void> {
       inProcess,
       blocked,
       chainRun: beforeRun,
-      mintDiscoverOffset: beforeOffset,
+      mintDiscoverState: beforeDiscoverState,
       policyShards: beforeShards,
       activeDiscoverLeases,
     };

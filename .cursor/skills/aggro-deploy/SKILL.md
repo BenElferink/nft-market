@@ -50,7 +50,7 @@ Storefront reads `index/home`, `collections/{policyId}`, `assets/{unit}`, and li
 
 Crons enqueue `{ type: "chain-start" | "market-start", cronFlow: true }`. **Every** follow-on job the pipeline enqueues must propagate `cronFlow` via `withCronFlow()` in `packages/indexer/src/jobs.ts`.
 
-**Only when `job.cronFlow`:** `persistRun`, `bumpRun`, `finishPolicyShard`, `idlePolicyShard`, mint-discover offset, market/discover cursors, global stale listing cleanup, `index/home` rollup.
+**Only when `job.cronFlow`:** `persistRun`, `bumpRun`, `finishPolicyShard`, `idlePolicyShard`, mint-discover cursor (phase + offsets), market/discover cursors, global stale listing cleanup, `index/home` rollup.
 
 On-demand jobs (collection-desk resync, future retriggers) omit `cronFlow` — no per-caller flags. Gate new pipeline writes with `if (job.cronFlow)`, not `if (!isResyncFromUi)`.
 

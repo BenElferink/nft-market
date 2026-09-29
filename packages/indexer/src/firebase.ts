@@ -2179,21 +2179,53 @@ function mintDiscoverDoc(chain: ChainId) {
   return `${resolveChain(chain)}-mint-discover`;
 }
 
-export async function fetchMintDiscoverOffset(chain: ChainId): Promise<number> {
-  const db = await firestore();
-  if (!db) return 0;
-  const snap = await db.collection(INDEX).doc(mintDiscoverDoc(chain)).get();
-  const offset = (snap.data() as { offset?: unknown } | undefined)?.offset;
-  return typeof offset === "number" && Number.isFinite(offset) && offset >= 0 ? offset : 0;
+export type MintDiscoverPhase = "native" | "plutus";
+
+export type MintDiscoverState = {
+  phase: MintDiscoverPhase;
+  nativeOffset: number;
+  plutusOffset: number;
+};
+
+function parseMintDiscoverPhase(value: unknown): MintDiscoverPhase | undefined {
+  return value === "native" || value === "plutus" ? value : undefined;
 }
 
-export async function persistMintDiscoverOffset(chain: ChainId, offset: number): Promise<void> {
+function parseMintDiscoverOffset(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function mintDiscoverStateFromDoc(data: Record<string, unknown> | undefined): MintDiscoverState {
+  const phase = parseMintDiscoverPhase(data?.phase);
+  if (phase) {
+    return {
+      phase,
+      nativeOffset: parseMintDiscoverOffset(data?.nativeOffset),
+      plutusOffset: parseMintDiscoverOffset(data?.plutusOffset),
+    };
+  }
+  return { phase: "native", nativeOffset: 0, plutusOffset: 0 };
+}
+
+export async function fetchMintDiscoverState(chain: ChainId): Promise<MintDiscoverState> {
+  const db = await firestore();
+  if (!db) return { phase: "native", nativeOffset: 0, plutusOffset: 0 };
+  const snap = await db.collection(INDEX).doc(mintDiscoverDoc(chain)).get();
+  return mintDiscoverStateFromDoc(snap.data() as Record<string, unknown> | undefined);
+}
+
+export async function persistMintDiscoverState(chain: ChainId, state: MintDiscoverState): Promise<void> {
   const db = await firestore();
   if (!db) return;
-  await db
-    .collection(INDEX)
-    .doc(mintDiscoverDoc(chain))
-    .set({ offset, updatedAt: Date.now() }, { merge: true });
+  await db.collection(INDEX).doc(mintDiscoverDoc(chain)).set(
+    {
+      phase: state.phase,
+      nativeOffset: state.nativeOffset,
+      plutusOffset: state.plutusOffset,
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
 }
 
 function shardDoc(chain: ChainId) {
@@ -2847,7 +2879,7 @@ export type ChainIndexerResetReport = {
   chainRunId?: string;
   shardsReset: number;
   discoverLeasesCleared: number;
-  mintDiscoverOffset: number;
+  mintDiscoverState: MintDiscoverState;
 };
 
 /** True while a policy shard holds an active sync lease (cron should skip). */
@@ -2890,7 +2922,7 @@ export async function resetChainIndexerState(
 ): Promise<ChainIndexerResetReport> {
   const desk = resolveChain(chain);
   const wasBlocked = await isChainIndexerBlocked(desk, now);
-  const mintDiscoverOffset = await fetchMintDiscoverOffset(desk);
+  const mintDiscoverState = await fetchMintDiscoverState(desk);
 
   let discoverLeasesCleared = 0;
   await withDiscover(desk, (map) => {
@@ -2939,6 +2971,6 @@ export async function resetChainIndexerState(
     chainRunId: chainRun?.runId,
     shardsReset,
     discoverLeasesCleared,
-    mintDiscoverOffset,
+    mintDiscoverState,
   };
 }

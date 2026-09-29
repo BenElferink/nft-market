@@ -66,7 +66,16 @@ import {
   type SpendObservation,
   type TxOutput,
 } from "./market-activity.ts";
-import { MARKET_QUEUE_GENERATION, MARKET_SLOT_WINDOW, type MarketKind, type MarketWindowState } from "./schedule.ts";
+import {
+  FANOUT_CONCURRENCY,
+  listingWindowBatchCount,
+  MARKET_QUEUE_GENERATION,
+  MARKET_SLOT_WINDOW,
+  SCAN_LISTING_BATCH_SIZE,
+  SCAN_LISTING_CONCURRENCY,
+  type MarketKind,
+  type MarketWindowState,
+} from "./schedule.ts";
 
 export type Enqueue = (
   job: Record<string, unknown> & { type: string },
@@ -88,6 +97,16 @@ export type MarketJobResult = {
   offers?: number;
   sales?: number;
   queued?: number;
+  kupoFetchMs?: number;
+  matchCount?: number;
+  fanOutMs?: number;
+  fanOutQueued?: number;
+  datumMs?: number;
+  persistMs?: number;
+  skip?: boolean;
+  remaining?: number;
+  advanceMs?: number;
+  caughtUp?: boolean;
 };
 
 export type MarketScanCtx = {
@@ -184,13 +203,33 @@ function policyMarketEvent(event: MarketEvent, policyId: string): boolean {
   return Boolean(unit && unit.startsWith(policyId));
 }
 
-async function enqueueScanListing(
+async function mapConcurrent<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  if (!items.length) return;
+  let index = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    for (;;) {
+      const current = index;
+      index += 1;
+      if (current >= items.length) return;
+      await fn(items[current]!, current);
+    }
+  });
+  await Promise.all(workers);
+}
+
+async function enqueueScanListingBatch(
   ctx: MarketScanCtx,
   createdAfter: number,
   createdBefore: number,
-  match: KupoMatch,
+  matches: KupoMatch[],
+  batchIndex: number,
   enqueue: Enqueue,
 ): Promise<void> {
+  const refs = matches.map(syncAssetMatchRef);
   await enqueue(
     withCronFlow(
       {
@@ -200,16 +239,34 @@ async function enqueueScanListing(
         address: ctx.address,
         createdAfter,
         createdBefore,
-        match: syncAssetMatchRef(match),
+        matches: refs,
+        batchIndex,
         ...(ctx.policyId ? { policyId: ctx.policyId } : {}),
         ...(ctx.addressIndex != null ? { addressIndex: ctx.addressIndex } : {}),
       },
       ctx.cronFlow,
     ),
     {
-      idempotencyKey: `list-utxo:${ctx.chain}:${ctx.address}:${match.transaction_id}:${match.output_index}:${createdAfter}`,
+      idempotencyKey: `list-batch:${ctx.chain}:${ctx.address}:${createdAfter}:${batchIndex}`,
     },
   );
+}
+
+async function fanOutListingBatches(
+  ctx: MarketScanCtx,
+  createdAfter: number,
+  createdBefore: number,
+  matches: KupoMatch[],
+  enqueue: Enqueue,
+): Promise<number> {
+  const batches: KupoMatch[][] = [];
+  for (let i = 0; i < matches.length; i += SCAN_LISTING_BATCH_SIZE) {
+    batches.push(matches.slice(i, i + SCAN_LISTING_BATCH_SIZE));
+  }
+  await mapConcurrent(batches, FANOUT_CONCURRENCY, async (batch, batchIndex) => {
+    await enqueueScanListingBatch(ctx, createdAfter, createdBefore, batch, batchIndex, enqueue);
+  });
+  return batches.length;
 }
 
 async function enqueueScanSale(
@@ -279,23 +336,26 @@ async function fanOutListingsWindow(
   if (matches.length === 0) {
     return advanceListingsWindow(cfg, ctx, createdAfter, createdBefore, enqueue, 0);
   }
+  const batchCount = listingWindowBatchCount(matches.length);
   await beginMarketWindow(ctx.chain, ctx.address, {
     kind: "listings",
     createdAfter,
     createdBefore,
-    pending: matches.length,
+    pending: batchCount,
     ...(ctx.policyId ? { policyId: ctx.policyId, addressIndex: ctx.addressIndex } : {}),
   });
-  for (const match of matches) {
-    await enqueueScanListing(ctx, createdAfter, createdBefore, match, enqueue);
-  }
+  const fanOutStart = Date.now();
+  const fanOutQueued = await fanOutListingBatches(ctx, createdAfter, createdBefore, matches, enqueue);
   return {
     type: "scan-listings",
     runId: ctx.runId,
     scanned: matches.length,
+    matchCount: matches.length,
     listings: 0,
     offers: 0,
-    queued: matches.length,
+    queued: fanOutQueued,
+    fanOutQueued,
+    fanOutMs: Date.now() - fanOutStart,
   };
 }
 
@@ -309,6 +369,7 @@ export async function advanceListingsWindow(
   stats?: { listings: number; offers: number },
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
+  const advanceStart = Date.now();
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(createdBefore, tip);
   if (ctx.cronFlow) {
@@ -324,9 +385,6 @@ export async function advanceListingsWindow(
       "market",
     );
   }
-  if ((stats?.listings ?? 0) > 0 || (stats?.offers ?? 0) > 0) {
-    await writeHome(ctx.chain);
-  }
   if (ctx.policyId != null && ctx.addressIndex != null) {
     if (!caughtUp) {
       await enqueueMarketPolicyStep(
@@ -337,7 +395,14 @@ export async function advanceListingsWindow(
         enqueue,
         ctx.cronFlow,
       );
-      return { type: "scan-listings", runId: ctx.runId, scanned, queued: 1 };
+      return {
+        type: "scan-listings",
+        runId: ctx.runId,
+        scanned,
+        queued: 1,
+        advanceMs: Date.now() - advanceStart,
+        caughtUp,
+      };
     }
     await enqueueMarketPolicyStep(
       ctx.chain,
@@ -347,7 +412,14 @@ export async function advanceListingsWindow(
       enqueue,
       ctx.cronFlow,
     );
-    return { type: "scan-listings", runId: ctx.runId, scanned, queued: 1 };
+    return {
+      type: "scan-listings",
+      runId: ctx.runId,
+      scanned,
+      queued: 1,
+      advanceMs: Date.now() - advanceStart,
+      caughtUp,
+    };
   }
   if (!caughtUp) {
     await enqueueMarketStep(ctx, { kind: "listings", cursor: createdBefore }, enqueue);
@@ -366,7 +438,14 @@ export async function advanceListingsWindow(
   } else if (caughtUp && !next && kickMarketIfIdle) {
     queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
   }
-  return { type: "scan-listings", runId: ctx.runId, scanned, queued };
+  return {
+    type: "scan-listings",
+    runId: ctx.runId,
+    scanned,
+    queued,
+    advanceMs: Date.now() - advanceStart,
+    caughtUp,
+  };
 }
 
 async function fanOutSalesWindow(
@@ -639,11 +718,6 @@ async function enqueueMarketPolicyStep(
   );
 }
 
-async function writeHome(chain: ChainId): Promise<void> {
-  const { refreshHomeForChain } = await import("./refresh-home.ts");
-  await refreshHomeForChain(chain);
-}
-
 async function decorateEvents(events: MarketEvent[], chain: ChainId): Promise<MarketEvent[]> {
   const { fetchAssetMetas } = await import("./firebase.ts");
   const units = [...new Set(events.flatMap((event) => (event.unit ? [event.unit] : [])))];
@@ -697,17 +771,19 @@ async function persistDecoded(
   for (let i = 0; i < stubs.length; i += 80) {
     await ensureCollections(stubs.slice(i, i + 80));
   }
-  const seen = new Set<string>();
-  for (const listing of listings) {
-    if (seen.has(listing.collectionPolicyId)) continue;
-    seen.add(listing.collectionPolicyId);
-    const floor = await fetchFloorListing(listing.collectionPolicyId, chain);
-    if (floor) {
-      await persistCollectionDerived(listing.collectionPolicyId, {
-        floorLovelace: floor.priceLovelace,
-      }, chain);
-    }
-  }
+  const policies = [...new Set(listings.map((listing) => listing.collectionPolicyId))];
+  await Promise.all(
+    policies.map(async (policyId) => {
+      const floor = await fetchFloorListing(policyId, chain);
+      if (floor) {
+        await persistCollectionDerived(
+          policyId,
+          { floorLovelace: floor.priceLovelace },
+          chain,
+        );
+      }
+    }),
+  );
 }
 
 function txOutput(match: KupoMatch): TxOutput {
@@ -803,19 +879,35 @@ async function recoverMarketWindow(
   kind: "listings" | "sales" | "activity",
 ): Promise<MarketJobResult> {
   if (kind === "listings") {
+    const kupoStart = Date.now();
     const page = await fetchMatches(cfg, ctx.address, {
       unspent: true,
       createdAfter: window.createdAfter,
       createdBefore: window.createdBefore,
     });
+    const batchCount = listingWindowBatchCount(page.matches.length);
     await beginMarketWindow(ctx.chain, ctx.address, {
       ...window,
-      pending: page.matches.length,
+      pending: batchCount,
     });
-    for (const match of page.matches) {
-      await enqueueScanListing(ctx, window.createdAfter, window.createdBefore, match, enqueue);
-    }
-    return { type: "scan-listings", runId: ctx.runId, scanned: page.matches.length, queued: page.matches.length };
+    const fanOutStart = Date.now();
+    const fanOutQueued = await fanOutListingBatches(
+      ctx,
+      window.createdAfter,
+      window.createdBefore,
+      page.matches,
+      enqueue,
+    );
+    return {
+      type: "scan-listings",
+      runId: ctx.runId,
+      scanned: page.matches.length,
+      matchCount: page.matches.length,
+      queued: fanOutQueued,
+      fanOutQueued,
+      kupoFetchMs: Date.now() - kupoStart,
+      fanOutMs: Date.now() - fanOutStart,
+    };
   }
   const spent = await fetchSpentWindow(cfg, ctx.address, window.createdAfter, window.createdBefore);
   if (kind === "sales") {
@@ -857,11 +949,19 @@ type ScanListingJob = {
   address: string;
   createdAfter: number;
   createdBefore: number;
-  match: SyncAssetMatchRef;
+  match?: SyncAssetMatchRef;
+  matches?: SyncAssetMatchRef[];
+  batchIndex?: number;
   policyId?: string;
   addressIndex?: number;
   cronFlow?: boolean;
 };
+
+function scanListingRefs(job: ScanListingJob): SyncAssetMatchRef[] {
+  if (job.matches?.length) return job.matches;
+  if (job.match) return [job.match];
+  return [];
+}
 
 type ScanSalesJob = {
   type: "scan-sales";
@@ -951,12 +1051,14 @@ export async function runScanListings(
     }, openWindow, enqueue, "listings");
   }
   const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
+  const kupoStart = Date.now();
   const page = await fetchMatches(cfg, job.address, {
     unspent: true,
     createdAfter,
     createdBefore,
   });
-  return fanOutListingsWindow(
+  const kupoFetchMs = Date.now() - kupoStart;
+  const result = await fanOutListingsWindow(
     cfg,
     { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
     createdAfter,
@@ -964,6 +1066,7 @@ export async function runScanListings(
     page.matches,
     enqueue,
   );
+  return { ...result, kupoFetchMs, matchCount: page.matches.length };
 }
 
 export async function runScanListing(
@@ -974,6 +1077,8 @@ export async function runScanListing(
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-listing", runId: job.runId };
+  const refs = scanListingRefs(job);
+  if (!refs.length) return { type: "scan-listing", runId: job.runId, skip: true };
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-listing", runId: job.runId };
   await touchMarketLease(job.chain, job.address);
@@ -985,39 +1090,45 @@ export async function runScanListing(
     policyId: job.policyId,
     addressIndex: job.addressIndex,
   };
-  const match = kupoMatchFromSyncRef(job.match);
-  match.address = job.address;
+  const matches = refs.map((ref) => {
+    const match = kupoMatchFromSyncRef(ref);
+    match.address = job.address;
+    return match;
+  });
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  const cache = new Map<string, string | null>();
-  const [utxo] = await matchesToUtxos(cfg, [match], bfCfg);
-  if (!utxo) {
-    const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
-    if (remaining === 0 && window) {
-      await advanceListingsWindow(cfg, ctx, window.createdAfter, window.createdBefore, enqueue, 1, undefined, kickMarketIfIdle);
-    }
-    return { type: "scan-listing", runId: job.runId, queued: remaining === 0 ? 1 : 0 };
-  }
-  const decoded = listingFromUtxo(utxo, job.address);
-  const listedAt = slotToIso(job.match.slot, network);
+  const datumStart = Date.now();
+  const utxos = await matchesToUtxos(cfg, matches, bfCfg, SCAN_LISTING_CONCURRENCY);
+  const datumMs = Date.now() - datumStart;
+
   const listings: Listing[] = [];
   const offers: Offer[] = [];
-  if (decoded.listing) {
-    if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
-      listings.push({
-        ...decoded.listing,
-        chain: job.chain,
-        ...(listedAt ? { listedAt } : {}),
-      });
+  for (let i = 0; i < matches.length; i++) {
+    const utxo = utxos[i];
+    const ref = refs[i]!;
+    if (!utxo) continue;
+    const decoded = listingFromUtxo(utxo, job.address);
+    const listedAt = slotToIso(ref.slot, network);
+    if (decoded.listing) {
+      if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
+        listings.push({
+          ...decoded.listing,
+          chain: job.chain,
+          ...(listedAt ? { listedAt } : {}),
+        });
+      }
+    }
+    if (decoded.offer?.policyId && (!job.policyId || decoded.offer.policyId === job.policyId)) {
+      offers.push({ ...decoded.offer, chain: job.chain });
     }
   }
-  if (decoded.offer?.policyId && (!job.policyId || decoded.offer.policyId === job.policyId)) {
-    offers.push({ ...decoded.offer, chain: job.chain });
-  }
+
   const existing = listings.length
     ? await fetchListingDocs(listings.map((row) => row.id), job.chain)
     : new Map();
   const freshListings = listings.filter((row) => existing.get(row.id)?.runId !== job.runId);
+  let persistMs = 0;
   if (freshListings.length || offers.length) {
+    const persistStart = Date.now();
     const { fetchAssetMetas } = await import("./firebase.ts");
     const metas = await fetchAssetMetas(freshListings.map((listing) => listing.asset.unit), job.chain);
     const withMeta = freshListings.map((listing) =>
@@ -1027,11 +1138,16 @@ export async function runScanListing(
     const opened = eventsFromOpen({
       listings: withMeta,
       offers,
-      postedAt: () => listedAt,
+      postedAt: (utxo) =>
+        withMeta.find(
+          (listing) => listing.utxo.txHash === utxo.txHash && listing.utxo.index === utxo.index,
+        )?.listedAt,
     }).filter((event) => !job.policyId || policyMarketEvent(event, job.policyId));
     const openedEvents = await decorateEvents(opened, job.chain);
     if (openedEvents.length) await persistMarketEvents(openedEvents);
+    persistMs = Date.now() - persistStart;
   }
+
   const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
   if (remaining === 0 && window) {
     await advanceListingsWindow(
@@ -1040,7 +1156,7 @@ export async function runScanListing(
       window.createdAfter,
       window.createdBefore,
       enqueue,
-      window.pending,
+      refs.length,
       { listings: freshListings.length, offers: offers.length },
       kickMarketIfIdle,
     );
@@ -1051,6 +1167,10 @@ export async function runScanListing(
     listings: freshListings.length,
     offers: offers.length,
     queued: remaining === 0 ? 1 : 0,
+    datumMs,
+    persistMs,
+    skip: freshListings.length === 0 && offers.length === 0,
+    remaining,
   };
 }
 

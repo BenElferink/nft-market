@@ -24,6 +24,18 @@ export const MARKET_FILL_DELAY_SECONDS = 60;
 export const POLICY_SEEK_PAGE = 30;
 export const SHARD_IDLE_MS = 15 * 60_000;
 
+/** Matches per scan-listing worker message during venue listings fan-out. */
+export const SCAN_LISTING_BATCH_SIZE = 12;
+/** Datum resolution concurrency inside a batched scan-listing worker. */
+export const SCAN_LISTING_CONCURRENCY = 8;
+/** Parallel Vercel Queue sends when fanning out window workers. */
+export const FANOUT_CONCURRENCY = 32;
+
+export function listingWindowBatchCount(matchCount: number): number {
+  if (matchCount <= 0) return 0;
+  return Math.ceil(matchCount / SCAN_LISTING_BATCH_SIZE);
+}
+
 export const TOPICS = {
   chainDiscover: "chain-indexer-discover",
   chainPolicy: "chain-indexer-policy",

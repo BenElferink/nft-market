@@ -60,7 +60,7 @@ import {
   fetchListingDocs,
   fetchListingsWithOtherRunId,
   fetchMarketRun,
-  fetchMintDiscoverOffset,
+  fetchMintDiscoverState,
   fetchOffersWithOtherRunId,
   fetchPolicyAssetRows,
   finishPolicyShard,
@@ -74,7 +74,7 @@ import {
   persistIndexCursor,
   persistListings,
   persistMarketEvents,
-  persistMintDiscoverOffset,
+  persistMintDiscoverState,
   persistOffers,
   persistRun,
   persistSales,
@@ -89,9 +89,15 @@ import {
   type ListingDoc,
 } from "./firebase.ts";
 import {
-  fetchKoiosAssetListPage,
+  discoverStateFromJob,
+  fetchKoiosScriptListPage,
+  mintDiscoverCursorKey,
   MINT_DISCOVER_PAGE,
-  policiesFromAssetList,
+  nextMintDiscoverState,
+  policiesFromScriptList,
+  shouldSelfChainDiscover,
+  type MintDiscoverPhase,
+  type MintDiscoverState,
 } from "./mint-discover.ts";
 import { refreshHomeForChain } from "./refresh-home.ts";
 import { fetchKoiosMetadata, fetchPolicyLocks } from "./koios.ts";
@@ -161,7 +167,17 @@ export const INDEXER_HALTED = false;
 export type IndexerJob =
   | { type: "chain-start"; chain?: ChainId; cronFlow?: boolean }
   | { type: "market-start"; chain?: ChainId; cronFlow?: boolean }
-  | { type: "discover-mints"; chain: ChainId; runId: string; offset?: number; cronFlow?: boolean }
+  | {
+      type: "discover-mints";
+      chain: ChainId;
+      runId: string;
+      phase?: MintDiscoverPhase;
+      nativeOffset?: number;
+      plutusOffset?: number;
+      /** Legacy asset_list offset — treated as nativeOffset when phase is absent. */
+      offset?: number;
+      cronFlow?: boolean;
+    }
   | {
       type: "refresh-policies";
       chain: ChainId;
@@ -217,7 +233,9 @@ export type IndexerJob =
       address: string;
       createdAfter: number;
       createdBefore: number;
-      match: SyncAssetMatchRef;
+      match?: SyncAssetMatchRef;
+      matches?: SyncAssetMatchRef[];
+      batchIndex?: number;
       policyId?: string;
       addressIndex?: number;
       cronFlow?: boolean;
@@ -273,6 +291,16 @@ export type IndexerJobResult = {
   queued?: number;
   offerTvlLovelace?: string;
   volume24hLovelace?: string;
+  kupoFetchMs?: number;
+  matchCount?: number;
+  fanOutMs?: number;
+  fanOutQueued?: number;
+  datumMs?: number;
+  persistMs?: number;
+  skip?: boolean;
+  remaining?: number;
+  advanceMs?: number;
+  caughtUp?: boolean;
 };
 
 function optionalSlot(value: unknown): number | undefined {
@@ -363,6 +391,9 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     spentAfter?: unknown;
     page?: unknown;
     offset?: unknown;
+    phase?: unknown;
+    nativeOffset?: unknown;
+    plutusOffset?: unknown;
     shard?: unknown;
     forceRefresh?: unknown;
     resyncMarket?: unknown;
@@ -373,6 +404,8 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     unit?: unknown;
     createdBefore?: unknown;
     match?: unknown;
+    matches?: unknown;
+    batchIndex?: unknown;
     siblingMatch?: unknown;
     spendTx?: unknown;
     inputs?: unknown;
@@ -469,15 +502,33 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     };
   }
   if (row.type === "discover-mints" || row.type === "discover-address") {
-    const offset = parseOffset(row.offset) ?? parseOffset(row.page) ?? 0;
-    return { type: "discover-mints", chain, runId: row.runId, offset, ...cronFlow };
+    const phase =
+      row.phase === "native" || row.phase === "plutus" ? row.phase : undefined;
+    const nativeOffset = parseOffset(row.nativeOffset);
+    const plutusOffset = parseOffset(row.plutusOffset);
+    const legacyOffset = parseOffset(row.offset) ?? parseOffset(row.page);
+    return {
+      type: "discover-mints",
+      chain,
+      runId: row.runId,
+      ...(phase ? { phase } : {}),
+      ...(nativeOffset != null ? { nativeOffset } : {}),
+      ...(plutusOffset != null ? { plutusOffset } : {}),
+      ...(legacyOffset != null && phase == null && nativeOffset == null ? { offset: legacyOffset } : {}),
+      ...cronFlow,
+    };
   }
   if (row.type === "scan-listing" && typeof row.address === "string" && row.address) {
-    const match = parseSyncAssetMatchRef(row.match);
     const createdAfter = optionalSlot(row.createdAfter);
     const createdBefore = optionalSlot(row.createdBefore);
-    if (!match || createdAfter == null || createdBefore == null) return null;
+    if (createdAfter == null || createdBefore == null) return null;
+    const batchMatches = Array.isArray(row.matches)
+      ? row.matches.map(parseSyncAssetMatchRef).filter((ref): ref is SyncAssetMatchRef => ref != null)
+      : undefined;
+    const match = parseSyncAssetMatchRef(row.match);
+    if (!batchMatches?.length && !match) return null;
     const addressIndex = optionalSlot(row.addressIndex);
+    const batchIndex = optionalSlot(row.batchIndex);
     return {
       type: "scan-listing",
       chain,
@@ -485,7 +536,8 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       address: row.address,
       createdAfter,
       createdBefore,
-      match,
+      ...(batchMatches?.length ? { matches: batchMatches } : { match: match! }),
+      ...(batchIndex != null ? { batchIndex } : {}),
       ...(typeof row.policyId === "string" ? { policyId: row.policyId.toLowerCase() } : {}),
       ...(addressIndex != null ? { addressIndex } : {}),
       ...cronFlow,
@@ -696,8 +748,8 @@ async function startChainRun(
   await detectPolicyStalls(chain, now);
   const leasedShards = await countLeasedPolicyShards(chain, now);
   if (leasedShards < POLICY_SHARD_COUNT) {
-    const mintOffset = await fetchMintDiscoverOffset(chain);
-    await enqueueDiscoverMints(chain, runId, mintOffset, enqueue, cronFlow);
+    const discoverState = await fetchMintDiscoverState(chain);
+    await enqueueDiscoverMints(chain, runId, discoverState, enqueue, cronFlow);
     queued += 1;
   }
   const bucket = Math.floor(now / (FILL_DELAY_SECONDS * 1000));
@@ -792,13 +844,23 @@ async function startMarketRun(
 async function enqueueDiscoverMints(
   chain: ChainId,
   runId: string,
-  offset: number,
+  state: MintDiscoverState,
   enqueue: Enqueue,
   cronFlow?: boolean,
 ): Promise<void> {
   await enqueue(
-    withCronFlow({ type: "discover-mints", chain, runId, offset }, cronFlow),
-    { idempotencyKey: `mint:${chain}:${offset}` },
+    withCronFlow(
+      {
+        type: "discover-mints",
+        chain,
+        runId,
+        phase: state.phase,
+        nativeOffset: state.nativeOffset,
+        plutusOffset: state.plutusOffset,
+      },
+      cronFlow,
+    ),
+    { idempotencyKey: `mint:${chain}:${mintDiscoverCursorKey(state)}` },
   );
 }
 
@@ -924,9 +986,10 @@ async function discoverMints(
   const chain = job.chain;
   const run = await fetchChainRun(chain);
   if (!sameRun(run, job.runId, "chain")) return { type: "discover-mints", runId: job.runId };
-  const offset = job.offset ?? 0;
-  const page = await fetchKoiosAssetListPage(offset);
-  const policies = policiesFromAssetList(page);
+  const state = discoverStateFromJob(job);
+  const offset = state.phase === "native" ? state.nativeOffset : state.plutusOffset;
+  const page = await fetchKoiosScriptListPage(state.phase, offset);
+  const policies = policiesFromScriptList(page);
   let queued = 0;
   if (policies.length) {
     const known = await fetchCollectionsByIds(policies, chain);
@@ -939,19 +1002,27 @@ async function discoverMints(
     if (wake && job.cronFlow) {
       const shard = await wakePolicyShard(chain, wake);
       if (shard != null) {
-        await enqueuePolicySeek(chain, job.runId, shard, enqueue, `wake:${offset}`, undefined, job.cronFlow);
+        await enqueuePolicySeek(
+          chain,
+          job.runId,
+          shard,
+          enqueue,
+          `wake:${mintDiscoverCursorKey(state)}`,
+          undefined,
+          job.cronFlow,
+        );
         queued += 1;
       }
     }
   }
   if (job.cronFlow) {
     await bumpRun(job.runId, { scanned: page.length }, undefined, chain, "chain");
-    const nextOffset = page.length === 0 ? 0 : offset + page.length;
-    await persistMintDiscoverOffset(chain, nextOffset);
-    if (page.length >= MINT_DISCOVER_PAGE) {
+    const nextState = nextMintDiscoverState(state, page.length);
+    await persistMintDiscoverState(chain, nextState);
+    if (shouldSelfChainDiscover(page.length)) {
       const leasedShards = await countLeasedPolicyShards(chain, Date.now());
       if (leasedShards < POLICY_SHARD_COUNT) {
-        await enqueueDiscoverMints(chain, job.runId, nextOffset, enqueue, job.cronFlow);
+        await enqueueDiscoverMints(chain, job.runId, nextState, enqueue, job.cronFlow);
         queued += 1;
       }
     }

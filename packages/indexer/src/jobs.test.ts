@@ -26,6 +26,22 @@ describe("parseIndexerJob", () => {
       runId: "1",
       offset: 1000,
     });
+    expect(
+      parseIndexerJob({
+        type: "discover-mints",
+        runId: "1",
+        phase: "plutus",
+        nativeOffset: 100,
+        plutusOffset: 2000,
+      }),
+    ).toEqual({
+      type: "discover-mints",
+      chain: "cardano",
+      runId: "1",
+      phase: "plutus",
+      nativeOffset: 100,
+      plutusOffset: 2000,
+    });
     expect(parseIndexerJob({ type: "sync-policy", runId: "1", policyId: "ab" })).toEqual({
       type: "sync-policy",
       chain: "cardano",
