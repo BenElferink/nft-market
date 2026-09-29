@@ -6,7 +6,7 @@
     },
     {
       "path": "/api/cron/market-index",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     }
   ],
   "functions": {

@@ -33,6 +33,7 @@ export {
   clearFirebase,
   releaseIndexerLocks,
   fetchRun,
+  isChainIndexerInProcess,
   isMarketIndexerInProcess,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";

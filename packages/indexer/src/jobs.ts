@@ -52,6 +52,7 @@ import {
   fetchOffersWithOtherRunId,
   fetchPolicyAssetRows,
   finishPolicyShard,
+  isChainIndexerInProcess,
   releasePolicyShardLease,
   firebaseConfigured,
   idlePolicyShard,
@@ -418,8 +419,11 @@ async function startChainRun(
 ): Promise<IndexerJobResult> {
   if (!chainIndexerReady(chain)) return { type: "chain-start", queued: 0 };
   if (chain !== "cardano") return { type: "chain-start", queued: 0 };
-  const current = await fetchChainRun(chain);
   const now = Date.now();
+  if (cronFlow && (await isChainIndexerInProcess(chain, now))) {
+    return { type: "chain-start", queued: 0 };
+  }
+  const current = await fetchChainRun(chain);
   const bound = generationRunId(current, CHAIN_QUEUE_GENERATION);
   const runId = bound ?? `${chain}-chain-${Date.now()}`;
   if (cronFlow) {

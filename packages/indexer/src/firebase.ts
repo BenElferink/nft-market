@@ -37,6 +37,7 @@ import {
   advanceMarket,
   claimDiscover,
   claimMarketIndependent,
+  emptyAddr,
   ensureMarketAddresses,
   marketIndexerInProcess,
   POLICY_SHARDS,
@@ -2542,5 +2543,188 @@ export async function releaseIndexerLocks(
     runId: chainRun?.runId ?? marketRun?.runId,
     chainRunId: chainRun?.runId,
     marketRunId: marketRun?.runId,
+  };
+}
+
+export type MarketIndexerResetReport = {
+  chain: ChainId;
+  wasInProcess: boolean;
+  marketRunId?: string;
+  addressesReset: number;
+  watchAddresses: number;
+  cursorReset: boolean;
+};
+
+/**
+ * Clear stale market pipeline state so cron can enqueue again after queue
+ * consumers were removed. Preserves runId and queueGeneration on market-run.
+ */
+export async function resetMarketIndexerState(
+  chain: ChainId,
+  watchAddresses: string[],
+  now = Date.now(),
+): Promise<MarketIndexerResetReport> {
+  const desk = resolveChain(chain);
+  const before = await readDiscoverAddresses(desk);
+  const wasInProcess = marketIndexerInProcess(watchAddresses, before, now);
+  const watch = new Set(watchAddresses);
+
+  let addressesReset = 0;
+  await withDiscover(desk, (map) => {
+    const next: Record<string, AddrCursor> = { ...map };
+    for (const address of new Set([...Object.keys(map), ...watchAddresses])) {
+      const row = next[address] ?? emptyAddr();
+      const resetWatch = watch.has(address);
+      next[address] = {
+        ...row,
+        leaseUntil: 0,
+        marketLeaseUntil: 0,
+        ...(resetWatch
+          ? { market: "wait" as const, marketCursor: 1 }
+          : row.market !== "wait" && row.market !== "done"
+            ? { market: "wait" as const, marketCursor: 1 }
+            : {}),
+      };
+      addressesReset += 1;
+    }
+    return { map: next, result: undefined };
+  });
+
+  const marketRun = await fetchMarketRun(desk);
+  if (marketRun) {
+    await persistRun(
+      {
+        ...marketRun,
+        phase: "listings",
+        catalogPending: 0,
+        listingPending: 0,
+        salesPending: 0,
+        scanPending: 0,
+        historicPending: 0,
+        updatedAt: now,
+      },
+      "market",
+    );
+  }
+
+  const cursor = (await fetchIndexCursor(desk)) ?? emptyIndexCursor();
+  await persistIndexCursor(
+    {
+      ...cursor,
+      salesSlot: 1,
+      activityByAddress: Object.fromEntries(watchAddresses.map((address) => [address, 1])),
+    },
+    desk,
+  );
+
+  return {
+    chain: desk,
+    wasInProcess,
+    marketRunId: marketRun?.runId,
+    addressesReset,
+    watchAddresses: watchAddresses.length,
+    cursorReset: true,
+  };
+}
+
+export type ChainIndexerResetReport = {
+  chain: ChainId;
+  wasBlocked: boolean;
+  chainRunId?: string;
+  shardsReset: number;
+  discoverLeasesCleared: number;
+  mintDiscoverOffset: number;
+};
+
+/** True while a policy shard holds an active sync lease (cron should skip). */
+export async function isChainIndexerInProcess(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<boolean> {
+  const shards = await loadShards(resolveChain(chain));
+  return shards.some((row) => row.leaseUntil > now);
+}
+
+/** True when policy shards or catalog discover leases block chain cron work. */
+export async function isChainIndexerBlocked(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<boolean> {
+  const shards = await loadShards(resolveChain(chain));
+  if (
+    shards.some(
+      (row) =>
+        row.leaseUntil > now ||
+        row.idleUntil > now ||
+        Boolean(row.currentPolicy),
+    )
+  ) {
+    return true;
+  }
+  const map = await readDiscoverAddresses(chain);
+  return Object.values(map).some((row) => row.leaseUntil > now);
+}
+
+/**
+ * Clear stale chain pipeline state after queue consumers were removed.
+ * Preserves runId, queueGeneration, mint-discover offset, and policy seek cursors.
+ * Does not modify market fields on discover addresses.
+ */
+export async function resetChainIndexerState(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<ChainIndexerResetReport> {
+  const desk = resolveChain(chain);
+  const wasBlocked = await isChainIndexerBlocked(desk, now);
+  const mintDiscoverOffset = await fetchMintDiscoverOffset(desk);
+
+  let discoverLeasesCleared = 0;
+  await withDiscover(desk, (map) => {
+    const next: Record<string, AddrCursor> = { ...map };
+    for (const [address, row] of Object.entries(map)) {
+      if (row.leaseUntil > 0) discoverLeasesCleared += 1;
+      next[address] = { ...row, leaseUntil: 0 };
+    }
+    return { map: next, result: undefined };
+  });
+
+  let shardsReset = 0;
+  await withShards(desk, (stored) => {
+    const next = stored.map((row) => {
+      shardsReset += 1;
+      return {
+        ...row,
+        leaseUntil: 0,
+        idleUntil: 0,
+        currentPolicy: undefined,
+      };
+    });
+    return { shards: next, result: undefined };
+  });
+
+  const chainRun = await fetchChainRun(desk);
+  if (chainRun) {
+    await persistRun(
+      {
+        ...chainRun,
+        phase: "catalog",
+        catalogPending: 0,
+        listingPending: 0,
+        salesPending: 0,
+        scanPending: 0,
+        historicPending: 0,
+        updatedAt: now,
+      },
+      "chain",
+    );
+  }
+
+  return {
+    chain: desk,
+    wasBlocked,
+    chainRunId: chainRun?.runId,
+    shardsReset,
+    discoverLeasesCleared,
+    mintDiscoverOffset,
   };
 }

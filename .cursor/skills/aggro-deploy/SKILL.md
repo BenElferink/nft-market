@@ -34,7 +34,7 @@ Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios 
 
 ## Vercel
 
-Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, hourly) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, hourly until caught up, then `* * * * *`) with queue `market-indexer`. Each pipeline has a delayed filler `start` every 15 min. Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
+Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, hourly; skips when policy shard lease held) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, every 5 min; skips when mid-cycle) with queue `market-indexer`. Fillers: `chain-start` every 15 min, `market-start` every 60 sec. Both cron payloads use `cronFlow: true`. One queue message = one bounded fetch window (not per-UTXO fan-out). Architecture: [docs/indexer-pipelines.md](../../../docs/indexer-pipelines.md). Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
 
 ## Sign
 

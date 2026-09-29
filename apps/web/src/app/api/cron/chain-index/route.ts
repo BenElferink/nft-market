@@ -2,6 +2,7 @@ import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
 import {
   FILL_DELAY_SECONDS,
+  isChainIndexerInProcess,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
   type IndexerJob,
@@ -22,7 +23,13 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "cron secret required" }, { status: 503 });
   }
   const bucket = Math.floor(Date.now() / (FILL_DELAY_SECONDS * 1000));
+  const queued: string[] = [];
+  const skipped: string[] = [];
   for (const chain of LIVE_CHAINS) {
+    if (await isChainIndexerInProcess(chain)) {
+      skipped.push(chain);
+      continue;
+    }
     await send<IndexerJob>(
       TOPICS.chainDiscover,
       { type: "chain-start", chain, cronFlow: true },
@@ -31,6 +38,13 @@ export async function GET(req: Request) {
         retentionSeconds: MESSAGE_RETENTION_SECONDS,
       },
     );
+    queued.push(chain);
   }
-  return NextResponse.json({ queued: true, pipeline: "chain", chains: LIVE_CHAINS });
+  return NextResponse.json({
+    queued: queued.length > 0,
+    pipeline: "chain",
+    chains: LIVE_CHAINS,
+    ...(queued.length ? { triggered: queued } : {}),
+    ...(skipped.length ? { skipped } : {}),
+  });
 }

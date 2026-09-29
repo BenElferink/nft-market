@@ -47,6 +47,20 @@ Before pausing, release in-flight leases so resume does not wait on stale worker
 pnpm exec tsx packages/indexer/src/pause-indexer.ts
 ```
 
+If the market cron keeps returning `{ skipped: ["cardano"] }` after queue consumers were deleted, reset stale market pipeline state (discover address market steps, leases, sales/activity cursors). **Does not** bump `queueGeneration`.
+
+```bash
+pnpm exec tsx packages/indexer/src/reset-market-indexer.ts          # dry-run
+pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply
+```
+
+If the chain indexer stalls after queue consumers were deleted (policy shard leases, catalog discover leases, stale pending counters), reset chain pipeline state. Preserves `runId`, `queueGeneration`, mint-discover offset, and policy seek cursors. Does **not** modify market fields on discover addresses.
+
+```bash
+pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts          # dry-run
+pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply
+```
+
 ---
 
 ## Firestore state at pause
@@ -65,16 +79,14 @@ On resume, `chain-start` / `market-start` create or reuse runs in `index/cardano
 
 ## How to resume
 
-1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore the `crons` block in `apps/web/vercel.json` (`chain-index` and `market-index`, both hourly for now).
+1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore the `crons` block in `apps/web/vercel.json` (`chain-index` hourly, `market-index` every 5 minutes).
 2. **Re-enable queue consumers:** Restore `experimentalTriggers` in `apps/web/vercel.json` for `chain-indexer-discover`, `chain-indexer-policy`, and `market-indexer`.
 3. **Deploy** production.
 4. **Delete old production deployments** that still had the unified `indexer-*` queue consumers (see §2 above).
 5. Confirm:
-   - `GET /api/cron/chain-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "chain" }`
+   - `GET /api/cron/chain-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "chain" }` (or `{ skipped: ["cardano"] }` while a policy sync lease is held)
    - `GET /api/cron/market-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "market" }`
 6. Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
-
-After market scan is fully caught up, change the **market-index** cron schedule from `0 * * * *` to `* * * * *` in `apps/web/vercel.json`.
 
 ---
 

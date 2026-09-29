@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront and indexer queues | Fly, Railway, a VPS with Node 20     | App Router + cron/queues live here; Edge is **not** used                                         |
 | **Node 20** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
 
-Hobby Vercel only allows **daily** crons. Production should be **Pro**. Cron is hourly (`0 * * * *`); after the first catalog catch-up, change `apps/web/vercel.json` to `* * * * *`.
+Hobby Vercel only allows **daily** crons. Production should be **Pro**. Chain cron is hourly (`0 * * * *`); market cron is every 5 minutes (`*/5 * * * *`).
 
 ### Cardano chain reads
 
@@ -108,7 +108,7 @@ Do **not** put a preview Blockfrost key in Production.
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Indexer: two independent pipelines, each with its own hourly cron and queues (see §5). After market scan is fully caught up, change the **market-indexer** cron to `* * * * *` in `apps/web/vercel.json`. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
+Indexer: two independent pipelines (see §5): **chain-indexer** hourly cron, **market-indexer** every 5 minutes. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
 
 Local:
 
@@ -147,11 +147,13 @@ Kupo indexes assets for **known policies** (discovered via Koios `asset_list` mi
 
 The indexer is split into **two independent pipelines**. Each has its own cron, queues, and Firestore run state (`index/cardano-chain-run`, `index/cardano-market-run`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
 
+**Deep dive** (queue jobs, Kupo/Koios fetch patterns, slot-window pagination, Firestore read/write map, mermaid diagrams): [indexer-pipelines.md](./indexer-pipelines.md).
+
 ### Chain-indexer (collections + assets)
 
-Hourly cron: `GET /api/cron/chain-index` → `{ type: "chain-start" }`.
+Hourly cron: `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }` (skipped while a policy shard lease is active).
 
-Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 2 address walks, 3 policy shards.
+Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 2 policy shards concurrently.
 
 1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 2 concurrent). Schedule the next `chain-start` 15 minutes out.
 2. **`discover-mints`** — paginate Koios `asset_list` (500 rows/message). Every minted asset row yields a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover`. Owner CMS also creates collection stubs immediately.
@@ -160,11 +162,11 @@ Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message
 
 ### Market-indexer (listings, sales, activity, home rollup)
 
-Hourly cron for now: `GET /api/cron/market-index` → `{ type: "market-start" }`. After market scan is fully caught up, change this cron to `* * * * *` in `apps/web/vercel.json`.
+Every 5 minutes: `GET /api/cron/market-index` → `{ type: "market-start" }` (`*/5 * * * *` in `apps/web/vercel.json`).
 
 Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales → activity per address).
 
-1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` 15 minutes out and enqueue **`rollup`**.
+1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` **60 seconds** out and enqueue **`rollup`**.
 2. **`scan-listings` / `scan-sales` / `scan-activity`** — one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
 3. **`rollup`** — refresh `index/home`.
 
