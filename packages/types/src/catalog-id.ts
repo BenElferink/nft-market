@@ -35,15 +35,17 @@ export function catalogDocIdCandidates(chain: ChainId | undefined, localId: stri
   return [prefixed];
 }
 
+export type IndexStateKind = "run" | "chain-run" | "market-run" | "cursor" | "home";
+
 export function indexStateDocId(
-  kind: "run" | "cursor" | "home",
+  kind: IndexStateKind,
   chain: ChainId | undefined,
 ): string {
   return `${resolveChain(chain)}-${kind}`;
 }
 
 export function indexStateDocIdCandidates(
-  kind: "run" | "cursor" | "home",
+  kind: IndexStateKind,
   chain: ChainId | undefined,
 ): string[] {
   const desk = resolveChain(chain);

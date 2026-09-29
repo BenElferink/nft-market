@@ -21,13 +21,6 @@ import {
   type KupoMatch,
 } from "./kupo.ts";
 
-export function extraPolicyIds(): string[] {
-  return (process.env.MARKET_POLICIES ?? "")
-    .split(",")
-    .map((row) => row.trim().toLowerCase())
-    .filter((row) => /^[0-9a-f]{56}$/.test(row));
-}
-
 export function policiesFromMatches(matches: KupoMatch[]): string[] {
   const policies = new Set<string>();
   for (const match of matches) {

@@ -5,7 +5,7 @@ Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contract
 
 **What this deploy does today:** browse, catalog Cardano collections/assets then listings/sales via **Demeter Kupo on Vercel cron + queues**, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution → CIP-30 sign → Kupmios or Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
-**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32. `MARKET_POLICIES` catalogs extra policies that never appeared on a market script.
+**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
 
 Set `KUPO_URL` on **Vercel Production**. Optional `OGMIOS_URL` replaces Blockfrost for tx build/submit.
 
@@ -49,7 +49,7 @@ Hobby Vercel only allows **daily** crons. Production should be **Pro**. Cron is 
 | **Demeter Ogmios Port** (`OGMIOS_URL` + `OGMIOS_API_KEY`) | Optional; **required to drop Blockfrost for txs**               | Stay on Blockfrost    | Evolution `withKupmios`. Kupo cannot submit or evaluate scripts alone                |
 | **Blockfrost**                                            | Fallback for tx build/submit when Ogmios is unset               | Kupmios               | Not used for bulk indexing                                                           |
 | `cardano-node`                                            | No, Demeter operates the node                                   | Run your own          | Do not run a node on Vercel                                                          |
-| Aggro **Ask/Bid** script addresses                        | Derived from `plutus.json`                                      | Seed catalog          | Extra watch addresses: `MARKET_ADDRESSES`. Extra catalog policies: `MARKET_POLICIES` |
+| Aggro **Ask/Bid** script addresses                        | Derived from `plutus.json`                                      | Seed catalog          | Extra watch addresses: `MARKET_ADDRESSES` |
 
 ### Optional CMS
 
@@ -102,15 +102,13 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
 | `MARKET_ADDRESSES` | Optional extra script bech32 |
-| `MARKET_POLICIES` | Optional extra policy ids to catalog |
-
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 
 Do **not** put a preview Blockfrost key in Production.
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Indexer: hourly cron `GET /api/cron/index` enqueues `{ type: "start" }`. The `indexer` queue consumer is `src/app/api/queues/indexer/route.ts` (60s slices). After the first successful catch-up, set the cron schedule to `* * * * *`. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
+Indexer: two independent pipelines, each with its own hourly cron and queues (see §5). After market scan is fully caught up, change the **market-indexer** cron to `* * * * *` in `apps/web/vercel.json`. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
 
 Local:
 
@@ -131,7 +129,7 @@ Do these in order.
 2. Push `main` to `benelferink/nft-market`. Wait for Actions.
 3. Create the Vercel project (section 2) and set Production env (section 3).
 4. First Production deploy. Confirm `https://<project>.vercel.app` loads.
-5. Confirm cron: `GET /api/cron/index` with the bearer token returns `{ queued: true }`. Watch the `indexer` queue through catalog → listings → sales until `index/home` is written. First catch-up is long; later runs skip complete assets.
+5. Confirm crons: `GET /api/cron/chain-index` and `GET /api/cron/market-index` with the bearer token each return `{ queued: true }`. Watch `chain-indexer-*` queues for catalog catch-up and `market-indexer` for listings → sales → activity until `index/home` is written. First catch-up is long; later runs skip complete assets.
 6. Connect a **mainnet** CIP-30 wallet. A preview wallet is rejected (`walletNetworkError`).
 7. Open a known third-party listing. Holdings on `/wallet/cardano/<addr>` use Kupo when `KUPO_URL` is set.
 8. Collection settings and media: only after Firebase Admin env is set.
@@ -143,26 +141,42 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap
 
 ---
 
-## 5. Indexer: Demeter Kupo on Vercel cron + queues
+## 5. Indexer: two pipelines on Vercel cron + queues
 
-Kupo does not list “every policy on Cardano.” It catalogs **known policies** (seen on a marketplace script, already in CMS, or listed in `MARKET_POLICIES`), then every asset currently in a UTxO under `policy.*` - including NFTs that never sat on a market script. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
+Kupo indexes assets for **known policies** (discovered via Koios `asset_list` mint pagination or owner CMS), then walks every unspent UTxO under `policy.*`. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
 
-Three queues, one object per message. Caps: 2 address walks, 3 policy shards, 1 market address. Cursors live in Firestore, so a later cron does not start again at slot 1.
+The indexer is split into **two independent pipelines**. Each has its own cron, queues, and Firestore run state (`index/cardano-chain-run`, `index/cardano-market-run`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
 
-1. **`start`** (`indexer-discover`) - keep the run. Claim up to 2 free address cursors, one seek per idle policy shard, and the single free market address. Schedule the next `start` 15 minutes out.
-2. **`discover-address`** - one 2M-slot window at one script. `ensureCollections` for policies in that window only, then enqueue the next window or the next address. Caught up: that address may take the one market slot.
-3. **`refresh-policies`** (`indexer-policy`) - one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
-4. **`sync-policy`** - one 10M-slot window (or 40 assets) for one policy, then the next window or the shard's next policy. The resume slot is kept. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
-5. **`scan-listings` / `scan-sales` / `scan-activity`** (`indexer-market`) - one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
-6. **`rollup`** - refresh `index/home`. It does not mark the run done.
+### Chain-indexer (collections + assets)
 
-Cron stays hourly (`0 * * * *`). The delayed `start` is the filler between hours. Messages expire after 20 minutes so a lost job can be queued again. The old `indexer` topic only acks and drops.
+Hourly cron: `GET /api/cron/chain-index` → `{ type: "chain-start" }`.
+
+Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 2 address walks, 3 policy shards.
+
+1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 2 concurrent). Schedule the next `chain-start` 15 minutes out.
+2. **`discover-mints`** — paginate Koios `asset_list` (500 rows/message). Every minted asset row yields a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover`. Owner CMS also creates collection stubs immediately.
+3. **`refresh-policies`** (`chain-indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
+4. **`sync-policy`** — one 10M-slot Kupo window for one policy; processes every pending asset in that window before advancing or marking complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+
+### Market-indexer (listings, sales, activity, home rollup)
+
+Hourly cron for now: `GET /api/cron/market-index` → `{ type: "market-start" }`. After market scan is fully caught up, change this cron to `* * * * *` in `apps/web/vercel.json`.
+
+Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales → activity per address).
+
+1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` 15 minutes out and enqueue **`rollup`**.
+2. **`scan-listings` / `scan-sales` / `scan-activity`** — one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
+3. **`rollup`** — refresh `index/home`.
+
+### Legacy queues
+
+The old unified pipeline topics (`indexer`, `indexer-discover`, `indexer-policy`, `indexer-market`) only ack and drop stale messages. After deploying, **delete old production deployments** that still had active consumers — see [indexer-pause.md](./indexer-pause.md).
 
 Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Optional Ogmios for txs.
 
-`pnpm indexer` / `pnpm indexer:once` drain the same jobs in-process (useful if you want a laptop catch-up before queues).
+`pnpm indexer` / `pnpm indexer:once` drain both pipelines in-process (useful for laptop catch-up before queues).
 
-**Pause / resume:** To stop cron, queues, and Firebase writes (e.g. billing limits), see [indexer-pause.md](./indexer-pause.md). Use Vercel dashboard cron disable + delete old queue deployments; production deploy `dpl_7nm9zWdfLMiqXykQ4zGKGjugaUQp` has triggers removed.
+**Pause / resume:** To stop cron, queues, and Firebase writes (e.g. billing limits), see [indexer-pause.md](./indexer-pause.md).
 
 ---
 

@@ -1,7 +1,12 @@
 import { LIVE_CHAINS } from "@aggro/types";
 import { loadIndexerEnv } from "./load-env.ts";
 import { chainIndexerReady } from "./chain-index.ts";
-import { fetchRun, firebaseConfigured, releaseIndexerLocks } from "./firebase.ts";
+import {
+  fetchChainRun,
+  fetchMarketRun,
+  firebaseConfigured,
+  releaseIndexerLocks,
+} from "./firebase.ts";
 
 loadIndexerEnv();
 
@@ -12,9 +17,10 @@ async function main(): Promise<void> {
   }
   for (const chain of LIVE_CHAINS) {
     if (!chainIndexerReady(chain)) continue;
-    const before = await fetchRun(chain);
+    const chainRun = await fetchChainRun(chain);
+    const marketRun = await fetchMarketRun(chain);
     const released = await releaseIndexerLocks(chain);
-    console.log(JSON.stringify({ chain, before, released }, null, 2));
+    console.log(JSON.stringify({ chain, chainRun, marketRun, released }, null, 2));
   }
 }
 

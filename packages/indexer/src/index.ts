@@ -37,7 +37,14 @@ export {
 export type { MediaRecord, HomeRollup } from "./firebase.ts";
 export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC, INDEXER_HALTED } from "./jobs.ts";
 export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
-export { FILL_DELAY_SECONDS, MESSAGE_RETENTION_SECONDS, TOPICS, indexerTopic } from "./schedule.ts";
+export {
+  CHAIN_QUEUE_GENERATION,
+  FILL_DELAY_SECONDS,
+  MARKET_QUEUE_GENERATION,
+  MESSAGE_RETENTION_SECONDS,
+  TOPICS,
+  indexerTopic,
+} from "./schedule.ts";
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 export { runIndexer } from "./run.ts";
 export { indexFromKupo } from "./kupo-index.ts";

@@ -9,16 +9,20 @@ import { SHELL_LISTING_CAP } from "./shell.ts";
 
 describe("parseIndexerJob", () => {
   it("accepts start and address jobs", () => {
-    expect(parseIndexerJob({ type: "start" })).toEqual({ type: "start" });
-    expect(parseIndexerJob({ type: "start", chain: "cardano" })).toEqual({
-      type: "start",
+    expect(parseIndexerJob({ type: "start" })).toEqual({ type: "chain-start" });
+    expect(parseIndexerJob({ type: "chain-start", chain: "cardano" })).toEqual({
+      type: "chain-start",
       chain: "cardano",
     });
-    expect(parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1" })).toEqual({
-      type: "discover-address",
+    expect(parseIndexerJob({ type: "market-start", chain: "cardano" })).toEqual({
+      type: "market-start",
+      chain: "cardano",
+    });
+    expect(parseIndexerJob({ type: "discover-mints", runId: "1", offset: 1000 })).toEqual({
+      type: "discover-mints",
       chain: "cardano",
       runId: "1",
-      address: "addr1",
+      offset: 1000,
     });
     expect(parseIndexerJob({ type: "sync-policy", runId: "1", policyId: "ab" })).toEqual({
       type: "sync-policy",
@@ -32,14 +36,11 @@ describe("parseIndexerJob", () => {
       runId: "1",
       address: "addr1",
     });
-    expect(
-      parseIndexerJob({ type: "discover-address", runId: "1", address: "addr1", createdAfter: 1 }),
-    ).toEqual({
-      type: "discover-address",
+    expect(parseIndexerJob({ type: "discover-address", runId: "1", page: 5 })).toEqual({
+      type: "discover-mints",
       chain: "cardano",
       runId: "1",
-      address: "addr1",
-      createdAfter: 1,
+      offset: 5,
     });
     expect(
       parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1", createdAfter: 5_000_001 }),
@@ -57,7 +58,7 @@ describe("parseIndexerJob", () => {
       address: "addr1",
     });
     expect(parseIndexerJob({ type: "start", chain: "midnight" })).toEqual({
-      type: "start",
+      type: "chain-start",
       chain: "midnight",
     });
   });

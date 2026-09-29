@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assetsFullyHandled, catalogCaughtUp, extraPolicyIds, listingStubFromAsset, policiesFromMatches } from "./catalog-sync.ts";
+import { assetsFullyHandled, catalogCaughtUp, listingStubFromAsset, policiesFromMatches } from "./catalog-sync.ts";
 import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 
 describe("policiesFromMatches", () => {
@@ -58,16 +58,6 @@ describe("unitsFromMatches", () => {
         policy,
       ),
     ).toEqual([`${policy}01`]);
-  });
-});
-
-describe("extraPolicyIds", () => {
-  it("reads MARKET_POLICIES", () => {
-    const prev = process.env.MARKET_POLICIES;
-    process.env.MARKET_POLICIES = `${"aa".repeat(28)}, not-a-policy`;
-    expect(extraPolicyIds()).toEqual(["aa".repeat(28)]);
-    if (prev === undefined) delete process.env.MARKET_POLICIES;
-    else process.env.MARKET_POLICIES = prev;
   });
 });
 

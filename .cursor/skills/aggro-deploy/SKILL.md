@@ -30,11 +30,11 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - `CRON_SECRET`
 - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 
-Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`, `MARKET_ADDRESSES`, `MARKET_POLICIES`.
+Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`, `MARKET_ADDRESSES`.
 
 ## Vercel
 
-Root Directory is **`apps/web`**. Cron `GET /api/cron/index` stays hourly (`0 * * * *`). A delayed `start` fills the gaps. Queues are `indexer-discover`, `indexer-policy`, and `indexer-market` (one object per message; caps 2 / 3 / 1). The old `indexer` topic only acks. Node 20. **Node runtime**, not Edge.
+Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, hourly) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, hourly until caught up, then `* * * * *`) with queue `market-indexer`. Each pipeline has a delayed filler `start` every 15 min. Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
 
 ## Sign
 
@@ -42,6 +42,6 @@ Root Directory is **`apps/web`**. Cron `GET /api/cron/index` stays hourly (`0 * 
 
 ## Indexer
 
-Address discovery, policy sync, and market scans run at the same time. Each message is one address or one policy and one slot window. Cursors are per address and per policy, so a later cron does not start again at slot 1. Listings start for an address when that address's discover walk reaches the tip, not when every address is done.
+Chain-indexer (discover + policy sync) and market-indexer (listings/sales/activity + home rollup) run independently. Each message is one address or one policy and one slot window. Cursors are per address and per policy, so a later cron does not start again at slot 1. Market scans do not wait for chain-indexer to finish.
 
 Storefront reads `index/home`, `collections/{policyId}`, `assets/{unit}`, and listing/offer/sale queries.

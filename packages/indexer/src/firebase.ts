@@ -18,6 +18,7 @@ import {
   resolveChain,
   splitCardanoUnit,
   type ChainId,
+  type IndexStateKind,
 } from "@aggro/types";
 import type { AssetMetadata } from "./metadata.ts";
 import {
@@ -35,8 +36,11 @@ import {
   advanceDiscover,
   advanceMarket,
   claimDiscover,
-  claimMarket,
+  claimMarketIndependent,
+  ensureMarketAddresses,
+  POLICY_SHARDS,
   policyShard,
+  restartMarketIfIdle,
   shardScanStart,
 } from "./schedule.ts";
 import { mergeHomeRollups } from "./home.ts";
@@ -1679,7 +1683,7 @@ export async function fetchCollectionPage(
 }
 
 async function writeIndexDoc(
-  kind: "run" | "cursor" | "home",
+  kind: IndexStateKind,
   chain: ChainId,
   data: object,
 ): Promise<void> {
@@ -1696,7 +1700,7 @@ async function writeIndexDoc(
 }
 
 async function readIndexDoc<T>(
-  kind: "run" | "cursor" | "home",
+  kind: IndexStateKind,
   chain: ChainId,
 ): Promise<T | null> {
   const db = await firestore();
@@ -1761,15 +1765,38 @@ export async function fetchHome(): Promise<HomeRollup | null> {
   return hydrateHome(snap.data() as HomeRollup);
 }
 
+export type IndexPipeline = "chain" | "market" | "legacy";
+
+function pipelineRunKind(pipeline: IndexPipeline): "run" | "chain-run" | "market-run" {
+  if (pipeline === "chain") return "chain-run";
+  if (pipeline === "market") return "market-run";
+  return "run";
+}
+
 export async function fetchRun(chain?: ChainId): Promise<IndexRun | null> {
   const run = await readIndexDoc<IndexRun>("run", resolveChain(chain));
   if (!run) return null;
   return { ...run, chain: resolveChain(run.chain ?? chain) };
 }
 
-export async function persistRun(run: IndexRun): Promise<void> {
+export async function fetchChainRun(chain?: ChainId): Promise<IndexRun | null> {
+  const run = await readIndexDoc<IndexRun>("chain-run", resolveChain(chain));
+  if (!run) return null;
+  return { ...run, chain: resolveChain(run.chain ?? chain) };
+}
+
+export async function fetchMarketRun(chain?: ChainId): Promise<IndexRun | null> {
+  const run = await readIndexDoc<IndexRun>("market-run", resolveChain(chain));
+  if (!run) return null;
+  return { ...run, chain: resolveChain(run.chain ?? chain) };
+}
+
+export async function persistRun(run: IndexRun, pipeline: IndexPipeline = "legacy"): Promise<void> {
   const next = { ...run, chain: resolveChain(run.chain) };
-  await writeIndexDoc("run", next.chain, next);
+  await writeIndexDoc(pipelineRunKind(pipeline), next.chain, next);
+  if (pipeline === "legacy" && next.chain === "cardano") {
+    await writeIndexDoc("run", next.chain, next);
+  }
 }
 
 export async function bumpRun(
@@ -1788,6 +1815,7 @@ export async function bumpRun(
   >,
   phase?: IndexRunPhase,
   chain?: ChainId,
+  pipeline: IndexPipeline = "legacy",
 ): Promise<void> {
   const db = await firestore();
   if (!db) return;
@@ -1803,11 +1831,9 @@ export async function bumpRun(
     if (typeof value === "number" && value !== 0)
       patch[key] = FieldValue.increment(value);
   }
-  await db
-    .collection(INDEX)
-    .doc(indexStateDocId("run", desk))
-    .set(patch, { merge: true });
-  if (desk === "cardano")
+  const docId = indexStateDocId(pipelineRunKind(pipeline), desk);
+  await db.collection(INDEX).doc(docId).set(patch, { merge: true });
+  if (pipeline === "legacy" && desk === "cardano")
     await db.collection(INDEX).doc("run").set(patch, { merge: true });
 }
 
@@ -2002,12 +2028,33 @@ function discoverDoc(chain: ChainId) {
   return `${resolveChain(chain)}-discover`;
 }
 
+function mintDiscoverDoc(chain: ChainId) {
+  return `${resolveChain(chain)}-mint-discover`;
+}
+
+export async function fetchMintDiscoverOffset(chain: ChainId): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const snap = await db.collection(INDEX).doc(mintDiscoverDoc(chain)).get();
+  const offset = (snap.data() as { offset?: unknown } | undefined)?.offset;
+  return typeof offset === "number" && Number.isFinite(offset) && offset >= 0 ? offset : 0;
+}
+
+export async function persistMintDiscoverOffset(chain: ChainId, offset: number): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  await db
+    .collection(INDEX)
+    .doc(mintDiscoverDoc(chain))
+    .set({ offset, updatedAt: Date.now() }, { merge: true });
+}
+
 function shardDoc(chain: ChainId) {
   return `${resolveChain(chain)}-policy-shards`;
 }
 
 function emptyShards(): ShardState[] {
-  return ([0, 1, 2] as PolicyShard[]).map((shard) => {
+  return POLICY_SHARDS.map((shard) => {
     const after = shardScanStart(shard);
     return { ...(after ? { after } : {}), leaseUntil: 0, idleUntil: 0 };
   });
@@ -2119,7 +2166,6 @@ export async function advanceDiscoverCursor(
   now = Date.now(),
 ): Promise<{
   nextDiscover?: { address: string; cursor: number };
-  nextMarket?: { address: string; kind: MarketKind; cursor: number };
 }> {
   return withDiscover(chain, (map) => {
     const applied = advanceDiscover(
@@ -2134,7 +2180,6 @@ export async function advanceDiscoverCursor(
       map: applied.map,
       result: {
         nextDiscover: applied.nextDiscover,
-        nextMarket: applied.nextMarket,
       },
     };
   });
@@ -2161,12 +2206,25 @@ export async function advanceMarketCursor(
   });
 }
 
+export async function prepareMarketWork(
+  chain: ChainId,
+  addresses: string[],
+  now = Date.now(),
+): Promise<void> {
+  await withDiscover(chain, (map) => {
+    let next = ensureMarketAddresses(addresses, map);
+    next = restartMarketIfIdle(addresses, next);
+    return { map: next, result: undefined };
+  });
+}
+
 export async function claimMarketWork(
   chain: ChainId,
+  addresses: string[],
   now = Date.now(),
 ): Promise<{ address: string; kind: MarketKind; cursor: number } | null> {
   return withDiscover(chain, (map) => {
-    const claimed = claimMarket(map, now);
+    const claimed = claimMarketIndependent(addresses, map, now);
     return { map: claimed.map, result: claimed.claimed };
   });
 }
@@ -2186,7 +2244,7 @@ export async function beginMarketCursor(
     | { status: "heal"; kind: MarketKind; cursor: number }
   >(chain, (map) => {
     const row = map[address];
-    if (!row?.caughtUp || row.market === "wait" || row.market === "done") {
+    if (!row || row.market === "wait" || row.market === "done") {
       return { map, result: { status: "stale" as const } };
     }
     if (row.market === kind && row.marketCursor === cursor) {
@@ -2242,7 +2300,7 @@ export async function policyShardsReady(
   now = Date.now(),
 ): Promise<PolicyShard[]> {
   const shards = await loadShards(chain);
-  return ([0, 1, 2] as PolicyShard[]).filter(
+  return POLICY_SHARDS.filter(
     (shard) =>
       shards[shard]!.leaseUntil <= now && shards[shard]!.idleUntil <= now,
   );
@@ -2348,7 +2406,7 @@ export async function wakePolicyShard(
 export async function releaseIndexerLocks(
   chain: ChainId,
   now = Date.now(),
-): Promise<{ addresses: number; shards: number; runId?: string }> {
+): Promise<{ addresses: number; shards: number; runId?: string; chainRunId?: string; marketRunId?: string }> {
   const db = await firestore();
   if (!db) return { addresses: 0, shards: 0 };
 
@@ -2376,10 +2434,20 @@ export async function releaseIndexerLocks(
     return { shards: next, result: undefined };
   });
 
-  const run = await fetchRun(chain);
-  if (run) {
-    await persistRun({ ...run, updatedAt: now });
+  const chainRun = await fetchChainRun(chain);
+  if (chainRun) {
+    await persistRun({ ...chainRun, updatedAt: now }, "chain");
+  }
+  const marketRun = await fetchMarketRun(chain);
+  if (marketRun) {
+    await persistRun({ ...marketRun, updatedAt: now }, "market");
   }
 
-  return { addresses, shards, runId: run?.runId };
+  return {
+    addresses,
+    shards,
+    runId: chainRun?.runId ?? marketRun?.runId,
+    chainRunId: chainRun?.runId,
+    marketRunId: marketRun?.runId,
+  };
 }

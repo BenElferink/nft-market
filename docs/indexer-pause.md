@@ -4,8 +4,6 @@ Production indexer was paused on **28 Sep 2026** to stay under Firebase billing 
 
 **Initial pause attempt (reverted):** [`8664c4f`](https://github.com/BenElferink/nft-market/commit/8664c4ff86c7961969c87a978ba3c3d90e603871) — added `INDEXER_HALTED` env guard. That was unnecessary; Vercel-native controls below are sufficient.
 
-**Production deployment (paused config):** `dpl_7nm9zWdfLMiqXykQ4zGKGjugaUQp`
-
 ---
 
 ## Why queues kept running after 8664c4f
@@ -24,15 +22,13 @@ Logs showed work on `dpl_KX7BnvKmXjGLcLJe4bUkEA3YpjHW` and `dpl_214n6uyxNYgfLqda
 
 No env var or application code required. Disabled crons stay listed but do not fire.
 
-Current production deploy (`8664c4f`) also removed the `crons` block from `apps/web/vercel.json`, so `vercel crons ls` shows none until you restore the config on resume.
-
 ### 2. Queues
 
 There is **no dashboard “pause queues” toggle**. Push-mode consumers are registered via `experimentalTriggers` in `apps/web/vercel.json`.
 
 To stop compute immediately:
 
-1. **Deploy without `experimentalTriggers`** (current paused `vercel.json`), **or** promote that deployment to production.
+1. **Deploy without `experimentalTriggers`** (remove the `functions` block), **or** promote that deployment to production.
 2. **Delete old production deployments** that still had queue consumers:
 
 ```bash
@@ -57,23 +53,28 @@ pnpm exec tsx packages/indexer/src/pause-indexer.ts
 
 | Field | Value |
 | ----- | ----- |
-| **runId** | `cardano-1790522804057` |
+| **runId** (legacy) | `cardano-1790522804057` |
 | **phase** | `catalog` |
-| **queueGeneration** | `v2:cardano-1790522804057` |
+| **queueGeneration** (legacy) | `v2:cardano-1790522804057` |
 | **Discover addresses** | 48 (leases cleared) |
 | **Policy shards** | 3 (leases + idle cleared) |
 
-On resume, `startChainRun` reuses this run and continues from saved cursors.
+On resume, `chain-start` / `market-start` create or reuse runs in `index/cardano-chain-run` and `index/cardano-market-run` and continue from saved cursors.
 
 ---
 
-## How to resume (~2 weeks)
+## How to resume
 
-1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore `crons` in `apps/web/vercel.json`.
-2. **Re-enable queue consumers:** Restore `experimentalTriggers` in `apps/web/vercel.json` (pre-pause config in commit `9c1e1e6`).
+1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore the `crons` block in `apps/web/vercel.json` (`chain-index` and `market-index`, both hourly for now).
+2. **Re-enable queue consumers:** Restore `experimentalTriggers` in `apps/web/vercel.json` for `chain-indexer-discover`, `chain-indexer-policy`, and `market-indexer`.
 3. **Deploy** production.
-4. Confirm: `GET /api/cron/index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true }`.
-5. Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
+4. **Delete old production deployments** that still had the unified `indexer-*` queue consumers (see §2 above).
+5. Confirm:
+   - `GET /api/cron/chain-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "chain" }`
+   - `GET /api/cron/market-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "market" }`
+6. Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
+
+After market scan is fully caught up, change the **market-index** cron schedule from `0 * * * *` to `* * * * *` in `apps/web/vercel.json`.
 
 ---
 
@@ -123,6 +124,6 @@ pnpm indexer:repair-listed-at -- --from-ms
 ## Notes
 
 - **Do not** use `INDEXER_HALTED` — removed from Vercel production env.
-- **Do not** bump `QUEUE_GENERATION` on resume — that orphans saved cursors.
+- **Do not** bump `CHAIN_QUEUE_GENERATION` or `MARKET_QUEUE_GENERATION` on resume — that orphans saved cursors.
 - **Storefront** still reads Firestore while paused; data goes stale until indexing resumes.
-- General indexer architecture: [deploy.md §5](./deploy.md#5-indexer-demeter-kupo-on-vercel-cron--queues).
+- General indexer architecture: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--queues).
