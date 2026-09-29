@@ -42,6 +42,24 @@ const MATCH_MS = 40_000;
 const DATUM_MS = 15_000;
 const MIN_SLOT = 1;
 
+let spentSupport: boolean | undefined;
+
+/** Demeter Kupo v2 often indexes unspent outputs only; spent queries 400. */
+export async function kupoSpentSupported(cfg: KupoConfig): Promise<boolean> {
+  if (spentSupport !== undefined) return spentSupport;
+  try {
+    const res = await kupoGetRaw(cfg, "/matches/*?spent", HEALTH_MS);
+    spentSupport = res.ok;
+  } catch {
+    spentSupport = false;
+  }
+  return spentSupport;
+}
+
+export function resetKupoSpentSupportCache(): void {
+  spentSupport = undefined;
+}
+
 export function kupoConfig(env: NodeJS.ProcessEnv = process.env): KupoConfig | null {
   const raw = env.KUPO_URL?.trim();
   if (!raw) return null;

@@ -75,11 +75,27 @@ function timeoutMs(ms: number): Promise<void> {
 }
 
 function homeToCatalog(home: NonNullable<Awaited<ReturnType<typeof fetchHome>>>): Catalog {
+  const sales = [
+    ...home.topSold[1],
+    ...home.topSold[7],
+    ...home.topSold[30],
+    ...home.topSold[90],
+  ];
+  const collections = [
+    ...new Map(
+      [
+        ...home.topCollections[1],
+        ...home.topCollections[7],
+        ...home.topCollections[30],
+        ...home.topCollections[90],
+      ].map((row) => [`${row.collection.policyId}:${resolveChain(row.collection.chain)}`, row.collection]),
+    ).values(),
+  ];
   return {
-    listings: home.listings,
-    offers: home.offers,
-    collections: home.collections,
-    sales: home.sales,
+    listings: [],
+    offers: [],
+    collections,
+    sales,
     offerCount: home.offerCount,
     collectionBidCount: home.collectionBidCount,
     offerTvlLovelace: home.offerTvlLovelace,

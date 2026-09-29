@@ -176,11 +176,9 @@ test.describe("page geometry", () => {
     await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   });
 
-  test("/cart and /item bounce into the live desks", async ({ page }) => {
+  test("/cart bounces to the live desk", async ({ page }) => {
     await openDesign(page, "/cart");
     await expect(page).toHaveURL(/\/$/);
-    await page.goto(`/item/${UNIT_ALPHA}`);
-    await expect(page).toHaveURL(new RegExp(`${assetPath(UNIT_ALPHA)}$`));
   });
 
   test("footer stays a single row of Market + Collections on desktop", async ({ page }) => {

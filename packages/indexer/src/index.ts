@@ -34,7 +34,7 @@ export {
   releaseIndexerLocks,
   fetchRun,
 } from "./firebase.ts";
-export type { MediaRecord, HomeRollup } from "./firebase.ts";
+export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
 export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC, INDEXER_HALTED } from "./jobs.ts";
 export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export {

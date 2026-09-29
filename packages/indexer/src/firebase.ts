@@ -185,18 +185,23 @@ export type AssetMetaDoc = AssetMetadata & {
 
 export type HomeWindows<T> = { 1: T; 7: T; 30: T; 90: T };
 
-export type HomeRollup = {
+/** Persisted home stats — live listings/offers are queried from their collections. */
+export type HomeStats = {
   offerCount: number;
   collectionBidCount: number;
   offerTvlLovelace: string;
   volume24hLovelace: string;
-  listings: Listing[];
-  offers: Offer[];
-  sales: Sale[];
-  collections: CollectionRecord[];
   topSold: HomeWindows<Sale[]>;
   topCollections: HomeWindows<RankedCollection[]>;
   updatedAt: number;
+};
+
+/** Legacy reads may still carry large arrays until cleanup runs. */
+export type HomeRollup = HomeStats & {
+  listings?: Listing[];
+  offers?: Offer[];
+  sales?: Sale[];
+  collections?: CollectionRecord[];
 };
 
 export function emptyIndexCursor(): IndexCursor {
@@ -292,10 +297,19 @@ async function hydrateListingListedAt(listings: Listing[]): Promise<Listing[]> {
   });
 }
 
-async function hydrateHome(home: HomeRollup): Promise<HomeRollup> {
-  const listings = await hydrateListingListedAt(home.listings);
-  if (listings === home.listings) return home;
-  return { ...home, listings };
+function stripHomeArrays(home: HomeRollup): HomeStats {
+  const {
+    listings: _l,
+    offers: _o,
+    sales: _s,
+    collections: _c,
+    ...stats
+  } = home;
+  return stats;
+}
+
+async function hydrateHome(home: HomeRollup): Promise<HomeStats> {
+  return stripHomeArrays(home);
 }
 
 function offerFromDoc(data: OfferDoc): Offer {
@@ -1774,7 +1788,7 @@ export async function fetchIndexCursor(
 }
 
 export async function persistHome(
-  home: HomeRollup,
+  home: HomeStats,
   chain?: ChainId,
 ): Promise<void> {
   const db = await firestore();
@@ -1783,26 +1797,27 @@ export async function persistHome(
   await writeIndexDoc("home", desk, home);
   const parts = await Promise.all(LIVE_CHAINS.map((id) => fetchChainHome(id)));
   const merged = mergeHomeRollups(
-    parts.filter((part): part is HomeRollup => Boolean(part)),
+    parts.filter((part): part is HomeStats => Boolean(part)),
   );
   await db.collection(INDEX).doc("home").set(jsonClone(merged));
 }
 
-async function fetchChainHome(chain: ChainId): Promise<HomeRollup | null> {
-  return readIndexDoc<HomeRollup>("home", chain);
+async function fetchChainHome(chain: ChainId): Promise<HomeStats | null> {
+  const stored = await readIndexDoc<HomeRollup>("home", chain);
+  return stored ? stripHomeArrays(stored) : null;
 }
 
-export async function fetchHome(): Promise<HomeRollup | null> {
+export async function fetchHome(): Promise<HomeStats | null> {
   const parts = await Promise.all(
     LIVE_CHAINS.map((chain) => fetchChainHome(chain)),
   );
-  const present = parts.filter((part): part is HomeRollup => Boolean(part));
-  if (present.length) return hydrateHome(mergeHomeRollups(present));
+  const present = parts.filter((part): part is HomeStats => Boolean(part));
+  if (present.length) return mergeHomeRollups(present);
   const db = await firestore();
   if (!db) return null;
   const snap = await db.collection(INDEX).doc("home").get();
   if (!snap.exists) return null;
-  return hydrateHome(snap.data() as HomeRollup);
+  return stripHomeArrays(snap.data() as HomeRollup);
 }
 
 export type IndexPipeline = "chain" | "market" | "legacy";

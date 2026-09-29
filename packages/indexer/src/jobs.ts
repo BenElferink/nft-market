@@ -7,6 +7,7 @@ import {
   classifySpend,
   listingFromUtxo,
   saleFromListing,
+  scanHistoricPage,
   type BlockfrostConfig,
 } from "./blockfrost.ts";
 import {
@@ -85,6 +86,7 @@ import {
   fetchMatches,
   fetchSpentWindow,
   kupoPolicyPattern,
+  kupoSpentSupported,
   kupoTipSlot,
   matchesToUtxos,
   resolveMatchDatum,
@@ -1359,6 +1361,52 @@ async function scanListings(
   };
 }
 
+async function scanSalesBlockfrost(
+  bfCfg: BlockfrostConfig,
+  chain: ChainId,
+  job: Extract<IndexerJob, { type: "scan-sales" }>,
+  enqueue: Enqueue,
+): Promise<IndexerJobResult> {
+  const watch = new Set(marketWatchAddresses());
+  const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
+  const page = await scanHistoricPage(bfCfg, job.address, watch, cursor, 25);
+  const sales = page.sales.map((sale) => ({ ...sale, chain }));
+  const fresh = await salesNotStored(sales);
+  if (fresh.length) {
+    await persistSales(fresh);
+    for (const sale of fresh) {
+      const existing = await fetchCollection(sale.collectionPolicyId, chain);
+      const current = BigInt(existing?.volumeLovelace ?? "0");
+      await persistCollectionDerived(sale.collectionPolicyId, {
+        volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
+      }, chain);
+    }
+    await ensureCollections(fresh.map((sale) => ({ policyId: sale.collectionPolicyId, chain, sale })));
+  }
+  await persistIndexCursor(cursor, chain);
+  const caughtUp = page.complete;
+  if (caughtUp) {
+    const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, chain);
+    if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), chain);
+    const vanished = await fetchListingsWithOtherRunId(job.runId, 400, chain);
+    if (vanished.length) await deleteListings(vanished.map((listing) => listing.id), chain);
+  }
+  await bumpRun(job.runId, { sales: fresh.length, scanned: page.txs }, undefined, chain, "market");
+  const cursorSlot = job.createdAfter ?? 1;
+  if (!caughtUp) {
+    await enqueueMarket(chain, job.runId, { address: job.address, kind: "sales", cursor: cursorSlot }, enqueue);
+  }
+  const next = await advanceMarketCursor(chain, job.address, "sales", cursorSlot, caughtUp);
+  if (next && (caughtUp || next.address !== job.address)) await enqueueMarket(chain, job.runId, next, enqueue);
+  return {
+    type: "scan-sales",
+    runId: job.runId,
+    sales: fresh.length,
+    scanned: page.txs,
+    queued: (caughtUp ? 0 : 1) + (next ? 1 : 0),
+  };
+}
+
 async function scanSales(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
@@ -1376,6 +1424,10 @@ async function scanSales(
   }
   if (claim.status === "wait") throw new Error(`sales cursor for ${job.address} is not at ${createdAfter} yet`);
   if (claim.status !== "owned") return { type: "scan-sales", runId: job.runId };
+  if (!(await kupoSpentSupported(cfg))) {
+    if (!bfCfg) return { type: "scan-sales", runId: job.runId };
+    return scanSalesBlockfrost(bfCfg, chain, job, enqueue);
+  }
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
   const from = createdAfter > 1 ? createdAfter : Math.max(1, cursor.salesSlot ?? 1);
   const to = from + MARKET_SLOT_WINDOW;
@@ -1446,6 +1498,11 @@ async function scanActivity(
   }
   if (claim.status === "wait") throw new Error(`activity cursor for ${job.address} is not at ${spentAfter} yet`);
   if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
+  if (!(await kupoSpentSupported(cfg))) {
+    const next = await advanceMarketCursor(chain, job.address, "activity", 1, true);
+    if (next) await enqueueMarket(chain, job.runId, next, enqueue);
+    return { type: "scan-activity", runId: job.runId, scanned: 0, queued: next ? 1 : 0 };
+  }
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
   const from = spentAfter > 1 ? spentAfter : Math.max(1, cursor.activityByAddress?.[job.address] ?? 1);
   const to = from + MARKET_SLOT_WINDOW;
@@ -1475,16 +1532,17 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
   if (!sameRun(run, job.runId, "market")) return { type: "rollup", runId: job.runId };
   await bumpRun(job.runId, {}, undefined, chain, "market");
   await writeHome(chain);
-  const [home, listings] = await Promise.all([
+  const [home, listings, sales] = await Promise.all([
     fetchHome(),
     countDocs("listings", chain),
+    countDocs("sales", chain),
   ]);
   return {
     type: "rollup",
     runId: job.runId,
     listings,
     offers: home?.offerCount ?? 0,
-    sales: home?.sales.length ?? 0,
+    sales,
     offerTvlLovelace: home?.offerTvlLovelace,
     volume24hLovelace: home?.volume24hLovelace,
   };

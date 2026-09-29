@@ -11,13 +11,13 @@ import {
   fetchSalesSince,
   persistHome,
   sumOfferLovelace,
-  type HomeRollup,
+  type HomeStats,
 } from "./firebase.ts";
 import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import { sumSaleVolumeLovelace } from "./stats.ts";
 
 /** Rebuild `index/home` from full Firestore counts (hero chips + shell feed). */
-export async function refreshHomeForChain(chain: ChainId): Promise<HomeRollup> {
+export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
   const since24h = Date.now() - 24 * 60 * 60 * 1000;
   const [
     offerCount,

@@ -9,21 +9,17 @@ import {
 } from "@aggro/indexer";
 import { formatAda } from "@aggro/tx";
 import { SITE_BLURB, SITE_HEADLINE } from "@aggro/types";
-import { ListingExplorer } from "@/components/catalog-desks";
 import { HeroBand } from "@/components/hero-band";
 import { HomeCollectionsDesk } from "@/components/home-collections-desk";
+import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { SiteActions } from "@/components/wordmark";
-import { catalogForShell } from "@/lib/catalog-shell";
-
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const catalog = await loadShellCatalog();
-  const shell = catalogForShell(catalog);
-  const listings = shell.listings;
   const collections = catalog.collections;
   const sales = catalog.sales ?? [];
   const windows = {
@@ -83,16 +79,7 @@ export default async function HomePage() {
 
         <HomeCollectionsDesk windows={collectionWindows} mintImages={mintImages} />
 
-        <section>
-          <ListingExplorer
-            listings={listings}
-            showMigrate
-            tools={false}
-            title="Live listings"
-            columns={{ min: 2, mid: 3, max: 5 }}
-            height="42rem"
-          />
-        </section>
+        <HomeLiveListings />
       </HomePageFeeds>
     </div>
   );

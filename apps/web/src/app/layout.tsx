@@ -103,11 +103,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         />
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
-        <Providers
-          collections={shell.collections}
-          listings={shell.listings}
-          events={await loadGlobalActivity()}
-        >
+        <Providers collections={shell.collections} events={await loadGlobalActivity()}>
           <div className="site-content">
             <Shell>{children}</Shell>
 
