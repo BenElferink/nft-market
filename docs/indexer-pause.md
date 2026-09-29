@@ -100,7 +100,7 @@ Verify `stillInProcess: false` in the market reset output. Chain reset clears pi
 
 Restore `apps/web/vercel.json`:
 
-- `crons`: `chain-index` hourly (`0 * * * *`), `market-index` every 5 minutes (`*/5 * * * *`)
+- `crons`: `chain-index` and `market-index` daily at 00:00 UTC (`0 0 * * *`)
 - `experimentalTriggers` on all three queue routes: `chain-indexer-discover`, `chain-indexer-policy`, `market-indexer`
 
 Deploy from the repo root (`apps/web` is the Vercel root directory).

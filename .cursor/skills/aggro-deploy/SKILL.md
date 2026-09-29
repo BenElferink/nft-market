@@ -34,7 +34,7 @@ Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios 
 
 ## Vercel
 
-Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, hourly; skips when policy shard lease held) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, every 5 min; skips when mid-cycle) with queue `market-indexer`. Fillers: `chain-start` every 15 min, `market-start` every 60 sec (also skips new claims when mid-cycle). Both use `cronFlow: true`. **Coordinator + worker pattern:** `sync-policy` → `sync-asset`; `scan-listings` → `scan-listing`; etc. See [docs/indexer-architecture.md](../../../docs/indexer-architecture.md). Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
+Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, daily 00:00 UTC; skips when policy shard lease held) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, daily 00:00 UTC; skips when mid-cycle) with queue `market-indexer`. Fillers: `chain-start` every 15 min, `market-start` every 60 sec (also skips new claims when mid-cycle). Both use `cronFlow: true`. **Coordinator + worker pattern:** `sync-policy` → `sync-asset`; `scan-listings` → `scan-listing`; etc. See [docs/indexer-architecture.md](../../../docs/indexer-architecture.md). Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
 
 ## Sign
 

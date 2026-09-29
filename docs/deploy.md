@@ -39,7 +39,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront and indexer queues | Fly, Railway, a VPS with Node 20     | App Router + cron/queues live here; Edge is **not** used                                         |
 | **Node 20** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
 
-Hobby Vercel only allows **daily** crons. Production should be **Pro**. Chain cron is hourly (`0 * * * *`); market cron is every 5 minutes (`*/5 * * * *`).
+Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron fires, **`chain-start`** and **`market-start`** fillers (15 min and 60 s) keep the pipelines moving via Vercel Queues.
 
 ### Cardano chain reads
 
@@ -108,7 +108,7 @@ Do **not** put a preview Blockfrost key in Production.
 
 Firebase private key: paste the PEM with `\n` between lines.
 
-Indexer: two independent pipelines (see §5): **chain-indexer** hourly cron, **market-indexer** every 5 minutes. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
+Indexer: two independent pipelines (see §5): **chain-indexer** and **market-indexer** each have a **daily** Vercel cron; queue fillers drive ongoing work. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
 
 Local:
 
@@ -151,18 +151,18 @@ The indexer is split into **two independent pipelines**. Each has its own cron, 
 
 ### Chain-indexer (collections + assets)
 
-Hourly cron: `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }` (skipped while a policy shard lease is active).
+Daily cron (`0 0 * * *`): `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }` (skipped while a policy shard lease is active).
 
-Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 2 policy shards concurrently.
+Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 4 policy shards concurrently.
 
-1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 2 concurrent). Schedule the next `chain-start` 15 minutes out.
+1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 4 concurrent). Schedule the next `chain-start` 15 minutes out.
 2. **`discover-mints`** — paginate Koios `asset_list` (500 rows/message). Every minted asset row yields a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover`. Owner CMS also creates collection stubs immediately.
 3. **`refresh-policies`** (`chain-indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
-4. **`sync-policy`** — one 10M-slot Kupo window for one policy; enqueues **`sync-asset`** per incomplete unit (DB skip when already complete). Last asset in the window advances the cursor or marks the policy complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+4. **`sync-policy`** — one 2M-slot Kupo window for one policy; enqueues batched **`sync-asset`** messages (DB skip when already complete). Last asset in the window advances the cursor or marks the policy complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
 
 ### Market-indexer (listings, sales, activity, home rollup)
 
-Every 5 minutes: `GET /api/cron/market-index` → `{ type: "market-start" }` (`*/5 * * * *` in `apps/web/vercel.json`).
+Daily cron (`0 0 * * *`): `GET /api/cron/market-index` → `{ type: "market-start" }` in `apps/web/vercel.json`.
 
 Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales → activity per address).
 

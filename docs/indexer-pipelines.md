@@ -15,8 +15,8 @@ Related: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--que
 ```mermaid
 flowchart TB
   subgraph cron [Vercel Crons]
-    CC["GET /api/cron/chain-index<br/>hourly"]
-    CM["GET /api/cron/market-index<br/>every 5 min"]
+    CC["GET /api/cron/chain-index<br/>daily"]
+    CM["GET /api/cron/market-index<br/>daily"]
   end
 
   subgraph qChain [chain-indexer queues]
@@ -45,8 +45,8 @@ flowchart TB
     MKT["listings/*, offers/*, sales/*, activity/*"]
   end
 
-  CC -->|"chain-start + cronFlow<br/>(skip if in-process)"| QD
-  CM -->|"market-start + cronFlow<br/>(skip if in-process)"| QM
+  CC -->|"daily 00:00 UTC<br/>chain-start + cronFlow"| QD
+  CM -->|"daily 00:00 UTC<br/>market-start + cronFlow"| QM
 
   QD --> KUPO
   QD --> KOIOS
@@ -72,8 +72,8 @@ flowchart TB
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
-| **Chain** | Hourly | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards busy |
-| **Market** | Every 5 minutes | `market-indexer` | `index/{chain}-market-run` | 1 watch address at a time (`wait → claim → listings → sales → activity → done`) |
+| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards busy |
+| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | 1 watch address at a time (`wait → claim → listings → sales → activity → done`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
 
@@ -111,6 +111,7 @@ sequenceDiagram
   participant QD as chain-indexer-discover
   participant QP as chain-indexer-policy
 
+  Note over Cron: Vercel cron daily 00:00 UTC
   Cron->>Cron: isChainIndexerInProcess?
   alt shard lease held
     Cron-->>Cron: skip (no enqueue)
@@ -118,7 +119,7 @@ sequenceDiagram
     Cron->>QD: chain-start (cronFlow)
   end
 
-  Note over QD: filler chain-start every 15m (cronFlow)
+  Note over QD: filler chain-start every 15m between daily crons
   QD->>QD: isChainIndexerInProcess?
   alt shard lease held
     QD-->>QD: skip start (no mint/seek, no filler)
@@ -134,7 +135,7 @@ sequenceDiagram
   end
 ```
 
-Hourly cron enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **15 minutes** (`FILL_DELAY_SECONDS`); filler messages also skip when `cronFlow` and a shard lease is active.
+The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **15 minutes** (`FILL_DELAY_SECONDS`) between cron fires; filler messages also skip when `cronFlow` and a shard lease is active.
 
 ### Job reference
 
@@ -238,13 +239,14 @@ sequenceDiagram
   participant QM as market-indexer
   participant FS as Firestore
 
+  Note over Cron: Vercel cron daily 00:00 UTC
   Cron->>Cron: isMarketIndexerInProcess?
   alt active lease or pending window workers
     Cron-->>Cron: skip claim (filler still schedules)
   else idle
     Cron->>QM: market-start (cronFlow)
   end
-  Note over QM: filler market-start every 60s (always re-schedules)
+  Note over QM: filler market-start every 60s between daily crons
   QM->>QM: claim one scan step
   QM->>QM: scan-listings | scan-sales | scan-activity (windows)
   QM->>QM: scan-listing | scan-sale | scan-activity-tx (workers)
@@ -252,7 +254,7 @@ sequenceDiagram
   QM->>QM: rollup (home stats)
 ```
 
-Cron runs **every 5 minutes** (`*/5 * * * *`). It **skips claiming new work** when any watch address holds an active `marketLeaseUntil` or has `marketWindow.pending > 0`. Idle venues sitting at `listings`/`sales`/`activity` without a lease do **not** block the filler.
+The Vercel cron runs **once daily** at **00:00 UTC** (`0 0 * * *`). It **skips claiming new work** when any watch address holds an active `marketLeaseUntil` or has `marketWindow.pending > 0`. Idle venues sitting at `listings`/`sales`/`activity` without a lease do **not** block the filler.
 
 `market-start` also schedules itself every **60 seconds** (`MARKET_FILL_DELAY_SECONDS`) and enqueues **`rollup`** (~hourly idempotency bucket).
 
