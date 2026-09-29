@@ -1,8 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { CollectionQuotes } from "./collection-quotes";
 import { AdaUsdProvider } from "./ada-usd";
 import type { CollectionRecord } from "@aggro/types";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 
 afterEach(cleanup);
 
@@ -111,6 +115,9 @@ describe("CollectionQuotes", () => {
     );
     expect(screen.getByTestId("policy-lock")).toHaveClass("text-down");
     expect(screen.getByTestId("policy-lock").querySelector("svg")).toBeTruthy();
+    expect(quotes.querySelector("[data-quote=sync]")).toBeTruthy();
+    expect(screen.getByTestId("collection-sync")).toHaveAttribute("data-complete", "false");
+    expect(screen.getByTestId("collection-resync")).toBeDisabled();
   });
 
   it("colors a locked policy positive with a closed lock", () => {

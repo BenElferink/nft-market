@@ -159,6 +159,21 @@ export function UnlockGlyph({ className = "h-4 w-4" }: { className?: string }) {
   );
 }
 
+export function ResyncGlyph({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M20 7v5h-5M4 17v-5h5M5.2 9.4A7.2 7.2 0 0 1 18 6.8M18.8 14.6A7.2 7.2 0 0 1 6 17.2"
+      />
+    </svg>
+  );
+}
+
 export function XGlyph({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">

@@ -3,6 +3,7 @@ import type { CollectionRecord } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
 import { UsdHint } from "@/components/ada-usd";
 import { LockGlyph, UnlockGlyph } from "@/components/brand-marks";
+import { CollectionSyncStatus } from "@/components/collection-sync-status";
 
 function PolicyLockStatus({ locked }: { locked?: boolean }) {
   if (locked == null) return "-";
@@ -166,6 +167,27 @@ export function CollectionQuotes({
             <p className={label}>Policy</p>
             <QuoteLine title={policyText} className={value}>
               <PolicyLockStatus locked={collection.policyLocked} />
+            </QuoteLine>
+          </div>
+          <div className={box} data-quote="sync">
+            <p className={label}>Sync</p>
+            <QuoteLine
+              title={
+                collection.lastSyncedAt
+                  ? `Last sync ${collection.lastSyncedAt}`
+                  : collection.assetsComplete
+                    ? "Complete"
+                    : "Indexing"
+              }
+              className={value}
+            >
+              <CollectionSyncStatus
+                policyId={collection.policyId}
+                chain={collection.chain ?? "cardano"}
+                assetsComplete={collection.assetsComplete}
+                syncStatus={collection.syncStatus}
+                lastSyncedAt={collection.lastSyncedAt}
+              />
             </QuoteLine>
           </div>
         </>

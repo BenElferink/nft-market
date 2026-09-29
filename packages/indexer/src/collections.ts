@@ -88,6 +88,8 @@ export type CollectionDerived = Pick<
   | "assetsComplete"
   | "catalogEtag"
   | "catalogCursorSlot"
+  | "lastSyncedAt"
+  | "syncStatus"
 >;
 
 export function mergeCollectionDerived(
@@ -120,6 +122,8 @@ export function mergeCollectionDerived(
     catalogEtag: derived.catalogEtag ?? existing.catalogEtag,
     catalogCursorSlot:
       "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
+    lastSyncedAt: derived.lastSyncedAt ?? existing.lastSyncedAt,
+    syncStatus: "syncStatus" in derived ? derived.syncStatus : existing.syncStatus,
     logo,
     banner,
     mediaOwnerSet: locked || undefined,

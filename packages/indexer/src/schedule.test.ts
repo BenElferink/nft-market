@@ -22,6 +22,7 @@ describe("indexer topics", () => {
     expect(indexerTopic("scan-sales")).toBe("market-indexer");
     expect(indexerTopic("rollup")).toBe("market-indexer");
     expect(indexerTopic("market-start")).toBe("market-indexer");
+    expect(indexerTopic("sync-market-policy")).toBe("market-indexer");
   });
 });
 

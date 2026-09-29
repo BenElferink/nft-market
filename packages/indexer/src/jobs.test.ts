@@ -30,6 +30,40 @@ describe("parseIndexerJob", () => {
       runId: "1",
       policyId: "ab",
     });
+    expect(
+      parseIndexerJob({
+        type: "sync-policy",
+        runId: "1",
+        policyId: "ab",
+        forceRefresh: true,
+        resyncMarket: true,
+      }),
+    ).toEqual({
+      type: "sync-policy",
+      chain: "cardano",
+      runId: "1",
+      policyId: "ab",
+      forceRefresh: true,
+      resyncMarket: true,
+    });
+    expect(
+      parseIndexerJob({
+        type: "sync-market-policy",
+        runId: "1",
+        policyId: "ab",
+        addressIndex: 1,
+        kind: "sales",
+        cursor: 42,
+      }),
+    ).toEqual({
+      type: "sync-market-policy",
+      chain: "cardano",
+      runId: "1",
+      policyId: "ab",
+      addressIndex: 1,
+      kind: "sales",
+      cursor: 42,
+    });
     expect(parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1" })).toEqual({
       type: "scan-listings",
       chain: "cardano",

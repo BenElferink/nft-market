@@ -621,7 +621,47 @@ function collectionFromData(
     assetsComplete: data?.assetsComplete,
     catalogCursorSlot: data?.catalogCursorSlot,
     catalogEtag: data?.catalogEtag,
+    lastSyncedAt: data?.lastSyncedAt,
+    syncStatus: data?.syncStatus,
   };
+}
+
+/** Queue a manual collection resync: reset catalog cursors and mark queued. */
+export async function beginCollectionResync(policyId: string, chain?: ChainId): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    {
+      syncStatus: "queued",
+      assetsComplete: false,
+      catalogCursorSlot: 0,
+      catalogEtag: FieldValue.delete(),
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
+}
+
+export async function markCollectionSyncProcessing(policyId: string, chain?: ChainId): Promise<void> {
+  await persistCollectionDerived(policyId, { syncStatus: "processing" }, chain);
+}
+
+/** Clear resync state after asset and market indexing finish. */
+export async function finishCollectionSync(policyId: string, chain?: ChainId): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    {
+      syncStatus: FieldValue.delete(),
+      lastSyncedAt: new Date().toISOString(),
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
 }
 
 /** Storefront catalog fields only - skips indexer cursors and etags. */

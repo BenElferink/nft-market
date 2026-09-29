@@ -46,6 +46,8 @@ export {
   indexerTopic,
 } from "./schedule.ts";
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
+export { prepareCollectionResync } from "./resync-collection.ts";
+export type { CollectionResyncResult } from "./resync-collection.ts";
 export { runIndexer } from "./run.ts";
 export { indexFromKupo } from "./kupo-index.ts";
 export type { KupoIndexResult } from "./kupo-index.ts";

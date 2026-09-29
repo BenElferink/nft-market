@@ -48,6 +48,7 @@ export function indexerTopic(type: string): string {
     type === "scan-listings" ||
     type === "scan-sales" ||
     type === "scan-activity" ||
+    type === "sync-market-policy" ||
     type === "rollup" ||
     type === "market-start"
   ) {

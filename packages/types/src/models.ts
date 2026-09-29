@@ -95,6 +95,10 @@ export type CollectionRecord = {
   lastMintAt?: string;
   /** True when every known asset under the policy has an `assets/{unit}` doc. */
   assetsComplete?: boolean;
+  /** ISO-8601 when asset and market indexing last finished for this collection. */
+  lastSyncedAt?: string;
+  /** Manual or in-flight collection resync. */
+  syncStatus?: "queued" | "processing";
   /** Kupo matches ETag so later catalog passes can 304. */
   catalogEtag?: string;
   /** Slot cursor while paging `policy.*` matches. */

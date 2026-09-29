@@ -37,7 +37,11 @@ import {
   fetchCollection,
   fetchCollectionPage,
   fetchFloorListing,
+  fetchOffersByPolicy,
   fetchHome,
+  fetchSalesByPolicy,
+  finishCollectionSync,
+  markCollectionSyncProcessing,
   fetchIndexCursor,
   fetchListingDocs,
   fetchListingsWithOtherRunId,
@@ -128,6 +132,16 @@ export type IndexerJob =
       createdAfter?: number;
       shard?: PolicyShard;
       forceRefresh?: boolean;
+      resyncMarket?: boolean;
+    }
+  | {
+      type: "sync-market-policy";
+      chain: ChainId;
+      runId: string;
+      policyId: string;
+      addressIndex?: number;
+      kind?: MarketKind;
+      cursor?: number;
     }
   | { type: "scan-listings"; chain: ChainId; runId: string; address: string; createdAfter?: number }
   | { type: "scan-sales"; chain: ChainId; runId: string; address: string; createdAfter?: number }
@@ -201,6 +215,10 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     offset?: unknown;
     shard?: unknown;
     forceRefresh?: unknown;
+    resyncMarket?: unknown;
+    kind?: unknown;
+    addressIndex?: unknown;
+    cursor?: unknown;
   };
   if (row.type === "start" || row.type === "chain-start") {
     const chain = parseChainParam(typeof row.chain === "string" ? row.chain : undefined);
@@ -232,6 +250,23 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...(optionalSlot(row.createdAfter) != null ? { createdAfter: optionalSlot(row.createdAfter) } : {}),
       ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
       ...(row.forceRefresh === true ? { forceRefresh: true } : {}),
+      ...(row.resyncMarket === true ? { resyncMarket: true } : {}),
+    };
+  }
+  if (row.type === "sync-market-policy" && typeof row.policyId === "string" && row.policyId) {
+    const rawKind = (row as { kind?: unknown }).kind;
+    const kind: MarketKind =
+      rawKind === "sales" ? "sales" : rawKind === "activity" ? "activity" : "listings";
+    const addressIndex = optionalSlot((row as { addressIndex?: unknown }).addressIndex);
+    const cursor = optionalSlot((row as { cursor?: unknown }).cursor);
+    return {
+      type: "sync-market-policy",
+      chain,
+      runId: row.runId,
+      policyId: row.policyId.toLowerCase(),
+      ...(addressIndex != null ? { addressIndex } : {}),
+      kind,
+      ...(cursor != null ? { cursor } : {}),
     };
   }
   if (row.type === "discover-mints" || row.type === "discover-address") {
@@ -301,6 +336,8 @@ export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Prom
       return refreshPolicies(cfg!, job, enqueue);
     case "sync-policy":
       return syncPolicy(cfg!, bfCfg, job, enqueue);
+    case "sync-market-policy":
+      return syncMarketPolicy(cfg!, bfCfg, job, enqueue);
     case "scan-listings":
       return scanListings(cfg!, bfCfg, job, enqueue);
     case "scan-sales":
@@ -495,9 +532,23 @@ async function handoffPolicy(
   runId: string,
   policyId: string,
   enqueue: Enqueue,
+  opts?: { resyncMarket?: boolean },
 ): Promise<void> {
   const shard = policyShard(policyId);
   await finishPolicyShard(chain, shard, policyId);
+  if (opts?.resyncMarket) {
+    const marketRun = await fetchMarketRun(chain);
+    if (marketRun?.runId) {
+      await enqueue(
+        { type: "sync-market-policy", chain, runId: marketRun.runId, policyId },
+        { idempotencyKey: `mkt-pol:${chain}:${policyId}:${Date.now()}` },
+      );
+      return;
+    }
+    await finishCollectionSync(policyId, chain);
+  } else {
+    await finishCollectionSync(policyId, chain);
+  }
   await enqueuePolicySeek(chain, runId, shard, enqueue, policyId, policyId);
 }
 
@@ -607,6 +658,9 @@ async function syncPolicy(
   const shard = job.shard ?? policyShard(job.policyId);
   await touchPolicyLease(chain, shard, job.policyId);
   const existing = await fetchCollection(job.policyId, chain);
+  if (existing?.syncStatus === "queued") {
+    await markCollectionSyncProcessing(job.policyId, chain);
+  }
   const createdAfter = job.createdAfter ?? existing?.catalogCursorSlot ?? 0;
   const createdBefore = createdAfter + POLICY_SLOT_WINDOW;
   const etag = job.forceRefresh ? undefined : createdAfter === 0 ? existing?.catalogEtag : undefined;
@@ -630,7 +684,9 @@ async function syncPolicy(
         { assetsComplete: true, catalogEtag: page.etag, catalogCursorSlot: tip },
         true,
       );
-      await handoffPolicy(chain, job.runId, job.policyId, enqueue);
+      await handoffPolicy(chain, job.runId, job.policyId, enqueue, {
+        resyncMarket: job.resyncMarket,
+      });
       return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
     }
     const tip = await kupoTipSlot(cfg);
@@ -736,8 +792,277 @@ async function syncPolicy(
     true,
   );
   await bumpRun(job.runId, { assets: written }, undefined, chain, "chain");
-  await handoffPolicy(chain, job.runId, job.policyId, enqueue);
+  await handoffPolicy(chain, job.runId, job.policyId, enqueue, { resyncMarket: job.resyncMarket });
   return { type: "sync-policy", runId: job.runId, assets: written, queued: 1 };
+}
+
+function policyMarketEvent(event: MarketEvent, policyId: string): boolean {
+  if (event.policyId?.toLowerCase() === policyId) return true;
+  const unit = event.unit?.toLowerCase();
+  return Boolean(unit && unit.startsWith(policyId));
+}
+
+function bestBidLovelace(offers: Offer[]): string | undefined {
+  let best: bigint | undefined;
+  for (const offer of offers) {
+    try {
+      const amount = BigInt(offer.amountLovelace);
+      if (best == null || amount > best) best = amount;
+    } catch {
+      // skip malformed rows
+    }
+  }
+  return best?.toString();
+}
+
+function saleVolumeLovelace(sales: Sale[]): string {
+  let total = 0n;
+  for (const sale of sales) {
+    try {
+      total += BigInt(sale.priceLovelace);
+    } catch {
+      // skip malformed rows
+    }
+  }
+  return total.toString();
+}
+
+async function finalizePolicyMarketSync(
+  chain: ChainId,
+  policyId: string,
+  runId: string,
+): Promise<void> {
+  const staleListings = (await fetchListingsWithOtherRunId(runId, 400, chain)).filter(
+    (listing) => listing.collectionPolicyId === policyId,
+  );
+  if (staleListings.length) {
+    await deleteListings(staleListings.map((listing) => listing.id), chain);
+  }
+  const staleOffers = (await fetchOffersWithOtherRunId(runId, 400, chain)).filter(
+    (offer) => offer.policyId === policyId,
+  );
+  if (staleOffers.length) {
+    await deleteOffers(staleOffers.map((offer) => offer.id), chain);
+  }
+  const [floor, offers, sales] = await Promise.all([
+    fetchFloorListing(policyId, chain),
+    fetchOffersByPolicy(policyId, 1_000, chain),
+    fetchSalesByPolicy(policyId, 10_000, chain),
+  ]);
+  await persistCollectionDerived(
+    policyId,
+    {
+      floorLovelace: floor?.priceLovelace,
+      bestBidLovelace: bestBidLovelace(offers),
+      volumeLovelace: saleVolumeLovelace(sales),
+    },
+    chain,
+  );
+  await finishCollectionSync(policyId, chain);
+}
+
+async function enqueueMarketPolicyStep(
+  chain: ChainId,
+  runId: string,
+  policyId: string,
+  step: { addressIndex: number; kind: MarketKind; cursor: number },
+  enqueue: Enqueue,
+): Promise<void> {
+  await enqueue(
+    {
+      type: "sync-market-policy",
+      chain,
+      runId,
+      policyId,
+      addressIndex: step.addressIndex,
+      kind: step.kind,
+      cursor: step.cursor,
+    },
+    { idempotencyKey: `mkt-pol:${chain}:${policyId}:${step.addressIndex}:${step.kind}:${step.cursor}` },
+  );
+}
+
+async function syncMarketPolicy(
+  cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
+  job: Extract<IndexerJob, { type: "sync-market-policy" }>,
+  enqueue: Enqueue,
+): Promise<IndexerJobResult> {
+  const chain = job.chain;
+  const policyId = job.policyId;
+  const run = await fetchMarketRun(chain);
+  if (!sameRun(run, job.runId, "market")) return { type: "sync-market-policy", runId: job.runId };
+  const addresses = marketWatchAddresses();
+  const addressIndex = job.addressIndex ?? 0;
+  const kind = job.kind ?? "listings";
+  const cursor = job.cursor ?? 1;
+  if (addressIndex >= addresses.length) {
+    await finalizePolicyMarketSync(chain, policyId, job.runId);
+    return { type: "sync-market-policy", runId: job.runId, queued: 0 };
+  }
+  const address = addresses[addressIndex]!;
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  let scanned = 0;
+  let queued = 0;
+
+  if (kind === "listings") {
+    const createdBefore = cursor + MARKET_SLOT_WINDOW;
+    const page = await fetchMatches(cfg, address, {
+      unspent: true,
+      createdAfter: cursor,
+      createdBefore,
+    });
+    const matches = page.matches;
+    scanned = matches.length;
+    const utxos = await matchesToUtxos(cfg, matches, bfCfg);
+    const listings: Listing[] = [];
+    const offers: Offer[] = [];
+    for (let i = 0; i < utxos.length; i += 1) {
+      const utxo = utxos[i]!;
+      const match = matches[i];
+      const decoded = listingFromUtxo(utxo, address);
+      const listedAt = slotToIso(match?.created_at?.slot_no, network);
+      if (decoded.listing && decoded.listing.collectionPolicyId === policyId) {
+        listings.push({
+          ...decoded.listing,
+          chain,
+          ...(listedAt ? { listedAt } : {}),
+        });
+      }
+      if (decoded.offer?.policyId === policyId) {
+        offers.push({ ...decoded.offer, chain });
+      }
+    }
+    const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
+    const withMeta = listings.map((listing) =>
+      applyAssetCache(listing, metas.get(listing.asset.unit.toLowerCase())),
+    );
+    await persistDecoded(job.runId, chain, withMeta, offers);
+    const opened = eventsFromOpen({
+      listings: withMeta,
+      offers,
+      postedAt: (utxo) => {
+        const match = matches.find(
+          (row) => row.transaction_id === utxo.txHash && row.output_index === utxo.index,
+        );
+        return slotToIso(match?.created_at?.slot_no, network);
+      },
+    }).filter((event) => policyMarketEvent(event, policyId));
+    const openedEvents = await decorateEvents(opened, chain);
+    if (openedEvents.length) await persistMarketEvents(openedEvents);
+    const tip = await kupoTipSlot(cfg);
+    const caughtUp = catalogCaughtUp(createdBefore, tip);
+    if (!caughtUp) {
+      await enqueueMarketPolicyStep(chain, job.runId, policyId, { addressIndex, kind, cursor: createdBefore }, enqueue);
+      queued = 1;
+    } else {
+      await enqueueMarketPolicyStep(chain, job.runId, policyId, { addressIndex, kind: "sales", cursor: 1 }, enqueue);
+      queued = 1;
+    }
+    return { type: "sync-market-policy", runId: job.runId, scanned, listings: listings.length, offers: offers.length, queued };
+  }
+
+  if (kind === "sales") {
+    const to = cursor + MARKET_SLOT_WINDOW;
+    const spent = await fetchSpentWindow(cfg, address, cursor, to);
+    scanned = spent.length;
+    const watch = new Set(marketWatchAddresses());
+    const sales: Sale[] = [];
+    const cache = new Map<string, string | null>();
+    for (const match of spent) {
+      const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
+      const decoded = decodeListingMatch(match, address, datum);
+      if (!decoded.listing || decoded.listing.collectionPolicyId !== policyId) continue;
+      const spendTx = match.spent_at?.transaction_id;
+      if (!spendTx) continue;
+      const outputs = await fetchMatches(cfg, spendTx, {});
+      const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
+      if (classified !== "sale") continue;
+      sales.push({ ...saleFromListing(decoded.listing, spendTx, new Date().toISOString()), chain });
+    }
+    const fresh = await salesNotStored(sales);
+    if (fresh.length) {
+      await persistSales(fresh);
+      const existing = await fetchCollection(policyId, chain);
+      const current = BigInt(existing?.volumeLovelace ?? "0");
+      let added = 0n;
+      for (const sale of fresh) {
+        added += BigInt(sale.priceLovelace);
+      }
+      await persistCollectionDerived(policyId, {
+        volumeLovelace: (current + added).toString(),
+      }, chain);
+    }
+    const policySpent = spent.filter((match) => {
+      const units = Object.keys(match.value.assets ?? {}).map((key) => unitFromKupoAssetKey(key));
+      return units.some((unit) => unit.toLowerCase().startsWith(policyId));
+    });
+    if (policySpent.length) await recordPolicySpendActivity(cfg, bfCfg, policySpent, chain, policyId);
+    const tip = await kupoTipSlot(cfg);
+    const caughtUp = catalogCaughtUp(to, tip);
+    if (!caughtUp) {
+      await enqueueMarketPolicyStep(chain, job.runId, policyId, { addressIndex, kind, cursor: to }, enqueue);
+      queued = 1;
+    } else {
+      await enqueueMarketPolicyStep(chain, job.runId, policyId, { addressIndex, kind: "activity", cursor: 1 }, enqueue);
+      queued = 1;
+    }
+    return { type: "sync-market-policy", runId: job.runId, scanned, sales: fresh.length, queued };
+  }
+
+  const to = cursor + MARKET_SLOT_WINDOW;
+  const matches = await fetchSpentWindow(cfg, address, cursor, to);
+  scanned = matches.length;
+  const policyMatches = matches.filter((match) => {
+    const units = Object.keys(match.value.assets ?? {}).map((key) => unitFromKupoAssetKey(key));
+    return units.some((unit) => unit.toLowerCase().startsWith(policyId));
+  });
+  if (policyMatches.length) await recordPolicySpendActivity(cfg, bfCfg, policyMatches, chain, policyId);
+  const tip = await kupoTipSlot(cfg);
+  const caughtUp = catalogCaughtUp(to, tip);
+  if (!caughtUp) {
+    await enqueueMarketPolicyStep(chain, job.runId, policyId, { addressIndex, kind: "activity", cursor: to }, enqueue);
+    queued = 1;
+  } else if (addressIndex + 1 >= addresses.length) {
+    await finalizePolicyMarketSync(chain, policyId, job.runId);
+  } else {
+    await enqueueMarketPolicyStep(
+      chain,
+      job.runId,
+      policyId,
+      { addressIndex: addressIndex + 1, kind: "listings", cursor: 1 },
+      enqueue,
+    );
+    queued = 1;
+  }
+  return { type: "sync-market-policy", runId: job.runId, scanned, queued };
+}
+
+async function recordPolicySpendActivity(
+  cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
+  matches: KupoMatch[],
+  chain: ChainId,
+  policyId: string,
+): Promise<void> {
+  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  const groups = new Map<string, KupoMatch[]>();
+  for (const match of matches) {
+    const txHash = match.spent_at?.transaction_id;
+    if (!txHash) continue;
+    const rows = groups.get(txHash) ?? [];
+    rows.push(match);
+    groups.set(txHash, rows);
+  }
+  const cache = new Map<string, string | null>();
+  const events: MarketEvent[] = [];
+  for (const [txHash, inputs] of groups) {
+    const observation = await spendObservation(cfg, bfCfg, txHash, inputs, cache, network);
+    if (!observation) continue;
+    events.push(...eventsFromSpend(observation).filter((event) => policyMarketEvent(event, policyId)));
+  }
+  const decorated = await decorateEvents(events, chain);
+  if (decorated.length) await persistMarketEvents(decorated);
 }
 
 async function refreshStoredCollection(

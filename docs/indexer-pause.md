@@ -88,37 +88,6 @@ pnpm exec tsx packages/indexer/src/audit-firestore.ts
 
 Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`) from `.env` or Vercel. The script prints JSON: asset/collection counts, home rollup vs DB listing totals, `assetCount` mismatches, and pause run state (leases, cursors). It is read-only.
 
-After deploying the datum-resolution fix, re-sync live marketplace listings from Kupo (default) or patch existing Firestore rows:
-
-```bash
-# Re-index all unspent Flipr / CNFT.io / Genesis House / Tokhun listings with correct prices
-pnpm exec tsx packages/indexer/src/repair-listing-prices.ts
-
-# Also walk existing Firestore rows (uses Kupo for spent checks, not Blockfrost script lookups)
-pnpm exec tsx packages/indexer/src/repair-listing-prices.ts --repair-existing
-
-# Preview only
-pnpm exec tsx packages/indexer/src/repair-listing-prices.ts --dry-run
-```
-
-By default this re-scans unspent UTxOs at each affected venue address. Pass `--repair-existing` to also update/delete stored rows under 5 ₳ for those venues.
-
-After deploying the `listedAt` / `soldAt` read-path fix, backfill existing Firestore rows from on-chain UTxO creation slots (requires Firebase admin env, `KUPO_URL`, and Blockfrost from `.env` or Vercel):
-
-```bash
-# Preview counts
-pnpm indexer:repair-listed-at -- --dry-run
-
-# Backfill listings from Kupo slots (+ Blockfrost tx fallback), refresh index/home
-pnpm indexer:repair-listed-at
-
-# Listings only (live listing cards)
-pnpm indexer:repair-listed-at -- --listings-only
-
-# Legacy: copy listedAtMs -> listedAt only (index time, not on-chain)
-pnpm indexer:repair-listed-at -- --from-ms
-```
-
 ---
 
 ## Notes
