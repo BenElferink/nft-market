@@ -43,7 +43,7 @@ flowchart TB
     MKT["listings/*, offers/*, sales/*, activity/*"]
   end
 
-  CC -->|"chain-start + cronFlow"| QD
+  CC -->|"chain-start + cronFlow<br/>(skip if in-process)"| QD
   CM -->|"market-start + cronFlow<br/>(skip if in-process)"| QM
 
   QD --> KUPO
@@ -105,7 +105,6 @@ sequenceDiagram
   participant Cron as chain-index cron
   participant QD as chain-indexer-discover
   participant QP as chain-indexer-policy
-  participant FS as Firestore
 
   Cron->>Cron: isChainIndexerInProcess?
   alt shard lease held
@@ -113,12 +112,20 @@ sequenceDiagram
   else idle
     Cron->>QD: chain-start (cronFlow)
   end
-  Note over QD: bind chain run, +15m filler
-  QD->>QD: discover-mints (Koios offset)
-  QD->>QP: refresh-policies (per idle shard, max 2)
-  QP->>QP: sync-policy (one policy)
-  Note over QP: re-enqueue self until policy caught up
-  QP->>QP: refresh-policies seek (next policy)
+
+  Note over QD: filler chain-start every 15m (cronFlow)
+  QD->>QD: isChainIndexerInProcess?
+  alt shard lease held
+    QD-->>QD: skip start (no mint/seek, no filler)
+  else idle
+    QD->>QD: bind chain run
+    QD->>QD: discover-mints (Koios offset)
+    QD->>QP: refresh-policies (per idle shard, max 2)
+    QP->>QP: sync-policy (one policy)
+    Note over QP: re-enqueue self until policy caught up
+    QP->>QP: refresh-policies seek (next policy)
+    QD->>QD: schedule next chain-start (+15m)
+  end
 ```
 
 Hourly cron enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **15 minutes** (`FILL_DELAY_SECONDS`); filler messages also skip when `cronFlow` and a shard lease is active.
@@ -218,12 +225,12 @@ sequenceDiagram
   participant FS as Firestore
 
   Cron->>Cron: isMarketIndexerInProcess?
-  alt idle or all wait/done
-    Cron->>QM: market-start (cronFlow)
-  else mid-cycle or lease held
+  alt mid-cycle or lease held
     Cron-->>Cron: skip (no enqueue)
+  else idle or all wait/done
+    Cron->>QM: market-start (cronFlow)
   end
-  Note over QM: filler every 60s
+  Note over QM: filler market-start every 60s (always re-schedules)
   QM->>QM: claim one scan step
   QM->>QM: scan-listings | scan-sales | scan-activity
   Note over QM: per address: listings then sales then activity
