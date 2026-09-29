@@ -158,7 +158,7 @@ Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message
 1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved Koios offset and one seek per idle policy shard (max 2 concurrent). Schedule the next `chain-start` 15 minutes out.
 2. **`discover-mints`** — paginate Koios `asset_list` (500 rows/message). Every minted asset row yields a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover`. Owner CMS also creates collection stubs immediately.
 3. **`refresh-policies`** (`chain-indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
-4. **`sync-policy`** — one 10M-slot Kupo window for one policy; processes every pending asset in that window before advancing or marking complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+4. **`sync-policy`** — one 10M-slot Kupo window for one policy; enqueues **`sync-asset`** per incomplete unit (DB skip when already complete). Last asset in the window advances the cursor or marks the policy complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
 
 ### Market-indexer (listings, sales, activity, home rollup)
 
@@ -167,7 +167,7 @@ Every 5 minutes: `GET /api/cron/market-index` → `{ type: "market-start" }` (`*
 Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales → activity per address).
 
 1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` **60 seconds** out and enqueue **`rollup`**.
-2. **`scan-listings` / `scan-sales` / `scan-activity`** — one 2M-slot window for one address, then the next step for that address. Sales use a spent window, not an unbounded query. Stale listing cleanup runs once, on the last sales window.
+2. **`scan-listings` / `scan-sales` / `scan-activity`** — window coordinators (2M-slot Kupo slice). Each enqueues **`scan-listing`**, **`scan-sale`**, or **`scan-activity-tx`** workers (DB skip when already indexed this run). Stale listing cleanup runs on the last sales window advance.
 3. **`rollup`** — refresh `index/home`.
 
 ### Legacy queues
@@ -184,7 +184,9 @@ Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Option
 
 Only jobs in the **cron → queue pipeline** may write **pipeline-owned** `index/*` fields (run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, home rollup). On-demand enqueue paths (collection-desk resync, future UI/API retriggers, `pnpm indexer:once`) reuse the same handlers but **do not** set `cronFlow`.
 
-**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-mints`, `refresh-policies`, `sync-policy`, `scan-*`, `rollup`, and chained follow-ups.
+**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-mints`, `refresh-policies`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
+
+Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
 **Rule when adding jobs:** gate pipeline-owned writes with `if (job.cronFlow) { … }`. Do not add per-caller flags like `isResyncFromUi` — new on-demand triggers stay safe by omitting `cronFlow`.
 

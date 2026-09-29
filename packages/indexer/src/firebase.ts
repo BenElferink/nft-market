@@ -30,6 +30,7 @@ import {
 import {
   type AddrCursor,
   type MarketKind,
+  type MarketWindowState,
   type PolicyShard,
   LEASE_MS,
   SHARD_IDLE_MS,
@@ -642,6 +643,93 @@ function collectionFromData(
   };
 }
 
+export type CatalogWindowState = {
+  createdAfter: number;
+  createdBefore: number;
+  pending: number;
+  etag?: string;
+};
+
+export async function fetchCatalogWindow(
+  policyId: string,
+  chain?: ChainId,
+): Promise<CatalogWindowState | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const desk = resolveChain(chain);
+  const snap = await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).get();
+  const raw = snap.data()?.catalogWindow as Partial<CatalogWindowState> | undefined;
+  if (
+    !raw ||
+    typeof raw.pending !== "number" ||
+    typeof raw.createdAfter !== "number" ||
+    typeof raw.createdBefore !== "number"
+  ) {
+    return null;
+  }
+  return {
+    createdAfter: raw.createdAfter,
+    createdBefore: raw.createdBefore,
+    pending: raw.pending,
+    ...(typeof raw.etag === "string" ? { etag: raw.etag } : {}),
+  };
+}
+
+export async function beginCatalogAssetWindow(
+  policyId: string,
+  chain: ChainId,
+  window: CatalogWindowState,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  await db.collection(COLLECTIONS).doc(catalogDocId(chain, policyId)).set(
+    { catalogWindow: window, updatedAt: Date.now() },
+    { merge: true },
+  );
+}
+
+/** Decrement in-flight asset count for the active catalog window. */
+export async function finishCatalogAssetUnit(
+  policyId: string,
+  chain: ChainId,
+): Promise<{ remaining: number; window: CatalogWindowState | null }> {
+  const db = await firestore();
+  if (!db) return { remaining: 0, window: null };
+  const ref = db.collection(COLLECTIONS).doc(catalogDocId(chain, policyId));
+  const { FieldValue } = await import("firebase-admin/firestore");
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const raw = snap.data()?.catalogWindow as Partial<CatalogWindowState> | undefined;
+    if (!raw || typeof raw.pending !== "number" || raw.pending <= 0) {
+      return { remaining: 0, window: null };
+    }
+    const nextPending = raw.pending - 1;
+    const window: CatalogWindowState = {
+      createdAfter: raw.createdAfter as number,
+      createdBefore: raw.createdBefore as number,
+      pending: nextPending,
+      ...(typeof raw.etag === "string" ? { etag: raw.etag } : {}),
+    };
+    if (nextPending <= 0) {
+      tx.set(ref, { catalogWindow: FieldValue.delete(), updatedAt: Date.now() }, { merge: true });
+      return { remaining: 0, window: { ...window, pending: 0 } };
+    }
+    tx.set(ref, { catalogWindow: window, updatedAt: Date.now() }, { merge: true });
+    return { remaining: nextPending, window };
+  });
+}
+
+export async function clearCatalogAssetWindow(policyId: string, chain?: ChainId): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    { catalogWindow: FieldValue.delete(), updatedAt: Date.now() },
+    { merge: true },
+  );
+}
+
 /** Queue a manual collection resync: reset catalog cursors and mark queued. */
 export async function beginCollectionResync(policyId: string, chain?: ChainId): Promise<void> {
   const db = await firestore();
@@ -654,6 +742,7 @@ export async function beginCollectionResync(policyId: string, chain?: ChainId): 
       assetsComplete: false,
       catalogCursorSlot: 0,
       catalogEtag: FieldValue.delete(),
+      catalogWindow: FieldValue.delete(),
       updatedAt: Date.now(),
     },
     { merge: true },
@@ -2242,6 +2331,92 @@ export async function advanceDiscoverCursor(
   });
 }
 
+export async function fetchMarketWindow(
+  chain: ChainId,
+  address: string,
+): Promise<MarketWindowState | null> {
+  const map = await readDiscoverAddresses(chain);
+  const raw = map[address]?.marketWindow;
+  if (
+    !raw ||
+    typeof raw.pending !== "number" ||
+    typeof raw.createdAfter !== "number" ||
+    typeof raw.createdBefore !== "number"
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+export async function beginMarketWindow(
+  chain: ChainId,
+  address: string,
+  window: MarketWindowState,
+): Promise<void> {
+  await withDiscover(chain, (map) => {
+    const row = map[address] ?? emptyAddr();
+    return {
+      map: { ...map, [address]: { ...row, marketWindow: window } },
+      result: undefined,
+    };
+  });
+}
+
+type MarketWindowFinish = {
+  remaining: number;
+  window: MarketWindowState | null;
+};
+
+export async function finishMarketWindowUnit(
+  chain: ChainId,
+  address: string,
+): Promise<MarketWindowFinish> {
+  return withDiscover<MarketWindowFinish>(chain, (map) => {
+    const row = map[address];
+    const raw = row?.marketWindow;
+    if (!row || !raw || raw.pending <= 0) {
+      return { map, result: { remaining: 0, window: null } };
+    }
+    const nextPending = raw.pending - 1;
+    const window = { ...raw, pending: nextPending };
+    if (nextPending <= 0) {
+      const { marketWindow: _drop, ...rest } = row;
+      return {
+        map: { ...map, [address]: rest },
+        result: { remaining: 0, window: { ...window, pending: 0 } },
+      };
+    }
+    return {
+      map: { ...map, [address]: { ...row, marketWindow: window } },
+      result: { remaining: nextPending, window },
+    };
+  });
+}
+
+export async function clearMarketWindow(chain: ChainId, address: string): Promise<void> {
+  await withDiscover(chain, (map) => {
+    const row = map[address];
+    if (!row?.marketWindow) return { map, result: undefined };
+    const { marketWindow: _drop, ...rest } = row;
+    return { map: { ...map, [address]: rest }, result: undefined };
+  });
+}
+
+export async function touchMarketLease(
+  chain: ChainId,
+  address: string,
+  now = Date.now(),
+): Promise<void> {
+  await withDiscover(chain, (map) => {
+    const row = map[address];
+    if (!row) return { map, result: undefined };
+    return {
+      map: { ...map, [address]: { ...row, marketLeaseUntil: now + LEASE_MS } },
+      result: undefined,
+    };
+  });
+}
+
 export async function advanceMarketCursor(
   chain: ChainId,
   address: string,
@@ -2575,8 +2750,9 @@ export async function resetMarketIndexerState(
     for (const address of new Set([...Object.keys(map), ...watchAddresses])) {
       const row = next[address] ?? emptyAddr();
       const resetWatch = watch.has(address);
+      const { marketWindow: _drop, ...rowWithoutWindow } = row;
       next[address] = {
-        ...row,
+        ...rowWithoutWindow,
         leaseUntil: 0,
         marketLeaseUntil: 0,
         ...(resetWatch

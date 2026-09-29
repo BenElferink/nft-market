@@ -34,6 +34,16 @@ export type PolicyShard = 0 | 1;
 export const POLICY_SHARDS: PolicyShard[] = [0, 1];
 export type MarketKind = "listings" | "sales" | "activity";
 
+export type MarketWindowState = {
+  kind: MarketKind;
+  createdAfter: number;
+  createdBefore: number;
+  pending: number;
+  /** Present for per-policy resync windows. */
+  policyId?: string;
+  addressIndex?: number;
+};
+
 export type AddrCursor = {
   cursor: number;
   caughtUp: boolean;
@@ -41,16 +51,25 @@ export type AddrCursor = {
   market: "wait" | MarketKind | "done";
   marketCursor: number;
   marketLeaseUntil: number;
+  marketWindow?: MarketWindowState;
 };
 
 export function indexerTopic(type: string): string {
-  if (type === "sync-policy" || type === "refresh-policies" || type === "discover-mints") {
+  if (
+    type === "sync-policy" ||
+    type === "sync-asset" ||
+    type === "refresh-policies" ||
+    type === "discover-mints"
+  ) {
     return type === "discover-mints" ? TOPICS.chainDiscover : TOPICS.chainPolicy;
   }
   if (
     type === "scan-listings" ||
+    type === "scan-listing" ||
     type === "scan-sales" ||
+    type === "scan-sale" ||
     type === "scan-activity" ||
+    type === "scan-activity-tx" ||
     type === "sync-market-policy" ||
     type === "rollup" ||
     type === "market-start"

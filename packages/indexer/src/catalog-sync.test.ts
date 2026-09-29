@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { assetsFullyHandled, catalogCaughtUp, listingStubFromAsset, policiesFromMatches } from "./catalog-sync.ts";
+import {
+  assetsFullyHandled,
+  catalogCaughtUp,
+  findMatchForUnit,
+  listingStubFromAsset,
+  policiesFromMatches,
+  syncAssetMatchRef,
+} from "./catalog-sync.ts";
 import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 
 describe("policiesFromMatches", () => {
@@ -58,6 +65,26 @@ describe("unitsFromMatches", () => {
         policy,
       ),
     ).toEqual([`${policy}01`]);
+  });
+});
+
+describe("sync asset match helpers", () => {
+  it("finds the Kupo row for a unit and serializes match refs", () => {
+    const policy = "ab".repeat(28);
+    const unit = `${policy}01`;
+    const match = {
+      transaction_id: "txhash",
+      output_index: 2,
+      address: "addr1",
+      value: { coins: 1, assets: { [`${policy}.01`]: 1 } },
+      created_at: { slot_no: 42, header_hash: "hh" },
+    };
+    expect(findMatchForUnit(unit, [match])).toBe(match);
+    expect(syncAssetMatchRef(match)).toEqual({
+      transactionId: "txhash",
+      outputIndex: 2,
+      slot: 42,
+    });
   });
 });
 

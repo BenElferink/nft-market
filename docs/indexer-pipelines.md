@@ -1,8 +1,10 @@
 # Indexer pipelines: queues, chain reads, and Firestore writes
 
-Two independent **cron → Vercel Queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. Each queue message does **one bounded unit of work** (one Koios page, one Kupo slot window, one policy seek page, one venue step). Results are processed **inside that consumer**; the job enqueues **follow-up messages** to continue pagination — there is no separate “raw fetch queue” that fans out individual UTxOs.
+Two independent **cron → Vercel Queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. Window coordinators fetch one bounded Kupo/Koios slice; **per-item workers** (`sync-asset`, `scan-listing`, …) handle datum/decode/persist with DB-first skip.
 
-Implementation: [`packages/indexer/src/jobs.ts`](../packages/indexer/src/jobs.ts), [`packages/indexer/src/kupo.ts`](../packages/indexer/src/kupo.ts), [`packages/indexer/src/schedule.ts`](../packages/indexer/src/schedule.ts).
+Architecture overview: [indexer-architecture.md](./indexer-architecture.md).
+
+Implementation: [`packages/indexer/src/jobs.ts`](../packages/indexer/src/jobs.ts), [`packages/indexer/src/market-jobs.ts`](../packages/indexer/src/market-jobs.ts), [`packages/indexer/src/kupo.ts`](../packages/indexer/src/kupo.ts), [`packages/indexer/src/schedule.ts`](../packages/indexer/src/schedule.ts).
 
 Related: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--queues), [indexer-pause.md](./indexer-pause.md).
 
@@ -79,20 +81,23 @@ Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain j
 
 ## Pagination model (important)
 
-There is **no** “download everything, then enqueue one message per row” pattern for Kupo.
+Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` message fetches a slot window; each incomplete asset becomes its own `sync-asset` message (idempotent per unit + window). Policy-level dedupe is unchanged (shard lease, one `sync-policy` per policy at a time).
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
 | Koios `asset_list` | 500 rows | Extract policy ids, stub collections | `discover-mints` at `offset + 500` |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
-| Kupo policy catalog | **10M slots** (`POLICY_SLOT_WINDOW`) | All unspent matches in window → assets | `sync-policy` with next `createdAfter` |
-| Kupo venue listings | **2M slots** (`MARKET_SLOT_WINDOW`) | All unspent UTxOs at address → listings/offers | Same address, next slot window, or next step |
-| Kupo venue sales/activity | **2M slots** spent window | Classify spends, optional tx fetch | Same pattern |
+| Kupo policy catalog window | **10M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue `sync-asset` per incomplete unit | Last `sync-asset` in window → next `sync-policy` window or handoff |
+| Kupo policy catalog asset | **1 unit** | DB skip if complete; datum + Koios; persist asset | Decrement window; advance when pending = 0 |
+| Kupo venue listings window | **2M slots** (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue `scan-listing` per UTxO | Last worker → next window or step |
+| Kupo venue listing UTxO | **1 match** | Skip if listing doc has current `runId`; else decode + persist | Decrement `marketWindow.pending` |
+| Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
+| Kupo venue activity window | **2M slots** spent | Enqueue `scan-activity-tx` per spend tx | Last worker → next window or address |
 | Blockfrost sales fallback | 25 txs (`scanHistoricPage`) | Walk tx inputs for sales | Re-enqueue sales step |
 
-Kupo returns **all matches for the slot window in one HTTP response** (no Kupo-side page cursor inside a window). Large windows are split across **multiple queue deliveries**, not smaller sub-queues.
+Kupo returns **all matches for the slot window in one HTTP response** (no Kupo-side page cursor inside a window). Slot windows are split across **`sync-policy` deliveries**; assets inside a window fan out to **`sync-asset`** on `chain-indexer-policy`.
 
-Within a single job, extra chain calls happen **inline** (e.g. `/datums/{hash}` per match, `/matches/{txHash}` per sale classification, Koios `asset_info` batches for missing metadata).
+Both pipelines fan out window fetches to per-item workers on the same queue topic (`chain-indexer-policy` / `market-indexer`).
 
 ---
 
@@ -121,8 +126,9 @@ sequenceDiagram
     QD->>QD: bind chain run
     QD->>QD: discover-mints (Koios offset)
     QD->>QP: refresh-policies (per idle shard, max 2)
-    QP->>QP: sync-policy (one policy)
-    Note over QP: re-enqueue self until policy caught up
+    QP->>QP: sync-policy (Kupo window)
+    QP->>QP: sync-asset × N (one per incomplete unit)
+    Note over QP: last asset advances window or handoff
     QP->>QP: refresh-policies seek (next policy)
     QD->>QD: schedule next chain-start (+15m)
   end
@@ -163,29 +169,37 @@ Mint pagination wraps: empty page resets offset to 0.
 
 Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off.
 
-#### `sync-policy` → `chain-indexer-policy`
+#### `sync-policy` → `chain-indexer-policy` (window coordinator)
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** `GET /matches/policy.{policyId}?unspent&created_after&created_before` (10M-slot window). Optional `If-None-Match` → 304 skip. Per match: datum via Kupo `/datums/{hash}` or **Blockfrost** fallback. **Koios** `POST /asset_info` (batched) for incomplete metadata. **Koios** `POST /script_info` when marking complete (timelock policies). **Kupo** tip for catch-up. |
-| **DB reads** | Collection, existing asset metas, policy asset rows for derived title/media |
-| **DB writes** | `assets/{unit}`, collection derived fields (`catalogCursorSlot`, `assetsComplete`, counts, …), `bumpRun` |
-| **Enqueues** | Self with next slot window until caught up; then `handoffPolicy` → shard seek (`refresh-policies`) or manual `sync-market-policy` |
+| **Chain reads** | **Kupo** window fetch (10M slots). Optional `If-None-Match` → 304 skip. **Kupo** tip when marking complete. |
+| **DB reads** | Collection, batch asset metas for window units, open `catalogWindow` recovery |
+| **DB writes** | `collections/*` cursor/etag, `catalogWindow.pending` while assets in flight |
+| **Enqueues** | One **`sync-asset`** per incomplete unit (idempotency `asset:{chain}:{unit}:{createdAfter}`); next window or `handoffPolicy` when window completes |
 
-If metadata for units in the window is still incomplete, re-enqueues **same** `createdAfter` with `forceRefresh` (same window, retry).
+Does **not** resolve datums itself — fans out to workers.
+
+#### `sync-asset` → `chain-indexer-policy`
+
+| | |
+| --- | --- |
+| **Chain reads** | **Kupo** `/datums/{hash}` or inline datum; optional CIP-68 sibling ref from coordinator. **Koios** `POST /asset_info` when metadata still incomplete. |
+| **DB reads** | `assets/{unit}` — **skip chain I/O when `complete`** |
+| **DB writes** | `assets/{unit}`, `bumpRun` (`cronFlow` only) |
+| **Enqueues** | None directly; last unit in window triggers advance (next `sync-policy` or `handoffPolicy`) |
+
+Policy dedupe: shard lease + idempotency on `sync-policy` / `sync-asset` keys; `pickPolicy` skips collections with active `syncStatus`.
 
 ```mermaid
 flowchart LR
-  subgraph oneJob [One sync-policy message]
-    W["Kupo window<br/>10M slots"]
-    M["matches[]"]
-    D["datum / metadata<br/>inline N+1"]
-    W --> M --> D
-    D --> A["persistAssetMeta"]
-    D --> C["persistCollectionDerived"]
-  end
-  oneJob -->|"not caught up"| oneJob
-  oneJob -->|"caught up"| H["handoffPolicy"]
+  SP["sync-policy<br/>Kupo window"]
+  SA["sync-asset<br/>per unit"]
+  SP -->|"incomplete units"| SA
+  SA -->|"DB complete? skip"| SA
+  SA -->|"persistAssetMeta"| SA
+  SA -->|"last in window"| SP
+  SP -->|"caught up"| H["handoffPolicy"]
 ```
 
 ### Chain-indexer Firestore map
@@ -232,7 +246,8 @@ sequenceDiagram
   end
   Note over QM: filler market-start every 60s (always re-schedules)
   QM->>QM: claim one scan step
-  QM->>QM: scan-listings | scan-sales | scan-activity
+  QM->>QM: scan-listings | scan-sales | scan-activity (windows)
+  QM->>QM: scan-listing | scan-sale | scan-activity-tx (workers)
   Note over QM: per address: listings then sales then activity
   QM->>QM: rollup (home stats)
 ```
@@ -269,32 +284,33 @@ Only **one** address holds `marketLeaseUntil` at a time. Cursor for the active s
 | **DB writes** | `persistRun`, `prepareMarketWork`, `claimMarketWork` (lease one step) |
 | **Enqueues** | One `scan-listings` / `scan-sales` / `scan-activity`, `rollup`, delayed `market-start` |
 
-#### `scan-listings` → `market-indexer`
+#### `scan-listings` → `market-indexer` (window coordinator)
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** unspent matches at **one** script address, 2M-slot window. Per match: datum resolution. |
-| **DB reads** | Market run, asset metas for listing units |
-| **DB writes** | `listings/*`, `offers/*` (tagged `runId`), activity events, `bumpRun`, optional inline `index/home` touch |
-| **Enqueues** | Same address + next window, or `advanceMarketCursor` → next step/address |
+| **Chain reads** | **Kupo** unspent matches at one script address, 2M-slot window |
+| **DB reads** | Market run, open `marketWindow` on discover address |
+| **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
+| **Enqueues** | One **`scan-listing`** per match; advance when pending = 0 |
 
-#### `scan-sales` → `market-indexer`
-
-| | |
-| --- | --- |
-| **Chain reads** | **Kupo** `fetchSpentWindow` (2M slots). Per candidate sale: **Kupo** `GET /matches/{spendTx}` for outputs. If Kupo spent unsupported: **Blockfrost** paginated address txs (`scanHistoricPage`, 25 txs/msg). |
-| **DB reads** | Market run, `index/{chain}-cursor.salesSlot`, collections for volume |
-| **DB writes** | `sales/*`, collection `volumeLovelace`, activity events, `salesSlot` cursor, `bumpRun`. On **last sales window** for address cycle: delete listings/offers with **other** `runId` (up to 400 each). |
-| **Enqueues** | Same address next window or advance to activity / next address |
-
-#### `scan-activity` → `market-indexer`
+#### `scan-listing` → `market-indexer`
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** spent window (2M slots). Per tx group: spend tx outputs for activity decode. |
-| **DB reads** | Market run, `index/{chain}-cursor.activityByAddress` |
-| **DB writes** | Activity events, per-address activity slot, `bumpRun` |
-| **Enqueues** | Next window or next address; may `kickMarketIfIdle` when all addresses `done` |
+| **Chain reads** | Datum for one match (`matchesToUtxos` + decode) |
+| **DB reads** | Listing doc — **skip write if `runId` already matches** |
+| **DB writes** | `listings/*`, `offers/*`, activity events, `bumpRun` |
+| **Enqueues** | None; last worker in window advances cursor |
+
+#### `scan-sales` / `scan-sale` → `market-indexer`
+
+Coordinator fetches spent window and enqueues **`scan-sale`** per match. Worker classifies sale (Kupo spend tx + outputs), persists `sales/*` and volume. Advance step runs **`recordSpendActivity`** for the full window and stale listing cleanup on last sales window.
+
+Blockfrost fallback (`scanHistoricPage`) remains inline when Kupo spent is unsupported.
+
+#### `scan-activity` / `scan-activity-tx` → `market-indexer`
+
+Coordinator groups spent matches by spend tx and enqueues **`scan-activity-tx`**. Worker runs `spendObservation` + `eventsFromSpend` for one tx group.
 
 #### `rollup` → `market-indexer`
 

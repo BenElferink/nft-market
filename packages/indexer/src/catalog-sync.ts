@@ -1,4 +1,5 @@
 import {
+  CIP67_LABEL,
   cip67Label,
   displayAssetName,
   nftIdentityKey,
@@ -143,4 +144,58 @@ export function txUtxosFromMatches(matches: KupoMatch[], spent: KupoMatch): BfTx
 
 export function assetDocComplete(meta: AssetMetadata): boolean {
   return !needsAssetMetadata(meta);
+}
+
+/** Minimal Kupo output identity carried on sync-asset queue messages. */
+export type SyncAssetMatchRef = {
+  transactionId: string;
+  outputIndex: number;
+  slot?: number;
+  datumHash?: string | null;
+  datum?: string | null;
+  datumType?: "inline" | "hash" | null;
+};
+
+export function syncAssetMatchRef(match: KupoMatch): SyncAssetMatchRef {
+  return {
+    transactionId: match.transaction_id,
+    outputIndex: match.output_index,
+    ...(match.created_at?.slot_no != null ? { slot: match.created_at.slot_no } : {}),
+    ...(match.datum_hash != null ? { datumHash: match.datum_hash } : {}),
+    ...(match.datum != null ? { datum: match.datum } : {}),
+    ...(match.datum_type != null ? { datumType: match.datum_type } : {}),
+  };
+}
+
+export function kupoMatchFromSyncRef(ref: SyncAssetMatchRef): KupoMatch {
+  return {
+    transaction_id: ref.transactionId,
+    output_index: ref.outputIndex,
+    address: "",
+    value: { coins: 0 },
+    ...(ref.datumHash != null ? { datum_hash: ref.datumHash } : {}),
+    ...(ref.datum != null ? { datum: ref.datum } : {}),
+    ...(ref.datumType != null ? { datum_type: ref.datumType } : {}),
+    ...(ref.slot != null ? { created_at: { slot_no: ref.slot, header_hash: "" } } : {}),
+  };
+}
+
+export function findMatchForUnit(unit: string, matches: KupoMatch[]): KupoMatch | undefined {
+  const needle = unit.toLowerCase();
+  return matches.find((row) =>
+    Object.keys(row.value.assets ?? {}).some(
+      (key) => unitFromKupoAssetKey(key).toLowerCase() === needle,
+    ),
+  );
+}
+
+export function findCip68ReferenceMatch(unit: string, matches: KupoMatch[]): KupoMatch | undefined {
+  const name = unit.slice(56);
+  if (cip67Label(name) !== 222) return undefined;
+  const refName = `${CIP67_LABEL.referenceNft}${name.slice(8)}`;
+  return matches.find((row) =>
+    Object.keys(row.value.assets ?? {}).some((key) =>
+      unitFromKupoAssetKey(key).toLowerCase().endsWith(refName),
+    ),
+  );
 }

@@ -28,6 +28,10 @@ describe("indexer topics", () => {
     expect(indexerTopic("discover-mints")).toBe("chain-indexer-discover");
     expect(indexerTopic("chain-start")).toBe("chain-indexer-discover");
     expect(indexerTopic("sync-policy")).toBe("chain-indexer-policy");
+    expect(indexerTopic("sync-asset")).toBe("chain-indexer-policy");
+    expect(indexerTopic("scan-listing")).toBe("market-indexer");
+    expect(indexerTopic("scan-sale")).toBe("market-indexer");
+    expect(indexerTopic("scan-activity-tx")).toBe("market-indexer");
     expect(indexerTopic("refresh-policies")).toBe("chain-indexer-policy");
     expect(indexerTopic("scan-listings")).toBe("market-indexer");
     expect(indexerTopic("scan-sales")).toBe("market-indexer");
