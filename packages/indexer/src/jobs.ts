@@ -37,6 +37,7 @@ import {
   fetchChainRun,
   fetchCollection,
   fetchCollectionPage,
+  fetchCollectionsByIds,
   fetchFloorListing,
   fetchOffersByPolicy,
   fetchHome,
@@ -564,22 +565,29 @@ async function discoverMints(
   const offset = job.offset ?? 0;
   const page = await fetchKoiosAssetListPage(offset);
   const policies = policiesFromAssetList(page);
-  if (policies.length) await ensureCollections(policies.map((policyId) => ({ policyId, chain })));
+  let queued = 0;
+  if (policies.length) {
+    const known = await fetchCollectionsByIds(policies, chain);
+    const byPolicy = new Map(known.map((row) => [row.policyId, row]));
+    const stubs = policies
+      .filter((policyId) => !byPolicy.has(policyId))
+      .map((policyId) => ({ policyId, chain }));
+    if (stubs.length) await ensureCollections(stubs);
+    const wake = policies.find((policyId) => byPolicy.get(policyId)?.assetsComplete !== true);
+    if (wake) {
+      const shard = await wakePolicyShard(chain, wake);
+      if (shard != null) {
+        await enqueuePolicySeek(chain, job.runId, shard, enqueue, `wake:${offset}`);
+        queued += 1;
+      }
+    }
+  }
   await bumpRun(job.runId, { scanned: page.length }, undefined, chain, "chain");
   const nextOffset = page.length === 0 ? 0 : offset + page.length;
   await persistMintDiscoverOffset(chain, nextOffset);
-  let queued = 0;
   if (page.length >= MINT_DISCOVER_PAGE) {
     await enqueueDiscoverMints(chain, job.runId, nextOffset, enqueue);
     queued += 1;
-  }
-  const first = policies[0];
-  if (first) {
-    const shard = await wakePolicyShard(chain, first);
-    if (shard != null) {
-      await enqueuePolicySeek(chain, job.runId, shard, enqueue, `wake:${offset}`);
-      queued += 1;
-    }
   }
   return { type: "discover-mints", runId: job.runId, scanned: page.length, queued };
 }
