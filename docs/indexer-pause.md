@@ -77,16 +77,57 @@ On resume, `chain-start` / `market-start` create or reuse runs in `index/cardano
 
 ---
 
-## How to resume
+## How to resume (controlled procedure)
 
-1. **Re-enable crons:** Dashboard → Settings → Cron Jobs → enable, **or** restore the `crons` block in `apps/web/vercel.json` (`chain-index` hourly, `market-index` every 5 minutes).
-2. **Re-enable queue consumers:** Restore `experimentalTriggers` in `apps/web/vercel.json` for `chain-indexer-discover`, `chain-indexer-policy`, and `market-indexer`.
-3. **Deploy** production.
-4. **Delete old production deployments** that still had the unified `indexer-*` queue consumers (see §2 above).
-5. Confirm:
-   - `GET /api/cron/chain-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "chain" }` (or `{ skipped: ["cardano"] }` while a policy sync lease is held)
-   - `GET /api/cron/market-index` with `Authorization: Bearer $CRON_SECRET` returns `{ queued: true, pipeline: "market" }`
-6. Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
+Deploy pipeline fixes **before** re-enabling crons and queue consumers. After the Sep 2026 deadlock fix, market venues stay at `wait` until claimed; chain discover pauses when all four policy shards are busy.
+
+### 1. Deploy code fixes
+
+Merge and deploy the indexer pipeline fixes to production (market deadlock, discover backpressure, 4 policy shards, batched `sync-asset`).
+
+### 2. Reset stale pipeline state
+
+Release in-flight leases without bumping `queueGeneration`:
+
+```bash
+pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply
+pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply
+```
+
+Verify `stillInProcess: false` in the market reset output. Chain reset clears pinned policy shard leases.
+
+### 3. Restore Vercel crons and queue consumers
+
+Restore `apps/web/vercel.json`:
+
+- `crons`: `chain-index` hourly (`0 * * * *`), `market-index` every 5 minutes (`*/5 * * * *`)
+- `experimentalTriggers` on all three queue routes: `chain-indexer-discover`, `chain-indexer-policy`, `market-indexer`
+
+Deploy from the repo root (`apps/web` is the Vercel root directory).
+
+### 4. Delete old production deployments
+
+Remove every prior production deployment that still registered queue consumers (see §2 above). Vercel stops invoking deleted deployments immediately.
+
+### 5. Confirm crons and first cycle
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" https://<prod>/api/cron/chain-index
+curl -s -H "Authorization: Bearer $CRON_SECRET" https://<prod>/api/cron/market-index
+```
+
+Expect `{ queued: true, pipeline: "chain" }` / `{ queued: true, pipeline: "market" }` (or `{ skipped: ["cardano"] }` while a shard lease is briefly held).
+
+**Watch the first ~2 hours:**
+
+| Signal | Healthy |
+| ------ | ------- |
+| Market venues | All 48 serially progress `wait → listings → sales → activity → done` |
+| `inProcess` with 0 leases | Always false when no active leases or pending window workers |
+| Koios discover pages / 15 min | Near 0 when all 4 policy shards are busy |
+| New assets / 15 min | Climbing (batched sync-asset + 4 shards) |
+
+Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
 
 ---
 

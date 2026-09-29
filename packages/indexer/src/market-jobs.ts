@@ -307,6 +307,7 @@ export async function advanceListingsWindow(
   enqueue: Enqueue,
   scanned: number,
   stats?: { listings: number; offers: number },
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(createdBefore, tip);
@@ -358,10 +359,14 @@ export async function advanceListingsWindow(
     caughtUp ? 1 : createdBefore,
     caughtUp,
   );
+  let queued = 0;
   if (next && (caughtUp || next.address !== ctx.address)) {
     await enqueueMarketStep(ctx, next, enqueue);
+    queued = 1;
+  } else if (caughtUp && !next && kickMarketIfIdle) {
+    queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
   }
-  return { type: "scan-listings", runId: ctx.runId, scanned, queued: next ? 1 : 0 };
+  return { type: "scan-listings", runId: ctx.runId, scanned, queued };
 }
 
 async function fanOutSalesWindow(
@@ -399,6 +404,7 @@ export async function advanceSalesWindow(
   enqueue: Enqueue,
   scanned: number,
   salesWritten = 0,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
   const spent = await fetchSpentWindow(cfg, ctx.address, from, to);
   await recordSpendActivity(cfg, bfCfg, spent, ctx.chain, ctx.policyId);
@@ -448,10 +454,14 @@ export async function advanceSalesWindow(
     await enqueueMarketStep(ctx, { kind: "sales", cursor: to }, enqueue);
   }
   const next = await advanceMarketCursor(ctx.chain, ctx.address, "sales", caughtUp ? 1 : to, caughtUp);
+  let queued = 0;
   if (next && (caughtUp || next.address !== ctx.address)) {
     await enqueueMarketStep(ctx, next, enqueue);
+    queued = 1;
+  } else if (caughtUp && !next && kickMarketIfIdle) {
+    queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
   }
-  return { type: "scan-sales", runId: ctx.runId, sales: salesWritten, scanned, queued: next ? 1 : 0 };
+  return { type: "scan-sales", runId: ctx.runId, sales: salesWritten, scanned, queued };
 }
 
 async function fanOutActivityWindow(
@@ -961,6 +971,7 @@ export async function runScanListing(
   bfCfg: BlockfrostConfig | null,
   job: ScanListingJob,
   enqueue: Enqueue,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-listing", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
@@ -982,7 +993,7 @@ export async function runScanListing(
   if (!utxo) {
     const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
     if (remaining === 0 && window) {
-      await advanceListingsWindow(cfg, ctx, window.createdAfter, window.createdBefore, enqueue, 1);
+      await advanceListingsWindow(cfg, ctx, window.createdAfter, window.createdBefore, enqueue, 1, undefined, kickMarketIfIdle);
     }
     return { type: "scan-listing", runId: job.runId, queued: remaining === 0 ? 1 : 0 };
   }
@@ -1031,6 +1042,7 @@ export async function runScanListing(
       enqueue,
       window.pending,
       { listings: freshListings.length, offers: offers.length },
+      kickMarketIfIdle,
     );
   }
   return {
@@ -1152,6 +1164,7 @@ export async function runScanSale(
   bfCfg: BlockfrostConfig | null,
   job: ScanSaleJob,
   enqueue: Enqueue,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-sale", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
@@ -1198,7 +1211,17 @@ export async function runScanSale(
   }
   const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
   if (remaining === 0 && window) {
-    await advanceSalesWindow(cfg, bfCfg, ctx, window.createdAfter, window.createdBefore, enqueue, window.pending, salesWritten);
+    await advanceSalesWindow(
+      cfg,
+      bfCfg,
+      ctx,
+      window.createdAfter,
+      window.createdBefore,
+      enqueue,
+      window.pending,
+      salesWritten,
+      kickMarketIfIdle,
+    );
   }
   return { type: "scan-sale", runId: job.runId, sales: salesWritten, queued: remaining === 0 ? 1 : 0 };
 }

@@ -46,6 +46,7 @@ import {
   restartMarketIfIdle,
   shardScanStart,
 } from "./schedule.ts";
+import { marketWatchAddresses } from "./config.ts";
 import { mergeHomeRollups } from "./home.ts";
 import { sellerStakeOf } from "./stake.ts";
 import type { RankedCollection } from "./top-sold.ts";
@@ -2425,9 +2426,11 @@ export async function advanceMarketCursor(
   caughtUp: boolean,
   now = Date.now(),
 ): Promise<{ address: string; kind: MarketKind; cursor: number } | undefined> {
+  const addresses = chain === "cardano" ? marketWatchAddresses() : [];
   return withDiscover(chain, (map) => {
     const applied = advanceMarket(
       map,
+      addresses,
       address,
       kind,
       nextCursor,
@@ -2557,6 +2560,41 @@ export async function policyShardsReady(
     (shard) =>
       shards[shard]!.leaseUntil <= now && shards[shard]!.idleUntil <= now,
   );
+}
+
+export async function countLeasedPolicyShards(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<number> {
+  const shards = await loadShards(chain);
+  return shards.filter((row) => row.leaseUntil > now).length;
+}
+
+/** Release a shard lease when policy sync has not progressed for too long. */
+export const POLICY_STALL_MS = 2 * 60 * 60 * 1000;
+
+export async function releaseStalledPolicyShard(
+  chain: ChainId,
+  shard: PolicyShard,
+  now = Date.now(),
+): Promise<boolean> {
+  const state = (await loadShards(chain))[shard]!;
+  if (!state.currentPolicy || state.leaseUntil <= now) return false;
+  const leaseStarted = state.leaseUntil - LEASE_MS;
+  if (now - leaseStarted < POLICY_STALL_MS) return false;
+  const held = await fetchCollection(state.currentPolicy, chain);
+  if (!held) return false;
+  if (held.syncStatus !== "queued" && held.syncStatus !== "processing") return false;
+  await releasePolicyShardLease(chain, shard);
+  return true;
+}
+
+export async function detectPolicyStalls(chain: ChainId, now = Date.now()): Promise<number> {
+  let released = 0;
+  for (const shard of POLICY_SHARDS) {
+    if (await releaseStalledPolicyShard(chain, shard, now)) released += 1;
+  }
+  return released;
 }
 
 /** One sync per shard. Fails when another policy already holds the lease. */

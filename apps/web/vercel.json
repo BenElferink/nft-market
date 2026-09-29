@@ -1,13 +1,47 @@
 {
+  "crons": [
+    {
+      "path": "/api/cron/chain-index",
+      "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/market-index",
+      "schedule": "*/5 * * * *"
+    }
+  ],
   "functions": {
     "src/app/api/queues/chain-indexer-discover/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "chain-indexer-discover",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     },
     "src/app/api/queues/chain-indexer-policy/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "chain-indexer-policy",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     },
     "src/app/api/queues/market-indexer/route.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "market-indexer",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
     }
   }
 }

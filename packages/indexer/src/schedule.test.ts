@@ -3,6 +3,7 @@ import {
   advanceDiscover,
   advanceMarket,
   claimDiscover,
+  claimMarketIndependent,
   discoverCandidates,
   emptyAddr,
   ensureMarketAddresses,
@@ -42,27 +43,31 @@ describe("indexer topics", () => {
 });
 
 describe("policy shards", () => {
-  it("splits policy ids into two ranges", () => {
+  it("splits policy ids into four ranges", () => {
     expect(policyShard("0abc")).toBe(0);
-    expect(policyShard("7fff")).toBe(0);
-    expect(policyShard("8abc")).toBe(1);
-    expect(policyShard("ffff")).toBe(1);
-    expect(shardContains(1, "8abc")).toBe(true);
-    expect(shardContains(1, "6abc")).toBe(false);
+    expect(policyShard("3fff")).toBe(0);
+    expect(policyShard("4abc")).toBe(1);
+    expect(policyShard("7fff")).toBe(1);
+    expect(policyShard("8abc")).toBe(2);
+    expect(policyShard("bfff")).toBe(2);
+    expect(policyShard("cabc")).toBe(3);
+    expect(policyShard("ffff")).toBe(3);
+    expect(shardContains(2, "8abc")).toBe(true);
+    expect(shardContains(2, "6abc")).toBe(false);
   });
 
   it("picks the next incomplete policy and wraps at the shard edge", () => {
     const page = [
-      { policyId: "80", assetsComplete: true, policyLocked: true },
-      { policyId: "81", assetsComplete: false },
+      { policyId: "40", assetsComplete: true, policyLocked: true },
+      { policyId: "41", assetsComplete: false },
     ];
-    expect(pickPolicy(1, page, 30)).toEqual({ policyId: "81" });
+    expect(pickPolicy(1, page, 30)).toEqual({ policyId: "41" });
     expect(
-      pickPolicy(1, [{ policyId: "80", assetsComplete: true, policyLocked: true }, { policyId: "00" }], 30),
+      pickPolicy(1, [{ policyId: "40", assetsComplete: true, policyLocked: true }, { policyId: "00" }], 30),
     ).toEqual({ wrap: true });
     expect(
       pickPolicy(
-        1,
+        2,
         Array.from({ length: 30 }, (_, i) => ({
           policyId: `8${String(i).padStart(2, "0")}`,
           assetsComplete: true,
@@ -73,7 +78,7 @@ describe("policy shards", () => {
     ).toEqual({ seekAfter: "829" });
     expect(
       pickPolicy(
-        1,
+        2,
         [{ policyId: "81", assetsComplete: true, policyLocked: false, catalogCursorSlot: 1 }],
         30,
         1_000_000,
@@ -81,7 +86,7 @@ describe("policy shards", () => {
     ).toEqual({ policyId: "81" });
     expect(
       pickPolicy(
-        1,
+        2,
         [{ policyId: "81", assetsComplete: true, policyLocked: false, catalogCursorSlot: 900_000 }],
         30,
         1_000_000,
@@ -91,11 +96,11 @@ describe("policy shards", () => {
 
   it("skips policies with an active manual resync", () => {
     expect(
-      pickPolicy(1, [{ policyId: "81", assetsComplete: false, syncStatus: "queued" }], 30),
+      pickPolicy(2, [{ policyId: "81", assetsComplete: false, syncStatus: "queued" }], 30),
     ).toEqual({ wrap: true });
     expect(
       pickPolicy(
-        1,
+        2,
         [
           { policyId: "81", assetsComplete: false, syncStatus: "processing" },
           { policyId: "82", assetsComplete: false },
@@ -129,46 +134,90 @@ describe("discover pool", () => {
 
   it("walks listings, sales, then activity before the next address", () => {
     const discovered = advanceDiscover(["a"], claimDiscover(["a"], {}, now, 1).map, "a", 9, true, now);
-    const start = ensureMarketAddresses(["a"], discovered.map);
-    const sales = advanceMarket(start, "a", "listings", 0, true, now);
+    let map = ensureMarketAddresses(["a"], discovered.map);
+    const claimed = claimMarketIndependent(["a"], map, now);
+    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
+    map = claimed.map;
+    const sales = advanceMarket(map, ["a"], "a", "listings", 0, true, now);
     expect(sales.next).toEqual({ address: "a", kind: "sales", cursor: 1 });
-    const activity = advanceMarket(sales.map, "a", "sales", 0, true, now);
+    const activity = advanceMarket(sales.map, ["a"], "a", "sales", 0, true, now);
     expect(activity.next).toEqual({ address: "a", kind: "activity", cursor: 1 });
-    const finished = advanceMarket(activity.map, "a", "activity", 0, true, now);
+    const finished = advanceMarket(activity.map, ["a"], "a", "activity", 0, true, now);
     expect(finished.next).toBeUndefined();
     expect(finished.map.a?.market).toBe("done");
   });
 
-  it("detects an in-flight market walk", () => {
-    const now = 1_000_000;
+  it("does not treat idle listings venues as in-process", () => {
+    const map = ensureMarketAddresses(["a", "b"], {
+      a: { ...emptyAddr(), market: "listings" },
+      b: { ...emptyAddr(), market: "done" },
+    });
+    expect(marketIndexerInProcess(["a", "b"], map, now)).toBe(false);
+  });
+
+  it("detects active leases and pending window workers", () => {
     let map = ensureMarketAddresses(["a"], {});
+    const claimed = claimMarketIndependent(["a"], map, now);
+    map = claimed.map;
     expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
-    map = advanceMarket(map, "a", "listings", 0, true, now).map;
-    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
-    map = advanceMarket(map, "a", "sales", 0, true, now).map;
-    expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
-    map = advanceMarket(map, "a", "activity", 0, true, now).map;
-    expect(marketIndexerInProcess(["a"], map, now)).toBe(false);
     map = {
       ...map,
-      a: { ...map.a!, market: "done", marketLeaseUntil: now + 10_000 },
+      a: { ...map.a!, marketLeaseUntil: 0, marketWindow: { kind: "listings", createdAfter: 1, createdBefore: 2, pending: 3 } },
     };
     expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
   });
 
-  it("restarts listings when every address finished a market cycle", () => {
-    const now = 1_000_000;
+  it("is idle after a venue completes with no lease or pending window", () => {
+    let map = ensureMarketAddresses(["a"], {});
+    map = claimMarketIndependent(["a"], map, now).map;
+    map = advanceMarket(map, ["a"], "a", "listings", 0, true, now).map;
+    map = advanceMarket(map, ["a"], "a", "sales", 0, true, now).map;
+    map = advanceMarket(map, ["a"], "a", "activity", 0, true, now).map;
+    expect(marketIndexerInProcess(["a"], map, now)).toBe(false);
+  });
+
+  it("claims from wait and promotes to listings", () => {
+    const map = ensureMarketAddresses(["a"], {});
+    const claimed = claimMarketIndependent(["a"], map, now);
+    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
+    expect(claimed.map.a?.market).toBe("listings");
+    expect(claimed.map.a?.marketLeaseUntil).toBeGreaterThan(now);
+  });
+
+  it("ignores stale leases on non-watch addresses", () => {
+    const map = {
+      other: { ...emptyAddr(), market: "listings", marketLeaseUntil: now + 60_000 },
+      a: { ...emptyAddr(), market: "wait" },
+    };
+    const claimed = claimMarketIndependent(["a"], map, now);
+    expect(claimed.claimed?.address).toBe("a");
+  });
+
+  it("restarts to wait when every address finished a market cycle", () => {
     let map = ensureMarketAddresses(["a", "b"], {});
-    map = advanceMarket(map, "a", "listings", 0, true, now).map;
-    map = advanceMarket(map, "a", "sales", 0, true, now).map;
-    map = advanceMarket(map, "a", "activity", 0, true, now).map;
-    map = advanceMarket(map, "b", "listings", 0, true, now).map;
-    map = advanceMarket(map, "b", "sales", 0, true, now).map;
-    map = advanceMarket(map, "b", "activity", 0, true, now).map;
+    for (const address of ["a", "b"] as const) {
+      map = claimMarketIndependent([address], map, now).map;
+      map = advanceMarket(map, ["a", "b"], address, "listings", 0, true, now).map;
+      map = advanceMarket(map, ["a", "b"], address, "sales", 0, true, now).map;
+      map = advanceMarket(map, ["a", "b"], address, "activity", 0, true, now).map;
+    }
     expect(map.a?.market).toBe("done");
     expect(map.b?.market).toBe("done");
     const restarted = restartMarketIfIdle(["a", "b"], map);
-    expect(restarted.a?.market).toBe("listings");
-    expect(restarted.b?.market).toBe("listings");
+    expect(restarted.a?.market).toBe("wait");
+    expect(restarted.b?.market).toBe("wait");
+  });
+
+  it("serially walks multiple venues after each completes", () => {
+    let map = ensureMarketAddresses(["a", "b"], {});
+    map = claimMarketIndependent(["a", "b"], map, now).map;
+    expect(map.a?.market).toBe("listings");
+    expect(map.b?.market).toBe("wait");
+    map = advanceMarket(map, ["a", "b"], "a", "listings", 0, true, now).map;
+    map = advanceMarket(map, ["a", "b"], "a", "sales", 0, true, now).map;
+    const handoff = advanceMarket(map, ["a", "b"], "a", "activity", 0, true, now);
+    expect(handoff.next).toEqual({ address: "b", kind: "listings", cursor: 1 });
+    expect(handoff.map.a?.market).toBe("done");
+    expect(handoff.map.b?.market).toBe("listings");
   });
 });

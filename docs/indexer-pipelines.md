@@ -72,8 +72,8 @@ flowchart TB
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
-| **Chain** | Hourly | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 2 policy shards; mint discover is serial |
-| **Market** | Every 5 minutes | `market-indexer` | `index/{chain}-market-run` | 1 watch address at a time (`listings → sales → activity`) |
+| **Chain** | Hourly | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards busy |
+| **Market** | Every 5 minutes | `market-indexer` | `index/{chain}-market-run` | 1 watch address at a time (`wait → claim → listings → sales → activity → done`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
 
@@ -81,14 +81,14 @@ Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain j
 
 ## Pagination model (important)
 
-Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` message fetches a slot window; each incomplete asset becomes its own `sync-asset` message (idempotent per unit + window). Policy-level dedupe is unchanged (shard lease, one `sync-policy` per policy at a time).
+Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` message fetches a slot window; incomplete assets are batched into `sync-asset` messages (up to 12 units each, concurrency 8 inside the worker). Policy-level dedupe is unchanged (shard lease, one `sync-policy` per policy at a time).
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `asset_list` | 500 rows | Extract policy ids, stub collections | `discover-mints` at `offset + 500` |
+| Koios `asset_list` | 500 rows | Extract policy ids, stub collections | `discover-mints` at `offset + 500` **only when fewer than 4 policy shards hold a lease** |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
-| Kupo policy catalog window | **10M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue `sync-asset` per incomplete unit | Last `sync-asset` in window → next `sync-policy` window or handoff |
-| Kupo policy catalog asset | **1 unit** | DB skip if complete; datum + Koios; persist asset | Decrement window; advance when pending = 0 |
+| Kupo policy catalog window | **2M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg) | Last `sync-asset` in window → next `sync-policy` window or handoff |
+| Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
 | Kupo venue listings window | **2M slots** (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue `scan-listing` per UTxO | Last worker → next window or step |
 | Kupo venue listing UTxO | **1 match** | Skip if listing doc has current `runId`; else decode + persist | Decrement `marketWindow.pending` |
 | Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
@@ -124,8 +124,8 @@ sequenceDiagram
     QD-->>QD: skip start (no mint/seek, no filler)
   else idle
     QD->>QD: bind chain run
-    QD->>QD: discover-mints (Koios offset)
-    QD->>QP: refresh-policies (per idle shard, max 2)
+    QD->>QD: discover-mints (Koios offset, skip if all 4 shards busy)
+    QD->>QP: refresh-policies (per idle shard, max 4)
     QP->>QP: sync-policy (Kupo window)
     QP->>QP: sync-asset × N (one per incomplete unit)
     Note over QP: last asset advances window or handoff
@@ -145,7 +145,7 @@ Hourly cron enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexer
 | **Chain reads** | None |
 | **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover.offset`, `policyShardsReady` |
 | **DB writes** | `persistRun` / `bumpRun` on chain run (`cronFlow` only) |
-| **Enqueues** | `discover-mints`, one `refresh-policies` per ready shard (0–2), next delayed `chain-start` |
+| **Enqueues** | `discover-mints` (unless all 4 policy shards leased), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
 
 #### `discover-mints` → `chain-indexer-discover`
 
@@ -154,7 +154,7 @@ Hourly cron enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexer
 | **Chain reads** | **Koios** `GET /asset_list?limit=500&offset=N` — one page |
 | **DB reads** | `fetchChainRun`, `fetchCollectionsByIds` |
 | **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverOffset`, `bumpRun` |
-| **Enqueues** | Next `discover-mints` if page length ≥ 500; optional `refresh-policies` wake |
+| **Enqueues** | Next `discover-mints` if page length ≥ 500 **and** fewer than 4 policy shards hold a lease; optional `refresh-policies` wake |
 
 Mint pagination wraps: empty page resets offset to 0.
 
@@ -167,16 +167,16 @@ Mint pagination wraps: empty page resets offset to 0.
 | **DB writes** | `claimPolicySync`, `idlePolicyShard` (15m sleep when nothing to sync) |
 | **Enqueues** | Exactly **one** `sync-policy`, or `refresh-policies` seek |
 
-Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off.
+Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off. When a shard lease is held but the collection still has `syncStatus: queued/processing`, it **re-enqueues `sync-policy`** instead of returning idle. Stalled shards (no catalog progress for 2h) release their lease via `detectPolicyStalls`.
 
 #### `sync-policy` → `chain-indexer-policy` (window coordinator)
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** window fetch (10M slots). Optional `If-None-Match` → 304 skip. **Kupo** tip when marking complete. |
+| **Chain reads** | **Kupo** window fetch (2M slots). Optional `If-None-Match` → 304 skip. **Kupo** tip when marking complete. |
 | **DB reads** | Collection, batch asset metas for window units, open `catalogWindow` recovery |
 | **DB writes** | `collections/*` cursor/etag, `catalogWindow.pending` while assets in flight |
-| **Enqueues** | One **`sync-asset`** per incomplete unit (idempotency `asset:{chain}:{unit}:{createdAfter}`); next window or `handoffPolicy` when window completes |
+| **Enqueues** | Batched **`sync-asset`** messages (up to 12 units each); next window or `handoffPolicy` when window completes |
 
 Does **not** resolve datums itself — fans out to workers.
 
@@ -239,9 +239,9 @@ sequenceDiagram
   participant FS as Firestore
 
   Cron->>Cron: isMarketIndexerInProcess?
-  alt mid-cycle or lease held
-    Cron-->>Cron: skip (no enqueue)
-  else idle or all wait/done
+  alt active lease or pending window workers
+    Cron-->>Cron: skip claim (filler still schedules)
+  else idle
     Cron->>QM: market-start (cronFlow)
   end
   Note over QM: filler market-start every 60s (always re-schedules)
@@ -252,7 +252,7 @@ sequenceDiagram
   QM->>QM: rollup (home stats)
 ```
 
-Cron runs **every 5 minutes** (`*/5 * * * *`). It **skips** enqueue when any watch address has `market` in `listings`/`sales`/`activity` or holds `marketLeaseUntil`.
+Cron runs **every 5 minutes** (`*/5 * * * *`). It **skips claiming new work** when any watch address holds an active `marketLeaseUntil` or has `marketWindow.pending > 0`. Idle venues sitting at `listings`/`sales`/`activity` without a lease do **not** block the filler.
 
 `market-start` also schedules itself every **60 seconds** (`MARKET_FILL_DELAY_SECONDS`) and enqueues **`rollup`** (~hourly idempotency bucket).
 
@@ -261,17 +261,17 @@ Cron runs **every 5 minutes** (`*/5 * * * *`). It **skips** enqueue when any wat
 ```mermaid
 stateDiagram-v2
   [*] --> wait
-  wait --> listings: prepareMarketWork
+  wait --> listings: claimMarketWork (promote on claim)
   listings --> listings: next 2M slot window
   listings --> sales: window caught up to tip
   sales --> sales: next spent window
   sales --> activity: caught up
   activity --> activity: next spent window
   activity --> done: caught up
-  done --> listings: restartMarketIfIdle (all addresses done)
+  done --> wait: restartMarketIfIdle (all addresses done)
 ```
 
-Only **one** address holds `marketLeaseUntil` at a time. Cursor for the active step lives in `index/{chain}-discover.addresses[addr].marketCursor`.
+`prepareMarketWork` only ensures discover rows exist — it does **not** bulk-promote venues from `wait` to `listings`. Only **one** watch address holds `marketLeaseUntil` at a time (lease gate scoped to watch addresses only). Phase handoffs call `kickMarketIfIdle` when a venue completes listings or sales and internal claim fails. Cursor for the active step lives in `index/{chain}-discover.addresses[addr].marketCursor`.
 
 ### Job reference
 

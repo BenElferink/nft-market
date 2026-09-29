@@ -205,7 +205,7 @@ Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
 The **Re-sync** button (`POST /api/collections/[chain]/[policy]/resync`) enqueues `sync-policy` (`resyncMarket: true`, no `cronFlow`) then `sync-market-policy` on the same queue topics. `resyncMarket` is routing only (chain walk → per-policy market replay); pipeline ownership is controlled solely by `cronFlow`.
 
-While `syncStatus` is `queued` or `processing`, cron `refresh-policies` does not re-enqueue that shard and `pickPolicy` skips the collection.
+While `syncStatus` is `queued` or `processing`, `pickPolicy` skips the collection during seek. If a shard lease is already held for that policy, `refresh-policies` re-enqueues `sync-policy` instead of going idle. Stalled leases (>2h) are released by `detectPolicyStalls`.
 
 ---
 

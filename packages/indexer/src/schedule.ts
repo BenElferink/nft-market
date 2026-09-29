@@ -5,14 +5,14 @@ export const MARKET_QUEUE_GENERATION = "market-v1";
 /** How many venue addresses may walk Kupo at once. */
 export const DISCOVER_PARALLEL = 2;
 /** One in-flight policy sync per shard. Shards split the policy id space. */
-export const POLICY_SHARD_COUNT = 2;
+export const POLICY_SHARD_COUNT = 4;
 /** One market address (listings, then sales, then activity) at a time. */
 export const MARKET_PARALLEL = 1;
 
 /** Slot span of one discover or market message. Small enough to finish before the function timeout. */
 export const DISCOVER_SLOT_WINDOW = 2_000_000;
 export const MARKET_SLOT_WINDOW = DISCOVER_SLOT_WINDOW;
-export const POLICY_SLOT_WINDOW = 10_000_000;
+export const POLICY_SLOT_WINDOW = 2_000_000;
 
 export const LEASE_MS = 3 * 60_000;
 /** Short enough that a lost message can be requeued by the next filler, long enough to cover retries. */
@@ -30,8 +30,8 @@ export const TOPICS = {
   market: "market-indexer",
 } as const;
 
-export type PolicyShard = 0 | 1;
-export const POLICY_SHARDS: PolicyShard[] = [0, 1];
+export type PolicyShard = 0 | 1 | 2 | 3;
+export const POLICY_SHARDS: PolicyShard[] = [0, 1, 2, 3];
 export type MarketKind = "listings" | "sales" | "activity";
 
 export type MarketWindowState = {
@@ -92,13 +92,16 @@ export function emptyAddr(): AddrCursor {
 
 export function policyShard(policyId: string): PolicyShard {
   const head = policyId.trim().toLowerCase()[0] ?? "0";
-  return head < "8" ? 0 : 1;
+  const n = Number.parseInt(head, 16);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(3, Math.floor(n / 4)) as PolicyShard;
 }
 
 /** `startAfter` cursor so a shard walk begins at its first policy id. */
 export function shardScanStart(shard: PolicyShard): string | undefined {
   if (shard === 0) return undefined;
-  return `7${"f".repeat(55)}`;
+  const prefix = (["4", "8", "c"] as const)[shard - 1];
+  return `${prefix}${"f".repeat(55)}`;
 }
 
 export function shardContains(shard: PolicyShard, policyId: string): boolean {
@@ -219,7 +222,7 @@ export function advanceDiscover(
   return { map: opened.map, nextDiscover: opened.claimed[0] };
 }
 
-/** Prepare market cursors for every watch address. Does not require discover to be caught up. */
+/** Ensure every watch address has a discover row. Does not promote venues out of `wait`. */
 export function ensureMarketAddresses(
   addresses: string[],
   map: Record<string, AddrCursor>,
@@ -227,33 +230,26 @@ export function ensureMarketAddresses(
   const next = cloneAddrs(map);
   let changed = false;
   for (const address of addresses) {
-    const row = next[address] ?? emptyAddr();
-    if (row.market === "wait") {
-      next[address] = { ...row, market: "listings", marketCursor: row.marketCursor || 1 };
-      changed = true;
-    } else if (!next[address]) {
-      next[address] = { ...emptyAddr(), market: "listings" };
+    if (!next[address]) {
+      next[address] = emptyAddr();
       changed = true;
     }
   }
   return changed ? next : map;
 }
 
-/** True while a venue is mid-cycle or still holds a market lease. */
+/** True while a venue holds an active lease or has in-flight window workers. */
 export function marketIndexerInProcess(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now = Date.now(),
 ): boolean {
-  if (
-    addresses.some((address) => {
-      const row = map[address];
-      return row && row.market !== "wait" && row.market !== "done";
-    })
-  ) {
-    return true;
-  }
-  return addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now);
+  return addresses.some((address) => {
+    const row = map[address];
+    if (!row) return false;
+    if ((row.marketLeaseUntil ?? 0) > now) return true;
+    return (row.marketWindow?.pending ?? 0) > 0;
+  });
 }
 
 /** Restart market walks when every address finished a full listings→sales→activity cycle. */
@@ -271,7 +267,7 @@ export function restartMarketIfIdle(
   const next = cloneAddrs(map);
   for (const address of ready) {
     const row = next[address]!;
-    next[address] = { ...row, market: "listings", marketLeaseUntil: 0 };
+    next[address] = { ...row, market: "wait", marketLeaseUntil: 0 };
   }
   return next;
 }
@@ -282,19 +278,24 @@ export function claimMarketIndependent(
   map: Record<string, AddrCursor>,
   now: number,
 ): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
-  if (Object.values(map).some((row) => row.marketLeaseUntil > now)) {
+  if (addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now)) {
     return { map, claimed: null };
   }
-  const sorted = [...addresses].sort(
-    (left, right) => (map[left]?.marketCursor ?? 1) - (map[right]?.marketCursor ?? 1),
-  );
+  const sorted = [...addresses].sort((left, right) => {
+    const byCursor = (map[left]?.marketCursor ?? 1) - (map[right]?.marketCursor ?? 1);
+    return byCursor !== 0 ? byCursor : left.localeCompare(right);
+  });
   for (const address of sorted) {
     const row = map[address];
-    if (!row || row.market === "wait" || row.market === "done") continue;
-    const kind: MarketKind = row.market;
+    if (!row || row.market === "done") continue;
+    const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
     const next = cloneAddrs(map);
     const updated = { ...next[address]! };
+    updated.market = kind;
     updated.marketLeaseUntil = now + LEASE_MS;
+    if (row.market === "wait") {
+      updated.marketCursor = row.marketCursor || 1;
+    }
     next[address] = updated;
     return { map: next, claimed: { address, kind, cursor: updated.marketCursor } };
   }
@@ -303,6 +304,7 @@ export function claimMarketIndependent(
 
 export function advanceMarket(
   map: Record<string, AddrCursor>,
+  addresses: string[],
   address: string,
   kind: MarketKind,
   nextCursor: number,
@@ -339,11 +341,7 @@ export function advanceMarket(
   updated.market = "done";
   updated.marketLeaseUntil = 0;
   next[address] = updated;
-  const claimed = claimMarketIndependent(
-    Object.keys(next).filter((key) => next[key]?.market !== "wait"),
-    next,
-    now,
-  );
+  const claimed = claimMarketIndependent(addresses, next, now);
   return { map: claimed.map, next: claimed.claimed ?? undefined };
 }
 

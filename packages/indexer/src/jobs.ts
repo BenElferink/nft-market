@@ -36,8 +36,10 @@ import {
   claimPolicySync,
   clearCatalogAssetWindow,
   countDocs,
+  countLeasedPolicyShards,
   deleteListings,
   deleteOffers,
+  detectPolicyStalls,
   emptyIndexCursor,
   ensureCollections,
   fetchAssetMetas,
@@ -133,6 +135,7 @@ import {
   MARKET_QUEUE_GENERATION,
   MARKET_SLOT_WINDOW,
   POLICY_SEEK_PAGE,
+  POLICY_SHARD_COUNT,
   POLICY_SLOT_WINDOW,
   pickPolicy,
   policyShard,
@@ -140,6 +143,15 @@ import {
   type MarketKind,
   type PolicyShard,
 } from "./schedule.ts";
+
+const SYNC_ASSET_BATCH_SIZE = 12;
+const SYNC_ASSET_CONCURRENCY = 8;
+
+type SyncAssetItem = {
+  unit: string;
+  match: SyncAssetMatchRef;
+  siblingMatch?: SyncAssetMatchRef;
+};
 
 export const INDEXER_TOPIC = "indexer";
 
@@ -175,11 +187,14 @@ export type IndexerJob =
       chain: ChainId;
       runId: string;
       policyId: string;
-      unit: string;
       createdAfter: number;
       createdBefore: number;
-      match: SyncAssetMatchRef;
+      /** Legacy single-asset message shape. */
+      unit?: string;
+      match?: SyncAssetMatchRef;
       siblingMatch?: SyncAssetMatchRef;
+      /** Batched asset sync (preferred). */
+      items?: SyncAssetItem[];
       shard?: PolicyShard;
       resyncMarket?: boolean;
       cronFlow?: boolean;
@@ -265,7 +280,26 @@ function optionalSlot(value: unknown): number | undefined {
 }
 
 function parseShard(value: unknown): PolicyShard | undefined {
-  return value === 0 || value === 1 ? value : undefined;
+  return value === 0 || value === 1 || value === 2 || value === 3 ? value : undefined;
+}
+
+function parseSyncAssetItems(value: unknown): SyncAssetItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: SyncAssetItem[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const entry = row as { unit?: unknown; match?: unknown; siblingMatch?: unknown };
+    if (typeof entry.unit !== "string" || !entry.unit) continue;
+    const match = parseSyncAssetMatchRef(entry.match);
+    if (!match) continue;
+    const siblingMatch = parseSyncAssetMatchRef(entry.siblingMatch);
+    items.push({
+      unit: entry.unit.toLowerCase(),
+      match,
+      ...(siblingMatch ? { siblingMatch } : {}),
+    });
+  }
+  return items.length ? items : undefined;
 }
 
 function parseOffset(value: unknown): number | undefined {
@@ -379,20 +413,37 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...cronFlow,
     };
   }
-  if (row.type === "sync-asset" && typeof row.policyId === "string" && row.policyId && typeof row.unit === "string") {
-    const match = parseSyncAssetMatchRef(row.match);
-    const siblingMatch = parseSyncAssetMatchRef(row.siblingMatch);
+  if (row.type === "sync-asset" && typeof row.policyId === "string" && row.policyId) {
     const createdAfter = optionalSlot(row.createdAfter);
     const createdBefore = optionalSlot(row.createdBefore);
-    if (!match || createdAfter == null || createdBefore == null) return null;
+    if (createdAfter == null || createdBefore == null) return null;
+    const items = parseSyncAssetItems((row as { items?: unknown }).items);
+    if (items?.length) {
+      return {
+        type: "sync-asset",
+        chain,
+        runId: row.runId,
+        policyId: row.policyId.toLowerCase(),
+        createdAfter,
+        createdBefore,
+        items,
+        ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
+        ...(row.resyncMarket === true ? { resyncMarket: true } : {}),
+        ...cronFlow,
+      };
+    }
+    if (typeof row.unit !== "string" || !row.unit) return null;
+    const match = parseSyncAssetMatchRef(row.match);
+    if (!match) return null;
+    const siblingMatch = parseSyncAssetMatchRef(row.siblingMatch);
     return {
       type: "sync-asset",
       chain,
       runId: row.runId,
       policyId: row.policyId.toLowerCase(),
-      unit: row.unit.toLowerCase(),
       createdAfter,
       createdBefore,
+      unit: row.unit.toLowerCase(),
       match,
       ...(siblingMatch ? { siblingMatch } : {}),
       ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
@@ -556,11 +607,11 @@ export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Prom
     case "scan-listings":
       return runScanListings(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanListings>[3]);
     case "scan-listing":
-      return runScanListing(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanListing>[3]);
+      return runScanListing(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanListing>[3], kickMarketIfIdle);
     case "scan-sales":
       return runScanSales(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanSales>[3]);
     case "scan-sale":
-      return runScanSale(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanSale>[3]);
+      return runScanSale(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanSale>[3], kickMarketIfIdle);
     case "scan-activity":
       return runScanActivity(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanActivity>[3], kickMarketIfIdle);
     case "scan-activity-tx":
@@ -642,9 +693,13 @@ async function startChainRun(
     }
   }
   let queued = 0;
-  const mintOffset = await fetchMintDiscoverOffset(chain);
-  await enqueueDiscoverMints(chain, runId, mintOffset, enqueue, cronFlow);
-  queued += 1;
+  await detectPolicyStalls(chain, now);
+  const leasedShards = await countLeasedPolicyShards(chain, now);
+  if (leasedShards < POLICY_SHARD_COUNT) {
+    const mintOffset = await fetchMintDiscoverOffset(chain);
+    await enqueueDiscoverMints(chain, runId, mintOffset, enqueue, cronFlow);
+    queued += 1;
+  }
   const bucket = Math.floor(now / (FILL_DELAY_SECONDS * 1000));
   for (const shard of await policyShardsReady(chain, now)) {
     await enqueuePolicySeek(chain, runId, shard, enqueue, `b${bucket}`, undefined, cronFlow);
@@ -894,8 +949,11 @@ async function discoverMints(
     const nextOffset = page.length === 0 ? 0 : offset + page.length;
     await persistMintDiscoverOffset(chain, nextOffset);
     if (page.length >= MINT_DISCOVER_PAGE) {
-      await enqueueDiscoverMints(chain, job.runId, nextOffset, enqueue, job.cronFlow);
-      queued += 1;
+      const leasedShards = await countLeasedPolicyShards(chain, Date.now());
+      if (leasedShards < POLICY_SHARD_COUNT) {
+        await enqueueDiscoverMints(chain, job.runId, nextOffset, enqueue, job.cronFlow);
+        queued += 1;
+      }
     }
   }
   return { type: "discover-mints", runId: job.runId, scanned: page.length, queued };
@@ -912,12 +970,10 @@ async function refreshPolicies(
   if (!sameRun(run, job.runId, "chain")) return { type: "refresh-policies", runId: job.runId };
   const shard = job.shard ?? 0;
   const now = Date.now();
+  await detectPolicyStalls(chain, now);
   const state = await readPolicyShard(chain, shard);
   if (state.currentPolicy && state.leaseUntil > now) {
     const held = await fetchCollection(state.currentPolicy, chain);
-    if (held?.syncStatus === "queued" || held?.syncStatus === "processing") {
-      return { type: "refresh-policies", runId: job.runId, queued: 0 };
-    }
     const heldCursor = held?.catalogCursorSlot;
     const heldAfter = heldCursor && heldCursor > 0 ? heldCursor : undefined;
     await enqueue(
@@ -1003,11 +1059,21 @@ async function enqueueSyncAssets(
   matches: KupoMatch[],
   enqueue: Enqueue,
 ): Promise<number> {
-  let queued = 0;
+  const items: SyncAssetItem[] = [];
   for (const unit of units) {
     const match = findMatchForUnit(unit, matches);
     if (!match) continue;
     const sibling = findCip68ReferenceMatch(unit, matches);
+    items.push({
+      unit,
+      match: syncAssetMatchRef(match),
+      ...(sibling ? { siblingMatch: syncAssetMatchRef(sibling) } : {}),
+    });
+  }
+  let queued = 0;
+  for (let i = 0; i < items.length; i += SYNC_ASSET_BATCH_SIZE) {
+    const batch = items.slice(i, i + SYNC_ASSET_BATCH_SIZE);
+    const batchKey = batch.map((item) => item.unit).join(",");
     await enqueue(
       withCronFlow(
         {
@@ -1016,16 +1082,14 @@ async function enqueueSyncAssets(
           runId: ctx.runId,
           policyId: ctx.policyId,
           shard: ctx.shard,
-          unit,
           createdAfter: ctx.createdAfter,
           createdBefore: ctx.createdBefore,
-          match: syncAssetMatchRef(match),
-          ...(sibling ? { siblingMatch: syncAssetMatchRef(sibling) } : {}),
+          items: batch,
           ...(ctx.resyncMarket ? { resyncMarket: true } : {}),
         },
         ctx.cronFlow,
       ),
-      { idempotencyKey: `asset:${ctx.chain}:${unit}:${ctx.createdAfter}` },
+      { idempotencyKey: `asset:${ctx.chain}:${ctx.createdAfter}:${batchKey}` },
     );
     queued += 1;
   }
@@ -1253,6 +1317,45 @@ async function syncPolicy(
   return fanOutPolicyWindow(cfg, ctx, createdAfter, createdBefore, page, enqueue);
 }
 
+async function syncOneAsset(
+  cfg: KupoConfig,
+  bfCfg: BlockfrostConfig | null,
+  job: Extract<IndexerJob, { type: "sync-asset" }>,
+  item: SyncAssetItem,
+  cache: Map<string, string | null>,
+): Promise<number> {
+  const chain = job.chain;
+  const unit = item.unit.toLowerCase();
+  const existingMeta = (await fetchAssetMetas([unit], chain)).get(unit);
+  if (existingMeta?.complete) return 0;
+  const match = kupoMatchFromSyncRef(item.match);
+  const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
+  let meta = metadataFromKupoDatum(datum);
+  if (item.siblingMatch) {
+    const siblingDatum = await resolveMatchDatum(cfg, kupoMatchFromSyncRef(item.siblingMatch), cache, bfCfg);
+    meta = preferMetadata(meta, metadataFromKupoDatum(siblingDatum));
+  }
+  let koiosHit = false;
+  if (needsAssetMetadata(meta)) {
+    const koios = await fetchKoiosMetadata([unit]);
+    const lookedUp = koios.get(unit);
+    if (lookedUp) {
+      koiosHit = true;
+      meta = preferMetadata(meta, lookedUp.meta);
+    }
+  }
+  const parts = splitCardanoUnit(unit);
+  await persistAssetMeta(unit, {
+    ...meta,
+    chain,
+    policyId: job.policyId,
+    assetName: parts.assetName,
+    complete: assetDocComplete(meta) || koiosHit,
+    createdAtSlot: item.match.slot,
+  });
+  return 1;
+}
+
 async function syncAsset(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
@@ -1272,53 +1375,39 @@ async function syncAsset(
     resyncMarket: job.resyncMarket,
     cronFlow: job.cronFlow,
   };
-  const unit = job.unit.toLowerCase();
-  const existingMeta = (await fetchAssetMetas([unit], chain)).get(unit);
+  const items: SyncAssetItem[] =
+    job.items ??
+    (job.unit && job.match
+      ? [{ unit: job.unit, match: job.match, ...(job.siblingMatch ? { siblingMatch: job.siblingMatch } : {}) }]
+      : []);
+  if (!items.length) return { type: "sync-asset", runId: job.runId, assets: 0, queued: 0 };
+  const cache = new Map<string, string | null>();
   let written = 0;
-  if (!existingMeta?.complete) {
-    const cache = new Map<string, string | null>();
-    const match = kupoMatchFromSyncRef(job.match);
-    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
-    let meta = metadataFromKupoDatum(datum);
-    if (job.siblingMatch) {
-      const siblingDatum = await resolveMatchDatum(cfg, kupoMatchFromSyncRef(job.siblingMatch), cache, bfCfg);
-      meta = preferMetadata(meta, metadataFromKupoDatum(siblingDatum));
-    }
-    let koiosHit = false;
-    if (needsAssetMetadata(meta)) {
-      const koios = await fetchKoiosMetadata([unit]);
-      const lookedUp = koios.get(unit);
-      if (lookedUp) {
-        koiosHit = true;
-        meta = preferMetadata(meta, lookedUp.meta);
-      }
-    }
-    const parts = splitCardanoUnit(unit);
-    await persistAssetMeta(unit, {
-      ...meta,
-      chain,
-      policyId: job.policyId,
-      assetName: parts.assetName,
-      complete: assetDocComplete(meta) || koiosHit,
-      createdAtSlot: job.match.slot,
-    });
-    written = 1;
-    if (job.cronFlow) {
-      await bumpRun(job.runId, { assets: 1 }, undefined, chain, "chain");
+  for (let i = 0; i < items.length; i += SYNC_ASSET_CONCURRENCY) {
+    const batch = items.slice(i, i + SYNC_ASSET_CONCURRENCY);
+    const counts = await Promise.all(batch.map((item) => syncOneAsset(cfg, bfCfg, job, item, cache)));
+    written += counts.reduce((sum, count) => sum + count, 0);
+  }
+  if (written > 0 && job.cronFlow) {
+    await bumpRun(job.runId, { assets: written }, undefined, chain, "chain");
+  }
+  let advanceQueued = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const { remaining, window } = await finishCatalogAssetUnit(job.policyId, chain);
+    if (remaining === 0 && window) {
+      await advancePolicyCatalog(
+        cfg,
+        ctx,
+        window.createdAfter,
+        window.createdBefore,
+        window.etag,
+        enqueue,
+      );
+      advanceQueued = 1;
+      break;
     }
   }
-  const { remaining, window } = await finishCatalogAssetUnit(job.policyId, chain);
-  if (remaining === 0 && window) {
-    await advancePolicyCatalog(
-      cfg,
-      ctx,
-      window.createdAfter,
-      window.createdBefore,
-      window.etag,
-      enqueue,
-    );
-  }
-  return { type: "sync-asset", runId: job.runId, assets: written, queued: remaining === 0 ? 1 : 0 };
+  return { type: "sync-asset", runId: job.runId, assets: written, queued: advanceQueued };
 }
 
 function policyMarketEvent(event: MarketEvent, policyId: string): boolean {
