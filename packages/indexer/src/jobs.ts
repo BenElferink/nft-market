@@ -106,6 +106,7 @@ import {
 import {
   CHAIN_QUEUE_GENERATION,
   FILL_DELAY_SECONDS,
+  MARKET_FILL_DELAY_SECONDS,
   MARKET_QUEUE_GENERATION,
   MARKET_SLOT_WINDOW,
   POLICY_SEEK_PAGE,
@@ -460,10 +461,13 @@ async function startMarketRun(chain: ChainId, enqueue: Enqueue): Promise<Indexer
     await enqueueMarket(chain, runId, market, enqueue);
     queued += 1;
   }
-  const bucket = Math.floor(now / (FILL_DELAY_SECONDS * 1000));
+  const bucket = Math.floor(now / (MARKET_FILL_DELAY_SECONDS * 1000));
   await enqueue(
     { type: "market-start", chain },
-    { idempotencyKey: `market-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_SECONDS },
+    {
+      idempotencyKey: `market-start:${chain}:${bucket + 1}`,
+      delaySeconds: MARKET_FILL_DELAY_SECONDS,
+    },
   );
   await enqueue(
     { type: "rollup", chain, runId },
@@ -502,6 +506,22 @@ async function enqueuePolicySeek(
     },
     { idempotencyKey: `seek:${chain}:${shard}:${key}` },
   );
+}
+
+/** When every venue address finished a cycle, restart listings at tip immediately. */
+async function kickMarketIfIdle(
+  chain: ChainId,
+  runId: string,
+  enqueue: Enqueue,
+): Promise<boolean> {
+  const addresses = chain === "cardano" ? marketWatchAddresses() : [];
+  if (!addresses.length) return false;
+  const now = Date.now();
+  await prepareMarketWork(chain, addresses, now);
+  const market = await claimMarketWork(chain, addresses, now);
+  if (!market) return false;
+  await enqueueMarket(chain, runId, market, enqueue);
+  return true;
 }
 
 async function enqueueMarket(
@@ -1508,8 +1528,14 @@ async function scanActivity(
   if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
   if (!(await kupoSpentSupported(cfg))) {
     const next = await advanceMarketCursor(chain, job.address, "activity", 1, true);
-    if (next) await enqueueMarket(chain, job.runId, next, enqueue);
-    return { type: "scan-activity", runId: job.runId, scanned: 0, queued: next ? 1 : 0 };
+    let queued = 0;
+    if (next) {
+      await enqueueMarket(chain, job.runId, next, enqueue);
+      queued = 1;
+    } else {
+      queued = (await kickMarketIfIdle(chain, job.runId, enqueue)) ? 1 : 0;
+    }
+    return { type: "scan-activity", runId: job.runId, scanned: 0, queued };
   }
   const cursor = (await fetchIndexCursor(chain)) ?? emptyIndexCursor();
   const from = spentAfter > 1 ? spentAfter : Math.max(1, cursor.activityByAddress?.[job.address] ?? 1);
@@ -1530,8 +1556,14 @@ async function scanActivity(
     await enqueueMarket(chain, job.runId, { address: job.address, kind: "activity", cursor: to }, enqueue);
   }
   const next = await advanceMarketCursor(chain, job.address, "activity", caughtUp ? 1 : to, caughtUp);
-  if (next && (caughtUp || next.address !== job.address)) await enqueueMarket(chain, job.runId, next, enqueue);
-  return { type: "scan-activity", runId: job.runId, scanned: matches.length, queued: next ? 1 : 0 };
+  let queued = 0;
+  if (next && (caughtUp || next.address !== job.address)) {
+    await enqueueMarket(chain, job.runId, next, enqueue);
+    queued = 1;
+  } else if (caughtUp && !next) {
+    queued = (await kickMarketIfIdle(chain, job.runId, enqueue)) ? 1 : 0;
+  }
+  return { type: "scan-activity", runId: job.runId, scanned: matches.length, queued };
 }
 
 async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<IndexerJobResult> {

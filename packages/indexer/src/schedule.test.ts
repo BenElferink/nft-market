@@ -6,11 +6,21 @@ import {
   discoverCandidates,
   emptyAddr,
   ensureMarketAddresses,
+  FILL_DELAY_SECONDS,
   indexerTopic,
+  MARKET_FILL_DELAY_SECONDS,
+  restartMarketIfIdle,
   pickPolicy,
   policyShard,
   shardContains,
 } from "./schedule.ts";
+
+describe("fill delays", () => {
+  it("keeps market filler much shorter than chain catalog filler", () => {
+    expect(MARKET_FILL_DELAY_SECONDS).toBe(60);
+    expect(MARKET_FILL_DELAY_SECONDS).toBeLessThan(FILL_DELAY_SECONDS);
+  });
+});
 
 describe("indexer topics", () => {
   it("routes one object kind to its own queue", () => {
@@ -106,5 +116,21 @@ describe("discover pool", () => {
     const finished = advanceMarket(activity.map, "a", "activity", 0, true, now);
     expect(finished.next).toBeUndefined();
     expect(finished.map.a?.market).toBe("done");
+  });
+
+  it("restarts listings when every address finished a market cycle", () => {
+    const now = 1_000_000;
+    let map = ensureMarketAddresses(["a", "b"], {});
+    map = advanceMarket(map, "a", "listings", 0, true, now).map;
+    map = advanceMarket(map, "a", "sales", 0, true, now).map;
+    map = advanceMarket(map, "a", "activity", 0, true, now).map;
+    map = advanceMarket(map, "b", "listings", 0, true, now).map;
+    map = advanceMarket(map, "b", "sales", 0, true, now).map;
+    map = advanceMarket(map, "b", "activity", 0, true, now).map;
+    expect(map.a?.market).toBe("done");
+    expect(map.b?.market).toBe("done");
+    const restarted = restartMarketIfIdle(["a", "b"], map);
+    expect(restarted.a?.market).toBe("listings");
+    expect(restarted.b?.market).toBe("listings");
   });
 });

@@ -40,6 +40,7 @@ export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./j
 export {
   CHAIN_QUEUE_GENERATION,
   FILL_DELAY_SECONDS,
+  MARKET_FILL_DELAY_SECONDS,
   MARKET_QUEUE_GENERATION,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,

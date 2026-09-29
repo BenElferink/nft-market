@@ -17,7 +17,10 @@ export const POLICY_SLOT_WINDOW = 10_000_000;
 export const LEASE_MS = 3 * 60_000;
 /** Short enough that a lost message can be requeued by the next filler, long enough to cover retries. */
 export const MESSAGE_RETENTION_SECONDS = 20 * 60;
+/** Chain catalog filler — OK to idle between Koios/Kupo walks. */
 export const FILL_DELAY_SECONDS = 15 * 60;
+/** Market filler + cron bucket — keep listing state near tip. */
+export const MARKET_FILL_DELAY_SECONDS = 60;
 export const POLICY_SEEK_PAGE = 30;
 export const SHARD_IDLE_MS = 15 * 60_000;
 
