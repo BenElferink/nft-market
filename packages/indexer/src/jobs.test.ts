@@ -10,13 +10,15 @@ import { SHELL_LISTING_CAP } from "./shell.ts";
 describe("parseIndexerJob", () => {
   it("accepts start and address jobs", () => {
     expect(parseIndexerJob({ type: "start" })).toEqual({ type: "chain-start" });
-    expect(parseIndexerJob({ type: "chain-start", chain: "cardano" })).toEqual({
+    expect(parseIndexerJob({ type: "chain-start", chain: "cardano", cronFlow: true })).toEqual({
       type: "chain-start",
       chain: "cardano",
+      cronFlow: true,
     });
-    expect(parseIndexerJob({ type: "market-start", chain: "cardano" })).toEqual({
+    expect(parseIndexerJob({ type: "market-start", chain: "cardano", cronFlow: true })).toEqual({
       type: "market-start",
       chain: "cardano",
+      cronFlow: true,
     });
     expect(parseIndexerJob({ type: "discover-mints", runId: "1", offset: 1000 })).toEqual({
       type: "discover-mints",
@@ -54,6 +56,7 @@ describe("parseIndexerJob", () => {
         addressIndex: 1,
         kind: "sales",
         cursor: 42,
+        cronFlow: true,
       }),
     ).toEqual({
       type: "sync-market-policy",
@@ -63,6 +66,7 @@ describe("parseIndexerJob", () => {
       addressIndex: 1,
       kind: "sales",
       cursor: 42,
+      cronFlow: true,
     });
     expect(parseIndexerJob({ type: "scan-listings", runId: "1", address: "addr1" })).toEqual({
       type: "scan-listings",

@@ -25,7 +25,7 @@ export async function GET(req: Request) {
   for (const chain of LIVE_CHAINS) {
     await send<IndexerJob>(
       TOPICS.chainDiscover,
-      { type: "chain-start", chain },
+      { type: "chain-start", chain, cronFlow: true },
       {
         idempotencyKey: `chain-start:${chain}:${bucket}`,
         retentionSeconds: MESSAGE_RETENTION_SECONDS,

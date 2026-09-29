@@ -178,6 +178,31 @@ Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Option
 
 **Pause / resume:** To stop cron, queues, and Firebase writes (e.g. billing limits), see [indexer-pause.md](./indexer-pause.md).
 
+### Cron flow vs on-demand queue jobs
+
+Only jobs in the **cron → queue pipeline** may write **pipeline-owned** `index/*` fields (run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, home rollup). On-demand enqueue paths (collection-desk resync, future UI/API retriggers, `pnpm indexer:once`) reuse the same handlers but **do not** set `cronFlow`.
+
+**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-mints`, `refresh-policies`, `sync-policy`, `scan-*`, `rollup`, and chained follow-ups.
+
+**Rule when adding jobs:** gate pipeline-owned writes with `if (job.cronFlow) { … }`. Do not add per-caller flags like `isResyncFromUi` — new on-demand triggers stay safe by omitting `cronFlow`.
+
+| State | Written when |
+| ----- | ------------ |
+| `index/{chain}-chain-run` / `index/{chain}-market-run` (`persistRun`, `bumpRun`) | `cronFlow` only |
+| `index/{chain}-mint-discover.offset` | `cronFlow` only |
+| `index/{chain}-policy-shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases lease via `releasePolicyShardLease` |
+| `index/{chain}-discover` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
+| `index/{chain}-cursor` sales/activity slots | `cronFlow` only |
+| Global runId stale listing/offer cleanup | `cronFlow` only |
+| `index/home` rollup | `cronFlow` only |
+| Collection/catalog data (`collections/*`, `assets/*`, listings, offers, sales) | Any job that scans the data |
+
+### Manual collection resync (collection desk)
+
+The **Re-sync** button (`POST /api/collections/[chain]/[policy]/resync`) enqueues `sync-policy` (`resyncMarket: true`, no `cronFlow`) then `sync-market-policy` on the same queue topics. `resyncMarket` is routing only (chain walk → per-policy market replay); pipeline ownership is controlled solely by `cronFlow`.
+
+While `syncStatus` is `queued` or `processing`, cron `refresh-policies` does not re-enqueue that shard and `pickPolicy` skips the collection.
+
 ---
 
 ## 6. Preview network (before mainnet scripts)

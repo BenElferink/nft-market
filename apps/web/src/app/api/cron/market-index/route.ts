@@ -34,7 +34,7 @@ export async function GET(req: Request) {
     }
     await send<IndexerJob>(
       TOPICS.market,
-      { type: "market-start", chain },
+      { type: "market-start", chain, cronFlow: true },
       {
         idempotencyKey: `market-start:${chain}:${bucket}`,
         retentionSeconds: MESSAGE_RETENTION_SECONDS,

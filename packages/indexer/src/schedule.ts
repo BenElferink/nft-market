@@ -94,6 +94,7 @@ export type PolicyCandidate = {
   assetsComplete?: boolean;
   policyLocked?: boolean;
   catalogCursorSlot?: number;
+  syncStatus?: "queued" | "processing";
 };
 
 /**
@@ -121,6 +122,7 @@ export function pickPolicy(
       continue;
     }
     lastInShard = row.policyId;
+    if (row.syncStatus === "queued" || row.syncStatus === "processing") continue;
     if (needsPolicySync(row, tip)) return { policyId: row.policyId };
   }
   if (leftShard || !lastInShard || page.length < pageSize) return { wrap: true };

@@ -45,3 +45,13 @@ Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-ind
 Chain-indexer (discover + policy sync) and market-indexer (listings/sales/activity + home rollup) run independently. Each message is one address or one policy and one slot window. Cursors are per address and per policy, so a later cron does not start again at slot 1. Market scans do not wait for chain-indexer to finish.
 
 Storefront reads `index/home`, `collections/{policyId}`, `assets/{unit}`, and listing/offer/sale queries.
+
+## Cron flow (`cronFlow`) vs on-demand queue jobs
+
+Crons enqueue `{ type: "chain-start" | "market-start", cronFlow: true }`. **Every** follow-on job the pipeline enqueues must propagate `cronFlow` via `withCronFlow()` in `packages/indexer/src/jobs.ts`.
+
+**Only when `job.cronFlow`:** `persistRun`, `bumpRun`, `finishPolicyShard`, `idlePolicyShard`, mint-discover offset, market/discover cursors, global stale listing cleanup, `index/home` rollup.
+
+On-demand jobs (collection-desk resync, future retriggers) omit `cronFlow` — no per-caller flags. Gate new pipeline writes with `if (job.cronFlow)`, not `if (!isResyncFromUi)`.
+
+Full table: [docs/deploy.md §5 — Cron flow vs on-demand queue jobs](../../../docs/deploy.md).

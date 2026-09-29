@@ -2436,6 +2436,22 @@ export async function finishPolicyShard(
   });
 }
 
+/** Drop a shard lease without moving the seek cursor (manual collection resync). */
+export async function releasePolicyShardLease(
+  chain: ChainId,
+  shard: PolicyShard,
+): Promise<void> {
+  await withShards(chain, (shards) => {
+    const next = shards.slice();
+    next[shard] = {
+      ...next[shard]!,
+      currentPolicy: undefined,
+      leaseUntil: 0,
+    };
+    return { shards: next, result: undefined };
+  });
+}
+
 export async function idlePolicyShard(
   chain: ChainId,
   shard: PolicyShard,

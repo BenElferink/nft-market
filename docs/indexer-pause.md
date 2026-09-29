@@ -96,3 +96,4 @@ Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`
 - **Do not** bump `CHAIN_QUEUE_GENERATION` or `MARKET_QUEUE_GENERATION` on resume — that orphans saved cursors.
 - **Storefront** still reads Firestore while paused; data goes stale until indexing resumes.
 - General indexer architecture: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--queues).
+- Cron vs on-demand queue jobs (`cronFlow` drilldown): [deploy.md §5 — Cron flow vs on-demand queue jobs](./deploy.md#cron-flow-vs-on-demand-queue-jobs).

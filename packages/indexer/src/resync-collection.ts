@@ -12,7 +12,11 @@ export type CollectionResyncResult =
   | { ok: true; job: IndexerJob; idempotencyKey: string }
   | { ok: false; error: string; status: number };
 
-/** Validate and prepare a manual collection resync job for the queue. */
+/**
+ * Validate and prepare a manual collection resync job for the queue.
+ * Manual resync enqueues without `cronFlow`, so shared handlers skip
+ * pipeline-owned index writes — see docs/deploy.md §5 (Manual collection resync).
+ */
 export async function prepareCollectionResync(
   policyId: string,
   chain?: ChainId,

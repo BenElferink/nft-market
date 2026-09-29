@@ -84,6 +84,22 @@ describe("policy shards", () => {
       ),
     ).toEqual({ wrap: true });
   });
+
+  it("skips policies with an active manual resync", () => {
+    expect(
+      pickPolicy(1, [{ policyId: "81", assetsComplete: false, syncStatus: "queued" }], 30),
+    ).toEqual({ wrap: true });
+    expect(
+      pickPolicy(
+        1,
+        [
+          { policyId: "81", assetsComplete: false, syncStatus: "processing" },
+          { policyId: "82", assetsComplete: false },
+        ],
+        30,
+      ),
+    ).toEqual({ policyId: "82" });
+  });
 });
 
 describe("discover pool", () => {
