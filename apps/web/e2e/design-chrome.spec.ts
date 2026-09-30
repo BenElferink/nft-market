@@ -78,7 +78,6 @@ test.describe("chrome geometry", () => {
 
   test("top sold snaps and ranks #1 in accent", async ({ page }) => {
     await openDesign(page, "/");
-    await page.getByTestId("top-sold").getByRole("radio", { name: "Carousel" }).click();
     const carousel = page.getByTestId("top-sold-carousel");
     await expect(carousel).toHaveCSS("scroll-snap-type", "x mandatory");
     await expect(page.getByTestId("sale-card").first().getByText("#1")).toHaveCSS(
