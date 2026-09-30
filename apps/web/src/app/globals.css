@@ -785,6 +785,53 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   animation: pulse 2s ease-in-out infinite;
 }
 
+.hero-live-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.hero-live-wave {
+  pointer-events: none;
+  display: block;
+  flex: 0 0 auto;
+  height: 20px;
+  min-width: 24px;
+  overflow: visible;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    rgb(0 0 0 / 0.72) 55%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0%,
+    rgb(0 0 0 / 0.72) 55%,
+    transparent 100%
+  );
+}
+
+.hero-live-wave-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.hero-live-wave-path {
+  fill: none;
+  stroke: var(--up);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  opacity: 0.45;
+}
+
+.hero-live-wave-dot {
+  fill: var(--up);
+}
+
 .media-skeleton {
   background-color: color-mix(in srgb, var(--muted) 18%, var(--card));
   background-image: linear-gradient(
@@ -1374,6 +1421,7 @@ html.dark .ranked-list-quote-chain {
   .animate-toast-in,
   .animate-toast-out,
   .pulse-dot,
+  .hero-live-wave-dot,
   .media-skeleton,
   .card-hover,
   .btn-primary,

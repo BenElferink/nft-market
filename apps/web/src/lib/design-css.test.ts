@@ -177,6 +177,13 @@ describe("component chrome", () => {
     expect(css).toContain("@keyframes hero-venue-marquee");
   });
 
+  it("draws a heartbeat wave beside the live hero badge", () => {
+    expect(cssBlock(css, ".hero-live-row {")).toContain("display: inline-flex");
+    expect(cssBlock(css, ".hero-live-wave {")).toContain("mask-image: linear-gradient");
+    expect(cssBlock(css, ".hero-live-wave-path {")).toContain("stroke: var(--up)");
+    expect(cssBlock(css, ".hero-live-wave-dot {")).toContain("fill: var(--up)");
+  });
+
   it("snaps the sold carousel and hides its scrollbar", () => {
     const carousel = cssBlock(css, ".sale-carousel {");
     expect(carousel).toContain("scroll-snap-type: x mandatory");
@@ -193,6 +200,7 @@ describe("component chrome", () => {
       ".brand-orb",
       ".pro-tag",
       ".pulse-dot",
+      ".hero-live-wave-dot",
       ".aggro-mark-orbit",
       ".drawer-panel",
       ".card-hover",
