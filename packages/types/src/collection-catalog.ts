@@ -12,6 +12,13 @@ export function collectionHasAssets(collection: Pick<CollectionRecord, "assetCou
   return (collection.assetCount ?? 0) > 0;
 }
 
+/** A policy has indexed asset rows in Firestore (excludes empty collection stubs). */
+export function collectionHasIndexedAssets(
+  collection: Pick<CollectionRecord, "assetCount" | "onChainAssetCount">,
+): boolean {
+  return (collection.onChainAssetCount ?? collection.assetCount ?? 0) > 0;
+}
+
 /** Catalog-visible NFT (quantity 1, not a CIP-68 reference row). */
 export function isCatalogNft(asset: Pick<AssetRef, "quantity" | "assetName">): boolean {
   return assetKindFromQuantity(asset.quantity) === "nft" && cip67Label(asset.assetName) !== 100;

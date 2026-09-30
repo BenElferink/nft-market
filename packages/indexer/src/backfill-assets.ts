@@ -19,7 +19,7 @@ import {
 import {
   fetchAssetsByPolicy,
   fetchCollection,
-  fetchCollections,
+  fetchCollectionsWithIndexedAssets,
   firebaseConfigured,
   persistAssetMeta,
   refreshStoredCollectionCounts,
@@ -285,7 +285,14 @@ export async function runBackfillAssets(options: BackfillOptions = {}): Promise<
 
   const collections = policyFilter
     ? [{ policyId: policyFilter, chain: "cardano" as const }]
-    : await fetchCollections();
+    : await fetchCollectionsWithIndexedAssets();
+
+  if (resume && !policyFilter) {
+    const work = new Set(collections.map((row) => row.policyId.toLowerCase()));
+    for (const id of completed) {
+      if (!work.has(id)) completed.delete(id);
+    }
+  }
 
   const pending = collections.filter((collection) => {
     const id = collection.policyId.toLowerCase();
@@ -300,6 +307,28 @@ export async function runBackfillAssets(options: BackfillOptions = {}): Promise<
     const policyStats = emptyStats();
 
     const assets = await fetchAssetsByPolicy(policyId, ASSET_LIMIT, chain);
+    if (assets.length === 0) {
+      if (apply && !policyFilter) {
+        completed.add(policyId);
+        writeCheckpoint({
+          completedPolicies: [...completed],
+          startedAt,
+          updatedAt: Date.now(),
+          stats,
+        });
+      }
+      console.error(
+        JSON.stringify({
+          policyIndex: policyIndex + 1,
+          policiesTotal: pending.length,
+          policyId,
+          assetsChecked: 0,
+          skipped: true,
+          elapsedMs: Date.now() - policyStarted,
+        }),
+      );
+      continue;
+    }
     const datumCache = new Map<string, string | null>();
     const results = await mapPool(assets, CONCURRENCY, (doc) =>
       backfillAsset(cfg, bfCfg, doc, apply, datumCache),

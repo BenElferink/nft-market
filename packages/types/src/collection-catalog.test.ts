@@ -3,6 +3,7 @@ import { CIP67_LABEL } from "./cip67.ts";
 import {
   catalogNftCount,
   collectionHasAssets,
+  collectionHasIndexedAssets,
   collectionHasNfts,
   countCatalogNfts,
   defaultCollectionTitle,
@@ -12,6 +13,15 @@ import {
 describe("defaultCollectionTitle", () => {
   it("uses the first eight policy hex chars", () => {
     expect(defaultCollectionTitle("01ef3d1c" + "a".repeat(48))).toBe("Policy 01ef3d1c");
+  });
+});
+
+describe("collectionHasIndexedAssets", () => {
+  it("accepts policies with on-chain asset rows and rejects empty stubs", () => {
+    expect(collectionHasIndexedAssets({ onChainAssetCount: 2 })).toBe(true);
+    expect(collectionHasIndexedAssets({ assetCount: 1 })).toBe(true);
+    expect(collectionHasIndexedAssets({ assetCount: 0, onChainAssetCount: 0 })).toBe(false);
+    expect(collectionHasIndexedAssets({})).toBe(false);
   });
 });
 

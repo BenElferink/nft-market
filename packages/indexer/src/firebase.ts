@@ -608,6 +608,26 @@ export async function fetchCollections(): Promise<CollectionRecord[]> {
   );
 }
 
+/** Policies with indexed asset rows — skips ~200k empty collection stubs. */
+export async function fetchCollectionsWithIndexedAssets(): Promise<CollectionRecord[]> {
+  const db = await firestore();
+  if (!db) return [];
+  try {
+    const snap = await db
+      .collection(COLLECTIONS)
+      .where("onChainAssetCount", ">", 0)
+      .select(...COLLECTION_CATALOG_FIELDS)
+      .get();
+    return snap.docs.map((doc) =>
+      collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>),
+    );
+  } catch {
+    return (await fetchCollections()).filter(
+      (row) => (row.onChainAssetCount ?? row.assetCount ?? 0) > 0,
+    );
+  }
+}
+
 const COLLECTION_CATALOG_FIELDS = [
   "policyId",
   "chain",
