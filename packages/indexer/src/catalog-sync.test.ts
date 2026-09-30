@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { CIP67_LABEL } from "@aggro/types";
 import {
   assetsFullyHandled,
   catalogCaughtUp,
+  findCip68ReferenceMatch,
   findMatchForUnit,
   listingStubFromAsset,
   policiesFromMatches,
@@ -58,6 +60,19 @@ describe("listingStubFromAsset", () => {
     });
     expect(listing.asset.quantity).toBe("5000000");
   });
+
+  it("passes token decimals into the desk stub", () => {
+    const policy = "ab".repeat(28);
+    const listing = listingStubFromAsset({
+      unit: `${policy}01`,
+      policyId: policy,
+      assetName: "01",
+      quantity: "1500000",
+      decimals: 6,
+      fetchedAt: 1,
+    });
+    expect(listing.asset.decimals).toBe(6);
+  });
 });
 
 describe("unitsFromMatches", () => {
@@ -81,6 +96,38 @@ describe("unitsFromMatches", () => {
 });
 
 describe("sync asset match helpers", () => {
+  it("pairs CIP-68 user and fungible tokens with their reference NFT", () => {
+    const policy = "ab".repeat(28);
+    const userName = `${CIP67_LABEL.userNft}beef`;
+    const ftName = `${CIP67_LABEL.ft}beef`;
+    const refName = `${CIP67_LABEL.referenceNft}beef`;
+    const userUnit = `${policy}${userName}`;
+    const ftUnit = `${policy}${ftName}`;
+    const refMatch = {
+      transaction_id: "txref",
+      output_index: 0,
+      address: "addr1",
+      value: { coins: 1, assets: { [`${policy}.${refName}`]: 1 } },
+    };
+    const matches = [
+      {
+        transaction_id: "txuser",
+        output_index: 1,
+        address: "addr1",
+        value: { coins: 1, assets: { [`${policy}.${userName}`]: 1 } },
+      },
+      {
+        transaction_id: "txft",
+        output_index: 2,
+        address: "addr1",
+        value: { coins: 1, assets: { [`${policy}.${ftName}`]: 1_000_000 } },
+      },
+      refMatch,
+    ];
+    expect(findCip68ReferenceMatch(userUnit, matches)).toBe(refMatch);
+    expect(findCip68ReferenceMatch(ftUnit, matches)).toBe(refMatch);
+  });
+
   it("finds the Kupo row for a unit and serializes match refs", () => {
     const policy = "ab".repeat(28);
     const unit = `${policy}01`;

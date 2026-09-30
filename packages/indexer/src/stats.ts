@@ -1,5 +1,12 @@
 import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
-import { assetPath, collectionHasAssets, collectionPath, isCip68AssetName, nftIdentityKey } from "@aggro/types";
+import {
+  assetPath,
+  collectionHasNfts,
+  collectionPath,
+  isCatalogNft,
+  isCip68AssetName,
+  nftIdentityKey,
+} from "@aggro/types";
 import type { Catalog } from "./seed.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -94,6 +101,7 @@ export function attachCollectionStats(catalog: Catalog): Catalog {
     return {
       ...collection,
       ...stats,
+      nftCount: collection.nftCount ?? stats.assetCount,
       firstMintAt: collection.firstMintAt,
       lastMintAt: collection.lastMintAt,
       policyLocked: collection.policyLocked,
@@ -135,7 +143,7 @@ export function searchCatalog(
   if (!needle) return [];
   const hits: SearchHit[] = [];
   for (const collection of catalog.collections) {
-    if (!collectionHasAssets(collection)) continue;
+    if (!collectionHasNfts(collection)) continue;
     if (matchesSearch(query, collection.title, collection.policyId)) {
       hits.push({
         kind: "collection",
@@ -147,6 +155,7 @@ export function searchCatalog(
     if (hits.length >= limit) return hits;
   }
   for (const listing of catalog.listings) {
+    if (!isCatalogNft(listing.asset)) continue;
     if (
       matchesSearch(
         query,

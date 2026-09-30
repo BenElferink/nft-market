@@ -5,8 +5,9 @@ import { attachCollectionStats } from "./stats.ts";
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
 import {
   catalogLocalId,
-  collectionHasAssets,
+  collectionHasNfts,
   isCardanoPolicyId,
+  isCatalogNft,
   collectionNeedsMintImage,
   latestMintImageFromAssets,
   resolveChain,
@@ -188,7 +189,7 @@ function uniqueCollectionIds(policyIds: readonly string[], chain?: ChainId): str
 
 export async function loadCollections(): Promise<CollectionRecord[]> {
   const rows = await loadCollectionRows();
-  return rows.filter(collectionHasAssets);
+  return rows.filter(collectionHasNfts);
 }
 
 async function loadCollectionRows(): Promise<CollectionRecord[]> {
@@ -266,12 +267,25 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
     fetchSalesByPolicy(policyId, 1_000, desk),
     fetchAssetsByPolicy(policyId, DESK_ASSET_CAP, desk),
   ]);
+  if (collection && onDesk(collection) && !collectionHasNfts(collection)) {
+    return {
+      collection: undefined,
+      listings: [],
+      offers: [],
+      sales: [],
+      latestMintImage: "",
+    };
+  }
+  const nftListings = listings.filter(onDesk).filter((item) => isCatalogNft(item.asset));
+  const nftAssets = assets.filter((row) =>
+    isCatalogNft({ quantity: row.quantity, assetName: row.assetName ?? "" }),
+  );
   return {
     collection: collection && onDesk(collection) ? collection : undefined,
-    listings: mergeDeskListings(listings.filter(onDesk), assets),
+    listings: mergeDeskListings(nftListings, nftAssets),
     offers: offers.filter(onDesk),
-    sales: sales.filter(onDesk),
-    latestMintImage: latestMintImageFromAssets(assets),
+    sales: sales.filter(onDesk).filter((item) => isCatalogNft(item.asset)),
+    latestMintImage: latestMintImageFromAssets(nftAssets),
   };
 }
 
@@ -348,7 +362,9 @@ export async function loadWalletListings(address: string): Promise<Listing[]> {
     fetchListingsByStake(sellerStakeOf(address) ?? address),
   ]);
   const map = new Map<string, Listing>();
-  for (const listing of [...bySeller, ...byStake]) map.set(listing.id, listing);
+  for (const listing of [...bySeller, ...byStake]) {
+    if (isCatalogNft(listing.asset)) map.set(listing.id, listing);
+  }
   return [...map.values()];
 }
 
@@ -357,7 +373,8 @@ export async function loadRecentListings(limit: number): Promise<Listing[]> {
     const catalog = await loadCatalog();
     return catalog.listings.slice(0, limit);
   }
-  return fetchRecentListings(limit);
+  const rows = await fetchRecentListings(limit);
+  return rows.filter((listing) => isCatalogNft(listing.asset));
 }
 
 export async function loadRecentOffers(limit: number): Promise<Catalog["offers"]> {

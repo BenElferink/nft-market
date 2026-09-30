@@ -88,14 +88,30 @@ export function listingFromUtxo(
 export function applyCachedMetadata(
   listing: Listing,
   previous: Listing | undefined,
-  cached?: { name?: string; image?: string; files?: Listing["files"]; description?: string; traits?: Listing["traits"] },
+  cached?: {
+    name?: string;
+    image?: string;
+    files?: Listing["files"];
+    description?: string;
+    traits?: Listing["traits"];
+    decimals?: number;
+    quantity?: string;
+  },
 ): Listing {
   const fromCache = cached?.image || cached?.files?.length ? cached : undefined;
   const fromPrev = previous?.image || previous?.files?.length ? previous : undefined;
   const meta = fromCache ?? fromPrev;
-  if (!meta && !previous) return listing;
+  const asset =
+    cached?.decimals != null
+      ? {
+          ...listing.asset,
+          decimals: cached.decimals,
+        }
+      : listing.asset;
+  if (!meta && !previous) return { ...listing, asset };
   return {
     ...listing,
+    asset,
     name:
       (cached?.name && cached.name !== listing.asset.assetName ? cached.name : undefined) ||
       (previous?.name && previous.name !== previous.asset.assetName ? previous.name : listing.name),

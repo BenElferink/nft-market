@@ -13,6 +13,8 @@ export type AssetRef = {
   unit: string;
   /** On-chain native-asset quantity. Omit or `"1"` is an NFT; `>1` is a token; `"0"` is burned. */
   quantity?: string;
+  /** Human display scale for tokens (`quantity > 1`). Omit on NFTs. */
+  decimals?: number;
 };
 
 /** CIP-25-style on-chain trait. */
@@ -86,6 +88,8 @@ export type CollectionRecord = {
   bestBidLovelace?: string;
   /** Distinct NFTs under this policy (CIP-68 user+reference pair counts as one). */
   assetCount?: number;
+  /** Catalog NFT rows under this policy (excludes tokens and CIP-68 reference rows). */
+  nftCount?: number;
   /** Native assets under the policy. CIP-68 is typically 2× `assetCount`. */
   onChainAssetCount?: number;
   metadataStandard?: MetadataStandard;

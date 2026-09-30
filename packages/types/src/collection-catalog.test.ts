@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { collectionHasAssets, defaultCollectionTitle } from "./collection-catalog.ts";
+import { CIP67_LABEL } from "./cip67.ts";
+import {
+  collectionHasAssets,
+  collectionHasNfts,
+  countCatalogNfts,
+  defaultCollectionTitle,
+  isCatalogNft,
+} from "./collection-catalog.ts";
 
 describe("defaultCollectionTitle", () => {
   it("uses the first eight policy hex chars", () => {
@@ -15,5 +22,37 @@ describe("collectionHasAssets", () => {
   it("hides a collection with no indexed assets", () => {
     expect(collectionHasAssets({ assetCount: 0 })).toBe(false);
     expect(collectionHasAssets({})).toBe(false);
+  });
+});
+
+describe("isCatalogNft", () => {
+  it("accepts quantity-1 NFTs and rejects tokens and CIP-68 reference rows", () => {
+    expect(isCatalogNft({ assetName: "deadbeef", quantity: "1" })).toBe(true);
+    expect(isCatalogNft({ assetName: "deadbeef" })).toBe(true);
+    expect(isCatalogNft({ assetName: "deadbeef", quantity: "1000" })).toBe(false);
+    expect(isCatalogNft({ assetName: `${CIP67_LABEL.referenceNft}beef`, quantity: "1" })).toBe(false);
+  });
+});
+
+describe("collectionHasNfts", () => {
+  it("lists a collection with catalog NFT rows", () => {
+    expect(collectionHasNfts({ nftCount: 2 })).toBe(true);
+  });
+
+  it("hides token-only collections", () => {
+    expect(collectionHasNfts({ nftCount: 0 })).toBe(false);
+    expect(collectionHasNfts({})).toBe(false);
+  });
+});
+
+describe("countCatalogNfts", () => {
+  it("counts only catalog NFT rows", () => {
+    expect(
+      countCatalogNfts([
+        { assetName: "01", quantity: "1" },
+        { assetName: "02", quantity: "5000" },
+        { assetName: `${CIP67_LABEL.referenceNft}03`, quantity: "1" },
+      ]),
+    ).toBe(1);
   });
 });

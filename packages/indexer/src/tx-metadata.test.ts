@@ -122,6 +122,15 @@ describe("CIP-25 mint metadata", () => {
     expect(meta.image).toBe("https://gateway.pinata.cloud/ipfs/QmOne");
   });
 
+  it("merges token registry decimals when datum lacks them", () => {
+    const meta = metadataFromKoiosRow({
+      policy_id: policy,
+      asset_name: assetName,
+      token_registry_metadata: { name: "Founders Coin", decimals: 6 },
+    });
+    expect(meta.decimals).toBe(6);
+  });
+
   it("keeps datum media when the other source is empty", () => {
     const merged = preferMetadata(
       { name: "On datum", image: "https://gateway.pinata.cloud/ipfs/QmDatum" },

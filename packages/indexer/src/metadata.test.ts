@@ -24,6 +24,12 @@ describe("CIP-25 metadata", () => {
     ]);
   });
 
+  it("reads token decimals from on-chain metadata", () => {
+    expect(metadataFromOnchain({ name: "Coin", decimals: 6 }).decimals).toBe(6);
+    expect(metadataFromOnchain({ name: "Coin", decimals: "0" }).decimals).toBe(0);
+    expect(metadataFromOnchain({ name: "Coin" }).decimals).toBeUndefined();
+  });
+
   it("skips Blockfrost when an image is already stored", () => {
     expect(needsAssetMetadata({ image: "https://gateway.pinata.cloud/ipfs/Qm" })).toBe(false);
     expect(needsAssetMetadata({ image: "" })).toBe(true);

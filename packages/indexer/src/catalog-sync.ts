@@ -1,10 +1,13 @@
 import {
   CIP67_LABEL,
+  assetKindFromQuantity,
   cip67Label,
   displayAssetName,
+  isCatalogNft,
   nftIdentityKey,
   resolveChain,
   splitCardanoUnit,
+  tokenDecimalsOrDefault,
   type CollectionRecord,
   type Listing,
   type MetadataStandard,
@@ -85,6 +88,9 @@ export function listingStubFromAsset(doc: AssetMetaDoc): Listing {
       assetName,
       unit: doc.unit,
       ...(doc.quantity ? { quantity: doc.quantity } : {}),
+      ...(doc.decimals != null && assetKindFromQuantity(doc.quantity) === "token"
+        ? { decimals: tokenDecimalsOrDefault(doc.decimals) }
+        : {}),
     },
     name: doc.name || displayAssetName(assetName, policyId.slice(0, 8)),
     image: doc.image || "",
@@ -103,8 +109,10 @@ export function mergeDeskListings(listed: Listing[], assets: AssetMetaDoc[]): Li
     .filter((row) => {
       const unit = row.unit.toLowerCase();
       if (seen.has(unit)) return false;
-      const name = row.assetName ?? (resolveChain(row.chain) === "cardano" ? splitCardanoUnit(row.unit).assetName : row.unit);
-      return cip67Label(name) !== 100;
+      const name =
+        row.assetName ??
+        (resolveChain(row.chain) === "cardano" ? splitCardanoUnit(row.unit).assetName : row.unit);
+      return isCatalogNft({ quantity: row.quantity, assetName: name });
     })
     .map(listingStubFromAsset);
   return [...listed, ...extra];
@@ -196,7 +204,8 @@ export function findMatchForUnit(unit: string, matches: KupoMatch[]): KupoMatch 
 
 export function findCip68ReferenceMatch(unit: string, matches: KupoMatch[]): KupoMatch | undefined {
   const name = unit.slice(56);
-  if (cip67Label(name) !== 222) return undefined;
+  const label = cip67Label(name);
+  if (label !== 222 && label !== 333) return undefined;
   const refName = `${CIP67_LABEL.referenceNft}${name.slice(8)}`;
   return matches.find((row) =>
     Object.keys(row.value.assets ?? {}).some((key) =>

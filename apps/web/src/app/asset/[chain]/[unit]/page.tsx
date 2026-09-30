@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { assetMarketStory, loadAssetActivity, loadAssetPage } from "@aggro/indexer";
 import { adapters } from "@aggro/adapters";
 import { collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
-import { assetPath, collectionPath, SITE_DESCRIPTION, venueCan } from "@aggro/types";
+import { assetPath, collectionPath, isCatalogNft, SITE_DESCRIPTION, venueCan } from "@aggro/types";
 import { AssetOffers } from "@/components/asset-offers";
 import { AssetMarketControls } from "@/components/asset-market-controls";
 import { AssetOwner } from "@/components/asset-owner";
@@ -26,7 +26,7 @@ export async function generateMetadata({
   const { chain: chainSegment, unit } = await params;
   const chain = requireUrlChain(chainSegment);
   const { resolved } = await loadAssetPage(unit, chain);
-  if (!resolved) return pageMetadata({ title: "Not found" });
+  if (!resolved || !isCatalogNft(resolved.listing.asset)) return pageMetadata({ title: "Not found" });
   return await pageMetadata({
     title: resolved.listing.name,
     description: resolved.listing.description || SITE_DESCRIPTION,
@@ -46,7 +46,7 @@ export default async function AssetPage({
   const chain = requireUrlChain(chainSegment);
   const { migrate } = await searchParams;
   const { catalog, resolved } = await loadAssetPage(unit, chain);
-  if (!resolved) notFound();
+  if (!resolved || !isCatalogNft(resolved.listing.asset)) notFound();
   const { listing, listed } = resolved;
   const collection = catalog.collections.find(
     (item) => item.policyId === listing.collectionPolicyId && onDesk(item, chain),
@@ -82,7 +82,7 @@ export default async function AssetPage({
             <AssetOwner chain={chain} unit={listing.asset.unit} fallback={owner} />
             <div className="mt-3 flex flex-wrap gap-1.5" data-testid="asset-identity-badges">
               <ChainBadge chain={listing.chain} />
-              <AssetKindBadge quantity={listing.asset.quantity} />
+              <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />
             </div>
           </div>
           <AssetTraits

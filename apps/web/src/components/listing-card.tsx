@@ -42,6 +42,7 @@ export function ListingCard({
             <ListingBadges
               venue={listing.venue}
               quantity={listing.asset.quantity}
+              decimals={listing.asset.decimals}
               chain={listing.chain}
               stacked
               showChain={showChain}
@@ -52,7 +53,7 @@ export function ListingCard({
               <span className="chip" data-testid="unlisted-badge">
                 Unlisted
               </span>
-              <AssetKindBadge quantity={listing.asset.quantity} />
+              <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />
             </div>
           )}
         </div>

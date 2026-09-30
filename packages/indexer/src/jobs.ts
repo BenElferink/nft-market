@@ -1,6 +1,12 @@
 import { readAppNetwork } from "@aggro/tx";
 import { cip67Label, type ChainId, type Listing, type MarketEvent, type Offer, type Sale } from "@aggro/types";
-import { DEFAULT_CHAIN, parseChainParam, resolveChain, splitCardanoUnit } from "@aggro/types";
+import {
+  countCatalogNfts,
+  DEFAULT_CHAIN,
+  parseChainParam,
+  resolveChain,
+  splitCardanoUnit,
+} from "@aggro/types";
 import { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 import {
   applyCachedMetadata,
@@ -1670,7 +1676,9 @@ async function refreshStoredCollection(
       policyId,
       {
         ...extra,
-        ...(rows.length === 0 && extra.assetsComplete ? { assetCount: 0, onChainAssetCount: 0 } : {}),
+        ...(rows.length === 0 && extra.assetsComplete
+          ? { assetCount: 0, onChainAssetCount: 0, nftCount: 0 }
+          : {}),
       },
       chain,
     );
@@ -1700,6 +1708,9 @@ async function refreshStoredCollection(
       ...extra,
       assetCount: identityCount(units),
       onChainAssetCount: rows.length,
+      nftCount: countCatalogNfts(
+        rows.map((row) => ({ assetName: row.assetName, quantity: row.quantity })),
+      ),
       metadataStandard: collectionStandardFromUnits(units),
       ...(policyLocked != null ? { policyLocked } : {}),
       ...(title && title !== existing.title ? { title } : {}),

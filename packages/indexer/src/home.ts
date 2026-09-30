@@ -1,5 +1,5 @@
 import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
-import { resolveChain } from "@aggro/types";
+import { collectionHasNfts, isCatalogNft, resolveChain } from "@aggro/types";
 import type { HomeStats, HomeWindows } from "./firebase.ts";
 import { sumOfferTvlLovelace, sumSaleVolumeLovelace } from "./stats.ts";
 import { rankCollectionsBySales, topSoldSales } from "./top-sold.ts";
@@ -17,19 +17,21 @@ export function buildHomeRollup(input: {
   now?: number;
 }): HomeStats {
   const now = input.now ?? Date.now();
+  const sales = input.sales.filter((sale) => isCatalogNft(sale.asset));
+  const collections = input.collections.filter(collectionHasNfts);
   const offerTvlLovelace = input.offerTvlLovelace ?? sumOfferTvlLovelace(input.offers);
-  const volume24hLovelace = input.volume24hLovelace ?? sumSaleVolumeLovelace(input.sales, 1, now);
+  const volume24hLovelace = input.volume24hLovelace ?? sumSaleVolumeLovelace(sales, 1, now);
   const topSold: HomeWindows<Sale[]> = {
-    1: topSoldSales(input.sales, { now, limit: 10, windowDays: 1 }).sales,
-    7: topSoldSales(input.sales, { now, limit: 10, windowDays: 7 }).sales,
-    30: topSoldSales(input.sales, { now, limit: 10, windowDays: 30 }).sales,
-    90: topSoldSales(input.sales, { now, limit: 10, windowDays: 90 }).sales,
+    1: topSoldSales(sales, { now, limit: 10, windowDays: 1 }).sales,
+    7: topSoldSales(sales, { now, limit: 10, windowDays: 7 }).sales,
+    30: topSoldSales(sales, { now, limit: 10, windowDays: 30 }).sales,
+    90: topSoldSales(sales, { now, limit: 10, windowDays: 90 }).sales,
   };
   const topCollections: HomeWindows<RankedCollection[]> = {
-    1: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 1 }),
-    7: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 7 }),
-    30: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 30 }),
-    90: rankCollectionsBySales(input.collections, input.sales, { now, limit: 10, windowDays: 90 }),
+    1: rankCollectionsBySales(collections, sales, { now, limit: 10, windowDays: 1 }),
+    7: rankCollectionsBySales(collections, sales, { now, limit: 10, windowDays: 7 }),
+    30: rankCollectionsBySales(collections, sales, { now, limit: 10, windowDays: 30 }),
+    90: rankCollectionsBySales(collections, sales, { now, limit: 10, windowDays: 90 }),
   };
   return {
     offerCount: input.offerCount,

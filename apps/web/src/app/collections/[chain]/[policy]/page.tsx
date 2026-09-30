@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { loadCollectionActivity, loadCollectionDesk } from "@aggro/indexer";
-import { collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
+import { collectionHasNfts, collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
 import { CollectionDesk } from "@/components/collection-desk";
 import { requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
@@ -14,7 +14,7 @@ export async function generateMetadata({
   const { chain: chainSegment, policy } = await params;
   const chain = requireUrlChain(chainSegment);
   const { collection, latestMintImage } = await loadCollectionDesk(policy, chain);
-  if (!collection) return pageMetadata({ title: "Not found" });
+  if (!collection || !collectionHasNfts(collection)) return pageMetadata({ title: "Not found" });
   const media = resolveCollectionMedia(collection, latestMintImage);
   return await pageMetadata({
     title: collection.title,
@@ -32,7 +32,7 @@ export default async function CollectionPage({
   const { chain: chainSegment, policy } = await params;
   const chain = requireUrlChain(chainSegment);
   const { collection, listings, offers, latestMintImage } = await loadCollectionDesk(policy, chain);
-  if (!collection) notFound();
+  if (!collection || !collectionHasNfts(collection)) notFound();
   return (
     <CollectionDesk
       collection={collection}

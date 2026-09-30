@@ -1,4 +1,4 @@
-import { decodeAssetName, joinMetadataText } from "@aggro/types";
+import { decodeAssetName, joinMetadataText, tokenDecimalsOrDefault } from "@aggro/types";
 import { metadataFromOnchain, needsAssetMetadata, type AssetMetadata } from "./metadata.ts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -8,13 +8,19 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 /** Keep the record that already has media. Fill gaps from the other. */
 export function preferMetadata(current: AssetMetadata, incoming: AssetMetadata): AssetMetadata {
-  if (!needsAssetMetadata(current)) return current;
+  if (!needsAssetMetadata(current)) {
+    return {
+      ...current,
+      decimals: current.decimals ?? incoming.decimals,
+    };
+  }
   if (!needsAssetMetadata(incoming)) {
     return {
       ...incoming,
       name: current.name || incoming.name,
       description: current.description || incoming.description,
       traits: current.traits?.length ? current.traits : incoming.traits,
+      decimals: incoming.decimals ?? current.decimals,
     };
   }
   return {
@@ -23,6 +29,7 @@ export function preferMetadata(current: AssetMetadata, incoming: AssetMetadata):
     files: current.files?.length ? current.files : incoming.files,
     description: current.description || incoming.description,
     traits: current.traits?.length ? current.traits : incoming.traits,
+    decimals: current.decimals ?? incoming.decimals,
   };
 }
 
@@ -146,7 +153,7 @@ export type KoiosAssetRow = {
   asset_name?: string;
   minting_tx_metadata?: unknown;
   cip68_metadata?: unknown;
-  token_registry_metadata?: { name?: string } | null;
+  token_registry_metadata?: { name?: string; decimals?: number; ticker?: string } | null;
 };
 
 /** Mint-transaction 721, then CIP-68 datum JSON, from one Koios `asset_info` row. */
@@ -158,5 +165,8 @@ export function metadataFromKoiosRow(row: KoiosAssetRow): AssetMetadata {
   const merged = preferMetadata(from68, from721);
   const registry = row.token_registry_metadata?.name?.trim();
   if (!merged.name && registry) merged.name = registry;
+  if (merged.decimals == null && row.token_registry_metadata?.decimals != null) {
+    merged.decimals = tokenDecimalsOrDefault(row.token_registry_metadata.decimals);
+  }
   return merged;
 }

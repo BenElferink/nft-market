@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { CIP67_LABEL } from "./cip67.ts";
+import { isCatalogNft } from "./collection-catalog.ts";
 import {
   assetKindActionReason,
   assetKindFromQuantity,
@@ -20,6 +22,12 @@ describe("asset quantity kind", () => {
     expect(assetKindFromQuantity(50)).toBe("token");
     expect(assetKindFromQuantity("0")).toBe("burned");
     expect(assetKindFromQuantity(-3)).toBe("burned");
+  });
+
+  it("isCatalogNft excludes tokens and CIP-68 reference rows", () => {
+    expect(isCatalogNft({ assetName: "aa", quantity: "1" })).toBe(true);
+    expect(isCatalogNft({ assetName: "aa", quantity: "2" })).toBe(false);
+    expect(isCatalogNft({ assetName: `${CIP67_LABEL.referenceNft}aa`, quantity: "1" })).toBe(false);
   });
 
   it("labels and blocks burned / token offers", () => {

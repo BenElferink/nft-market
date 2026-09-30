@@ -5,8 +5,10 @@ import {
   VENUE_LABEL,
   assetKindFromQuantity,
   assetKindLabel,
+  formatTokenAmount,
   parseAssetQuantity,
   resolveChain,
+  tokenDecimalsOrDefault,
 } from "@aggro/types";
 import { ChainMark } from "@/components/brand-marks";
 
@@ -28,17 +30,19 @@ export function VenueBadge({ venue }: { venue: Venue }) {
   );
 }
 
-export function AssetKindBadge({ quantity }: { quantity?: string }) {
+export function AssetKindBadge({ quantity, decimals }: { quantity?: string; decimals?: number }) {
   const kind = assetKindFromQuantity(quantity);
   const qty = parseAssetQuantity(quantity);
+  const formatted =
+    kind === "token" ? formatTokenAmount(qty, tokenDecimalsOrDefault(decimals)) : undefined;
   return (
     <span
       data-testid="asset-kind-badge"
       data-kind={kind}
-      title={kind === "token" ? `Quantity ${qty.toString()}` : undefined}
+      title={formatted ? `Quantity ${formatted}` : undefined}
       className="chip"
     >
-      {assetKindLabel(kind)}
+      {kind === "token" && formatted ? `${assetKindLabel(kind)} · ${formatted}` : assetKindLabel(kind)}
     </span>
   );
 }
@@ -46,12 +50,14 @@ export function AssetKindBadge({ quantity }: { quantity?: string }) {
 export function ListingBadges({
   venue,
   quantity,
+  decimals,
   chain,
   stacked = false,
   showChain = true,
 }: {
   venue: Venue;
   quantity?: string;
+  decimals?: number;
   chain?: ChainId;
   stacked?: boolean;
   showChain?: boolean;
@@ -64,7 +70,7 @@ export function ListingBadges({
     >
       {showChain ? <ChainBadge chain={chain} /> : null}
       <VenueBadge venue={venue} />
-      <AssetKindBadge quantity={quantity} />
+      <AssetKindBadge quantity={quantity} decimals={decimals} />
     </div>
   );
 }

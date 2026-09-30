@@ -7,6 +7,7 @@ export type AssetMetadata = {
   files?: AssetMedia[];
   description?: string;
   traits?: AssetTrait[];
+  decimals?: number;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -64,6 +65,15 @@ function traitsFrom(meta: Record<string, unknown>): AssetTrait[] | undefined {
   return traits.length ? traits : undefined;
 }
 
+function decimalsFrom(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const n = Number(value);
+    if (Number.isInteger(n) && n >= 0) return n;
+  }
+  return undefined;
+}
+
 export function metadataFromOnchain(onchain: unknown): AssetMetadata {
   const meta = asRecord(onchain);
   if (!meta) return {};
@@ -74,6 +84,7 @@ export function metadataFromOnchain(onchain: unknown): AssetMetadata {
     files: filesFrom(meta, image),
     description: joinMetadataText(meta.description) || undefined,
     traits: traitsFrom(meta),
+    decimals: decimalsFrom(meta.decimals),
   };
 }
 

@@ -53,10 +53,12 @@ describe("AssetKindBadge", () => {
 
     rerender(<AssetKindBadge quantity="1000000" />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "token");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute(
-      "title",
-      "Quantity 1000000",
-    );
+    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("title", "Quantity 1000000");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token · 1000000");
+
+    rerender(<AssetKindBadge quantity="1500000" decimals={6} />);
+    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("title", "Quantity 1.5");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token · 1.5");
 
     rerender(<AssetKindBadge quantity="0" />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "burned");

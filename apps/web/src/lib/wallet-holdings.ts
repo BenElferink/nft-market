@@ -1,4 +1,5 @@
 import { readAppNetwork, blockfrostBaseUrl, blockfrostProjectId } from "@aggro/tx";
+import { isCatalogNft } from "@aggro/types";
 import { amountFromKupoValue, fetchUnspentMatches, kupoConfig } from "@aggro/indexer";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 import { collectNativeHolding, type WalletHolding, type WalletHoldingsResponse } from "@/lib/wallet-inventory";
@@ -42,7 +43,9 @@ export async function loadWalletHoldings(address: string): Promise<WalletHolding
         }
       }
       return {
-        assets: [...assets.values()],
+        assets: [...assets.values()].filter((holding) =>
+          isCatalogNft({ quantity: holding.quantity, assetName: holding.assetName }),
+        ),
         addresses: [...addresses],
         stakeAddress,
       };
@@ -93,7 +96,9 @@ export async function loadWalletHoldings(address: string): Promise<WalletHolding
     }
 
     return {
-      assets: [...assets.values()],
+      assets: [...assets.values()].filter((holding) =>
+        isCatalogNft({ quantity: holding.quantity, assetName: holding.assetName }),
+      ),
       addresses: [...addresses],
       stakeAddress,
     };

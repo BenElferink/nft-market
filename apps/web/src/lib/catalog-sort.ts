@@ -1,5 +1,5 @@
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
-import { collectionHasAssets, matchesChain } from "@aggro/types";
+import { collectionHasNfts, isCatalogNft, matchesChain } from "@aggro/types";
 
 export function compareLovelace(left?: string, right?: string): number {
   let a = 0n;
@@ -68,7 +68,7 @@ export function filterCollections(
   const needle = opts.query?.trim().toLowerCase() ?? "";
   const policy = opts.policy ?? "all";
   return rows.filter((collection) => {
-    if (!collectionHasAssets(collection)) return false;
+    if (!collectionHasNfts(collection)) return false;
     if (!matchesChain(collection.chain, opts.chain)) return false;
     if (policy === "locked" && collection.policyLocked !== true) return false;
     if (policy === "open" && collection.policyLocked !== false) return false;
@@ -141,6 +141,7 @@ export function filterAssets(
   const needle = opts.query?.trim().toLowerCase() ?? "";
   const traits = opts.traits ?? {};
   return listings.filter((listing) => {
+    if (!isCatalogNft(listing.asset)) return false;
     if (!matchesChain(listing.chain, opts.chain)) return false;
     for (const [trait, value] of Object.entries(traits)) {
       if (!value) continue;

@@ -1,8 +1,9 @@
 import {
   assetPath,
-  collectionHasAssets,
+  collectionHasNfts,
   collectionPath,
   isCardanoPolicyId,
+  isCatalogNft,
   listingHasAsk,
   type CollectionRecord,
   type Listing,
@@ -80,12 +81,12 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
     const row = usesSeedCatalog()
       ? catalog.collections.find((collection) => collection.policyId.toLowerCase() === id)
       : await fetchCollection(id, DEFAULT_CHAIN);
-    if (row && collectionHasAssets(row)) add(collectionHit(row));
+    if (row && collectionHasNfts(row)) add(collectionHit(row));
   }
 
   if (HEX.test(id) && id.length >= 56) {
     const listing = await lookupAsset(id, catalog);
-    if (listing) add(assetHit(listing));
+    if (listing && isCatalogNft(listing.asset)) add(assetHit(listing));
   }
 
   for (const hit of searchCatalog(catalog, raw, limit)) add(hit);
@@ -93,10 +94,11 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
   if (!usesSeedCatalog() && HEX.test(id) && id.length >= 8 && hits.length < limit) {
     if (id.length < 56) {
       for (const row of await fetchCollectionsByPolicyPrefix(id, limit, DEFAULT_CHAIN)) {
-        if (collectionHasAssets(row)) add(collectionHit(row));
+        if (collectionHasNfts(row)) add(collectionHit(row));
       }
     }
     for (const doc of await fetchAssetsByUnitPrefix(id, Math.min(8, limit), DEFAULT_CHAIN)) {
+      if (!isCatalogNft({ quantity: doc.quantity, assetName: doc.assetName ?? "" })) continue;
       add(assetHit(listingStubFromAsset(doc)));
     }
   }

@@ -1,5 +1,6 @@
 import {
   displayAssetName,
+  isCatalogNft,
   listingHasAsk,
   parseChainParam,
   resolveChain,
@@ -111,7 +112,9 @@ export async function loadFavoriteAssets(refs: readonly FavoriteRef[]): Promise<
       for (const [unit, doc] of meta) metas.set(`${chain}:${unit}`, doc);
     }),
   );
-  return unique.map((ref) =>
-    chooseFavoriteListing(ref, listings, metas.get(`${ref.chain}:${ref.unit.toLowerCase()}`)),
-  );
+  return unique
+    .map((ref) =>
+      chooseFavoriteListing(ref, listings, metas.get(`${ref.chain}:${ref.unit.toLowerCase()}`)),
+    )
+    .filter((listing) => isCatalogNft(listing.asset));
 }

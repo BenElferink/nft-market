@@ -11,6 +11,7 @@ import type {
 import {
   assetPath,
   assetKindFromQuantity,
+  isCatalogNft,
   chainCurrencySymbol,
   chainFromAddress,
   collectionPath,
@@ -89,15 +90,17 @@ export function WalletDesk({
     setPageAddresses([address]);
     setPageStake(null);
   }
-  const inventory = useMemo(
-    () =>
-      splitWalletInventory(
-        listings,
-        { address, addresses: pageAddresses, stakeAddress: pageStake },
-        holdings,
-      ),
-    [listings, address, pageAddresses, pageStake, holdings],
-  );
+  const inventory = useMemo(() => {
+    const nftListings = listings.filter((listing) => isCatalogNft(listing.asset));
+    const nftHoldings = holdings.filter((holding) =>
+      isCatalogNft({ quantity: holding.quantity, assetName: holding.assetName }),
+    );
+    return splitWalletInventory(
+      nftListings,
+      { address, addresses: pageAddresses, stakeAddress: pageStake },
+      nftHoldings,
+    );
+  }, [listings, address, pageAddresses, pageStake, holdings]);
 
   useEffect(() => {
     let cancelled = false;

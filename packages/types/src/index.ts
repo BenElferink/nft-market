@@ -3,6 +3,7 @@ export * from "./brand.ts";
 export * from "./x.ts";
 export * from "./venues.ts";
 export * from "./asset-kind.ts";
+export * from "./token-amount.ts";
 export * from "./chains.ts";
 export * from "./catalog-id.ts";
 export * from "./routes.ts";

@@ -20,6 +20,7 @@ function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
     socials: {},
     ownerAddress: "addr",
     assetCount: 1,
+    nftCount: 1,
     ...overrides,
   };
 }
@@ -91,12 +92,12 @@ describe("catalog sort", () => {
     expect(traitFacets(rows).map((facet) => facet.trait)).toEqual(["Class"]);
   });
 
-  it("lists collections that have assets even when the catalog is still open", () => {
+  it("lists collections that have catalog NFTs even when the catalog is still open", () => {
     const rows = [
-      collection({ policyId: "open", title: "Open", assetCount: 4, assetsComplete: false }),
-      collection({ policyId: "done", title: "Done", assetCount: 2, assetsComplete: true }),
-      collection({ policyId: "empty", title: "Empty", assetCount: 0, assetsComplete: true }),
-      collection({ policyId: "missing", title: "Missing", assetCount: undefined }),
+      collection({ policyId: "open", title: "Open", nftCount: 4, assetsComplete: false }),
+      collection({ policyId: "done", title: "Done", nftCount: 2, assetsComplete: true }),
+      collection({ policyId: "empty", title: "Empty", nftCount: 0, assetsComplete: true }),
+      collection({ policyId: "missing", title: "Missing", nftCount: undefined }),
     ];
     expect(filterCollections(rows, {}).map((row) => row.title)).toEqual(["Open", "Done"]);
   });

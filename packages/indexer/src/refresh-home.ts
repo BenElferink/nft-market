@@ -1,5 +1,5 @@
 import type { ChainId } from "@aggro/types";
-import { resolveChain } from "@aggro/types";
+import { collectionHasNfts, isCatalogNft, resolveChain } from "@aggro/types";
 import { buildHomeRollup } from "./home.ts";
 import {
   countCollectionBids,
@@ -39,10 +39,12 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
     fetchSalesSince(since24h, 10_000, chain),
   ]);
   const home = buildHomeRollup({
-    listings,
+    listings: listings.filter((listing) => isCatalogNft(listing.asset)),
     offers,
-    sales,
-    collections: collections.filter((row) => resolveChain(row.chain) === chain),
+    sales: sales.filter((sale) => isCatalogNft(sale.asset)),
+    collections: collections.filter(
+      (row) => resolveChain(row.chain) === chain && collectionHasNfts(row),
+    ),
     offerCount,
     collectionBidCount,
     offerTvlLovelace,

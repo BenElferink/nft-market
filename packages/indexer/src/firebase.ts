@@ -9,15 +9,18 @@ import {
   type Sale,
 } from "@aggro/types";
 import {
+  assetKindFromQuantity,
   catalogDocId,
   catalogDocIdCandidates,
   catalogLocalId,
+  countCatalogNfts,
   indexStateDocId,
   indexStateDocIdCandidates,
   parseCatalogDocId,
   LIVE_CHAINS,
   resolveChain,
   splitCardanoUnit,
+  tokenDecimalsOrDefault,
   type ChainId,
   type IndexStateKind,
 } from "@aggro/types";
@@ -192,6 +195,8 @@ export type AssetMetaDoc = AssetMetadata & {
   assetName?: string;
   /** On-chain native-asset quantity. `"1"` NFT, `>1` token, `"0"` burned. */
   quantity?: string;
+  /** Human display scale for tokens. Omit on NFTs. */
+  decimals?: number;
   complete?: boolean;
   fetchedAt: number;
   /** Kupo unspent `created_at.slot_no` when first indexed (mint slot if never moved). */
@@ -1628,6 +1633,9 @@ export async function refreshStoredCollectionCounts(
     {
       assetCount: identityCount(units),
       onChainAssetCount: rows.length,
+      nftCount: countCatalogNfts(
+        rows.map((row) => ({ assetName: row.assetName, quantity: row.quantity })),
+      ),
     },
     chain,
   );
@@ -1724,10 +1732,18 @@ export async function persistAssetMeta(
     assetName,
     fetchedAt: Date.now(),
   });
+  const { FieldValue } = await import("firebase-admin/firestore");
+  const kind = assetKindFromQuantity(doc.quantity);
+  const payload: Record<string, unknown> = { ...doc };
+  if (kind === "token") {
+    payload.decimals = tokenDecimalsOrDefault(meta.decimals ?? doc.decimals);
+  } else {
+    payload.decimals = FieldValue.delete();
+  }
   await db
     .collection(ASSETS)
     .doc(catalogDocId(chain, local))
-    .set(doc, { merge: true });
+    .set(payload, { merge: true });
 }
 
 export async function fetchLatestMintImage(
@@ -1813,6 +1829,7 @@ export type PolicyAssetRow = {
   name?: string;
   unit?: string;
   image?: string;
+  quantity?: string;
   createdAtSlot?: number;
   fetchedAt?: number;
 };
@@ -1835,6 +1852,7 @@ export async function fetchPolicyAssetRows(
           name: data.name?.trim() || undefined,
           unit: data.unit?.trim() || undefined,
           image: data.image?.trim() || undefined,
+          quantity: data.quantity?.trim() || undefined,
           createdAtSlot:
             typeof data.createdAtSlot === "number"
               ? data.createdAtSlot
@@ -1854,6 +1872,7 @@ export async function fetchPolicyAssetRows(
         "name",
         "unit",
         "image",
+        "quantity",
         "createdAtSlot",
         "fetchedAt",
       )

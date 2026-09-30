@@ -1,4 +1,6 @@
-import type { CollectionRecord } from "./models.ts";
+import { assetKindFromQuantity } from "./asset-kind.ts";
+import { cip67Label } from "./cip67.ts";
+import type { AssetRef, CollectionRecord } from "./models.ts";
 
 /** Fallback label when a collection has no owner-set or derived title. */
 export function defaultCollectionTitle(policyId: string): string {
@@ -8,4 +10,20 @@ export function defaultCollectionTitle(policyId: string): string {
 /** A collection is listed once it has indexed NFTs. An unfinished catalog still counts. */
 export function collectionHasAssets(collection: Pick<CollectionRecord, "assetCount">): boolean {
   return (collection.assetCount ?? 0) > 0;
+}
+
+/** Catalog-visible NFT (quantity 1, not a CIP-68 reference row). */
+export function isCatalogNft(asset: Pick<AssetRef, "quantity" | "assetName">): boolean {
+  return assetKindFromQuantity(asset.quantity) === "nft" && cip67Label(asset.assetName) !== 100;
+}
+
+/** A collection appears in the public catalog once it has indexed catalog NFTs. */
+export function collectionHasNfts(collection: Pick<CollectionRecord, "nftCount">): boolean {
+  return (collection.nftCount ?? 0) > 0;
+}
+
+export function countCatalogNfts(
+  rows: readonly Pick<AssetRef, "quantity" | "assetName">[],
+): number {
+  return rows.filter(isCatalogNft).length;
 }

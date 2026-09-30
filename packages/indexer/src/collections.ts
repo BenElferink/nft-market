@@ -81,6 +81,7 @@ export type CollectionDerived = Pick<
   | "bestBidLovelace"
   | "volumeLovelace"
   | "assetCount"
+  | "nftCount"
   | "onChainAssetCount"
   | "metadataStandard"
   | "firstMintAt"
@@ -114,6 +115,7 @@ export function mergeCollectionDerived(
     bestBidLovelace: "bestBidLovelace" in derived ? derived.bestBidLovelace || undefined : existing.bestBidLovelace,
     volumeLovelace: derived.volumeLovelace ?? existing.volumeLovelace,
     assetCount: derived.assetCount ?? existing.assetCount,
+    nftCount: derived.nftCount ?? existing.nftCount,
     onChainAssetCount: derived.onChainAssetCount ?? existing.onChainAssetCount,
     metadataStandard: derived.metadataStandard ?? existing.metadataStandard,
     firstMintAt: derived.firstMintAt ?? existing.firstMintAt,
