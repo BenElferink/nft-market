@@ -316,7 +316,7 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 | **DB reads** | Market run, open `marketWindow` on discover address |
 | **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
 | **Enqueues** | Batched **`scan-listing`** (12 matches/msg, up to 32 parallel sends); `pending` = batch count; advance when pending = 0 |
-| **Timing fields** | `kupoFetchMs`, `matchCount`, `fanOutMs`, `fanOutQueued` on coordinator result |
+| **Timing fields** | `kupoFetchMs`, `matchCount`, `fanOutMs`, `fanOutQueued` on coordinator result; **`market-listings-window`** event on advance (see below) |
 
 #### `scan-listing` → `market-indexer`
 
@@ -327,6 +327,24 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 | **DB writes** | `listings/*`, `offers/*`, activity events; last batch triggers `bumpRun` via window advance |
 | **Enqueues** | None; last batch in window advances cursor |
 | **Timing fields** | `datumMs`, `persistMs`, `skip`, `remaining` on worker result |
+
+#### Listings window timing (`market-listings-window`)
+
+When a listings window completes (`advanceListingsWindow` after the last `scan-listing` batch, or immediately for empty Kupo windows), the indexer emits a structured log line:
+
+```
+[indexer-timing] {"pipeline":"market","step":"market-listings-window","durationMs":…,"detail":{…}}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `durationMs` | Wall time from `marketWindow.startedAt` (fan-out) through cursor advance |
+| `detail.address` | Truncated script address |
+| `detail.cursorFrom` / `cursorTo` | 2M-slot window bounds (`createdAfter` / `createdBefore`) |
+| `detail.matchCount` | Kupo unspent matches in the window |
+| `detail.batches` | `scan-listing` batch count enqueued |
+
+**Ops watch** (`.monitor/success-criteria.md`): alert when `openWindows > 0` + flat `pendingUnits` for 2+ ticks (fan-out stuck), when `pendingUnits → 0` but cursor unchanged with active lease >12 min (advance stalled → stale-lease heal), or when log P95 **>90s** per window.
 
 **Home rollup:** `index/home` is rebuilt by the hourly **`rollup`** job only (not on each listings window advance). Hero stats may lag by up to ~1 hour during active market indexing.
 

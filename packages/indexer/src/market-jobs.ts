@@ -67,6 +67,7 @@ import {
   type SpendObservation,
   type TxOutput,
 } from "./market-activity.ts";
+import { emitIndexerTiming } from "./indexer-timing.ts";
 import {
   FANOUT_CONCURRENCY,
   listingWindowBatchCount,
@@ -77,6 +78,28 @@ import {
   type MarketKind,
   type MarketWindowState,
 } from "./schedule.ts";
+
+function shortMarketAddress(address: string): string {
+  return `${address.slice(0, 12)}…`;
+}
+
+function emitMarketListingsWindowTiming(
+  address: string,
+  cursorFrom: number,
+  cursorTo: number,
+  matchCount: number,
+  durationMs: number,
+  extra?: Record<string, unknown>,
+): void {
+  emitIndexerTiming("market", "market-listings-window", durationMs, {
+    address: shortMarketAddress(address),
+    cursorFrom,
+    cursorTo,
+    matchCount,
+    batches: listingWindowBatchCount(matchCount),
+    ...extra,
+  });
+}
 
 export type Enqueue = (
   job: Record<string, unknown> & { type: string },
@@ -343,6 +366,7 @@ async function fanOutListingsWindow(
     createdAfter,
     createdBefore,
     pending: batchCount,
+    startedAt: Date.now(),
     ...(ctx.policyId ? { policyId: ctx.policyId, addressIndex: ctx.addressIndex } : {}),
   });
   const fanOutStart = Date.now();
@@ -369,8 +393,13 @@ export async function advanceListingsWindow(
   scanned: number,
   stats?: { listings: number; offers: number },
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  windowStartedAt?: number,
 ): Promise<MarketJobResult> {
   const advanceStart = Date.now();
+  const logListingsWindowTiming = () => {
+    const durationMs = windowStartedAt ? Date.now() - windowStartedAt : Date.now() - advanceStart;
+    emitMarketListingsWindowTiming(ctx.address, createdAfter, createdBefore, scanned, durationMs);
+  };
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(createdBefore, tip);
   if (ctx.cronFlow) {
@@ -396,6 +425,7 @@ export async function advanceListingsWindow(
         enqueue,
         ctx.cronFlow,
       );
+      logListingsWindowTiming();
       return {
         type: "scan-listings",
         runId: ctx.runId,
@@ -413,6 +443,7 @@ export async function advanceListingsWindow(
       enqueue,
       ctx.cronFlow,
     );
+    logListingsWindowTiming();
     return {
       type: "scan-listings",
       runId: ctx.runId,
@@ -439,6 +470,7 @@ export async function advanceListingsWindow(
   } else if (caughtUp && !next && kickMarketIfIdle) {
     queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
   }
+  logListingsWindowTiming();
   return {
     type: "scan-listings",
     runId: ctx.runId,
@@ -882,6 +914,7 @@ async function recoverMarketWindow(
     await beginMarketWindow(ctx.chain, ctx.address, {
       ...window,
       pending: batchCount,
+      startedAt: window.startedAt ?? Date.now(),
     });
     const fanOutStart = Date.now();
     const fanOutQueued = await fanOutListingBatches(
@@ -1152,6 +1185,7 @@ export async function runScanListing(
       refs.length,
       { listings: freshListings.length, offers: offers.length },
       kickMarketIfIdle,
+      window.startedAt,
     );
   }
   return {

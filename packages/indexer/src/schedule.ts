@@ -58,6 +58,8 @@ export type MarketWindowState = {
   createdAfter: number;
   createdBefore: number;
   pending: number;
+  /** Wall-clock start for listings-window timing (set on fan-out). */
+  startedAt?: number;
   /** Present for per-policy resync windows. */
   policyId?: string;
   addressIndex?: number;
