@@ -190,7 +190,8 @@ async function backfillAsset(
 
     if (kind === "token") {
       afterDecimals = await resolveTokenDecimals(cfg, unit, page.matches, cache, bfCfg);
-      decimalsPatched = tokenDecimalsOrDefault(beforeDecimals) !== afterDecimals;
+      decimalsPatched =
+        beforeDecimals == null || tokenDecimalsOrDefault(beforeDecimals) !== afterDecimals;
     } else {
       decimalsPatched = beforeDecimals != null;
     }
