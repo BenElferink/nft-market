@@ -77,18 +77,18 @@ describe("ChainBadge", () => {
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
     expect(screen.getByTestId("chain-badge")).toHaveClass("chip", "chip-cardano");
-    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/cardano.svg",
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+      "data-chain",
+      "cardano",
     );
 
     rerender(<ChainBadge chain="midnight" />);
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "midnight");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Midnight");
     expect(screen.getByTestId("chain-badge")).toHaveClass("chip-midnight");
-    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/midnight.svg",
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+      "data-chain",
+      "midnight",
     );
   });
 });

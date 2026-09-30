@@ -1,11 +1,6 @@
 import type { ChainId } from "@aggro/types";
 import { AggroMark } from "@/components/wordmark";
 
-const CHAIN_SRC: Record<ChainId, string> = {
-  cardano: "/brands/chains/cardano.svg",
-  midnight: "/brands/chains/midnight.svg",
-};
-
 export function ChainMark({
   chain,
   className = "h-3.5 w-3.5",
@@ -14,12 +9,10 @@ export function ChainMark({
   className?: string;
 }) {
   return (
-    // Cardano and Midnight chain marks.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={CHAIN_SRC[chain]}
-      alt=""
-      className={`${className} object-contain`}
+    <span
+      aria-hidden="true"
+      data-chain={chain}
+      className={`chain-mark ${className}`}
     />
   );
 }

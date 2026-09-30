@@ -43,9 +43,9 @@ describe("ListingCard", () => {
     expect(screen.getByTestId("venue-badge").querySelector("img")).toBeNull();
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
-    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/cardano.svg",
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+      "data-chain",
+      "cardano",
     );
     expect(screen.getByText("₳42")).toBeInTheDocument();
     expect(screen.getByTestId("listed-ago")).toHaveTextContent(/ago$/);

@@ -223,6 +223,28 @@ body {
   animation-delay: -8s;
 }
 
+.chain-mark {
+  display: inline-block;
+  flex-shrink: 0;
+  background-color: var(--foreground);
+  -webkit-mask-image: var(--chain-mark-src);
+  mask-image: var(--chain-mark-src);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.chain-mark[data-chain="cardano"] {
+  --chain-mark-src: url("/brands/chains/cardano.svg");
+}
+
+.chain-mark[data-chain="midnight"] {
+  --chain-mark-src: url("/brands/chains/midnight.svg");
+}
+
 .brand-orbs[data-desk="cardano"] {
   --desk-tone: var(--cardano);
   --desk-mark: url("/brands/chains/cardano.svg");
@@ -780,6 +802,7 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
 }
 
 .hero-venue-banner-item {
+  --hero-venue-chip-fill: color-mix(in srgb, var(--glass-strong) 68%, transparent);
   white-space: nowrap;
   padding: 0.35rem 0.65rem;
   font-size: 12px;
@@ -790,8 +813,19 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   color: var(--foreground);
 }
 
-.hero-venue-banner-item-soon {
-  color: var(--muted);
+.hero-venue-banner-item.chip-cardano {
+  background: color-mix(in srgb, var(--cardano) 22%, var(--hero-venue-chip-fill));
+  border-color: color-mix(in srgb, var(--cardano) 30%, var(--border));
+}
+
+.hero-venue-banner-item.chip-midnight {
+  background: color-mix(in srgb, var(--foreground) 8%, var(--hero-venue-chip-fill));
+  border-color: color-mix(in srgb, var(--foreground) 12%, var(--border));
+  color: var(--foreground);
+}
+
+html.dark .hero-venue-banner-item {
+  --hero-venue-chip-fill: color-mix(in srgb, var(--glass) 72%, transparent);
 }
 
 @keyframes hero-venue-marquee {

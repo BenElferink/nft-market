@@ -157,6 +157,13 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".kind-pool {")).toContain("var(--cardano)");
   });
 
+  it("masks chain marks with foreground so icons follow the theme", () => {
+    expect(cssBlock(css, ".chain-mark {")).toContain("background-color: var(--foreground)");
+    expect(cssBlock(css, ".chain-mark {")).toContain("mask-image: var(--chain-mark-src)");
+    expect(css).toContain('.chain-mark[data-chain="cardano"]');
+    expect(css).toContain('.chain-mark[data-chain="midnight"]');
+  });
+
   it("marquees the hero venue banner with edge fades", () => {
     expect(cssBlock(css, ".hero-venue-banner {")).toContain("overflow: hidden");
     expect(cssBlock(css, ".hero-venue-banner-track {")).toContain(

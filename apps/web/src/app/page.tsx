@@ -1,4 +1,3 @@
-import Link from "next/link";
 import {
   loadLatestMintImages,
   loadShellCatalog,
@@ -15,7 +14,6 @@ import { TopCollectionsDesk } from "@/components/top-collections-desk";
 import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
-import { ActivityToggle } from "@/components/activity-drawer";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
@@ -53,22 +51,14 @@ export default async function HomePage() {
   return (
     <div className="space-y-8">
       <HeroBand>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="chip chip-up w-fit">
-              <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
-              Live
-            </p>
-            <h1 className="headline-feed mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
-              {SITE_HEADLINE}
-            </h1>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <Link href="/collections" prefetch className="btn-primary px-3 py-1.5 text-sm">
-              Collections
-            </Link>
-            <ActivityToggle className="btn-ghost px-3 py-1.5 text-sm" />
-          </div>
+        <div>
+          <p className="chip chip-up w-fit">
+            <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
+            Live
+          </p>
+          <h1 className="headline-feed mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+            {SITE_HEADLINE}
+          </h1>
         </div>
 
         <HeroVenueBanner />

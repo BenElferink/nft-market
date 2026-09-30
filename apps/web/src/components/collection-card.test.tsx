@@ -36,9 +36,9 @@ describe("CollectionCard", () => {
     expect(link.querySelector('[class*="aspect-[16/10]"]')).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2 })).toHaveClass("truncate");
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getByTestId("chain-badge").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/cardano.svg",
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+      "data-chain",
+      "cardano",
     );
     const quotes = screen.getByTestId("collection-quotes");
     expect(quotes.querySelector("[data-quote=assets]")).toHaveTextContent("42");

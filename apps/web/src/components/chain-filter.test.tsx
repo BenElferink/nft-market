@@ -34,10 +34,9 @@ describe("ChainFilter", () => {
       "title",
       "Midnight is coming soon",
     );
-    expect(screen.getByTestId("chain-filter-cardano").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/cardano.svg",
-    );
+    expect(
+      screen.getByTestId("chain-filter-cardano").querySelector(".chain-mark"),
+    ).toHaveAttribute("data-chain", "cardano");
     expect(group).toHaveClass("seg");
   });
 
@@ -128,10 +127,9 @@ describe("ConnectChainPicker", () => {
     expect(screen.getByTestId("wallet-chain-cardano")).not.toHaveClass("chip");
     expect(screen.getByTestId("wallet-chain-midnight")).toBeDisabled();
     expect(screen.getByTestId("wallet-chain-midnight")).toHaveAttribute("data-active", "false");
-    expect(screen.getByTestId("wallet-chain-midnight").querySelector("img")).toHaveAttribute(
-      "src",
-      "/brands/chains/midnight.svg",
-    );
+    expect(
+      screen.getByTestId("wallet-chain-midnight").querySelector(".chain-mark"),
+    ).toHaveAttribute("data-chain", "midnight");
     fireEvent.click(screen.getByTestId("wallet-chain-midnight"));
     expect(screen.getByTestId("target")).toHaveTextContent("cardano");
   });

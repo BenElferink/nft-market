@@ -103,15 +103,12 @@ test.describe("chrome geometry", () => {
     await expect(page.getByTestId("activity-thumb").first()).toHaveCSS("height", "40px");
   });
 
-  test("hero Collections is primary and Activity is ghost", async ({ page }) => {
+  test("hero Live chip shows the pulse dot", async ({ page }) => {
     await openDesign(page, "/");
-    const collections = page.locator("main").getByRole("link", { name: "Collections" }).first();
-    await expect(collections).toHaveClass(/btn-primary/);
-    await expect(page.locator("main").getByTestId("activity-toggle").first()).toHaveClass(
-      /btn-ghost/,
-    );
     const live = page.locator(".chip").filter({ hasText: "Live" }).first();
     await expect(live.locator(".pulse-dot")).toBeVisible();
+    await expect(page.locator("main").getByRole("link", { name: "Collections" })).toHaveCount(0);
+    await expect(page.locator("main").getByTestId("activity-toggle")).toHaveCount(0);
   });
 
   test("light theme paints primary with the locked accent", async ({ page }) => {
