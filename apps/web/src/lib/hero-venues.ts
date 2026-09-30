@@ -39,15 +39,13 @@ export function buildHeroVenueBannerItems(): HeroVenueBannerItem[] {
     seen.add(label);
     cardano.push({ id: venue, label, chain: "cardano" });
   }
-  return [
-    ...cardano,
-    {
-      id: "midnight-soon",
-      label: "Midnight coming soon",
-      chain: "midnight",
-      soon: true,
-    },
-  ].sort((a, b) => a.label.localeCompare(b.label));
+  const midnightSoon: HeroVenueBannerItem = {
+    id: "midnight-soon",
+    label: "Midnight coming soon",
+    chain: "midnight",
+    soon: true,
+  };
+  return [...cardano, midnightSoon].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export const HERO_VENUE_BANNER_ITEMS = buildHeroVenueBannerItems();
