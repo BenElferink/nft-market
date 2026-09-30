@@ -7,15 +7,15 @@ import {
   sumSaleVolumeLovelace,
   topSoldSales,
 } from "@aggro/indexer";
-import { formatAda } from "@aggro/tx";
-import { SITE_BLURB, SITE_HEADLINE } from "@aggro/types";
+import { compactNumber, formatAda } from "@aggro/tx";
+import { SITE_HEADLINE } from "@aggro/types";
 import { HeroBand } from "@/components/hero-band";
+import { HeroVenueBanner } from "@/components/hero-venue-banner";
 import { TopCollectionsDesk } from "@/components/top-collections-desk";
 import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
 import { ActivityToggle } from "@/components/activity-drawer";
-import { SiteActions } from "@/components/wordmark";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
@@ -47,30 +47,65 @@ export default async function HomePage() {
     ),
   );
 
+  const listingCount = catalog.listingCount ?? catalog.listings.length;
+  const collectionCount = catalog.collectionCount ?? collections.length;
+
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       <HeroBand>
-        <p className="chip chip-up">
-          <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
-          Live
-        </p>
-        <h1 className="headline-feed mt-4 max-w-sm text-5xl font-semibold tracking-tight sm:text-6xl">
-          {SITE_HEADLINE}
-        </h1>
-        <p className="mt-4 max-w-sm text-base text-muted">
-          <SiteActions />
-          <br />
-          {SITE_BLURB}
-        </p>
-        <div className="mt-6 flex flex-wrap gap-2">
-          <Link href="/collections" prefetch className="btn-primary px-4 py-2 text-sm">
-            Collections
-          </Link>
-          <ActivityToggle className="btn-ghost px-4 py-2 text-sm" />
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="chip chip-up w-fit">
+              <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
+              Live
+            </p>
+            <h1 className="headline-feed mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+              {SITE_HEADLINE}
+            </h1>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Link href="/collections" prefetch className="btn-primary px-3 py-1.5 text-sm">
+              Collections
+            </Link>
+            <ActivityToggle className="btn-ghost px-3 py-1.5 text-sm" />
+          </div>
         </div>
-        <dl className="mt-8 flex flex-wrap gap-2">
-          <span className="chip">{formatAda(volume24hLovelace)} volume (24h)</span>
-          <span className="chip">{formatAda(offerTvlLovelace)} TVL</span>
+
+        <HeroVenueBanner />
+
+        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="glass rounded-xl px-3 py-2">
+            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+              24h volume
+            </dt>
+            <dd className="mt-0.5 text-sm font-semibold tabular">
+              {formatAda(volume24hLovelace)}
+            </dd>
+          </div>
+          <div className="glass rounded-xl px-3 py-2">
+            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Offer TVL
+            </dt>
+            <dd className="mt-0.5 text-sm font-semibold tabular">
+              {formatAda(offerTvlLovelace)}
+            </dd>
+          </div>
+          <div className="glass rounded-xl px-3 py-2">
+            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Listings
+            </dt>
+            <dd className="mt-0.5 text-sm font-semibold tabular">
+              {compactNumber(listingCount)}
+            </dd>
+          </div>
+          <div className="glass rounded-xl px-3 py-2">
+            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Collections
+            </dt>
+            <dd className="mt-0.5 text-sm font-semibold tabular">
+              {compactNumber(collectionCount)}
+            </dd>
+          </div>
         </dl>
       </HeroBand>
 

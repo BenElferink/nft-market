@@ -27,9 +27,13 @@ const CURRENT_INDEX_DOC_IDS = new Set([
 ]);
 
 function slimHome(data: Record<string, unknown>): Record<string, unknown> {
+  const listings = Array.isArray(data.listings) ? data.listings.length : 0;
+  const collections = Array.isArray(data.collections) ? data.collections.length : 0;
   return {
     offerCount: Number(data.offerCount ?? 0),
     collectionBidCount: Number(data.collectionBidCount ?? 0),
+    listingCount: Number(data.listingCount ?? listings),
+    collectionCount: Number(data.collectionCount ?? collections),
     offerTvlLovelace: String(data.offerTvlLovelace ?? "0"),
     volume24hLovelace: String(data.volume24hLovelace ?? "0"),
     topSold: data.topSold ?? { 1: [], 7: [], 30: [], 90: [] },

@@ -23,6 +23,8 @@ export type Catalog = {
   sales: Sale[];
   offerCount?: number;
   collectionBidCount?: number;
+  listingCount?: number;
+  collectionCount?: number;
   offerTvlLovelace?: string;
   volume24hLovelace?: string;
   topSold?: { 1: Sale[]; 7: Sale[]; 30: Sale[]; 90: Sale[] };

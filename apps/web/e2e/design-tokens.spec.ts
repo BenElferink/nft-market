@@ -88,14 +88,15 @@ test.describe("painted tokens", () => {
     expect(paint.color === "rgba(0, 0, 0, 0)" || paint.color === "transparent").toBe(true);
   });
 
-  test("Buy • Sell • Offer keep semantic colors in the hero and footer", async ({ page }) => {
+  test("Buy • Sell • Offer keep semantic colors in the footer", async ({ page }) => {
     await openDesign(page, "/");
-    const heroBuy = page.locator("main").getByText("Buy", { exact: true }).first();
-    const heroSell = page.locator("main").getByText("Sell", { exact: true }).first();
-    const heroOffer = page.locator("main").getByText("Offer", { exact: true }).first();
-    await expect(heroBuy).toHaveCSS("color", DARK.up);
-    await expect(heroSell).toHaveCSS("color", DARK.down);
-    await expect(heroOffer).toHaveCSS("color", DARK.accent);
+    const footer = page.locator("footer");
+    const footerBuy = footer.getByText("Buy", { exact: true }).first();
+    const footerSell = footer.getByText("Sell", { exact: true }).first();
+    const footerOffer = footer.getByText("Offer", { exact: true }).first();
+    await expect(footerBuy).toHaveCSS("color", DARK.up);
+    await expect(footerSell).toHaveCSS("color", DARK.down);
+    await expect(footerOffer).toHaveCSS("color", DARK.accent);
     await expect(page.getByTestId("footer-pro")).toHaveCSS("color", DARK.accent);
   });
 

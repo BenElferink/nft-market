@@ -99,6 +99,8 @@ function homeToCatalog(home: NonNullable<Awaited<ReturnType<typeof fetchHome>>>)
     sales,
     offerCount: home.offerCount,
     collectionBidCount: home.collectionBidCount,
+    listingCount: home.listingCount ?? 0,
+    collectionCount: home.collectionCount ?? collections.length,
     offerTvlLovelace: home.offerTvlLovelace,
     volume24hLovelace: home.volume24hLovelace,
     topSold: home.topSold,

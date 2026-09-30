@@ -29,21 +29,19 @@ test.describe("responsive chrome", () => {
     expect(searchBox?.width).toBeLessThan(320);
   });
 
-  test("390px hero is at least 24rem tall, full width, and copy stays on top", async ({
-    page,
-  }) => {
+  test("390px hero stacks One feed, venue banner, and stats", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openDesign(page, "/");
-    const nexus = page.getByTestId("hero-nexus");
-    const min = await nexus.evaluate((el) => getComputedStyle(el).minHeight);
-    expect(min).toBe("384px");
     const copy = page.getByRole("heading", { name: /one feed/i });
+    const banner = page.getByTestId("hero-venue-banner");
+    const stats = page.getByText("24h volume", { exact: true });
     const copyBox = await copy.boundingBox();
-    const nexusBox = await nexus.boundingBox();
-    expect(copyBox && nexusBox).toBeTruthy();
-    expect(copyBox!.y).toBeLessThan(nexusBox!.y);
-    expect(nexusBox!.width).toBeGreaterThanOrEqual(388);
-    expect(nexusBox!.x).toBeLessThanOrEqual(1);
+    const bannerBox = await banner.boundingBox();
+    const statsBox = await stats.boundingBox();
+    expect(copyBox && bannerBox && statsBox).toBeTruthy();
+    expect(copyBox!.y).toBeLessThan(bannerBox!.y);
+    expect(bannerBox!.y).toBeLessThan(statsBox!.y);
+    await expect(page.getByTestId("top-sold")).toBeVisible();
     await expect(page.getByTestId("listing-card").first()).toBeVisible();
   });
 
@@ -67,16 +65,19 @@ test.describe("responsive chrome", () => {
     await expect(page.locator("header").getByRole("button", { name: /^cart$/i })).toBeVisible();
   });
 
-  test("1440px hero copy sits left of a wide nexus", async ({ page }) => {
+  test("1440px hero keeps the venue banner between One feed and stats", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openDesign(page, "/");
     const copy = page.getByRole("heading", { name: /one feed/i });
-    const nexus = page.getByTestId("hero-nexus");
+    const banner = page.getByTestId("hero-venue-banner");
+    const stats = page.getByText("Offer TVL", { exact: true });
     const copyBox = await copy.boundingBox();
-    const nexusBox = await nexus.boundingBox();
-    expect(copyBox && nexusBox).toBeTruthy();
-    expect(copyBox!.x).toBeLessThan(nexusBox!.x);
-    expect(nexusBox!.width).toBeGreaterThan(480);
+    const bannerBox = await banner.boundingBox();
+    const statsBox = await stats.boundingBox();
+    expect(copyBox && bannerBox && statsBox).toBeTruthy();
+    expect(bannerBox!.y).toBeGreaterThan(copyBox!.y);
+    expect(statsBox!.y).toBeGreaterThan(bannerBox!.y);
+    await expect(banner.getByText("Wayup").first()).toBeVisible();
     await expect
       .poll(async () => (await page.getByTestId("listing-card").first().boundingBox())?.width ?? 0)
       .toBeLessThan(400);

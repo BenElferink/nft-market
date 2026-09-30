@@ -22,6 +22,7 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
   const [
     offerCount,
     collectionBidCount,
+    listingCount,
     listings,
     offers,
     sales,
@@ -31,6 +32,7 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
   ] = await Promise.all([
     countDocs("offers", chain),
     countCollectionBids(chain),
+    countDocs("listings", chain),
     fetchRecentListings(SHELL_LISTING_CAP, chain),
     fetchRecentOffers(SHELL_LISTING_CAP, chain),
     fetchRecentSales(SHELL_SALE_CAP, chain),
@@ -38,15 +40,18 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
     sumOfferLovelace(chain),
     fetchSalesSince(since24h, 10_000, chain),
   ]);
+  const scopedCollections = collections.filter(
+    (row) => resolveChain(row.chain) === chain && collectionHasNfts(row),
+  );
   const home = buildHomeRollup({
     listings: listings.filter((listing) => isCatalogNft(listing.asset)),
     offers,
     sales: sales.filter((sale) => isCatalogNft(sale.asset)),
-    collections: collections.filter(
-      (row) => resolveChain(row.chain) === chain && collectionHasNfts(row),
-    ),
+    collections: scopedCollections,
     offerCount,
     collectionBidCount,
+    listingCount,
+    collectionCount: scopedCollections.length,
     offerTvlLovelace,
     volume24hLovelace: sumSaleVolumeLovelace(sales24h, 1),
   });

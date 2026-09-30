@@ -31,6 +31,8 @@ export function toShellCatalog(catalog: Catalog): Catalog {
     collections: catalog.collections,
     sales: sales.slice(0, SHELL_SALE_CAP),
     offerCount: catalog.offerCount ?? catalog.offers.length,
+    listingCount: catalog.listingCount ?? catalog.listings.length,
+    collectionCount: catalog.collectionCount ?? catalog.collections.length,
     offerTvlLovelace: catalog.offerTvlLovelace ?? sumOfferTvlLovelace(catalog.offers),
     volume24hLovelace: catalog.volume24hLovelace ?? sumSaleVolumeLovelace(sales, 1),
   };

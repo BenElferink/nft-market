@@ -87,9 +87,11 @@ test("aggregated home lists venues", async ({ page }) => {
   await expect(page.getByTestId("collection-quotes").first()).toContainText(
     /volume/i,
   );
-  await expect(page.getByTestId("hero-nexus")).toBeVisible();
-  await expect(page.getByTestId("hero-nexus").locator("canvas")).toBeVisible();
-  await expect(page.getByTestId("hero-tape")).toHaveCount(0);
+  await expect(page.getByTestId("hero-venue-banner")).toBeVisible();
+  await expect(page.getByTestId("hero-venue-banner").getByText("Aggro").first()).toBeVisible();
+  await expect(
+    page.getByTestId("hero-venue-banner").getByText("Midnight coming soon").first(),
+  ).toBeVisible();
   await expect(page.getByTestId("home-activity")).toBeVisible();
   await expect(
     page.getByTestId("home-activity").getByTestId("activity-feed"),

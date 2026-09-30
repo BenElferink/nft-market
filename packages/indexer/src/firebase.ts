@@ -209,6 +209,10 @@ export type HomeWindows<T> = { 1: T; 7: T; 30: T; 90: T };
 export type HomeStats = {
   offerCount: number;
   collectionBidCount: number;
+  /** Total live listings in Firestore for this rollup scope. */
+  listingCount: number;
+  /** NFT collections indexed for this rollup scope. */
+  collectionCount: number;
   offerTvlLovelace: string;
   volume24hLovelace: string;
   topSold: HomeWindows<Sale[]>;
@@ -318,14 +322,12 @@ async function hydrateListingListedAt(listings: Listing[]): Promise<Listing[]> {
 }
 
 function stripHomeArrays(home: HomeRollup): HomeStats {
-  const {
-    listings: _l,
-    offers: _o,
-    sales: _s,
-    collections: _c,
-    ...stats
-  } = home;
-  return stats;
+  const { listings, offers: _o, sales: _s, collections, ...stats } = home;
+  return {
+    ...stats,
+    listingCount: stats.listingCount ?? listings?.length ?? 0,
+    collectionCount: stats.collectionCount ?? collections?.length ?? 0,
+  };
 }
 
 async function hydrateHome(home: HomeRollup): Promise<HomeStats> {

@@ -159,15 +159,16 @@ test.describe("rare desks and overflow", () => {
     await expect(page.getByRole("heading", { name: "Aggro Heroes" })).toBeVisible();
   });
 
-  test("2560px keeps copy left of a wide nexus", async ({ page }) => {
+  test("2560px keeps the venue banner under One feed", async ({ page }) => {
     await page.setViewportSize({ width: 2560, height: 1080 });
     await openDesign(page, "/");
     const copy = page.getByRole("heading", { name: /one feed/i });
-    const nexus = page.getByTestId("hero-nexus");
+    const banner = page.getByTestId("hero-venue-banner");
     const copyBox = await copy.boundingBox();
-    const nexusBox = await nexus.boundingBox();
-    expect(copyBox!.x).toBeLessThan(nexusBox!.x);
-    expect(nexusBox!.width).toBeGreaterThan(900);
+    const bannerBox = await banner.boundingBox();
+    expect(copyBox && bannerBox).toBeTruthy();
+    expect(bannerBox!.y).toBeGreaterThan(copyBox!.y);
+    expect(bannerBox!.width).toBeGreaterThan(900);
   });
 
   test("footer stacks under the blurb on a 320px market", async ({ page }) => {

@@ -12,18 +12,21 @@ import {
 } from "./design-lock";
 
 test.describe("page geometry", () => {
-  test("home keeps the hero copy left of the nexus and shows chain badges", async ({ page }) => {
+  test("home shows One feed, the venue banner, and chain badges", async ({ page }) => {
     await openDesign(page, "/");
     const hero = page.getByRole("heading", { name: /one feed/i });
-    const nexus = page.getByTestId("hero-nexus");
-    const canvas = nexus.locator("canvas");
+    const banner = page.getByTestId("hero-venue-banner");
     await expect(hero).toBeVisible();
-    await expect(canvas).toBeVisible();
+    await expect(banner).toBeVisible();
+    await expect(banner.getByText("Aggro").first()).toBeVisible();
+    await expect(banner.getByText("Midnight coming soon").first()).toBeVisible();
     const heroBox = await hero.boundingBox();
-    const nexusBox = await nexus.boundingBox();
-    expect(heroBox && nexusBox).toBeTruthy();
-    expect(heroBox!.x).toBeLessThan(nexusBox!.x);
-    expect(nexusBox!.height).toBeGreaterThan(400);
+    const bannerBox = await banner.boundingBox();
+    const stats = page.getByText("24h volume", { exact: true });
+    const statsBox = await stats.boundingBox();
+    expect(heroBox && bannerBox && statsBox).toBeTruthy();
+    expect(bannerBox!.y).toBeGreaterThan(heroBox!.y);
+    expect(statsBox!.y).toBeGreaterThan(bannerBox!.y);
     await expect(page.getByTestId("chain-badge").first()).toBeVisible();
     await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
     await expect(page.getByTestId("chain-filter").first()).toBeVisible();

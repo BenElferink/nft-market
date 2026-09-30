@@ -261,6 +261,8 @@ describe("buildHomeRollup", () => {
     expect(home.topCollections[1][0]?.collection.title).toBe("Demo");
     expect(home.offerTvlLovelace).toBe("0");
     expect(home.volume24hLovelace).toBe("5000000");
+    expect(home.listingCount).toBe(listings.length);
+    expect(home.collectionCount).toBe(1);
     expect("listings" in home).toBe(false);
   });
 });

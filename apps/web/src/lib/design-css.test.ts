@@ -157,12 +157,12 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".kind-pool {")).toContain("var(--cardano)");
   });
 
-  it("sizes the hero canvas and fades its edges", () => {
-    expect(cssBlock(css, ".hero-stage {")).toContain("max-width: 100vw");
-    expect(cssBlock(css, ".hero-nexus {")).toContain("min-height: 24rem");
-    expect(css).toContain("transparent 0%, #000 4%, #000 96%, transparent 100%");
-    expect(css).toContain("transparent 0%, #000 12%, #000 90%, transparent 100%");
-    expect(css).toContain("@media (min-width: 768px)");
+  it("marquees the hero venue banner with edge fades", () => {
+    expect(cssBlock(css, ".hero-venue-banner {")).toContain("overflow: hidden");
+    expect(cssBlock(css, ".hero-venue-banner-track {")).toContain(
+      "animation: hero-venue-marquee",
+    );
+    expect(css).toContain("@keyframes hero-venue-marquee");
   });
 
   it("snaps the sold carousel and hides its scrollbar", () => {
