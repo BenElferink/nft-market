@@ -63,7 +63,7 @@ export default async function HomePage() {
           {SITE_BLURB}
         </p>
         <div className="mt-6 flex flex-wrap gap-2">
-          <Link href="/collections" className="btn-primary px-4 py-2 text-sm">
+          <Link href="/collections" prefetch className="btn-primary px-4 py-2 text-sm">
             Collections
           </Link>
           <ActivityToggle className="btn-ghost px-4 py-2 text-sm" />

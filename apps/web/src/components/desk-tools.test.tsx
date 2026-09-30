@@ -6,8 +6,22 @@ import { SearchField, SortDirToggle, ToolSelect } from "./desk-tools";
 afterEach(cleanup);
 
 describe("CopyButton", () => {
-  it("copies and flashes Copied", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
+  function stubExecCommand(ok: boolean): void {
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValue(ok),
+    });
+  }
+
+  it("copies synchronously and flashes Copied", async () => {
+    const execCommand = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      writable: true,
+      value: execCommand,
+    });
+    const writeText = vi.fn();
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
@@ -16,11 +30,13 @@ describe("CopyButton", () => {
     const btn = screen.getByTestId("copy-policy-id");
     expect(btn).toHaveClass("btn-ghost", "text-[11px]");
     fireEvent.click(btn);
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("policy"));
-    expect(btn).toHaveTextContent("Copied");
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(writeText).not.toHaveBeenCalled();
+    await waitFor(() => expect(btn).toHaveTextContent("Copied"));
   });
 
   it("stays on Copy when the clipboard API rejects", async () => {
+    stubExecCommand(false);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
@@ -28,6 +44,29 @@ describe("CopyButton", () => {
     render(<CopyButton value="x" />);
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument());
+  });
+
+  it("ignores extra clicks while a copy is in flight", async () => {
+    let resolveWrite: (() => void) | undefined;
+    const writeText = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveWrite = resolve;
+        }),
+    );
+    stubExecCommand(false);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    render(<CopyButton value="policy" testId="copy-policy-id" />);
+    const btn = screen.getByTestId("copy-policy-id");
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    resolveWrite?.();
+    await waitFor(() => expect(btn).toHaveTextContent("Copied"));
   });
 });
 

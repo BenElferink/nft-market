@@ -29,7 +29,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className="hover:text-foreground"
+                prefetch
+                className="nav-link hover:text-foreground"
               >
                 {item.label}
               </Link>

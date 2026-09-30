@@ -119,6 +119,10 @@ html.dark {
     color: inherit;
     text-decoration: none;
   }
+  button,
+  a[href] {
+    touch-action: manipulation;
+  }
   button {
     cursor: pointer;
   }
@@ -946,6 +950,38 @@ html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
   -webkit-background-clip: text;
   color: transparent;
   animation: brand-shift 12s ease-in-out infinite;
+}
+
+.nav-progress {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 2px;
+  z-index: 100;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent) 35%,
+    var(--cardano) 65%,
+    transparent
+  );
+  background-size: 200% 100%;
+  animation: nav-progress-slide 0.9s ease-in-out infinite;
+}
+
+.nav-link:has([data-pending]) {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+@keyframes nav-progress-slide {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 .site-header {

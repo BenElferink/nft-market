@@ -8,6 +8,7 @@ import {
   THEME_STORAGE_KEY,
   themeBlockingScript,
 } from "@aggro/types";
+import { NavProgress } from "@/components/nav-progress";
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
 import { siteOrigin, siteUrl } from "@/lib/site";
@@ -25,8 +26,6 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
-export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   const origin = await siteOrigin();
@@ -82,7 +81,10 @@ function websiteJsonLd(origin: string): string {
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const catalog = await loadShellCatalog();
+  const [catalog, events] = await Promise.all([
+    loadShellCatalog(),
+    loadGlobalActivity(),
+  ]);
   const origin = await siteOrigin();
   const shell = catalogForShell(catalog);
   return (
@@ -103,7 +105,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         />
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
-        <Providers collections={shell.collections} events={await loadGlobalActivity()}>
+        <Providers collections={shell.collections} events={events}>
+          <NavProgress />
           <div className="site-content">
             <Shell>{children}</Shell>
 
