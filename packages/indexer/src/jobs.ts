@@ -36,7 +36,7 @@ import {
   claimPolicySync,
   clearCatalogAssetWindow,
   countDocs,
-  countLeasedPolicyShards,
+  canEnqueueDiscover,
   deleteListings,
   deleteOffers,
   detectPolicyStalls,
@@ -751,8 +751,7 @@ async function startChainRun(
   }
   let queued = 0;
   await detectPolicyStalls(chain, now);
-  const leasedShards = await countLeasedPolicyShards(chain, now);
-  if (leasedShards < POLICY_SHARD_COUNT) {
+  if (await canEnqueueDiscover(chain, now)) {
     const discoverState = await fetchMintDiscoverState(chain);
     await enqueueDiscoverMints(chain, runId, discoverState, enqueue, cronFlow);
     queued += 1;
@@ -1027,16 +1026,22 @@ async function discoverMints(
       .filter((policyId) => !byPolicy.has(policyId))
       .map((policyId) => ({ policyId, chain }));
     if (stubs.length) await ensureCollections(stubs);
-    const wake = policies.find((policyId) => byPolicy.get(policyId)?.assetsComplete !== true);
-    if (wake && job.cronFlow) {
-      const shard = await wakePolicyShard(chain, wake);
-      if (shard != null) {
+    if (job.cronFlow) {
+      const wokenShards = new Set<PolicyShard>();
+      for (const policyId of policies) {
+        if (wokenShards.size >= POLICY_SHARD_COUNT) break;
+        if (byPolicy.get(policyId)?.assetsComplete === true) continue;
+        const targetShard = policyShard(policyId);
+        if (wokenShards.has(targetShard)) continue;
+        const shard = await wakePolicyShard(chain, policyId);
+        if (shard == null) continue;
+        wokenShards.add(shard);
         await enqueuePolicySeek(
           chain,
           job.runId,
           shard,
           enqueue,
-          `wake:${mintDiscoverCursorKey(state)}`,
+          `wake:${mintDiscoverCursorKey(state)}:${policyId}`,
           undefined,
           job.cronFlow,
         );
@@ -1048,12 +1053,9 @@ async function discoverMints(
     await bumpRun(job.runId, { scanned: page.length }, undefined, chain, "chain");
     const nextState = nextMintDiscoverState(state, page.length);
     await persistMintDiscoverState(chain, nextState);
-    if (shouldSelfChainDiscover(page.length)) {
-      const leasedShards = await countLeasedPolicyShards(chain, Date.now());
-      if (leasedShards < POLICY_SHARD_COUNT) {
-        await enqueueDiscoverMints(chain, job.runId, nextState, enqueue, job.cronFlow);
-        queued += 1;
-      }
+    if (shouldSelfChainDiscover(page.length) && (await canEnqueueDiscover(chain, Date.now()))) {
+      await enqueueDiscoverMints(chain, job.runId, nextState, enqueue, job.cronFlow);
+      queued += 1;
     }
   }
   return { type: "discover-mints", runId: job.runId, scanned: page.length, queued };

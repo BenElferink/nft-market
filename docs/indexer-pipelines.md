@@ -72,7 +72,7 @@ flowchart TB
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
-| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards busy |
+| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards leased **or** all in idle cooldown |
 | **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | 1 watch address leased at a time; **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
@@ -85,7 +85,7 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `native_script_list` / `plutus_script_list` | 1000 rows | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when fewer than 4 policy shards hold a lease** |
+| Koios `native_script_list` / `plutus_script_list` | 1000 rows | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when `canEnqueueDiscover`** (fewer than 4 leases and at least one shard ready or orphan-resumable) |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
 | Kupo policy catalog window | **2M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg) | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
@@ -125,7 +125,7 @@ sequenceDiagram
     QD-->>QD: skip start (no mint/seek, no filler)
   else idle
     QD->>QD: bind chain run
-    QD->>QD: discover-mints (Koios script-list cursor, skip if all 4 shards busy)
+    QD->>QD: discover-mints (Koios script-list cursor, skip if canEnqueueDiscover false)
     QD->>QP: refresh-policies (per idle shard, max 4)
     QP->>QP: sync-policy (Kupo window)
     QP->>QP: sync-asset × N (one per incomplete unit)
@@ -146,7 +146,7 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | **Chain reads** | None |
 | **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover` (phase + offsets), `policyShardsReady` |
 | **DB writes** | `persistRun` / `bumpRun` on chain run (`cronFlow` only) |
-| **Enqueues** | `discover-mints` (unless all 4 policy shards leased), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
+| **Enqueues** | `discover-mints` (unless `canEnqueueDiscover` false), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
 
 #### `discover-mints` → `chain-indexer-discover`
 
@@ -155,7 +155,7 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (`limit=1000`, phase-specific offset) — one page |
 | **DB reads** | `fetchChainRun`, `fetchCollectionsByIds` |
 | **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverState`, `bumpRun` |
-| **Enqueues** | Next `discover-mints` if page length ≥ 1000 **and** fewer than 4 policy shards hold a lease; optional `refresh-policies` wake |
+| **Enqueues** | Next `discover-mints` if page length ≥ 1000 **and** `canEnqueueDiscover`; up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
 
 Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
 
@@ -165,7 +165,7 @@ Script-list pagination: empty native page advances to plutus; empty plutus page 
 | --- | --- |
 | **Chain reads** | **Kupo** tip slot only (`kupoTipSlot`) |
 | **DB reads** | Policy shard state, up to **8 × 30** collection docs (`fetchCollectionPage`), held collection if lease active |
-| **DB writes** | `claimPolicySync`, `idlePolicyShard` (15m sleep when nothing to sync) |
+| **DB writes** | `claimPolicySync`, `idlePolicyShard` (15m sleep when any shard leased; 5m when all idle) |
 | **Enqueues** | Exactly **one** `sync-policy`, or `refresh-policies` seek |
 
 Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off.

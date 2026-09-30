@@ -36,8 +36,10 @@ import {
   type MarketWindowState,
   type PolicyShard,
   LEASE_MS,
+  POLICY_SHARD_COUNT,
   SHARD_IDLE_MS,
   advanceDiscover,
+  shardIdleMs,
   advanceMarket,
   claimDiscover,
   claimMarketIndependent,
@@ -2671,6 +2673,28 @@ export async function countLeasedPolicyShards(
   return shards.filter((row) => row.leaseUntil > now).length;
 }
 
+/** Gate mint discover when policy shards cannot accept handoff (all leased or all in idle cooldown). */
+export function canEnqueueDiscoverFromState(
+  shards: PolicyShardState[],
+  now: number,
+): boolean {
+  const leased = shards.filter((row) => row.leaseUntil > now).length;
+  if (leased >= POLICY_SHARD_COUNT) return false;
+  const ready = shards.filter(
+    (row) => row.leaseUntil <= now && row.idleUntil <= now,
+  ).length;
+  if (ready > 0) return true;
+  return countOrphanedPolicyShards(shards, now) > 0;
+}
+
+export async function canEnqueueDiscover(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<boolean> {
+  const shards = await loadShards(chain);
+  return canEnqueueDiscoverFromState(shards, now);
+}
+
 /** Release a shard lease when policy sync has not progressed for too long. */
 export const POLICY_STALL_MS = 2 * 60 * 60 * 1000;
 
@@ -2816,6 +2840,8 @@ export async function idlePolicyShard(
   shard: PolicyShard,
   now = Date.now(),
 ): Promise<void> {
+  const leasedCount = await countLeasedPolicyShards(chain, now);
+  const idleMs = shardIdleMs(leasedCount);
   await withShards(chain, (shards) => {
     const next = shards.slice();
     next[shard] = {
@@ -2823,7 +2849,7 @@ export async function idlePolicyShard(
       after: shardScanStart(shard),
       currentPolicy: undefined,
       leaseUntil: 0,
-      idleUntil: now + SHARD_IDLE_MS,
+      idleUntil: now + idleMs,
     };
     return { shards: next, result: undefined };
   });

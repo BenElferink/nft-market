@@ -24,6 +24,11 @@ export const MARKET_FILL_DELAY_SECONDS = 60;
 export const POLICY_SEEK_PAGE = 30;
 export const SHARD_IDLE_MS = 15 * 60_000;
 
+/** Shorter cooldown when no shard holds a lease — refresh re-seeks sooner after wrap-with-no-work. */
+export function shardIdleMs(activeLeases: number): number {
+  return activeLeases === 0 ? SHARD_IDLE_MS / 3 : SHARD_IDLE_MS;
+}
+
 /** Matches per scan-listing worker message during venue listings fan-out. */
 export const SCAN_LISTING_BATCH_SIZE = 12;
 /** Datum resolution concurrency inside a batched scan-listing worker. */
