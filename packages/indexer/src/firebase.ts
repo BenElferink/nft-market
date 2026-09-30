@@ -48,8 +48,10 @@ import {
   marketIndexerInProcess,
   POLICY_SHARDS,
   policyShard,
+  releaseMarketStallsFromState,
   restartMarketIfIdle,
   shardScanStart,
+  type MarketStallReport,
 } from "./schedule.ts";
 import { marketWatchAddresses } from "./config.ts";
 import { mergeHomeRollups } from "./home.ts";
@@ -2456,11 +2458,15 @@ export async function beginMarketWindow(
   chain: ChainId,
   address: string,
   window: MarketWindowState,
+  now = Date.now(),
 ): Promise<void> {
   await withDiscover(chain, (map) => {
     const row = map[address] ?? emptyAddr();
     return {
-      map: { ...map, [address]: { ...row, marketWindow: window } },
+      map: {
+        ...map,
+        [address]: { ...row, marketWindow: window, marketUpdatedAt: now },
+      },
       result: undefined,
     };
   });
@@ -2474,6 +2480,7 @@ type MarketWindowFinish = {
 export async function finishMarketWindowUnit(
   chain: ChainId,
   address: string,
+  now = Date.now(),
 ): Promise<MarketWindowFinish> {
   return withDiscover<MarketWindowFinish>(chain, (map) => {
     const row = map[address];
@@ -2486,12 +2493,15 @@ export async function finishMarketWindowUnit(
     if (nextPending <= 0) {
       const { marketWindow: _drop, ...rest } = row;
       return {
-        map: { ...map, [address]: rest },
+        map: { ...map, [address]: { ...rest, marketUpdatedAt: now } },
         result: { remaining: 0, window: { ...window, pending: 0 } },
       };
     }
     return {
-      map: { ...map, [address]: { ...row, marketWindow: window } },
+      map: {
+        ...map,
+        [address]: { ...row, marketWindow: window, marketUpdatedAt: now },
+      },
       result: { remaining: nextPending, window },
     };
   });
@@ -2575,6 +2585,27 @@ export async function prepareMarketWork(
     next = restartMarketIfIdle(addresses, next);
     return { map: next, result: undefined };
   });
+}
+
+export async function detectMarketStalls(
+  chain: ChainId,
+  addresses: string[],
+  now = Date.now(),
+): Promise<MarketStallReport> {
+  const report = await withDiscover(chain, (map) => {
+    const { map: next, report: stallReport } = releaseMarketStallsFromState(
+      addresses,
+      map,
+      now,
+    );
+    return { map: next, result: stallReport };
+  });
+  if (report.released > 0) {
+    console.warn(
+      `[indexer] chain=${chain} releasedMarketStalls=${report.released} addresses=${report.addresses.join(",")}`,
+    );
+  }
+  return report;
 }
 
 export async function claimMarketWork(

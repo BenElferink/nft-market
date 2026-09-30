@@ -293,6 +293,10 @@ stateDiagram-v2
 
 Several venues may sit at `listings` (or other in-progress phases) in Firestore simultaneously; the filler resumes the earliest stalled walk instead of claiming new `wait` venues while tier A is non-empty. `beginMarketCursor` **heal** (expired lease + stored cursor) still re-enqueues the coordinator for that address and complements resume-first claiming.
 
+#### Stale market lease heal (`detectMarketStalls`)
+
+`market-start` and `kickMarketIfIdle` call `detectMarketStalls` before claiming. When a watch address holds `marketLeaseUntil > now`, has no `marketWindow.pending`, and no cursor/window progress for **`MARKET_STALL_MS`** (~12 min, `LEASE_MS × 4`), the lease is cleared (`marketLeaseUntil = 0`) so resume-first claim can reclaim the venue. Progress is tracked on `addresses[addr].marketUpdatedAt` (bumped on claim, cursor advance, and window fan-out/finish).
+
 ### Job reference
 
 #### `market-start` → `market-indexer`
@@ -415,6 +419,7 @@ Collection-desk **Re-sync** enqueues `sync-policy` + `sync-market-policy` **with
 | Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy`. Do **not** reset chain cursors. |
 | Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. If still stuck **> 30 min** after deploy, run `reset-chain-indexer.ts --apply`. |
 | Market: many venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Deploy resume-first claiming, then `reset-market-indexer.ts --apply` (sets venues to `wait`; cursors optional — reset to `1` for clean re-walk). |
+| Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** after deploy / queue loss | `detectMarketStalls` on filler tick releases lease; resume-first reclaim follows. |
 | Market cron always `{ skipped }` after dead queue consumers | `reset-market-indexer.ts --apply` |
 | Chain cron always `{ skipped }` after dead queue consumers | `reset-chain-indexer.ts --apply` |
 | Pause / release leases only | `pause-indexer.ts` |

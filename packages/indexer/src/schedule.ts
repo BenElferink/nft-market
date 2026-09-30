@@ -15,6 +15,8 @@ export const MARKET_SLOT_WINDOW = DISCOVER_SLOT_WINDOW;
 export const POLICY_SLOT_WINDOW = 2_000_000;
 
 export const LEASE_MS = 3 * 60_000;
+/** Release a venue lease when cursor/window progress stalls longer than four renewals. */
+export const MARKET_STALL_MS = LEASE_MS * 4;
 /** Short enough that a lost message can be requeued by the next filler, long enough to cover retries. */
 export const MESSAGE_RETENTION_SECONDS = 20 * 60;
 /** Chain catalog filler — OK to idle between Koios/Kupo walks. */
@@ -68,6 +70,8 @@ export type AddrCursor = {
   market: "wait" | MarketKind | "done";
   marketCursor: number;
   marketLeaseUntil: number;
+  /** Last market cursor/window progress — used for stale-lease heal. */
+  marketUpdatedAt?: number;
   marketWindow?: MarketWindowState;
 };
 
@@ -357,6 +361,7 @@ export function claimMarketIndependent(
   const updated = { ...next[address]! };
   updated.market = kind;
   updated.marketLeaseUntil = now + LEASE_MS;
+  updated.marketUpdatedAt = now;
   if (row.market === "wait") {
     updated.marketCursor = row.marketCursor || 1;
   }
@@ -383,6 +388,7 @@ export function advanceMarket(
   if (!caughtUp) {
     updated.marketCursor = nextCursor;
     updated.marketLeaseUntil = now + LEASE_MS;
+    updated.marketUpdatedAt = now;
     next[address] = updated;
     return { map: next, next: { address, kind, cursor: nextCursor } };
   }
@@ -390,6 +396,7 @@ export function advanceMarket(
     updated.market = "sales";
     updated.marketCursor = 1;
     updated.marketLeaseUntil = now + LEASE_MS;
+    updated.marketUpdatedAt = now;
     next[address] = updated;
     return { map: next, next: { address, kind: "sales", cursor: 1 } };
   }
@@ -397,11 +404,13 @@ export function advanceMarket(
     updated.market = "activity";
     updated.marketCursor = 1;
     updated.marketLeaseUntil = now + LEASE_MS;
+    updated.marketUpdatedAt = now;
     next[address] = updated;
     return { map: next, next: { address, kind: "activity", cursor: 1 } };
   }
   updated.market = "done";
   updated.marketLeaseUntil = 0;
+  updated.marketUpdatedAt = now;
   next[address] = updated;
   const claimed = claimMarketIndependent(addresses, next, now);
   return { map: claimed.map, next: claimed.claimed ?? undefined };
@@ -409,4 +418,53 @@ export function advanceMarket(
 
 function cloneAddrs(map: Record<string, AddrCursor>): Record<string, AddrCursor> {
   return Object.fromEntries(Object.entries(map).map(([key, row]) => [key, { ...row }]));
+}
+
+const ACTIVE_MARKET_PHASES = new Set<MarketKind>(["listings", "sales", "activity"]);
+
+function marketProgressAt(row: AddrCursor, now: number): number {
+  if (row.marketUpdatedAt) return row.marketUpdatedAt;
+  if ((row.marketLeaseUntil ?? 0) > now) return row.marketLeaseUntil - LEASE_MS;
+  return 0;
+}
+
+/** True when a venue holds a lease with no in-flight window and no recent cursor progress. */
+export function isMarketAddressStalled(row: AddrCursor, now: number): boolean {
+  if (!ACTIVE_MARKET_PHASES.has(row.market as MarketKind)) return false;
+  if ((row.marketLeaseUntil ?? 0) <= now) return false;
+  if ((row.marketWindow?.pending ?? 0) > 0) return false;
+  const progressAt = marketProgressAt(row, now);
+  if (progressAt <= 0) return false;
+  return now - progressAt > MARKET_STALL_MS;
+}
+
+export type MarketStallReport = {
+  released: number;
+  addresses: string[];
+};
+
+/** Clear stale market leases so resume-first claim can reclaim the venue. */
+export function releaseMarketStallsFromState(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+): { map: Record<string, AddrCursor>; report: MarketStallReport } {
+  const next = cloneAddrs(map);
+  const released: string[] = [];
+  for (const address of addresses) {
+    let row = next[address];
+    if (!row) continue;
+    if (
+      !row.marketUpdatedAt &&
+      ACTIVE_MARKET_PHASES.has(row.market as MarketKind) &&
+      (row.marketLeaseUntil ?? 0) > now
+    ) {
+      row = { ...row, marketUpdatedAt: row.marketLeaseUntil - LEASE_MS };
+      next[address] = row;
+    }
+    if (!isMarketAddressStalled(row, now)) continue;
+    next[address] = { ...row, marketLeaseUntil: 0 };
+    released.push(address);
+  }
+  return { map: next, report: { released: released.length, addresses: released } };
 }

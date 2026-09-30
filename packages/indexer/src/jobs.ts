@@ -39,6 +39,7 @@ import {
   canEnqueueDiscover,
   deleteListings,
   deleteOffers,
+  detectMarketStalls,
   detectPolicyStalls,
   emptyIndexCursor,
   ensureCollections,
@@ -823,6 +824,7 @@ async function startMarketRun(
       await bumpRun(runId, {}, undefined, chain, "market");
     }
     await prepareMarketWork(chain, addresses, now);
+    await detectMarketStalls(chain, addresses, now);
   }
   let queued = 0;
   const market = cronFlow ? await claimMarketWork(chain, addresses, now) : null;
@@ -904,6 +906,7 @@ async function kickMarketIfIdle(
   if (!addresses.length) return false;
   const now = Date.now();
   await prepareMarketWork(chain, addresses, now);
+  await detectMarketStalls(chain, addresses, now);
   const market = await claimMarketWork(chain, addresses, now);
   if (!market) return false;
   await enqueueMarket(chain, runId, market, enqueue, cronFlow);
