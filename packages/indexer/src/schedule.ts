@@ -346,6 +346,7 @@ export function claimMarketIndependent(
   if (!address) return { map, claimed: null };
 
   const row = map[address]!;
+  if (row.market === "done") return { map, claimed: null };
   const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
   const next = cloneAddrs(map);
   const updated = { ...next[address]! };
