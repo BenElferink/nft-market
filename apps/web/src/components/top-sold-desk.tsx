@@ -3,17 +3,12 @@
 import Link from "next/link";
 import type { Sale } from "@aggro/types";
 import { VENUE_LABEL, assetPath, matchesChain } from "@aggro/types";
-import { formatAda, formatAgo } from "@aggro/tx";
+import { formatAda } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
-import { ChainBadge, ListingBadges } from "@/components/venue-badge";
+import { ChainListQuote, SoldAgoQuote, soldAgoLabel } from "@/components/ranked-list-quote";
+import { ListingBadges } from "@/components/venue-badge";
 import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
-
-function soldLabel(soldAt: string): string {
-  const at = Date.parse(soldAt);
-  if (!Number.isFinite(at)) return "recently";
-  return formatAgo(at);
-}
 
 function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showChain: boolean }) {
   return (
@@ -40,7 +35,7 @@ function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showCha
         className="px-3 pb-3 text-[11px] uppercase tracking-[0.12em] text-muted"
         suppressHydrationWarning
       >
-        Sold {soldLabel(sale.soldAt)}
+        Sold {soldAgoLabel(sale.soldAt)}
       </p>
     </Link>
   );
@@ -53,7 +48,7 @@ function SaleListRow({ sale, rank, showChain }: { sale: Sale; rank: number; show
       data-testid="sale-row"
       className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
     >
-      <span className={`w-6 shrink-0 text-xs tabular ${rankClass(rank - 1)}`}>{rank}</span>
+      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>{rank}</span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} />
       </span>
@@ -63,11 +58,9 @@ function SaleListRow({ sale, rank, showChain }: { sale: Sale; rank: number; show
           {formatAda(sale.priceLovelace, sale.chain)} • {VENUE_LABEL[sale.venue]}
         </span>
       </span>
-      <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-        {showChain ? <ChainBadge chain={sale.chain} /> : null}
-        <span className="chip tabular" data-testid="sale-sold-at" suppressHydrationWarning>
-          {soldLabel(sale.soldAt)}
-        </span>
+      <span className="flex shrink-0 items-stretch gap-1.5">
+        <SoldAgoQuote soldAt={sale.soldAt} />
+        {showChain ? <ChainListQuote chain={sale.chain} /> : null}
       </span>
     </Link>
   );

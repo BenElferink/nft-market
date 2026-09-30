@@ -81,8 +81,11 @@ describe("TopSoldDesk", () => {
     expect(screen.getByTestId("top-sold-list")).toBeInTheDocument();
     expect(screen.queryByTestId("top-sold-carousel")).not.toBeInTheDocument();
     expect(screen.queryByTestId("listing-badges")).not.toBeInTheDocument();
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getByTestId("sale-sold-at")).toHaveClass("chip", "tabular");
+    expect(screen.getByTestId("chain-list-quote")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("sale-sold-at")).toHaveClass("ranked-list-quote");
+    expect(screen.getByTestId("sale-sold-at").querySelector(".ranked-list-quote-label")).toHaveTextContent(
+      "Sold",
+    );
     expect(screen.getByText("₳210 • Aggro")).toHaveClass("text-muted");
 
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));

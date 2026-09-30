@@ -100,7 +100,7 @@ export default async function HomePage() {
       </HeroBand>
 
       <HomePageFeeds>
-        <TopSoldDesk windows={windows} />
+        <TopSoldDesk windows={windows} defaultView="list" />
 
         <TopCollectionsDesk
           windows={collectionWindows}

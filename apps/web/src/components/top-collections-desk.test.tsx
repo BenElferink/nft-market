@@ -75,6 +75,8 @@ describe("TopCollectionsDesk", () => {
     fireEvent.click(screen.getByRole("radio", { name: "List" }));
     expect(screen.getByTestId("top-collections-list")).toBeInTheDocument();
     expect(screen.queryByTestId("top-collections-carousel")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("chain-list-quote")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("top-collections-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));

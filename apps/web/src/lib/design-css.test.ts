@@ -157,6 +157,12 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".kind-pool {")).toContain("var(--cardano)");
   });
 
+  it("styles ranked list quote boxes for chain and sold time", () => {
+    expect(cssBlock(css, ".ranked-list-quote {")).toContain("background: var(--glass)");
+    expect(cssBlock(css, ".ranked-list-quote-chain-cardano {")).toContain("var(--cardano)");
+    expect(css).toContain(".ranked-list-quote-chain-midnight");
+  });
+
   it("masks chain marks with foreground so icons follow the theme", () => {
     expect(cssBlock(css, ".chain-mark {")).toContain("background-color: var(--foreground)");
     expect(cssBlock(css, ".chain-mark {")).toContain("mask-image: var(--chain-mark-src)");

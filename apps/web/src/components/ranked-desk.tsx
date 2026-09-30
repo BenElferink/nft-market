@@ -26,9 +26,7 @@ export function rangePhrase(days: FeedRange): string {
   return "the last 90 days";
 }
 
-export function rankClass(index: number): string {
-  if (index === 0) return "text-accent";
-  if (index === 1) return "text-cardano";
+export function rankClass(): string {
   return "text-muted";
 }
 

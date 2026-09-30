@@ -11,6 +11,7 @@ import { compactNumber } from "@aggro/tx";
 import type { RankedCollection } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
 import { CollectionQuotes } from "@/components/collection-quotes";
+import { ChainListQuote } from "@/components/ranked-list-quote";
 import { ChainBadge } from "@/components/venue-badge";
 import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
@@ -101,7 +102,7 @@ function CollectionListRow({
       data-testid="collection-row"
       className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
     >
-      <span className={`w-6 shrink-0 text-xs tabular ${rankClass(rank - 1)}`}>{rank}</span>
+      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>{rank}</span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
         <NftMedia
           seed={collection.policyId}
@@ -118,8 +119,7 @@ function CollectionListRow({
           {compactNumber(row.salesCount)} {row.salesCount === 1 ? "sale" : "sales"}
         </span>
       </span>
-      <span className="flex shrink-0 items-center gap-2">
-        {showChain ? <ChainBadge chain={collection.chain} /> : null}
+      <span className="flex shrink-0 items-stretch gap-1.5">
         <span className="w-[min(100%,18rem)]">
           <CollectionQuotes
             collection={collection}
@@ -127,6 +127,7 @@ function CollectionListRow({
             showRoyalty={false}
           />
         </span>
+        {showChain ? <ChainListQuote chain={collection.chain} /> : null}
       </span>
     </Link>
   );

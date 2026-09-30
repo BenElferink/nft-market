@@ -42,7 +42,7 @@ function renderHomeDesk(windows: Record<1 | 7 | 30 | 90, RankedCollection[]>) {
 }
 
 describe("TopCollectionsDesk on home", () => {
-  it("shows an empty range copy and tints the #1 rank", () => {
+  it("shows an empty range copy and keeps list ranks neutral", () => {
     const { rerender } = renderHomeDesk({ 1: [], 7: [], 30: [], 90: [] });
     expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
     rerender(
@@ -61,8 +61,8 @@ describe("TopCollectionsDesk on home", () => {
       />,
     );
     const ranks = screen.getAllByTestId("collection-row").map((node) => node.querySelector(".tabular"));
-    expect(ranks[0]).toHaveClass("text-accent");
-    expect(ranks[1]).toHaveClass("text-cardano");
+    expect(ranks[0]).toHaveClass("text-muted");
+    expect(ranks[1]).toHaveClass("text-muted");
     expect(screen.getByText("Heroes")).toHaveClass("truncate");
     fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     expect(screen.getByTestId("home-collections-filters-drawer")).toBeInTheDocument();
@@ -105,18 +105,18 @@ describe("TopCollectionsDesk on home", () => {
     expect(screen.queryByText(/assets/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/bid/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/pool/i)).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getAllByTestId("chain-list-quote")[0]).toHaveAttribute("data-chain", "cardano");
     expect(
-      screen.getAllByTestId("collection-quotes")[0]?.parentElement?.previousElementSibling,
-    ).toHaveAttribute("data-testid", "chain-badge");
+      screen.getAllByTestId("collection-quotes")[0]?.parentElement?.nextElementSibling,
+    ).toHaveAttribute("data-testid", "chain-list-quote");
     fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chain-list-quote")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-all"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getAllByTestId("chain-list-quote")[0]).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByText("Relics")).not.toBeInTheDocument();
     expect(screen.queryByText("5 sales")).not.toBeInTheDocument();
 
@@ -130,7 +130,7 @@ describe("TopCollectionsDesk on home", () => {
     expect(screen.getByText("Top 10 by volume in the last 7 days.")).toBeInTheDocument();
   });
 
-  it("tints the top two ranks and empties quietly", () => {
+  it("keeps list ranks neutral and empties quietly", () => {
     const { rerender } = renderHomeDesk({
       1: [row("Heroes", "aa", 1, "1"), row("Ion", "cc", 1, "1"), row("Relics", "bb", 1, "1")],
       7: [],
@@ -138,8 +138,8 @@ describe("TopCollectionsDesk on home", () => {
       90: [],
     });
     const ranks = screen.getAllByTestId("collection-row").map((rowNode) => rowNode.querySelector(".w-6"));
-    expect(ranks[0]).toHaveClass("text-accent");
-    expect(ranks[1]).toHaveClass("text-cardano");
+    expect(ranks[0]).toHaveClass("text-muted");
+    expect(ranks[1]).toHaveClass("text-muted");
     expect(ranks[2]).toHaveClass("text-muted");
     expect(screen.getByText("Heroes")).toHaveClass("truncate");
     rerender(

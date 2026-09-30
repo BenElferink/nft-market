@@ -97,7 +97,7 @@ test("aggregated home lists venues", async ({ page }) => {
     page.getByTestId("home-activity").getByTestId("activity-feed"),
   ).toBeVisible();
   await expect(page.getByTestId("top-sold")).toBeVisible();
-  await expect(page.getByTestId("top-sold-carousel")).toBeVisible();
+  await expect(page.getByTestId("top-sold-list")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Top collections" }),
   ).toBeVisible();
@@ -123,7 +123,6 @@ test("aggregated home lists venues", async ({ page }) => {
   await expect(
     page.getByText(/top 10 unique sales by price in the last 7 days/i),
   ).toBeVisible();
-  await expect(page.getByTestId("top-sold-list")).toHaveCount(0);
   await expect(page.getByTestId("home-collections-list")).toBeVisible();
   await expect(
     page
