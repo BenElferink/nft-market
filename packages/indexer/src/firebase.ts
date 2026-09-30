@@ -2605,6 +2605,36 @@ export async function countLeasedPolicyShards(
 /** Release a shard lease when policy sync has not progressed for too long. */
 export const POLICY_STALL_MS = 2 * 60 * 60 * 1000;
 
+export type PolicyShardState = {
+  after?: string;
+  leaseUntil: number;
+  idleUntil: number;
+  currentPolicy?: string;
+};
+
+/** Orphan: currentPolicy set but lease expired (queue failure / 429 tail). */
+export function isOrphanedPolicyShard(state: PolicyShardState, now: number): boolean {
+  return Boolean(state.currentPolicy && state.leaseUntil <= now && state.idleUntil <= now);
+}
+
+export function countOrphanedPolicyShards(shards: PolicyShardState[], now: number): number {
+  return shards.filter((row) => isOrphanedPolicyShard(row, now)).length;
+}
+
+export function isChainIndexerBlockedFromState(
+  shards: PolicyShardState[],
+  discoverRows: { leaseUntil: number }[],
+  now: number,
+): boolean {
+  if (shards.some((row) => row.leaseUntil > now || row.idleUntil > now)) return true;
+  return discoverRows.some((row) => row.leaseUntil > now);
+}
+
+export type PolicyStallReport = {
+  released: number;
+  orphaned: number;
+};
+
 export async function releaseStalledPolicyShard(
   chain: ChainId,
   shard: PolicyShard,
@@ -2621,12 +2651,23 @@ export async function releaseStalledPolicyShard(
   return true;
 }
 
-export async function detectPolicyStalls(chain: ChainId, now = Date.now()): Promise<number> {
+export async function detectPolicyStalls(
+  chain: ChainId,
+  now = Date.now(),
+): Promise<PolicyStallReport> {
+  const shards = await loadShards(chain);
   let released = 0;
+  let orphaned = 0;
   for (const shard of POLICY_SHARDS) {
     if (await releaseStalledPolicyShard(chain, shard, now)) released += 1;
+    if (isOrphanedPolicyShard(shards[shard]!, now)) orphaned += 1;
   }
-  return released;
+  if (orphaned > 0) {
+    console.warn(
+      `[indexer] chain=${chain} orphanedPolicyShards=${orphaned} (currentPolicy set, lease expired; refresh-policies will resume)`,
+    );
+  }
+  return { released, orphaned };
 }
 
 /** One sync per shard. Fails when another policy already holds the lease. */
@@ -2897,18 +2938,8 @@ export async function isChainIndexerBlocked(
   now = Date.now(),
 ): Promise<boolean> {
   const shards = await loadShards(resolveChain(chain));
-  if (
-    shards.some(
-      (row) =>
-        row.leaseUntil > now ||
-        row.idleUntil > now ||
-        Boolean(row.currentPolicy),
-    )
-  ) {
-    return true;
-  }
   const map = await readDiscoverAddresses(chain);
-  return Object.values(map).some((row) => row.leaseUntil > now);
+  return isChainIndexerBlockedFromState(shards, Object.values(map), now);
 }
 
 /**

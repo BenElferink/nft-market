@@ -62,8 +62,40 @@ describe("Koios asset metadata", () => {
     expect(found.get(`${other}${assetName}`)?.meta.name).toBe("One");
   });
 
-  it("throws when Koios is unavailable so the job retries", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("busy", { status: 429 })));
-    await expect(fetchKoiosMetadata([unit], { NEXT_PUBLIC_NETWORK: "mainnet" })).rejects.toThrow(/429/);
+  it("throws when Koios stays rate-limited after bounded backoff retries", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response("busy", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = expect(fetchKoiosMetadata([unit], { NEXT_PUBLIC_NETWORK: "mainnet" })).rejects.toThrow(/429/);
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    vi.useRealTimers();
+  });
+
+  it("retries Koios 429 with backoff and succeeds on a later attempt", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("busy", { status: 429 }))
+      .mockResolvedValueOnce(new Response("busy", { status: 429 }))
+      .mockResolvedValueOnce(
+        Response.json([
+          {
+            policy_id: policy,
+            asset_name: assetName,
+            minting_tx_metadata: {
+              "721": { [policy]: { HoC000: { name: "After retry", image: "ipfs://QmRetry" } } },
+            },
+          },
+        ]),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = fetchKoiosMetadata([unit], { NEXT_PUBLIC_NETWORK: "mainnet" });
+    await vi.runAllTimersAsync();
+    const found = await pending;
+    expect(found.get(unit)?.meta.name).toBe("After retry");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 });

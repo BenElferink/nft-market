@@ -6,6 +6,7 @@ import {
   claimMarketIndependent,
   discoverCandidates,
   emptyAddr,
+  pickMarketClaim,
   ensureMarketAddresses,
   FILL_DELAY_SECONDS,
   indexerTopic,
@@ -219,5 +220,61 @@ describe("discover pool", () => {
     expect(handoff.next).toEqual({ address: "b", kind: "listings", cursor: 1 });
     expect(handoff.map.a?.market).toBe("done");
     expect(handoff.map.b?.market).toBe("listings");
+  });
+});
+
+describe("pickMarketClaim resume-first", () => {
+  const now = 1_000_000;
+
+  it("prefers in-progress listings over wait venues regardless of cursor", () => {
+    const map = {
+      stalled: { ...emptyAddr(), market: "listings" as const, marketCursor: 14_000_000 },
+      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w3: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w4: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w5: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+    };
+    expect(pickMarketClaim(Object.keys(map), map, now)).toBe("stalled");
+    const claimed = claimMarketIndependent(Object.keys(map), map, now);
+    expect(claimed.claimed).toEqual({ address: "stalled", kind: "listings", cursor: 14_000_000 });
+  });
+
+  it("prefers in-progress sales over wait venues", () => {
+    const map = {
+      salesVenue: { ...emptyAddr(), market: "sales" as const, marketCursor: 1 },
+      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+    };
+    expect(pickMarketClaim(["salesVenue", "w1", "w2"], map, now)).toBe("salesVenue");
+  });
+
+  it("returns null when any watch address holds an active lease", () => {
+    const map = {
+      busy: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+    };
+    expect(pickMarketClaim(["busy", "w1", "w2"], map, now)).toBeNull();
+    expect(claimMarketIndependent(["busy", "w1", "w2"], map, now).claimed).toBeNull();
+  });
+
+  it("claims lowest-cursor wait venue when all are waiting", () => {
+    const map = {
+      c: { ...emptyAddr(), market: "wait" as const, marketCursor: 5 },
+      a: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      b: { ...emptyAddr(), market: "wait" as const, marketCursor: 3 },
+    };
+    expect(pickMarketClaim(["c", "a", "b"], map, now)).toBe("a");
+    const claimed = claimMarketIndependent(["c", "a", "b"], map, now);
+    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
+  });
+
+  it("prefers listings over sales when both are in progress", () => {
+    const map = {
+      salesVenue: { ...emptyAddr(), market: "sales" as const, marketCursor: 1 },
+      listingsVenue: { ...emptyAddr(), market: "listings" as const, marketCursor: 24_000_000 },
+    };
+    expect(pickMarketClaim(["salesVenue", "listingsVenue"], map, now)).toBe("listingsVenue");
   });
 });

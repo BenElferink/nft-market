@@ -1043,7 +1043,7 @@ async function refreshPolicies(
   const now = Date.now();
   await detectPolicyStalls(chain, now);
   const state = await readPolicyShard(chain, shard);
-  if (state.currentPolicy && state.leaseUntil > now) {
+  if (state.currentPolicy) {
     const held = await fetchCollection(state.currentPolicy, chain);
     const heldCursor = held?.catalogCursorSlot;
     const heldAfter = heldCursor && heldCursor > 0 ? heldCursor : undefined;

@@ -5,6 +5,8 @@ import type { AssetMetadata } from "./metadata.ts";
 
 const KOIOS_BATCH = 50;
 const KOIOS_MS = 25_000;
+/** Initial try plus one retry after each delay (1s, 2s, 4s). */
+const KOIOS_429_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 export type KoiosAssetMeta = {
   meta: AssetMetadata;
@@ -67,19 +69,7 @@ async function fetchKoiosBatch(url: string, units: string[]): Promise<KoiosAsset
   const body = {
     _asset_list: units.map((unit) => [unit.slice(0, 56), unit.slice(56)]),
   };
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(KOIOS_MS),
-    });
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : "failed";
-    throw new Error(`Koios asset_info ${reason}`);
-  }
+  const res = await fetchKoiosPost(url, body, "Koios asset_info");
   if (!res.ok) throw new Error(`Koios asset_info ${res.status}`);
   const json: unknown = await res.json();
   if (!Array.isArray(json)) throw new Error("Koios asset_info invalid");
@@ -112,21 +102,36 @@ export async function fetchPolicyLocks(
 }
 
 async function fetchKoiosJson<T>(url: string, body: unknown): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(KOIOS_MS),
-    });
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : "failed";
-    throw new Error(`Koios ${reason}`);
-  }
+  const res = await fetchKoiosPost(url, body, "Koios");
   if (!res.ok) throw new Error(`Koios ${res.status}`);
   const json: unknown = await res.json();
   if (!Array.isArray(json)) throw new Error("Koios invalid");
   return json as T;
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchKoiosPost(url: string, body: unknown, label: string): Promise<Response> {
+  const maxAttempts = 1 + KOIOS_429_RETRY_DELAYS_MS.length;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await sleepMs(KOIOS_429_RETRY_DELAYS_MS[attempt - 1]!);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        signal: AbortSignal.timeout(KOIOS_MS),
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "failed";
+      throw new Error(`${label} ${reason}`);
+    }
+    if (res.status === 429 && attempt < maxAttempts - 1) continue;
+    return res;
+  }
+  throw new Error(`${label} 429`);
 }

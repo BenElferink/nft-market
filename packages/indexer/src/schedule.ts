@@ -284,34 +284,78 @@ export function restartMarketIfIdle(
   return next;
 }
 
+export const MARKET_PHASE_PRIORITY: Record<MarketKind | "wait" | "done", number> = {
+  listings: 0,
+  sales: 1,
+  activity: 2,
+  wait: 3,
+  done: 99,
+};
+
+function compareMarketClaim(
+  left: string,
+  right: string,
+  map: Record<string, AddrCursor>,
+  usePhasePriority: boolean,
+): number {
+  const leftRow = map[left]!;
+  const rightRow = map[right]!;
+  if (usePhasePriority) {
+    const leftPhase = leftRow.market as MarketKind;
+    const rightPhase = rightRow.market as MarketKind;
+    const byPhase = MARKET_PHASE_PRIORITY[leftPhase] - MARKET_PHASE_PRIORITY[rightPhase];
+    if (byPhase !== 0) return byPhase;
+  }
+  const byCursor = (leftRow.marketCursor ?? 1) - (rightRow.marketCursor ?? 1);
+  if (byCursor !== 0) return byCursor;
+  return left.localeCompare(right);
+}
+
+/** Pick the next market address: in-progress phases before wait, then cursor asc. */
+export function pickMarketClaim(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+): string | null {
+  if (addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now)) {
+    return null;
+  }
+
+  const inProgress: string[] = [];
+  const waiting: string[] = [];
+  for (const address of addresses) {
+    const row = map[address];
+    if (!row || row.market === "done") continue;
+    if (row.market === "wait") waiting.push(address);
+    else inProgress.push(address);
+  }
+
+  const pickBest = (candidates: string[], usePhasePriority: boolean): string | undefined =>
+    [...candidates].sort((left, right) => compareMarketClaim(left, right, map, usePhasePriority))[0];
+
+  return pickBest(inProgress, true) ?? pickBest(waiting, false) ?? null;
+}
+
 /** Claim the next market step. Independent of chain discover progress. */
 export function claimMarketIndependent(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now: number,
 ): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
-  if (addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now)) {
-    return { map, claimed: null };
+  const address = pickMarketClaim(addresses, map, now);
+  if (!address) return { map, claimed: null };
+
+  const row = map[address]!;
+  const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
+  const next = cloneAddrs(map);
+  const updated = { ...next[address]! };
+  updated.market = kind;
+  updated.marketLeaseUntil = now + LEASE_MS;
+  if (row.market === "wait") {
+    updated.marketCursor = row.marketCursor || 1;
   }
-  const sorted = [...addresses].sort((left, right) => {
-    const byCursor = (map[left]?.marketCursor ?? 1) - (map[right]?.marketCursor ?? 1);
-    return byCursor !== 0 ? byCursor : left.localeCompare(right);
-  });
-  for (const address of sorted) {
-    const row = map[address];
-    if (!row || row.market === "done") continue;
-    const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
-    const next = cloneAddrs(map);
-    const updated = { ...next[address]! };
-    updated.market = kind;
-    updated.marketLeaseUntil = now + LEASE_MS;
-    if (row.market === "wait") {
-      updated.marketCursor = row.marketCursor || 1;
-    }
-    next[address] = updated;
-    return { map: next, claimed: { address, kind, cursor: updated.marketCursor } };
-  }
-  return { map, claimed: null };
+  next[address] = updated;
+  return { map: next, claimed: { address, kind, cursor: updated.marketCursor } };
 }
 
 export function advanceMarket(

@@ -73,7 +73,7 @@ flowchart TB
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
 | **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards busy |
-| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | 1 watch address at a time (`wait → claim → listings → sales → activity → done`) |
+| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | 1 watch address leased at a time; **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
 
@@ -168,7 +168,15 @@ Script-list pagination: empty native page advances to plutus; empty plutus page 
 | **DB writes** | `claimPolicySync`, `idlePolicyShard` (15m sleep when nothing to sync) |
 | **Enqueues** | Exactly **one** `sync-policy`, or `refresh-policies` seek |
 
-Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off. When a shard lease is held but the collection still has `syncStatus: queued/processing`, it **re-enqueues `sync-policy`** instead of returning idle. Stalled shards (no catalog progress for 2h) release their lease via `detectPolicyStalls`.
+Does **not** fetch blockchain lists itself — it only chooses the next policy and hands off.
+
+**Resume held policy:** when a shard has `currentPolicy` set (active lease or **orphan** — see below), `refresh-policies` re-enqueues **`sync-policy`** at the collection’s `catalogCursorSlot` instead of seeking a new policy.
+
+**Stall release:** `detectPolicyStalls` runs at the start of each `refresh-policies` and `chain-start`. Shards with an **active lease** and no catalog progress for **2 hours** (`POLICY_STALL_MS`) while `syncStatus` is `queued`/`processing` release their lease via `releaseStalledPolicyShard`.
+
+**Orphan recovery:** when `sync-policy` / `sync-asset` fails (e.g. Koios/Kupo **429**), the shard lease expires but `currentPolicy` can remain set. That is an **orphan** (`currentPolicy` + `leaseUntil <= now` + `idleUntil <= now`). Orphans are counted and logged by `detectPolicyStalls`; the pointer is **not** cleared. The next `refresh-policies` on that shard re-enqueues `sync-policy` for the held policy — no manual `reset-chain-indexer` required. Seek for a new policy only runs when `currentPolicy` is unset.
+
+**Blocked vs orphan:** `isChainIndexerBlocked` (monitor `blocked`) is true only for **active** shard leases, shard `idleUntil`, or catalog discover leases — a stale `currentPolicy` alone does **not** block.
 
 #### `sync-policy` → `chain-indexer-policy` (window coordinator)
 
@@ -274,6 +282,16 @@ stateDiagram-v2
 ```
 
 `prepareMarketWork` only ensures discover rows exist — it does **not** bulk-promote venues from `wait` to `listings`. Only **one** watch address holds `marketLeaseUntil` at a time (lease gate scoped to watch addresses only). Phase handoffs call `kickMarketIfIdle` when a venue completes listings or sales and internal claim fails. Cursor for the active step lives in `index/{chain}-discover.addresses[addr].marketCursor`.
+
+#### Resume-first claiming (`pickMarketClaim`)
+
+`claimMarketWork` → `claimMarketIndependent` → `pickMarketClaim` in [`schedule.ts`](../packages/indexer/src/schedule.ts). Claim order:
+
+1. **Lease gate:** if any watch address has `marketLeaseUntil > now`, return null (unchanged).
+2. **Tier A — in progress:** prefer venues already at `listings`, `sales`, or `activity` over `wait`. Among in-progress venues: phase priority `listings` → `sales` → `activity`, then lowest `marketCursor`, then address `localeCompare`.
+3. **Tier B — wait:** only when no in-progress venue exists. Pick lowest `marketCursor`, then address; promote `wait → listings` on claim (existing behavior).
+
+Several venues may sit at `listings` (or other in-progress phases) in Firestore simultaneously; the filler resumes the earliest stalled walk instead of claiming new `wait` venues while tier A is non-empty. `beginMarketCursor` **heal** (expired lease + stored cursor) still re-enqueues the coordinator for that address and complements resume-first claiming.
 
 ### Job reference
 
@@ -392,10 +410,13 @@ Collection-desk **Re-sync** enqueues `sync-policy` + `sync-market-policy` **with
 
 ## Recovery scripts
 
-| Symptom | Script |
+| Symptom | Action |
 | ------- | ------ |
-| Market cron always `{ skipped }` after dead queue consumers | `pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply` |
-| Chain cron always `{ skipped }` after dead queue consumers | `pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply` |
-| Pause / release leases only | `pnpm exec tsx packages/indexer/src/pause-indexer.ts` |
+| Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy`. Do **not** reset chain cursors. |
+| Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. If still stuck **> 30 min** after deploy, run `reset-chain-indexer.ts --apply`. |
+| Market: many venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Deploy resume-first claiming, then `reset-market-indexer.ts --apply` (sets venues to `wait`; cursors optional — reset to `1` for clean re-walk). |
+| Market cron always `{ skipped }` after dead queue consumers | `reset-market-indexer.ts --apply` |
+| Chain cron always `{ skipped }` after dead queue consumers | `reset-chain-indexer.ts --apply` |
+| Pause / release leases only | `pause-indexer.ts` |
 
-See [indexer-pause.md](./indexer-pause.md).
+Orphan shard recovery preserves mint-discover offsets, policy seek cursors (`after`), and per-collection `catalogCursorSlot`. Market reset does **not** bump `queueGeneration`. See [indexer-pause.md](./indexer-pause.md) for the full resume checklist.
