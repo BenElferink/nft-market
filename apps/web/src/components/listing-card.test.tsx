@@ -35,10 +35,7 @@ describe("ListingCard", () => {
       </ToastProvider>,
     );
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("NFT");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveClass("chip");
-    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-cardano");
-    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-down");
+    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
     expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
     expect(screen.getByTestId("listing-badges").parentElement).toHaveClass("absolute", "right-2", "top-2");
@@ -71,7 +68,7 @@ describe("ListingCard", () => {
     );
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("NFT");
+    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
   });
 
   it("truncates an oversized name and badges a burned listing", () => {

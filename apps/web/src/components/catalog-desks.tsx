@@ -130,9 +130,13 @@ export function ListingExplorer({
 export function CollectionExplorer({
   collections,
   mintImages = {},
+  title = "All collections",
+  description = "Search and sort the full catalog.",
 }: {
   collections: CollectionRecord[];
   mintImages?: Record<string, string>;
+  title?: string;
+  description?: string;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<CollectionSort>("volume");
@@ -155,19 +159,21 @@ export function CollectionExplorer({
   );
 
   return (
-    <div className="space-y-4">
-      <DeskTools
-        query={query}
-        onQuery={setQuery}
-        placeholder="Search collections"
-        actions={
+    <section data-testid="all-collections" className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+          <p className="mt-1 max-w-lg text-sm text-muted">{description}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <FilterButton
             onClick={() => setFiltersOpen(true)}
             activeCount={activeFilters}
             testId="collection-filters-open"
           />
-        }
-      />
+        </div>
+      </div>
+      <DeskTools query={query} onQuery={setQuery} placeholder="Search collections" />
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
@@ -206,6 +212,7 @@ export function CollectionExplorer({
         getKey={(collection) => collection.policyId}
         estimateRowHeight={280}
         columns={{ min: 2, mid: 3, max: 4 }}
+        fill
         empty={<p className="text-sm text-muted">No collections match.</p>}
         render={(collection) => (
           <CollectionCard
@@ -215,7 +222,7 @@ export function CollectionExplorer({
           />
         )}
       />
-    </div>
+    </section>
   );
 }
 

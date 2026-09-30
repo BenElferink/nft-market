@@ -10,7 +10,7 @@ import {
 import { formatAda } from "@aggro/tx";
 import { SITE_BLURB, SITE_HEADLINE } from "@aggro/types";
 import { HeroBand } from "@/components/hero-band";
-import { HomeCollectionsDesk } from "@/components/home-collections-desk";
+import { TopCollectionsDesk } from "@/components/top-collections-desk";
 import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
@@ -77,7 +77,15 @@ export default async function HomePage() {
       <HomePageFeeds>
         <TopSoldDesk windows={windows} />
 
-        <HomeCollectionsDesk windows={collectionWindows} mintImages={mintImages} />
+        <TopCollectionsDesk
+          windows={collectionWindows}
+          mintImages={mintImages}
+          defaultView="list"
+          showAllLink
+          testId="collection-discovery"
+          filterTestIdPrefix="home-collections"
+          listTestId="home-collections-list"
+        />
 
         <HomeLiveListings />
       </HomePageFeeds>

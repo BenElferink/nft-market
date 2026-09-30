@@ -33,8 +33,8 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(origin),
     applicationName: SITE_NAME,
     title: {
-      default: `${SITE_NAME} · ${SITE_HEADLINE}`,
-      template: `%s · ${SITE_NAME}`,
+      default: `${SITE_NAME} • ${SITE_HEADLINE}`,
+      template: `%s • ${SITE_NAME}`,
     },
     description: SITE_DESCRIPTION,
     keywords: [
@@ -56,12 +56,12 @@ export async function generateMetadata(): Promise<Metadata> {
       locale: "en_US",
       url: await siteUrl("/"),
       siteName: SITE_NAME,
-      title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+      title: `${SITE_NAME} • ${SITE_HEADLINE}`,
       description: SITE_DESCRIPTION,
     },
     twitter: {
       card: "summary_large_image",
-      title: `${SITE_NAME} · ${SITE_HEADLINE}`,
+      title: `${SITE_NAME} • ${SITE_HEADLINE}`,
       description: SITE_DESCRIPTION,
     },
     robots: { index: true, follow: true },

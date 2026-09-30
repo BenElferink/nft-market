@@ -141,7 +141,7 @@ export function FeeBreakdown({
   return (
     <details data-testid="fee-breakdown" className="glass rounded-2xl p-3 text-sm" open={open}>
       <summary className="cursor-pointer list-none font-semibold tracking-tight">
-        Transaction breakdown · {intent.description}
+        Transaction breakdown • {intent.description}
       </summary>
       {body}
     </details>

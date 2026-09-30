@@ -46,6 +46,8 @@ describe("TopSoldDesk", () => {
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
     expect(screen.getByTestId("sale-sold-at")).toHaveClass("uppercase", "text-muted");
     expect(screen.getByTestId("sale-sold-at")).toHaveTextContent(/ago$/);
+    expect(screen.queryByTestId("sale-price-quote")).not.toBeInTheDocument();
+    expect(screen.getByText("₳210")).toHaveClass("tabular");
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     expect(screen.getByTestId("top-sold-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
@@ -73,14 +75,21 @@ describe("TopSoldDesk", () => {
     expect(screen.getByText("Top 10 unique sales by price in the last 24 hours.")).toBeInTheDocument();
     expect(screen.getByText("Delta")).toBeInTheDocument();
     expect(screen.queryByText("Charlie")).not.toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "List" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Carousel" })).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByTestId("top-sold-list")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "List" }));
+    expect(screen.getByTestId("top-sold-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("top-sold-carousel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("listing-badges")).not.toBeInTheDocument();
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("sale-sold-at")).toHaveClass("chip", "tabular");
+    expect(screen.getByText("₳210 • Aggro")).toHaveClass("text-muted");
 
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Charlie")).toBeInTheDocument();
-    expect(screen.getByTestId("top-sold-carousel")).toBeInTheDocument();
+    expect(screen.getByTestId("top-sold-list")).toBeInTheDocument();
     expect(screen.getByText("Top 10 unique sales by price in the last 7 days.")).toBeInTheDocument();
   });
 

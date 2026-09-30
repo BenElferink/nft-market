@@ -96,8 +96,8 @@ export function OfferDepthChart({
         {count > 0 ? (
           <p className="text-xs text-muted">
             {count} bid{count === 1 ? "" : "s"}
-            {best ? ` · best ${money(best.priceLovelace)}` : ""}
-            {total ? ` · ${money(total)} total` : ""}
+            {best ? ` • best ${money(best.priceLovelace)}` : ""}
+            {total ? ` • ${money(total)} total` : ""}
           </p>
         ) : null}
       </div>
@@ -208,8 +208,8 @@ export function OfferDepthChart({
                 data-tone={atFloor ? "up" : "down"}
               >
                 <title>
-                  {money(point.level.priceLovelace)} · {point.level.count} bid
-                  {point.level.count === 1 ? "" : "s"} · {money(point.level.cumulativeLovelace)} at or better
+                  {money(point.level.priceLovelace)} • {point.level.count} bid
+                  {point.level.count === 1 ? "" : "s"} • {money(point.level.cumulativeLovelace)} at or better
                 </title>
               </circle>
             );

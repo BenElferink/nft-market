@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { HomePageFeeds } from "./home-page-feeds";
 import { TopSoldDesk } from "./top-sold-desk";
-import { HomeCollectionsDesk } from "./home-collections-desk";
+import { TopCollectionsDesk } from "./top-collections-desk";
 import { ListingExplorer } from "./catalog-desks";
 import type { Sale } from "@aggro/types";
 
@@ -31,7 +31,13 @@ describe("HomePageFeeds", () => {
     render(
       <HomePageFeeds>
         <TopSoldDesk windows={{ ...emptyWindows, 1: [sale("Delta", "delta", "1", 3)] }} />
-        <HomeCollectionsDesk windows={emptyWindows} />
+        <TopCollectionsDesk
+          windows={emptyWindows}
+          defaultView="list"
+          testId="collection-discovery"
+          filterTestIdPrefix="home-collections"
+          listTestId="home-collections-list"
+        />
         <ListingExplorer listings={[]} tools={false} title="Live listings" />
       </HomePageFeeds>,
     );

@@ -98,12 +98,12 @@ describe("CollectionQuotes", () => {
     const assets = quotes.querySelector("[data-quote=assets]") as HTMLElement;
     expect(assets.querySelectorAll("p")).toHaveLength(2);
     expect(assets).toHaveTextContent("3");
-    expect(within(assets).getByText("CIP-68 · 6 on-chain")).toHaveClass(
+    expect(within(assets).getByText("CIP-68 • 6 on-chain")).toHaveClass(
       "truncate",
     );
     expect(assets.querySelector("p:last-child")).toHaveAttribute(
       "title",
-      "3 · CIP-68 · 6 on-chain",
+      "3 • CIP-68 • 6 on-chain",
     );
     expect(quotes.querySelector("[data-quote=first-mint]")).toBeNull();
     expect(quotes.querySelector("[data-quote=last-mint]")).toBeNull();

@@ -59,14 +59,13 @@ test.describe("page geometry", () => {
 
   test("collections catalog is a search-first desk with chain filters", async ({ page }) => {
     await openDesign(page, "/collections");
-    await expect(page.getByRole("heading", { name: "Collections" })).toBeVisible();
-    await expect(page.getByText("Catalog")).toHaveCSS("text-transform", "uppercase");
+    await expect(page.getByTestId("top-collections-carousel")).toHaveClass(/sale-carousel/);
+    await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
     await expect(page.getByTestId("chain-filter")).toBeVisible();
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
     await expect(page.getByTestId("chain-badge").first()).toHaveAttribute("data-chain", "cardano");
-    await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
-    const quotes = page.getByTestId("collection-quotes").first();
+    const quotes = page.getByTestId("virtual-grid").getByTestId("collection-quotes").first();
     const box = await quotes.boundingBox();
     expect(box?.width).toBeGreaterThan(120);
     await expect(quotes.locator("[data-quote=floor]")).toBeVisible();
@@ -90,7 +89,7 @@ test.describe("page geometry", () => {
     const identity = page.getByTestId("asset-identity-badges");
     const listing = page.getByTestId("asset-listing");
     await expect(identity.getByTestId("chain-badge")).toHaveText("Cardano");
-    await expect(identity.getByTestId("asset-kind-badge")).toHaveText("NFT");
+    await expect(identity.getByTestId("asset-kind-badge")).toHaveCount(0);
     await expect(listing.getByTestId("venue-badge")).toBeVisible();
     await expect(listing.getByTestId("chain-badge")).toHaveCount(0);
     await expect(listing.getByTestId("asset-kind-badge")).toHaveCount(0);

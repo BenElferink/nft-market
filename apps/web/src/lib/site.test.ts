@@ -8,10 +8,10 @@ describe("site metadata", () => {
     expect(await siteUrl("/collections")).toMatch(/\/collections$/);
     const home = await pageMetadata({});
     expect(home.description).toBe(SITE_DESCRIPTION);
-    expect(home.openGraph?.title).toBe(`${SITE_NAME} · ${SITE_HEADLINE}`);
+    expect(home.openGraph?.title).toBe(`${SITE_NAME} • ${SITE_HEADLINE}`);
     const asset = await pageMetadata({ title: "Alpha", path: "/asset/u" });
     expect(asset.title).toBe("Alpha");
-    expect(asset.openGraph?.title).toBe(`Alpha · ${SITE_NAME}`);
+    expect(asset.openGraph?.title).toBe(`Alpha • ${SITE_NAME}`);
     expect(asset.twitter?.card).toBe("summary_large_image");
     const collections = await pageMetadata({ title: "Collections", path: "/collections" });
     expect(collections.twitter?.card).toBe("summary_large_image");

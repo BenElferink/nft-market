@@ -485,7 +485,7 @@ export function WalletButton() {
           }}
         >
           <span className="inline-block h-2 w-2 rounded-full bg-cardano pulse-dot" />
-          {session.displayName} · {shortAddr(session.address ?? "")}
+          {session.displayName} • {shortAddr(session.address ?? "")}
         </button>
         {menu && menuPos
           ? createPortal(

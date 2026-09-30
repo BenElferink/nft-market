@@ -2,6 +2,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useViewportFillHeight } from "@/lib/viewport-fill-height";
 
 const VIEWPORT = { width: 1280, height: 720 };
 const GRID_HEIGHT = "min(70dvh, 52rem)";
@@ -42,6 +43,7 @@ export function VirtualGrid<T>({
   columns = { min: 2, mid: 3, max: 4 },
   empty,
   height = GRID_HEIGHT,
+  fill = false,
 }: {
   items: T[];
   getKey: (item: T) => string;
@@ -50,9 +52,16 @@ export function VirtualGrid<T>({
   columns?: { min: number; mid: number; max: number };
   empty?: ReactNode;
   height?: string;
+  fill?: boolean;
 }) {
   const cols = useColumnCount(columns.min, columns.mid, columns.max);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const fillHeight = useViewportFillHeight(scrollerRef, fill);
+  const resolvedHeight = fill
+    ? fillHeight != null
+      ? `${fillHeight}px`
+      : GRID_HEIGHT
+    : height;
   const rows = Math.max(Math.ceil(items.length / cols), 0);
   // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
   const virtualizer = useVirtualizer({
@@ -71,7 +80,7 @@ export function VirtualGrid<T>({
     for (const node of root.querySelectorAll<HTMLElement>("[data-index]")) {
       virtualizer.measureElement(node);
     }
-  }, [cols, virtualizer]);
+  }, [cols, virtualizer, fillHeight]);
 
   if (items.length === 0) return <>{empty}</>;
 
@@ -88,7 +97,7 @@ export function VirtualGrid<T>({
       data-total={items.length}
       data-mounted={mounted}
       className="overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
-      style={{ height }}
+      style={{ height: resolvedHeight }}
     >
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualRows.map((row) => {

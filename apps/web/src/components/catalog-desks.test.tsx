@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AssetExplorer, CollectionExplorer, ListingExplorer } from "./catalog-desks";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
@@ -55,13 +55,19 @@ describe("CollectionExplorer", () => {
     fireEvent.click(screen.getByTestId("collection-sort"));
     expect(screen.getAllByRole("option").map((node) => node.textContent)).toEqual(["Volume", "Floor", "Name"]);
     fireEvent.click(screen.getByTestId("collection-sort"));
-    const titles = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
+    const titles = within(screen.getByTestId("virtual-grid"))
+      .getAllByRole("heading", { level: 2 })
+      .map((node) => node.textContent);
     expect(titles[0]).toBe("High vol");
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
-    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)[0]).toBe("Low vol");
+    expect(
+      within(screen.getByTestId("virtual-grid"))
+        .getAllByRole("heading", { level: 2 })
+        .map((node) => node.textContent)[0],
+    ).toBe("Low vol");
     fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
     fireEvent.click(screen.getByTestId("collection-policy-filter"));
     fireEvent.click(screen.getByRole("option", { name: "Open" }));
@@ -149,7 +155,9 @@ describe("CollectionExplorer", () => {
     expect(Number(grid.getAttribute("data-total"))).toBe(80);
     expect(mounted).toBeGreaterThan(0);
     expect(mounted).toBeLessThan(80);
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(mounted);
+    expect(within(screen.getByTestId("virtual-grid")).getAllByRole("heading", { level: 2 })).toHaveLength(
+      mounted,
+    );
   });
 });
 

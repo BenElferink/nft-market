@@ -108,9 +108,9 @@ export function CollectionQuotes({
     collection.chain,
   );
   const royalty = royaltyLabel(collection.royaltyBps);
-  const assetsHint = cip68 ? `CIP-68 · ${compactNumber(onChain)} on-chain` : "";
+  const assetsHint = cip68 ? `CIP-68 • ${compactNumber(onChain)} on-chain` : "";
   const assetsText = assetsHint
-    ? `${compactNumber(nfts)} · ${assetsHint}`
+    ? `${compactNumber(nfts)} • ${assetsHint}`
     : compactNumber(nfts);
   const policyText =
     collection.policyLocked == null

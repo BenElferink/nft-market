@@ -66,8 +66,8 @@ export async function pageMetadata({
   images?: string[];
 }): Promise<Metadata> {
   const branded = title
-    ? `${title} · ${SITE_NAME}`
-    : `${SITE_NAME} · ${SITE_HEADLINE}`;
+    ? `${title} • ${SITE_NAME}`
+    : `${SITE_NAME} • ${SITE_HEADLINE}`;
   const url = path ? await siteUrl(path) : undefined;
   const ogImages = images?.map((image) => ({ url: image }));
   return {

@@ -34,16 +34,12 @@ describe("VenueBadge", () => {
 });
 
 describe("AssetKindBadge", () => {
-  it("badges NFT, token, and burned with a neutral chip", () => {
+  it("hides NFT and badges token and burned with a neutral chip", () => {
     const { rerender } = render(<AssetKindBadge />);
-    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "nft");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("NFT");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveClass("chip");
-    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-cardano");
-    expect(screen.getByTestId("asset-kind-badge")).not.toHaveClass("chip-down");
+    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
 
     rerender(<AssetKindBadge quantity="1" />);
-    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "nft");
+    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
 
     rerender(<AssetKindBadge quantity="2" />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "token");
@@ -54,11 +50,11 @@ describe("AssetKindBadge", () => {
     rerender(<AssetKindBadge quantity="1000000" />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "token");
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("title", "Quantity 1000000");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token · 1000000");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token • 1000000");
 
     rerender(<AssetKindBadge quantity="1500000" decimals={6} />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("title", "Quantity 1.5");
-    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token · 1.5");
+    expect(screen.getByTestId("asset-kind-badge")).toHaveTextContent("Token • 1.5");
 
     rerender(<AssetKindBadge quantity="0" />);
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "burned");
@@ -110,9 +106,8 @@ describe("ListingBadges", () => {
     expect(kids[1]).toHaveAttribute("data-testid", "venue-badge");
     expect(kids[1]).toHaveClass("chip");
     expect(kids[1]).not.toHaveClass("chip-cardano");
-    expect(kids[2]).toHaveAttribute("data-testid", "asset-kind-badge");
-    expect(kids[2]).toHaveClass("chip");
-    expect(kids[2]).not.toHaveClass("chip-cardano");
+    expect(kids).toHaveLength(2);
+    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
   });
 
   it("can stack down the top-right of a card", () => {

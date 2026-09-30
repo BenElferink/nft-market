@@ -229,7 +229,7 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(
     page.getByTestId("asset-listing").getByTestId("venue-badge"),
   ).toHaveText("JPG Store");
-  await expect(page.getByTestId("asset-kind-badge")).toHaveText("NFT");
+  await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
   await expect(page.getByTestId("asset-owner")).toHaveText("addr1q9p…tazkyh");
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
   await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);

@@ -32,6 +32,7 @@ export function VenueBadge({ venue }: { venue: Venue }) {
 
 export function AssetKindBadge({ quantity, decimals }: { quantity?: string; decimals?: number }) {
   const kind = assetKindFromQuantity(quantity);
+  if (kind === "nft") return null;
   const qty = parseAssetQuantity(quantity);
   const formatted =
     kind === "token" ? formatTokenAmount(qty, tokenDecimalsOrDefault(decimals)) : undefined;
@@ -42,7 +43,7 @@ export function AssetKindBadge({ quantity, decimals }: { quantity?: string; deci
       title={formatted ? `Quantity ${formatted}` : undefined}
       className="chip"
     >
-      {kind === "token" && formatted ? `${assetKindLabel(kind)} · ${formatted}` : assetKindLabel(kind)}
+      {kind === "token" && formatted ? `${assetKindLabel(kind)} • ${formatted}` : assetKindLabel(kind)}
     </span>
   );
 }

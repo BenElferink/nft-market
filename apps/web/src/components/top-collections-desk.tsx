@@ -1,0 +1,198 @@
+"use client";
+
+import Link from "next/link";
+import {
+  collectionMediaLocked,
+  collectionMediaRef,
+  collectionPath,
+  matchesChain,
+} from "@aggro/types";
+import { compactNumber } from "@aggro/tx";
+import type { RankedCollection } from "@/lib/catalog-types";
+import { NftMedia } from "@/components/nft-media";
+import { CollectionQuotes } from "@/components/collection-quotes";
+import { ChainBadge } from "@/components/venue-badge";
+import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
+import type { FeedRange } from "@/components/home-feed-filters";
+
+function CollectionCarouselTile({
+  row,
+  rank,
+  showChain,
+  mintImage,
+}: {
+  row: RankedCollection;
+  rank: number;
+  showChain: boolean;
+  mintImage?: string;
+}) {
+  const { collection } = row;
+  const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
+  const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);
+  const logo = collectionMediaRef(collection.logo, mintImage, mediaOptions);
+
+  return (
+    <Link
+      href={collectionPath(collection.policyId, collection.chain)}
+      data-testid="collection-carousel-card"
+      className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
+    >
+      <div className="relative aspect-[16/10]">
+        <NftMedia
+          seed={`${collection.policyId}-banner`}
+          name={collection.title}
+          image={banner}
+          kind="banner"
+        />
+        <span className="absolute left-2 top-2 z-10">
+          <span className="chip chip-accent tabular">#{rank}</span>
+        </span>
+        {showChain ? (
+          <span className="absolute right-2 top-2 z-10">
+            <ChainBadge chain={collection.chain} />
+          </span>
+        ) : null}
+      </div>
+      <div className="px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg border border-border">
+            <NftMedia
+              seed={collection.policyId}
+              name={`${collection.title} logo`}
+              image={logo}
+              kind="logo"
+            />
+          </div>
+          <span className="min-w-0 truncate text-sm font-semibold tracking-tight">
+            {collection.title}
+          </span>
+        </div>
+        <p className="mt-1 text-[11px] uppercase tracking-[0.12em] text-muted">
+          {compactNumber(row.salesCount)} {row.salesCount === 1 ? "sale" : "sales"}
+        </p>
+        <div className="mt-2">
+          <CollectionQuotes
+            collection={collection}
+            volumeLovelace={row.volumeLovelace}
+            showRoyalty={false}
+          />
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function CollectionListRow({
+  row,
+  rank,
+  showChain,
+  mintImage,
+}: {
+  row: RankedCollection;
+  rank: number;
+  showChain: boolean;
+  mintImage?: string;
+}) {
+  const { collection } = row;
+
+  return (
+    <Link
+      href={collectionPath(collection.policyId, collection.chain)}
+      data-testid="collection-row"
+      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
+    >
+      <span className={`w-6 shrink-0 text-xs tabular ${rankClass(rank - 1)}`}>{rank}</span>
+      <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
+        <NftMedia
+          seed={collection.policyId}
+          name={`${collection.title} logo`}
+          image={collectionMediaRef(collection.logo, mintImage, {
+            mediaOwnerSet: collectionMediaLocked(collection),
+          })}
+          kind="logo"
+        />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block min-w-0 truncate text-sm font-medium">{collection.title}</span>
+        <span className="text-[11px] uppercase tracking-[0.12em] text-muted">
+          {compactNumber(row.salesCount)} {row.salesCount === 1 ? "sale" : "sales"}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-2">
+        {showChain ? <ChainBadge chain={collection.chain} /> : null}
+        <span className="w-[min(100%,18rem)]">
+          <CollectionQuotes
+            collection={collection}
+            volumeLovelace={row.volumeLovelace}
+            showRoyalty={false}
+          />
+        </span>
+      </span>
+    </Link>
+  );
+}
+
+export function TopCollectionsDesk({
+  windows,
+  mintImages = {},
+  defaultView = "carousel",
+  showAllLink = false,
+  testId = "top-collections",
+  filterTestIdPrefix = "top-collections",
+  listTestId,
+  carouselTestId,
+}: {
+  windows: Record<FeedRange, RankedCollection[]>;
+  mintImages?: Record<string, string>;
+  defaultView?: RankedViewMode;
+  showAllLink?: boolean;
+  testId?: string;
+  filterTestIdPrefix?: string;
+  listTestId?: string;
+  carouselTestId?: string;
+}) {
+  return (
+    <RankedDesk
+      testId={testId}
+      title="Top collections"
+      describeRange={(range) => `Top 10 by volume in ${rangePhrase(range)}.`}
+      windows={windows}
+      defaultView={defaultView}
+      filterItem={(row, chain) => matchesChain(row.collection.chain, chain)}
+      getKey={(row) => row.collection.policyId}
+      emptyMessage="No collections sold in this range."
+      filterTestIdPrefix={filterTestIdPrefix}
+      listTestId={listTestId}
+      carouselTestId={carouselTestId}
+      carouselStepLabels={{ prev: "Previous collections", next: "Next collections" }}
+      headerExtra={
+        showAllLink ? (
+          <>
+            <Link href="/collections" className="text-sm text-muted hover:text-foreground sm:hidden">
+              All
+            </Link>
+            <Link href="/collections" className="hidden text-sm text-muted hover:text-foreground sm:inline">
+              All
+            </Link>
+          </>
+        ) : undefined
+      }
+      renderCarousel={(row, index, { showChain }) => (
+        <CollectionCarouselTile
+          row={row}
+          rank={index + 1}
+          showChain={showChain}
+          mintImage={mintImages[row.collection.policyId]}
+        />
+      )}
+      renderListRow={(row, index, { showChain }) => (
+        <CollectionListRow
+          row={row}
+          rank={index + 1}
+          showChain={showChain}
+          mintImage={mintImages[row.collection.policyId]}
+        />
+      )}
+    />
+  );
+}
