@@ -34,6 +34,7 @@ export {
   releaseIndexerLocks,
   fetchRun,
   isChainIndexerInProcess,
+  isMarketIndexerAtCapacity,
   isMarketIndexerInProcess,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
@@ -47,6 +48,8 @@ export {
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
   indexerTopic,
+  MARKET_PARALLEL,
+  marketIndexerAtCapacity,
   marketIndexerInProcess,
 } from "./schedule.ts";
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";

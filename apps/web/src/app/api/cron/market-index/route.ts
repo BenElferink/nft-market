@@ -1,7 +1,7 @@
 import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
 import {
-  isMarketIndexerInProcess,
+  isMarketIndexerAtCapacity,
   MARKET_FILL_DELAY_SECONDS,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   const skipped: string[] = [];
   for (const chain of LIVE_CHAINS) {
     const addresses = chain === "cardano" ? marketWatchAddresses() : [];
-    if (addresses.length && (await isMarketIndexerInProcess(chain, addresses))) {
+    if (addresses.length && (await isMarketIndexerAtCapacity(chain, addresses))) {
       skipped.push(chain);
       continue;
     }

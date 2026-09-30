@@ -55,7 +55,7 @@ import {
   fetchSalesByPolicy,
   finishCatalogAssetUnit,
   finishCollectionSync,
-  isMarketIndexerInProcess,
+  isMarketIndexerAtCapacity,
   markCollectionSyncProcessing,
   fetchIndexCursor,
   fetchListingDocs,
@@ -779,7 +779,7 @@ async function startMarketRun(
   if (!addresses.length) return { type: "market-start", queued: 0 };
   const now = Date.now();
   const current = await fetchMarketRun(chain);
-  if (cronFlow && (await isMarketIndexerInProcess(chain, addresses, now))) {
+  if (cronFlow && (await isMarketIndexerAtCapacity(chain, addresses, now))) {
     const skipRunId = generationRunId(current, MARKET_QUEUE_GENERATION) ?? current?.runId;
     const bucket = Math.floor(now / (MARKET_FILL_DELAY_SECONDS * 1000));
     await enqueue(
@@ -827,8 +827,8 @@ async function startMarketRun(
     await detectMarketStalls(chain, addresses, now);
   }
   let queued = 0;
-  const market = cronFlow ? await claimMarketWork(chain, addresses, now) : null;
-  if (market) {
+  const markets = cronFlow ? await claimMarketWork(chain, addresses, now) : [];
+  for (const market of markets) {
     await enqueueMarket(chain, runId, market, enqueue, cronFlow);
     queued += 1;
   }
@@ -900,17 +900,19 @@ async function kickMarketIfIdle(
   runId: string,
   enqueue: Enqueue,
   cronFlow?: boolean,
-): Promise<boolean> {
-  if (!cronFlow) return false;
+): Promise<number> {
+  if (!cronFlow) return 0;
   const addresses = chain === "cardano" ? marketWatchAddresses() : [];
-  if (!addresses.length) return false;
+  if (!addresses.length) return 0;
   const now = Date.now();
   await prepareMarketWork(chain, addresses, now);
   await detectMarketStalls(chain, addresses, now);
-  const market = await claimMarketWork(chain, addresses, now);
-  if (!market) return false;
-  await enqueueMarket(chain, runId, market, enqueue, cronFlow);
-  return true;
+  const markets = await claimMarketWork(chain, addresses, now);
+  if (!markets.length) return 0;
+  for (const market of markets) {
+    await enqueueMarket(chain, runId, market, enqueue, cronFlow);
+  }
+  return markets.length;
 }
 
 async function enqueueMarket(

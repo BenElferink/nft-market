@@ -6,8 +6,8 @@ export const MARKET_QUEUE_GENERATION = "market-v1";
 export const DISCOVER_PARALLEL = 2;
 /** One in-flight policy sync per shard. Shards split the policy id space. */
 export const POLICY_SHARD_COUNT = 4;
-/** One market address (listings, then sales, then activity) at a time. */
-export const MARKET_PARALLEL = 1;
+/** How many watch addresses may walk Kupo at once (listings, sales, activity). */
+export const MARKET_PARALLEL = 2;
 
 /** Slot span of one discover or market message. Small enough to finish before the function timeout. */
 export const DISCOVER_SLOT_WINDOW = 2_000_000;
@@ -261,18 +261,44 @@ export function ensureMarketAddresses(
   return changed ? next : map;
 }
 
+function marketVenueActive(row: AddrCursor | undefined, now: number): boolean {
+  if (!row) return false;
+  if ((row.marketLeaseUntil ?? 0) > now) return true;
+  return (row.marketWindow?.pending ?? 0) > 0;
+}
+
+export function countActiveMarketLeases(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+): number {
+  return addresses.filter((address) => (map[address]?.marketLeaseUntil ?? 0) > now).length;
+}
+
+export function countActiveMarketVenues(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+): number {
+  return addresses.filter((address) => marketVenueActive(map[address], now)).length;
+}
+
 /** True while a venue holds an active lease or has in-flight window workers. */
 export function marketIndexerInProcess(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now = Date.now(),
 ): boolean {
-  return addresses.some((address) => {
-    const row = map[address];
-    if (!row) return false;
-    if ((row.marketLeaseUntil ?? 0) > now) return true;
-    return (row.marketWindow?.pending ?? 0) > 0;
-  });
+  return countActiveMarketVenues(addresses, map, now) > 0;
+}
+
+/** True when no additional market walk can start (lease + pending window cap). */
+export function marketIndexerAtCapacity(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now = Date.now(),
+): boolean {
+  return countActiveMarketVenues(addresses, map, now) >= MARKET_PARALLEL;
 }
 
 /** Restart market walks when every address finished a full listings→sales→activity cycle. */
@@ -328,8 +354,18 @@ export function pickMarketClaim(
   map: Record<string, AddrCursor>,
   now: number,
 ): string | null {
-  if (addresses.some((address) => (map[address]?.marketLeaseUntil ?? 0) > now)) {
-    return null;
+  return pickMarketClaims(addresses, map, now, 1)[0] ?? null;
+}
+
+/** Pick up to `limit` market addresses without active leases. */
+export function pickMarketClaims(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+  limit: number,
+): string[] {
+  if (limit <= 0 || countActiveMarketLeases(addresses, map, now) >= MARKET_PARALLEL) {
+    return [];
   }
 
   const inProgress: string[] = [];
@@ -337,27 +373,26 @@ export function pickMarketClaim(
   for (const address of addresses) {
     const row = map[address];
     if (!row || row.market === "done") continue;
+    if ((row.marketLeaseUntil ?? 0) > now) continue;
     if (row.market === "wait") waiting.push(address);
     else inProgress.push(address);
   }
 
-  const pickBest = (candidates: string[], usePhasePriority: boolean): string | undefined =>
-    [...candidates].sort((left, right) => compareMarketClaim(left, right, map, usePhasePriority))[0];
+  const pickBest = (candidates: string[], usePhasePriority: boolean): string[] =>
+    [...candidates].sort((left, right) => compareMarketClaim(left, right, map, usePhasePriority));
 
-  return pickBest(inProgress, true) ?? pickBest(waiting, false) ?? null;
+  const ordered = [...pickBest(inProgress, true), ...pickBest(waiting, false)];
+  const slots = Math.min(limit, MARKET_PARALLEL - countActiveMarketLeases(addresses, map, now));
+  return ordered.slice(0, slots);
 }
 
-/** Claim the next market step. Independent of chain discover progress. */
-export function claimMarketIndependent(
-  addresses: string[],
+function claimMarketAddress(
   map: Record<string, AddrCursor>,
+  address: string,
   now: number,
 ): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
-  const address = pickMarketClaim(addresses, map, now);
-  if (!address) return { map, claimed: null };
-
-  const row = map[address]!;
-  if (row.market === "done") return { map, claimed: null };
+  const row = map[address];
+  if (!row || row.market === "done") return { map, claimed: null };
   const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
   const next = cloneAddrs(map);
   const updated = { ...next[address]! };
@@ -369,6 +404,36 @@ export function claimMarketIndependent(
   }
   next[address] = updated;
   return { map: next, claimed: { address, kind, cursor: updated.marketCursor } };
+}
+
+/** Claim up to `limit` market steps. Independent of chain discover progress. */
+export function claimMarketsParallel(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+  limit = MARKET_PARALLEL,
+): {
+  map: Record<string, AddrCursor>;
+  claimed: Array<{ address: string; kind: MarketKind; cursor: number }>;
+} {
+  let next = map;
+  const claimed: Array<{ address: string; kind: MarketKind; cursor: number }> = [];
+  for (const address of pickMarketClaims(addresses, next, now, limit)) {
+    const applied = claimMarketAddress(next, address, now);
+    next = applied.map;
+    if (applied.claimed) claimed.push(applied.claimed);
+  }
+  return { map: next, claimed };
+}
+
+/** Claim the next market step. Independent of chain discover progress. */
+export function claimMarketIndependent(
+  addresses: string[],
+  map: Record<string, AddrCursor>,
+  now: number,
+): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
+  const result = claimMarketsParallel(addresses, map, now, 1);
+  return { map: result.map, claimed: result.claimed[0] ?? null };
 }
 
 export function advanceMarket(

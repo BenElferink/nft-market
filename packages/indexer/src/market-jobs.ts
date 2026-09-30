@@ -392,7 +392,7 @@ export async function advanceListingsWindow(
   enqueue: Enqueue,
   scanned: number,
   stats?: { listings: number; offers: number },
-  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
   windowStartedAt?: number,
 ): Promise<MarketJobResult> {
   const advanceStart = Date.now();
@@ -468,7 +468,7 @@ export async function advanceListingsWindow(
     await enqueueMarketStep(ctx, next, enqueue);
     queued = 1;
   } else if (caughtUp && !next && kickMarketIfIdle) {
-    queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
+    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
   }
   logListingsWindowTiming();
   return {
@@ -516,7 +516,7 @@ export async function advanceSalesWindow(
   enqueue: Enqueue,
   scanned: number,
   salesWritten = 0,
-  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   const spent = await fetchSpentWindow(cfg, ctx.address, from, to);
   await recordSpendActivity(cfg, bfCfg, spent, ctx.chain, ctx.policyId);
@@ -575,7 +575,7 @@ export async function advanceSalesWindow(
     await enqueueMarketStep(ctx, next, enqueue);
     queued = 1;
   } else if (caughtUp && !next && kickMarketIfIdle) {
-    queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
+    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
   }
   return { type: "scan-sales", runId: ctx.runId, sales: salesWritten, scanned, queued };
 }
@@ -620,7 +620,7 @@ export async function advanceActivityWindow(
   to: number,
   enqueue: Enqueue,
   scanned: number,
-  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   const latest = (await fetchIndexCursor(ctx.chain)) ?? emptyIndexCursor();
   await persistIndexCursor(
@@ -673,7 +673,7 @@ export async function advanceActivityWindow(
     await enqueueMarketStep(ctx, next, enqueue);
     queued = 1;
   } else if (caughtUp && !next && kickMarketIfIdle) {
-    queued = (await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow)) ? 1 : 0;
+    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
   }
   return { type: "scan-activity", runId: ctx.runId, scanned, queued };
 }
@@ -1100,7 +1100,7 @@ export async function runScanListing(
   bfCfg: BlockfrostConfig | null,
   job: ScanListingJob,
   enqueue: Enqueue,
-  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-listing", runId: job.runId };
   const refs = scanListingRefs(job);
@@ -1315,7 +1315,7 @@ export async function runScanSale(
   bfCfg: BlockfrostConfig | null,
   job: ScanSaleJob,
   enqueue: Enqueue,
-  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-sale", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
@@ -1382,7 +1382,7 @@ export async function runScanActivity(
   bfCfg: BlockfrostConfig | null,
   job: ScanActivityJob,
   enqueue: Enqueue,
-  kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-activity", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
@@ -1406,7 +1406,7 @@ export async function runScanActivity(
       await enqueueMarketStep({ chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow }, next, enqueue);
       queued = 1;
     } else {
-      queued = (await kickMarketIfIdle(job.chain, job.runId, enqueue, job.cronFlow)) ? 1 : 0;
+      queued = await kickMarketIfIdle(job.chain, job.runId, enqueue, job.cronFlow);
     }
     return { type: "scan-activity", runId: job.runId, scanned: 0, queued };
   }
@@ -1438,7 +1438,7 @@ export async function runScanActivityTx(
   bfCfg: BlockfrostConfig | null,
   job: ScanActivityTxJob,
   enqueue: Enqueue,
-  kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<boolean>,
+  kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
   if (!job.cronFlow) return { type: "scan-activity-tx", runId: job.runId };
   const run = await fetchMarketRun(job.chain);

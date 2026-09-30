@@ -4,13 +4,17 @@ import {
   advanceMarket,
   claimDiscover,
   claimMarketIndependent,
+  claimMarketsParallel,
   discoverCandidates,
   emptyAddr,
   pickMarketClaim,
+  pickMarketClaims,
   ensureMarketAddresses,
   FILL_DELAY_SECONDS,
   indexerTopic,
   MARKET_FILL_DELAY_SECONDS,
+  MARKET_PARALLEL,
+  marketIndexerAtCapacity,
   marketIndexerInProcess,
   restartMarketIfIdle,
   pickPolicy,
@@ -209,15 +213,17 @@ describe("discover pool", () => {
     expect(restarted.b?.market).toBe("wait");
   });
 
-  it("serially walks multiple venues after each completes", () => {
+  it("claims two venues in parallel when MARKET_PARALLEL allows", () => {
     let map = ensureMarketAddresses(["a", "b"], {});
-    map = claimMarketIndependent(["a", "b"], map, now).map;
+    const claimed = claimMarketsParallel(["a", "b"], map, now, MARKET_PARALLEL);
+    map = claimed.map;
+    expect(claimed.claimed).toHaveLength(2);
     expect(map.a?.market).toBe("listings");
-    expect(map.b?.market).toBe("wait");
+    expect(map.b?.market).toBe("listings");
     map = advanceMarket(map, ["a", "b"], "a", "listings", 0, true, now).map;
     map = advanceMarket(map, ["a", "b"], "a", "sales", 0, true, now).map;
     const handoff = advanceMarket(map, ["a", "b"], "a", "activity", 0, true, now);
-    expect(handoff.next).toEqual({ address: "b", kind: "listings", cursor: 1 });
+    expect(handoff.next).toBeUndefined();
     expect(handoff.map.a?.market).toBe("done");
     expect(handoff.map.b?.market).toBe("listings");
   });
@@ -249,14 +255,28 @@ describe("pickMarketClaim resume-first", () => {
     expect(pickMarketClaim(["salesVenue", "w1", "w2"], map, now)).toBe("salesVenue");
   });
 
-  it("returns null when any watch address holds an active lease", () => {
+  it("claims a second venue while one lease is active", () => {
     const map = {
       busy: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
       w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
       w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
     };
-    expect(pickMarketClaim(["busy", "w1", "w2"], map, now)).toBeNull();
-    expect(claimMarketIndependent(["busy", "w1", "w2"], map, now).claimed).toBeNull();
+    expect(pickMarketClaim(["busy", "w1", "w2"], map, now)).toBe("w1");
+    expect(claimMarketIndependent(["busy", "w1", "w2"], map, now).claimed).toEqual({
+      address: "w1",
+      kind: "listings",
+      cursor: 1,
+    });
+  });
+
+  it("returns null when active leases reach MARKET_PARALLEL", () => {
+    const map = {
+      busyA: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      busyB: { ...emptyAddr(), market: "sales" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+    };
+    expect(pickMarketClaim(["busyA", "busyB", "w1"], map, now)).toBeNull();
+    expect(claimMarketIndependent(["busyA", "busyB", "w1"], map, now).claimed).toBeNull();
   });
 
   it("claims lowest-cursor wait venue when all are waiting", () => {
@@ -276,5 +296,49 @@ describe("pickMarketClaim resume-first", () => {
       listingsVenue: { ...emptyAddr(), market: "listings" as const, marketCursor: 24_000_000 },
     };
     expect(pickMarketClaim(["salesVenue", "listingsVenue"], map, now)).toBe("listingsVenue");
+  });
+});
+
+describe("marketIndexerAtCapacity", () => {
+  const now = 1_000_000;
+
+  it("is false with one active venue when MARKET_PARALLEL is 2", () => {
+    const map = {
+      busy: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr(), market: "wait" as const },
+    };
+    expect(marketIndexerAtCapacity(["busy", "w1"], map, now)).toBe(false);
+  });
+
+  it("is true when two venues hold leases or pending windows", () => {
+    const map = {
+      leased: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      pending: {
+        ...emptyAddr(),
+        market: "sales" as const,
+        marketWindow: { kind: "sales" as const, createdAfter: 1, createdBefore: 2, pending: 1 },
+      },
+    };
+    expect(marketIndexerAtCapacity(["leased", "pending"], map, now)).toBe(true);
+  });
+});
+
+describe("pickMarketClaims parallel", () => {
+  const now = 1_000_000;
+
+  it("claims up to MARKET_PARALLEL distinct venues in one pass", () => {
+    const map = ensureMarketAddresses(["a", "b", "c"], {});
+    const claimed = claimMarketsParallel(["a", "b", "c"], map, now, MARKET_PARALLEL);
+    expect(claimed.claimed.map((step) => step.address)).toEqual(["a", "b"]);
+    expect(claimed.claimed.every((step) => step.kind === "listings")).toBe(true);
+  });
+
+  it("respects resume-first ordering when filling parallel slots", () => {
+    const map = {
+      stalled: { ...emptyAddr(), market: "listings" as const, marketCursor: 14_000_000 },
+      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+    };
+    expect(pickMarketClaims(Object.keys(map), map, now, MARKET_PARALLEL)).toEqual(["stalled", "w1"]);
   });
 });

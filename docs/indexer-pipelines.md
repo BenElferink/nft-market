@@ -73,7 +73,7 @@ flowchart TB
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
 | **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards leased **or** all in idle cooldown |
-| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | 1 watch address leased at a time; **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
+| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | **2** watch addresses leased at a time (`MARKET_PARALLEL`); **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
 
@@ -248,14 +248,14 @@ sequenceDiagram
   participant FS as Firestore
 
   Note over Cron: Vercel cron daily 00:00 UTC
-  Cron->>Cron: isMarketIndexerInProcess?
-  alt active lease or pending window workers
+  Cron->>Cron: isMarketIndexerAtCapacity?
+  alt active venues >= MARKET_PARALLEL
     Cron-->>Cron: skip claim (filler still schedules)
-  else idle
+  else slots available
     Cron->>QM: market-start (cronFlow)
   end
   Note over QM: filler market-start every 60s between daily crons
-  QM->>QM: claim one scan step
+  QM->>QM: claim up to MARKET_PARALLEL scan steps
   QM->>QM: scan-listings | scan-sales | scan-activity (windows)
   QM->>QM: scan-listing | scan-sale | scan-activity-tx (workers)
   Note over QM: per address: listings then sales then activity
@@ -281,15 +281,15 @@ stateDiagram-v2
   done --> wait: restartMarketIfIdle (all addresses done)
 ```
 
-`prepareMarketWork` only ensures discover rows exist — it does **not** bulk-promote venues from `wait` to `listings`. Only **one** watch address holds `marketLeaseUntil` at a time (lease gate scoped to watch addresses only). Phase handoffs call `kickMarketIfIdle` when a venue completes listings or sales and internal claim fails. Cursor for the active step lives in `index/{chain}-discover.addresses[addr].marketCursor`.
+`prepareMarketWork` only ensures discover rows exist — it does **not** bulk-promote venues from `wait` to `listings`. Up to **`MARKET_PARALLEL` (2)** watch addresses hold `marketLeaseUntil` at a time (lease gate scoped to watch addresses only). Phase handoffs call `kickMarketIfIdle` when a venue completes listings or sales and internal claim fails — it fills any empty parallel slots. Cursor for the active step lives in `index/{chain}-discover.addresses[addr].marketCursor`.
 
 #### Resume-first claiming (`pickMarketClaim`)
 
-`claimMarketWork` → `claimMarketIndependent` → `pickMarketClaim` in [`schedule.ts`](../packages/indexer/src/schedule.ts). Claim order:
+`claimMarketWork` → `claimMarketsParallel` → `pickMarketClaims` in [`schedule.ts`](../packages/indexer/src/schedule.ts). Claim order:
 
-1. **Lease gate:** if any watch address has `marketLeaseUntil > now`, return null (unchanged).
+1. **Lease gate:** if `countActiveMarketLeases >= MARKET_PARALLEL`, return no claims; otherwise claim up to the remaining slots.
 2. **Tier A — in progress:** prefer venues already at `listings`, `sales`, or `activity` over `wait`. Among in-progress venues: phase priority `listings` → `sales` → `activity`, then lowest `marketCursor`, then address `localeCompare`.
-3. **Tier B — wait:** only when no in-progress venue exists. Pick lowest `marketCursor`, then address; promote `wait → listings` on claim (existing behavior).
+3. **Tier B — wait:** pick lowest `marketCursor`, then address; promote `wait → listings` on claim (existing behavior).
 
 Several venues may sit at `listings` (or other in-progress phases) in Firestore simultaneously; the filler resumes the earliest stalled walk instead of claiming new `wait` venues while tier A is non-empty. `beginMarketCursor` **heal** (expired lease + stored cursor) still re-enqueues the coordinator for that address and complements resume-first claiming.
 
@@ -305,8 +305,8 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 | --- | --- |
 | **Chain reads** | None |
 | **DB reads** | `index/{chain}-market-run`, discover address map |
-| **DB writes** | `persistRun`, `prepareMarketWork`, `claimMarketWork` (lease one step) |
-| **Enqueues** | One `scan-listings` / `scan-sales` / `scan-activity`, `rollup`, delayed `market-start` |
+| **DB writes** | `persistRun`, `prepareMarketWork`, `claimMarketWork` (lease up to `MARKET_PARALLEL` steps) |
+| **Enqueues** | Up to `MARKET_PARALLEL` `scan-listings` / `scan-sales` / `scan-activity`, `rollup`, delayed `market-start` |
 
 #### `scan-listings` → `market-indexer` (window coordinator)
 

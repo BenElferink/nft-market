@@ -42,9 +42,11 @@ import {
   shardIdleMs,
   advanceMarket,
   claimDiscover,
-  claimMarketIndependent,
+  claimMarketsParallel,
   emptyAddr,
   ensureMarketAddresses,
+  MARKET_PARALLEL,
+  marketIndexerAtCapacity,
   marketIndexerInProcess,
   POLICY_SHARDS,
   policyShard,
@@ -2575,6 +2577,15 @@ export async function isMarketIndexerInProcess(
   return marketIndexerInProcess(addresses, map, now);
 }
 
+export async function isMarketIndexerAtCapacity(
+  chain: ChainId,
+  addresses: string[],
+  now = Date.now(),
+): Promise<boolean> {
+  const map = await readDiscoverAddresses(chain);
+  return marketIndexerAtCapacity(addresses, map, now);
+}
+
 export async function prepareMarketWork(
   chain: ChainId,
   addresses: string[],
@@ -2612,9 +2623,9 @@ export async function claimMarketWork(
   chain: ChainId,
   addresses: string[],
   now = Date.now(),
-): Promise<{ address: string; kind: MarketKind; cursor: number } | null> {
+): Promise<Array<{ address: string; kind: MarketKind; cursor: number }>> {
   return withDiscover(chain, (map) => {
-    const claimed = claimMarketIndependent(addresses, map, now);
+    const claimed = claimMarketsParallel(addresses, map, now, MARKET_PARALLEL);
     return { map: claimed.map, result: claimed.claimed };
   });
 }

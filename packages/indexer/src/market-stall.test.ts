@@ -69,7 +69,11 @@ describe("releaseMarketStallsFromState", () => {
       },
       w1: { ...emptyAddr(), market: "wait" as const },
     };
-    expect(claimMarketIndependent(Object.keys(map), map, now).claimed).toBeNull();
+    expect(claimMarketIndependent(Object.keys(map), map, now).claimed).toEqual({
+      address: "w1",
+      kind: "listings",
+      cursor: 1,
+    });
 
     const healed = releaseMarketStallsFromState(Object.keys(map), map, now);
     expect(healed.report).toEqual({ released: 1, addresses: ["stalled"] });
