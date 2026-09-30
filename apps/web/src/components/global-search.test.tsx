@@ -30,6 +30,7 @@ const collections: CollectionRecord[] = [
     socials: {},
     ownerAddress: "addr",
     assetCount: 4,
+    nftCount: 4,
   },
 ];
 const listings: Listing[] = [

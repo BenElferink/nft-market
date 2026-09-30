@@ -246,6 +246,7 @@ describe("buildHomeRollup", () => {
         banner: "",
         socials: {},
         ownerAddress: DEFAULT_COLLECTION_OWNER,
+        nftCount: 1,
       },
     ];
     const home = buildHomeRollup({

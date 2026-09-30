@@ -20,6 +20,7 @@ function collection(overrides: Partial<CollectionRecord>): CollectionRecord {
     ownerAddress: "addr",
     royaltyBps: 0,
     assetCount: 1,
+    nftCount: 1,
     ...overrides,
   };
 }

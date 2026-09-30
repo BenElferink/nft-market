@@ -7,6 +7,10 @@ import { MockWalletSession } from "@/components/wallet-session";
 import type { CollectionRecord, Listing, Offer } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

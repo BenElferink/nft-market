@@ -13,6 +13,7 @@ const collections: CollectionRecord[] = [
     socials: {},
     ownerAddress: "addr",
     assetCount: 4,
+    nftCount: 4,
   },
 ];
 const listings: Listing[] = [
@@ -40,9 +41,9 @@ describe("searchCatalog", () => {
     expect(searchCatalog({ listings, collections }, `  ${policy}  `)[0]?.kind).toBe("collection");
   });
 
-  it("skips collections with no assets and still lists an unfinished catalog that has some", () => {
-    const open = { ...collections[0], policyId: "b".repeat(56), title: "Still indexing", assetCount: 2, assetsComplete: false };
-    const empty = { ...collections[0], policyId: "c".repeat(56), title: "Empty policy", assetCount: 0, assetsComplete: true };
+  it("skips token-only collections and still lists one that has catalog NFTs", () => {
+    const open = { ...collections[0], policyId: "b".repeat(56), title: "Still indexing", nftCount: 2, assetsComplete: false };
+    const empty = { ...collections[0], policyId: "c".repeat(56), title: "Empty policy", nftCount: 0, assetsComplete: true };
     const hits = searchCatalog({ listings, collections: [open, empty] }, "policy");
     expect(hits.map((hit) => hit.title)).toEqual([]);
     expect(searchCatalog({ listings, collections: [open, empty] }, "still")[0]?.title).toBe("Still indexing");
