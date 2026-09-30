@@ -13,7 +13,16 @@ const PATH_LENGTH = CYCLE * BEAT_COUNT;
 const WAVE_VIEW_HEIGHT = 24;
 const WAVE_HEIGHT = 20;
 const DOT_RADIUS = 3.1;
-const PING_DURATION = "2s";
+/** Total time between dot spawns (travel + idle gap). */
+const WAVE_CYCLE = "5s";
+/** Motion timeline fractions within WAVE_CYCLE. */
+const DOT_FADE_IN_END = 0.02;
+const DOT_TRAVEL_END = 0.34;
+const DOT_FADE_OUT_START = 0.28;
+const DOT_FADE_OUT_END = 0.36;
+const DOT_RESET_END = 0.38;
+const DOT_MOTION_KEY_TIMES = `0;${DOT_TRAVEL_END};${DOT_RESET_END};1`;
+const DOT_OPACITY_KEY_TIMES = `0;${DOT_FADE_IN_END};${DOT_FADE_OUT_START};${DOT_FADE_OUT_END};${DOT_RESET_END};1`;
 
 function heartbeatPath(
   cycles = BEAT_COUNT,
@@ -54,12 +63,21 @@ function LiveHeartbeatWave({
         {reducedMotion ? null : (
           <ellipse className="hero-live-wave-dot" rx={dotRx} ry={dotRy}>
             <animateMotion
-              dur={PING_DURATION}
+              dur={WAVE_CYCLE}
               repeatCount="indefinite"
               path={path}
+              calcMode="spline"
+              keyTimes={DOT_MOTION_KEY_TIMES}
+              keyPoints="0;1;0;0"
+              keySplines="0.35 0 0.65 1;0 0 0 0;0 0 0 0"
+            />
+            <animate
+              attributeName="opacity"
+              dur={WAVE_CYCLE}
+              repeatCount="indefinite"
               calcMode="linear"
-              keyTimes="0;1"
-              keyPoints="0;1"
+              keyTimes={DOT_OPACITY_KEY_TIMES}
+              values="0;1;1;0;0;0"
             />
           </ellipse>
         )}
