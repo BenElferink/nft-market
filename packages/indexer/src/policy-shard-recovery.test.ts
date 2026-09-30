@@ -170,7 +170,9 @@ describe("refreshPolicies orphan resume", () => {
     const enqueued: unknown[] = [];
     await processIndexerJob(
       { type: "refresh-policies", chain: "cardano", runId, shard: 2, cronFlow: true },
-      async (job) => enqueued.push(job),
+      async (job) => {
+        enqueued.push(job);
+      },
     );
 
     expect(enqueued).toHaveLength(1);
@@ -193,7 +195,9 @@ describe("refreshPolicies orphan resume", () => {
     const enqueued: unknown[] = [];
     await processIndexerJob(
       { type: "refresh-policies", chain: "cardano", runId, shard: 1, cronFlow: true },
-      async (job) => enqueued.push(job),
+      async (job) => {
+        enqueued.push(job);
+      },
     );
 
     expect(enqueued).toHaveLength(1);

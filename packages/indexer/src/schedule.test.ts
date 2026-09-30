@@ -187,8 +187,8 @@ describe("discover pool", () => {
 
   it("ignores stale leases on non-watch addresses", () => {
     const map = {
-      other: { ...emptyAddr(), market: "listings", marketLeaseUntil: now + 60_000 },
-      a: { ...emptyAddr(), market: "wait" },
+      other: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      a: { ...emptyAddr(), market: "wait" as const },
     };
     const claimed = claimMarketIndependent(["a"], map, now);
     expect(claimed.claimed?.address).toBe("a");
