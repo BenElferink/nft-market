@@ -39,6 +39,6 @@ Cardano native assets: **1 = NFT**, **>1 = token**, **0 = burned** (`assetKindFr
 
 Never mention competitor brand names except as `VenueBadge` labels (JPG Store, etc.).
 
-These adapters and validators are **Cardano**. Other UTXO desks get a separate `UtxoChainPort` - see [aggro-utxo](../aggro-utxo/SKILL.md). Mainnet watch addresses are in `VENUE_ADDRESSES`; Aggro Ask/Bid/registry are derived from `plutus.json`; extras go in `MARKET_ADDRESSES` - [aggro-deploy](../aggro-deploy/SKILL.md).
+These adapters and validators are **Cardano**. Other UTXO desks get a separate `UtxoChainPort` - see [aggro-utxo](../aggro-utxo/SKILL.md). Mainnet watch addresses are in `VENUE_ADDRESSES`; Aggro Ask/Bid/registry are derived from `plutus.json` - [aggro-deploy](../aggro-deploy/SKILL.md).
 
 Sign: Aggro list/unlist/buy/offer/update-price/cancel/accept/reject via Evolution (`POST /api/tx/build`) then CIP-30. Third-party buy/unlist/migrate resolve the venue script from chain, read price from the UTxO datum at spend time (`listingFieldsFrom` → `parseEscrowListingDatum` or payout decode), and attach the venue redeemer. Foreign bid accept/reject/cancel still require Aggro Ask/Bid.

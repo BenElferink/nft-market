@@ -27,9 +27,8 @@ export const VENUE_LABEL: Record<Venue, string> = {
 
 /**
  * Live third-party script addresses (mainnet).
- * Extra addresses (`MARKET_ADDRESSES` env) are watched at index time and
- * decoded with the Aggro adapter when they are not in this map. Put deployed
- * Aggro Ask/Bid/registry bech32 there. These third-party addresses are mainnet.
+ * Aggro Ask/Bid/registry are derived from `plutus.json` at index time.
+ * These third-party addresses are mainnet.
  *
  * Flipr / Tokhun: CRFA registry enterprise scripts.
  * Jam on Bread: InstantBuy + Offer hashes from the published SDK, plus each

@@ -3,7 +3,7 @@ name: aggro-deploy
 description: >-
   Mainnet and production deploy for Aggro: private GitHub benelferink/nft-market,
   Vercel Node storefront, Demeter Kupo indexer via cron/queues, optional Ogmios
-  (Kupmios) for txs, Firebase CMS, MARKET_ADDRESSES extras, Evolution + CIP-30.
+  (Kupmios) for txs, Firebase CMS, Evolution + CIP-30.
   Use when changing deploy docs, .env.example, apps/web/vercel.json, CI, Blockfrost keys,
   KUPO_URL, OGMIOS_URL, CRON_SECRET, or production/mainnet instructions.
 ---
@@ -30,7 +30,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - `CRON_SECRET`
 - `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `FIREBASE_STORAGE_BUCKET`
 
-Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`, `MARKET_ADDRESSES`.
+Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`.
 
 ## Vercel
 

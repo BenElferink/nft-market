@@ -5,7 +5,7 @@ Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contract
 
 **What this deploy does today:** browse, catalog Cardano collections/assets then listings/sales via **Demeter Kupo on Vercel cron + queues**, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution → CIP-30 sign → Kupmios or Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
-**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
+**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS`. The indexer watches those automatically when the indexer is enabled.
 
 Set `KUPO_URL` on **Vercel Production**. Optional `OGMIOS_URL` replaces Blockfrost for tx build/submit.
 
@@ -49,7 +49,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron f
 | **Demeter Ogmios Port** (`OGMIOS_URL` + `OGMIOS_API_KEY`) | Optional; **required to drop Blockfrost for txs**               | Stay on Blockfrost    | Evolution `withKupmios`. Kupo cannot submit or evaluate scripts alone                |
 | **Blockfrost**                                            | Fallback for tx build/submit when Ogmios is unset               | Kupmios               | Not used for bulk indexing                                                           |
 | `cardano-node`                                            | No, Demeter operates the node                                   | Run your own          | Do not run a node on Vercel                                                          |
-| Aggro **Ask/Bid** script addresses                        | Derived from `plutus.json`                                      | Seed catalog          | Extra watch addresses: `MARKET_ADDRESSES` |
+| Aggro **Ask/Bid** script addresses                        | Derived from `plutus.json`                                      | Seed catalog          | — |
 
 ### Optional CMS
 
@@ -101,7 +101,6 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `FIREBASE_*` | Required so the queue can write catalog + `index/home` |
 | `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
-| `MARKET_ADDRESSES` | Optional extra script bech32 |
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 
 Do **not** put a preview Blockfrost key in Production.

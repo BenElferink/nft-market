@@ -6,13 +6,7 @@ import { kupoConfig as readKupoConfig, type KupoConfig } from "./kupo.ts";
 
 export function extraWatchAddresses(): string[] {
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  return [
-    ...aggroWatchAddresses(network),
-    ...(process.env.MARKET_ADDRESSES ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  ];
+  return aggroWatchAddresses(network);
 }
 
 export function indexerConfig(): BlockfrostConfig | null {

@@ -49,8 +49,6 @@ Copy `.env.example` to `.env.local`. Preview Blockfrost is enough for local chai
 - `BLOCKFROST_PROJECT_ID_PREVIEW` / `_MAINNET` / `_PREPROD` - picked by network
 - Firebase Admin - optional; seed catalog runs without it. Chain is the source for listings and offers
 - `CRON_SECRET` - required on mainnet
-- `MARKET_ADDRESSES` - optional extra script bech32; Ask/Bid/registry are derived from `plutus.json` (third-party desks are already in code)
-
 `SERVICE_ADDRESS` is a compile-time constant (service payout and default registry owner), not env.
 
 ## Theme
