@@ -18,12 +18,21 @@ loadIndexerEnv();
 
 const CONCURRENCY = 6;
 
+function backfillableUnit(unit: string): boolean {
+  return unit.length > 56 && unit.slice(56).length > 0;
+}
+
 async function quantityForUnit(
   cfg: NonNullable<ReturnType<typeof kupoConfig>>,
   unit: string,
 ): Promise<string | undefined> {
-  const page = await fetchMatches(cfg, kupoAssetKey(unit), { unspent: true });
-  return maxQuantityFromMatches(unit, page.matches);
+  if (!backfillableUnit(unit)) return undefined;
+  try {
+    const page = await fetchMatches(cfg, kupoAssetKey(unit), { unspent: true });
+    return maxQuantityFromMatches(unit, page.matches);
+  } catch {
+    return undefined;
+  }
 }
 
 async function mapPool<T, R>(
@@ -81,6 +90,7 @@ async function main(): Promise<void> {
 
   let checked = 0;
   let updated = 0;
+  let skipped = 0;
   const samples: Array<{ unit: string; before?: string; after?: string; kind?: string }> = [];
 
   for (const collection of collections) {
@@ -88,6 +98,10 @@ async function main(): Promise<void> {
     const assets = await fetchAssetsByPolicy(collection.policyId, 10_000, chain);
     const results = await mapPool(assets, CONCURRENCY, (doc) => backfillAsset(cfg, doc, apply));
     for (const row of results) {
+      if (!backfillableUnit(row.unit)) {
+        skipped += 1;
+        continue;
+      }
       checked += 1;
       if (row.updated) {
         updated += 1;
@@ -104,6 +118,7 @@ async function main(): Promise<void> {
         collections: collections.length,
         checked,
         updated,
+        skipped,
         samples,
       },
       null,
