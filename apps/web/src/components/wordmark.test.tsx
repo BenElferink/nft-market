@@ -24,4 +24,9 @@ describe("SiteActions", () => {
     expect(screen.getByText("Sell")).toHaveClass("text-down");
     expect(screen.getByText("Offer")).toHaveClass("text-accent");
   });
+
+  it("can omit the only-on-Aggro suffix", () => {
+    const { container } = render(<SiteActions showSuffix={false} />);
+    expect(container.textContent).toBe("Buy • Sell • Offer");
+  });
 });

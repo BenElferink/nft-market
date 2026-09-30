@@ -76,7 +76,13 @@ export function Wordmark({ className = "" }: { className?: string }) {
   );
 }
 
-export function SiteActions({ className = "" }: { className?: string }) {
+export function SiteActions({
+  className = "",
+  showSuffix = true,
+}: {
+  className?: string;
+  showSuffix?: boolean;
+}) {
   return (
     <span className={className}>
       <span className="text-up">Buy</span>
@@ -84,7 +90,7 @@ export function SiteActions({ className = "" }: { className?: string }) {
       <span className="text-down">Sell</span>
       <span className="text-muted"> • </span>
       <span className="text-accent">Offer</span>
-      <span className="text-muted"> • only on Aggro</span>
+      {showSuffix ? <span className="text-muted"> • only on Aggro</span> : null}
     </span>
   );
 }

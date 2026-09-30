@@ -9,6 +9,7 @@ import {
 import { compactNumber, formatAda } from "@aggro/tx";
 import { SITE_HEADLINE } from "@aggro/types";
 import { Badge } from "@/components/badge";
+import { SiteActions } from "@/components/wordmark";
 import { HeroBand } from "@/components/hero-band";
 import { HeroVenueBanner } from "@/components/hero-venue-banner";
 import { TopCollectionsDesk } from "@/components/top-collections-desk";
@@ -57,8 +58,9 @@ export default async function HomePage() {
             <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
             Live
           </Badge>
-          <h1 className="headline-feed mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
-            {SITE_HEADLINE}
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+            <span className="headline-feed">{SITE_HEADLINE}</span>{" "}
+            <SiteActions showSuffix={false} className="text-sm sm:text-base" />
           </h1>
         </div>
 
