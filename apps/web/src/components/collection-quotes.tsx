@@ -185,16 +185,7 @@ export function CollectionQuotes({
           </div>
           <div className={box} data-quote="sync">
             <p className={label}>Sync</p>
-            <QuoteLine
-              title={
-                collection.lastSyncedAt
-                  ? `Last sync ${collection.lastSyncedAt}`
-                  : collection.assetsComplete
-                    ? "Complete"
-                    : "Indexing"
-              }
-              className={value}
-            >
+            <QuoteLine title="Collection sync status" className={value}>
               <CollectionSyncStatus
                 policyId={collection.policyId}
                 chain={collection.chain ?? "cardano"}

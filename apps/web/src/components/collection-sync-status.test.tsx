@@ -46,6 +46,9 @@ describe("CollectionSyncStatus", () => {
     expect(screen.getByTestId("collection-resync")).toBeEnabled();
     expect(screen.getByTestId("collection-sync")).toHaveTextContent("Complete");
     expect(screen.getByText("Complete")).toHaveClass("text-up");
+    expect(screen.getByText("Complete").title).toContain("Chain indexer: catalog complete");
+    expect(screen.getByText("Complete").title).toContain("chain catalog + market");
+    expect(screen.queryByText(/ago/)).toBeNull();
   });
 
   it("posts to the resync API when clicked", async () => {

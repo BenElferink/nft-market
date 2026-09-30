@@ -4,13 +4,54 @@ import {
   claimPolicySync,
   fetchChainRun,
   fetchCollection,
+  persistRun,
+  type IndexRun,
 } from "./firebase.ts";
-import { policyShard } from "./schedule.ts";
+import { CHAIN_QUEUE_GENERATION, policyShard } from "./schedule.ts";
 import type { IndexerJob } from "./jobs.ts";
 
 export type CollectionResyncResult =
   | { ok: true; job: IndexerJob; idempotencyKey: string }
   | { ok: false; error: string; status: number };
+
+function pipelineRunId(run: IndexRun | null, generation: string): string | undefined {
+  const value = run?.queueGeneration;
+  const prefix = `${generation}:`;
+  if (value?.startsWith(prefix)) {
+    const id = value.slice(prefix.length);
+    if (id) return id;
+  }
+  return run?.runId;
+}
+
+/** Bind or create a chain run so on-demand resync jobs are accepted by sync-policy. */
+async function ensureChainRunForResync(chain: ChainId): Promise<string | null> {
+  const current = await fetchChainRun(chain);
+  const bound = pipelineRunId(current, CHAIN_QUEUE_GENERATION);
+  if (bound) return bound;
+  const now = Date.now();
+  const runId = `${chain}-resync-${now}`;
+  await persistRun(
+    {
+      runId,
+      chain,
+      phase: "catalog",
+      catalogPending: 0,
+      listingPending: 0,
+      salesPending: 0,
+      scanned: 0,
+      listings: current?.listings ?? 0,
+      offers: current?.offers ?? 0,
+      sales: current?.sales ?? 0,
+      assets: 0,
+      startedAt: now,
+      updatedAt: now,
+      queueGeneration: `${CHAIN_QUEUE_GENERATION}:${runId}`,
+    },
+    "chain",
+  );
+  return runId;
+}
 
 /**
  * Validate and prepare a manual collection resync job for the queue.
@@ -31,18 +72,18 @@ export async function prepareCollectionResync(
   if (collection.syncStatus === "queued" || collection.syncStatus === "processing") {
     return { ok: false, error: "collection sync already in progress", status: 409 };
   }
-  const run = await fetchChainRun(desk);
-  if (!run?.runId) return { ok: false, error: "chain indexer is not running", status: 503 };
+  const runId = await ensureChainRunForResync(desk);
+  if (!runId) return { ok: false, error: "chain indexer unavailable", status: 503 };
   const shard = policyShard(local);
-  const claimed = await claimPolicySync(desk, shard, local);
+  const claimed = await claimPolicySync(desk, shard, local, Date.now(), true);
   if (!claimed) {
-    return { ok: false, error: "another policy is syncing on this shard", status: 409 };
+    return { ok: false, error: "could not claim policy shard", status: 409 };
   }
   await beginCollectionResync(local, desk);
   const job: IndexerJob = {
     type: "sync-policy",
     chain: desk,
-    runId: run.runId,
+    runId,
     policyId: local,
     shard,
     createdAfter: 0,

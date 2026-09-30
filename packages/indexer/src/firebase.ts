@@ -2746,10 +2746,12 @@ export async function claimPolicySync(
   shard: PolicyShard,
   policyId: string,
   now = Date.now(),
+  force = false,
 ): Promise<boolean> {
   return withShards(chain, (shards) => {
     const row = shards[shard]!;
     if (
+      !force &&
       row.leaseUntil > now &&
       row.currentPolicy &&
       row.currentPolicy !== policyId

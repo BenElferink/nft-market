@@ -947,6 +947,34 @@ async function enqueueMarket(
   );
 }
 
+async function ensureMarketRunForResync(chain: ChainId): Promise<string> {
+  const current = await fetchMarketRun(chain);
+  const bound = generationRunId(current, MARKET_QUEUE_GENERATION) ?? current?.runId;
+  if (bound) return bound;
+  const now = Date.now();
+  const runId = `${chain}-resync-market-${now}`;
+  await persistRun(
+    {
+      runId,
+      chain,
+      phase: "listings",
+      catalogPending: 0,
+      listingPending: 0,
+      salesPending: 0,
+      scanned: 0,
+      listings: current?.listings ?? 0,
+      offers: current?.offers ?? 0,
+      sales: current?.sales ?? 0,
+      assets: 0,
+      startedAt: now,
+      updatedAt: now,
+      queueGeneration: `${MARKET_QUEUE_GENERATION}:${runId}`,
+    },
+    "market",
+  );
+  return runId;
+}
+
 async function handoffPolicy(
   chain: ChainId,
   runId: string,
@@ -957,20 +985,16 @@ async function handoffPolicy(
   const shard = policyShard(policyId);
   if (opts?.resyncMarket) {
     await releasePolicyShardLease(chain, shard);
-    const marketRun = await fetchMarketRun(chain);
-    if (marketRun?.runId) {
-      await enqueue(
-        {
-          type: "sync-market-policy",
-          chain,
-          runId: marketRun.runId,
-          policyId,
-        },
-        { idempotencyKey: `mkt-pol:${chain}:${policyId}:${Date.now()}` },
-      );
-      return;
-    }
-    await finishCollectionSync(policyId, chain);
+    const marketRunId = await ensureMarketRunForResync(chain);
+    await enqueue(
+      {
+        type: "sync-market-policy",
+        chain,
+        runId: marketRunId,
+        policyId,
+      },
+      { idempotencyKey: `mkt-pol:${chain}:${policyId}:${Date.now()}` },
+    );
     return;
   }
   if (opts?.cronFlow) {
