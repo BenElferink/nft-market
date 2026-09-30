@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CIP67_LABEL } from "./cip67.ts";
 import {
+  catalogNftCount,
   collectionHasAssets,
   collectionHasNfts,
   countCatalogNfts,
@@ -31,6 +32,14 @@ describe("isCatalogNft", () => {
     expect(isCatalogNft({ assetName: "deadbeef" })).toBe(true);
     expect(isCatalogNft({ assetName: "deadbeef", quantity: "1000" })).toBe(false);
     expect(isCatalogNft({ assetName: `${CIP67_LABEL.referenceNft}beef`, quantity: "1" })).toBe(false);
+  });
+});
+
+describe("catalogNftCount", () => {
+  it("returns nftCount and ignores assetCount when tokens are indexed", () => {
+    expect(catalogNftCount({ nftCount: 1 })).toBe(1);
+    expect(catalogNftCount({ nftCount: 0 })).toBe(0);
+    expect(catalogNftCount({})).toBe(0);
   });
 });
 

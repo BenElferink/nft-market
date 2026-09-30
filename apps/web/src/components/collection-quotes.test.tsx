@@ -26,6 +26,7 @@ function collection(
     floorLovelace: "42000000",
     bestBidLovelace: "35000000",
     assetCount: 5,
+    nftCount: 5,
     volumeLovelace: "880000000",
     ...overrides,
   };
@@ -83,7 +84,7 @@ describe("CollectionQuotes", () => {
       <CollectionQuotes
         size="header"
         collection={collection({
-          assetCount: 3,
+          nftCount: 3,
           onChainAssetCount: 6,
           metadataStandard: "cip-68",
           firstMintAt: "2025-08-01T12:00:00.000Z",
@@ -205,10 +206,23 @@ describe("CollectionQuotes", () => {
     expect(quotes).toHaveClass("grid-cols-2");
   });
 
+  it("shows catalog NFT count, not total indexed assets when a policy has tokens", () => {
+    render(
+      <CollectionQuotes
+        size="header"
+        collection={collection({ assetCount: 2, nftCount: 1 })}
+        showAssets
+      />,
+    );
+    expect(screen.getByTestId("collection-quotes").querySelector("[data-quote=assets]")).toHaveTextContent(
+      "1",
+    );
+  });
+
   it("shows assets before floor and volume on collection cards", () => {
     render(
       <CollectionQuotes
-        collection={collection({ assetCount: 1234 })}
+        collection={collection({ nftCount: 1234 })}
         showAssets
         showRoyalty={false}
       />,

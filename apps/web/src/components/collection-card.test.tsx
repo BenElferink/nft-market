@@ -20,6 +20,7 @@ function collection(overrides: Partial<CollectionRecord> = {}): CollectionRecord
     ownerAddress: "addr",
     royaltyBps: 500,
     assetCount: 42,
+    nftCount: 42,
     floorLovelace: "42000000",
     volumeLovelace: "880000000",
     ...overrides,

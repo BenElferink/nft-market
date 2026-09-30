@@ -22,6 +22,11 @@ export function collectionHasNfts(collection: Pick<CollectionRecord, "nftCount">
   return (collection.nftCount ?? 0) > 0;
 }
 
+/** NFT count shown in catalog UI (excludes fungible tokens and CIP-68 reference rows). */
+export function catalogNftCount(collection: Pick<CollectionRecord, "nftCount">): number {
+  return collection.nftCount ?? 0;
+}
+
 export function countCatalogNfts(
   rows: readonly Pick<AssetRef, "quantity" | "assetName">[],
 ): number {

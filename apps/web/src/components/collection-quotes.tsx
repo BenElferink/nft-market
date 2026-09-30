@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { CollectionRecord } from "@aggro/types";
+import { catalogNftCount, type CollectionRecord } from "@aggro/types";
 import { compactNumber, formatAda } from "@aggro/tx";
 import { UsdHint } from "@/components/ada-usd";
 import { LockGlyph, UnlockGlyph } from "@/components/brand-marks";
@@ -74,7 +74,7 @@ export function CollectionQuotes({
   const volumeLive = positiveLovelace(volume);
   const header = size === "header";
   const cip68 = collection.metadataStandard === "cip-68";
-  const nfts = collection.assetCount ?? 0;
+  const nfts = catalogNftCount(collection);
   const onChain = collection.onChainAssetCount ?? (cip68 ? nfts * 2 : nfts);
   const quoteCount =
     (showAssets && !header ? 1 : 0) +
