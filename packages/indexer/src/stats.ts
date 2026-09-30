@@ -16,6 +16,18 @@ export function sumOfferTvlLovelace(offers: readonly Offer[]): string {
   return total.toString();
 }
 
+export function saleVolumeLovelace(sales: readonly Pick<Sale, "priceLovelace">[]): string {
+  let total = 0n;
+  for (const sale of sales) {
+    try {
+      total += BigInt(sale.priceLovelace);
+    } catch {
+      // skip malformed rows
+    }
+  }
+  return total.toString();
+}
+
 export function sumSaleVolumeLovelace(
   sales: readonly Sale[],
   windowDays: number,

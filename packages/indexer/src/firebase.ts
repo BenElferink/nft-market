@@ -22,12 +22,14 @@ import {
   type IndexStateKind,
 } from "@aggro/types";
 import type { AssetMetadata } from "./metadata.ts";
+import { identityCount } from "./catalog-sync.ts";
 import {
   collectionStub,
   mergeCollectionCms,
   mergeCollectionDerived,
   type CollectionDerived,
 } from "./collections.ts";
+import { saleVolumeLovelace } from "./stats.ts";
 import {
   type AddrCursor,
   type MarketKind,
@@ -1594,6 +1596,53 @@ export async function refreshCollectionFloors(
   await Promise.all(unique.map((policyId) => refreshCollectionFloor(policyId, chain)));
 }
 
+export async function refreshCollectionVolume(
+  policyId: string,
+  chain?: ChainId,
+): Promise<void> {
+  const sales = await fetchSalesByPolicy(policyId, 10_000, chain);
+  await persistCollectionDerived(
+    policyId,
+    { volumeLovelace: saleVolumeLovelace(sales) },
+    chain,
+  );
+}
+
+export async function refreshStoredCollectionCounts(
+  policyId: string,
+  chain?: ChainId,
+): Promise<void> {
+  const rows = await fetchPolicyAssetRows(policyId, chain);
+  const local = catalogLocalId(policyId);
+  const units = rows.map((row) => `${local}${row.assetName}`);
+  await persistCollectionDerived(
+    policyId,
+    {
+      assetCount: identityCount(units),
+      onChainAssetCount: rows.length,
+    },
+    chain,
+  );
+}
+
+/** Drop a resync flag left behind after a stalled shard lease. */
+export async function clearStuckCollectionSync(
+  policyId: string,
+  chain?: ChainId,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    {
+      syncStatus: FieldValue.delete(),
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
+}
+
 export async function fetchAssetMeta(
   unit: string,
   chain?: ChainId,
@@ -2665,6 +2714,7 @@ export async function releaseStalledPolicyShard(
   if (!held) return false;
   if (held.syncStatus !== "queued" && held.syncStatus !== "processing") return false;
   await releasePolicyShardLease(chain, shard);
+  await clearStuckCollectionSync(state.currentPolicy, chain);
   return true;
 }
 
