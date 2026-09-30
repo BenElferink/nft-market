@@ -84,6 +84,46 @@ describe("synthesizeCollections", () => {
     expect(saved.assetsComplete).toBe(true);
   });
 
+  it("clears stale floor when no live asks remain", () => {
+    const policy = "ff".repeat(28);
+    const catalog = emptyCatalog();
+    catalog.collections = [
+      {
+        policyId: policy,
+        title: "Stale Floor",
+        description: "",
+        logo: "",
+        banner: "",
+        socials: {},
+        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        floorLovelace: "40000000",
+      },
+    ];
+    const [row] = synthesizeCollections(catalog);
+    expect(row?.floorLovelace).toBeUndefined();
+  });
+
+  it("ignores desk stubs without a seller when computing floor", () => {
+    const policy = "ee".repeat(28);
+    const catalog = emptyCatalog();
+    catalog.listings = [
+      {
+        id: "stub",
+        venue: "aggro",
+        chain: "cardano",
+        utxo: { txHash: "aa", index: 0 },
+        asset: { policyId: policy, assetName: "01", unit: `${policy}01` },
+        name: "Asset #1",
+        image: "",
+        priceLovelace: "40000000",
+        seller: "",
+        collectionPolicyId: policy,
+      },
+    ];
+    const [row] = synthesizeCollections(catalog);
+    expect(row?.floorLovelace).toBeUndefined();
+  });
+
   it("does not persist listing images or generated art on collection docs", () => {
     const policy = "cd".repeat(28);
     const catalog = emptyCatalog();

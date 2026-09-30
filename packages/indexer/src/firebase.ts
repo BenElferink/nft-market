@@ -1,6 +1,7 @@
 import type { QueryDocumentSnapshot, WriteBatch } from "firebase-admin/firestore";
 import {
   latestMintImageFromAssets,
+  listingHasAsk,
   type CollectionRecord,
   type Listing,
   type MarketEvent,
@@ -1566,15 +1567,31 @@ export async function fetchFloorListing(
   const listings = await fetchListingsByPolicy(policyId, 1_000, chain);
   let floor: Listing | null = null;
   for (const listing of listings) {
+    if (!listingHasAsk(listing)) continue;
     try {
       const price = BigInt(listing.priceLovelace);
-      if (price <= 0n) continue;
       if (!floor || price < BigInt(floor.priceLovelace)) floor = listing;
     } catch {
       // skip
     }
   }
   return floor;
+}
+
+export async function refreshCollectionFloor(
+  policyId: string,
+  chain?: ChainId,
+): Promise<void> {
+  const floor = await fetchFloorListing(policyId, chain);
+  await persistCollectionDerived(policyId, { floorLovelace: floor?.priceLovelace }, chain);
+}
+
+export async function refreshCollectionFloors(
+  policyIds: Iterable<string>,
+  chain?: ChainId,
+): Promise<void> {
+  const unique = [...new Set(policyIds)];
+  await Promise.all(unique.map((policyId) => refreshCollectionFloor(policyId, chain)));
 }
 
 export async function fetchAssetMeta(

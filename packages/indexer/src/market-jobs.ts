@@ -40,6 +40,7 @@ import {
   finishCollectionSync,
   finishMarketWindowUnit,
   persistCollectionDerived,
+  refreshCollectionFloors,
   persistIndexCursor,
   persistMarketEvents,
   persistSales,
@@ -499,7 +500,11 @@ export async function advanceSalesWindow(
     const staleOffers = await fetchOffersWithOtherRunId(ctx.runId, 400, ctx.chain);
     if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), ctx.chain);
     const vanished = await fetchListingsWithOtherRunId(ctx.runId, 400, ctx.chain);
-    if (vanished.length) await deleteListings(vanished.map((listing) => listing.id), ctx.chain);
+    if (vanished.length) {
+      const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
+      await deleteListings(vanished.map((listing) => listing.id), ctx.chain);
+      await refreshCollectionFloors(policies, ctx.chain);
+    }
   }
   if (maxSlot) {
     await persistIndexCursor({ ...cursor, salesSlot: Math.max(maxSlot, to) }, ctx.chain);
@@ -740,11 +745,10 @@ async function persistDecoded(
 ): Promise<void> {
   const {
     fetchAssetMetas,
-    fetchFloorListing,
     listingDocFrom,
-    persistCollectionDerived,
     persistListings,
     persistOffers,
+    refreshCollectionFloors: refreshFloors,
   } = await import("./firebase.ts");
   const { needsAssetMetadata: needsMeta } = await import("./metadata.ts");
   const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
@@ -772,18 +776,7 @@ async function persistDecoded(
     await ensureCollections(stubs.slice(i, i + 80));
   }
   const policies = [...new Set(listings.map((listing) => listing.collectionPolicyId))];
-  await Promise.all(
-    policies.map(async (policyId) => {
-      const floor = await fetchFloorListing(policyId, chain);
-      if (floor) {
-        await persistCollectionDerived(
-          policyId,
-          { floorLovelace: floor.priceLovelace },
-          chain,
-        );
-      }
-    }),
-  );
+  await refreshFloors(policies, chain);
 }
 
 function txOutput(match: KupoMatch): TxOutput {
@@ -1202,7 +1195,11 @@ export async function runScanSalesBlockfrost(
     const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, job.chain);
     if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), job.chain);
     const vanished = await fetchListingsWithOtherRunId(job.runId, 400, job.chain);
-    if (vanished.length) await deleteListings(vanished.map((listing) => listing.id), job.chain);
+    if (vanished.length) {
+      const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
+      await deleteListings(vanished.map((listing) => listing.id), job.chain);
+      await refreshCollectionFloors(policies, job.chain);
+    }
   }
   await bumpRun(job.runId, { sales: fresh.length, scanned: page.txs }, undefined, job.chain, "market");
   const cursorSlot = job.createdAfter ?? 1;

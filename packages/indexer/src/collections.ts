@@ -8,6 +8,7 @@ import {
   resolveChain,
   storedCollectionMedia,
   type CollectionRecord,
+  listingHasAsk,
   type Listing,
   type MintImageSource,
   type Sale,
@@ -225,9 +226,9 @@ function titleFromNames(names: string[], policyId: string): string {
 function floorOf(listings: Listing[]): string | undefined {
   let floor: bigint | undefined;
   for (const listing of listings) {
+    if (!listingHasAsk(listing)) continue;
     try {
       const price = BigInt(listing.priceLovelace);
-      if (price <= 0n) continue;
       if (floor == null || price < floor) floor = price;
     } catch {
       // skip bad prices
@@ -296,8 +297,8 @@ export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
       out.push({
         ...generated,
         ...cmsFields(prev),
-        floorLovelace: generated.floorLovelace ?? prev.floorLovelace,
-        bestBidLovelace: generated.bestBidLovelace ?? prev.bestBidLovelace,
+        floorLovelace: generated.floorLovelace,
+        bestBidLovelace: generated.bestBidLovelace,
       });
     } else {
       out.push(generated);
