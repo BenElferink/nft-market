@@ -151,6 +151,7 @@ import {
   POLICY_SEEK_PAGE,
   POLICY_SHARD_COUNT,
   POLICY_SLOT_WINDOW,
+  needsPolicySync,
   pickPolicy,
   policyShard,
   shardScanStart,
@@ -1087,23 +1088,39 @@ async function refreshPolicies(
   const state = await readPolicyShard(chain, shard);
   if (state.currentPolicy) {
     const held = await fetchCollection(state.currentPolicy, chain);
-    const heldCursor = held?.catalogCursorSlot;
-    const heldAfter = heldCursor && heldCursor > 0 ? heldCursor : undefined;
-    await enqueue(
-      withCronFlow(
+    const tip = await kupoTipSlot(cfg);
+    const resumeChain =
+      held &&
+      needsPolicySync(
         {
-          type: "sync-policy",
-          chain,
-          runId: job.runId,
-          policyId: state.currentPolicy,
-          shard,
-          ...(heldAfter ? { createdAfter: heldAfter } : {}),
+          assetsComplete: held.assetsComplete,
+          policyLocked: held.policyLocked,
+          catalogCursorSlot: held.catalogCursorSlot,
+          syncStatus: held.syncStatus,
         },
-        job.cronFlow,
-      ),
-      { idempotencyKey: `pol:${chain}:${state.currentPolicy}:${heldAfter ?? 0}` },
-    );
-    return { type: "refresh-policies", runId: job.runId, queued: 1 };
+        tip,
+      );
+    if (!resumeChain) {
+      await finishPolicyShard(chain, shard, state.currentPolicy);
+    } else {
+      const heldCursor = held.catalogCursorSlot;
+      const heldAfter = heldCursor && heldCursor > 0 ? heldCursor : undefined;
+      await enqueue(
+        withCronFlow(
+          {
+            type: "sync-policy",
+            chain,
+            runId: job.runId,
+            policyId: state.currentPolicy,
+            shard,
+            ...(heldAfter ? { createdAfter: heldAfter } : {}),
+          },
+          job.cronFlow,
+        ),
+        { idempotencyKey: `pol:${chain}:${state.currentPolicy}:${heldAfter ?? 0}` },
+      );
+      return { type: "refresh-policies", runId: job.runId, queued: 1 };
+    }
   }
   if (state.idleUntil > now) return { type: "refresh-policies", runId: job.runId, queued: 0 };
   const tip = await kupoTipSlot(cfg);
@@ -1374,6 +1391,15 @@ async function syncPolicy(
   };
   await touchPolicyLease(chain, shard, job.policyId);
   const existing = await fetchCollection(job.policyId, chain);
+  if (
+    job.cronFlow &&
+    !job.forceRefresh &&
+    existing?.assetsComplete === true &&
+    existing.policyLocked === true
+  ) {
+    await handoffPolicy(chain, job.runId, job.policyId, enqueue, { cronFlow: job.cronFlow });
+    return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
+  }
   if (existing?.syncStatus === "queued") {
     await markCollectionSyncProcessing(job.policyId, chain);
   }
@@ -1643,6 +1669,10 @@ async function syncMarketPolicy(
   const policyId = job.policyId;
   const run = await fetchMarketRun(chain);
   if (!sameRun(run, job.runId, "market")) return { type: "sync-market-policy", runId: job.runId };
+  const existing = await fetchCollection(policyId, chain);
+  if (existing?.syncStatus === "queued") {
+    await markCollectionSyncProcessing(policyId, chain);
+  }
   const addresses = marketWatchAddresses();
   const addressIndex = job.addressIndex ?? 0;
   const kind = job.kind ?? "listings";

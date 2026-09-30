@@ -50,11 +50,41 @@ export function assetsFullyHandled(input: {
   return onChain > 0 && input.stored === onChain && input.storedComplete === input.stored;
 }
 
-export function policyNeedsCatalog(collection: CollectionRecord | null): boolean {
-  if (!collection) return true;
-  if (!collection.assetsComplete) return true;
-  if (collection.policyLocked) return false;
-  return true;
+/** Slots of tip lag before a finished, still-open policy is worth another Kupo call. */
+export const POLICY_RECHECK_SLOTS = 200_000;
+
+export type CollectionSyncGate = Pick<
+  CollectionRecord,
+  "assetsComplete" | "policyLocked" | "catalogCursorSlot" | "syncStatus"
+>;
+
+/**
+ * Chain-indexer policy seek: incomplete policies always sync; locked complete
+ * policies never sync; open complete policies recheck after tip lag.
+ */
+export function needsChainPolicySync(row: CollectionSyncGate, tip = 0): boolean {
+  if (row.assetsComplete !== true) return true;
+  if (row.policyLocked === true) return false;
+  return tip > 0 && (row.catalogCursorSlot ?? 0) + POLICY_RECHECK_SLOTS < tip;
+}
+
+export function isManualResyncBusy(row: CollectionSyncGate): boolean {
+  return row.syncStatus === "queued" || row.syncStatus === "processing";
+}
+
+/** Manual resync is allowed once the catalog has completed and no resync is in flight. */
+export function canTriggerManualResync(row: CollectionSyncGate): boolean {
+  return row.assetsComplete === true && !isManualResyncBusy(row);
+}
+
+/** Complete + unlocked manual resync replays chain catalog and market. */
+export function manualResyncIncludesChain(row: CollectionSyncGate): boolean {
+  return row.assetsComplete === true && row.policyLocked !== true;
+}
+
+/** Complete manual resync always includes market replay (locked or open). */
+export function manualResyncIncludesMarket(row: CollectionSyncGate): boolean {
+  return row.assetsComplete === true;
 }
 
 export function metadataFromKupoDatum(cbor: string | null | undefined): AssetMetadata {

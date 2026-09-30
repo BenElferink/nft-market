@@ -131,27 +131,10 @@ export function shardContains(shard: PolicyShard, policyId: string): boolean {
   return policyShard(policyId) === shard;
 }
 
-/** Slots of tip lag before a finished, still-open policy is worth another Kupo call. */
-export const POLICY_RECHECK_SLOTS = 200_000;
+export { needsChainPolicySync as needsPolicySync, POLICY_RECHECK_SLOTS } from "./catalog-sync.ts";
+import { needsChainPolicySync, type CollectionSyncGate } from "./catalog-sync.ts";
 
-export type PolicyCandidate = {
-  policyId: string;
-  assetsComplete?: boolean;
-  policyLocked?: boolean;
-  catalogCursorSlot?: number;
-  syncStatus?: "queued" | "processing";
-};
-
-/**
- * Incomplete policies need a window. Locked, finished policies stay put.
- * A finished policy that can still mint is checked again only after the tip
- * has moved, so a full pass does not re-read every open policy.
- */
-export function needsPolicySync(row: PolicyCandidate, tip = 0): boolean {
-  if (row.assetsComplete !== true) return true;
-  if (row.policyLocked === true) return false;
-  return tip > 0 && (row.catalogCursorSlot ?? 0) + POLICY_RECHECK_SLOTS < tip;
-}
+export type PolicyCandidate = CollectionSyncGate & { policyId: string };
 
 export function pickPolicy(
   shard: PolicyShard,
@@ -168,7 +151,7 @@ export function pickPolicy(
     }
     lastInShard = row.policyId;
     if (row.syncStatus === "queued" || row.syncStatus === "processing") continue;
-    if (needsPolicySync(row, tip)) return { policyId: row.policyId };
+    if (needsChainPolicySync(row, tip)) return { policyId: row.policyId };
   }
   if (leftShard || !lastInShard || page.length < pageSize) return { wrap: true };
   return { seekAfter: lastInShard };

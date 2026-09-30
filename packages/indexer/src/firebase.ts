@@ -769,6 +769,20 @@ export async function clearCatalogAssetWindow(policyId: string, chain?: ChainId)
   );
 }
 
+/** Queue a market-only manual resync without resetting catalog completion. */
+export async function beginMarketResync(policyId: string, chain?: ChainId): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    {
+      syncStatus: "queued",
+      updatedAt: Date.now(),
+    },
+    { merge: true },
+  );
+}
+
 /** Queue a manual collection resync: reset catalog cursors and mark queued. */
 export async function beginCollectionResync(policyId: string, chain?: ChainId): Promise<void> {
   const db = await firestore();

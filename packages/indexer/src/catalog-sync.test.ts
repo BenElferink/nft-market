@@ -2,14 +2,49 @@ import { describe, expect, it } from "vitest";
 import { CIP67_LABEL } from "@aggro/types";
 import {
   assetsFullyHandled,
+  canTriggerManualResync,
   catalogCaughtUp,
   findCip68ReferenceMatch,
   findMatchForUnit,
   listingStubFromAsset,
+  manualResyncIncludesChain,
+  manualResyncIncludesMarket,
+  needsChainPolicySync,
   policiesFromMatches,
   syncAssetMatchRef,
 } from "./catalog-sync.ts";
 import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
+
+describe("collection sync gates", () => {
+  it("routes chain, market, and manual resync by completion and lock state", () => {
+    expect(needsChainPolicySync({ assetsComplete: false })).toBe(true);
+    expect(
+      needsChainPolicySync(
+        { assetsComplete: true, policyLocked: true, catalogCursorSlot: 0 },
+        1_000_000,
+      ),
+    ).toBe(false);
+    expect(
+      needsChainPolicySync(
+        { assetsComplete: true, policyLocked: false, catalogCursorSlot: 1 },
+        1_000_000,
+      ),
+    ).toBe(true);
+    expect(
+      needsChainPolicySync(
+        { assetsComplete: true, policyLocked: false, catalogCursorSlot: 900_000 },
+        1_000_000,
+      ),
+    ).toBe(false);
+
+    expect(canTriggerManualResync({ assetsComplete: true })).toBe(true);
+    expect(canTriggerManualResync({ assetsComplete: true, syncStatus: "queued" })).toBe(false);
+
+    expect(manualResyncIncludesChain({ assetsComplete: true, policyLocked: true })).toBe(false);
+    expect(manualResyncIncludesChain({ assetsComplete: true, policyLocked: false })).toBe(true);
+    expect(manualResyncIncludesMarket({ assetsComplete: true, policyLocked: true })).toBe(true);
+  });
+});
 
 describe("policiesFromMatches", () => {
   it("collects unique policy ids from Kupo asset keys", () => {
