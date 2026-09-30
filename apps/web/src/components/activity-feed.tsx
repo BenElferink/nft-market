@@ -10,10 +10,12 @@ import {
   type RefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { matchesChain } from "@aggro/types";
+import type { Venue } from "@aggro/types";
+import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
+import { VenueFilter } from "@/components/venue-filter";
 import { Badge, type BadgeVariant } from "@/components/badge";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -174,6 +176,7 @@ export function ActivityFeed({
   fillParent = false,
   showMedia = true,
   showChain = true,
+  showVenue = true,
 }: {
   events: ActivityEvent[];
   fill?: boolean;
@@ -184,16 +187,20 @@ export function ActivityFeed({
   fillParent?: boolean;
   showMedia?: boolean;
   showChain?: boolean;
+  showVenue?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [chain, setChain] = useFeedChainFilter();
+  const [venue, setVenue] = useState<Venue | undefined>();
   const visible = useMemo(
     () =>
-      showChain
-        ? events.filter((event) => matchesChain(event.chain, chain))
-        : events,
-    [events, chain, showChain],
+      events.filter((event) => {
+        if (showChain && !matchesChain(event.chain, chain)) return false;
+        if (showVenue && !matchesVenue(event.venue, venue)) return false;
+        return true;
+      }),
+    [events, chain, venue, showChain, showVenue],
   );
   const measured = useFeedHeight(frameRef, {
     fill: fill && !fillParent,
@@ -202,7 +209,7 @@ export function ActivityFeed({
   });
   const height = fillParent ? undefined : (heightPx ?? measured);
   const [shown, setShown] = useState(() => Math.min(PAGE, events.length));
-  const scope = `${String(chain)}:${visible.length}`;
+  const scope = `${String(chain)}:${String(venue)}:${visible.length}`;
   const [seenScope, setSeenScope] = useState(scope);
   if (seenScope !== scope) {
     setSeenScope(scope);
@@ -233,11 +240,12 @@ export function ActivityFeed({
         className={`glass-strong flex flex-col overflow-hidden rounded-2xl${fillParent ? " min-h-0 flex-1" : ""}`}
         style={height == null ? undefined : { height }}
       >
-        {toolbar || showChain ? (
+        {toolbar || showChain || showVenue ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
             {toolbar}
+            {showVenue ? <VenueFilter value={venue} onChange={setVenue} /> : null}
             {showChain ? (
-              <div className={toolbar ? "ml-auto" : undefined}>
+              <div className={toolbar || showVenue ? "ml-auto" : undefined}>
                 <ChainFilter value={chain} onChange={setChain} />
               </div>
             ) : null}

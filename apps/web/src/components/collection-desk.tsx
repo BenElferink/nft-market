@@ -105,10 +105,6 @@ export function CollectionDesk({
     () => listings.filter((listing) => matchesVenue(listing.venue, venue)),
     [listings, venue],
   );
-  const filteredEvents = useMemo(
-    () => events.filter((event) => matchesVenue(event.venue, venue)),
-    [events, venue],
-  );
   const collectionOffers = useMemo(
     () => offersForCollection(offers, collection.policyId),
     [offers, collection.policyId],
@@ -351,7 +347,7 @@ export function CollectionDesk({
         wide
         fill
       >
-        <ActivityFeed events={filteredEvents} fillParent showChain={false} />
+        <ActivityFeed events={events} fillParent showChain={false} />
       </Drawer>
     </div>
   );

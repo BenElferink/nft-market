@@ -18,7 +18,7 @@ export function MarketActivity({
         <h2 className="text-sm font-semibold tracking-tight">Market activity</h2>
         {headline ? <p className="mt-1 text-xs text-muted">{headline}</p> : null}
       </div>
-      <ActivityFeed events={events} heightPx={heightPx} showMedia={false} showChain={false} />
+      <ActivityFeed events={events} heightPx={heightPx} showMedia={false} showChain={false} showVenue={false} />
     </section>
   );
 }

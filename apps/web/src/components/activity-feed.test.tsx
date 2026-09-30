@@ -168,6 +168,24 @@ describe("ActivityFeed", () => {
     expect(screen.getByTestId("activity-row").tagName).toBe("DIV");
   });
 
+  it("filters events by venue", () => {
+    render(
+      <ActivityFeed
+        heightPx={300}
+        events={[
+          event(1),
+          { ...event(2), id: "jpg", label: "Listed on JPG", venue: "jpg-v3" },
+        ]}
+      />,
+    );
+    expect(screen.getByText("Listed Alpha 1 at 10 ADA")).toBeInTheDocument();
+    expect(screen.getByText("Listed on JPG")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("venue-filter"));
+    fireEvent.click(screen.getByRole("option", { name: "Aggro" }));
+    expect(screen.getByText("Listed Alpha 1 at 10 ADA")).toBeInTheDocument();
+    expect(screen.queryByText("Listed on JPG")).not.toBeInTheDocument();
+  });
+
   it("hides reserved-chain events when Cardano is selected", () => {
     render(
       <ActivityFeed
