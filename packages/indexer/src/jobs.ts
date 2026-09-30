@@ -172,9 +172,6 @@ type SyncAssetItem = {
 
 export const INDEXER_TOPIC = "indexer";
 
-/** Vercel cron/queues run the Kupo catalog. False = enabled. */
-export const INDEXER_HALTED = false;
-
 export type IndexerJob =
   | { type: "chain-start"; chain?: ChainId; cronFlow?: boolean }
   | { type: "market-start"; chain?: ChainId; cronFlow?: boolean }

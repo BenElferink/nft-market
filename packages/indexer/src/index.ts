@@ -38,7 +38,7 @@ export {
   isMarketIndexerInProcess,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
-export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC, INDEXER_HALTED } from "./jobs.ts";
+export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./jobs.ts";
 export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export {
   CHAIN_QUEUE_GENERATION,
