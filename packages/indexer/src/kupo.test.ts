@@ -7,9 +7,12 @@ import {
   fetchMatches,
   fetchSpentMatches,
   fetchUnspentMatches,
+  kupoAssetKey,
   kupoMatchesQuery,
   kupoTipSlot,
   matchToBfUtxo,
+  maxQuantityFromMatches,
+  quantityFromMatch,
   tipSlotFromHealth,
   unitFromKupoAssetKey,
 } from "./kupo.ts";
@@ -33,6 +36,31 @@ describe("kupo asset keys", () => {
       { unit: "lovelace", quantity: "2000000" },
       { unit: `${policy}01`, quantity: "1" },
     ]);
+  });
+
+  it("round-trips unit and Kupo asset keys", () => {
+    const policy = "d".repeat(56);
+    const unit = `${policy}babydark`;
+    expect(kupoAssetKey(unit)).toBe(`${policy}.babydark`);
+    expect(unitFromKupoAssetKey(kupoAssetKey(unit))).toBe(unit);
+  });
+
+  it("reads quantity from a Kupo match and picks the max across outputs", () => {
+    const policy = "e".repeat(56);
+    const unit = `${policy}01`;
+    const match = {
+      transaction_id: "aa",
+      output_index: 0,
+      address: "addr1",
+      value: { coins: 1, assets: { [`${policy}.01`]: 50 } },
+    };
+    expect(quantityFromMatch(unit, match)).toBe("50");
+    expect(
+      maxQuantityFromMatches(unit, [
+        { ...match, value: { coins: 1, assets: { [`${policy}.01`]: 1 } } },
+        match,
+      ]),
+    ).toBe("50");
   });
 });
 

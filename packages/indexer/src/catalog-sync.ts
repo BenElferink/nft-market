@@ -80,7 +80,12 @@ export function listingStubFromAsset(doc: AssetMetaDoc): Listing {
     venue: "aggro",
     chain,
     utxo: { txHash: "0".repeat(64), index: 0 },
-    asset: { policyId, assetName, unit: doc.unit },
+    asset: {
+      policyId,
+      assetName,
+      unit: doc.unit,
+      ...(doc.quantity ? { quantity: doc.quantity } : {}),
+    },
     name: doc.name || displayAssetName(assetName, policyId.slice(0, 8)),
     image: doc.image || "",
     files: doc.files,

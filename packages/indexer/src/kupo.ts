@@ -74,6 +74,38 @@ export function unitFromKupoAssetKey(key: string): string {
   return `${key.slice(0, dot)}${key.slice(dot + 1)}`;
 }
 
+/** Kupo match pattern for one native asset (`policyId.assetName`). */
+export function kupoAssetKey(unit: string): string {
+  const local = unit.toLowerCase();
+  if (local.length < 56) return local;
+  return `${local.slice(0, 56)}.${local.slice(56)}`;
+}
+
+/** On-chain quantity for one unit inside a Kupo output. */
+export function quantityFromMatch(unit: string, match: KupoMatch): string | undefined {
+  const needle = unit.toLowerCase();
+  for (const [key, qty] of Object.entries(match.value.assets ?? {})) {
+    if (unitFromKupoAssetKey(key).toLowerCase() === needle) return String(qty);
+  }
+  return undefined;
+}
+
+/** Max unspent quantity across Kupo matches (token UTxOs often hold qty > 1). */
+export function maxQuantityFromMatches(unit: string, matches: KupoMatch[]): string | undefined {
+  let max: bigint | undefined;
+  for (const match of matches) {
+    const raw = quantityFromMatch(unit, match);
+    if (raw == null) continue;
+    try {
+      const qty = BigInt(raw);
+      if (max == null || qty > max) max = qty;
+    } catch {
+      // skip malformed rows
+    }
+  }
+  return max?.toString();
+}
+
 export function amountFromKupoValue(value: KupoValue): BfAmount[] {
   const amount: BfAmount[] = [{ unit: "lovelace", quantity: String(value.coins ?? 0) }];
   for (const [key, qty] of Object.entries(value.assets ?? {})) {

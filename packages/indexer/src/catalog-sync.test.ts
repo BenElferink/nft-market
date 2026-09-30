@@ -46,6 +46,18 @@ describe("listingStubFromAsset", () => {
     expect(listing.collectionPolicyId).toBe(policy);
     expect(listing.name).toBe("Bud #1");
   });
+
+  it("passes on-chain quantity into the desk stub", () => {
+    const policy = "ab".repeat(28);
+    const listing = listingStubFromAsset({
+      unit: `${policy}01`,
+      policyId: policy,
+      assetName: "01",
+      quantity: "5000000",
+      fetchedAt: 1,
+    });
+    expect(listing.asset.quantity).toBe("5000000");
+  });
 });
 
 describe("unitsFromMatches", () => {

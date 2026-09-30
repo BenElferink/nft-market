@@ -184,6 +184,8 @@ export type AssetMetaDoc = AssetMetadata & {
   chain?: ChainId;
   policyId?: string;
   assetName?: string;
+  /** On-chain native-asset quantity. `"1"` NFT, `>1` token, `"0"` burned. */
+  quantity?: string;
   complete?: boolean;
   fetchedAt: number;
   /** Kupo unspent `created_at.slot_no` when first indexed (mint slot if never moved). */
@@ -1693,6 +1695,7 @@ export async function persistAssetMeta(
     chain?: ChainId;
     policyId?: string;
     assetName?: string;
+    quantity?: string;
     complete?: boolean;
     createdAtSlot?: number;
   },

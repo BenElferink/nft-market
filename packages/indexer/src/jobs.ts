@@ -110,6 +110,7 @@ import {
   kupoSpentSupported,
   kupoTipSlot,
   matchesToUtxos,
+  quantityFromMatch,
   resolveMatchDatum,
   unitsFromMatches,
   unitFromKupoAssetKey,
@@ -157,6 +158,8 @@ type SyncAssetItem = {
   unit: string;
   match: SyncAssetMatchRef;
   siblingMatch?: SyncAssetMatchRef;
+  /** On-chain quantity from the Kupo output that minted or holds this asset. */
+  quantity?: string;
 };
 
 export const INDEXER_TOPIC = "indexer";
@@ -316,15 +319,17 @@ function parseSyncAssetItems(value: unknown): SyncAssetItem[] | undefined {
   const items: SyncAssetItem[] = [];
   for (const row of value) {
     if (!row || typeof row !== "object") continue;
-    const entry = row as { unit?: unknown; match?: unknown; siblingMatch?: unknown };
+    const entry = row as { unit?: unknown; match?: unknown; siblingMatch?: unknown; quantity?: unknown };
     if (typeof entry.unit !== "string" || !entry.unit) continue;
     const match = parseSyncAssetMatchRef(entry.match);
     if (!match) continue;
     const siblingMatch = parseSyncAssetMatchRef(entry.siblingMatch);
+    const quantity = typeof entry.quantity === "string" && entry.quantity ? entry.quantity : undefined;
     items.push({
       unit: entry.unit.toLowerCase(),
       match,
       ...(siblingMatch ? { siblingMatch } : {}),
+      ...(quantity ? { quantity } : {}),
     });
   }
   return items.length ? items : undefined;
@@ -1135,10 +1140,12 @@ async function enqueueSyncAssets(
     const match = findMatchForUnit(unit, matches);
     if (!match) continue;
     const sibling = findCip68ReferenceMatch(unit, matches);
+    const quantity = quantityFromMatch(unit, match);
     items.push({
       unit,
       match: syncAssetMatchRef(match),
       ...(sibling ? { siblingMatch: syncAssetMatchRef(sibling) } : {}),
+      ...(quantity ? { quantity } : {}),
     });
   }
   let queued = 0;
@@ -1399,8 +1406,21 @@ async function syncOneAsset(
 ): Promise<number> {
   const chain = job.chain;
   const unit = item.unit.toLowerCase();
+  const parts = splitCardanoUnit(unit);
   const existingMeta = (await fetchAssetMetas([unit], chain)).get(unit);
-  if (existingMeta?.complete) return 0;
+  const quantity = item.quantity;
+  if (existingMeta?.complete) {
+    if (quantity && existingMeta.quantity !== quantity) {
+      await persistAssetMeta(unit, {
+        quantity,
+        chain,
+        policyId: job.policyId,
+        assetName: parts.assetName,
+      });
+      return 1;
+    }
+    return 0;
+  }
   const match = kupoMatchFromSyncRef(item.match);
   const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
   let meta = metadataFromKupoDatum(datum);
@@ -1417,12 +1437,12 @@ async function syncOneAsset(
       meta = preferMetadata(meta, lookedUp.meta);
     }
   }
-  const parts = splitCardanoUnit(unit);
   await persistAssetMeta(unit, {
     ...meta,
     chain,
     policyId: job.policyId,
     assetName: parts.assetName,
+    ...(quantity ? { quantity } : {}),
     complete: assetDocComplete(meta) || koiosHit,
     createdAtSlot: item.match.slot,
   });
