@@ -18,7 +18,7 @@ pub type RegistryRedeemer {
   Claim
 }
 
-validator registry(default_owner: VerificationKeyHash, service: VerificationKeyHash) {
+validator registry(service: VerificationKeyHash) {
   spend(
     datum: Option<RegistryDatum>,
     redeemer: RegistryRedeemer,
@@ -36,7 +36,7 @@ validator registry(default_owner: VerificationKeyHash, service: VerificationKeyH
       Transfer { new_owner } ->
         list.has(self.extra_signatories, owner) && new_owner != owner && service_ok
       Claim ->
-        list.has(self.extra_signatories, default_owner) && service_ok
+        list.has(self.extra_signatories, service) && service_ok
     }
   }
 

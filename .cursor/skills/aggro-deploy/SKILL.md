@@ -21,7 +21,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - Do not put asset id arrays on the collection document (Firestore 1MB). Assets are `assets/{unit}` with `policyId`.
 - Do not let CMS writes overwrite chain fields (`floorLovelace`, `assetsComplete`, `catalogEtag`, …). `mergeCollectionCms` keeps them.
 - Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
-- Do not read `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER` from env.
+- Do not read `SERVICE_ADDRESS` from env.
 
 ## Required production env
 

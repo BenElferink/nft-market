@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadCollectionByPolicy, saveCollection } from "@aggro/indexer";
-import { chainFromSegment, DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { chainFromSegment, SERVICE_ADDRESS } from "@aggro/types";
 import { isCollectionOwner } from "@/lib/owner";
 import {
   sanitizeAddress,
@@ -32,7 +32,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ chain: string 
         logo: "",
         banner: "",
         socials: {},
-        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        ownerAddress: SERVICE_ADDRESS,
         royaltyBps: 0,
       },
       { status: 200 },
@@ -52,7 +52,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string }
   }
   const body = (await req.json()) as Record<string, unknown>;
   const existing = await loadCollectionByPolicy(policy);
-  const owner = existing?.ownerAddress ?? DEFAULT_COLLECTION_OWNER;
+  const owner = existing?.ownerAddress ?? SERVICE_ADDRESS;
   const connected = req.headers.get("x-connected-address");
   if (connected && !isCollectionOwner(connected, owner)) {
     return NextResponse.json({ error: "not collection owner" }, { status: 403 });

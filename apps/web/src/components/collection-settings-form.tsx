@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ChainId } from "@aggro/types";
-import { DEFAULT_COLLECTION_OWNER, DEFAULT_COLLECTION_TWITTER, collectionApiPath, xUsername } from "@aggro/types";
+import { DEFAULT_COLLECTION_TWITTER, SERVICE_ADDRESS, collectionApiPath, xUsername } from "@aggro/types";
 import { OwnerGate } from "@/components/owner-gate";
 import { Drawer } from "@/components/drawer";
 import { useWalletSession } from "@/components/wallet-session";
@@ -115,7 +115,7 @@ export function CollectionSettingsForm({
   }
 
   return (
-    <OwnerGate ownerAddress={state.ownerAddress || DEFAULT_COLLECTION_OWNER} twitter={state.twitter}>
+    <OwnerGate ownerAddress={state.ownerAddress || SERVICE_ADDRESS} twitter={state.twitter}>
       <form data-testid="collection-settings" className="space-y-4" onSubmit={onSubmit}>
         <Field label="Title" value={state.title} onChange={(title) => setState({ ...state, title })} />
         <label className="block text-sm">

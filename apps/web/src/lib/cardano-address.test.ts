@@ -1,4 +1,4 @@
-import { DEFAULT_COLLECTION_OWNER, VENUE_ADDRESSES } from "@aggro/types";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import {
   cardanoHexToBech32,
@@ -11,11 +11,11 @@ import {
   stakeAddressFrom,
 } from "./cardano-address";
 
-const OWNER = DEFAULT_COLLECTION_OWNER;
+const OWNER = SERVICE_ADDRESS;
 const SIBLING =
-  "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
-const STAKE = "stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y";
-const ENTERPRISE = "addr1v9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m5qcd9kwq";
+  "addr1qxfrw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fsy4cypg";
+const STAKE = "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7";
+const ENTERPRISE = "addr1v9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpgd7ragk";
 
 describe("cardano address identity", () => {
   it("derives the stake credential from a base payment address", () => {

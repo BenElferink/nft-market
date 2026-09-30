@@ -5,6 +5,7 @@ import {
   FLIPR_ADDRESSES,
   GENESISHOUSE_ADDRESSES,
   JAMONBREAD_ADDRESSES,
+  SERVICE_ADDRESS,
   TOKENRIOT_ADDRESSES,
   TOKHUN_ADDRESSES,
   VENUE_ADDRESSES,
@@ -18,7 +19,7 @@ export const jpgV2ListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"b".repeat(56)}cafe`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "42000000" }],
   },
 };
@@ -30,7 +31,7 @@ export const jpgV3ListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"d".repeat(56)}beef`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "100000000" }],
   },
 };
@@ -54,7 +55,7 @@ export const fliprListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"a".repeat(56)}f11p`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "33000000" }],
   },
 };
@@ -66,7 +67,7 @@ export const jamonbreadListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"a".repeat(56)}0a0b`, quantity: "1" }],
   datum: {
-    beneficier: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    beneficier: SERVICE_ADDRESS,
     amount: "77000000",
   },
 };
@@ -78,7 +79,7 @@ export const crashrListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"c".repeat(56)}c9a1`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "91000000" }],
   },
 };
@@ -90,7 +91,7 @@ export const tokhunListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"b".repeat(56)}70kh`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     price: "48000000",
   },
 };
@@ -102,7 +103,7 @@ export const cnftioListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"c".repeat(56)}c0f7`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "39000000" }],
   },
 };
@@ -114,7 +115,7 @@ export const genesisHouseListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"d".repeat(56)}9e01`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "28000000" }],
   },
 };
@@ -126,7 +127,7 @@ export const tokenRiotListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"e".repeat(56)}7107`, quantity: "1" }],
   datum: {
-    owner: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "64000000" }],
   },
 };
@@ -138,7 +139,7 @@ export const aggroAskFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"a".repeat(56)}0003`, quantity: "1" }],
   datum: {
-    seller: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+    seller: SERVICE_ADDRESS,
     price: "88000000",
   },
 };

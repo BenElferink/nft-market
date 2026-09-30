@@ -10,7 +10,7 @@ import {
   synthesizeCollections,
 } from "./collections.ts";
 import { emptyCatalog } from "./seed.ts";
-import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 
 describe("synthesizeCollections", () => {
   it("groups policies from listings and keeps CMS title", () => {
@@ -50,7 +50,7 @@ describe("synthesizeCollections", () => {
         logo: "/media/logo",
         banner: "/media/banner",
         socials: { twitter: "spacebudz" },
-        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        ownerAddress: SERVICE_ADDRESS,
         royaltyBps: 200,
       },
     ];
@@ -70,7 +70,7 @@ describe("synthesizeCollections", () => {
       logo: "/media/logo",
       banner: "/media/banner",
       socials: { twitter: "spacebudz" },
-      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      ownerAddress: SERVICE_ADDRESS,
       royaltyBps: 200,
       floorLovelace: "40000000",
       volumeLovelace: "120000000",
@@ -95,7 +95,7 @@ describe("synthesizeCollections", () => {
         logo: "",
         banner: "",
         socials: {},
-        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        ownerAddress: SERVICE_ADDRESS,
         floorLovelace: "40000000",
       },
     ];
@@ -156,7 +156,7 @@ describe("synthesizeCollections", () => {
         logo: "/api/art/x?kind=logo",
         banner: "https://ipfs.io/ipfs/QmFloor",
         socials: {},
-        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        ownerAddress: SERVICE_ADDRESS,
         floorLovelace: "1",
       },
       { floorLovelace: "2" },
@@ -179,7 +179,7 @@ describe("synthesizeCollections", () => {
       logo: "",
       banner: "",
       socials: {},
-      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      ownerAddress: SERVICE_ADDRESS,
     };
     expect(derivedCollectionMedia(open, rows)).toEqual({
       logo: "https://gateway.pinata.cloud/ipfs/newer",
@@ -283,7 +283,7 @@ describe("collection titles from asset names", () => {
       logo: "",
       banner: "",
       socials: {},
-      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      ownerAddress: SERVICE_ADDRESS,
       titleOwnerSet: true,
     };
     const saved = mergeCollectionCms(existing, { ...existing, title: "Renamed", titleOwnerSet: true });

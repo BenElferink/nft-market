@@ -4,7 +4,7 @@ import { buildHomeRollup } from "./home.ts";
 import { listingDocFrom, listingFromDoc } from "./firebase.ts";
 import { mergeCollectionCms } from "./collections.ts";
 import { sellerStakeOf } from "./stake.ts";
-import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 import { SHELL_LISTING_CAP } from "./shell.ts";
 
 describe("parseIndexerJob", () => {
@@ -149,7 +149,7 @@ describe("listing docs", () => {
       name: "Bud",
       image: "",
       priceLovelace: "40000000",
-      seller: DEFAULT_COLLECTION_OWNER,
+      seller: SERVICE_ADDRESS,
       collectionPolicyId: "p".repeat(56),
       listedAt: "2026-01-01T00:00:00.000Z",
     };
@@ -158,7 +158,7 @@ describe("listing docs", () => {
     expect(doc.unit).toBe(listing.asset.unit);
     expect(doc.priceNum).toBe(40_000_000);
     expect(doc.needsMeta).toBe(true);
-    expect(doc.sellerStake).toBe("stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y");
+    expect(doc.sellerStake).toBe("stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7");
     expect(listingFromDoc(doc).id).toBe(listing.id);
     expect(listingFromDoc(doc).priceLovelace).toBe("40000000");
     expect(listingFromDoc(doc).listedAt).toBe(listing.listedAt);
@@ -175,7 +175,7 @@ describe("listing docs", () => {
         name: "Bud",
         image: "",
         priceLovelace: "40000000",
-        seller: DEFAULT_COLLECTION_OWNER,
+        seller: SERVICE_ADDRESS,
         collectionPolicyId: "p".repeat(56),
       },
       "run-1",
@@ -197,7 +197,7 @@ describe("listing docs", () => {
         name: "Bud",
         image: "",
         priceLovelace: "40000000",
-        seller: DEFAULT_COLLECTION_OWNER,
+        seller: SERVICE_ADDRESS,
         collectionPolicyId: "p".repeat(56),
       },
       "run-1",
@@ -245,7 +245,7 @@ describe("buildHomeRollup", () => {
         logo: "",
         banner: "",
         socials: {},
-        ownerAddress: DEFAULT_COLLECTION_OWNER,
+        ownerAddress: SERVICE_ADDRESS,
         nftCount: 1,
       },
     ];
@@ -277,7 +277,7 @@ describe("mergeCollectionCms", () => {
       logo: "/media/logo.png",
       banner: "",
       socials: { twitter: "x" },
-      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      ownerAddress: SERVICE_ADDRESS,
       floorLovelace: "2000000",
       volumeLovelace: "9000000",
     };
@@ -290,8 +290,8 @@ describe("mergeCollectionCms", () => {
 
 describe("sellerStakeOf", () => {
   it("derives stake from a base payment address", () => {
-    expect(sellerStakeOf(DEFAULT_COLLECTION_OWNER)).toBe(
-      "stake1ux65w9j86elkh0nfmhrnvyx6qek77sppw2qpzxfur4l5xcqvvc06y",
+    expect(sellerStakeOf(SERVICE_ADDRESS)).toBe(
+      "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7",
     );
     expect(sellerStakeOf("unknown")).toBeUndefined();
   });

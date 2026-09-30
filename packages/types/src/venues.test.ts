@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COLLECTION_OWNER } from "./constants.ts";
+import { SERVICE_ADDRESS } from "./constants.ts";
 import {
   CNFTIO_ADDRESSES,
   CRASHR_ADDRESSES,
@@ -54,7 +54,7 @@ describe("third-party venues", () => {
     expect(venueFromAddress(GENESISHOUSE_ADDRESSES[0])).toBe("genesishouse");
     expect(venueFromAddress(TOKENRIOT_ADDRESSES[0])).toBe("tokenriot");
     expect(isVenueScriptAddress(VENUE_ADDRESSES["jpg-v3"])).toBe(true);
-    expect(isVenueScriptAddress(DEFAULT_COLLECTION_OWNER)).toBe(false);
+    expect(isVenueScriptAddress(SERVICE_ADDRESS)).toBe(false);
   });
 
   it("scans extra (Aggro) addresses before third-party scripts", () => {

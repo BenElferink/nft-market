@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COLLECTION_OWNER, SERVICE_ADDRESS, TX_SERVICE_FEE, VENUE_ADDRESSES } from "@aggro/types";
+import { SERVICE_ADDRESS, TX_SERVICE_FEE, VENUE_ADDRESSES } from "@aggro/types";
 import { adapters, adapterForAddress, adaptersForChain } from "./index.ts";
 import {
   aggroAskFixture,
@@ -23,7 +23,7 @@ describe("venue adapters", () => {
     expect(listing?.venue).toBe("jpg-v2");
     expect(listing?.chain).toBe("cardano");
     expect(listing?.asset.policyId).toHaveLength(56);
-    expect(listing?.seller).toBe(DEFAULT_COLLECTION_OWNER);
+    expect(listing?.seller).toBe(SERVICE_ADDRESS);
     expect(listing?.seller).not.toBe(jpgV2ListingFixture.address);
   });
 

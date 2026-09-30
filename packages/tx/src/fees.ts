@@ -3,7 +3,6 @@ import {
   BULK_TX_SERVICE_FEE,
   TX_SERVICE_FEE,
   SERVICE_ADDRESS,
-  DEFAULT_COLLECTION_OWNER,
   chainCurrencySymbol,
   type ChainId,
 } from "@aggro/types";
@@ -13,7 +12,6 @@ export {
   BULK_TX_SERVICE_FEE,
   BULK_TX_ASSET_CAP,
   SERVICE_ADDRESS,
-  DEFAULT_COLLECTION_OWNER,
 };
 
 /** 2 ADA for one asset, 10 ADA for 2–10. */

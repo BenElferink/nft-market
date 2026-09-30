@@ -5,7 +5,7 @@ Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contract
 
 **What this deploy does today:** browse, catalog Cardano collections/assets then listings/sales via **Demeter Kupo on Vercel cron + queues**, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution → CIP-30 sign → Kupmios or Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
-**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS` / `DEFAULT_COLLECTION_OWNER`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
+**Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS`. The indexer watches those automatically. `MARKET_ADDRESSES` is optional extra bech32.
 
 Set `KUPO_URL` on **Vercel Production**. Optional `OGMIOS_URL` replaces Blockfrost for tx build/submit.
 
@@ -70,7 +70,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron f
 
 ### Compile-time addresses (not env)
 
-`SERVICE_ADDRESS` and `DEFAULT_COLLECTION_OWNER` live in `packages/types/src/constants.ts`. They are **not** read from `.env`. Changing them means a new Aiken parameter set, `aiken build`, committed `plutus.json`, and redeployed scripts. The `.env.example` copies of those strings were removed so Vercel cannot look like it overrides the chain.
+`SERVICE_ADDRESS` lives in `packages/types/src/constants.ts`. It is **not** read from `.env`. Changing it means a new Aiken parameter set, `aiken build`, committed `plutus.json`, and redeployed scripts. The `.env.example` copy was removed so Vercel cannot look like it overrides the chain.
 
 ---
 

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 import { isCollectionOwner } from "./owner";
 
 describe("owner gate", () => {
   it("allows only the current owner address", () => {
-    expect(isCollectionOwner(null, DEFAULT_COLLECTION_OWNER)).toBe(false);
-    expect(isCollectionOwner(DEFAULT_COLLECTION_OWNER, DEFAULT_COLLECTION_OWNER)).toBe(true);
-    expect(isCollectionOwner("addr1other", DEFAULT_COLLECTION_OWNER)).toBe(false);
+    expect(isCollectionOwner(null, SERVICE_ADDRESS)).toBe(false);
+    expect(isCollectionOwner(SERVICE_ADDRESS, SERVICE_ADDRESS)).toBe(true);
+    expect(isCollectionOwner("addr1other", SERVICE_ADDRESS)).toBe(false);
   });
 
   it("treats another payment address of the same stake as the owner", () => {
     const sibling =
-      "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
-    expect(isCollectionOwner(sibling, DEFAULT_COLLECTION_OWNER)).toBe(true);
+      "addr1qxfrw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fsy4cypg";
+    expect(isCollectionOwner(sibling, SERVICE_ADDRESS)).toBe(true);
   });
 });

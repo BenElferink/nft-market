@@ -51,7 +51,7 @@ Copy `.env.example` to `.env.local`. Preview Blockfrost is enough for local chai
 - `CRON_SECRET` - required on mainnet
 - `MARKET_ADDRESSES` - optional extra script bech32; Ask/Bid/registry are derived from `plutus.json` (third-party desks are already in code)
 
-`SERVICE_ADDRESS` and `DEFAULT_COLLECTION_OWNER` are compile-time constants, not env.
+`SERVICE_ADDRESS` is a compile-time constant (service payout and default registry owner), not env.
 
 ## Theme
 

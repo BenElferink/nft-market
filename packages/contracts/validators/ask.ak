@@ -74,7 +74,7 @@ fn registry_for(self: Transaction, policy_id: PolicyId) -> Option<RegistryDatum>
   }
 }
 
-validator ask(service: VerificationKeyHash, default_owner: VerificationKeyHash) {
+validator ask(service: VerificationKeyHash) {
   spend(
     datum: Option<AskDatum>,
     redeemer: AskRedeemer,
@@ -107,7 +107,7 @@ validator ask(service: VerificationKeyHash, default_owner: VerificationKeyHash) 
         let royalty_pkh =
           when registry is {
             Some(r) -> r.owner
-            None -> default_owner
+            None -> service
           }
         let royalty = fees.royalty_amount(price, royalty_bps)
         let seller_gets = fees.seller_proceeds(price, royalty_bps)

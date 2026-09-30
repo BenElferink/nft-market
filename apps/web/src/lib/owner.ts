@@ -1,4 +1,4 @@
-import { DEFAULT_COLLECTION_OWNER } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 import {
   identityFromAddresses,
   identitySameAccount,
@@ -14,6 +14,6 @@ export function isCollectionOwner(
   return identitySameAccount(identity, ownerAddress);
 }
 
-export function ownerHint(ownerAddress: string = DEFAULT_COLLECTION_OWNER): string {
+export function ownerHint(ownerAddress: string = SERVICE_ADDRESS): string {
   return `Only ${ownerAddress.slice(0, 10)}…${ownerAddress.slice(-6)} can submit this form.`;
 }

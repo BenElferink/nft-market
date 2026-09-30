@@ -6,7 +6,7 @@ import {
   ScriptHash,
   UPLC,
 } from "@evolution-sdk/evolution";
-import { DEFAULT_COLLECTION_OWNER, SERVICE_ADDRESS } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 import blueprint from "../../contracts/plutus.json";
 import { bytesToHex } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
@@ -92,7 +92,6 @@ export type AggroScripts = {
   bidAddress: string;
   registryAddress: string;
   serviceKey: KeyHash.KeyHash;
-  defaultOwnerKey: KeyHash.KeyHash;
 };
 
 const appliedCache: {
@@ -100,20 +99,16 @@ const appliedCache: {
   bid?: PlutusV3.PlutusV3;
   registry?: PlutusV3.PlutusV3;
   serviceKey?: KeyHash.KeyHash;
-  defaultOwnerKey?: KeyHash.KeyHash;
 } = {};
 
 function appliedScripts() {
   if (appliedCache.ask && appliedCache.bid && appliedCache.registry) return appliedCache;
   const serviceKey = paymentKeyHash(SERVICE_ADDRESS);
-  const defaultOwnerKey = paymentKeyHash(DEFAULT_COLLECTION_OWNER);
   const serviceBytes = KeyHash.toBytes(serviceKey);
-  const ownerBytes = KeyHash.toBytes(defaultOwnerKey);
   appliedCache.serviceKey = serviceKey;
-  appliedCache.defaultOwnerKey = defaultOwnerKey;
-  appliedCache.ask = apply(compiled("ask.ask.spend"), [serviceBytes, ownerBytes]);
+  appliedCache.ask = apply(compiled("ask.ask.spend"), [serviceBytes]);
   appliedCache.bid = apply(compiled("bid.bid.spend"), [serviceBytes]);
-  appliedCache.registry = apply(compiled("registry.registry.spend"), [ownerBytes, serviceBytes]);
+  appliedCache.registry = apply(compiled("registry.registry.spend"), [serviceBytes]);
   return appliedCache;
 }
 
@@ -135,7 +130,6 @@ export function aggroScripts(network: NetworkId): AggroScripts {
     bidAddress: scriptAddressFromHash(ScriptHash.fromScript(bid), network),
     registryAddress: scriptAddressFromHash(ScriptHash.fromScript(registry), network),
     serviceKey: applied.serviceKey!,
-    defaultOwnerKey: applied.defaultOwnerKey!,
   };
   addressCache.set(network, scripts);
   return scripts;

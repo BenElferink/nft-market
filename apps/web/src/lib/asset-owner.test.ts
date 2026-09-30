@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_COLLECTION_OWNER, VENUE_ADDRESSES } from "@aggro/types";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
 import { assetOwnerAddress, walletOwnerAddress } from "./asset-owner";
 
 describe("assetOwnerAddress", () => {
   it("returns the wallet that put the asset on contract", () => {
-    expect(assetOwnerAddress({ seller: DEFAULT_COLLECTION_OWNER })).toBe(DEFAULT_COLLECTION_OWNER);
+    expect(assetOwnerAddress({ seller: SERVICE_ADDRESS })).toBe(SERVICE_ADDRESS);
   });
 
   it("does not treat a marketplace script as the owner", () => {

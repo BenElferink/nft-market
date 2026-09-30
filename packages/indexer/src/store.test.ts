@@ -6,7 +6,7 @@ import {
   resetCatalog,
   upsertCollection,
 } from "./store.ts";
-import { DEFAULT_COLLECTION_OWNER, DEFAULT_COLLECTION_TWITTER } from "@aggro/types";
+import { SERVICE_ADDRESS, DEFAULT_COLLECTION_TWITTER } from "@aggro/types";
 import { HERO_POLICY } from "./seed.ts";
 import { saleWindowLabel, topSoldSales } from "./top-sold.ts";
 
@@ -31,7 +31,7 @@ describe("catalog store", () => {
     expect(alphaBid?.offeror).toBe(
       "addr1q4p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqoffer1",
     );
-    expect(alphaBid?.offeror).not.toBe(DEFAULT_COLLECTION_OWNER);
+    expect(alphaBid?.offeror).not.toBe(SERVICE_ADDRESS);
     expect(catalog.listings.every((l) => l.chain === "cardano")).toBe(true);
     expect(catalog.listings.every((l) => Boolean(l.listedAt))).toBe(true);
     expect(catalog.listings.every((l) => (l.traits?.length ?? 0) > 0)).toBe(true);
@@ -97,7 +97,7 @@ describe("catalog store", () => {
   it("defaults collection owner to the platform address", () => {
     resetCatalog();
     const hero = getCatalog().collections.find((c) => c.policyId === HERO_POLICY);
-    expect(hero?.ownerAddress).toBe(DEFAULT_COLLECTION_OWNER);
+    expect(hero?.ownerAddress).toBe(SERVICE_ADDRESS);
     expect(hero?.socials.twitter).toBe(DEFAULT_COLLECTION_TWITTER);
   });
 
@@ -119,7 +119,7 @@ describe("catalog store", () => {
       logo: "logo.png",
       banner: "banner.png",
       socials: { twitter: "aggro" },
-      ownerAddress: DEFAULT_COLLECTION_OWNER,
+      ownerAddress: SERVICE_ADDRESS,
       royaltyBps: 250,
     });
     expect(next.title).toBe("Renamed");

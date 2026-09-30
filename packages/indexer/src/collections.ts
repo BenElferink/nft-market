@@ -1,6 +1,6 @@
 import {
   cip67Label,
-  DEFAULT_COLLECTION_OWNER,
+  SERVICE_ADDRESS,
   DEFAULT_COLLECTION_TWITTER,
   collectionMediaLocked,
   defaultCollectionTitle,
@@ -70,7 +70,7 @@ export function collectionStub(policyId: string, listing?: Listing, sale?: Sale)
     logo: "",
     banner: "",
     socials: { twitter: DEFAULT_COLLECTION_TWITTER },
-    ownerAddress: DEFAULT_COLLECTION_OWNER,
+    ownerAddress: SERVICE_ADDRESS,
     floorLovelace: listing ? floorOf([listing]) : undefined,
   };
 }
@@ -291,7 +291,7 @@ export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
       logo: "",
       banner: "",
       socials: prev?.socials ?? { twitter: DEFAULT_COLLECTION_TWITTER },
-      ownerAddress: prev?.ownerAddress ?? DEFAULT_COLLECTION_OWNER,
+      ownerAddress: prev?.ownerAddress ?? SERVICE_ADDRESS,
       floorLovelace: floorOf(listings),
       bestBidLovelace: bestBidOf(catalog, policyId),
     };

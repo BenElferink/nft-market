@@ -11,7 +11,7 @@ Plutus V3 scripts compiled with Aiken 1.1. Blueprint: `plutus.json`.
 
 Lending and floor-pool validators are abandoned. Do not reintroduce them.
 
-Parameters (compile-time, **not env**): service payment key and default collection owner. They must match `SERVICE_ADDRESS` and `DEFAULT_COLLECTION_OWNER` in `packages/types/src/constants.ts`. After `aiken build`, commit `plutus.json`. Ask/Bid/registry addresses are derived from that blueprint; `MARKET_ADDRESSES` is extra watch addresses only. See `docs/deploy.md`. GitHub: `benelferink/nft-market`.
+Parameters (compile-time, **not env**): service payment key (also default registry owner and unregistered royalty recipient). Must match `SERVICE_ADDRESS` in `packages/types/src/constants.ts`. After `aiken build`, commit `plutus.json`. Ask/Bid/registry addresses are derived from that blueprint; `MARKET_ADDRESSES` is extra watch addresses only. See `docs/deploy.md`. GitHub: `benelferink/nft-market`.
 
 Do not copy third-party validators. Adapters in `@aggro/adapters` decode foreign UTxOs (including JPG Store) for buy, unlist, and migrate. New lists and new bids always hit Ask/Bid. Third-party bid scripts are read/settled when they exist; place-offer is Aggro-only.
 
