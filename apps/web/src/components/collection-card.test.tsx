@@ -19,6 +19,7 @@ function collection(overrides: Partial<CollectionRecord> = {}): CollectionRecord
     socials: {},
     ownerAddress: "addr",
     royaltyBps: 500,
+    assetCount: 42,
     floorLovelace: "42000000",
     volumeLovelace: "880000000",
     ...overrides,
@@ -38,6 +39,9 @@ describe("CollectionCard", () => {
       "src",
       "/brands/chains/cardano.svg",
     );
+    const quotes = screen.getByTestId("collection-quotes");
+    expect(quotes.querySelector("[data-quote=assets]")).toHaveTextContent("42");
+    expect(quotes.querySelector("[data-quote=royalty]")).toBeNull();
   });
 
   it("can omit the chain badge", () => {

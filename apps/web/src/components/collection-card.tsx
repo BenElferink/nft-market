@@ -88,7 +88,7 @@ export function CollectionCard({
             </h2>
           </div>
           <div className="mt-2">
-            <CollectionQuotes collection={collection} />
+            <CollectionQuotes collection={collection} showAssets showRoyalty={false} />
           </div>
         </div>
       </Link>

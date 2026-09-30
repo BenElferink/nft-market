@@ -58,12 +58,14 @@ export function CollectionQuotes({
   collection,
   size = "card",
   showFloor = true,
+  showAssets = false,
   showRoyalty = true,
   volumeLovelace,
 }: {
   collection: CollectionRecord;
   size?: "header" | "card";
   showFloor?: boolean;
+  showAssets?: boolean;
   showRoyalty?: boolean;
   /** Overrides `collection.volumeLovelace` (e.g. a 24h / 7d / 30d window). */
   volumeLovelace?: string;
@@ -74,7 +76,11 @@ export function CollectionQuotes({
   const cip68 = collection.metadataStandard === "cip-68";
   const nfts = collection.assetCount ?? 0;
   const onChain = collection.onChainAssetCount ?? (cip68 ? nfts * 2 : nfts);
-  const quoteCount = (showFloor ? 1 : 0) + 1 + (showRoyalty ? 1 : 0);
+  const quoteCount =
+    (showAssets && !header ? 1 : 0) +
+    (showFloor ? 1 : 0) +
+    1 +
+    (showRoyalty ? 1 : 0);
   const cols =
     quoteCount === 3
       ? "grid-cols-3"
@@ -122,6 +128,14 @@ export function CollectionQuotes({
       }
       data-testid="collection-quotes"
     >
+      {showAssets && !header ? (
+        <div className={box} data-quote="assets">
+          <p className={label}>Assets</p>
+          <QuoteLine title={assetsText} className={value}>
+            {compactNumber(nfts)}
+          </QuoteLine>
+        </div>
+      ) : null}
       {showFloor ? (
         <div className={box} data-quote="floor">
           <p className={label}>Floor</p>

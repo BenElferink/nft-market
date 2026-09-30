@@ -205,6 +205,26 @@ describe("CollectionQuotes", () => {
     expect(quotes).toHaveClass("grid-cols-2");
   });
 
+  it("shows assets before floor and volume on collection cards", () => {
+    render(
+      <CollectionQuotes
+        collection={collection({ assetCount: 1234 })}
+        showAssets
+        showRoyalty={false}
+      />,
+    );
+    const quotes = screen.getByTestId("collection-quotes");
+    const order = [...quotes.children].map(
+      (node) => node.getAttribute("data-quote"),
+    );
+    expect(order).toEqual(["assets", "floor", "volume"]);
+    expect(quotes.querySelector("[data-quote=assets]")).toHaveTextContent(
+      "1.23k",
+    );
+    expect(quotes.querySelector("[data-quote=royalty]")).toBeNull();
+    expect(quotes).toHaveClass("grid-cols-3");
+  });
+
   it("renders an em dash when floor or policy lock is unknown", () => {
     render(
       <CollectionQuotes
