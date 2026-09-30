@@ -52,7 +52,7 @@ describe("TopSoldDesk", () => {
     expect(screen.getByTestId("top-sold-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByText("#1").parentElement).toHaveClass("absolute", "left-2", "top-2");
     expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
     expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
@@ -142,6 +142,7 @@ describe("TopSoldDesk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Delta")).toBeInTheDocument();
     expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();

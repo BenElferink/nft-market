@@ -40,13 +40,11 @@ describe("ListingCard", () => {
     expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
     expect(screen.getByTestId("listing-badges").parentElement).toHaveClass("absolute", "right-2", "top-2");
     expect(screen.getByTestId("listing-badges").parentElement).not.toHaveClass("left-2");
-    expect(screen.getByTestId("venue-badge").querySelector("img")).toBeNull();
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
-    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
-      "data-chain",
-      "cardano",
-    );
+    const venueBadge = screen.getByTestId("venue-badge");
+    expect(venueBadge).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge).toHaveTextContent("JPG Store");
+    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByText("₳42")).toBeInTheDocument();
     expect(screen.getByTestId("listed-ago")).toHaveTextContent(/ago$/);
     expect(screen.getByRole("link", { name: "Buy" })).toBeInTheDocument();
@@ -58,7 +56,7 @@ describe("ListingCard", () => {
     );
   });
 
-  it("can omit the chain badge", () => {
+  it("keeps chain styling on the venue badge when showChain is false", () => {
     render(
       <ToastProvider>
         <CartProvider>
@@ -68,6 +66,7 @@ describe("ListingCard", () => {
     );
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
   });
 
@@ -102,7 +101,7 @@ describe("ListingCard", () => {
       </ToastProvider>,
     );
     expect(screen.getByRole("button", { name: "Soon" })).toBeDisabled();
-    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "midnight");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "midnight");
     expect(screen.getByText("◆42")).toBeInTheDocument();
     expect(screen.queryByText("₳42")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();

@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Listing } from "@aggro/types";
 import { assetPath, listingHasAsk } from "@aggro/types";
 import { formatAda, formatAgo } from "@aggro/tx";
+import { Badge } from "@/components/badge";
 import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
 import { MediaWell, NftMedia } from "@/components/nft-media";
@@ -45,14 +46,13 @@ export function ListingCard({
               decimals={listing.asset.decimals}
               chain={listing.chain}
               stacked
-              showChain={showChain}
             />
           ) : (
             <div className="flex flex-col items-end gap-1.5" data-testid="listing-badges" data-stacked="true">
               {showChain ? <ChainBadge chain={listing.chain} /> : null}
-              <span className="chip" data-testid="unlisted-badge">
+              <Badge size="s" data-testid="unlisted-badge">
                 Unlisted
-              </span>
+              </Badge>
               <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />
             </div>
           )}

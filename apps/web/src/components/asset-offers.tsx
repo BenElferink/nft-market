@@ -112,6 +112,7 @@ export function AssetOffers({
                 </span>
                 <OfferRowActions
                   venue={offer.venue}
+                  chain={offer.chain ?? listing.chain}
                   onAccept={canFill ? () => setPending({ action: "accept", offer }) : undefined}
                   onReject={canFill ? () => setPending({ action: "reject", offer }) : undefined}
                   onCancel={

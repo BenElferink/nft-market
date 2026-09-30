@@ -119,12 +119,15 @@ describe("CollectionDesk", () => {
     expect(screen.queryByTestId("market-activity")).not.toBeInTheDocument();
   });
 
-  it("keeps chain only on the collection header, not on asset cards", () => {
+  it("shows chain on the header and a merged venue badge on asset cards", () => {
     renderDesk([], [listing()]);
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("listing-card").querySelector("[data-testid=chain-badge]")).toBeNull();
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
-    expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
+    const cardBadge = screen.getByTestId("listing-card").querySelector("[data-testid=venue-badge]");
+    expect(cardBadge).toHaveAttribute("data-chain", "cardano");
+    expect(cardBadge).toHaveTextContent("Aggro");
+    expect(cardBadge?.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
   });
 
   it("uses one filters drawer on assets with venue, sort, and attributes together", async () => {

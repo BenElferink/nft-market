@@ -130,8 +130,11 @@ describe("ActivityFeed", () => {
       "1h ago",
       "2d ago",
     ]);
-    expect(screen.getAllByTestId("chain-badge")[0]).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getAllByTestId("venue-badge")[0]).toHaveAttribute("data-venue", "aggro");
+    const venueBadge = screen.getAllByTestId("venue-badge")[0];
+    expect(venueBadge).toHaveAttribute("data-venue", "aggro");
+    expect(venueBadge).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 
   it("can omit chain filter and badges", () => {
@@ -140,6 +143,7 @@ describe("ActivityFeed", () => {
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByTestId("activity-kind")).toBeInTheDocument();
     expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-venue", "aggro");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
   });
 
   it("truncates a long label and keeps a 40px thumb", () => {
@@ -179,8 +183,9 @@ describe("ActivityFeed", () => {
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     expect(screen.getByText("Listed Alpha 1 at 10 ADA")).toBeInTheDocument();
     expect(screen.queryByText("Listed ordinal")).not.toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("chain-filter-all"));
-    expect(screen.getAllByTestId("chain-badge").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("venue-badge")).toHaveLength(2);
   });
 });

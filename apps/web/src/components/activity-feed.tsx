@@ -13,7 +13,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { matchesChain } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { ChainFilter, useChainFilter } from "@/components/chain-filter";
-import { ChainBadge, VenueBadge } from "@/components/venue-badge";
+import { Badge, type BadgeVariant } from "@/components/badge";
+import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
 const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
@@ -27,15 +28,15 @@ const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
   cancel: "Undone",
 };
 
-const KIND_CHIP: Record<ActivityEvent["kind"], string> = {
-  list: "chip-down",
-  unlist: "",
-  "update-price": "chip-accent",
-  sale: "chip-up",
-  bid: "chip-accent",
-  accept: "chip-up",
-  reject: "chip-down",
-  cancel: "",
+const KIND_VARIANT: Record<ActivityEvent["kind"], BadgeVariant> = {
+  list: "down",
+  unlist: "default",
+  "update-price": "accent",
+  sale: "up",
+  bid: "accent",
+  accept: "up",
+  reject: "down",
+  cancel: "default",
 };
 
 const PAGE = 36;
@@ -65,11 +66,9 @@ function ActivityThumb({ image }: { image?: string }) {
 export function ActivityRow({
   event,
   showMedia = true,
-  showChain = true,
 }: {
   event: ActivityEvent;
   showMedia?: boolean;
-  showChain?: boolean;
 }) {
   const body = (
     <>
@@ -84,14 +83,10 @@ export function ActivityRow({
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <span
-          data-testid="activity-kind"
-          className={`chip ${KIND_CHIP[event.kind]}`}
-        >
+        <Badge data-testid="activity-kind" size="s" variant={KIND_VARIANT[event.kind]}>
           {KIND_LABEL[event.kind]}
-        </span>
-        <VenueBadge venue={event.venue} />
-        {showChain ? <ChainBadge chain={event.chain} /> : null}
+        </Badge>
+        <VenueBadge venue={event.venue} chain={event.chain} />
       </div>
     </>
   );
@@ -214,7 +209,6 @@ export function ActivityFeed({
   }
 
   const slice = visible.slice(0, shown);
-  const showItemChain = showChain && !chain;
   // Activity rows are a long live list; TanStack Virtual is the scroller we chose.
   // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
   const virtualizer = useVirtualizer({
@@ -257,7 +251,7 @@ export function ActivityFeed({
         ) : virtualizer.getVirtualItems().length === 0 ? (
           slice.slice(0, 16).map((event) => (
             <div key={event.id} className="border-b border-border">
-              <ActivityRow event={event} showMedia={showMedia} showChain={showItemChain} />
+              <ActivityRow event={event} showMedia={showMedia} />
             </div>
           ))
         ) : (
@@ -276,7 +270,7 @@ export function ActivityFeed({
                   className="absolute top-0 left-0 w-full border-b border-border"
                   style={{ transform: `translateY(${row.start}px)` }}
                 >
-                  <ActivityRow event={event} showMedia={showMedia} showChain={showItemChain} />
+                  <ActivityRow event={event} showMedia={showMedia} />
                 </div>
               );
             })}

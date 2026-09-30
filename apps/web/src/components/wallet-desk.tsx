@@ -29,6 +29,7 @@ import {
   unlistIntent,
   updatePriceIntent,
 } from "@aggro/tx";
+import { Badge } from "@/components/badge";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import {
   AssetKindBadge,
@@ -322,11 +323,10 @@ function WalletAsset({
               venue={listing.venue}
               quantity={listing.asset.quantity}
               chain={listing.chain}
-              showChain={false}
             />
           ) : (
             <span className="flex flex-wrap justify-end gap-1.5">
-              <span className="chip">Unlisted</span>
+              <Badge size="s">Unlisted</Badge>
               <AssetKindBadge quantity={holding.quantity} />
             </span>
           )}

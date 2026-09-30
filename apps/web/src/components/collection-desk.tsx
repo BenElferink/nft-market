@@ -305,6 +305,7 @@ export function CollectionDesk({
                     </span>
                     <OfferRowActions
                       venue={offer.venue}
+                      chain={offer.chain ?? collection.chain}
                       onAccept={
                         canFill
                           ? () => setPending({ kind: "offer", action: "accept", offer })

@@ -189,12 +189,16 @@ describe("ListingExplorer", () => {
     );
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Ordinal")).toBeInTheDocument();
-    expect(screen.getAllByTestId("chain-badge")).toHaveLength(2);
+    expect(screen.getAllByTestId("venue-badge")).toHaveLength(2);
+    expect(screen.getAllByTestId("venue-badge").every((node) => node.hasAttribute("data-chain"))).toBe(
+      true,
+    );
     fireEvent.click(screen.getByTestId("listing-filters-open"));
     fireEvent.click(screen.getByTestId("chain-filter-cardano"));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.queryByText("Ordinal")).not.toBeInTheDocument();
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 
@@ -256,6 +260,9 @@ describe("AssetExplorer", () => {
     expect(screen.getAllByTestId("listing-card")[0]).toHaveTextContent("Alpha");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("venue-badge").every((node) => node.hasAttribute("data-chain"))).toBe(
+      true,
+    );
     fireEvent.click(screen.getByTestId("asset-trait-Class"));
     fireEvent.click(screen.getByRole("option", { name: "Captain" }));
     fireEvent.click(screen.getByRole("button", { name: "Done" }));

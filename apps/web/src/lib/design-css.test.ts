@@ -110,21 +110,20 @@ describe("component chrome", () => {
     expect(css).toMatch(/\.btn-down \{\s*background: var\(--down\)/);
   });
 
-  it("keeps chips uppercase at 11px, frosted, and chain-tinted variants", () => {
-    const chip = cssBlock(css, ".chip {");
-    expect(chip).toContain("font-size: 11px");
-    expect(chip).toContain("text-transform: uppercase");
-    expect(chip).toContain("border-radius: 999px");
-    expect(chip).toContain("background: var(--chip-fill)");
-    expect(chip).toContain("--chip-fill: color-mix(in srgb, var(--background) 48%, var(--glass-strong))");
-    expect(chip).toContain("backdrop-filter: blur(22px) saturate(1.7)");
-    expect(cssBlock(css, ".chip-accent {")).toContain("var(--accent)");
-    expect(cssBlock(css, ".chip-cardano {")).toContain("var(--cardano)");
-    expect(cssBlock(css, ".chip-cardano {")).toContain("var(--chip-fill)");
-    expect(cssBlock(css, ".chip-midnight {")).toContain("var(--midnight-blob)");
-    expect(cssBlock(css, ".chip-midnight {")).toContain("var(--foreground)");
-    expect(cssBlock(css, ".chip-up {")).toContain("var(--up)");
-    expect(cssBlock(css, ".chip-down {")).toContain("var(--down)");
+  it("keeps badges frosted, sentence case, sized, and subtly tinted", () => {
+    const badge = cssBlock(css, ".badge,");
+    expect(badge).toContain("text-transform: none");
+    expect(badge).toContain("background: var(--badge-fill)");
+    expect(badge).toContain("color: var(--foreground)");
+    expect(badge).toContain("backdrop-filter: blur(22px) saturate(1.7)");
+    expect(cssBlock(css, ".badge-m,")).toContain("font-size: 12px");
+    expect(cssBlock(css, ".badge-s,")).toContain("font-size: 10px");
+    expect(cssBlock(css, ".badge-l,")).toContain("font-size: 14px");
+    expect(cssBlock(css, ".badge-accent,")).toContain("var(--accent)");
+    expect(cssBlock(css, ".badge-cardano,")).toContain("var(--cardano)");
+    expect(cssBlock(css, ".badge-midnight,")).toContain("var(--foreground)");
+    expect(cssBlock(css, ".badge-up,")).toContain("var(--up)");
+    expect(cssBlock(css, ".badge-down,")).toContain("var(--down)");
   });
 
   it("locks sticky header, feed headline, and PRO sheen", () => {

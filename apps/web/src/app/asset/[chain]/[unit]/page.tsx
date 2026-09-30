@@ -100,7 +100,7 @@ export default async function AssetPage({
         {listed ? (
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0 space-y-2" data-testid="asset-listing">
-              <VenueBadge venue={listing.venue} />
+              <VenueBadge venue={listing.venue} chain={listing.chain} />
               <p data-testid="asset-ask" className="flex flex-wrap items-baseline gap-x-2 tabular text-2xl font-semibold tracking-tight">
                 <span>{formatAda(listing.priceLovelace, listing.chain)}</span>
                 <UsdHint lovelace={listing.priceLovelace} size="lg" />

@@ -16,20 +16,22 @@ afterEach(cleanup);
 const VENUES = Object.keys(VENUE_LABEL) as Venue[];
 
 describe("VenueBadge", () => {
-  it("renders every live desk label as the same neutral chip as asset kind", () => {
+  it("renders every live desk label with chain icon and tint", () => {
     const { rerender } = render(<VenueBadge venue="aggro" />);
     for (const venue of VENUES) {
       rerender(<VenueBadge venue={venue} />);
       const badge = screen.getByTestId("venue-badge");
       expect(badge).toHaveAttribute("data-venue", venue);
+      expect(badge).toHaveAttribute("data-chain", "cardano");
       expect(badge).toHaveTextContent(VENUE_LABEL[venue]);
-      expect(badge).toHaveClass("chip");
-      expect(badge).not.toHaveClass("chip-cardano");
-      expect(badge).not.toHaveClass("chip-midnight");
-      expect(badge).not.toHaveClass("chip-midnight");
-      expect(badge.querySelector("img")).toBeNull();
+      expect(badge).toHaveClass("chip", "chip-cardano");
+      expect(badge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
     }
     expect(VENUE_LABEL["jpg-v2"]).toBe(VENUE_LABEL["jpg-v3"]);
+
+    rerender(<VenueBadge venue="aggro" chain="midnight" />);
+    expect(screen.getByTestId("venue-badge")).toHaveClass("chip-midnight");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "midnight");
   });
 });
 
@@ -99,14 +101,13 @@ describe("ListingBadges", () => {
     const row = screen.getByTestId("listing-badges");
     expect(row).toHaveClass("flex", "flex-wrap");
     expect(row).not.toHaveAttribute("data-stacked");
-    const kids = [...row.children];
-    expect(kids[0]).toHaveAttribute("data-testid", "chain-badge");
-    expect(kids[0]).toHaveAttribute("data-chain", "cardano");
-    expect(kids[0]).toHaveClass("chip", "chip-cardano");
-    expect(kids[1]).toHaveAttribute("data-testid", "venue-badge");
-    expect(kids[1]).toHaveClass("chip");
-    expect(kids[1]).not.toHaveClass("chip-cardano");
-    expect(kids).toHaveLength(2);
+    const venueBadge = screen.getByTestId("venue-badge");
+    expect(venueBadge).toHaveAttribute("data-venue", "tokhun");
+    expect(venueBadge).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge).toHaveClass("chip", "chip-cardano");
+    expect(venueBadge).toHaveTextContent("Tokhun");
+    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(row.children).toHaveLength(1);
     expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
   });
 
@@ -118,10 +119,9 @@ describe("ListingBadges", () => {
     expect(stack).not.toHaveClass("flex-wrap");
   });
 
-  it("can omit the chain badge", () => {
-    render(<ListingBadges venue="tokhun" quantity="1" showChain={false} />);
-    const kids = [...screen.getByTestId("listing-badges").children];
-    expect(kids[0]).toHaveAttribute("data-testid", "venue-badge");
+  it("always keeps chain styling on the venue badge", () => {
+    render(<ListingBadges venue="tokhun" quantity="1" chain="midnight" />);
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "midnight");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 });

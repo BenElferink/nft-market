@@ -1,15 +1,17 @@
 "use client";
 
-import type { Venue } from "@aggro/types";
+import type { ChainId, Venue } from "@aggro/types";
 import { VenueBadge } from "@/components/venue-badge";
 
 export function OfferRowActions({
   venue,
+  chain,
   onAccept,
   onReject,
   onCancel,
 }: {
   venue: Venue;
+  chain?: ChainId;
   onAccept?: () => void;
   onReject?: () => void;
   onCancel?: () => void;
@@ -31,7 +33,7 @@ export function OfferRowActions({
           Cancel
         </button>
       ) : null}
-      <VenueBadge venue={venue} />
+      <VenueBadge venue={venue} chain={chain} />
     </span>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from "@aggro/indexer";
 import { compactNumber, formatAda } from "@aggro/tx";
 import { SITE_HEADLINE } from "@aggro/types";
+import { Badge } from "@/components/badge";
 import { HeroBand } from "@/components/hero-band";
 import { HeroVenueBanner } from "@/components/hero-venue-banner";
 import { TopCollectionsDesk } from "@/components/top-collections-desk";
@@ -52,10 +53,10 @@ export default async function HomePage() {
     <div className="space-y-8">
       <HeroBand>
         <div>
-          <p className="chip chip-up w-fit">
+          <Badge variant="up" size="m" className="w-fit">
             <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
             Live
-          </p>
+          </Badge>
           <h1 className="headline-feed mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
             {SITE_HEADLINE}
           </h1>

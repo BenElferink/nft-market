@@ -10,41 +10,75 @@ import {
   resolveChain,
   tokenDecimalsOrDefault,
 } from "@aggro/types";
+import { Badge, badgeIconClass, type BadgeVariant } from "@/components/badge";
 import { ChainMark } from "@/components/brand-marks";
 
-export function ChainBadge({ chain }: { chain?: ChainId }) {
+function chainVariant(chain: ChainId): BadgeVariant {
+  return CHAIN_TONE[chain] as BadgeVariant;
+}
+
+export function ChainBadge({ chain, size = "s" }: { chain?: ChainId; size?: "s" | "m" | "l" }) {
   const id = resolveChain(chain);
   return (
-    <span data-testid="chain-badge" data-chain={id} className={`chip chip-${CHAIN_TONE[id]}`}>
-      <ChainMark chain={id} className="h-3 w-3" />
+    <Badge
+      data-testid="chain-badge"
+      data-chain={id}
+      size={size}
+      variant={chainVariant(id)}
+    >
+      <ChainMark chain={id} className={badgeIconClass(size)} />
       {CHAIN_LABEL[id]}
-    </span>
+    </Badge>
   );
 }
 
-export function VenueBadge({ venue }: { venue: Venue }) {
+export function VenueBadge({
+  venue,
+  chain,
+  size = "s",
+}: {
+  venue: Venue;
+  chain?: ChainId;
+  size?: "s" | "m" | "l";
+}) {
+  const id = resolveChain(chain);
   return (
-    <span data-testid="venue-badge" data-venue={venue} className="chip">
+    <Badge
+      data-testid="venue-badge"
+      data-venue={venue}
+      data-chain={id}
+      size={size}
+      variant={chainVariant(id)}
+    >
+      <ChainMark chain={id} className={badgeIconClass(size)} />
       {VENUE_LABEL[venue]}
-    </span>
+    </Badge>
   );
 }
 
-export function AssetKindBadge({ quantity, decimals }: { quantity?: string; decimals?: number }) {
+export function AssetKindBadge({
+  quantity,
+  decimals,
+  size = "s",
+}: {
+  quantity?: string;
+  decimals?: number;
+  size?: "s" | "m" | "l";
+}) {
   const kind = assetKindFromQuantity(quantity);
   if (kind === "nft") return null;
   const qty = parseAssetQuantity(quantity);
   const formatted =
     kind === "token" ? formatTokenAmount(qty, tokenDecimalsOrDefault(decimals)) : undefined;
   return (
-    <span
+    <Badge
       data-testid="asset-kind-badge"
       data-kind={kind}
+      size={size}
       title={formatted ? `Quantity ${formatted}` : undefined}
-      className="chip"
     >
       {kind === "token" && formatted ? `${assetKindLabel(kind)} • ${formatted}` : assetKindLabel(kind)}
-    </span>
+    </Badge>
   );
 }
 
@@ -54,14 +88,14 @@ export function ListingBadges({
   decimals,
   chain,
   stacked = false,
-  showChain = true,
+  size = "s",
 }: {
   venue: Venue;
   quantity?: string;
   decimals?: number;
   chain?: ChainId;
   stacked?: boolean;
-  showChain?: boolean;
+  size?: "s" | "m" | "l";
 }) {
   return (
     <div
@@ -69,9 +103,8 @@ export function ListingBadges({
       data-testid="listing-badges"
       data-stacked={stacked ? "true" : undefined}
     >
-      {showChain ? <ChainBadge chain={chain} /> : null}
-      <VenueBadge venue={venue} />
-      <AssetKindBadge quantity={quantity} decimals={decimals} />
+      <VenueBadge venue={venue} chain={chain} size={size} />
+      <AssetKindBadge quantity={quantity} decimals={decimals} size={size} />
     </div>
   );
 }

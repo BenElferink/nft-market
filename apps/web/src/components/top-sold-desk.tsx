@@ -5,12 +5,13 @@ import type { Sale } from "@aggro/types";
 import { VENUE_LABEL, assetPath, matchesChain } from "@aggro/types";
 import { formatAda } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
+import { Badge } from "@/components/badge";
 import { ChainListQuote, SoldAgoQuote, soldAgoLabel } from "@/components/ranked-list-quote";
 import { ListingBadges } from "@/components/venue-badge";
 import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
 
-function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showChain: boolean }) {
+function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
   return (
     <Link
       href={assetPath(sale.asset.unit, sale.chain)}
@@ -20,10 +21,12 @@ function SaleTile({ sale, rank, showChain }: { sale: Sale; rank: number; showCha
       <div className="relative aspect-square">
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} />
         <span className="absolute left-2 top-2 z-10">
-          <span className="chip chip-accent tabular">#{rank}</span>
+          <Badge size="s" variant="accent" className="tabular">
+            #{rank}
+          </Badge>
         </span>
         <span className="absolute right-2 top-2 z-10 max-w-[70%]">
-          <ListingBadges venue={sale.venue} chain={sale.chain} stacked showChain={showChain} />
+          <ListingBadges venue={sale.venue} chain={sale.chain} stacked />
         </span>
       </div>
       <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
@@ -85,9 +88,7 @@ export function TopSoldDesk({
       emptyMessage="No sales in this range."
       filterTestIdPrefix="top-sold"
       carouselStepLabels={{ prev: "Previous sales", next: "Next sales" }}
-      renderCarousel={(sale, index, { showChain }) => (
-        <SaleTile sale={sale} rank={index + 1} showChain={showChain} />
-      )}
+      renderCarousel={(sale, index) => <SaleTile sale={sale} rank={index + 1} />}
       renderListRow={(sale, index, { showChain }) => (
         <SaleListRow sale={sale} rank={index + 1} showChain={showChain} />
       )}

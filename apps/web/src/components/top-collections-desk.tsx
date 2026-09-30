@@ -11,6 +11,7 @@ import { compactNumber } from "@aggro/tx";
 import type { RankedCollection } from "@/lib/catalog-types";
 import { NftMedia } from "@/components/nft-media";
 import { CollectionQuotes } from "@/components/collection-quotes";
+import { Badge } from "@/components/badge";
 import { ChainListQuote } from "@/components/ranked-list-quote";
 import { ChainBadge } from "@/components/venue-badge";
 import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
@@ -46,7 +47,9 @@ function CollectionCarouselTile({
           kind="banner"
         />
         <span className="absolute left-2 top-2 z-10">
-          <span className="chip chip-accent tabular">#{rank}</span>
+          <Badge size="s" variant="accent" className="tabular">
+            #{rank}
+          </Badge>
         </span>
         {showChain ? (
           <span className="absolute right-2 top-2 z-10">

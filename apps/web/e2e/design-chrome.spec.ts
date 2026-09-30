@@ -97,8 +97,8 @@ test.describe("chrome geometry", () => {
   test("activity chips stay 11px uppercase on the tape", async ({ page }) => {
     await openDesign(page, "/");
     const chip = page.getByTestId("home-activity").locator(".chip").first();
-    await expect(chip).toHaveCSS("font-size", "11px");
-    await expect(chip).toHaveCSS("text-transform", "uppercase");
+    await expect(chip).toHaveCSS("font-size", "10px");
+    await expect(chip).toHaveCSS("text-transform", "none");
     await expect(page.getByTestId("activity-thumb").first()).toHaveCSS("width", "40px");
     await expect(page.getByTestId("activity-thumb").first()).toHaveCSS("height", "40px");
   });

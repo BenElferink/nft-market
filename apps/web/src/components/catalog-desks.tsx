@@ -120,7 +120,7 @@ export function ListingExplorer({
         height={height}
         empty={<p className="text-sm text-muted">No listings match.</p>}
         render={(listing) => (
-          <ListingCard listing={listing} showMigrate={showMigrate} showChain={!chain} />
+          <ListingCard listing={listing} showMigrate={showMigrate} />
         )}
       />
     </div>
@@ -371,7 +371,7 @@ export function AssetExplorer({
         columns={{ min: 2, mid: 3, max: 4 }}
         empty={<p className="text-sm text-muted">No assets match.</p>}
         render={(listing) => (
-          <ListingCard listing={listing} showMigrate={showMigrate} showChain={false} onBuy={onBuy} />
+          <ListingCard listing={listing} showMigrate={showMigrate} onBuy={onBuy} />
         )}
       />
     </div>

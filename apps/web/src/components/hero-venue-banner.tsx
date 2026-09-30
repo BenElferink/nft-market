@@ -1,6 +1,7 @@
 "use client";
 
 import { CHAIN_TONE, type ChainId } from "@aggro/types";
+import { Badge, badgeIconClass, type BadgeVariant } from "@/components/badge";
 import { ChainMark } from "@/components/brand-marks";
 import { useWalletSession } from "@/components/wallet-session";
 import {
@@ -8,6 +9,10 @@ import {
   HERO_VENUE_BANNER_ITEMS,
   type HeroVenueBannerItem,
 } from "@/lib/hero-venues";
+
+function chainVariant(chain: ChainId): BadgeVariant {
+  return CHAIN_TONE[chain] as BadgeVariant;
+}
 
 function BannerItem({
   label,
@@ -19,15 +24,15 @@ function BannerItem({
   soon?: boolean;
 }) {
   return (
-    <span
-      className={`hero-venue-banner-item chip chip-${CHAIN_TONE[chain]} inline-flex shrink-0 items-center gap-2 ${
-        soon ? "hero-venue-banner-item-soon" : ""
-      }`}
+    <Badge
+      size="m"
+      variant={chainVariant(chain)}
+      className="shrink-0 gap-2"
       data-soon={soon ? "true" : undefined}
     >
-      <ChainMark chain={chain} className="h-[1.125rem] w-[1.125rem]" />
+      <ChainMark chain={chain} className={badgeIconClass("m")} />
       {label}
-    </span>
+    </Badge>
   );
 }
 
