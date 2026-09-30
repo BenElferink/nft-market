@@ -20,7 +20,27 @@ Logs showed work on `dpl_KX7BnvKmXjGLcLJe4bUkEA3YpjHW` and `dpl_214n6uyxNYgfLqda
 
 **Dashboard:** Project → **Settings** → **Cron Jobs** → **Disable Cron Jobs**.
 
-No env var or application code required. Disabled crons stay listed but do not fire.
+**API / CLI auth** (no `vercel.json` change or redeploy):
+
+```bash
+# Disable (sets crons.disabledAt on the project)
+curl -X PATCH "https://api.vercel.com/v1/projects/<project-id>/crons?teamId=<team-id>" \
+  -H "Authorization: Bearer $VERCEL_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": false}'
+
+# Re-enable after migration / backfill
+curl -X PATCH "https://api.vercel.com/v1/projects/<project-id>/crons?teamId=<team-id>" \
+  -H "Authorization: Bearer $VERCEL_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": true}'
+```
+
+For `nft-market`: project `prj_39lg4pGgePRDQ0oiHCKkhC0QqSQS`, team `team_3GVES5fsdoRC0Tby8vFJkpSs`. Verify with `GET /v9/projects/<id>` — `crons.disabledAt` is set when paused.
+
+No env var or application code required. Disabled crons stay listed but do not fire. **`vercel crons ls` has no disable subcommand** — use dashboard or the PATCH above.
+
+**Cron-only pause** (e.g. during a Firestore backfill): disabling crons stops the daily 00:00 UTC kickoff. In-flight queue work and fillers may still run until idle — run `pause-indexer.ts` (§3) if you need leases cleared too.
 
 ### 2. Queues
 
@@ -115,7 +135,9 @@ After deploying script-list discovery (replacing Koios `asset_list`), reset the 
 
 ### 3. Restore Vercel crons and queue consumers
 
-Restore `apps/web/vercel.json`:
+**Re-enable crons** via dashboard (**Enable Cron Jobs**) or `PATCH /v1/projects/<id>/crons` with `{"enabled": true}`. No redeploy needed if `apps/web/vercel.json` already lists the jobs.
+
+If queue consumers were removed during pause, restore `apps/web/vercel.json` and redeploy:
 
 - `crons`: `chain-index` and `market-index` daily at 00:00 UTC (`0 0 * * *`)
 - `experimentalTriggers` on all three queue routes: `chain-indexer-discover`, `chain-indexer-policy`, `market-indexer`
@@ -165,7 +187,7 @@ Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`
 
 ## Notes
 
-- **Do not** use `INDEXER_HALTED` — removed from Vercel production env.
+- **Do not** use `INDEXER_HALTED` — removed from the codebase and Vercel env; use dashboard/API cron disable instead.
 - **Do not** bump `CHAIN_QUEUE_GENERATION` or `MARKET_QUEUE_GENERATION` on resume — that orphans saved cursors (unrelated to **orphan policy shards**, which are recovered automatically).
 - **Chain vs market reset:** rely on orphan auto-resume for chain; use `reset-market-indexer` after resume-first deploy when prod had abandoned mid-phase venues.
 - **Storefront** still reads Firestore while paused; data goes stale until indexing resumes.
