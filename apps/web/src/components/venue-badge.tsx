@@ -1,3 +1,5 @@
+"use client";
+
 import type { ChainId, Venue } from "@aggro/types";
 import {
   CHAIN_LABEL,
@@ -12,9 +14,19 @@ import {
 } from "@aggro/types";
 import { Badge, badgeIconClass, type BadgeVariant } from "@/components/badge";
 import { ChainMark } from "@/components/brand-marks";
+import { useChainFilter } from "@/components/chain-filter";
+import { useWalletSession } from "@/components/wallet-session";
+import { venueBadgeShowsChainStyle } from "@/lib/venue-badge-style";
 
 function chainVariant(chain: ChainId): BadgeVariant {
   return CHAIN_TONE[chain] as BadgeVariant;
+}
+
+function useVenueBadgeShowChainStyle(showChainStyle?: boolean): boolean {
+  const session = useWalletSession();
+  const [filterChain] = useChainFilter();
+  if (showChainStyle !== undefined) return showChainStyle;
+  return venueBadgeShowsChainStyle(filterChain, session);
 }
 
 export function ChainBadge({ chain, size = "s" }: { chain?: ChainId; size?: "s" | "m" | "l" }) {
@@ -36,21 +48,25 @@ export function VenueBadge({
   venue,
   chain,
   size = "s",
+  showChainStyle,
 }: {
   venue: Venue;
   chain?: ChainId;
   size?: "s" | "m" | "l";
+  showChainStyle?: boolean;
 }) {
   const id = resolveChain(chain);
+  const styled = useVenueBadgeShowChainStyle(showChainStyle);
   return (
     <Badge
       data-testid="venue-badge"
       data-venue={venue}
       data-chain={id}
+      data-chain-styled={styled ? "true" : "false"}
       size={size}
-      variant={chainVariant(id)}
+      variant={styled ? chainVariant(id) : "default"}
     >
-      <ChainMark chain={id} className={badgeIconClass(size)} />
+      {styled ? <ChainMark chain={id} className={badgeIconClass(size)} /> : null}
       {VENUE_LABEL[venue]}
     </Badge>
   );
@@ -89,6 +105,7 @@ export function ListingBadges({
   chain,
   stacked = false,
   size = "s",
+  showChainStyle,
 }: {
   venue: Venue;
   quantity?: string;
@@ -96,6 +113,7 @@ export function ListingBadges({
   chain?: ChainId;
   stacked?: boolean;
   size?: "s" | "m" | "l";
+  showChainStyle?: boolean;
 }) {
   return (
     <div
@@ -103,8 +121,10 @@ export function ListingBadges({
       data-testid="listing-badges"
       data-stacked={stacked ? "true" : undefined}
     >
-      <VenueBadge venue={venue} chain={chain} size={size} />
+      <VenueBadge venue={venue} chain={chain} size={size} showChainStyle={showChainStyle} />
       <AssetKindBadge quantity={quantity} decimals={decimals} size={size} />
     </div>
   );
 }
+
+export { venueBadgeShowsChainStyle };

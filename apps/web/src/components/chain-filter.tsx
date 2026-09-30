@@ -1,13 +1,24 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { ChainId } from "@aggro/types";
 import { CHAIN_LABEL, CHAIN_ORDER, isChainLive } from "@aggro/types";
 import { ChainMark } from "@/components/brand-marks";
 import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
 import { useWalletSession } from "@/components/wallet-session";
 
-export function useChainFilter() {
+type ChainFilterValue = readonly [ChainId | undefined, (chain?: ChainId) => void];
+
+const ChainFilterScopeContext = createContext<ChainFilterValue | null>(null);
+
+export function useChainFilterState(): ChainFilterValue {
   const { connectedChain, isConnected } = useWalletSession();
   const walletDefault = isConnected && connectedChain ? connectedChain : undefined;
   const walletKey = isConnected ? connectedChain ?? "in" : "out";
@@ -23,6 +34,27 @@ export function useChainFilter() {
   }, []);
 
   return [picked === "follow" ? walletDefault : picked, onChange] as const;
+}
+
+export function useChainFilter(): ChainFilterValue {
+  const scoped = useContext(ChainFilterScopeContext);
+  const local = useChainFilterState();
+  return scoped ?? local;
+}
+
+export function ChainFilterScope({
+  chain,
+  setChain,
+  children,
+}: {
+  chain?: ChainId;
+  setChain: (chain?: ChainId) => void;
+  children: ReactNode;
+}) {
+  const value = useMemo(() => [chain, setChain] as const, [chain, setChain]);
+  return (
+    <ChainFilterScopeContext.Provider value={value}>{children}</ChainFilterScopeContext.Provider>
+  );
 }
 
 export function ChainFilter({

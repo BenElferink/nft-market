@@ -7,7 +7,7 @@ import type { ActivityEvent } from "@/lib/catalog-types";
 import { CollectionCard } from "@/components/collection-card";
 import { ListingCard } from "@/components/listing-card";
 import { ActivityFeed } from "@/components/activity-feed";
-import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { ChainFilter, ChainFilterScope, useChainFilter } from "@/components/chain-filter";
 import { useFeedChainFilter, useFeedRangeClear } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
@@ -83,47 +83,49 @@ export function ListingExplorer({
   );
 
   return (
-    <div className="space-y-4">
-      {tools ? (
-        <DeskTools
-          query={query}
-          onQuery={setQuery}
-          placeholder="Search listings"
-          actions={
+    <ChainFilterScope chain={chain} setChain={setChain}>
+      <div className="space-y-4">
+        {tools ? (
+          <DeskTools
+            query={query}
+            onQuery={setQuery}
+            placeholder="Search listings"
+            actions={
+              <FilterButton
+                onClick={() => setFiltersOpen(true)}
+                activeCount={activeFilters}
+                testId="listing-filters-open"
+              />
+            }
+          />
+        ) : (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            {title ? (
+              <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+            ) : (
+              <div />
+            )}
             <FilterButton
               onClick={() => setFiltersOpen(true)}
               activeCount={activeFilters}
               testId="listing-filters-open"
             />
-          }
-        />
-      ) : (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          {title ? (
-            <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
-          ) : (
-            <div />
-          )}
-          <FilterButton
-            onClick={() => setFiltersOpen(true)}
-            activeCount={activeFilters}
-            testId="listing-filters-open"
-          />
-        </div>
-      )}
-      {filterDrawer}
-      <VirtualGrid
-        items={visible}
-        getKey={(listing) => listing.id}
-        estimateRowHeight={360}
-        columns={columns}
-        height={height}
-        empty={<p className="text-sm text-muted">No listings match.</p>}
-        render={(listing) => (
-          <ListingCard listing={listing} showMigrate={showMigrate} />
+          </div>
         )}
-      />
-    </div>
+        {filterDrawer}
+        <VirtualGrid
+          items={visible}
+          getKey={(listing) => listing.id}
+          estimateRowHeight={360}
+          columns={columns}
+          height={height}
+          empty={<p className="text-sm text-muted">No listings match.</p>}
+          render={(listing) => (
+            <ListingCard listing={listing} showMigrate={showMigrate} />
+          )}
+        />
+      </div>
+    </ChainFilterScope>
   );
 }
 
@@ -159,7 +161,8 @@ export function CollectionExplorer({
   );
 
   return (
-    <section data-testid="all-collections" className="space-y-4">
+    <ChainFilterScope chain={chain} setChain={setChain}>
+      <section data-testid="all-collections" className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
@@ -222,7 +225,8 @@ export function CollectionExplorer({
           />
         )}
       />
-    </section>
+      </section>
+    </ChainFilterScope>
   );
 }
 

@@ -8,7 +8,7 @@ import {
   useFeedRangeClear,
   type FeedRange,
 } from "@/components/home-feed-filters";
-import { ChainFilter } from "@/components/chain-filter";
+import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import {
   FilterButton,
   FilterDrawer,
@@ -141,7 +141,8 @@ export function RankedDesk<T>({
   };
 
   return (
-    <section data-testid={testId} className="space-y-4">
+    <ChainFilterScope chain={chain} setChain={setChain}>
+      <section data-testid={testId} className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
@@ -218,6 +219,7 @@ export function RankedDesk<T>({
           ))}
         </ol>
       )}
-    </section>
+      </section>
+    </ChainFilterScope>
   );
 }

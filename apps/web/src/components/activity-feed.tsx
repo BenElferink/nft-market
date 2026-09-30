@@ -12,7 +12,8 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { matchesChain } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
-import { ChainFilter, useChainFilter } from "@/components/chain-filter";
+import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
+import { useFeedChainFilter } from "@/components/home-feed-filters";
 import { Badge, type BadgeVariant } from "@/components/badge";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -186,7 +187,7 @@ export function ActivityFeed({
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [chain, setChain] = useChainFilter();
+  const [chain, setChain] = useFeedChainFilter();
   const visible = useMemo(
     () =>
       showChain
@@ -225,58 +226,60 @@ export function ActivityFeed({
   if (nextShown !== shown) setShown(nextShown);
 
   return (
-    <div
-      ref={frameRef}
-      data-testid="activity-feed"
-      className={`glass-strong flex flex-col overflow-hidden rounded-2xl${fillParent ? " min-h-0 flex-1" : ""}`}
-      style={height == null ? undefined : { height }}
-    >
-      {toolbar || showChain ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-          {toolbar}
-          {showChain ? (
-            <div className={toolbar ? "ml-auto" : undefined}>
-              <ChainFilter value={chain} onChange={setChain} />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+    <ChainFilterScope chain={chain} setChain={setChain}>
       <div
-        ref={scrollerRef}
-        data-testid="activity-feed-scroller"
-        className="min-h-0 flex-1 overflow-y-auto"
+        ref={frameRef}
+        data-testid="activity-feed"
+        className={`glass-strong flex flex-col overflow-hidden rounded-2xl${fillParent ? " min-h-0 flex-1" : ""}`}
+        style={height == null ? undefined : { height }}
       >
-        {slice.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">No activity match.</p>
-        ) : virtualizer.getVirtualItems().length === 0 ? (
-          slice.slice(0, 16).map((event) => (
-            <div key={event.id} className="border-b border-border">
-              <ActivityRow event={event} showMedia={showMedia} />
-            </div>
-          ))
-        ) : (
-          <div
-            className="relative w-full"
-            style={{ height: virtualizer.getTotalSize() }}
-          >
-            {virtualizer.getVirtualItems().map((row) => {
-              const event = slice[row.index];
-              if (!event) return null;
-              return (
-                <div
-                  key={row.key}
-                  data-index={row.index}
-                  ref={virtualizer.measureElement}
-                  className="absolute top-0 left-0 w-full border-b border-border"
-                  style={{ transform: `translateY(${row.start}px)` }}
-                >
-                  <ActivityRow event={event} showMedia={showMedia} />
-                </div>
-              );
-            })}
+        {toolbar || showChain ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+            {toolbar}
+            {showChain ? (
+              <div className={toolbar ? "ml-auto" : undefined}>
+                <ChainFilter value={chain} onChange={setChain} />
+              </div>
+            ) : null}
           </div>
-        )}
+        ) : null}
+        <div
+          ref={scrollerRef}
+          data-testid="activity-feed-scroller"
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          {slice.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-muted">No activity match.</p>
+          ) : virtualizer.getVirtualItems().length === 0 ? (
+            slice.slice(0, 16).map((event) => (
+              <div key={event.id} className="border-b border-border">
+                <ActivityRow event={event} showMedia={showMedia} />
+              </div>
+            ))
+          ) : (
+            <div
+              className="relative w-full"
+              style={{ height: virtualizer.getTotalSize() }}
+            >
+              {virtualizer.getVirtualItems().map((row) => {
+                const event = slice[row.index];
+                if (!event) return null;
+                return (
+                  <div
+                    key={row.key}
+                    data-index={row.index}
+                    ref={virtualizer.measureElement}
+                    className="absolute top-0 left-0 w-full border-b border-border"
+                    style={{ transform: `translateY(${row.start}px)` }}
+                  >
+                    <ActivityRow event={event} showMedia={showMedia} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </ChainFilterScope>
   );
 }

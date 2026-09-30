@@ -119,9 +119,10 @@ describe("ListingBadges", () => {
     expect(stack).not.toHaveClass("flex-wrap");
   });
 
-  it("always keeps chain styling on the venue badge", () => {
-    render(<ListingBadges venue="tokhun" quantity="1" chain="midnight" />);
+  it("restores chain styling when the filter diverges from the connected wallet", () => {
+    render(<ListingBadges venue="tokhun" quantity="1" chain="midnight" showChainStyle />);
     expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "midnight");
+    expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain-styled", "true");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 });
