@@ -193,6 +193,79 @@
         { "fieldPath": "chain", "order": "ASCENDING" },
         { "fieldPath": "atMs", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" },
+        { "fieldPath": "lastFailedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" },
+        { "fieldPath": "entityType", "order": "ASCENDING" },
+        { "fieldPath": "lastFailedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" },
+        { "fieldPath": "entityType", "order": "ASCENDING" },
+        { "fieldPath": "policyShard", "order": "ASCENDING" },
+        { "fieldPath": "lastFailedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" },
+        { "fieldPath": "policyShard", "order": "ASCENDING" },
+        { "fieldPath": "lastFailedAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "entityType", "order": "ASCENDING" },
+        { "fieldPath": "policyId", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "policyId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "indexSyncFailures",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "pipeline", "order": "ASCENDING" },
+        { "fieldPath": "venueAddress", "order": "ASCENDING" },
+        { "fieldPath": "retryable", "order": "ASCENDING" }
+      ]
     }
   ]
 }

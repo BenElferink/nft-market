@@ -1,0 +1,170 @@
+import type { ChainId, IndexSyncFailure, SyncEntityType, SyncErrorReason, SyncPipeline } from "@aggro/types";
+import type { SyncAssetMatchRef } from "./catalog-sync.ts";
+import { policyShard } from "./schedule.ts";
+
+export type { IndexSyncFailure, SyncEntityType, SyncErrorReason, SyncPipeline };
+
+/** Gap-fill stops blocking window advance after this many attempts. */
+export const SYNC_FAILURE_MAX_ATTEMPTS = 5;
+
+/** Per chain-start tick cap for asset retry enqueue. */
+export const CHAIN_RETRY_FAILURES_CAP = 24;
+
+/** Per market-start tick cap for market retry enqueue. */
+export const MARKET_RETRY_FAILURES_CAP = 16;
+
+export type SyncFailureWindow = {
+  createdAfter: number;
+  createdBefore: number;
+};
+
+export type RecordSyncFailureInput = {
+  chain: ChainId;
+  pipeline: SyncPipeline;
+  entityType: SyncEntityType;
+  entityKey: string;
+  reason: SyncErrorReason;
+  /** Ignored — derived from `reason` via `syncErrorHint`. */
+  retryable?: boolean;
+  message?: string;
+  policyId?: string;
+  venueAddress?: string;
+  runId?: string;
+  window?: SyncFailureWindow;
+  pipelineHint?: string;
+  matchRef?: SyncAssetMatchRef;
+  matchRefs?: SyncAssetMatchRef[];
+  spendTx?: string;
+};
+
+export function syncFailureDocId(
+  chain: ChainId,
+  pipeline: SyncPipeline,
+  entityType: SyncEntityType,
+  entityKey: string,
+): string {
+  const key = entityKey.trim().toLowerCase();
+  return `${chain}_${pipeline}_${entityType}_${key}`;
+}
+
+export function syncErrorHint(reason: SyncErrorReason): { retryable: boolean; pipelineHint: string } {
+  switch (reason) {
+    case "kupo_request_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Transient Kupo/Demeter failure or rate limit — safe to retry.",
+      };
+    case "unknown_kupo_failure":
+      return {
+        retryable: true,
+        pipelineHint: "Kupo failed before detail logging — retry; check Kupo if still failing.",
+      };
+    case "kupo_no_quantity":
+      return {
+        retryable: false,
+        pipelineHint:
+          "No unspent match and no stored quantity — asset may be fully spent/burned; verify catalog-sync spent indexing.",
+      };
+    case "persist_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Firestore write failed — retry; check Firebase quotas/rules if persistent.",
+      };
+    case "policy_window_fetch_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Kupo policy window fetch failed — retry on next sync-policy pass.",
+      };
+    case "decode_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Market decode failed — retry; check datum/plutus if persistent.",
+      };
+    case "datum_resolution_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Datum resolution failed — retry; check Kupo datum endpoint if persistent.",
+      };
+    case "activity_decode_failed":
+      return {
+        retryable: true,
+        pipelineHint: "Activity spend decode failed — retry on next market pass.",
+      };
+    default:
+      return { retryable: false, pipelineHint: "Review manually." };
+  }
+}
+
+export function classifyUnknownError(error: unknown): SyncErrorReason {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/429|rate.?limit/i.test(message)) return "kupo_request_failed";
+  if (/firestore|firebase|permission/i.test(message)) return "persist_failed";
+  return "unknown_kupo_failure";
+}
+
+export function classifySyncError(error: unknown): { reason: SyncErrorReason; retryable: boolean; message: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  const reason = classifyUnknownError(error);
+  const { retryable } = syncErrorHint(reason);
+  return { reason, retryable, message };
+}
+
+export function mergeSyncFailureRecord(
+  existing: IndexSyncFailure | null,
+  input: RecordSyncFailureInput,
+  now = Date.now(),
+): IndexSyncFailure {
+  const hintFromReason = syncErrorHint(input.reason);
+  const retryable = hintFromReason.retryable;
+  const hint = input.pipelineHint ?? hintFromReason.pipelineHint;
+  const attempts = (existing?.attempts ?? 0) + 1;
+  return {
+    id: syncFailureDocId(input.chain, input.pipeline, input.entityType, input.entityKey),
+    chain: input.chain,
+    pipeline: input.pipeline,
+    entityType: input.entityType,
+    entityKey: input.entityKey.trim().toLowerCase(),
+    reason: input.reason,
+    retryable,
+    attempts,
+    firstFailedAt: existing?.firstFailedAt ?? now,
+    lastFailedAt: now,
+    ...(input.message ? { message: input.message } : {}),
+    ...(input.policyId
+      ? { policyId: input.policyId.toLowerCase(), policyShard: policyShard(input.policyId) }
+      : {}),
+    ...(input.venueAddress ? { venueAddress: input.venueAddress } : {}),
+    ...(input.runId ? { runId: input.runId } : {}),
+    ...(input.window ? { window: input.window } : {}),
+    ...(input.matchRef ? { matchRef: input.matchRef } : {}),
+    ...(input.matchRefs?.length ? { matchRefs: input.matchRefs } : {}),
+    ...(input.spendTx ? { spendTx: input.spendTx } : {}),
+    pipelineHint: hint,
+  };
+}
+
+export function failureBlocksWindowAdvance(failure: IndexSyncFailure, maxAttempts = SYNC_FAILURE_MAX_ATTEMPTS): boolean {
+  return failure.retryable && failure.attempts < maxAttempts;
+}
+
+export function listingEntityKey(match: { transaction_id: string; output_index: number }): string {
+  return `${match.transaction_id}:${match.output_index}`;
+}
+
+export function saleEntityKey(match: { transaction_id: string; output_index: number }): string {
+  return `${match.transaction_id}:${match.output_index}`;
+}
+
+export function activityTxEntityKey(txHash: string): string {
+  return txHash.toLowerCase();
+}
+
+export function policyWindowEntityKey(policyId: string, createdAfter: number, createdBefore: number): string {
+  return `${policyId.toLowerCase()}:${createdAfter}:${createdBefore}`;
+}
+
+/** Placeholder slot range for gap-fill sync-asset jobs outside an active window. */
+export const RETRY_SYNC_ASSET_WINDOW: SyncFailureWindow = {
+  createdAfter: 1,
+  createdBefore: 2_000_000_000,
+};

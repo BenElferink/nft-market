@@ -3,11 +3,21 @@ import {
   latestMintImageFromAssets,
   listingHasAsk,
   type CollectionRecord,
+  type IndexSyncFailure,
   type Listing,
   type MarketEvent,
   type Offer,
   type Sale,
+  type SyncEntityType,
+  type SyncPipeline,
 } from "@aggro/types";
+import {
+  failureBlocksWindowAdvance,
+  mergeSyncFailureRecord,
+  SYNC_FAILURE_MAX_ATTEMPTS,
+  syncFailureDocId,
+  type RecordSyncFailureInput,
+} from "./sync-errors.ts";
 import {
   assetKindFromQuantity,
   catalogDocId,
@@ -64,6 +74,7 @@ import { sellerStakeOf } from "./stake.ts";
 import type { RankedCollection } from "./top-sold.ts";
 
 const COLLECTIONS = "collections";
+const INDEX_SYNC_FAILURES = "indexSyncFailures";
 const LISTINGS = "listings";
 const OFFERS = "offers";
 const SALES = "sales";
@@ -681,6 +692,7 @@ function collectionFromData(
     catalogEtag: data?.catalogEtag,
     lastSyncedAt: data?.lastSyncedAt,
     syncStatus: data?.syncStatus,
+    catalogRetryableErrors: data?.catalogRetryableErrors,
   };
 }
 
@@ -771,6 +783,284 @@ export async function clearCatalogAssetWindow(policyId: string, chain?: ChainId)
   );
 }
 
+function syncFailureFromDoc(id: string, data: Record<string, unknown> | undefined): IndexSyncFailure | null {
+  if (!data || typeof data.entityKey !== "string") return null;
+  return {
+    id,
+    chain: resolveChain(data.chain as ChainId | undefined),
+    pipeline: data.pipeline as IndexSyncFailure["pipeline"],
+    entityType: data.entityType as SyncEntityType,
+    entityKey: data.entityKey,
+    reason: data.reason as IndexSyncFailure["reason"],
+    retryable: data.retryable === true,
+    attempts: typeof data.attempts === "number" ? data.attempts : 1,
+    firstFailedAt: typeof data.firstFailedAt === "number" ? data.firstFailedAt : Date.now(),
+    lastFailedAt: typeof data.lastFailedAt === "number" ? data.lastFailedAt : Date.now(),
+    ...(typeof data.message === "string" ? { message: data.message } : {}),
+    ...(typeof data.policyId === "string" ? { policyId: data.policyId } : {}),
+    ...(typeof data.policyShard === "number"
+      ? { policyShard: data.policyShard as IndexSyncFailure["policyShard"] }
+      : {}),
+    ...(typeof data.venueAddress === "string" ? { venueAddress: data.venueAddress } : {}),
+    ...(typeof data.runId === "string" ? { runId: data.runId } : {}),
+    ...(() => {
+      const rawWindow = data.window as { createdAfter?: unknown; createdBefore?: unknown } | undefined;
+      if (
+        rawWindow &&
+        typeof rawWindow.createdAfter === "number" &&
+        typeof rawWindow.createdBefore === "number"
+      ) {
+        return {
+          window: { createdAfter: rawWindow.createdAfter, createdBefore: rawWindow.createdBefore },
+        };
+      }
+      return {};
+    })(),
+    ...(typeof data.pipelineHint === "string" ? { pipelineHint: data.pipelineHint } : {}),
+    ...(typeof data.resolvedAt === "number" ? { resolvedAt: data.resolvedAt } : {}),
+    ...(data.matchRef && typeof data.matchRef === "object"
+      ? { matchRef: data.matchRef as IndexSyncFailure["matchRef"] }
+      : {}),
+    ...(Array.isArray(data.matchRefs)
+      ? { matchRefs: data.matchRefs as IndexSyncFailure["matchRef"][] }
+      : {}),
+    ...(typeof data.spendTx === "string" ? { spendTx: data.spendTx } : {}),
+  };
+}
+
+/** Upsert a sync failure row (deterministic doc id — never duplicates). */
+export async function recordSyncFailure(input: RecordSyncFailureInput): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const id = syncFailureDocId(input.chain, input.pipeline, input.entityType, input.entityKey);
+  const ref = db.collection(INDEX_SYNC_FAILURES).doc(id);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const existing = syncFailureFromDoc(id, snap.data());
+    const next = mergeSyncFailureRecord(existing, input);
+    tx.set(ref, next);
+  });
+  if (input.pipeline === "chain" && input.entityType === "asset" && input.policyId) {
+    await refreshPolicySyncFailureCounter(input.policyId, input.chain);
+  }
+}
+
+/** Remove a failure row on successful persist (or soft-resolve permanent skips). */
+export async function resolveSyncFailure(
+  chain: ChainId,
+  pipeline: SyncPipeline,
+  entityType: SyncEntityType,
+  entityKey: string,
+  policyId?: string,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const id = syncFailureDocId(chain, pipeline, entityType, entityKey);
+  const ref = db.collection(INDEX_SYNC_FAILURES).doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  await ref.delete();
+  if (pipeline === "chain" && entityType === "asset" && policyId) {
+    await refreshPolicySyncFailureCounter(policyId, chain);
+  }
+}
+
+export type FetchRetryableFailuresOpts = {
+  entityType?: SyncEntityType;
+  /** Query one shard directly (avoids global fetch + in-memory filter starvation). */
+  policyShard?: PolicyShard;
+  policyShards?: PolicyShard[];
+  venueAddresses?: string[];
+  /** Prefer failures tied to active venue addresses before global backlog. */
+  resumeFirst?: boolean;
+  cursor?: string;
+  maxAttempts?: number;
+};
+
+/** Pull retryable failures for gap-fill (optionally scoped by shard or venue). */
+export async function fetchRetryableFailures(
+  chain: ChainId,
+  pipeline: SyncPipeline,
+  limit: number,
+  opts: FetchRetryableFailuresOpts = {},
+): Promise<IndexSyncFailure[]> {
+  const db = await firestore();
+  if (!db || limit <= 0) return [];
+  const maxAttempts = opts.maxAttempts ?? SYNC_FAILURE_MAX_ATTEMPTS;
+  let query = db
+    .collection(INDEX_SYNC_FAILURES)
+    .where("chain", "==", chain)
+    .where("pipeline", "==", pipeline)
+    .where("retryable", "==", true)
+    .orderBy("lastFailedAt", "asc")
+    .limit(Math.max(limit * 4, limit));
+  if (opts.entityType) {
+    query = query.where("entityType", "==", opts.entityType);
+  }
+  if (opts.policyShard != null) {
+    query = query.where("policyShard", "==", opts.policyShard);
+  }
+  if (opts.cursor) {
+    const cursorSnap = await db.collection(INDEX_SYNC_FAILURES).doc(opts.cursor).get();
+    if (cursorSnap.exists) query = query.startAfter(cursorSnap);
+  }
+  const snap = await query.get();
+  const venueSet = opts.venueAddresses?.length ? new Set(opts.venueAddresses) : null;
+  const shardFilter = opts.policyShards?.length ? new Set(opts.policyShards) : null;
+  const rows: IndexSyncFailure[] = [];
+  const deferred: IndexSyncFailure[] = [];
+  for (const doc of snap.docs) {
+    const row = syncFailureFromDoc(doc.id, doc.data());
+    if (!row || !row.retryable || row.attempts >= maxAttempts) continue;
+    if (shardFilter && row.policyId && !shardFilter.has(policyShard(row.policyId))) continue;
+    if (venueSet) {
+      if (row.venueAddress && venueSet.has(row.venueAddress)) {
+        rows.push(row);
+      } else if (opts.resumeFirst) {
+        deferred.push(row);
+      } else if (!row.venueAddress) {
+        rows.push(row);
+      }
+      continue;
+    }
+    rows.push(row);
+  }
+  if (venueSet && opts.resumeFirst && rows.length < limit) {
+    rows.push(...deferred.slice(0, limit - rows.length));
+  }
+  return rows.slice(0, limit);
+}
+
+/** Batch-read failure rows for gap-fill skip logic (e.g. permanent kupo_no_quantity). */
+export async function fetchSyncFailuresByKeys(
+  chain: ChainId,
+  pipeline: SyncPipeline,
+  entityType: SyncEntityType,
+  entityKeys: string[],
+): Promise<Map<string, IndexSyncFailure>> {
+  const db = await firestore();
+  const out = new Map<string, IndexSyncFailure>();
+  if (!db || !entityKeys.length) return out;
+  const unique = [...new Set(entityKeys.map((key) => key.trim().toLowerCase()))];
+  const refs = unique.map((key) =>
+    db.collection(INDEX_SYNC_FAILURES).doc(syncFailureDocId(chain, pipeline, entityType, key)),
+  );
+  const snaps = await db.getAll(...refs);
+  for (const snap of snaps) {
+    const row = syncFailureFromDoc(snap.id, snap.data());
+    if (row) out.set(row.entityKey, row);
+  }
+  return out;
+}
+
+/** Count retryable failures grouped by reason (watcher / ops). */
+export async function countSyncFailuresByReason(
+  chain: ChainId,
+): Promise<{ chain: Record<string, number>; market: Record<string, number>; retryableTotal: number }> {
+  const db = await firestore();
+  const empty = { chain: {}, market: {}, retryableTotal: 0 };
+  if (!db) return empty;
+  const snap = await db.collection(INDEX_SYNC_FAILURES).where("chain", "==", chain).get();
+  const chainCounts: Record<string, number> = {};
+  const marketCounts: Record<string, number> = {};
+  let retryableTotal = 0;
+  for (const doc of snap.docs) {
+    const row = syncFailureFromDoc(doc.id, doc.data());
+    if (!row || !failureBlocksWindowAdvance(row)) continue;
+    retryableTotal += 1;
+    const bucket = row.pipeline === "market" ? marketCounts : chainCounts;
+    bucket[row.reason] = (bucket[row.reason] ?? 0) + 1;
+  }
+  return { chain: chainCounts, market: marketCounts, retryableTotal };
+}
+
+export async function countRetryableFailuresForPolicy(
+  policyId: string,
+  chain?: ChainId,
+): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const desk = resolveChain(chain);
+  const local = policyId.toLowerCase();
+  const snap = await db
+    .collection(INDEX_SYNC_FAILURES)
+    .where("chain", "==", desk)
+    .where("pipeline", "==", "chain")
+    .where("entityType", "==", "asset")
+    .where("policyId", "==", local)
+    .where("retryable", "==", true)
+    .get();
+  let count = 0;
+  for (const doc of snap.docs) {
+    const row = syncFailureFromDoc(doc.id, doc.data());
+    if (row && failureBlocksWindowAdvance(row)) count += 1;
+  }
+  return count;
+}
+
+/** Recompute `catalogRetryableErrors` on the collection doc. */
+export async function refreshPolicySyncFailureCounter(policyId: string, chain?: ChainId): Promise<void> {
+  const count = await countRetryableFailuresForPolicy(policyId, chain);
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    count > 0
+      ? { catalogRetryableErrors: count, assetsComplete: false, updatedAt: Date.now() }
+      : { catalogRetryableErrors: FieldValue.delete(), updatedAt: Date.now() },
+    { merge: true },
+  );
+}
+
+/** Delete all sync failure rows for a policy (manual resync). */
+export async function clearSyncFailuresForPolicy(policyId: string, chain?: ChainId): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const local = policyId.toLowerCase();
+  const snap = await db
+    .collection(INDEX_SYNC_FAILURES)
+    .where("chain", "==", desk)
+    .where("policyId", "==", local)
+    .where("pipeline", "==", "chain")
+    .get();
+  if (snap.empty) return;
+  await commitChunks(snap.docs, (batch, doc) => {
+    batch.delete(doc.ref);
+  });
+  await refreshPolicySyncFailureCounter(local, desk);
+}
+
+export async function countBlockingMarketWindowFailures(
+  chain: ChainId,
+  venueAddress: string,
+  window: { createdAfter: number; createdBefore: number },
+  maxAttempts = SYNC_FAILURE_MAX_ATTEMPTS,
+): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const snap = await db
+    .collection(INDEX_SYNC_FAILURES)
+    .where("chain", "==", chain)
+    .where("pipeline", "==", "market")
+    .where("venueAddress", "==", venueAddress)
+    .where("retryable", "==", true)
+    .get();
+  let count = 0;
+  for (const doc of snap.docs) {
+    const row = syncFailureFromDoc(doc.id, doc.data());
+    if (!row || row.attempts >= maxAttempts) continue;
+    if (
+      row.window?.createdAfter === window.createdAfter &&
+      row.window?.createdBefore === window.createdBefore
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /** Queue a market-only manual resync without resetting catalog completion. */
 export async function beginMarketResync(policyId: string, chain?: ChainId): Promise<void> {
   const db = await firestore();
@@ -791,6 +1081,7 @@ export async function beginCollectionResync(policyId: string, chain?: ChainId): 
   if (!db) return;
   const desk = resolveChain(chain);
   const { FieldValue } = await import("firebase-admin/firestore");
+  await clearSyncFailuresForPolicy(policyId, desk);
   await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
     {
       syncStatus: "queued",
@@ -798,6 +1089,7 @@ export async function beginCollectionResync(policyId: string, chain?: ChainId): 
       catalogCursorSlot: 0,
       catalogEtag: FieldValue.delete(),
       catalogWindow: FieldValue.delete(),
+      catalogRetryableErrors: FieldValue.delete(),
       updatedAt: Date.now(),
     },
     { merge: true },
@@ -1870,6 +2162,7 @@ export type PolicyAssetRow = {
   quantity?: string;
   createdAtSlot?: number;
   fetchedAt?: number;
+  complete?: boolean;
 };
 
 export async function fetchPolicyAssetRows(
@@ -1897,6 +2190,7 @@ export async function fetchPolicyAssetRows(
               : undefined,
           fetchedAt:
             typeof data.fetchedAt === "number" ? data.fetchedAt : undefined,
+          complete: data.complete === true ? true : undefined,
         },
       ];
     });
@@ -1913,6 +2207,7 @@ export async function fetchPolicyAssetRows(
         "quantity",
         "createdAtSlot",
         "fetchedAt",
+        "complete",
       )
       .get();
     return mapRows(

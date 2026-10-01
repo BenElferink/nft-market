@@ -92,6 +92,7 @@ export type CollectionDerived = Pick<
   | "catalogCursorSlot"
   | "lastSyncedAt"
   | "syncStatus"
+  | "catalogRetryableErrors"
 >;
 
 export function mergeCollectionDerived(
@@ -127,6 +128,10 @@ export function mergeCollectionDerived(
       "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
     lastSyncedAt: derived.lastSyncedAt ?? existing.lastSyncedAt,
     syncStatus: "syncStatus" in derived ? derived.syncStatus : existing.syncStatus,
+    catalogRetryableErrors:
+      "catalogRetryableErrors" in derived
+        ? derived.catalogRetryableErrors
+        : existing.catalogRetryableErrors,
     logo,
     banner,
     mediaOwnerSet: locked || undefined,

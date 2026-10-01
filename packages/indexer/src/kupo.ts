@@ -291,29 +291,43 @@ export function datumFromKupoBody(body: unknown): string | null {
   return typeof datum === "string" && datum ? datum : null;
 }
 
+type DatumCache = Map<string, string | null> & { inflight?: Map<string, Promise<string | null>> };
+
 export async function fetchKupoDatum(
   cfg: KupoConfig,
   hash: string,
-  cache: Map<string, string | null>,
+  cache: DatumCache,
   bfCfg?: BlockfrostConfig | null,
 ): Promise<string | null> {
-  if (cache.has(hash)) return cache.get(hash) ?? null;
-  let datum: string | null = null;
-  try {
-    const body = await kupoGet<unknown>(cfg, `/datums/${hash}`, null, DATUM_MS);
-    datum = datumFromKupoBody(body);
-  } catch (err) {
-    if (isRetryableKupoError(err) && !isKupoStatus(err, [429])) throw err;
-  }
-  if (!datum && bfCfg) {
+  const cached = cache.get(hash);
+  if (cached != null) return cached;
+  cache.inflight ??= new Map();
+  const pending = cache.inflight.get(hash);
+  if (pending) return pending;
+  const work = (async (): Promise<string | null> => {
+    let datum: string | null = null;
     try {
-      datum = await fetchBlockfrostDatumCbor(bfCfg, hash);
-    } catch {
-      datum = null;
+      const body = await kupoGet<unknown>(cfg, `/datums/${hash}`, null, DATUM_MS);
+      datum = datumFromKupoBody(body);
+    } catch (err) {
+      if (isRetryableKupoError(err) && !isKupoStatus(err, [429])) throw err;
     }
+    if (!datum && bfCfg) {
+      try {
+        datum = await fetchBlockfrostDatumCbor(bfCfg, hash);
+      } catch {
+        datum = null;
+      }
+    }
+    if (datum != null) cache.set(hash, datum);
+    return datum;
+  })();
+  cache.inflight.set(hash, work);
+  try {
+    return await work;
+  } finally {
+    cache.inflight.delete(hash);
   }
-  cache.set(hash, datum);
-  return datum;
 }
 
 export async function resolveMatchDatum(
@@ -428,9 +442,9 @@ export async function matchesToUtxos(
   matches: KupoMatch[],
   bfCfg?: BlockfrostConfig | null,
   concurrency = 16,
-): Promise<BfUtxo[]> {
+): Promise<(BfUtxo | undefined)[]> {
   const cache = new Map<string, string | null>();
-  const utxos: BfUtxo[] = new Array(matches.length);
+  const utxos: (BfUtxo | undefined)[] = new Array(matches.length);
   let index = 0;
   const workers = Array.from({ length: Math.min(concurrency, Math.max(1, matches.length)) }, async () => {
     for (;;) {
@@ -442,8 +456,11 @@ export async function matchesToUtxos(
         const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
         utxos[current] = matchToBfUtxo(match, datum);
       } catch (err) {
-        if (isRetryableKupoError(err)) throw err;
-        utxos[current] = matchToBfUtxo(match, null);
+        if (isRetryableKupoError(err)) {
+          utxos[current] = undefined;
+        } else {
+          utxos[current] = matchToBfUtxo(match, null);
+        }
       }
     }
   });

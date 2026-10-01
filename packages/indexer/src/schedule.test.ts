@@ -33,6 +33,7 @@ describe("indexer topics", () => {
     expect(indexerTopic("chain-start")).toBe("chain-indexer-discover");
     expect(indexerTopic("sync-policy")).toBe("chain-indexer-policy");
     expect(indexerTopic("sync-asset")).toBe("chain-indexer-policy");
+    expect(indexerTopic("sync-retry-failures")).toBe("chain-indexer-policy");
     expect(indexerTopic("scan-listing")).toBe("market-indexer");
     expect(indexerTopic("scan-sale")).toBe("market-indexer");
     expect(indexerTopic("scan-activity-tx")).toBe("market-indexer");
@@ -41,6 +42,7 @@ describe("indexer topics", () => {
     expect(indexerTopic("scan-sales")).toBe("market-indexer");
     expect(indexerTopic("rollup")).toBe("market-indexer");
     expect(indexerTopic("market-start")).toBe("market-indexer");
+    expect(indexerTopic("market-retry-failures")).toBe("market-indexer");
     expect(indexerTopic("sync-market-policy")).toBe("market-indexer");
   });
 });

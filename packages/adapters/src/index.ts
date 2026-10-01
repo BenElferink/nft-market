@@ -185,6 +185,14 @@ const OFFER_SCRIPT_ADDRESSES: Partial<Record<Venue, ReadonlySet<string>>> = {
   jamonbread: new Set(JAMONBREAD_OFFER_ADDRESSES),
 };
 
+/** True when the watch address is a bid/offer script (not a listing ask script). */
+export function isOfferScriptAddress(address: string): boolean {
+  for (const set of Object.values(OFFER_SCRIPT_ADDRESSES)) {
+    if (set?.has(address)) return true;
+  }
+  return false;
+}
+
 function p2pAdapter(venue: Venue, addresses: string[]): Adapter {
   return {
     venue,

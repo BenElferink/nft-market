@@ -20,6 +20,7 @@ import {
   applyAssetCache,
   assetDocComplete,
   catalogCaughtUp,
+  policyStoredAssetsComplete,
   collectionStandardFromUnits,
   decodeListingMatch,
   findCip68ReferenceMatch,
@@ -44,7 +45,6 @@ import {
   countDocs,
   canEnqueueDiscover,
   deleteListings,
-  deleteOffers,
   detectMarketStalls,
   detectPolicyStalls,
   emptyIndexCursor,
@@ -61,6 +61,9 @@ import {
   fetchSalesByPolicy,
   finishCatalogAssetUnit,
   finishCollectionSync,
+  countRetryableFailuresForPolicy,
+  fetchRetryableFailures,
+  fetchSyncFailuresByKeys,
   isMarketIndexerAtCapacity,
   markCollectionSyncProcessing,
   fetchIndexCursor,
@@ -72,7 +75,9 @@ import {
   fetchPolicyAssetRows,
   finishPolicyShard,
   isChainIndexerInProcess,
+  recordSyncFailure,
   releasePolicyShardLease,
+  resolveSyncFailure,
   firebaseConfigured,
   idlePolicyShard,
   listingDocFrom,
@@ -95,6 +100,13 @@ import {
   type IndexRun,
   type ListingDoc,
 } from "./firebase.ts";
+import {
+  CHAIN_RETRY_FAILURES_CAP,
+  classifySyncError,
+  policyWindowEntityKey,
+  RETRY_SYNC_ASSET_WINDOW,
+  syncErrorHint,
+} from "./sync-errors.ts";
 import {
   discoverStateFromJob,
   fetchKoiosScriptListPage,
@@ -160,7 +172,15 @@ import {
 } from "./schedule.ts";
 
 const SYNC_ASSET_BATCH_SIZE = 12;
-const SYNC_ASSET_CONCURRENCY = 4;
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const SYNC_ASSET_CONCURRENCY = envInt("SYNC_ASSET_CONCURRENCY", 4);
 
 type SyncAssetItem = {
   unit: string;
@@ -222,6 +242,8 @@ export type IndexerJob =
       items?: SyncAssetItem[];
       shard?: PolicyShard;
       resyncMarket?: boolean;
+      /** Gap-fill retry — skip catalogWindow pending accounting. */
+      gapFill?: boolean;
       cronFlow?: boolean;
     }
   | {
@@ -247,6 +269,7 @@ export type IndexerJob =
       batchIndex?: number;
       policyId?: string;
       addressIndex?: number;
+      gapFill?: boolean;
       cronFlow?: boolean;
     }
   | { type: "scan-sales"; chain: ChainId; runId: string; address: string; createdAfter?: number; cronFlow?: boolean }
@@ -260,6 +283,7 @@ export type IndexerJob =
       match: SyncAssetMatchRef;
       policyId?: string;
       addressIndex?: number;
+      gapFill?: boolean;
       cronFlow?: boolean;
     }
   | { type: "scan-activity"; chain: ChainId; runId: string; address: string; spentAfter?: number; cronFlow?: boolean }
@@ -274,9 +298,12 @@ export type IndexerJob =
       inputs: SyncAssetMatchRef[];
       policyId?: string;
       addressIndex?: number;
+      gapFill?: boolean;
       cronFlow?: boolean;
     }
-  | { type: "rollup"; chain: ChainId; runId: string; cronFlow?: boolean };
+  | { type: "rollup"; chain: ChainId; runId: string; cronFlow?: boolean }
+  | { type: "sync-retry-failures"; chain: ChainId; runId: string; cronFlow?: boolean }
+  | { type: "market-retry-failures"; chain: ChainId; runId: string; cronFlow?: boolean };
 
 /** Stamp and propagate cron origin on every job a pipeline enqueues. */
 function withCronFlow<T extends IndexerJob>(job: T, cronFlow?: boolean): T {
@@ -443,6 +470,12 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     };
   }
   if (row.type === "rollup") return { type: "rollup", chain, runId: row.runId, ...cronFlow };
+  if (row.type === "sync-retry-failures") {
+    return { type: "sync-retry-failures", chain, runId: row.runId, ...cronFlow };
+  }
+  if (row.type === "market-retry-failures") {
+    return { type: "market-retry-failures", chain, runId: row.runId, ...cronFlow };
+  }
   if (row.type === "sync-policy" && typeof row.policyId === "string" && row.policyId) {
     return {
       type: "sync-policy",
@@ -680,6 +713,10 @@ export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Prom
       return runScanActivityTx(cfg!, bfCfg, job, enqueue as Parameters<typeof runScanActivityTx>[3], kickMarketIfIdle);
     case "rollup":
       return rollup(job);
+    case "sync-retry-failures":
+      return runSyncRetryFailures(job, enqueue);
+    case "market-retry-failures":
+      return runMarketRetryFailures(job, enqueue);
   }
 }
 
@@ -762,8 +799,16 @@ async function startChainRun(
     queued += 1;
   }
   const bucket = Math.floor(now / FILL_DELAY_MS);
-  for (const shard of await policyShardsReady(chain, now)) {
+  const readyShards = await policyShardsReady(chain, now);
+  for (const shard of readyShards) {
     await enqueuePolicySeek(chain, runId, shard, enqueue, `b${bucket}`, undefined, cronFlow);
+    queued += 1;
+  }
+  if (cronFlow && readyShards.length && (await canEnqueueDiscover(chain, now))) {
+    await enqueue(
+      withCronFlow({ type: "sync-retry-failures", chain, runId }, cronFlow),
+      { idempotencyKey: `chain-retry:${chain}:${bucket}` },
+    );
     queued += 1;
   }
   await enqueue(
@@ -834,6 +879,13 @@ async function startMarketRun(
   const markets = cronFlow ? await claimMarketWork(chain, addresses, now) : [];
   for (const market of markets) {
     await enqueueMarket(chain, runId, market, enqueue, cronFlow);
+    queued += 1;
+  }
+  if (cronFlow && !(await isMarketIndexerAtCapacity(chain, addresses, now))) {
+    await enqueue(
+      withCronFlow({ type: "market-retry-failures", chain, runId }, cronFlow),
+      { idempotencyKey: `market-retry:${chain}:${Math.floor(now / FILL_DELAY_MS)}` },
+    );
     queued += 1;
   }
   const bucket = Math.floor(now / FILL_DELAY_MS);
@@ -1088,12 +1140,13 @@ async function refreshPolicies(
     const tip = await kupoTipSlot(cfg);
     const resumeChain =
       held &&
-      needsPolicySync(
+        needsPolicySync(
         {
           assetsComplete: held.assetsComplete,
           policyLocked: held.policyLocked,
           catalogCursorSlot: held.catalogCursorSlot,
           syncStatus: held.syncStatus,
+          catalogRetryableErrors: held.catalogRetryableErrors,
         },
         tip,
       );
@@ -1132,6 +1185,7 @@ async function refreshPolicies(
         policyLocked: collection.policyLocked,
         catalogCursorSlot: collection.catalogCursorSlot,
         syncStatus: collection.syncStatus,
+        catalogRetryableErrors: collection.catalogRetryableErrors,
       })),
       POLICY_SEEK_PAGE,
       tip,
@@ -1229,6 +1283,31 @@ async function enqueueSyncAssets(
   return queued;
 }
 
+function isPermanentNoQuantityFailure(failure: { retryable: boolean; reason: string }): boolean {
+  return !failure.retryable && failure.reason === "kupo_no_quantity";
+}
+
+async function filterPendingCatalogUnits(
+  chain: ChainId,
+  units: string[],
+): Promise<string[]> {
+  if (!units.length) return units;
+  const failures = await fetchSyncFailuresByKeys(chain, "chain", "asset", units);
+  return units.filter((unit) => {
+    const failure = failures.get(unit.toLowerCase());
+    return !failure || !isPermanentNoQuantityFailure(failure);
+  });
+}
+
+async function policyCatalogStoredComplete(
+  policyId: string,
+  chain: ChainId,
+  onChainAssetCount?: number,
+): Promise<boolean> {
+  const rows = await fetchPolicyAssetRows(policyId, chain);
+  return policyStoredAssetsComplete(rows, onChainAssetCount);
+}
+
 async function fanOutPolicyWindow(
   cfg: KupoConfig,
   ctx: PolicyCatalogJob,
@@ -1240,7 +1319,10 @@ async function fanOutPolicyWindow(
   const { chain, policyId } = ctx;
   const units = unitsFromMatches(page.matches, policyId);
   const metas = await fetchAssetMetas(units, chain);
-  const pendingUnits = units.filter((unit) => !metas.get(unit.toLowerCase())?.complete);
+  const pendingUnits = await filterPendingCatalogUnits(
+    chain,
+    units.filter((unit) => !metas.get(unit.toLowerCase())?.complete),
+  );
   if (pendingUnits.length === 0) {
     return advancePolicyCatalog(cfg, ctx, createdAfter, createdBefore, page.etag, enqueue);
   }
@@ -1275,7 +1357,10 @@ async function advancePolicyCatalog(
   });
   const units = unitsFromMatches(page.matches, policyId);
   const latestMetas = await fetchAssetMetas(units, chain);
-  const pendingLeft = units.filter((unit) => !latestMetas.get(unit.toLowerCase())?.complete);
+  const pendingLeft = await filterPendingCatalogUnits(
+    chain,
+    units.filter((unit) => !latestMetas.get(unit.toLowerCase())?.complete),
+  );
   const windowEtag = etag ?? page.etag;
   if (pendingLeft.length > 0) {
     await clearCatalogAssetWindow(policyId, chain);
@@ -1305,22 +1390,27 @@ async function advancePolicyCatalog(
     );
     return { type: "sync-policy", runId, assets: 0, queued: 1 };
   }
+  const retryableErrors = await countRetryableFailuresForPolicy(policyId, chain);
+  const storedComplete = await policyCatalogStoredComplete(policyId, chain, units.length);
   await refreshStoredCollection(
     cfg,
     policyId,
     chain,
     {
-      assetsComplete: true,
+      assetsComplete: retryableErrors === 0 && storedComplete,
       catalogEtag: windowEtag,
       catalogCursorSlot: createdBefore,
     },
     true,
   );
-  await handoffPolicy(chain, runId, policyId, enqueue, {
-    resyncMarket: ctx.resyncMarket,
-    cronFlow: ctx.cronFlow,
-  });
-  return { type: "sync-policy", runId, assets: 0, queued: 1 };
+  if (retryableErrors === 0 && storedComplete) {
+    await handoffPolicy(chain, runId, policyId, enqueue, {
+      resyncMarket: ctx.resyncMarket,
+      cronFlow: ctx.cronFlow,
+    });
+    return { type: "sync-policy", runId, assets: 0, queued: 1 };
+  }
+  return { type: "sync-policy", runId, assets: 0, queued: 0 };
 }
 
 async function recoverCatalogAssetWindow(
@@ -1339,7 +1429,10 @@ async function recoverCatalogAssetWindow(
   });
   const units = unitsFromMatches(page.matches, job.policyId);
   const metas = await fetchAssetMetas(units, job.chain);
-  const pendingUnits = units.filter((unit) => !metas.get(unit.toLowerCase())?.complete);
+  const pendingUnits = await filterPendingCatalogUnits(
+    job.chain,
+    units.filter((unit) => !metas.get(unit.toLowerCase())?.complete),
+  );
   if (pendingUnits.length === 0) {
     await clearCatalogAssetWindow(job.policyId, job.chain);
     return advancePolicyCatalog(
@@ -1390,10 +1483,14 @@ async function syncPolicy(
     job.cronFlow &&
     !job.forceRefresh &&
     existing?.assetsComplete === true &&
-    existing.policyLocked === true
+    existing.policyLocked === true &&
+    (existing.catalogRetryableErrors ?? 0) === 0
   ) {
-    await handoffPolicy(chain, job.runId, job.policyId, enqueue, { cronFlow: job.cronFlow });
-    return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
+    const lockedRetryable = await countRetryableFailuresForPolicy(job.policyId, chain);
+    if (lockedRetryable === 0) {
+      await handoffPolicy(chain, job.runId, job.policyId, enqueue, { cronFlow: job.cronFlow });
+      return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
+    }
   }
   if (existing?.syncStatus === "queued") {
     await markCollectionSyncProcessing(job.policyId, chain);
@@ -1405,31 +1502,65 @@ async function syncPolicy(
   const createdAfter = job.createdAfter ?? existing?.catalogCursorSlot ?? 0;
   const createdBefore = createdAfter + POLICY_SLOT_WINDOW;
   const etag = job.forceRefresh ? undefined : createdAfter === 0 ? existing?.catalogEtag : undefined;
-  const page = await fetchMatches(
-    cfg,
-    kupoPolicyPattern(job.policyId),
-    {
-      unspent: true,
-      createdAfter: createdAfter || undefined,
-      createdBefore,
-    },
-    etag,
-  );
+  let page: Awaited<ReturnType<typeof fetchMatches>>;
+  try {
+    page = await fetchMatches(
+      cfg,
+      kupoPolicyPattern(job.policyId),
+      {
+        unspent: true,
+        createdAfter: createdAfter || undefined,
+        createdBefore,
+      },
+      etag,
+    );
+  } catch (error) {
+    const classified = classifySyncError(error);
+    const reason =
+      classified.reason === "kupo_request_failed" ||
+      classified.reason === "unknown_kupo_failure" ||
+      classified.reason === "persist_failed"
+        ? "policy_window_fetch_failed"
+        : classified.reason;
+    const { pipelineHint } = syncErrorHint(reason);
+    await recordSyncFailure({
+      chain,
+      pipeline: "chain",
+      entityType: "policy_window",
+      entityKey: policyWindowEntityKey(job.policyId, createdAfter, createdBefore),
+      reason,
+      message: classified.message,
+      policyId: job.policyId,
+      runId: job.runId,
+      window: { createdAfter, createdBefore },
+      pipelineHint,
+    });
+    return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
+  }
   if (page.notModified) {
-    if (existing?.assetsComplete === true) {
+    const retryableErrors = await countRetryableFailuresForPolicy(job.policyId, chain);
+    const storedComplete = await policyCatalogStoredComplete(job.policyId, chain);
+    if (existing?.assetsComplete === true && storedComplete) {
       const tip = await kupoTipSlot(cfg);
       await refreshStoredCollection(
         cfg,
         job.policyId,
         chain,
-        { assetsComplete: true, catalogEtag: page.etag, catalogCursorSlot: tip },
+        {
+          assetsComplete: retryableErrors === 0,
+          catalogEtag: page.etag,
+          catalogCursorSlot: tip,
+        },
         true,
       );
-      await handoffPolicy(chain, job.runId, job.policyId, enqueue, {
-        resyncMarket: job.resyncMarket,
-        cronFlow: job.cronFlow,
-      });
-      return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
+      if (retryableErrors === 0) {
+        await handoffPolicy(chain, job.runId, job.policyId, enqueue, {
+          resyncMarket: job.resyncMarket,
+          cronFlow: job.cronFlow,
+        });
+        return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
+      }
+      return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
     }
     const tip = await kupoTipSlot(cfg);
     const cursor = existing?.catalogCursorSlot ?? createdAfter;
@@ -1489,33 +1620,82 @@ async function resolveSyncAssetMatch(
   };
 }
 
+type SyncAssetOutcome = { written: number; failed: boolean };
+
 async function syncOneAsset(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
   job: Extract<IndexerJob, { type: "sync-asset" }>,
   item: SyncAssetItem,
   cache: Map<string, string | null>,
-): Promise<number> {
+): Promise<SyncAssetOutcome> {
   const chain = job.chain;
   const unit = item.unit.toLowerCase();
   const parts = splitCardanoUnit(unit);
-  const existingMeta = (await fetchAssetMetas([unit], chain)).get(unit);
-  const quantity = item.quantity;
-  if (existingMeta?.complete) {
-    if (quantity && existingMeta.quantity !== quantity) {
+  const window = { createdAfter: job.createdAfter, createdBefore: job.createdBefore };
+  const failureBase = {
+    chain,
+    pipeline: "chain" as const,
+    entityType: "asset" as const,
+    entityKey: unit,
+    policyId: job.policyId,
+    runId: job.runId,
+    window,
+  };
+  try {
+    const existingMeta = (await fetchAssetMetas([unit], chain)).get(unit);
+    const quantity = item.quantity;
+    if (existingMeta?.complete) {
+      if (quantity && existingMeta.quantity !== quantity) {
+        await persistAssetMeta(unit, {
+          quantity,
+          chain,
+          policyId: job.policyId,
+          assetName: parts.assetName,
+        });
+        await resolveSyncFailure(chain, "chain", "asset", unit, job.policyId);
+        return { written: 1, failed: false };
+      }
+      await resolveSyncFailure(chain, "chain", "asset", unit, job.policyId);
+      return { written: 0, failed: false };
+    }
+    const resolved = await resolveSyncAssetMatch(cfg, unit, item);
+    if (!resolved) {
+      const { pipelineHint } = syncErrorHint("kupo_no_quantity");
+      await recordSyncFailure({
+        ...failureBase,
+        reason: "kupo_no_quantity",
+        retryable: false,
+        message: "No unspent Kupo match for unit",
+        pipelineHint,
+      });
+      let meta = {};
+      let koiosHit = false;
+      if (needsAssetMetadata(meta)) {
+        const koios = await fetchKoiosMetadata([unit]);
+        const lookedUp = koios.get(unit);
+        if (lookedUp) {
+          koiosHit = true;
+          meta = preferMetadata(meta, lookedUp.meta);
+        }
+      }
       await persistAssetMeta(unit, {
-        quantity,
+        ...meta,
         chain,
         policyId: job.policyId,
         assetName: parts.assetName,
+        ...(quantity ?? existingMeta?.quantity ? { quantity: quantity ?? existingMeta?.quantity } : {}),
+        complete: assetDocComplete(meta) || koiosHit,
       });
-      return 1;
+      return { written: 1, failed: false };
     }
-    return 0;
-  }
-  const resolved = await resolveSyncAssetMatch(cfg, unit, item);
-  if (!resolved) {
-    let meta = {};
+    const { match, sibling, quantity: resolvedQty, createdAtSlot } = resolved;
+    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
+    let meta = metadataFromKupoDatum(datum);
+    if (sibling) {
+      const siblingDatum = await resolveMatchDatum(cfg, sibling, cache, bfCfg);
+      meta = preferMetadata(meta, metadataFromKupoDatum(siblingDatum));
+    }
     let koiosHit = false;
     if (needsAssetMetadata(meta)) {
       const koios = await fetchKoiosMetadata([unit]);
@@ -1530,37 +1710,22 @@ async function syncOneAsset(
       chain,
       policyId: job.policyId,
       assetName: parts.assetName,
-      ...(quantity ?? existingMeta?.quantity ? { quantity: quantity ?? existingMeta?.quantity } : {}),
+      ...(resolvedQty ? { quantity: resolvedQty } : {}),
       complete: assetDocComplete(meta) || koiosHit,
+      ...(createdAtSlot != null ? { createdAtSlot } : {}),
     });
-    return 1;
+    await resolveSyncFailure(chain, "chain", "asset", unit, job.policyId);
+    return { written: 1, failed: false };
+  } catch (error) {
+    const classified = classifySyncError(error);
+    await recordSyncFailure({
+      ...failureBase,
+      reason: classified.reason,
+      retryable: classified.retryable,
+      message: classified.message,
+    });
+    return { written: 0, failed: true };
   }
-  const { match, sibling, quantity: resolvedQty, createdAtSlot } = resolved;
-  const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
-  let meta = metadataFromKupoDatum(datum);
-  if (sibling) {
-    const siblingDatum = await resolveMatchDatum(cfg, sibling, cache, bfCfg);
-    meta = preferMetadata(meta, metadataFromKupoDatum(siblingDatum));
-  }
-  let koiosHit = false;
-  if (needsAssetMetadata(meta)) {
-    const koios = await fetchKoiosMetadata([unit]);
-    const lookedUp = koios.get(unit);
-    if (lookedUp) {
-      koiosHit = true;
-      meta = preferMetadata(meta, lookedUp.meta);
-    }
-  }
-  await persistAssetMeta(unit, {
-    ...meta,
-    chain,
-    policyId: job.policyId,
-    assetName: parts.assetName,
-    ...(resolvedQty ? { quantity: resolvedQty } : {}),
-    complete: assetDocComplete(meta) || koiosHit,
-    ...(createdAtSlot != null ? { createdAtSlot } : {}),
-  });
-  return 1;
 }
 
 async function syncAsset(
@@ -1590,31 +1755,232 @@ async function syncAsset(
   if (!items.length) return { type: "sync-asset", runId: job.runId, assets: 0, queued: 0 };
   const cache = new Map<string, string | null>();
   let written = 0;
+  let failed = 0;
   for (let i = 0; i < items.length; i += SYNC_ASSET_CONCURRENCY) {
     const batch = items.slice(i, i + SYNC_ASSET_CONCURRENCY);
-    const counts = await Promise.all(batch.map((item) => syncOneAsset(cfg, bfCfg, job, item, cache)));
-    written += counts.reduce((sum, count) => sum + count, 0);
+    const outcomes = await Promise.all(batch.map((item) => syncOneAsset(cfg, bfCfg, job, item, cache)));
+    for (const outcome of outcomes) {
+      written += outcome.written;
+      if (outcome.failed) failed += 1;
+    }
   }
   if (written > 0 && job.cronFlow) {
     await bumpRun(job.runId, { assets: written }, undefined, chain, "chain");
   }
   let advanceQueued = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const { remaining, window } = await finishCatalogAssetUnit(job.policyId, chain);
-    if (remaining === 0 && window) {
-      await advancePolicyCatalog(
-        cfg,
-        ctx,
-        window.createdAfter,
-        window.createdBefore,
-        window.etag,
-        enqueue,
-      );
-      advanceQueued = 1;
-      break;
+  if (!job.gapFill) {
+    for (let i = 0; i < items.length; i += 1) {
+      const { remaining, window } = await finishCatalogAssetUnit(job.policyId, chain);
+      if (remaining === 0 && window) {
+        await advancePolicyCatalog(
+          cfg,
+          ctx,
+          window.createdAfter,
+          window.createdBefore,
+          window.etag,
+          enqueue,
+        );
+        advanceQueued = 1;
+        break;
+      }
     }
   }
   return { type: "sync-asset", runId: job.runId, assets: written, queued: advanceQueued };
+}
+
+async function enqueueChainRetryFailures(
+  chain: ChainId,
+  runId: string,
+  readyShards: PolicyShard[],
+  enqueue: Enqueue,
+  cronFlow?: boolean,
+): Promise<number> {
+  const perShardCap = Math.max(1, Math.ceil(CHAIN_RETRY_FAILURES_CAP / readyShards.length));
+  let queued = 0;
+  for (const shard of readyShards) {
+    const failures = await fetchRetryableFailures(chain, "chain", perShardCap, {
+      entityType: "asset",
+      policyShard: shard,
+    });
+    for (const failure of failures) {
+      if (!failure.policyId) continue;
+      const window = failure.window ?? RETRY_SYNC_ASSET_WINDOW;
+      await enqueue(
+        withCronFlow(
+          {
+            type: "sync-asset",
+            chain,
+            runId,
+            policyId: failure.policyId,
+            shard: policyShard(failure.policyId),
+            createdAfter: window.createdAfter,
+            createdBefore: window.createdBefore,
+            items: [{ unit: failure.entityKey }],
+            gapFill: true,
+          },
+          cronFlow,
+        ),
+        {
+          idempotencyKey: `asset-retry:${chain}:${failure.entityKey}:${failure.lastFailedAt}:${failure.attempts}`,
+        },
+      );
+      queued += 1;
+    }
+    const windowFailures = await fetchRetryableFailures(chain, "chain", 1, {
+      entityType: "policy_window",
+      policyShard: shard,
+    });
+    for (const failure of windowFailures) {
+      if (!failure.policyId || !failure.window) continue;
+      await enqueue(
+        withCronFlow(
+          {
+            type: "sync-policy",
+            chain,
+            runId,
+            policyId: failure.policyId,
+            shard: policyShard(failure.policyId),
+            createdAfter: failure.window.createdAfter,
+          },
+          cronFlow,
+        ),
+        {
+          idempotencyKey: `pol-retry:${chain}:${failure.entityKey}:${failure.lastFailedAt}:${failure.attempts}`,
+        },
+      );
+      queued += 1;
+    }
+  }
+  return queued;
+}
+
+async function runSyncRetryFailures(
+  job: Extract<IndexerJob, { type: "sync-retry-failures" }>,
+  enqueue: Enqueue,
+): Promise<IndexerJobResult> {
+  if (!job.cronFlow) return { type: "sync-retry-failures", runId: job.runId, queued: 0 };
+  const chain = job.chain;
+  const run = await fetchChainRun(chain);
+  if (!sameRun(run, job.runId, "chain")) return { type: "sync-retry-failures", runId: job.runId };
+  const now = Date.now();
+  const readyShards = await policyShardsReady(chain, now);
+  if (!readyShards.length || !(await canEnqueueDiscover(chain, now))) {
+    return { type: "sync-retry-failures", runId: job.runId, queued: 0 };
+  }
+  const queued = await enqueueChainRetryFailures(chain, job.runId, readyShards, enqueue, job.cronFlow);
+  return { type: "sync-retry-failures", runId: job.runId, queued };
+}
+
+async function inProgressMarketVenues(
+  chain: ChainId,
+  addresses: string[],
+  now: number,
+): Promise<string[]> {
+  const { readDiscoverAddresses } = await import("./firebase.ts");
+  const map = await readDiscoverAddresses(chain);
+  return addresses.filter((address) => {
+    const row = map[address];
+    if (!row) return false;
+    if (row.marketWindow && row.marketWindow.pending > 0) return true;
+    return row.marketLeaseUntil > now;
+  });
+}
+
+async function runMarketRetryFailures(
+  job: Extract<IndexerJob, { type: "market-retry-failures" }>,
+  enqueue: Enqueue,
+): Promise<IndexerJobResult> {
+  if (!job.cronFlow) return { type: "market-retry-failures", runId: job.runId, queued: 0 };
+  const chain = job.chain;
+  const run = await fetchMarketRun(chain);
+  if (!sameRun(run, job.runId, "market")) return { type: "market-retry-failures", runId: job.runId };
+  const addresses = chain === "cardano" ? marketWatchAddresses() : [];
+  if (!addresses.length) return { type: "market-retry-failures", runId: job.runId, queued: 0 };
+  const now = Date.now();
+  if (await isMarketIndexerAtCapacity(chain, addresses, now)) {
+    return { type: "market-retry-failures", runId: job.runId, queued: 0 };
+  }
+  const { MARKET_RETRY_FAILURES_CAP } = await import("./sync-errors.ts");
+  const venues = await inProgressMarketVenues(chain, addresses, now);
+  const failures = await fetchRetryableFailures(chain, "market", MARKET_RETRY_FAILURES_CAP, {
+    venueAddresses: venues.length ? venues : undefined,
+    resumeFirst: venues.length > 0,
+  });
+  let queued = 0;
+  for (const failure of failures) {
+    const window = failure.window ?? { createdAfter: 1, createdBefore: 1 + MARKET_SLOT_WINDOW };
+    const venue = failure.venueAddress;
+    if (!venue) continue;
+    if (
+      (failure.entityType === "listing" || failure.entityType === "offer") &&
+      failure.matchRef
+    ) {
+      await enqueue(
+        withCronFlow(
+          {
+            type: "scan-listing",
+            chain,
+            runId: job.runId,
+            address: venue,
+            createdAfter: window.createdAfter,
+            createdBefore: window.createdBefore,
+            match: failure.matchRef,
+            gapFill: true,
+            ...(failure.policyId ? { policyId: failure.policyId } : {}),
+          },
+          job.cronFlow,
+        ),
+        {
+          idempotencyKey: `${failure.entityType}-retry:${chain}:${failure.entityKey}:${failure.lastFailedAt}:${failure.attempts}`,
+        },
+      );
+      queued += 1;
+    } else if (failure.entityType === "sale" && failure.matchRef) {
+      await enqueue(
+        withCronFlow(
+          {
+            type: "scan-sale",
+            chain,
+            runId: job.runId,
+            address: venue,
+            createdAfter: window.createdAfter,
+            createdBefore: window.createdBefore,
+            match: failure.matchRef,
+            gapFill: true,
+            ...(failure.policyId ? { policyId: failure.policyId } : {}),
+          },
+          job.cronFlow,
+        ),
+        { idempotencyKey: `sale-retry:${chain}:${failure.entityKey}:${failure.lastFailedAt}:${failure.attempts}` },
+      );
+      queued += 1;
+    } else if (
+      failure.entityType === "activity_tx" &&
+      failure.spendTx &&
+      failure.matchRefs?.length
+    ) {
+      await enqueue(
+        withCronFlow(
+          {
+            type: "scan-activity-tx",
+            chain,
+            runId: job.runId,
+            address: venue,
+            createdAfter: window.createdAfter,
+            createdBefore: window.createdBefore,
+            spendTx: failure.spendTx,
+            inputs: failure.matchRefs.filter((ref): ref is SyncAssetMatchRef => ref != null),
+            gapFill: true,
+            ...(failure.policyId ? { policyId: failure.policyId } : {}),
+          },
+          job.cronFlow,
+        ),
+        { idempotencyKey: `activity-retry:${chain}:${failure.entityKey}:${failure.lastFailedAt}:${failure.attempts}` },
+      );
+      queued += 1;
+    }
+  }
+  return { type: "market-retry-failures", runId: job.runId, queued };
 }
 
 function policyMarketEvent(event: MarketEvent, policyId: string): boolean {
@@ -1649,6 +2015,7 @@ function saleVolumeLovelace(sales: Sale[]): string {
 }
 
 async function finalizePolicyMarketSync(
+  cfg: KupoConfig,
   chain: ChainId,
   policyId: string,
   runId: string,
@@ -1665,7 +2032,8 @@ async function finalizePolicyMarketSync(
       (offer) => offer.policyId === policyId,
     );
     if (staleOffers.length) {
-      await deleteOffers(staleOffers.map((offer) => offer.id), chain);
+      const { deleteStaleOffersIfAbsent } = await import("./market-offers.ts");
+      await deleteStaleOffersIfAbsent(cfg, staleOffers, chain);
     }
   }
   const [floor, offers, sales] = await Promise.all([
@@ -1729,7 +2097,7 @@ async function syncMarketPolicy(
   const kind = job.kind ?? "listings";
   const cursor = job.cursor ?? 1;
   if (addressIndex >= addresses.length) {
-    await finalizePolicyMarketSync(chain, policyId, job.runId, job.cronFlow);
+    await finalizePolicyMarketSync(cfg, chain, policyId, job.runId, job.cronFlow);
     return { type: "sync-market-policy", runId: job.runId, queued: 0 };
   }
   const address = addresses[addressIndex]!;

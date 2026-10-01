@@ -166,7 +166,10 @@ export async function loadAssetHolder(chain: ChainId, unit: string): Promise<Ass
           ? { projectId, baseUrl: blockfrostBaseUrl(network) }
           : null;
         const utxos = await matchesToUtxos(kupo, scripts, bfCfg);
-        const decoded = holderFromUtxos(parsed.unit, utxos.map(toRaw));
+        const decoded = holderFromUtxos(
+          parsed.unit,
+          utxos.filter((row): row is NonNullable<typeof row> => row != null).map(toRaw),
+        );
         if (decoded) return decoded;
       }
     } catch {

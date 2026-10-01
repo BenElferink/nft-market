@@ -41,6 +41,7 @@ flowchart TB
     MINT["index/*-mint-discover"]
     CUR["index/*-cursor"]
     HOME["index/*-home"]
+    FAIL["indexSyncFailures/*"]
     CAT["collections/*, assets/*"]
     MKT["listings/*, offers/*, sales/*, activity/*"]
   end
@@ -62,12 +63,14 @@ flowchart TB
   QP --> RUN
   QP --> SHARD
   QP --> CAT
+  QP --> FAIL
   QM --> RUN
   QM --> DISC
   QM --> CUR
   QM --> HOME
   QM --> MKT
   QM --> CAT
+  QM --> FAIL
 ```
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
@@ -127,6 +130,7 @@ sequenceDiagram
     QD->>QD: bind chain run
     QD->>QD: discover-mints (Koios script-list cursor, skip if canEnqueueDiscover false)
     QD->>QP: refresh-policies (per idle shard, max 4)
+    QD->>QP: sync-retry-failures (gap-fill, per ready shard)
     QP->>QP: sync-policy (Kupo window)
     QP->>QP: sync-asset × N (one per incomplete unit)
     Note over QP: last asset advances window or handoff
@@ -182,10 +186,10 @@ Does **not** fetch blockchain lists itself — it only chooses the next policy a
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** window fetch (2M slots). Optional `If-None-Match` → 304 skip. **Kupo** tip when marking complete. |
-| **DB reads** | Collection, batch asset metas for window units, open `catalogWindow` recovery |
-| **DB writes** | `collections/*` cursor/etag, `catalogWindow.pending` while assets in flight |
-| **Enqueues** | Batched **`sync-asset`** messages (up to 12 units each); next window or `handoffPolicy` when window completes |
+| **Chain reads** | **Kupo** window fetch (2M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. |
+| **DB reads** | Collection, batch asset metas, `fetchPolicyAssetRows` completeness, open `catalogWindow` recovery |
+| **DB writes** | `collections/*` cursor/etag/`assetsComplete`, `catalogWindow.pending`; failures → `indexSyncFailures` |
+| **Enqueues** | Batched **`sync-asset`** (12 units/msg); next window or `handoffPolicy` when window + completeness gates pass |
 
 Does **not** resolve datums itself — fans out to workers.
 
@@ -195,7 +199,7 @@ Does **not** resolve datums itself — fans out to workers.
 | --- | --- |
 | **Chain reads** | **Kupo** `/datums/{hash}` or inline datum; optional CIP-68 sibling ref from coordinator. **Koios** `POST /asset_info` when metadata still incomplete. |
 | **DB reads** | `assets/{unit}` — **skip chain I/O when `complete`** |
-| **DB writes** | `assets/{unit}`, `bumpRun` (`cronFlow` only) |
+| **DB writes** | `assets/{unit}`, `indexSyncFailures` on error, `bumpRun` (`cronFlow` only) |
 | **Enqueues** | None directly; last unit in window triggers advance (next `sync-policy` or `handoffPolicy`) |
 
 Policy dedupe: shard lease + idempotency on `sync-policy` / `sync-asset` keys; `pickPolicy` skips collections with active `syncStatus`.
@@ -204,11 +208,15 @@ Policy dedupe: shard lease + idempotency on `sync-policy` / `sync-asset` keys; `
 flowchart LR
   SP["sync-policy<br/>Kupo window"]
   SA["sync-asset<br/>per unit"]
+  GF["sync-retry-failures<br/>gap-fill"]
+  F["indexSyncFailures"]
   SP -->|"incomplete units"| SA
+  SA -->|"error"| F
+  GF -->|"gapFill sync-asset"| SA
   SA -->|"DB complete? skip"| SA
   SA -->|"persistAssetMeta"| SA
   SA -->|"last in window"| SP
-  SP -->|"caught up"| H["handoffPolicy"]
+  SP -->|"caught up + complete"| H["handoffPolicy"]
 ```
 
 ### Chain-indexer Firestore map
@@ -226,13 +234,19 @@ flowchart LR
     AST["assets/{unit}"]
   end
 
+  subgraph failures [sync failures]
+    SF["indexSyncFailures/{id}"]
+  end
+
   discoverMints --> MD
   discoverMints --> COL
   refreshPolicies --> PS
   syncPolicy --> PS
   syncPolicy --> COL
   syncPolicy --> AST
+  syncAsset --> SF
   chainStart --> CR
+  chainStart --> SF
 ```
 
 ---
@@ -256,6 +270,7 @@ sequenceDiagram
   end
   Note over QM: filler market-start every 60s between daily crons
   QM->>QM: claim up to MARKET_PARALLEL scan steps
+  QM->>QM: market-retry-failures (gap-fill when below cap)
   QM->>QM: scan-listings | scan-sales | scan-activity (windows)
   QM->>QM: scan-listing | scan-sale | scan-activity-tx (workers)
   Note over QM: per address: listings then sales then activity
@@ -322,9 +337,9 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 
 | | |
 | --- | --- |
-| **Chain reads** | Datum for up to 12 matches (`matchesToUtxos`, concurrency 8) |
+| **Chain reads** | Datum per match (`matchesToUtxos`, concurrency 8; retryable errors isolated per match) |
 | **DB reads** | Listing docs — **skip write if `runId` already matches** |
-| **DB writes** | `listings/*`, `offers/*`, activity events; last batch triggers `bumpRun` via window advance |
+| **DB writes** | `listings/*`, `offers/*`, activity events, `indexSyncFailures` on decode/datum errors; last batch triggers `bumpRun` via window advance |
 | **Enqueues** | None; last batch in window advances cursor |
 | **Timing fields** | `datumMs`, `persistMs`, `skip`, `remaining` on worker result |
 
@@ -350,7 +365,7 @@ When a listings window completes (`advanceListingsWindow` after the last `scan-l
 
 #### `scan-sales` / `scan-sale` → `market-indexer`
 
-Coordinator fetches spent window and enqueues **`scan-sale`** per match. Worker classifies sale (Kupo spend tx + outputs), persists `sales/*` and volume. Advance step runs **`recordSpendActivity`** for the full window and stale listing cleanup on last sales window.
+Coordinator fetches spent window and enqueues **`scan-sale`** per match. Worker classifies sale (Kupo spend tx + outputs), persists `sales/*` and volume. Advance step runs **`recordSpendActivity`** for the full window; stale listings deleted on last sales window; stale offers only after Kupo confirms UTXO gone.
 
 Blockfrost fallback (`scanHistoricPage`) remains inline when Kupo spent is unsupported.
 
@@ -389,11 +404,17 @@ flowchart LR
     COL["collections/* derived floor, volume"]
   end
 
+  subgraph failures [sync failures]
+    SF["indexSyncFailures/{id}"]
+  end
+
   marketStart --> MR
   marketStart --> DISC
+  marketStart --> SF
   scanListings --> DISC
   scanListings --> L
   scanListings --> O
+  scanListing --> SF
   scanSales --> DISC
   scanSales --> CUR
   scanSales --> S
@@ -427,6 +448,33 @@ Cron entry sets `cronFlow: true` on `chain-start` / `market-start`; every downst
 | `collections/*`, `assets/*`, listings, offers, sales, activity | No (any job) |
 
 Collection-desk **Re-sync** enqueues `sync-policy` + `sync-market-policy` **without** `cronFlow`. See [deploy.md §5](./deploy.md#cron-flow-vs-on-demand-queue-jobs).
+
+---
+
+## Sync failure registry
+
+Durable failures live in `indexSyncFailures/{id}` (deterministic id: `{chain}_{pipeline}_{entityType}_{entityKey}`). Code: [`sync-errors.ts`](../packages/indexer/src/sync-errors.ts), [`firebase.ts`](../packages/indexer/src/firebase.ts).
+
+```mermaid
+flowchart LR
+  W["worker error"] --> R["recordSyncFailure<br/>transaction"]
+  R --> F["indexSyncFailures"]
+  GF["gap-fill filler"] -->|"gapFill job"| W2["retry worker"]
+  W2 -->|"success"| X["resolveSyncFailure"]
+  W2 -->|"fail again"| R
+  F --> GF
+```
+
+| Pipeline | Records on | Gap-fill filler |
+| -------- | ---------- | --------------- |
+| Chain | `sync-asset`, `sync-policy` window fetch | `sync-retry-failures` from `chain-start` (24 assets/tick, per `policyShard`) |
+| Market | `scan-listing`, `scan-sale`, `scan-activity-tx` | `market-retry-failures` from `market-start` (16/tick, resume-first venues) |
+
+**Catalog complete:** `assetsComplete` needs zero retryable asset failures **and** every stored asset row `complete: true` (304 does not skip this). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
+
+Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill).
+
+**Env:** `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
 
 ---
 

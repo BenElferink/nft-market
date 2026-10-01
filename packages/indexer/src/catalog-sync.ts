@@ -50,19 +50,35 @@ export function assetsFullyHandled(input: {
   return onChain > 0 && input.stored === onChain && input.storedComplete === input.stored;
 }
 
+/** True when every stored asset row under the policy is marked complete. */
+export function policyStoredAssetsComplete(
+  rows: Array<{ complete?: boolean }>,
+  onChainAssetCount?: number,
+): boolean {
+  if (rows.length === 0) return (onChainAssetCount ?? 0) === 0;
+  const completeCount = rows.filter((row) => row.complete === true).length;
+  return assetsFullyHandled({
+    onChainAssetCount: onChainAssetCount ?? rows.length,
+    stored: rows.length,
+    storedComplete: completeCount,
+  });
+}
+
 /** Slots of tip lag before a finished, still-open policy is worth another Kupo call. */
 export const POLICY_RECHECK_SLOTS = 200_000;
 
 export type CollectionSyncGate = Pick<
   CollectionRecord,
-  "assetsComplete" | "policyLocked" | "catalogCursorSlot" | "syncStatus"
+  "assetsComplete" | "policyLocked" | "catalogCursorSlot" | "syncStatus" | "catalogRetryableErrors"
 >;
 
 /**
  * Chain-indexer policy seek: incomplete policies always sync; locked complete
  * policies never sync; open complete policies recheck after tip lag.
+ * `assetsComplete: true` is ignored while retryable asset failures remain.
  */
 export function needsChainPolicySync(row: CollectionSyncGate, tip = 0): boolean {
+  if ((row.catalogRetryableErrors ?? 0) > 0) return true;
   if (row.assetsComplete !== true) return true;
   if (row.policyLocked === true) return false;
   return tip > 0 && (row.catalogCursorSlot ?? 0) + POLICY_RECHECK_SLOTS < tip;
@@ -74,7 +90,11 @@ export function isManualResyncBusy(row: CollectionSyncGate): boolean {
 
 /** Manual resync is allowed once the catalog has completed and no resync is in flight. */
 export function canTriggerManualResync(row: CollectionSyncGate): boolean {
-  return row.assetsComplete === true && !isManualResyncBusy(row);
+  return (
+    row.assetsComplete === true &&
+    (row.catalogRetryableErrors ?? 0) === 0 &&
+    !isManualResyncBusy(row)
+  );
 }
 
 export function metadataFromKupoDatum(cbor: string | null | undefined): AssetMetadata {

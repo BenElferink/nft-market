@@ -34,8 +34,15 @@ export function shardIdleMs(activeLeases: number): number {
 export const SCAN_LISTING_BATCH_SIZE = 12;
 /** Datum resolution concurrency inside a batched scan-listing worker. */
 export const SCAN_LISTING_CONCURRENCY = 8;
-/** Parallel Vercel Queue sends when fanning out window workers. */
-export const FANOUT_CONCURRENCY = 32;
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** Parallel Vercel Queue sends when fanning out window workers. Override via `FANOUT_CONCURRENCY`. */
+export const FANOUT_CONCURRENCY = envInt("FANOUT_CONCURRENCY", 32);
 
 export function listingWindowBatchCount(matchCount: number): number {
   if (matchCount <= 0) return 0;
@@ -80,6 +87,7 @@ export function indexerTopic(type: string): string {
   if (
     type === "sync-policy" ||
     type === "sync-asset" ||
+    type === "sync-retry-failures" ||
     type === "refresh-policies" ||
     type === "discover-mints"
   ) {
@@ -93,6 +101,7 @@ export function indexerTopic(type: string): string {
     type === "scan-activity" ||
     type === "scan-activity-tx" ||
     type === "sync-market-policy" ||
+    type === "market-retry-failures" ||
     type === "rollup" ||
     type === "market-start"
   ) {

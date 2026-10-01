@@ -1,3 +1,4 @@
+import { isOfferScriptAddress } from "@aggro/adapters";
 import { readAppNetwork } from "@aggro/tx";
 import type { ChainId, Listing, MarketEvent, Offer, Sale } from "@aggro/types";
 import {
@@ -17,14 +18,13 @@ import {
   txUtxosFromMatches,
   type SyncAssetMatchRef,
 } from "./catalog-sync.ts";
-import { marketWatchAddresses } from "./config.ts";
+import { kupoConfig, marketWatchAddresses } from "./config.ts";
 import {
   advanceMarketCursor,
   beginMarketCursor,
   beginMarketWindow,
   bumpRun,
   deleteListings,
-  deleteOffers,
   emptyIndexCursor,
   ensureCollections,
   fetchCollection,
@@ -37,18 +37,27 @@ import {
   fetchOffersByPolicy,
   fetchOffersWithOtherRunId,
   fetchSalesByPolicy,
+  countBlockingMarketWindowFailures,
   finishCollectionSync,
   finishMarketWindowUnit,
   persistCollectionDerived,
+  recordSyncFailure,
   refreshCollectionFloors,
   persistIndexCursor,
   persistMarketEvents,
   persistSales,
+  resolveSyncFailure,
   salesNotStored,
   touchMarketLease,
   type IndexRun,
   type ListingDoc,
 } from "./firebase.ts";
+import {
+  activityTxEntityKey,
+  classifySyncError,
+  listingEntityKey,
+  saleEntityKey,
+} from "./sync-errors.ts";
 import {
   fetchMatches,
   fetchSpentWindow,
@@ -68,6 +77,7 @@ import {
   type TxOutput,
 } from "./market-activity.ts";
 import { emitIndexerTiming } from "./indexer-timing.ts";
+import { deleteStaleOffersIfAbsent } from "./market-offers.ts";
 import {
   FANOUT_CONCURRENCY,
   listingWindowBatchCount,
@@ -185,6 +195,7 @@ function saleVolumeLovelace(sales: Sale[]): string {
 }
 
 async function finalizePolicyMarketSync(
+  cfg: KupoConfig,
   chain: ChainId,
   policyId: string,
   runId: string,
@@ -201,7 +212,7 @@ async function finalizePolicyMarketSync(
       (offer) => offer.policyId === policyId,
     );
     if (staleOffers.length) {
-      await deleteOffers(staleOffers.map((offer) => offer.id), chain);
+      await deleteStaleOffersIfAbsent(cfg, staleOffers, chain);
     }
   }
   const [floor, offers, sales] = await Promise.all([
@@ -530,7 +541,7 @@ export async function advanceSalesWindow(
   const caughtUp = catalogCaughtUp(to, tip);
   if (caughtUp && ctx.cronFlow && !ctx.policyId) {
     const staleOffers = await fetchOffersWithOtherRunId(ctx.runId, 400, ctx.chain);
-    if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), ctx.chain);
+    if (staleOffers.length) await deleteStaleOffersIfAbsent(cfg, staleOffers, ctx.chain);
     const vanished = await fetchListingsWithOtherRunId(ctx.runId, 400, ctx.chain);
     if (vanished.length) {
       const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
@@ -650,7 +661,7 @@ export async function advanceActivityWindow(
     const addresses = marketWatchAddresses();
     if (ctx.addressIndex + 1 >= addresses.length) {
       if (ctx.policyId) {
-        await finalizePolicyMarketSync(ctx.chain, ctx.policyId, ctx.runId, ctx.cronFlow);
+        await finalizePolicyMarketSync(cfg, ctx.chain, ctx.policyId, ctx.runId, ctx.cronFlow);
       }
       return { type: "scan-activity", runId: ctx.runId, scanned, queued: 0 };
     }
@@ -980,6 +991,7 @@ type ScanListingJob = {
   batchIndex?: number;
   policyId?: string;
   addressIndex?: number;
+  gapFill?: boolean;
   cronFlow?: boolean;
 };
 
@@ -987,6 +999,40 @@ function scanListingRefs(job: ScanListingJob): SyncAssetMatchRef[] {
   if (job.matches?.length) return job.matches;
   if (job.match) return [job.match];
   return [];
+}
+
+async function finishListingWindowIfReady(
+  cfg: KupoConfig,
+  ctx: MarketScanCtx,
+  job: Pick<ScanListingJob, "chain" | "address" | "gapFill">,
+  enqueue: Enqueue,
+  refsLength: number,
+  stats: { listings: number; offers: number },
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
+  windowStartedAt?: number,
+): Promise<{ remaining: number; advanceQueued: number }> {
+  if (job.gapFill) return { remaining: 0, advanceQueued: 0 };
+  const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
+  if (remaining !== 0 || !window) return { remaining, advanceQueued: 0 };
+  const blocking = await countBlockingMarketWindowFailures(job.chain, job.address, window);
+  if (blocking > 0) {
+    console.warn(
+      `[market] ${blocking} retryable market failures block advance for ${job.address} window ${window.createdAfter}-${window.createdBefore}`,
+    );
+    return { remaining: 0, advanceQueued: 0 };
+  }
+  await advanceListingsWindow(
+    cfg,
+    ctx,
+    window.createdAfter,
+    window.createdBefore,
+    enqueue,
+    refsLength,
+    stats,
+    kickMarketIfIdle,
+    windowStartedAt ?? window.startedAt,
+  );
+  return { remaining: 0, advanceQueued: 1 };
 }
 
 type ScanSalesJob = {
@@ -1008,6 +1054,7 @@ type ScanSaleJob = {
   match: SyncAssetMatchRef;
   policyId?: string;
   addressIndex?: number;
+  gapFill?: boolean;
   cronFlow?: boolean;
 };
 
@@ -1031,6 +1078,7 @@ type ScanActivityTxJob = {
   inputs: SyncAssetMatchRef[];
   policyId?: string;
   addressIndex?: number;
+  gapFill?: boolean;
   cronFlow?: boolean;
 };
 
@@ -1122,8 +1170,49 @@ export async function runScanListing(
     return match;
   });
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  const windowCtx = { createdAfter: job.createdAfter, createdBefore: job.createdBefore };
+  const failureBase = {
+    chain: job.chain,
+    pipeline: "market" as const,
+    runId: job.runId,
+    venueAddress: job.address,
+    window: windowCtx,
+    ...(job.policyId ? { policyId: job.policyId } : {}),
+  };
   const datumStart = Date.now();
-  const utxos = await matchesToUtxos(cfg, matches, bfCfg, SCAN_LISTING_CONCURRENCY);
+  let utxos: Awaited<ReturnType<typeof matchesToUtxos>>;
+  try {
+    utxos = await matchesToUtxos(cfg, matches, bfCfg, SCAN_LISTING_CONCURRENCY);
+  } catch (error) {
+    const classified = classifySyncError(error);
+    for (const ref of refs) {
+      await recordSyncFailure({
+        ...failureBase,
+        entityType: "listing",
+        entityKey: listingEntityKey(kupoMatchFromSyncRef(ref)),
+        reason: "datum_resolution_failed",
+        retryable: classified.retryable,
+        message: classified.message,
+        matchRef: ref,
+      });
+    }
+    const { remaining, advanceQueued } = await finishListingWindowIfReady(
+      cfg,
+      ctx,
+      job,
+      enqueue,
+      refs.length,
+      { listings: 0, offers: 0 },
+      kickMarketIfIdle,
+    );
+    return {
+      type: "scan-listing",
+      runId: job.runId,
+      queued: advanceQueued,
+      datumMs: Date.now() - datumStart,
+      remaining,
+    };
+  }
   const datumMs = Date.now() - datumStart;
 
   const listings: Listing[] = [];
@@ -1131,8 +1220,47 @@ export async function runScanListing(
   for (let i = 0; i < matches.length; i++) {
     const utxo = utxos[i];
     const ref = refs[i]!;
-    if (!utxo) continue;
-    const decoded = listingFromUtxo(utxo, job.address);
+    const entityKey = listingEntityKey(kupoMatchFromSyncRef(ref));
+    if (!utxo) {
+      await recordSyncFailure({
+        ...failureBase,
+        entityType: "listing",
+        entityKey,
+        reason: "datum_resolution_failed",
+        retryable: true,
+        message: "Datum resolution returned no UTXO",
+        matchRef: ref,
+      });
+      continue;
+    }
+    let decoded: ReturnType<typeof listingFromUtxo>;
+    try {
+      decoded = listingFromUtxo(utxo, job.address);
+    } catch (error) {
+      const classified = classifySyncError(error);
+      await recordSyncFailure({
+        ...failureBase,
+        entityType: "listing",
+        entityKey,
+        reason: "decode_failed",
+        retryable: classified.retryable,
+        message: classified.message,
+        matchRef: ref,
+      });
+      continue;
+    }
+    if (!decoded.listing && !decoded.offer && isOfferScriptAddress(job.address)) {
+      await recordSyncFailure({
+        ...failureBase,
+        entityType: "offer",
+        entityKey,
+        reason: "decode_failed",
+        retryable: true,
+        message: "Offer script UTXO decoded empty",
+        matchRef: ref,
+      });
+      continue;
+    }
     const listedAt = slotToIso(ref.slot, network);
     if (decoded.listing) {
       if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
@@ -1155,45 +1283,95 @@ export async function runScanListing(
   let persistMs = 0;
   if (freshListings.length || offers.length) {
     const persistStart = Date.now();
-    const { fetchAssetMetas } = await import("./firebase.ts");
-    const metas = await fetchAssetMetas(freshListings.map((listing) => listing.asset.unit), job.chain);
-    const withMeta = freshListings.map((listing) =>
-      applyAssetCache(listing, metas.get(listing.asset.unit.toLowerCase())),
-    );
-    await persistDecoded(job.runId, job.chain, withMeta, offers);
-    const opened = eventsFromOpen({
-      listings: withMeta,
-      offers,
-      postedAt: (utxo) =>
-        withMeta.find(
-          (listing) => listing.utxo.txHash === utxo.txHash && listing.utxo.index === utxo.index,
-        )?.listedAt,
-    }).filter((event) => !job.policyId || policyMarketEvent(event, job.policyId));
-    const openedEvents = await decorateEvents(opened, job.chain);
-    if (openedEvents.length) await persistMarketEvents(openedEvents);
+    let listingsPersisted = false;
+    try {
+      const { fetchAssetMetas } = await import("./firebase.ts");
+      const metas = await fetchAssetMetas(freshListings.map((listing) => listing.asset.unit), job.chain);
+      const withMeta = freshListings.map((listing) =>
+        applyAssetCache(listing, metas.get(listing.asset.unit.toLowerCase())),
+      );
+      if (withMeta.length) {
+        await persistDecoded(job.runId, job.chain, withMeta, []);
+        listingsPersisted = true;
+      }
+      for (const listing of listings) {
+        await resolveSyncFailure(
+          job.chain,
+          "market",
+          "listing",
+          listingEntityKey({
+            transaction_id: listing.utxo.txHash,
+            output_index: listing.utxo.index,
+          }),
+        );
+      }
+      if (offers.length) {
+        await persistDecoded(job.runId, job.chain, [], offers);
+        for (const offer of offers) {
+          await resolveSyncFailure(job.chain, "market", "offer", offer.id);
+        }
+      }
+      const opened = eventsFromOpen({
+        listings: withMeta,
+        offers,
+        postedAt: (utxo) =>
+          withMeta.find(
+            (listing) => listing.utxo.txHash === utxo.txHash && listing.utxo.index === utxo.index,
+          )?.listedAt,
+      }).filter((event) => !job.policyId || policyMarketEvent(event, job.policyId));
+      const openedEvents = await decorateEvents(opened, job.chain);
+      if (openedEvents.length) await persistMarketEvents(openedEvents);
+    } catch (error) {
+      const classified = classifySyncError(error);
+      if (!listingsPersisted) {
+        for (const listing of freshListings) {
+          await recordSyncFailure({
+            ...failureBase,
+            entityType: "listing",
+            entityKey: listingEntityKey({
+              transaction_id: listing.utxo.txHash,
+              output_index: listing.utxo.index,
+            }),
+            reason: classified.reason === "persist_failed" ? "persist_failed" : "decode_failed",
+            message: classified.message,
+            matchRef: refs.find(
+              (ref) =>
+                ref.transactionId === listing.utxo.txHash && ref.outputIndex === listing.utxo.index,
+            ),
+          });
+        }
+      }
+      for (const offer of offers) {
+        await recordSyncFailure({
+          ...failureBase,
+          entityType: "offer",
+          entityKey: offer.id,
+          reason: "persist_failed",
+          message: classified.message,
+          matchRef: refs.find(
+            (ref) => offer.utxo.txHash === ref.transactionId && offer.utxo.index === ref.outputIndex,
+          ),
+        });
+      }
+    }
     persistMs = Date.now() - persistStart;
   }
 
-  const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
-  if (remaining === 0 && window) {
-    await advanceListingsWindow(
-      cfg,
-      ctx,
-      window.createdAfter,
-      window.createdBefore,
-      enqueue,
-      refs.length,
-      { listings: freshListings.length, offers: offers.length },
-      kickMarketIfIdle,
-      window.startedAt,
-    );
-  }
+  const { remaining, advanceQueued } = await finishListingWindowIfReady(
+    cfg,
+    ctx,
+    job,
+    enqueue,
+    refs.length,
+    { listings: freshListings.length, offers: offers.length },
+    kickMarketIfIdle,
+  );
   return {
     type: "scan-listing",
     runId: job.runId,
     listings: freshListings.length,
     offers: offers.length,
-    queued: remaining === 0 ? 1 : 0,
+    queued: advanceQueued,
     datumMs,
     persistMs,
     skip: freshListings.length === 0 && offers.length === 0,
@@ -1227,7 +1405,10 @@ export async function runScanSalesBlockfrost(
   const caughtUp = page.complete;
   if (caughtUp && job.cronFlow) {
     const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, job.chain);
-    if (staleOffers.length) await deleteOffers(staleOffers.map((offer) => offer.id), job.chain);
+    const kupo = kupoConfig();
+    if (staleOffers.length && kupo) {
+      await deleteStaleOffersIfAbsent(kupo, staleOffers, job.chain);
+    }
     const vanished = await fetchListingsWithOtherRunId(job.runId, 400, job.chain);
     if (vanished.length) {
       const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
@@ -1331,50 +1512,84 @@ export async function runScanSale(
   };
   const match = kupoMatchFromSyncRef(job.match);
   match.address = job.address;
+  const entityKey = saleEntityKey(match);
+  const failureBase = {
+    chain: job.chain,
+    pipeline: "market" as const,
+    entityType: "sale" as const,
+    entityKey,
+    runId: job.runId,
+    venueAddress: job.address,
+    window: { createdAfter: job.createdAfter, createdBefore: job.createdBefore },
+    matchRef: job.match,
+    ...(job.policyId ? { policyId: job.policyId } : {}),
+  };
   const cache = new Map<string, string | null>();
   const watch = new Set(marketWatchAddresses());
   let salesWritten = 0;
   const spendTx = match.spent_at?.transaction_id;
-  const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
-  const decoded = decodeListingMatch(match, job.address, datum);
-  if (decoded.listing && spendTx) {
-    if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
-      const outputs = await fetchMatches(cfg, spendTx, {});
-      const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
-      if (classified === "sale") {
-        const sale: Sale = {
-          ...saleFromListing(decoded.listing, spendTx, new Date().toISOString()),
-          chain: job.chain,
-        };
-        const fresh = await salesNotStored([sale]);
-        if (fresh.length) {
-          await persistSales(fresh);
-          const existing = await fetchCollection(sale.collectionPolicyId, job.chain);
-          const current = BigInt(existing?.volumeLovelace ?? "0");
-          await persistCollectionDerived(sale.collectionPolicyId, {
-            volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
-          }, job.chain);
-          await ensureCollections([{ policyId: sale.collectionPolicyId, chain: job.chain, sale }]);
-          salesWritten = 1;
+  try {
+    const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
+    const decoded = decodeListingMatch(match, job.address, datum);
+    if (decoded.listing && spendTx) {
+      if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
+        const outputs = await fetchMatches(cfg, spendTx, {});
+        const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
+        if (classified === "sale") {
+          const sale: Sale = {
+            ...saleFromListing(decoded.listing, spendTx, new Date().toISOString()),
+            chain: job.chain,
+          };
+          const fresh = await salesNotStored([sale]);
+          if (fresh.length) {
+            await persistSales(fresh);
+            const existing = await fetchCollection(sale.collectionPolicyId, job.chain);
+            const current = BigInt(existing?.volumeLovelace ?? "0");
+            await persistCollectionDerived(sale.collectionPolicyId, {
+              volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
+            }, job.chain);
+            await ensureCollections([{ policyId: sale.collectionPolicyId, chain: job.chain, sale }]);
+            salesWritten = 1;
+          }
+          await resolveSyncFailure(job.chain, "market", "sale", entityKey);
         }
       }
     }
+  } catch (error) {
+    const classified = classifySyncError(error);
+    await recordSyncFailure({
+      ...failureBase,
+      reason: classified.reason === "persist_failed" ? "persist_failed" : "decode_failed",
+      retryable: classified.retryable,
+      message: classified.message,
+    });
   }
-  const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
-  if (remaining === 0 && window) {
-    await advanceSalesWindow(
-      cfg,
-      bfCfg,
-      ctx,
-      window.createdAfter,
-      window.createdBefore,
-      enqueue,
-      window.pending,
-      salesWritten,
-      kickMarketIfIdle,
-    );
+  let advanceQueued = 0;
+  if (!job.gapFill) {
+    const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
+    if (remaining === 0 && window) {
+      const blocking = await countBlockingMarketWindowFailures(job.chain, job.address, window);
+      if (blocking > 0) {
+        console.warn(
+          `[market] ${blocking} retryable sale failures block advance for ${job.address} window ${window.createdAfter}-${window.createdBefore}`,
+        );
+        return { type: "scan-sale", runId: job.runId, sales: salesWritten, queued: 0 };
+      }
+      await advanceSalesWindow(
+        cfg,
+        bfCfg,
+        ctx,
+        window.createdAfter,
+        window.createdBefore,
+        enqueue,
+        window.pending,
+        salesWritten,
+        kickMarketIfIdle,
+      );
+      advanceQueued = 1;
+    }
   }
-  return { type: "scan-sale", runId: job.runId, sales: salesWritten, queued: remaining === 0 ? 1 : 0 };
+  return { type: "scan-sale", runId: job.runId, sales: salesWritten, queued: advanceQueued };
 }
 
 export async function runScanActivity(
@@ -1459,27 +1674,78 @@ export async function runScanActivityTx(
     match.address = job.address;
     return match;
   });
-  const observation = await spendObservation(cfg, bfCfg, job.spendTx, inputs, cache, network);
-  if (observation) {
-    const events = eventsFromSpend(observation).filter(
-      (event) => !job.policyId || policyMarketEvent(event, job.policyId),
-    );
-    const decorated = await decorateEvents(events, job.chain);
-    if (decorated.length) await persistMarketEvents(decorated);
+  const entityKey = activityTxEntityKey(job.spendTx);
+  const failureBase = {
+    chain: job.chain,
+    pipeline: "market" as const,
+    entityType: "activity_tx" as const,
+    entityKey,
+    runId: job.runId,
+    venueAddress: job.address,
+    window: { createdAfter: job.createdAfter, createdBefore: job.createdBefore },
+    spendTx: job.spendTx,
+    matchRefs: job.inputs,
+    ...(job.policyId ? { policyId: job.policyId } : {}),
+  };
+  try {
+    const observation = await spendObservation(cfg, bfCfg, job.spendTx, inputs, cache, network);
+    if (observation) {
+      const events = eventsFromSpend(observation).filter(
+        (event) => !job.policyId || policyMarketEvent(event, job.policyId),
+      );
+      const decorated = await decorateEvents(events, job.chain);
+      if (decorated.length) {
+        await persistMarketEvents(decorated);
+        await resolveSyncFailure(job.chain, "market", "activity_tx", entityKey);
+      } else {
+        await recordSyncFailure({
+          ...failureBase,
+          reason: "activity_decode_failed",
+          retryable: true,
+          message: "Spend observation produced no activity events",
+        });
+      }
+    } else {
+      await recordSyncFailure({
+        ...failureBase,
+        reason: "activity_decode_failed",
+        retryable: true,
+        message: "Spend observation returned no events",
+      });
+    }
+  } catch (error) {
+    const classified = classifySyncError(error);
+    await recordSyncFailure({
+      ...failureBase,
+      reason: "activity_decode_failed",
+      retryable: classified.retryable,
+      message: classified.message,
+    });
   }
-  const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
-  if (remaining === 0 && window) {
-    await advanceActivityWindow(
-      cfg,
-      ctx,
-      window.createdAfter,
-      window.createdBefore,
-      enqueue,
-      window.pending,
-      kickMarketIfIdle,
-    );
+  let advanceQueued = 0;
+  if (!job.gapFill) {
+    const { remaining, window } = await finishMarketWindowUnit(job.chain, job.address);
+    if (remaining === 0 && window) {
+      const blocking = await countBlockingMarketWindowFailures(job.chain, job.address, window);
+      if (blocking > 0) {
+        console.warn(
+          `[market] ${blocking} retryable activity failures block advance for ${job.address} window ${window.createdAfter}-${window.createdBefore}`,
+        );
+        return { type: "scan-activity-tx", runId: job.runId, queued: 0 };
+      }
+      await advanceActivityWindow(
+        cfg,
+        ctx,
+        window.createdAfter,
+        window.createdBefore,
+        enqueue,
+        window.pending,
+        kickMarketIfIdle,
+      );
+      advanceQueued = 1;
+    }
   }
-  return { type: "scan-activity-tx", runId: job.runId, queued: remaining === 0 ? 1 : 0 };
+  return { type: "scan-activity-tx", runId: job.runId, queued: advanceQueued };
 }
 
 export async function runSyncMarketPolicyListings(

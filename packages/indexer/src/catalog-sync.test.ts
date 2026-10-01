@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CIP67_LABEL } from "@aggro/types";
 import {
   assetsFullyHandled,
+  policyStoredAssetsComplete,
   canTriggerManualResync,
   catalogCaughtUp,
   findCip68ReferenceMatch,
@@ -16,6 +17,13 @@ import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 describe("collection sync gates", () => {
   it("routes chain sync and manual resync by completion and lock state", () => {
     expect(needsChainPolicySync({ assetsComplete: false })).toBe(true);
+    expect(
+      needsChainPolicySync({
+        assetsComplete: true,
+        policyLocked: true,
+        catalogRetryableErrors: 3,
+      }),
+    ).toBe(true);
     expect(
       needsChainPolicySync(
         { assetsComplete: true, policyLocked: true, catalogCursorSlot: 0 },
@@ -36,6 +44,7 @@ describe("collection sync gates", () => {
     ).toBe(false);
 
     expect(canTriggerManualResync({ assetsComplete: true })).toBe(true);
+    expect(canTriggerManualResync({ assetsComplete: true, catalogRetryableErrors: 2 })).toBe(false);
     expect(canTriggerManualResync({ assetsComplete: true, syncStatus: "queued" })).toBe(false);
   });
 });
@@ -187,5 +196,22 @@ describe("catalog window", () => {
     expect(assetsFullyHandled({ onChainAssetCount: 4, stored: 4, storedComplete: 1 })).toBe(false);
     expect(assetsFullyHandled({ onChainAssetCount: 0, stored: 0, storedComplete: 0 })).toBe(false);
     expect(assetsFullyHandled({ onChainAssetCount: 4, stored: 2, storedComplete: 2 })).toBe(false);
+  });
+
+  it("validates policy rows before treating catalog as complete", () => {
+    expect(
+      policyStoredAssetsComplete([
+        { complete: true },
+        { complete: true },
+      ]),
+    ).toBe(true);
+    expect(
+      policyStoredAssetsComplete([
+        { complete: true },
+        { complete: false },
+      ]),
+    ).toBe(false);
+    expect(policyStoredAssetsComplete([], 0)).toBe(true);
+    expect(policyStoredAssetsComplete([], 3)).toBe(false);
   });
 });

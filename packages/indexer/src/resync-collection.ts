@@ -59,7 +59,7 @@ async function ensureChainRunForResync(chain: ChainId): Promise<string | null> {
  * Manual resync enqueues without `cronFlow`, so shared handlers skip
  * pipeline-owned index writes — see docs/deploy.md §5 (Manual collection resync).
  *
- * Marks the collection incomplete and enqueues chain policy sync only.
+ * Marks the collection incomplete, clears policy sync failures, and enqueues chain policy sync only.
  */
 export async function prepareCollectionResync(
   policyId: string,

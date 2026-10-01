@@ -111,6 +111,62 @@ export type CollectionRecord = {
   policyLocked?: boolean;
   /** All-time sale volume in lovelace across Aggro and third-party venues. */
   volumeLovelace?: string;
+  /** Retryable asset sync failures under this policy (derived from indexSyncFailures). */
+  catalogRetryableErrors?: number;
+};
+
+export type SyncPipeline = "chain" | "market";
+
+export type SyncEntityType =
+  | "asset"
+  | "policy_window"
+  | "listing"
+  | "sale"
+  | "offer"
+  | "activity_tx";
+
+export type SyncErrorReason =
+  | "kupo_request_failed"
+  | "kupo_no_quantity"
+  | "persist_failed"
+  | "unknown_kupo_failure"
+  | "policy_window_fetch_failed"
+  | "decode_failed"
+  | "datum_resolution_failed"
+  | "activity_decode_failed";
+
+/** Durable sync failure row in Firestore `indexSyncFailures/{id}`. */
+export type IndexSyncFailure = {
+  id: string;
+  chain: ChainId;
+  pipeline: SyncPipeline;
+  entityType: SyncEntityType;
+  entityKey: string;
+  reason: SyncErrorReason;
+  retryable: boolean;
+  attempts: number;
+  firstFailedAt: number;
+  lastFailedAt: number;
+  message?: string;
+  policyId?: string;
+  /** Denormalized shard for gap-fill queries (`policyShard(policyId)`). */
+  policyShard?: 0 | 1 | 2 | 3;
+  venueAddress?: string;
+  runId?: string;
+  window?: { createdAfter: number; createdBefore: number };
+  pipelineHint?: string;
+  resolvedAt?: number;
+  /** Kupo output identity for market worker retries. */
+  matchRef?: {
+    transactionId: string;
+    outputIndex: number;
+    slot?: number;
+    datumHash?: string | null;
+    datum?: string | null;
+    datumType?: "inline" | "hash" | null;
+  };
+  matchRefs?: IndexSyncFailure["matchRef"][];
+  spendTx?: string;
 };
 
 /** Completed NFT sale. `soldAt` is ISO-8601. */
