@@ -111,7 +111,9 @@ export function holderFromAddressRows(rows: AddressRow[]): AssetHolder | null {
   return best ? toHolder(best.address) : null;
 }
 
-function toRaw(utxo: Awaited<ReturnType<typeof matchesToUtxos>>[number]): RawUtxo {
+type ResolvedUtxo = NonNullable<Awaited<ReturnType<typeof matchesToUtxos>>[number]>;
+
+function toRaw(utxo: ResolvedUtxo): RawUtxo {
   const lovelace = utxo.amount.find((row) => row.unit === "lovelace")?.quantity ?? "0";
   return {
     address: utxo.address,
