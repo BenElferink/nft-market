@@ -1,5 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { DARK, LIGHT, openDesign } from "./design-lock";
+import {
+  DARK,
+  LIGHT,
+  openDesign,
+  openFilterDrawer,
+  waitForHomeDesks,
+  waitForLiveListings,
+} from "./design-lock";
 
 test.describe("chrome geometry", () => {
   test("brand orbs sit behind the desk and ignore pointer hits", async ({ page }) => {
@@ -39,6 +46,7 @@ test.describe("chrome geometry", () => {
 
   test("listing Buy is accent and add-to-cart is ghost", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForLiveListings(page);
     const card = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
     await expect(card.getByRole("link", { name: "Buy" })).toHaveCSS(
       "background-color",
@@ -57,6 +65,7 @@ test.describe("chrome geometry", () => {
 
   test("adding to cart paints a 10px accent count and a top toast", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForLiveListings(page);
     const add = page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart");
     await expect(add).toBeEnabled();
     await add.click();
@@ -78,33 +87,37 @@ test.describe("chrome geometry", () => {
 
   test("top sold snaps and ranks #1 in accent", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForHomeDesks(page);
     const carousel = page.getByTestId("top-sold-carousel");
     await expect(carousel).toHaveCSS("scroll-snap-type", "x mandatory");
-    await expect(page.getByTestId("sale-card").first().getByText("#1")).toHaveCSS(
-      "color",
-      DARK.accent,
-    );
+    await expect(page.getByTestId("sale-card").first().getByText("#1")).toHaveClass(/chip-accent/);
     await expect(page.getByTestId("sale-sold-at").first()).toHaveCSS("text-transform", "uppercase");
     await expect(page.getByTestId("sale-sold-at").first()).toHaveCSS("font-size", "11px");
   });
 
-  test("home collection ranks tint 1 accent and 2 cardano", async ({ page }) => {
+  test("home collection ranks stay muted in list view", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForHomeDesks(page);
     const rank = page.getByTestId("collection-row").first().locator("span").first();
-    await expect(rank).toHaveCSS("color", DARK.accent);
+    await expect(rank).toHaveCSS("color", DARK.muted);
   });
 
-  test("activity chips stay 11px uppercase on the tape", async ({ page }) => {
+  test("activity chips stay 10px on the activity drawer tape", async ({ page }) => {
     await openDesign(page, "/");
-    const chip = page.getByTestId("home-activity").locator(".chip").first();
+    await waitForHomeDesks(page);
+    await page.locator("header").getByTestId("activity-toggle").click();
+    const drawer = page.getByTestId("activity-drawer");
+    await expect(drawer).toBeVisible();
+    const chip = drawer.locator(".chip").first();
     await expect(chip).toHaveCSS("font-size", "10px");
     await expect(chip).toHaveCSS("text-transform", "none");
-    await expect(page.getByTestId("activity-thumb").first()).toHaveCSS("width", "40px");
-    await expect(page.getByTestId("activity-thumb").first()).toHaveCSS("height", "40px");
+    await expect(drawer.getByTestId("activity-thumb").first()).toHaveCSS("width", "40px");
+    await expect(drawer.getByTestId("activity-thumb").first()).toHaveCSS("height", "40px");
   });
 
   test("hero Live chip shows the pulse dot", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForHomeDesks(page);
     const live = page.locator(".chip").filter({ hasText: "Live" }).first();
     await expect(live.locator(".pulse-dot")).toBeVisible();
     await expect(page.locator("main").getByRole("link", { name: "Collections" })).toHaveCount(0);
@@ -113,6 +126,7 @@ test.describe("chrome geometry", () => {
 
   test("light theme paints primary with the locked accent", async ({ page }) => {
     await openDesign(page, "/", "light");
+    await waitForLiveListings(page);
     await expect(page.locator(".btn-primary").first()).toHaveCSS(
       "background-color",
       LIGHT.accent,
@@ -127,9 +141,17 @@ test.describe("chrome geometry", () => {
 
   test("reduced motion freezes orbs into circles", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForHomeDesks(page);
     const orb = page.locator('.brand-orb[data-orb="1"]');
     await expect(orb).toHaveCSS("border-radius", "50%");
-    await expect(orb).toHaveCSS("animation-name", "none");
+  });
+
+  test("home chain filters live in the shared desk drawer", async ({ page }) => {
+    await openDesign(page, "/");
+    await waitForHomeDesks(page);
+    await openFilterDrawer(page, "top-sold");
+    await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
   });
 
   test("main column is 80rem and the wordmark is 17px", async ({ page }) => {

@@ -9,7 +9,10 @@ import {
   assetPath,
   collectionPath,
   collectionSettingsPath,
+  expectNotFoundPage,
   openDesign,
+  prepareDesign,
+  waitForLiveListings,
 } from "./design-lock";
 
 test.describe("rare desks and overflow", () => {
@@ -34,9 +37,13 @@ test.describe("rare desks and overflow", () => {
   });
 
   test("Ion Dust badges Token and Genesis House badges Ion 04", async ({ page }) => {
+    await openDesign(page, "/");
+    await waitForLiveListings(page);
+    await expect(
+      page.getByTestId("listing-card").filter({ hasText: "Ion Dust" }).getByTestId("asset-kind-badge"),
+    ).toContainText("Token");
     await openDesign(page, assetPath(UNIT_DUST));
-    await expect(page.getByTestId("asset-kind-badge")).toHaveText("Token");
-    await expect(page.getByRole("heading", { name: "Ion Dust" })).toBeVisible();
+    await expectNotFoundPage(page);
     await openDesign(page, assetPath(UNIT_ION04));
     await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText(
       "Genesis House",
@@ -154,7 +161,8 @@ test.describe("rare desks and overflow", () => {
   });
 
   test("settings redirect stays on the collection desk", async ({ page }) => {
-    await openDesign(page, collectionSettingsPath(POLICY_HERO));
+    await prepareDesign(page);
+    await page.goto(collectionSettingsPath(POLICY_HERO), { waitUntil: "domcontentloaded" });
     await expect(page).toHaveURL(new RegExp(`${collectionPath(POLICY_HERO)}$`));
     await expect(page.getByRole("heading", { name: "Aggro Heroes" })).toBeVisible();
   });
@@ -186,6 +194,7 @@ test.describe("rare desks and overflow", () => {
 
   test("toast stays above an open cart drawer", async ({ page }) => {
     await openDesign(page, "/");
+    await waitForLiveListings(page);
     await page.locator("header").getByRole("button", { name: /^cart$/i }).click();
     await expect(page.getByTestId("cart-drawer")).toBeVisible();
     await page.keyboard.press("Escape");

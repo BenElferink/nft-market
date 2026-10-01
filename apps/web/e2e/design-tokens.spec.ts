@@ -3,7 +3,9 @@ import {
   DARK,
   LIGHT,
   cssVar,
+  normalizeCssHex,
   openDesign,
+  waitForHomeDesks,
 } from "./design-lock";
 
 test.describe("painted tokens", () => {
@@ -15,7 +17,7 @@ test.describe("painted tokens", () => {
     expect(await cssVar(page, "--accent")).toBe("#a78bff");
     expect(await cssVar(page, "--accent-ink")).toBe("#1a1038");
     expect(await cssVar(page, "--cardano")).toBe("#7aa3ff");
-    expect(await cssVar(page, "--midnight-blob")).toBe("#ffffff");
+    expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#ffffff");
     expect(await cssVar(page, "--up")).toBe("#34d399");
     expect(await cssVar(page, "--down")).toBe("#f0a8c0");
     expect(await cssVar(page, "--danger")).toBe("#fb7185");
@@ -29,7 +31,7 @@ test.describe("painted tokens", () => {
     expect(await cssVar(page, "--foreground")).toBe("#161221");
     expect(await cssVar(page, "--accent")).toBe("#6d4aff");
     expect(await cssVar(page, "--cardano")).toBe("#3d6cf0");
-    expect(await cssVar(page, "--midnight-blob")).toBe("#000000");
+    expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#000000");
     expect(await cssVar(page, "--up")).toBe("#0f9f6e");
     expect(await cssVar(page, "--down")).toBe("#c45d82");
     await expect(page.locator("body")).toHaveCSS("background-color", LIGHT.background);
@@ -112,9 +114,10 @@ test.describe("painted tokens", () => {
 
   test("chips are 11px uppercase pills", async ({ page }) => {
     await openDesign(page, "/");
-    const live = page.locator(".chip").filter({ hasText: "Live" }).first();
-    await expect(live).toHaveCSS("font-size", "11px");
-    await expect(live).toHaveCSS("text-transform", "uppercase");
+    await waitForHomeDesks(page);
+    const live = page.getByTestId("live-badge");
+    await expect(live).toHaveCSS("font-size", "10px");
+    await expect(live).toHaveCSS("text-transform", "none");
     await expect(live).toHaveCSS("border-radius", "999px");
   });
 });

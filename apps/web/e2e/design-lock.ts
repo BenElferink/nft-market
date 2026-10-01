@@ -1,6 +1,10 @@
 import { expect, type Page } from "@playwright/test";
+import { SERVICE_ADDRESS } from "@aggro/types";
 
 export { assetPath, collectionPath, collectionSettingsPath, walletPath } from "@aggro/types";
+
+/** Seed listings and offers use the platform service address as seller / offeror. */
+export { SERVICE_ADDRESS as LISTING_SELLER };
 
 export const POLICY_HERO = "a".repeat(56);
 export const POLICY_RELIC = "b".repeat(56);
@@ -12,6 +16,13 @@ export const UNIT_DUST = `${POLICY_ION}44757374`;
 export const UNIT_ION04 = `${POLICY_ION}496f6e34`;
 export const OWNER =
   "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
+
+export function shortAddr(addr: string): string {
+  if (addr.length < 16) return addr;
+  return `${addr.slice(0, 8)}…${addr.slice(-6)}`;
+}
+
+export const SEED_SELLER_SHORT = shortAddr(SERVICE_ADDRESS);
 
 export function hexRgb(hex: string): string {
   const n = hex.replace("#", "");
@@ -74,8 +85,12 @@ export async function openDesign(
   theme: "light" | "dark" = "dark",
 ) {
   await prepareDesign(page, theme);
-  await page.goto(path);
-  await page.evaluate(() => document.fonts.ready);
+  await page.goto(path, { waitUntil: "load", timeout: 45_000 });
+  try {
+    await page.evaluate(() => document.fonts.ready);
+  } catch {
+    await page.waitForLoadState("domcontentloaded");
+  }
   await page.addStyleTag({
     content: "nextjs-portal, [data-next-badge-root] { display: none !important; }",
   });
@@ -88,4 +103,41 @@ export function cssVar(page: Page, name: string) {
       getComputedStyle(document.documentElement).getPropertyValue(token).trim(),
     name,
   );
+}
+
+/** Browsers may normalize #ffffff → #fff when reading custom properties. */
+export function normalizeCssHex(value: string): string {
+  const raw = value.trim().toLowerCase();
+  if (!raw.startsWith("#")) return raw;
+  const body = raw.slice(1);
+  if (body.length === 3) {
+    return `#${body
+      .split("")
+      .map((ch) => ch + ch)
+      .join("")}`;
+  }
+  return `#${body}`;
+}
+
+export async function waitForHomeDesks(page: Page) {
+  await expect(page.getByTestId("sale-card").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("collection-row").first()).toBeVisible({ timeout: 15_000 });
+}
+
+export async function waitForLiveListings(page: Page) {
+  await expect(page.getByTestId("listing-card").first()).toBeVisible({ timeout: 15_000 });
+}
+
+export async function openFilterDrawer(page: Page, testIdPrefix: string) {
+  await page.getByTestId(`${testIdPrefix}-filters-open`).click();
+  await expect(page.getByTestId(`${testIdPrefix}-filters-drawer`)).toBeVisible();
+}
+
+export async function expectNotFoundPage(page: Page) {
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+}
+
+export async function expectCartRedirect(page: Page) {
+  await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(/\/(?:\?.*)?$/);
 }

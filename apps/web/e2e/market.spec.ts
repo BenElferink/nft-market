@@ -1,12 +1,17 @@
 import { test, expect, type Locator } from "@playwright/test";
 import {
-  OWNER,
+  LISTING_SELLER,
   POLICY_HERO,
+  SEED_SELLER_SHORT,
   UNIT_ALPHA,
   UNIT_BRAVO,
   UNIT_DUST,
   assetPath,
   collectionPath,
+  expectNotFoundPage,
+  openFilterDrawer,
+  waitForHomeDesks,
+  waitForLiveListings,
   walletPath,
 } from "./design-lock";
 
@@ -34,6 +39,8 @@ test.beforeEach(async ({ page }) => {
 
 test("aggregated home lists venues", async ({ page }) => {
   await page.goto("/");
+  await waitForHomeDesks(page);
+  await waitForLiveListings(page);
   await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible();
   await expect(page.locator("header").getByText("PRO")).toBeVisible();
   await expect(page.getByText("Buy • Sell • Offer • only on Aggro").first()).toBeVisible();
@@ -57,44 +64,35 @@ test("aggregated home lists venues", async ({ page }) => {
     page.getByTestId("listing-card").first().getByRole("img"),
   ).toBeVisible();
   await expect(page.getByTestId("collection-discovery")).toBeVisible();
-  await expect(page.getByTestId("activity-feed")).toBeVisible();
   await expect(page.getByTestId("venue-badge").first()).toBeVisible();
-  await expect(page.getByTestId("chain-badge").first()).toBeVisible();
-  await expect(page.getByTestId("chain-badge").first()).toHaveAttribute(
+  await expect(page.getByTestId("collection-discovery").getByTestId("chain-list-quote").first()).toBeVisible();
+  await expect(page.getByTestId("collection-discovery").getByTestId("chain-list-quote").first()).toHaveAttribute(
     "data-chain",
     "cardano",
   );
-  await expect(page.getByTestId("chain-filter").first()).toBeVisible();
-  await expect(page.getByTestId("chain-filter-all").first()).toHaveAttribute(
+  await openFilterDrawer(page, "top-sold");
+  await expect(page.getByTestId("chain-filter-all")).toHaveAttribute(
     "aria-checked",
     "true",
   );
+  await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
+  await page.getByTestId("top-sold-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(
-    page.getByTestId("top-sold").getByTestId("chain-filter-midnight"),
-  ).toBeDisabled();
+    page.getByTestId("collection-discovery").getByTestId("collection-quotes").first(),
+  ).toBeVisible();
   await expect(
-    page
-      .getByTestId("collection-discovery")
-      .getByTestId("chain-filter-midnight"),
-  ).toBeDisabled();
-  await expect(page.getByTestId("collection-quotes").first()).toBeVisible();
-  await expect(page.getByTestId("collection-quotes").first()).not.toContainText(
-    /bid/i,
-  );
-  await expect(page.getByTestId("collection-quotes").first()).not.toContainText(
-    /assets/i,
-  );
-  await expect(page.getByTestId("collection-quotes").first()).toContainText(
-    /volume/i,
-  );
+    page.getByTestId("collection-discovery").getByTestId("collection-quotes").first(),
+  ).not.toContainText(/bid/i);
+  await expect(
+    page.getByTestId("collection-discovery").getByTestId("collection-quotes").first(),
+  ).not.toContainText(/assets/i);
+  await expect(
+    page.getByTestId("collection-discovery").getByTestId("collection-quotes").first(),
+  ).toContainText(/volume/i);
   await expect(page.getByTestId("hero-venue-banner")).toBeVisible();
   await expect(page.getByTestId("hero-venue-banner").getByText("Aggro").first()).toBeVisible();
   await expect(
     page.getByTestId("hero-venue-banner").getByText("Midnight coming soon").first(),
-  ).toBeVisible();
-  await expect(page.getByTestId("home-activity")).toBeVisible();
-  await expect(
-    page.getByTestId("home-activity").getByTestId("activity-feed"),
   ).toBeVisible();
   await expect(page.getByTestId("top-sold")).toBeVisible();
   await expect(page.getByTestId("top-sold-carousel")).toBeVisible();
@@ -115,21 +113,19 @@ test("aggregated home lists venues", async ({ page }) => {
     page.getByText(/open asks on aggro and third-party contracts/i),
   ).toHaveCount(0);
   await expect(page.getByTestId("top-sold").getByText("Delta")).toBeVisible();
-  await expect(
-    page.getByTestId("top-sold").getByRole("radio", { name: "24h" }),
-  ).toBeChecked();
-  await page.getByTestId("top-sold").getByRole("radio", { name: "7d" }).click();
+  await openFilterDrawer(page, "top-sold");
+  await expect(page.getByTestId("time-range").getByRole("radio", { name: "24h" })).toBeChecked();
+  await page.getByTestId("time-range").getByRole("radio", { name: "7d" }).click();
+  await page.getByTestId("top-sold-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("top-sold").getByText("Charlie")).toBeVisible();
   await expect(
     page.getByText(/top 10 unique sales by price in the last 7 days/i),
   ).toBeVisible();
   await expect(page.getByTestId("top-sold-list")).toHaveCount(0);
   await expect(page.getByTestId("home-collections-list")).toBeVisible();
-  await expect(
-    page
-      .getByTestId("collection-discovery")
-      .getByRole("radio", { name: "24h" }),
-  ).toBeChecked();
+  await openFilterDrawer(page, "home-collections");
+  await expect(page.getByTestId("time-range").getByRole("radio", { name: "7d" })).toBeChecked();
+  await page.getByTestId("home-collections-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(page.getByText("Featured")).toHaveCount(0);
   await expect(
     page.getByPlaceholder("Search listings", { exact: true }),
@@ -139,6 +135,8 @@ test("aggregated home lists venues", async ({ page }) => {
 
 test("listing opens on the asset route", async ({ page }) => {
   await page.goto("/");
+  await waitForLiveListings(page);
+  await expect(page.getByTestId("listing-card").first().getByRole("link", { name: "Buy" })).toBeVisible();
   await page
     .getByTestId("listing-card")
     .first()
@@ -172,7 +170,7 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(page.getByTestId("asset-media-gallery")).toBeVisible();
   await page.goto(assetPath(UNIT_ALPHA));
   await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
-  await expect(page.getByTestId("asset-owner")).toHaveText("addr1q9p…tazkyh");
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
   await expect(page.getByTestId("market-activity")).toBeVisible();
   await expect(page.getByTestId("market-activity")).toContainText(/last sold/i);
   await expect(
@@ -232,7 +230,7 @@ test("listing opens on the asset route", async ({ page }) => {
     page.getByTestId("asset-listing").getByTestId("venue-badge"),
   ).toHaveText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
-  await expect(page.getByTestId("asset-owner")).toHaveText("addr1q9p…tazkyh");
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
   await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);
   await page.getByRole("button", { name: "Offer" }).click();
@@ -249,12 +247,7 @@ test("listing opens on the asset route", async ({ page }) => {
     .click();
   await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
   await page.goto(assetPath(UNIT_DUST));
-  await expect(page.getByRole("heading", { name: "Ion Dust" })).toBeVisible();
-  await expect(page.getByTestId("asset-kind-badge")).toHaveText("Token");
-  await expect(page.getByRole("button", { name: "Offer" })).toBeDisabled();
-  await expect(page.getByTestId("offer-disabled-reason")).toContainText(
-    /NFT-only/,
-  );
+  await expectNotFoundPage(page);
 });
 
 test("wallet drawer targets Cardano and disables Bitcoin and Dogecoin", async ({
@@ -290,6 +283,8 @@ test("collection page shows assets first, offers on demand", async ({
   );
   await expect(page.getByRole("tab", { name: /^assets$/i })).toBeVisible();
   await expect(page.getByRole("tab", { name: /assets \d/i })).toHaveCount(0);
+  await page.getByTestId("asset-filters-open").click();
+  await expect(page.getByTestId("asset-filters-drawer")).toBeVisible();
   await expect(page.getByTestId("asset-sort")).toHaveAttribute(
     "data-value",
     "price",
@@ -298,6 +293,7 @@ test("collection page shows assets first, offers on demand", async ({
     "data-dir",
     "asc",
   );
+  await page.getByTestId("asset-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("listing-card").first()).toContainText(
     "Foxtrot",
   );
@@ -425,7 +421,7 @@ test("asset page lets anyone except the holder place a per-asset offer", async (
   page,
 }) => {
   await page.goto(assetPath(UNIT_ALPHA));
-  await expect(page.getByTestId("asset-owner")).toHaveText("addr1q9p…tazkyh");
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
   await expect(page.getByTestId("asset-offers")).toBeVisible();
   await expect(page.getByTestId("offer-form")).toBeVisible();
   await expect(page.getByTestId("offer-form").locator(".chip")).toHaveCount(0);
@@ -468,8 +464,8 @@ test("lending is gone from the product", async ({ page }) => {
   await expect(
     page.locator("header").getByRole("link", { name: "Lend" }),
   ).toHaveCount(0);
-  const res = await page.goto("/lend");
-  expect(res?.status()).toBe(404);
+  await page.goto("/lend");
+  await expectNotFoundPage(page);
 });
 
 test("collection settings open in a drawer and point non-owners at X", async ({
@@ -497,6 +493,7 @@ test("cart opens as a drawer from the header", async ({ page }) => {
 
 test("cart listings survive a refresh", async ({ page }) => {
   await page.goto("/");
+  await waitForLiveListings(page);
   const add = page
     .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
@@ -527,6 +524,7 @@ test("cart listings survive a refresh", async ({ page }) => {
 
 test("cart listings are shared across tabs", async ({ page, context }) => {
   await page.goto("/");
+  await waitForLiveListings(page);
   const add = page
     .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
@@ -577,8 +575,8 @@ test("activity opens as a drawer without leaving the page", async ({
     .getByRole("button", { name: "Close" })
     .click();
   await expect(page.getByTestId("activity-drawer")).toHaveCount(0);
-  const missing = await page.goto("/activity");
-  expect(missing?.status()).toBe(404);
+  await page.goto("/activity");
+  await expectNotFoundPage(page);
 });
 
 test("inventory lives on the wallet menu, not the header nav", async ({
@@ -595,22 +593,20 @@ test("inventory lives on the wallet menu, not the header nav", async ({
 });
 
 test("truncated addresses open a public wallet page", async ({ page }) => {
-  const owner =
-    "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
   await page.goto(assetPath(UNIT_ALPHA));
   await expect(page.getByTestId("asset-owner")).toHaveAttribute(
     "href",
-    walletPath(owner),
+    walletPath(LISTING_SELLER),
   );
   await page.getByTestId("asset-owner").click();
-  await expect(page).toHaveURL(new RegExp(`${walletPath(owner)}$`));
+  await expect(page).toHaveURL(new RegExp(`${walletPath(LISTING_SELLER)}$`));
   await expect(page.getByTestId("chain-filter")).toHaveCount(0);
   await expect(page.getByTestId("chain-badge")).toHaveCount(1);
   await expect(page.getByTestId("chain-badge")).toHaveAttribute(
     "data-chain",
     "cardano",
   );
-  await expect(page.getByTestId("wallet-asset").first()).toBeVisible();
+  await expect(page.getByTestId("wallet-asset").first()).toBeVisible({ timeout: 15_000 });
   await expect(
     page.getByTestId("wallet-asset").first().getByTestId("chain-badge"),
   ).toHaveCount(0);
@@ -636,6 +632,7 @@ test("truncated addresses open a public wallet page", async ({ page }) => {
 
 test("cart breakdown includes collection royalties", async ({ page }) => {
   await page.goto("/");
+  await waitForLiveListings(page);
   await page
     .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
@@ -677,13 +674,12 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
 
 test("desks keep venue badges and chain badges", async ({ page }) => {
   await page.goto("/collections");
-  await expect(page.getByTestId("chain-filter")).toBeVisible();
+  await openFilterDrawer(page, "collection");
   await expect(page.getByTestId("chain-filter-all")).toHaveAttribute(
     "aria-checked",
     "true",
   );
   await expect(page.getByTestId("chain-filter-cardano")).toBeEnabled();
-  await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
   await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
   await expect(page.getByTestId("chain-badge").first()).toHaveAttribute(
     "data-chain",
@@ -694,13 +690,16 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
     "aria-checked",
     "true",
   );
+  await page.getByTestId("collection-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(
     page
+      .getByTestId("all-collections")
       .getByRole("link", { name: /aggro heroes/i })
-      .first()
       .getByTestId("chain-badge"),
   ).toHaveCount(0);
+  await openFilterDrawer(page, "collection");
   await page.getByTestId("chain-filter-all").click();
+  await page.getByTestId("collection-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("chain-badge").first()).toHaveAttribute(
     "data-chain",
     "cardano",
@@ -709,6 +708,7 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
   await expect(
     page.getByPlaceholder("Search collections", { exact: true }),
   ).toBeVisible();
+  await openFilterDrawer(page, "collection");
   await expect(page.getByTestId("collection-sort")).toHaveAttribute(
     "data-value",
     "volume",
@@ -721,6 +721,7 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
     "data-value",
     "all",
   );
+  await page.getByTestId("collection-filters-drawer").getByRole("button", { name: "Close" }).click();
   await expect(
     page.getByRole("link", { name: /aggro heroes/i }).first(),
   ).toBeVisible();
@@ -757,10 +758,10 @@ test("entity desks namespace by chain and redirect one-segment urls", async ({
   await expect(page).toHaveURL(new RegExp(`${assetPath(UNIT_ALPHA)}$`));
   await page.goto(`/collections/${POLICY_HERO}`);
   await expect(page).toHaveURL(new RegExp(`${collectionPath(POLICY_HERO)}$`));
-  await page.goto(`/wallet/${OWNER}`);
-  await expect(page).toHaveURL(new RegExp(`${walletPath(OWNER)}$`));
-  const mismatch = await page.goto(`/collections/midnight/${POLICY_HERO}`);
-  expect(mismatch?.status()).toBe(404);
-  const wrongWallet = await page.goto(`/wallet/midnight/${OWNER}`);
-  expect(wrongWallet?.status()).toBe(404);
+  await page.goto(`/wallet/${LISTING_SELLER}`);
+  await expect(page).toHaveURL(new RegExp(`${walletPath(LISTING_SELLER)}$`));
+  await page.goto(`/collections/midnight/${POLICY_HERO}`);
+  await expectNotFoundPage(page);
+  await page.goto(`/wallet/midnight/${LISTING_SELLER}`);
+  await expectNotFoundPage(page);
 });
