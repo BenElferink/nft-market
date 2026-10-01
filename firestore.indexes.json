@@ -92,6 +92,14 @@
       "collectionGroup": "sales",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "unit", "order": "ASCENDING" },
+        { "fieldPath": "soldAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sales",
+      "queryScope": "COLLECTION",
+      "fields": [
         { "fieldPath": "chain", "order": "ASCENDING" },
         { "fieldPath": "collectionPolicyId", "order": "ASCENDING" }
       ]

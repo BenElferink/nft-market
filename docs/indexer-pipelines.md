@@ -472,7 +472,7 @@ flowchart LR
 
 **Catalog complete:** `assetsComplete` needs zero retryable asset failures **and** every stored asset row `complete: true` (304 does not skip this). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
 
-Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill).
+Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill). Legacy failure rows: `pnpm exec tsx packages/indexer/src/backfill-sync-failure-shards.ts --apply`. Post-re-go: `verify-indexer-rego.ts` (see `.monitor/success-criteria.md`).
 
 **Env:** `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
 

@@ -928,7 +928,104 @@ export async function fetchRetryableFailures(
   if (venueSet && opts.resumeFirst && rows.length < limit) {
     rows.push(...deferred.slice(0, limit - rows.length));
   }
+  if (opts.policyShard != null && rows.length < limit) {
+    const legacy = await fetchRetryableFailures(chain, pipeline, limit - rows.length, {
+      entityType: opts.entityType,
+      policyShards: [opts.policyShard],
+      venueAddresses: opts.venueAddresses,
+      resumeFirst: opts.resumeFirst,
+      cursor: opts.cursor,
+      maxAttempts: opts.maxAttempts,
+    });
+    const seen = new Set(rows.map((row) => row.id));
+    for (const row of legacy) {
+      if (!seen.has(row.id)) rows.push(row);
+    }
+  }
   return rows.slice(0, limit);
+}
+
+export type SyncFailureShardAudit = {
+  total: number;
+  missingPolicyShard: number;
+  missingPolicyId: number;
+  samples: Array<{ id: string; policyId?: string }>;
+};
+
+/** Rows with policyId but no denormalized policyShard (pre-refactor gap-fill blind spot). */
+export async function auditSyncFailurePolicyShards(chain: ChainId): Promise<SyncFailureShardAudit> {
+  const db = await firestore();
+  const empty: SyncFailureShardAudit = {
+    total: 0,
+    missingPolicyShard: 0,
+    missingPolicyId: 0,
+    samples: [],
+  };
+  if (!db) return empty;
+  const snap = await db.collection(INDEX_SYNC_FAILURES).where("chain", "==", chain).get();
+  const audit: SyncFailureShardAudit = { ...empty, total: snap.size };
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (typeof data.policyShard === "number") continue;
+    if (typeof data.policyId !== "string") {
+      audit.missingPolicyId += 1;
+      continue;
+    }
+    audit.missingPolicyShard += 1;
+    if (audit.samples.length < 10) {
+      audit.samples.push({ id: doc.id, policyId: data.policyId });
+    }
+  }
+  return audit;
+}
+
+/** Backfill policyShard on legacy indexSyncFailures rows. */
+export async function backfillSyncFailurePolicyShards(
+  chain: ChainId,
+  apply = false,
+): Promise<{ updated: number; audit: SyncFailureShardAudit }> {
+  const audit = await auditSyncFailurePolicyShards(chain);
+  if (!apply || audit.missingPolicyShard === 0) {
+    return { updated: 0, audit };
+  }
+  const db = await firestore();
+  if (!db) return { updated: 0, audit };
+  const snap = await db.collection(INDEX_SYNC_FAILURES).where("chain", "==", chain).get();
+  const updates: Array<{ ref: QueryDocumentSnapshot["ref"]; shard: PolicyShard }> = [];
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (typeof data.policyShard === "number" || typeof data.policyId !== "string") continue;
+    updates.push({ ref: doc.ref, shard: policyShard(data.policyId) });
+  }
+  await commitChunks(updates, (batch, row) => {
+    batch.set(row.ref, { policyShard: row.shard, updatedAt: Date.now() }, { merge: true });
+  });
+  return { updated: updates.length, audit };
+}
+
+/** Policies marked assetsComplete while retryable asset failures remain. */
+export async function countCatalogIncompleteWithFailures(chain: ChainId): Promise<number> {
+  const db = await firestore();
+  if (!db) return 0;
+  const desk = resolveChain(chain);
+  try {
+    const snap = await db
+      .collection(COLLECTIONS)
+      .where("chain", "==", desk)
+      .where("assetsComplete", "==", true)
+      .where("catalogRetryableErrors", ">", 0)
+      .count()
+      .get();
+    return snap.data().count;
+  } catch {
+    const snap = await db.collection(COLLECTIONS).where("chain", "==", desk).get();
+    let count = 0;
+    for (const doc of snap.docs) {
+      const data = doc.data();
+      if (data.assetsComplete === true && (data.catalogRetryableErrors ?? 0) > 0) count += 1;
+    }
+    return count;
+  }
 }
 
 /** Batch-read failure rows for gap-fill skip logic (e.g. permanent kupo_no_quantity). */
