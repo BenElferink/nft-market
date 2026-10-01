@@ -196,10 +196,22 @@ describe("Demeter Kupo responses", () => {
     expect(urls.some((url) => url.includes("unspent") && !url.includes("resolve_hashes"))).toBe(true);
   });
 
-  it("throws on Kupo 429 so the queue retries the job", async () => {
+  it("retries Kupo 429 then succeeds", async () => {
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      if (calls === 1) return new Response("slow down", { status: 429 });
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    const page = await fetchMatches(cfg, "addr1", { unspent: true });
+    expect(page.matches).toEqual([]);
+    expect(calls).toBe(2);
+  });
+
+  it("throws after Kupo 429 retries are exhausted", async () => {
     vi.stubGlobal("fetch", async () => new Response("slow down", { status: 429 }));
     await expect(fetchMatches(cfg, "addr1", { unspent: true })).rejects.toThrow(/429/);
-  });
+  }, 30_000);
 
   it("throws when a spent query is rejected", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ hint: "spent not supported" }), { status: 400 }));

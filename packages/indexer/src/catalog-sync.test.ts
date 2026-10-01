@@ -7,8 +7,6 @@ import {
   findCip68ReferenceMatch,
   findMatchForUnit,
   listingStubFromAsset,
-  manualResyncIncludesChain,
-  manualResyncIncludesMarket,
   needsChainPolicySync,
   policiesFromMatches,
   syncAssetMatchRef,
@@ -16,7 +14,7 @@ import {
 import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 
 describe("collection sync gates", () => {
-  it("routes chain, market, and manual resync by completion and lock state", () => {
+  it("routes chain sync and manual resync by completion and lock state", () => {
     expect(needsChainPolicySync({ assetsComplete: false })).toBe(true);
     expect(
       needsChainPolicySync(
@@ -39,10 +37,6 @@ describe("collection sync gates", () => {
 
     expect(canTriggerManualResync({ assetsComplete: true })).toBe(true);
     expect(canTriggerManualResync({ assetsComplete: true, syncStatus: "queued" })).toBe(false);
-
-    expect(manualResyncIncludesChain({ assetsComplete: true, policyLocked: true })).toBe(false);
-    expect(manualResyncIncludesChain({ assetsComplete: true, policyLocked: false })).toBe(true);
-    expect(manualResyncIncludesMarket({ assetsComplete: true, policyLocked: true })).toBe(true);
   });
 });
 

@@ -19,12 +19,11 @@ export const LEASE_MS = 3 * 60_000;
 export const MARKET_STALL_MS = LEASE_MS * 4;
 /** Short enough that a lost message can be requeued by the next filler, long enough to cover retries. */
 export const MESSAGE_RETENTION_SECONDS = 20 * 60;
-/** Chain catalog filler — OK to idle between Koios/Kupo walks. */
-export const FILL_DELAY_SECONDS = 15 * 60;
-/** Market filler + cron bucket — keep listing state near tip. */
-export const MARKET_FILL_DELAY_SECONDS = 60;
+/** Chain + market filler interval and cron idempotency bucket width. */
+export const FILL_DELAY_MS = 60_000;
 export const POLICY_SEEK_PAGE = 30;
-export const SHARD_IDLE_MS = 15 * 60_000;
+/** Cooldown before a shard re-seeks the next policy after finishing one. */
+export const SHARD_IDLE_MS = 60_000;
 
 /** Shorter cooldown when no shard holds a lease — refresh re-seeks sooner after wrap-with-no-work. */
 export function shardIdleMs(activeLeases: number): number {

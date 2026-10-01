@@ -3,29 +3,23 @@ import { CHAIN_QUEUE_GENERATION } from "./schedule.ts";
 
 const {
   beginCollectionResync,
-  beginMarketResync,
   claimPolicySync,
   fetchChainRun,
   fetchCollection,
-  fetchMarketRun,
   persistRun,
 } = vi.hoisted(() => ({
   beginCollectionResync: vi.fn(),
-  beginMarketResync: vi.fn(),
   claimPolicySync: vi.fn(),
   fetchChainRun: vi.fn(),
   fetchCollection: vi.fn(),
-  fetchMarketRun: vi.fn(),
   persistRun: vi.fn(),
 }));
 
 vi.mock("./firebase.ts", () => ({
   beginCollectionResync,
-  beginMarketResync,
   claimPolicySync,
   fetchChainRun,
   fetchCollection,
-  fetchMarketRun,
   persistRun,
 }));
 
@@ -49,8 +43,17 @@ describe("prepareCollectionResync", () => {
     const result = await prepareCollectionResync(policyId, "cardano");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.job.runId).toBe("cardano-chain-live");
+    expect(result.job).toEqual({
+      type: "sync-policy",
+      chain: "cardano",
+      runId: "cardano-chain-live",
+      policyId,
+      shard: expect.any(Number),
+      createdAfter: 0,
+      forceRefresh: true,
+    });
     expect(persistRun).not.toHaveBeenCalled();
+    expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
     expect(claimPolicySync).toHaveBeenCalledWith(
       "cardano",
       expect.any(Number),
@@ -73,28 +76,23 @@ describe("prepareCollectionResync", () => {
     );
   });
 
-  it("queues market-only resync for a complete locked policy", async () => {
+  it("queues chain policy resync for a complete locked policy", async () => {
     fetchCollection.mockResolvedValue({
       policyId,
       assetsComplete: true,
       policyLocked: true,
     });
-    fetchMarketRun.mockResolvedValue({
-      runId: "cardano-market-live",
-      queueGeneration: "market-v1:cardano-market-live",
+    fetchChainRun.mockResolvedValue({
+      runId: "cardano-chain-live",
+      queueGeneration: `${CHAIN_QUEUE_GENERATION}:cardano-chain-live`,
     });
     const result = await prepareCollectionResync(policyId, "cardano");
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.job).toEqual({
-      type: "sync-market-policy",
-      chain: "cardano",
-      runId: "cardano-market-live",
-      policyId,
-    });
-    expect(beginMarketResync).toHaveBeenCalledWith(policyId, "cardano");
-    expect(beginCollectionResync).not.toHaveBeenCalled();
-    expect(claimPolicySync).not.toHaveBeenCalled();
+    expect(result.job.type).toBe("sync-policy");
+    expect(result.job).not.toHaveProperty("resyncMarket");
+    expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
+    expect(claimPolicySync).toHaveBeenCalled();
   });
 
   it("rejects when this collection is already resyncing", async () => {

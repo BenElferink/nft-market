@@ -41,6 +41,8 @@ const HEALTH_MS = 15_000;
 const MATCH_MS = 40_000;
 const DATUM_MS = 15_000;
 const MIN_SLOT = 1;
+/** Initial try plus one retry after each delay (1s, 2s, 4s, 8s). */
+export const KUPO_429_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
 
 let spentSupport: boolean | undefined;
 
@@ -184,17 +186,37 @@ export type KupoMatchPage = {
   notModified: boolean;
 };
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isKupoRetryStatus(status: number): boolean {
+  return status === 429 || status === 502 || status === 503 || status === 504;
+}
+
 async function kupoGetRaw(
   cfg: KupoConfig,
   path: string,
   timeoutMs: number,
   extraHeaders?: Record<string, string>,
 ): Promise<Response> {
-  return fetch(`${cfg.baseUrl}${path}`, {
-    headers: { ...headers(cfg), ...extraHeaders },
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const maxAttempts = 1 + KUPO_429_RETRY_DELAYS_MS.length;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (attempt > 0) await sleepMs(KUPO_429_RETRY_DELAYS_MS[attempt - 1]!);
+    try {
+      const res = await fetch(`${cfg.baseUrl}${path}`, {
+        headers: { ...headers(cfg), ...extraHeaders },
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (isKupoRetryStatus(res.status) && attempt < maxAttempts - 1) continue;
+      return res;
+    } catch (err) {
+      if (attempt < maxAttempts - 1 && isTimeoutLike(err)) continue;
+      throw err;
+    }
+  }
+  throw new Error(`Kupo ${path} retries exhausted`);
 }
 
 function parseKupoJson(text: string): unknown {

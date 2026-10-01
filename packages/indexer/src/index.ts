@@ -42,8 +42,7 @@ export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./
 export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export {
   CHAIN_QUEUE_GENERATION,
-  FILL_DELAY_SECONDS,
-  MARKET_FILL_DELAY_SECONDS,
+  FILL_DELAY_MS,
   MARKET_QUEUE_GENERATION,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,

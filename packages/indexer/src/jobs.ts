@@ -113,6 +113,7 @@ import { preferMetadata } from "./tx-metadata.ts";
 import {
   fetchMatches,
   fetchSpentWindow,
+  kupoAssetKey,
   kupoPolicyPattern,
   kupoSpentSupported,
   kupoTipSlot,
@@ -144,8 +145,7 @@ import {
 } from "./market-activity.ts";
 import {
   CHAIN_QUEUE_GENERATION,
-  FILL_DELAY_SECONDS,
-  MARKET_FILL_DELAY_SECONDS,
+  FILL_DELAY_MS,
   MARKET_QUEUE_GENERATION,
   MARKET_SLOT_WINDOW,
   POLICY_SEEK_PAGE,
@@ -160,11 +160,12 @@ import {
 } from "./schedule.ts";
 
 const SYNC_ASSET_BATCH_SIZE = 12;
-const SYNC_ASSET_CONCURRENCY = 8;
+const SYNC_ASSET_CONCURRENCY = 4;
 
 type SyncAssetItem = {
   unit: string;
-  match: SyncAssetMatchRef;
+  /** Omitted when the policy-page match set missed this unit — sync-asset fetches per-unit. */
+  match?: SyncAssetMatchRef;
   siblingMatch?: SyncAssetMatchRef;
   /** On-chain quantity from the Kupo output that minted or holds this asset. */
   quantity?: string;
@@ -327,12 +328,11 @@ function parseSyncAssetItems(value: unknown): SyncAssetItem[] | undefined {
     const entry = row as { unit?: unknown; match?: unknown; siblingMatch?: unknown; quantity?: unknown };
     if (typeof entry.unit !== "string" || !entry.unit) continue;
     const match = parseSyncAssetMatchRef(entry.match);
-    if (!match) continue;
     const siblingMatch = parseSyncAssetMatchRef(entry.siblingMatch);
     const quantity = typeof entry.quantity === "string" && entry.quantity ? entry.quantity : undefined;
     items.push({
       unit: entry.unit.toLowerCase(),
-      match,
+      ...(match ? { match } : {}),
       ...(siblingMatch ? { siblingMatch } : {}),
       ...(quantity ? { quantity } : {}),
     });
@@ -761,14 +761,14 @@ async function startChainRun(
     await enqueueDiscoverMints(chain, runId, discoverState, enqueue, cronFlow);
     queued += 1;
   }
-  const bucket = Math.floor(now / (FILL_DELAY_SECONDS * 1000));
+  const bucket = Math.floor(now / FILL_DELAY_MS);
   for (const shard of await policyShardsReady(chain, now)) {
     await enqueuePolicySeek(chain, runId, shard, enqueue, `b${bucket}`, undefined, cronFlow);
     queued += 1;
   }
   await enqueue(
     withCronFlow({ type: "chain-start", chain }, cronFlow),
-    { idempotencyKey: `chain-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_SECONDS },
+    { idempotencyKey: `chain-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_MS / 1000 },
   );
   return { type: "chain-start", runId, queued: queued + 1 };
 }
@@ -785,12 +785,12 @@ async function startMarketRun(
   const current = await fetchMarketRun(chain);
   if (cronFlow && (await isMarketIndexerAtCapacity(chain, addresses, now))) {
     const skipRunId = generationRunId(current, MARKET_QUEUE_GENERATION) ?? current?.runId;
-    const bucket = Math.floor(now / (MARKET_FILL_DELAY_SECONDS * 1000));
+    const bucket = Math.floor(now / FILL_DELAY_MS);
     await enqueue(
       withCronFlow({ type: "market-start", chain }, cronFlow),
       {
         idempotencyKey: `market-start:${chain}:${bucket + 1}`,
-        delaySeconds: MARKET_FILL_DELAY_SECONDS,
+        delaySeconds: FILL_DELAY_MS / 1000,
       },
     );
     if (skipRunId) {
@@ -836,12 +836,12 @@ async function startMarketRun(
     await enqueueMarket(chain, runId, market, enqueue, cronFlow);
     queued += 1;
   }
-  const bucket = Math.floor(now / (MARKET_FILL_DELAY_SECONDS * 1000));
+  const bucket = Math.floor(now / FILL_DELAY_MS);
   await enqueue(
     withCronFlow({ type: "market-start", chain }, cronFlow),
     {
       idempotencyKey: `market-start:${chain}:${bucket + 1}`,
-      delaySeconds: MARKET_FILL_DELAY_SECONDS,
+      delaySeconds: FILL_DELAY_MS / 1000,
     },
   );
   await enqueue(
@@ -1180,25 +1180,27 @@ type PolicyCatalogJob = {
   cronFlow?: boolean;
 };
 
-async function enqueueSyncAssets(
-  ctx: PolicyCatalogJob & { createdAfter: number; createdBefore: number },
-  units: string[],
-  matches: KupoMatch[],
-  enqueue: Enqueue,
-): Promise<number> {
+function buildSyncAssetItems(units: string[], matches: KupoMatch[]): SyncAssetItem[] {
   const items: SyncAssetItem[] = [];
   for (const unit of units) {
     const match = findMatchForUnit(unit, matches);
-    if (!match) continue;
-    const sibling = findCip68ReferenceMatch(unit, matches);
-    const quantity = quantityFromMatch(unit, match);
+    const sibling = match ? findCip68ReferenceMatch(unit, matches) : undefined;
+    const quantity = match ? quantityFromMatch(unit, match) : undefined;
     items.push({
       unit,
-      match: syncAssetMatchRef(match),
+      ...(match ? { match: syncAssetMatchRef(match) } : {}),
       ...(sibling ? { siblingMatch: syncAssetMatchRef(sibling) } : {}),
       ...(quantity ? { quantity } : {}),
     });
   }
+  return items;
+}
+
+async function enqueueSyncAssets(
+  ctx: PolicyCatalogJob & { createdAfter: number; createdBefore: number },
+  items: SyncAssetItem[],
+  enqueue: Enqueue,
+): Promise<number> {
   let queued = 0;
   for (let i = 0; i < items.length; i += SYNC_ASSET_BATCH_SIZE) {
     const batch = items.slice(i, i + SYNC_ASSET_BATCH_SIZE);
@@ -1246,18 +1248,14 @@ async function fanOutPolicyWindow(
     catalogCursorSlot: createdAfter,
     catalogEtag: page.etag,
   });
+  const items = buildSyncAssetItems(pendingUnits, page.matches);
   await beginCatalogAssetWindow(policyId, chain, {
     createdAfter,
     createdBefore,
-    pending: pendingUnits.length,
+    pending: items.length,
     ...(page.etag ? { etag: page.etag } : {}),
   });
-  const queued = await enqueueSyncAssets(
-    { ...ctx, createdAfter, createdBefore },
-    pendingUnits,
-    page.matches,
-    enqueue,
-  );
+  const queued = await enqueueSyncAssets({ ...ctx, createdAfter, createdBefore }, items, enqueue);
   return { type: "sync-policy", runId: ctx.runId, assets: 0, queued };
 }
 
@@ -1353,16 +1351,16 @@ async function recoverCatalogAssetWindow(
       enqueue,
     );
   }
+  const items = buildSyncAssetItems(pendingUnits, page.matches);
   await beginCatalogAssetWindow(job.policyId, job.chain, {
     createdAfter: window.createdAfter,
     createdBefore: window.createdBefore,
-    pending: pendingUnits.length,
+    pending: items.length,
     ...(window.etag ?? page.etag ? { etag: window.etag ?? page.etag } : {}),
   });
   const queued = await enqueueSyncAssets(
     { ...ctx, createdAfter: window.createdAfter, createdBefore: window.createdBefore },
-    pendingUnits,
-    page.matches,
+    items,
     enqueue,
   );
   return { type: "sync-policy", runId: job.runId, assets: 0, queued };
@@ -1457,6 +1455,40 @@ async function syncPolicy(
   return fanOutPolicyWindow(cfg, ctx, createdAfter, createdBefore, page, enqueue);
 }
 
+type ResolvedSyncAssetMatch = {
+  match: KupoMatch;
+  sibling?: KupoMatch;
+  quantity?: string;
+  createdAtSlot?: number;
+};
+
+async function resolveSyncAssetMatch(
+  cfg: KupoConfig,
+  unit: string,
+  item: SyncAssetItem,
+): Promise<ResolvedSyncAssetMatch | null> {
+  if (item.match) {
+    const match = kupoMatchFromSyncRef(item.match);
+    const sibling = item.siblingMatch ? kupoMatchFromSyncRef(item.siblingMatch) : undefined;
+    return {
+      match,
+      ...(sibling ? { sibling } : {}),
+      quantity: item.quantity ?? quantityFromMatch(unit, match),
+      ...(item.match.slot != null ? { createdAtSlot: item.match.slot } : {}),
+    };
+  }
+  const page = await fetchMatches(cfg, kupoAssetKey(unit), { unspent: true });
+  const match = findMatchForUnit(unit, page.matches);
+  if (!match) return null;
+  const sibling = findCip68ReferenceMatch(unit, page.matches);
+  return {
+    match,
+    ...(sibling ? { sibling } : {}),
+    quantity: item.quantity ?? quantityFromMatch(unit, match),
+    ...(match.created_at?.slot_no != null ? { createdAtSlot: match.created_at.slot_no } : {}),
+  };
+}
+
 async function syncOneAsset(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
@@ -1481,11 +1513,33 @@ async function syncOneAsset(
     }
     return 0;
   }
-  const match = kupoMatchFromSyncRef(item.match);
+  const resolved = await resolveSyncAssetMatch(cfg, unit, item);
+  if (!resolved) {
+    let meta = {};
+    let koiosHit = false;
+    if (needsAssetMetadata(meta)) {
+      const koios = await fetchKoiosMetadata([unit]);
+      const lookedUp = koios.get(unit);
+      if (lookedUp) {
+        koiosHit = true;
+        meta = preferMetadata(meta, lookedUp.meta);
+      }
+    }
+    await persistAssetMeta(unit, {
+      ...meta,
+      chain,
+      policyId: job.policyId,
+      assetName: parts.assetName,
+      ...(quantity ?? existingMeta?.quantity ? { quantity: quantity ?? existingMeta?.quantity } : {}),
+      complete: assetDocComplete(meta) || koiosHit,
+    });
+    return 1;
+  }
+  const { match, sibling, quantity: resolvedQty, createdAtSlot } = resolved;
   const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
   let meta = metadataFromKupoDatum(datum);
-  if (item.siblingMatch) {
-    const siblingDatum = await resolveMatchDatum(cfg, kupoMatchFromSyncRef(item.siblingMatch), cache, bfCfg);
+  if (sibling) {
+    const siblingDatum = await resolveMatchDatum(cfg, sibling, cache, bfCfg);
     meta = preferMetadata(meta, metadataFromKupoDatum(siblingDatum));
   }
   let koiosHit = false;
@@ -1502,9 +1556,9 @@ async function syncOneAsset(
     chain,
     policyId: job.policyId,
     assetName: parts.assetName,
-    ...(quantity ? { quantity } : {}),
+    ...(resolvedQty ? { quantity: resolvedQty } : {}),
     complete: assetDocComplete(meta) || koiosHit,
-    createdAtSlot: item.match.slot,
+    ...(createdAtSlot != null ? { createdAtSlot } : {}),
   });
   return 1;
 }

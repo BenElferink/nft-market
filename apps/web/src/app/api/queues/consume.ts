@@ -12,8 +12,8 @@ export function consumeIndexer(label: string) {
     async (payload: unknown) => {
       const job = parseIndexerJob(payload);
       if (!job) {
-        console.warn(`[queues/${label}] ignored payload`, payload);
-        return;
+        console.error(`[queues/${label}] invalid payload`, payload);
+        throw new Error(`[queues/${label}] invalid indexer job payload`);
       }
       const result = await processIndexerJob(job, async (next, opts) => {
         await send<IndexerJob>(indexerTopic(next.type), next, {

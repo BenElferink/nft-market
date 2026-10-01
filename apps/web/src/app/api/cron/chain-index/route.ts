@@ -1,7 +1,7 @@
 import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
 import {
-  FILL_DELAY_SECONDS,
+  FILL_DELAY_MS,
   isChainIndexerInProcess,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   } else if (process.env.NEXT_PUBLIC_NETWORK === "mainnet") {
     return NextResponse.json({ error: "cron secret required" }, { status: 503 });
   }
-  const bucket = Math.floor(Date.now() / (FILL_DELAY_SECONDS * 1000));
+  const bucket = Math.floor(Date.now() / FILL_DELAY_MS);
   const queued: string[] = [];
   const skipped: string[] = [];
   for (const chain of LIVE_CHAINS) {

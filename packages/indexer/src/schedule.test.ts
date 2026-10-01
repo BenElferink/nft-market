@@ -10,9 +10,8 @@ import {
   pickMarketClaim,
   pickMarketClaims,
   ensureMarketAddresses,
-  FILL_DELAY_SECONDS,
+  FILL_DELAY_MS,
   indexerTopic,
-  MARKET_FILL_DELAY_SECONDS,
   MARKET_PARALLEL,
   marketIndexerAtCapacity,
   marketIndexerInProcess,
@@ -23,9 +22,8 @@ import {
 } from "./schedule.ts";
 
 describe("fill delays", () => {
-  it("keeps market filler much shorter than chain catalog filler", () => {
-    expect(MARKET_FILL_DELAY_SECONDS).toBe(60);
-    expect(MARKET_FILL_DELAY_SECONDS).toBeLessThan(FILL_DELAY_SECONDS);
+  it("uses one 60s filler interval for chain and market", () => {
+    expect(FILL_DELAY_MS).toBe(60_000);
   });
 });
 

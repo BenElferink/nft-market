@@ -77,16 +77,6 @@ export function canTriggerManualResync(row: CollectionSyncGate): boolean {
   return row.assetsComplete === true && !isManualResyncBusy(row);
 }
 
-/** Complete + unlocked manual resync replays chain catalog and market. */
-export function manualResyncIncludesChain(row: CollectionSyncGate): boolean {
-  return row.assetsComplete === true && row.policyLocked !== true;
-}
-
-/** Complete manual resync always includes market replay (locked or open). */
-export function manualResyncIncludesMarket(row: CollectionSyncGate): boolean {
-  return row.assetsComplete === true;
-}
-
 export function metadataFromKupoDatum(cbor: string | null | undefined): AssetMetadata {
   if (!cbor) return {};
   const record = metadataRecordFromDatumCbor(cbor);
