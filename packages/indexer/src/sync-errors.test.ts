@@ -72,6 +72,46 @@ describe("mergeSyncFailureRecord", () => {
     expect(next.firstFailedAt).toBe(now);
     expect(next.lastFailedAt).toBe(now + 60_000);
   });
+
+  it("preserves matchRef and spendTx when omitted on re-record", () => {
+    const matchRef = { transactionId: "tx", outputIndex: 0, slot: 100 };
+    const existing = mergeSyncFailureRecord(
+      null,
+      {
+        chain: "cardano",
+        pipeline: "market",
+        entityType: "listing",
+        entityKey: "tx:0",
+        reason: "decode_failed",
+        matchRef,
+      },
+      1,
+    );
+    const next = mergeSyncFailureRecord(
+      existing,
+      {
+        chain: "cardano",
+        pipeline: "market",
+        entityType: "listing",
+        entityKey: "tx:0",
+        reason: "persist_failed",
+      },
+      2,
+    );
+    expect(next.matchRef).toEqual(matchRef);
+    const withSpend = mergeSyncFailureRecord(
+      { ...existing, spendTx: "spend" },
+      {
+        chain: "cardano",
+        pipeline: "market",
+        entityType: "activity_tx",
+        entityKey: "spend",
+        reason: "decode_failed",
+      },
+      3,
+    );
+    expect(withSpend.spendTx).toBe("spend");
+  });
 });
 
 describe("entity keys", () => {

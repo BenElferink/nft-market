@@ -24,7 +24,6 @@ import {
   beginMarketCursor,
   beginMarketWindow,
   bumpRun,
-  deleteListings,
   emptyIndexCursor,
   ensureCollections,
   fetchCollection,
@@ -77,6 +76,7 @@ import {
   type TxOutput,
 } from "./market-activity.ts";
 import { emitIndexerTiming } from "./indexer-timing.ts";
+import { deleteStaleListingsIfAbsent } from "./market-listings.ts";
 import { deleteStaleOffersIfAbsent } from "./market-offers.ts";
 import {
   FANOUT_CONCURRENCY,
@@ -169,6 +169,11 @@ function sameMarketRun(run: IndexRun | null, runId: string): run is IndexRun {
   return generationRunId(run, MARKET_QUEUE_GENERATION) === runId;
 }
 
+/** Cron pipeline or per-policy resync replay — both may write collection market data. */
+function policyScopedMarketJob(job: { cronFlow?: boolean; policyId?: string }): boolean {
+  return Boolean(job.cronFlow || job.policyId);
+}
+
 function bestBidLovelace(offers: Offer[]): string | undefined {
   let best: bigint | undefined;
   for (const offer of offers) {
@@ -206,7 +211,7 @@ async function finalizePolicyMarketSync(
       (listing) => listing.collectionPolicyId === policyId,
     );
     if (staleListings.length) {
-      await deleteListings(staleListings.map((listing) => listing.id), chain);
+      await deleteStaleListingsIfAbsent(cfg, staleListings, chain);
     }
     const staleOffers = (await fetchOffersWithOtherRunId(runId, 400, chain)).filter(
       (offer) => offer.policyId === policyId,
@@ -545,7 +550,7 @@ export async function advanceSalesWindow(
     const vanished = await fetchListingsWithOtherRunId(ctx.runId, 400, ctx.chain);
     if (vanished.length) {
       const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
-      await deleteListings(vanished.map((listing) => listing.id), ctx.chain);
+      await deleteStaleListingsIfAbsent(cfg, vanished, ctx.chain);
       await refreshCollectionFloors(policies, ctx.chain);
     }
   }
@@ -1150,12 +1155,12 @@ export async function runScanListing(
   enqueue: Enqueue,
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  if (!job.cronFlow) return { type: "scan-listing", runId: job.runId };
+  if (!policyScopedMarketJob(job)) return { type: "scan-listing", runId: job.runId };
   const refs = scanListingRefs(job);
   if (!refs.length) return { type: "scan-listing", runId: job.runId, skip: true };
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-listing", runId: job.runId };
-  await touchMarketLease(job.chain, job.address);
+  if (job.cronFlow) await touchMarketLease(job.chain, job.address);
   const ctx: MarketScanCtx = {
     chain: job.chain,
     runId: job.runId,
@@ -1410,9 +1415,9 @@ export async function runScanSalesBlockfrost(
       await deleteStaleOffersIfAbsent(kupo, staleOffers, job.chain);
     }
     const vanished = await fetchListingsWithOtherRunId(job.runId, 400, job.chain);
-    if (vanished.length) {
+    if (vanished.length && kupo) {
       const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
-      await deleteListings(vanished.map((listing) => listing.id), job.chain);
+      await deleteStaleListingsIfAbsent(kupo, vanished, job.chain);
       await refreshCollectionFloors(policies, job.chain);
     }
   }
@@ -1476,8 +1481,7 @@ export async function runScanSales(
       cronFlow: job.cronFlow,
     }, openWindow, enqueue, "sales");
   }
-  const cursor = (await fetchIndexCursor(job.chain)) ?? emptyIndexCursor();
-  const from = createdAfter > 1 ? createdAfter : Math.max(1, cursor.salesSlot ?? 1);
+  const from = Math.max(1, createdAfter);
   const to = from + MARKET_SLOT_WINDOW;
   const spent = await fetchSpentWindow(cfg, job.address, from, to);
   return fanOutSalesWindow(
@@ -1498,10 +1502,10 @@ export async function runScanSale(
   enqueue: Enqueue,
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  if (!job.cronFlow) return { type: "scan-sale", runId: job.runId };
+  if (!policyScopedMarketJob(job)) return { type: "scan-sale", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-sale", runId: job.runId };
-  await touchMarketLease(job.chain, job.address);
+  if (job.cronFlow) await touchMarketLease(job.chain, job.address);
   const ctx: MarketScanCtx = {
     chain: job.chain,
     runId: job.runId,
@@ -1655,10 +1659,10 @@ export async function runScanActivityTx(
   enqueue: Enqueue,
   kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  if (!job.cronFlow) return { type: "scan-activity-tx", runId: job.runId };
+  if (!policyScopedMarketJob(job)) return { type: "scan-activity-tx", runId: job.runId };
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-activity-tx", runId: job.runId };
-  await touchMarketLease(job.chain, job.address);
+  if (job.cronFlow) await touchMarketLease(job.chain, job.address);
   const ctx: MarketScanCtx = {
     chain: job.chain,
     runId: job.runId,

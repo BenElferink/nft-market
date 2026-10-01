@@ -51,6 +51,7 @@ describe("prepareCollectionResync", () => {
       shard: expect.any(Number),
       createdAfter: 0,
       forceRefresh: true,
+      resyncMarket: true,
     });
     expect(persistRun).not.toHaveBeenCalled();
     expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
@@ -90,7 +91,7 @@ describe("prepareCollectionResync", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.job.type).toBe("sync-policy");
-    expect(result.job).not.toHaveProperty("resyncMarket");
+    expect(result.job).toMatchObject({ resyncMarket: true });
     expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
     expect(claimPolicySync).toHaveBeenCalled();
   });

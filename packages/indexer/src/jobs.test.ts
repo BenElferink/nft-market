@@ -135,6 +135,39 @@ describe("parseIndexerJob", () => {
       type: "chain-start",
       chain: "midnight",
     });
+    expect(
+      parseIndexerJob({
+        type: "sync-asset",
+        runId: "1",
+        policyId: "ab",
+        unit: `${"ab".repeat(28)}01`,
+        createdAfter: 100,
+        createdBefore: 10_000_100,
+        match: { transactionId: "tx", outputIndex: 0, slot: 100 },
+        gapFill: true,
+      }),
+    ).toEqual({
+      type: "sync-asset",
+      chain: "cardano",
+      runId: "1",
+      policyId: "ab",
+      unit: `${"ab".repeat(28)}01`,
+      createdAfter: 100,
+      createdBefore: 10_000_100,
+      match: { transactionId: "tx", outputIndex: 0, slot: 100 },
+      gapFill: true,
+    });
+    expect(
+      parseIndexerJob({
+        type: "scan-listing",
+        runId: "1",
+        address: "addr1",
+        createdAfter: 100,
+        createdBefore: 200,
+        match: { transactionId: "tx", outputIndex: 0, slot: 100 },
+        gapFill: true,
+      }),
+    ).toMatchObject({ type: "scan-listing", gapFill: true });
   });
 });
 

@@ -3226,11 +3226,14 @@ export async function releaseStalledPolicyShard(
 ): Promise<boolean> {
   const state = (await loadShards(chain))[shard]!;
   if (!state.currentPolicy || state.leaseUntil <= now) return false;
-  const leaseStarted = state.leaseUntil - LEASE_MS;
-  if (now - leaseStarted < POLICY_STALL_MS) return false;
   const held = await fetchCollection(state.currentPolicy, chain);
   if (!held) return false;
   if (held.syncStatus !== "queued" && held.syncStatus !== "processing") return false;
+  const db = await firestore();
+  if (!db) return false;
+  const snap = await db.collection(COLLECTIONS).doc(catalogDocId(chain, state.currentPolicy)).get();
+  const updatedAt = typeof snap.data()?.updatedAt === "number" ? snap.data()!.updatedAt : 0;
+  if (!updatedAt || now - updatedAt < POLICY_STALL_MS) return false;
   await releasePolicyShardLease(chain, shard);
   await clearStuckCollectionSync(state.currentPolicy, chain);
   return true;

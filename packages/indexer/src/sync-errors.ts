@@ -118,6 +118,9 @@ export function mergeSyncFailureRecord(
   const retryable = hintFromReason.retryable;
   const hint = input.pipelineHint ?? hintFromReason.pipelineHint;
   const attempts = (existing?.attempts ?? 0) + 1;
+  const matchRef = input.matchRef ?? existing?.matchRef;
+  const matchRefs = input.matchRefs?.length ? input.matchRefs : existing?.matchRefs;
+  const spendTx = input.spendTx ?? existing?.spendTx;
   return {
     id: syncFailureDocId(input.chain, input.pipeline, input.entityType, input.entityKey),
     chain: input.chain,
@@ -136,9 +139,9 @@ export function mergeSyncFailureRecord(
     ...(input.venueAddress ? { venueAddress: input.venueAddress } : {}),
     ...(input.runId ? { runId: input.runId } : {}),
     ...(input.window ? { window: input.window } : {}),
-    ...(input.matchRef ? { matchRef: input.matchRef } : {}),
-    ...(input.matchRefs?.length ? { matchRefs: input.matchRefs } : {}),
-    ...(input.spendTx ? { spendTx: input.spendTx } : {}),
+    ...(matchRef ? { matchRef } : {}),
+    ...(matchRefs?.length ? { matchRefs } : {}),
+    ...(spendTx ? { spendTx } : {}),
     pipelineHint: hint,
   };
 }

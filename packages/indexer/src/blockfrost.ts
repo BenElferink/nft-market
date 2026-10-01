@@ -144,7 +144,7 @@ export function classifySpend(
 
 export function saleFromListing(listing: Listing, txHash: string, soldAt: string): Sale {
   return {
-    id: `sale:${txHash}`,
+    id: `sale:${txHash}:${listing.asset.unit}`,
     venue: listing.venue,
     chain: listing.chain,
     asset: listing.asset,

@@ -105,6 +105,7 @@ import {
   classifySyncError,
   policyWindowEntityKey,
   RETRY_SYNC_ASSET_WINDOW,
+  SYNC_FAILURE_MAX_ATTEMPTS,
   syncErrorHint,
 } from "./sync-errors.ts";
 import {
@@ -446,8 +447,10 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     siblingMatch?: unknown;
     spendTx?: unknown;
     inputs?: unknown;
+    gapFill?: unknown;
   };
   const cronFlow = row.cronFlow === true ? ({ cronFlow: true } as const) : {};
+  const gapFill = row.gapFill === true ? ({ gapFill: true } as const) : {};
   if (row.type === "start" || row.type === "chain-start") {
     const chain = parseChainParam(typeof row.chain === "string" ? row.chain : undefined);
     return chain ? { type: "chain-start", chain, ...cronFlow } : { type: "chain-start", ...cronFlow };
@@ -505,6 +508,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
         items,
         ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
         ...(row.resyncMarket === true ? { resyncMarket: true } : {}),
+        ...gapFill,
         ...cronFlow,
       };
     }
@@ -524,6 +528,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...(siblingMatch ? { siblingMatch } : {}),
       ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
       ...(row.resyncMarket === true ? { resyncMarket: true } : {}),
+      ...gapFill,
       ...cronFlow,
     };
   }
@@ -583,6 +588,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...(batchIndex != null ? { batchIndex } : {}),
       ...(typeof row.policyId === "string" ? { policyId: row.policyId.toLowerCase() } : {}),
       ...(addressIndex != null ? { addressIndex } : {}),
+      ...gapFill,
       ...cronFlow,
     };
   }
@@ -602,6 +608,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       match,
       ...(typeof row.policyId === "string" ? { policyId: row.policyId.toLowerCase() } : {}),
       ...(addressIndex != null ? { addressIndex } : {}),
+      ...gapFill,
       ...cronFlow,
     };
   }
@@ -625,6 +632,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       inputs,
       ...(typeof row.policyId === "string" ? { policyId: row.policyId.toLowerCase() } : {}),
       ...(addressIndex != null ? { addressIndex } : {}),
+      ...gapFill,
       ...cronFlow,
     };
   }
@@ -761,7 +769,12 @@ async function startChainRun(
   if (chain !== "cardano") return { type: "chain-start", queued: 0 };
   const now = Date.now();
   if (cronFlow && (await isChainIndexerInProcess(chain, now))) {
-    return { type: "chain-start", queued: 0 };
+    const bucket = Math.floor(now / FILL_DELAY_MS);
+    await enqueue(
+      withCronFlow({ type: "chain-start", chain }, cronFlow),
+      { idempotencyKey: `chain-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_MS / 1000 },
+    );
+    return { type: "chain-start", queued: 1 };
   }
   const current = await fetchChainRun(chain);
   const bound = generationRunId(current, CHAIN_QUEUE_GENERATION);
@@ -1295,7 +1308,10 @@ async function filterPendingCatalogUnits(
   const failures = await fetchSyncFailuresByKeys(chain, "chain", "asset", units);
   return units.filter((unit) => {
     const failure = failures.get(unit.toLowerCase());
-    return !failure || !isPermanentNoQuantityFailure(failure);
+    if (!failure) return true;
+    if (isPermanentNoQuantityFailure(failure)) return false;
+    if (failure.retryable && failure.attempts >= SYNC_FAILURE_MAX_ATTEMPTS) return false;
+    return true;
   });
 }
 
@@ -1756,10 +1772,12 @@ async function syncAsset(
   const cache = new Map<string, string | null>();
   let written = 0;
   let failed = 0;
+  const outcomes: SyncAssetOutcome[] = [];
   for (let i = 0; i < items.length; i += SYNC_ASSET_CONCURRENCY) {
     const batch = items.slice(i, i + SYNC_ASSET_CONCURRENCY);
-    const outcomes = await Promise.all(batch.map((item) => syncOneAsset(cfg, bfCfg, job, item, cache)));
-    for (const outcome of outcomes) {
+    const batchOutcomes = await Promise.all(batch.map((item) => syncOneAsset(cfg, bfCfg, job, item, cache)));
+    outcomes.push(...batchOutcomes);
+    for (const outcome of batchOutcomes) {
       written += outcome.written;
       if (outcome.failed) failed += 1;
     }
@@ -1769,7 +1787,8 @@ async function syncAsset(
   }
   let advanceQueued = 0;
   if (!job.gapFill) {
-    for (let i = 0; i < items.length; i += 1) {
+    for (const outcome of outcomes) {
+      if (outcome.failed) continue;
       const { remaining, window } = await finishCatalogAssetUnit(job.policyId, chain);
       if (remaining === 0 && window) {
         await advancePolicyCatalog(
@@ -2026,7 +2045,8 @@ async function finalizePolicyMarketSync(
       (listing) => listing.collectionPolicyId === policyId,
     );
     if (staleListings.length) {
-      await deleteListings(staleListings.map((listing) => listing.id), chain);
+      const { deleteStaleListingsIfAbsent } = await import("./market-listings.ts");
+      await deleteStaleListingsIfAbsent(cfg, staleListings, chain);
     }
     const staleOffers = (await fetchOffersWithOtherRunId(runId, 400, chain)).filter(
       (offer) => offer.policyId === policyId,

@@ -59,7 +59,8 @@ async function ensureChainRunForResync(chain: ChainId): Promise<string | null> {
  * Manual resync enqueues without `cronFlow`, so shared handlers skip
  * pipeline-owned index writes — see docs/deploy.md §5 (Manual collection resync).
  *
- * Marks the collection incomplete, clears policy sync failures, and enqueues chain policy sync only.
+ * Marks the collection incomplete, clears policy sync failures, and enqueues chain policy sync
+ * with `resyncMarket` so catalog completion hands off to per-policy market replay.
  */
 export async function prepareCollectionResync(
   policyId: string,
@@ -92,6 +93,7 @@ export async function prepareCollectionResync(
     shard,
     createdAfter: 0,
     forceRefresh: true,
+    resyncMarket: true,
   };
   return { ok: true, job, idempotencyKey: `resync:${desk}:${local}:${Date.now()}` };
 }
