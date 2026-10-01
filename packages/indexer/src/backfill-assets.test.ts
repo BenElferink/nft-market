@@ -274,10 +274,15 @@ describe("policyCanSkipGapsOnly", () => {
 
   it("does not skip error policies", () => {
     expect(
-      policyCanSkipGapsOnly(assets, policyId, {
-        gapsOnly: true,
-        errorPolicies: new Set([policyId]),
-      }),
+      policyCanSkipGapsOnly(
+        assets,
+        policyId,
+        {
+          gapsOnly: true,
+          errorPolicies: new Set([policyId]),
+        },
+        { nftCount: 1 },
+      ),
     ).toBe(false);
   });
 });

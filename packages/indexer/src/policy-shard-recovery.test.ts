@@ -31,6 +31,14 @@ vi.mock("./config.ts", () => ({
   marketWatchAddresses: () => [],
 }));
 
+vi.mock("./kupo.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./kupo.ts")>();
+  return {
+    ...actual,
+    kupoTipSlot: vi.fn().mockResolvedValue(1_000_000),
+  };
+});
+
 import { processIndexerJob } from "./jobs.ts";
 
 describe("isOrphanedPolicyShard", () => {
