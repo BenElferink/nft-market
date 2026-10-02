@@ -31,7 +31,7 @@ export function bisectSlotWindow(
   createdBefore: number,
 ): Array<[number, number]> | null {
   const span = createdBefore - createdAfter;
-  if (span <= KUPO_MIN_SLOT_WINDOW * 2) return null;
+  if (span <= KUPO_MIN_SLOT_WINDOW) return null;
   const mid = createdAfter + Math.floor(span / 2);
   return [
     [createdAfter, mid],

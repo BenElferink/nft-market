@@ -88,7 +88,7 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `native_script_list` / `plutus_script_list` | 1000 rows | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when `canEnqueueDiscover`** (fewer than 4 leases and at least one shard ready or orphan-resumable) |
+| Koios `native_script_list` / `plutus_script_list` | 500 rows (`MINT_DISCOVER_PAGE`) | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when `canEnqueueDiscover`** (fewer than 4 leases and at least one shard ready or orphan-resumable) |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
 | Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, **bisect** window and re-enqueue halves | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
@@ -159,7 +159,7 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (`limit=1000`, phase-specific offset) — one page |
 | **DB reads** | `fetchChainRun`, `fetchCollectionsByIds` |
 | **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverState`, `bumpRun` |
-| **Enqueues** | Next `discover-mints` if page length ≥ 1000 **and** `canEnqueueDiscover`; up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
+| **Enqueues** | Next `discover-mints` if page length ≥ `MINT_DISCOVER_PAGE` **and** `canEnqueueDiscover`; up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
 
 Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
 
@@ -186,7 +186,7 @@ Does **not** fetch blockchain lists itself — it only chooses the next policy a
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** window fetch (default 1M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. Timeout → bisect window. |
+| **Chain reads** | **Kupo** window fetch (default 1M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. Timeout → bisect down to 250k (`KUPO_MIN_SLOT_WINDOW`); after **5** failed attempts at a window, **skip** and advance cursor past it. |
 | **DB reads** | Collection, batch asset metas, `fetchPolicyAssetRows` completeness, open `catalogWindow` recovery |
 | **DB writes** | `collections/*` cursor/etag/`assetsComplete`, `catalogWindow.pending`; failures → `indexSyncFailures` |
 | **Enqueues** | Batched **`sync-asset`** (12 units/msg); next window or `handoffPolicy` when window + completeness gates pass |

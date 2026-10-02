@@ -1,7 +1,16 @@
 import { koiosBaseUrl } from "./koios.ts";
 
-/** Koios script_list rows per discover-mints message. */
-export const MINT_DISCOVER_PAGE = 1000;
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** Koios script_list rows per discover-mints message. Default 500 — fits 60s Vercel budget at high offsets. */
+export const MINT_DISCOVER_PAGE = envInt("MINT_DISCOVER_PAGE", 500);
+const MINT_DISCOVER_TIMEOUT_MS = envInt("MINT_DISCOVER_TIMEOUT_MS", 35_000);
+const MINT_DISCOVER_TIMEOUT_MAX_RETRIES = envInt("MINT_DISCOVER_TIMEOUT_MAX_RETRIES", 1);
 
 export type MintDiscoverPhase = "native" | "plutus";
 
@@ -89,17 +98,27 @@ export async function fetchKoiosScriptListPage(
   if (!base) return [];
   const path = kind === "native" ? "native_script_list" : "plutus_script_list";
   const url = `${base}/${path}?limit=${limit}&offset=${offset}`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(25_000),
-    });
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : "failed";
-    throw new Error(`Koios ${path} ${reason}`);
+  let res: Response | undefined;
+  let timeoutAttempts = 0;
+  for (let attempt = 0; attempt <= MINT_DISCOVER_TIMEOUT_MAX_RETRIES; attempt += 1) {
+    try {
+      res = await fetch(url, {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(MINT_DISCOVER_TIMEOUT_MS),
+      });
+      break;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "failed";
+      const timedOut = /timeout|Timeout|aborted/i.test(reason);
+      if (timedOut && timeoutAttempts < MINT_DISCOVER_TIMEOUT_MAX_RETRIES) {
+        timeoutAttempts += 1;
+        continue;
+      }
+      throw new Error(`Koios ${path} ${reason}`);
+    }
   }
+  if (!res) throw new Error(`Koios ${path} failed`);
   if (!res.ok) throw new Error(`Koios ${path} ${res.status}`);
   const json: unknown = await res.json();
   if (!Array.isArray(json)) throw new Error(`Koios ${path} invalid`);

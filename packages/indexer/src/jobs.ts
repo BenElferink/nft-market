@@ -1339,6 +1339,38 @@ async function policyCatalogStoredComplete(
   return policyStoredAssetsComplete(rows, onChainAssetCount);
 }
 
+async function skipPolicyWindowAfterExhaustedRetries(
+  cfg: KupoConfig,
+  ctx: PolicyCatalogJob,
+  createdAfter: number,
+  windowEnd: number,
+  entityKey: string,
+  enqueue: Enqueue,
+): Promise<IndexerJobResult> {
+  const { chain, policyId, shard, runId } = ctx;
+  await resolveSyncFailure(chain, "chain", "policy_window", entityKey);
+  await refreshStoredCollection(cfg, policyId, chain, { catalogCursorSlot: windowEnd });
+  await enqueue(
+    withCronFlow(
+      {
+        type: "sync-policy",
+        chain,
+        runId,
+        policyId,
+        shard,
+        createdAfter: windowEnd,
+        ...(ctx.resyncMarket ? { resyncMarket: true } : {}),
+      },
+      ctx.cronFlow,
+    ),
+    { idempotencyKey: `pol:${chain}:${policyId}:skip:${windowEnd}` },
+  );
+  console.warn(
+    `[indexer] chain=${chain} skipPolicyWindow policy=${policyId.slice(0, 8)} after max retries ${createdAfter}-${windowEnd}`,
+  );
+  return { type: "sync-policy", runId, assets: 0, queued: 1 };
+}
+
 async function fanOutPolicyWindow(
   cfg: KupoConfig,
   ctx: PolicyCatalogJob,
@@ -1570,6 +1602,9 @@ async function syncPolicy(
       }
       return { type: "sync-policy", runId: job.runId, assets: 0, queued };
     }
+    const entityKey = policyWindowEntityKey(job.policyId, createdAfter, windowEnd);
+    const prior = await fetchSyncFailuresByKeys(chain, "chain", "policy_window", [entityKey]);
+    const priorAttempts = prior.get(entityKey.toLowerCase())?.attempts ?? 0;
     const classified = classifySyncError(error);
     const reason =
       classified.reason === "kupo_request_failed" ||
@@ -1582,7 +1617,7 @@ async function syncPolicy(
       chain,
       pipeline: "chain",
       entityType: "policy_window",
-      entityKey: policyWindowEntityKey(job.policyId, createdAfter, windowEnd),
+      entityKey,
       reason,
       message: classified.message,
       policyId: job.policyId,
@@ -1590,6 +1625,16 @@ async function syncPolicy(
       window: { createdAfter, createdBefore: windowEnd },
       pipelineHint,
     });
+    if (isRetryableKupoError(error) && priorAttempts + 1 >= SYNC_FAILURE_MAX_ATTEMPTS) {
+      return skipPolicyWindowAfterExhaustedRetries(
+        cfg,
+        ctx,
+        createdAfter,
+        windowEnd,
+        entityKey,
+        enqueue,
+      );
+    }
     return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
   }
   if (page.notModified) {
@@ -1911,6 +1956,7 @@ async function enqueueChainRetryFailures(
             policyId: failure.policyId,
             shard: policyShard(failure.policyId),
             createdAfter: failure.window.createdAfter,
+            createdBefore: failure.window.createdBefore,
           },
           cronFlow,
         ),
@@ -1934,7 +1980,7 @@ async function runSyncRetryFailures(
   if (!sameRun(run, job.runId, "chain")) return { type: "sync-retry-failures", runId: job.runId };
   const now = Date.now();
   const readyShards = await policyShardsReady(chain, now);
-  if (!readyShards.length || !(await canEnqueueDiscover(chain, now))) {
+  if (!readyShards.length) {
     return { type: "sync-retry-failures", runId: job.runId, queued: 0 };
   }
   const queued = await enqueueChainRetryFailures(chain, job.runId, readyShards, enqueue, job.cronFlow);

@@ -41,7 +41,11 @@ describe("Kupo slot windows", () => {
       [1, 500_001],
       [500_001, 1_000_001],
     ]);
-    expect(bisectSlotWindow(1, 1 + KUPO_MIN_SLOT_WINDOW * 2)).toBeNull();
+    expect(bisectSlotWindow(1, 1 + KUPO_MIN_SLOT_WINDOW)).toBeNull();
+    expect(bisectSlotWindow(0, 500_000)).toEqual([
+      [0, 250_000],
+      [250_000, 500_000],
+    ]);
   });
 });
 
