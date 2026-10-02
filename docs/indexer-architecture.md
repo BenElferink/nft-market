@@ -59,10 +59,13 @@ Workers skip listing writes when the listing doc already has the current `runId`
 
 ## Recovery
 
-| Stuck state | Script |
-| ----------- | ------ |
-| Chain shard lease / `{ skipped }` | `reset-chain-indexer.ts --apply` |
-| Market mid-cycle / `{ skipped }` | `reset-market-indexer.ts --apply` |
-| Open `catalogWindow` / `marketWindow` | Next coordinator run recovers via `recover*Window`; or reset scripts |
+| Stuck state | In-pipeline action |
+| ----------- | ------------------ |
+| Chain orphan shard | `refresh-policies` auto-resumes; `detectPolicyStalls` releases stale leases |
+| Market mid-cycle stall | `detectMarketStalls` + resume-first venue claiming |
+| Open `catalogWindow` / `marketWindow` | `recover*Window` on next coordinator delivery |
+| Retryable failures | Gap-fill fillers (`sync-retry-failures`, `market-retry-failures`) |
+
+No offline reset/backfill scripts are committed. Pause/resume: [indexer-pause.md](./indexer-pause.md).
 
 Implementation: [`packages/indexer/src/jobs.ts`](../packages/indexer/src/jobs.ts), [`packages/indexer/src/market-jobs.ts`](../packages/indexer/src/market-jobs.ts).

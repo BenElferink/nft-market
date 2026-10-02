@@ -2216,38 +2216,3 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
   };
 }
 
-export type IndexOnceResult = {
-  scanned: number;
-  listings: number;
-  offers: number;
-  sales: number;
-  assets: number;
-  complete: boolean;
-};
-
-export async function indexOnce(): Promise<IndexOnceResult> {
-  const queue: IndexerJob[] = [{ type: "chain-start" }, { type: "market-start" }];
-  const totals = { scanned: 0, listings: 0, offers: 0, sales: 0, assets: 0, complete: false };
-  const seen = new Set<string>();
-  while (queue.length) {
-    const job = queue.shift()!;
-    const key = JSON.stringify(job);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const result = await processIndexerJob(job, async (next) => {
-      queue.push(next);
-    });
-    totals.scanned += result.scanned ?? 0;
-    totals.listings += result.listings ?? 0;
-    totals.offers += result.offers ?? 0;
-    totals.sales += result.sales ?? 0;
-    totals.assets += result.assets ?? 0;
-    if (result.type === "rollup") totals.complete = true;
-    if (result.type === "skipped") break;
-  }
-  const home = await fetchHome();
-  return {
-    ...totals,
-    offers: home?.offerCount ?? totals.offers,
-  };
-}

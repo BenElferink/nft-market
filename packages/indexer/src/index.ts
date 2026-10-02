@@ -38,8 +38,8 @@ export {
   isMarketIndexerInProcess,
 } from "./firebase.ts";
 export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
-export { indexOnce, processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./jobs.ts";
-export type { IndexOnceResult, IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
+export { processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./jobs.ts";
+export type { IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export {
   CHAIN_QUEUE_GENERATION,
   FILL_DELAY_MS,
@@ -54,9 +54,6 @@ export {
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 export { prepareCollectionResync } from "./resync-collection.ts";
 export type { CollectionResyncResult } from "./resync-collection.ts";
-export { runIndexer } from "./run.ts";
-export { indexFromKupo } from "./kupo-index.ts";
-export type { KupoIndexResult } from "./kupo-index.ts";
 export { kupoConfig, marketWatchAddresses } from "./config.ts";
 export {
   fetchMatches,

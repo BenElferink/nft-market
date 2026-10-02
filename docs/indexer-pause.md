@@ -40,7 +40,7 @@ For `nft-market`: project `prj_39lg4pGgePRDQ0oiHCKkhC0QqSQS`, team `team_3GVES5f
 
 No env var or application code required. Disabled crons stay listed but do not fire. **`vercel crons ls` has no disable subcommand** — use dashboard or the PATCH above.
 
-**Cron-only pause** (e.g. during a Firestore backfill): disabling crons stops the daily 00:00 UTC kickoff. In-flight queue work and fillers may still run until idle — run `pause-indexer.ts` (§3) if you need leases cleared too.
+**Cron-only pause:** disabling crons stops the daily 00:00 UTC kickoff. In-flight queue work and fillers may still run until idle — clear stale leases in Firestore if needed (§3).
 
 ### 2. Queues
 
@@ -63,23 +63,13 @@ Vercel stops invoking deleted deployments immediately. Pending messages expire (
 
 Before pausing, release in-flight leases so resume does not wait on stale workers. Cursors and `queueGeneration` are preserved.
 
-```bash
-pnpm exec tsx packages/indexer/src/pause-indexer.ts
-```
+Use [`releaseIndexerLocks`](../../packages/indexer/src/firebase.ts) (exported from `@aggro/indexer`) from an ephemeral local Node session with Firebase admin env — **no committed pause/reset CLI**. It clears policy-shard leases, discover leases, and open window pending counters without bumping `queueGeneration`.
 
-If the market cron keeps returning `{ skipped: ["cardano"] }` after queue consumers were deleted, reset stale market pipeline state (discover address market steps, leases, sales/activity cursors). **Does not** bump `queueGeneration`.
+If the market cron keeps returning `{ skipped: ["cardano"] }` after queue consumers were deleted, call [`resetMarketIndexerState`](../../packages/indexer/src/firebase.ts) — sets watch venues to `wait`, clears leases. **Does not** bump `queueGeneration`.
 
-```bash
-pnpm exec tsx packages/indexer/src/reset-market-indexer.ts          # dry-run
-pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply
-```
+If the chain indexer stalls after queue consumers were deleted, call [`resetChainIndexerState`](../../packages/indexer/src/firebase.ts) — clears shard/discover leases; preserves mint-discover cursor and policy seek cursors. Does **not** modify market fields on discover addresses.
 
-If the chain indexer stalls after queue consumers were deleted (policy shard leases, catalog discover leases, stale pending counters), reset chain pipeline state. Preserves `runId`, `queueGeneration`, mint-discover cursor (`phase`, `nativeOffset`, `plutusOffset`), and policy seek cursors. Does **not** modify market fields on discover addresses.
-
-```bash
-pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts          # dry-run
-pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply
-```
+Prefer **in-pipeline stall heal** (`detectPolicyStalls`, `detectMarketStalls`, orphan shard auto-resume) before manual Firestore resets. See [indexer-pipelines.md § Recovery](./indexer-pipelines.md#recovery-in-pipeline-only).
 
 ---
 
@@ -101,35 +91,21 @@ On resume, `chain-start` / `market-start` create or reuse runs in `index/cardano
 
 Deploy pipeline fixes **before** re-enabling crons and queue consumers. After the Sep 2026 reliability fixes:
 
-- **Chain:** orphan policy shards (`currentPolicy` + expired lease) auto-resume via `refresh-policies` — preserve chain cursors; only run `reset-chain-indexer` if stall persists **> 30 min** after deploy.
-- **Market:** resume-first claiming prioritizes in-progress venues (`listings`/`sales`/`activity`) over new `wait` promotions; run **`reset-market-indexer --apply`** once after deploying resume-first if prod has venues stuck mid-walk.
+- **Chain:** orphan policy shards (`currentPolicy` + expired lease) auto-resume via `refresh-policies` — preserve chain cursors.
+- **Market:** resume-first claiming prioritizes in-progress venues (`listings`/`sales`/`activity`) over new `wait` promotions; use `resetMarketIndexerState` only if venues remain stuck after deploy.
 - Chain discover pauses when all four policy shards are busy (unchanged).
 
 ### 1. Deploy code fixes
 
 Merge and deploy the indexer pipeline fixes to production (market deadlock, discover backpressure, 4 policy shards, batched `sync-asset`).
 
-### 2. Reset stale pipeline state
+### 2. Reset stale pipeline state (if needed)
 
-Release in-flight leases without bumping `queueGeneration`.
+Release in-flight leases without bumping `queueGeneration`. Call `releaseIndexerLocks` / `resetMarketIndexerState` / `resetChainIndexerState` from [`firebase.ts`](../../packages/indexer/src/firebase.ts) via ephemeral local Node — see §3.
 
-**Market (required after resume-first deploy):** if venues are stuck at `listings`/`sales`/`activity` while others remain at `wait`, reset market pipeline state so resume-first claiming can re-walk cleanly:
+**Market:** if venues are stuck at `listings`/`sales`/`activity` while others remain at `wait`, reset market pipeline state so resume-first claiming can re-walk cleanly. Sets watch venues to `wait` (optionally reset `marketCursor` to `1` for a clean re-walk).
 
-```bash
-pnpm exec tsx packages/indexer/src/reset-market-indexer.ts          # dry-run
-pnpm exec tsx packages/indexer/src/reset-market-indexer.ts --apply
-```
-
-Verify `stillInProcess: false` in the output. The script sets watch venues to `wait` (optionally reset `marketCursor` to `1` for a clean re-walk — recommended when many venues were abandoned mid-phase).
-
-**Chain (usually skip):** orphan shard auto-recovery preserves `currentPolicy`, shard `after`, and mint-discover cursors. **Do not** run `reset-chain-indexer` on resume unless the chain indexer is still stalled **> 30 min** after crons and queues are live (e.g. cron always `{ skipped }` with active leases, or no new assets with no orphan recovery in logs):
-
-```bash
-pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts          # dry-run
-pnpm exec tsx packages/indexer/src/reset-chain-indexer.ts --apply
-```
-
-Chain reset clears pinned policy shard leases and catalog discover leases; it does **not** modify market fields on discover addresses.
+**Chain (usually skip):** orphan shard auto-recovery preserves `currentPolicy`, shard `after`, and mint-discover cursors. Manual chain reset only if stall persists **> 30 min** after crons and queues are live.
 
 After deploying script-list discovery (replacing Koios `asset_list`), reset the mint-discover cursor — legacy `offset` values are incompatible with the new dual-cursor schema. Set `index/cardano-mint-discover` to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` in Firestore, or rely on the automatic legacy migration (resets to native phase at offset 0 when `phase` is absent).
 
@@ -169,19 +145,7 @@ Expect `{ queued: true, pipeline: "chain" }` / `{ queued: true, pipeline: "marke
 | Koios discover pages / 15 min | Near 0 when all 4 policy shards are busy |
 | New assets / 15 min | Climbing (batched sync-asset + 4 shards) |
 
-Optional: run `pause-indexer.ts` once more before step 3 if any leases were set during testing.
-
----
-
-## Firestore consistency audit
-
-While paused (or after resume), you can scan production Firestore for collection/asset/index drift without running the indexer:
-
-```bash
-pnpm exec tsx packages/indexer/src/audit-firestore.ts
-```
-
-Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`) from `.env` or Vercel. The script prints JSON: asset/collection counts, home rollup vs DB listing totals, `assetCount` mismatches, and pause run state (leases, cursors). It is read-only.
+Optional: call `releaseIndexerLocks` once more before step 3 if any leases were set during testing.
 
 ---
 
@@ -189,7 +153,8 @@ Requires Firebase admin env vars (`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`
 
 - **Do not** use `INDEXER_HALTED` — removed from the codebase and Vercel env; use dashboard/API cron disable instead.
 - **Do not** bump `CHAIN_QUEUE_GENERATION` or `MARKET_QUEUE_GENERATION` on resume — that orphans saved cursors (unrelated to **orphan policy shards**, which are recovered automatically).
-- **Chain vs market reset:** rely on orphan auto-resume for chain; use `reset-market-indexer` after resume-first deploy when prod had abandoned mid-phase venues.
+- **Do not** commit offline backfill/repair/reset/monitor CLIs — see [aggro-indexer skill](../.cursor/skills/aggro-indexer/SKILL.md).
+- **Chain vs market reset:** rely on orphan auto-resume for chain; use `resetMarketIndexerState` only when prod had abandoned mid-phase venues.
 - **Storefront** still reads Firestore while paused; data goes stale until indexing resumes.
 - General indexer architecture: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--queues).
 - Cron vs on-demand queue jobs (`cronFlow` drilldown): [deploy.md §5 — Cron flow vs on-demand queue jobs](./deploy.md#cron-flow-vs-on-demand-queue-jobs).

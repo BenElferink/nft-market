@@ -472,22 +472,24 @@ flowchart LR
 
 **Catalog complete:** `assetsComplete` needs zero retryable asset failures **and** every stored asset row `complete: true` (304 does not skip this). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
 
-Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill). Legacy failure rows: `pnpm exec tsx packages/indexer/src/backfill-sync-failure-shards.ts --apply`. Post-re-go: `verify-indexer-rego.ts` (see `.monitor/success-criteria.md`).
+Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill). Legacy failure rows missing `policyShard` are handled at runtime by `fetchRetryableFailures` global fallback; `backfillSyncFailurePolicyShards` remains in [`firebase.ts`](../packages/indexer/src/firebase.ts) for one-off ops only (not a committed CLI).
 
 **Env:** `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
 
 ---
 
-## Recovery scripts
+## Recovery (in-pipeline only)
+
+There are **no committed offline repair/backfill CLIs**. Recovery is handled by the two cron pipelines, fillers, stall detection, and gap-fill — or by pausing/resuming via Vercel (see [indexer-pause.md](./indexer-pause.md)).
 
 | Symptom | Action |
 | ------- | ------ |
 | Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy`. Do **not** reset chain cursors. |
-| Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. If still stuck **> 30 min** after deploy, run `reset-chain-indexer.ts --apply`. |
-| Market: many venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Deploy resume-first claiming, then `reset-market-indexer.ts --apply` (sets venues to `wait`; cursors optional — reset to `1` for clean re-walk). |
-| Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** after deploy / queue loss | `detectMarketStalls` on filler tick releases lease; resume-first reclaim follows. |
-| Market cron always `{ skipped }` after dead queue consumers | `reset-market-indexer.ts --apply` |
-| Chain cron always `{ skipped }` after dead queue consumers | `reset-chain-indexer.ts --apply` |
-| Pause / release leases only | `pause-indexer.ts` |
+| Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. |
+| Market: venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Resume-first claiming reclaims in-progress venues; deploy fix if needed. |
+| Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** | `detectMarketStalls` on filler tick releases lease. |
+| Retryable asset/listing/sale failures | `sync-retry-failures` / `market-retry-failures` gap-fill from cron fillers |
+| Cron always `{ skipped }` after dead queue consumers | Re-enable crons + promote deployment with queue consumers; clear stale leases via Firestore (`releaseIndexerLocks` in [`firebase.ts`](../packages/indexer/src/firebase.ts)) if needed |
+| Collection catalog out of date | UI **Resync** → [`prepareCollectionResync`](../packages/indexer/src/resync-collection.ts) (chain-only, on-demand queue) |
 
-Orphan shard recovery preserves mint-discover offsets, policy seek cursors (`after`), and per-collection `catalogCursorSlot`. Market reset does **not** bump `queueGeneration`. See [indexer-pause.md](./indexer-pause.md) for the full resume checklist.
+Orphan shard recovery preserves mint-discover offsets, policy seek cursors (`after`), and per-collection `catalogCursorSlot`. See [indexer-pause.md](./indexer-pause.md) for pause/resume.

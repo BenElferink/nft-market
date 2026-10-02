@@ -17,3 +17,6 @@ apps/web/next-env.d.ts
 .data
 .DS_Store
 .env*
+
+# Local indexer watch / ops (never commit)
+.monitor/

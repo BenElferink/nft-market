@@ -4,9 +4,7 @@
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
-  "scripts": {
-    "start": "tsx src/worker.ts"
-  },
+  "scripts": {},
   "dependencies": {
     "@aggro/adapters": "workspace:*",
     "@aggro/types": "workspace:*",
