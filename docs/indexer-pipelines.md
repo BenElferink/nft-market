@@ -90,9 +90,9 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 | ------ | ---------------------- | --------------------- | ------------ |
 | Koios `native_script_list` / `plutus_script_list` | 1000 rows | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when `canEnqueueDiscover`** (fewer than 4 leases and at least one shard ready or orphan-resumable) |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
-| Kupo policy catalog window | **2M slots** (`POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg) | Last `sync-asset` in window → next `sync-policy` window or handoff |
+| Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, **bisect** window and re-enqueue halves | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
-| Kupo venue listings window | **2M slots** (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue batched `scan-listing` (12 matches/msg, parallel fan-out) | Last worker → next window or step |
+| Kupo venue listings window | **1M slots** default (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue batched `scan-listing` (12 matches/msg). On timeout, **bisect** and re-enqueue | Last worker → next window or step |
 | Kupo venue listing batch | **Up to 12 matches** | Skip if listing doc has current `runId`; else decode + persist (datum concurrency 8) | Decrement `marketWindow.pending` once per batch |
 | Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
 | Kupo venue activity window | **2M slots** spent | Enqueue `scan-activity-tx` per spend tx | Last worker → next window or address |
@@ -186,7 +186,7 @@ Does **not** fetch blockchain lists itself — it only chooses the next policy a
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** window fetch (2M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. |
+| **Chain reads** | **Kupo** window fetch (default 1M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. Timeout → bisect window. |
 | **DB reads** | Collection, batch asset metas, `fetchPolicyAssetRows` completeness, open `catalogWindow` recovery |
 | **DB writes** | `collections/*` cursor/etag/`assetsComplete`, `catalogWindow.pending`; failures → `indexSyncFailures` |
 | **Enqueues** | Batched **`sync-asset`** (12 units/msg); next window or `handoffPolicy` when window + completeness gates pass |
@@ -327,7 +327,7 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** unspent matches at one script address, 2M-slot window |
+| **Chain reads** | **Kupo** unspent matches at one script address, default 1M-slot window (bisect on timeout) |
 | **DB reads** | Market run, open `marketWindow` on discover address |
 | **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
 | **Enqueues** | Batched **`scan-listing`** (12 matches/msg, up to 32 parallel sends); `pending` = batch count; advance when pending = 0 |
@@ -355,7 +355,7 @@ When a listings window completes (`advanceListingsWindow` after the last `scan-l
 | ----- | ------- |
 | `durationMs` | Wall time from `marketWindow.startedAt` (fan-out) through cursor advance |
 | `detail.address` | Truncated script address |
-| `detail.cursorFrom` / `cursorTo` | 2M-slot window bounds (`createdAfter` / `createdBefore`) |
+| `detail.cursorFrom` / `cursorTo` | Slot window bounds (`createdAfter` / `createdBefore`; default 1M span) |
 | `detail.matchCount` | Kupo unspent matches in the window |
 | `detail.batches` | `scan-listing` batch count enqueued |
 
@@ -474,7 +474,7 @@ flowchart LR
 
 Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill). Legacy failure rows missing `policyShard` are handled at runtime by `fetchRetryableFailures` global fallback; `backfillSyncFailurePolicyShards` remains in [`firebase.ts`](../packages/indexer/src/firebase.ts) for one-off ops only (not a committed CLI).
 
-**Env:** `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
+**Env:** `KUPO_SLOT_WINDOW` (1_000_000), `KUPO_MIN_SLOT_WINDOW` (250_000), `KUPO_MATCH_TIMEOUT_MS` (22_000), `KUPO_TIMEOUT_MAX_RETRIES` (1), `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
 
 ---
 

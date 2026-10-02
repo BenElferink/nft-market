@@ -9,10 +9,35 @@ export const POLICY_SHARD_COUNT = 4;
 /** How many watch addresses may walk Kupo at once (listings, sales, activity). */
 export const MARKET_PARALLEL = 2;
 
-/** Slot span of one discover or market message. Small enough to finish before the function timeout. */
-export const DISCOVER_SLOT_WINDOW = 2_000_000;
-export const MARKET_SLOT_WINDOW = DISCOVER_SLOT_WINDOW;
-export const POLICY_SLOT_WINDOW = 2_000_000;
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** Slot span of one Kupo window fetch. Override via `KUPO_SLOT_WINDOW` (default 1M — fits ~22s match budget under 60s Vercel limit). */
+export const KUPO_SLOT_WINDOW = envInt("KUPO_SLOT_WINDOW", 1_000_000);
+/** Do not bisect below this span (four bisects from default 1M). */
+export const KUPO_MIN_SLOT_WINDOW = envInt("KUPO_MIN_SLOT_WINDOW", 250_000);
+
+export const DISCOVER_SLOT_WINDOW = KUPO_SLOT_WINDOW;
+export const MARKET_SLOT_WINDOW = KUPO_SLOT_WINDOW;
+export const POLICY_SLOT_WINDOW = KUPO_SLOT_WINDOW;
+
+/** Split an oversized slot window in half for retry after Kupo timeout. */
+export function bisectSlotWindow(
+  createdAfter: number,
+  createdBefore: number,
+): Array<[number, number]> | null {
+  const span = createdBefore - createdAfter;
+  if (span <= KUPO_MIN_SLOT_WINDOW * 2) return null;
+  const mid = createdAfter + Math.floor(span / 2);
+  return [
+    [createdAfter, mid],
+    [mid, createdBefore],
+  ];
+}
 
 export const LEASE_MS = 3 * 60_000;
 /** Release a venue lease when cursor/window progress stalls longer than four renewals. */
@@ -34,12 +59,6 @@ export function shardIdleMs(activeLeases: number): number {
 export const SCAN_LISTING_BATCH_SIZE = 12;
 /** Datum resolution concurrency inside a batched scan-listing worker. */
 export const SCAN_LISTING_CONCURRENCY = 8;
-function envInt(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw == null || raw === "") return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
 
 /** Parallel Vercel Queue sends when fanning out window workers. Override via `FANOUT_CONCURRENCY`. */
 export const FANOUT_CONCURRENCY = envInt("FANOUT_CONCURRENCY", 32);

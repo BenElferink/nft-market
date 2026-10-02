@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   advanceDiscover,
   advanceMarket,
+  bisectSlotWindow,
   claimDiscover,
   claimMarketIndependent,
   claimMarketsParallel,
@@ -12,6 +13,8 @@ import {
   ensureMarketAddresses,
   FILL_DELAY_MS,
   indexerTopic,
+  KUPO_MIN_SLOT_WINDOW,
+  KUPO_SLOT_WINDOW,
   MARKET_PARALLEL,
   marketIndexerAtCapacity,
   marketIndexerInProcess,
@@ -24,6 +27,21 @@ import {
 describe("fill delays", () => {
   it("uses one 60s filler interval for chain and market", () => {
     expect(FILL_DELAY_MS).toBe(60_000);
+  });
+});
+
+describe("Kupo slot windows", () => {
+  it("defaults to 1M slots per window", () => {
+    expect(KUPO_SLOT_WINDOW).toBe(1_000_000);
+  });
+
+  it("bisects oversized windows until min span", () => {
+    const halves = bisectSlotWindow(1, 1 + KUPO_SLOT_WINDOW)!;
+    expect(halves).toEqual([
+      [1, 500_001],
+      [500_001, 1_000_001],
+    ]);
+    expect(bisectSlotWindow(1, 1 + KUPO_MIN_SLOT_WINDOW * 2)).toBeNull();
   });
 });
 

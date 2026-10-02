@@ -126,6 +126,7 @@ import { preferMetadata } from "./tx-metadata.ts";
 import {
   fetchMatches,
   fetchSpentWindow,
+  isRetryableKupoError,
   kupoAssetKey,
   kupoPolicyPattern,
   kupoSpentSupported,
@@ -157,6 +158,7 @@ import {
   type TxOutput,
 } from "./market-activity.ts";
 import {
+  bisectSlotWindow,
   CHAIN_QUEUE_GENERATION,
   FILL_DELAY_MS,
   MARKET_QUEUE_GENERATION,
@@ -222,6 +224,7 @@ export type IndexerJob =
       runId: string;
       policyId: string;
       createdAfter?: number;
+      createdBefore?: number;
       shard?: PolicyShard;
       forceRefresh?: boolean;
       /** UI resync: chain policy walk then per-policy market replay. */
@@ -257,7 +260,15 @@ export type IndexerJob =
       cursor?: number;
       cronFlow?: boolean;
     }
-  | { type: "scan-listings"; chain: ChainId; runId: string; address: string; createdAfter?: number; cronFlow?: boolean }
+  | {
+      type: "scan-listings";
+      chain: ChainId;
+      runId: string;
+      address: string;
+      createdAfter?: number;
+      createdBefore?: number;
+      cronFlow?: boolean;
+    }
   | {
       type: "scan-listing";
       chain: ChainId;
@@ -486,6 +497,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       runId: row.runId,
       policyId: row.policyId.toLowerCase(),
       ...(optionalSlot(row.createdAfter) != null ? { createdAfter: optionalSlot(row.createdAfter) } : {}),
+      ...(optionalSlot(row.createdBefore) != null ? { createdBefore: optionalSlot(row.createdBefore) } : {}),
       ...(parseShard(row.shard) != null ? { shard: parseShard(row.shard) } : {}),
       ...(row.forceRefresh === true ? { forceRefresh: true } : {}),
       ...(row.resyncMarket === true ? { resyncMarket: true } : {}),
@@ -638,6 +650,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
   }
   if (typeof row.address !== "string" || !row.address) return null;
   const createdAfter = optionalSlot(row.createdAfter);
+  const createdBefore = optionalSlot(row.createdBefore);
   if (row.type === "scan-listings") {
     return {
       type: "scan-listings",
@@ -645,6 +658,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       runId: row.runId,
       address: row.address,
       ...(createdAfter != null ? { createdAfter } : {}),
+      ...(createdBefore != null ? { createdBefore } : {}),
       ...cronFlow,
     };
   }
@@ -1517,7 +1531,7 @@ async function syncPolicy(
     return recoverCatalogAssetWindow(cfg, bfCfg, job, ctx, openWindow, enqueue);
   }
   const createdAfter = job.createdAfter ?? existing?.catalogCursorSlot ?? 0;
-  const createdBefore = createdAfter + POLICY_SLOT_WINDOW;
+  const windowEnd = job.createdBefore ?? createdAfter + POLICY_SLOT_WINDOW;
   const etag = job.forceRefresh ? undefined : createdAfter === 0 ? existing?.catalogEtag : undefined;
   let page: Awaited<ReturnType<typeof fetchMatches>>;
   try {
@@ -1527,11 +1541,35 @@ async function syncPolicy(
       {
         unspent: true,
         createdAfter: createdAfter || undefined,
-        createdBefore,
+        createdBefore: windowEnd,
       },
       etag,
     );
   } catch (error) {
+    const halves = bisectSlotWindow(createdAfter, windowEnd);
+    if (halves && isRetryableKupoError(error)) {
+      let queued = 0;
+      for (const [from, to] of halves) {
+        await enqueue(
+          withCronFlow(
+            {
+              type: "sync-policy",
+              chain,
+              runId: job.runId,
+              policyId: job.policyId,
+              shard,
+              createdAfter: from,
+              createdBefore: to,
+              ...(job.resyncMarket ? { resyncMarket: true } : {}),
+            },
+            job.cronFlow,
+          ),
+          { idempotencyKey: `pol:${chain}:${job.policyId}:${from}:${to}` },
+        );
+        queued += 1;
+      }
+      return { type: "sync-policy", runId: job.runId, assets: 0, queued };
+    }
     const classified = classifySyncError(error);
     const reason =
       classified.reason === "kupo_request_failed" ||
@@ -1544,12 +1582,12 @@ async function syncPolicy(
       chain,
       pipeline: "chain",
       entityType: "policy_window",
-      entityKey: policyWindowEntityKey(job.policyId, createdAfter, createdBefore),
+      entityKey: policyWindowEntityKey(job.policyId, createdAfter, windowEnd),
       reason,
       message: classified.message,
       policyId: job.policyId,
       runId: job.runId,
-      window: { createdAfter, createdBefore },
+      window: { createdAfter, createdBefore: windowEnd },
       pipelineHint,
     });
     return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
@@ -1600,7 +1638,7 @@ async function syncPolicy(
     );
     return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
   }
-  return fanOutPolicyWindow(cfg, ctx, createdAfter, createdBefore, page, enqueue);
+  return fanOutPolicyWindow(cfg, ctx, createdAfter, windowEnd, page, enqueue);
 }
 
 type ResolvedSyncAssetMatch = {
@@ -1614,6 +1652,7 @@ async function resolveSyncAssetMatch(
   cfg: KupoConfig,
   unit: string,
   item: SyncAssetItem,
+  window?: { createdAfter: number; createdBefore: number },
 ): Promise<ResolvedSyncAssetMatch | null> {
   if (item.match) {
     const match = kupoMatchFromSyncRef(item.match);
@@ -1625,7 +1664,15 @@ async function resolveSyncAssetMatch(
       ...(item.match.slot != null ? { createdAtSlot: item.match.slot } : {}),
     };
   }
-  const page = await fetchMatches(cfg, kupoAssetKey(unit), { unspent: true });
+  const page = await fetchMatches(cfg, kupoAssetKey(unit), {
+    unspent: true,
+    ...(window
+      ? {
+          createdAfter: window.createdAfter || undefined,
+          createdBefore: window.createdBefore,
+        }
+      : {}),
+  });
   const match = findMatchForUnit(unit, page.matches);
   if (!match) return null;
   const sibling = findCip68ReferenceMatch(unit, page.matches);
@@ -1676,7 +1723,10 @@ async function syncOneAsset(
       await resolveSyncFailure(chain, "chain", "asset", unit, job.policyId);
       return { written: 0, failed: false };
     }
-    const resolved = await resolveSyncAssetMatch(cfg, unit, item);
+    const resolved = await resolveSyncAssetMatch(cfg, unit, item, {
+      createdAfter: job.createdAfter,
+      createdBefore: job.createdBefore,
+    });
     if (!resolved) {
       const { pipelineHint } = syncErrorHint("kupo_no_quantity");
       await recordSyncFailure({

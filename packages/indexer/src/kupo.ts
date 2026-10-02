@@ -38,11 +38,23 @@ export type KupoMatchQuery = {
 };
 
 const HEALTH_MS = 15_000;
-const MATCH_MS = 40_000;
 const DATUM_MS = 15_000;
 const MIN_SLOT = 1;
 /** Initial try plus one retry after each delay (1s, 2s, 4s, 8s). */
 export const KUPO_429_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000] as const;
+
+function envInt(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** Per-match HTTP timeout. Default 22s × ≤2 attempts stays under Vercel 60s function limit. */
+export const KUPO_MATCH_TIMEOUT_MS = envInt("KUPO_MATCH_TIMEOUT_MS", 22_000);
+const MATCH_MS = KUPO_MATCH_TIMEOUT_MS;
+/** Extra attempts after a timeout (0 = one try only; 1 = one retry). */
+const KUPO_TIMEOUT_MAX_RETRIES = envInt("KUPO_TIMEOUT_MAX_RETRIES", 1);
 
 let spentSupport: boolean | undefined;
 
@@ -200,8 +212,9 @@ async function kupoGetRaw(
   timeoutMs: number,
   extraHeaders?: Record<string, string>,
 ): Promise<Response> {
-  const maxAttempts = 1 + KUPO_429_RETRY_DELAYS_MS.length;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  const maxStatusAttempts = 1 + KUPO_429_RETRY_DELAYS_MS.length;
+  let timeoutAttempts = 0;
+  for (let attempt = 0; attempt < maxStatusAttempts; attempt += 1) {
     if (attempt > 0) await sleepMs(KUPO_429_RETRY_DELAYS_MS[attempt - 1]!);
     try {
       const res = await fetch(`${cfg.baseUrl}${path}`, {
@@ -209,10 +222,15 @@ async function kupoGetRaw(
         cache: "no-store",
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (isKupoRetryStatus(res.status) && attempt < maxAttempts - 1) continue;
+      if (isKupoRetryStatus(res.status) && attempt < maxStatusAttempts - 1) continue;
       return res;
     } catch (err) {
-      if (attempt < maxAttempts - 1 && isTimeoutLike(err)) continue;
+      if (isTimeoutLike(err)) {
+        timeoutAttempts += 1;
+        if (timeoutAttempts <= KUPO_TIMEOUT_MAX_RETRIES && attempt < maxStatusAttempts - 1) {
+          continue;
+        }
+      }
       throw err;
     }
   }

@@ -59,6 +59,7 @@ import {
 } from "./sync-errors.ts";
 import {
   fetchMatches,
+  isRetryableKupoError,
   fetchSpentWindow,
   kupoSpentSupported,
   kupoTipSlot,
@@ -79,6 +80,7 @@ import { emitIndexerTiming } from "./indexer-timing.ts";
 import { deleteStaleListingsIfAbsent } from "./market-listings.ts";
 import { deleteStaleOffersIfAbsent } from "./market-offers.ts";
 import {
+  bisectSlotWindow,
   FANOUT_CONCURRENCY,
   listingWindowBatchCount,
   MARKET_QUEUE_GENERATION,
@@ -981,6 +983,7 @@ type ScanListingsJob = {
   runId: string;
   address: string;
   createdAfter?: number;
+  createdBefore?: number;
   cronFlow?: boolean;
 };
 
@@ -1129,19 +1132,46 @@ export async function runScanListings(
       cronFlow: job.cronFlow,
     }, openWindow, enqueue, "listings");
   }
-  const createdBefore = createdAfter + MARKET_SLOT_WINDOW;
+  const windowEnd = job.createdBefore ?? createdAfter + MARKET_SLOT_WINDOW;
   const kupoStart = Date.now();
-  const page = await fetchMatches(cfg, job.address, {
-    unspent: true,
-    createdAfter,
-    createdBefore,
-  });
+  let page: Awaited<ReturnType<typeof fetchMatches>>;
+  try {
+    page = await fetchMatches(cfg, job.address, {
+      unspent: true,
+      createdAfter,
+      createdBefore: windowEnd,
+    });
+  } catch (error) {
+    const halves = bisectSlotWindow(createdAfter, windowEnd);
+    if (halves && isRetryableKupoError(error)) {
+      let queued = 0;
+      for (const [from, to] of halves) {
+        await enqueue(
+          withCronFlow(
+            {
+              type: "scan-listings",
+              chain: job.chain,
+              runId: job.runId,
+              address: job.address,
+              createdAfter: from,
+              createdBefore: to,
+            },
+            job.cronFlow,
+          ),
+          { idempotencyKey: `listings:${job.chain}:${job.address}:${from}:${to}` },
+        );
+        queued += 1;
+      }
+      return { type: "scan-listings", runId: job.runId, queued };
+    }
+    throw error;
+  }
   const kupoFetchMs = Date.now() - kupoStart;
   const result = await fanOutListingsWindow(
     cfg,
     { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
     createdAfter,
-    createdBefore,
+    windowEnd,
     page.matches,
     enqueue,
   );
