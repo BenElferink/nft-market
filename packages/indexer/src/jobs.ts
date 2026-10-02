@@ -768,15 +768,16 @@ async function startChainRun(
   if (!chainIndexerReady(chain)) return { type: "chain-start", queued: 0 };
   if (chain !== "cardano") return { type: "chain-start", queued: 0 };
   const now = Date.now();
+  const current = await fetchChainRun(chain);
   if (cronFlow && (await isChainIndexerInProcess(chain, now))) {
+    const skipRunId = generationRunId(current, CHAIN_QUEUE_GENERATION) ?? current?.runId;
     const bucket = Math.floor(now / FILL_DELAY_MS);
     await enqueue(
       withCronFlow({ type: "chain-start", chain }, cronFlow),
       { idempotencyKey: `chain-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_MS / 1000 },
     );
-    return { type: "chain-start", queued: 1 };
+    return { type: "chain-start", runId: skipRunId, queued: 1 };
   }
-  const current = await fetchChainRun(chain);
   const bound = generationRunId(current, CHAIN_QUEUE_GENERATION);
   const runId = bound ?? `${chain}-chain-${Date.now()}`;
   if (cronFlow) {
