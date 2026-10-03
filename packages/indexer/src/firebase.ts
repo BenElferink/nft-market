@@ -14,6 +14,7 @@ import {
 import {
   failureBlocksWindowAdvance,
   mergeSyncFailureRecord,
+  parkedGapReady,
   SYNC_FAILURE_MAX_ATTEMPTS,
   syncFailureDocId,
   type RecordSyncFailureInput,
@@ -66,6 +67,7 @@ import {
   releaseMarketStallsFromState,
   restartMarketIfIdle,
   shardScanStart,
+  shouldRenewLease,
   type MarketStallReport,
 } from "./schedule.ts";
 import { marketWatchAddresses } from "./config.ts";
@@ -222,6 +224,8 @@ export type HomeStats = {
   collectionBidCount: number;
   /** Total live listings in Firestore for this rollup scope. */
   listingCount: number;
+  /** Live sales docs included in the last rollup. Used to skip an unchanged rebuild. */
+  saleCount?: number;
   /** NFT collections indexed for this rollup scope. */
   collectionCount: number;
   offerTvlLovelace: string;
@@ -634,10 +638,9 @@ export async function fetchCollectionsWithIndexedAssets(): Promise<CollectionRec
     return snap.docs.map((doc) =>
       collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>),
     );
-  } catch {
-    return (await fetchCollections()).filter(
-      (row) => (row.onChainAssetCount ?? row.assetCount ?? 0) > 0,
-    );
+  } catch (error) {
+    console.warn("[indexer] indexed collection query failed", error);
+    return [];
   }
 }
 
@@ -693,6 +696,7 @@ function collectionFromData(
     lastSyncedAt: data?.lastSyncedAt,
     syncStatus: data?.syncStatus,
     catalogRetryableErrors: data?.catalogRetryableErrors,
+    catalogGapParked: data?.catalogGapParked,
   };
 }
 
@@ -816,6 +820,7 @@ function syncFailureFromDoc(id: string, data: Record<string, unknown> | undefine
       }
       return {};
     })(),
+    ...(typeof data.resumePage === "number" ? { resumePage: data.resumePage } : {}),
     ...(typeof data.pipelineHint === "string" ? { pipelineHint: data.pipelineHint } : {}),
     ...(typeof data.resolvedAt === "number" ? { resolvedAt: data.resolvedAt } : {}),
     ...(data.matchRef && typeof data.matchRef === "object"
@@ -840,7 +845,11 @@ export async function recordSyncFailure(input: RecordSyncFailureInput): Promise<
     const next = mergeSyncFailureRecord(existing, input);
     tx.set(ref, next);
   });
-  if (input.pipeline === "chain" && input.entityType === "asset" && input.policyId) {
+  if (
+    input.pipeline === "chain" &&
+    input.policyId &&
+    (input.entityType === "asset" || input.entityType === "policy_window")
+  ) {
     await refreshPolicySyncFailureCounter(input.policyId, input.chain);
   }
 }
@@ -860,7 +869,7 @@ export async function resolveSyncFailure(
   const snap = await ref.get();
   if (!snap.exists) return;
   await ref.delete();
-  if (pipeline === "chain" && entityType === "asset" && policyId) {
+  if (pipeline === "chain" && policyId && (entityType === "asset" || entityType === "policy_window")) {
     await refreshPolicySyncFailureCounter(policyId, chain);
   }
 }
@@ -911,7 +920,10 @@ export async function fetchRetryableFailures(
   const deferred: IndexSyncFailure[] = [];
   for (const doc of snap.docs) {
     const row = syncFailureFromDoc(doc.id, doc.data());
-    if (!row || !row.retryable || row.attempts >= maxAttempts) continue;
+    if (!row || !row.retryable) continue;
+    if (row.reason === "policy_window_parked") {
+      if (!parkedGapReady(row)) continue;
+    } else if (row.attempts >= maxAttempts) continue;
     if (shardFilter && row.policyId && !shardFilter.has(policyShard(row.policyId))) continue;
     if (venueSet) {
       if (row.venueAddress && venueSet.has(row.venueAddress)) {
@@ -1105,7 +1117,30 @@ export async function refreshPolicySyncFailureCounter(policyId: string, chain?: 
   await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
     count > 0
       ? { catalogRetryableErrors: count, assetsComplete: false, updatedAt: Date.now() }
-      : { catalogRetryableErrors: FieldValue.delete(), updatedAt: Date.now() },
+      : {
+          catalogRetryableErrors: FieldValue.delete(),
+          catalogGapParked: FieldValue.delete(),
+          updatedAt: Date.now(),
+        },
+    { merge: true },
+  );
+}
+
+export async function setCatalogGapParked(
+  policyId: string,
+  chain: ChainId,
+  parked: boolean,
+): Promise<void> {
+  const db = await firestore();
+  if (!db) return;
+  const desk = resolveChain(chain);
+  const { FieldValue } = await import("firebase-admin/firestore");
+  await db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId)).set(
+    {
+      catalogGapParked: parked ? true : FieldValue.delete(),
+      ...(parked ? { assetsComplete: false } : {}),
+      updatedAt: Date.now(),
+    },
     { merge: true },
   );
 }
@@ -2352,6 +2387,31 @@ export async function fetchCollectionPage(
   }
 }
 
+/** Policies explicitly marked incomplete. Skips the ~200k empty script stubs. */
+export async function fetchCollectionsNeedingSync(
+  afterPolicyId: string | undefined,
+  limit: number,
+  chain?: ChainId,
+): Promise<CollectionRecord[]> {
+  const db = await firestore();
+  if (!db) return [];
+  const desk = chain ? resolveChain(chain) : undefined;
+  const after = afterPolicyId ? catalogLocalId(afterPolicyId) : undefined;
+  try {
+    let query = db.collection(COLLECTIONS).where("assetsComplete", "==", false);
+    if (desk) query = query.where("chain", "==", desk);
+    query = query.orderBy("policyId").limit(limit);
+    if (after) query = query.startAfter(after);
+    const snap = await query.get();
+    return snap.docs.map((doc) =>
+      collectionFromData(doc.id, doc.data() as Partial<CollectionRecord>),
+    );
+  } catch (error) {
+    console.warn("[indexer] needing-sync query failed", error);
+    return [];
+  }
+}
+
 async function writeIndexDoc(
   kind: IndexStateKind,
   chain: ChainId,
@@ -2709,6 +2769,8 @@ export type MintDiscoverState = {
   phase: MintDiscoverPhase;
   nativeOffset: number;
   plutusOffset: number;
+  nativeHighWater?: number;
+  plutusHighWater?: number;
 };
 
 function parseMintDiscoverPhase(value: unknown): MintDiscoverPhase | undefined {
@@ -2721,14 +2783,21 @@ function parseMintDiscoverOffset(value: unknown): number {
 
 function mintDiscoverStateFromDoc(data: Record<string, unknown> | undefined): MintDiscoverState {
   const phase = parseMintDiscoverPhase(data?.phase);
+  const nativeHighWater = parseMintDiscoverOffset(data?.nativeHighWater);
+  const plutusHighWater = parseMintDiscoverOffset(data?.plutusHighWater);
+  const high = {
+    ...(nativeHighWater > 0 ? { nativeHighWater } : {}),
+    ...(plutusHighWater > 0 ? { plutusHighWater } : {}),
+  };
   if (phase) {
     return {
       phase,
       nativeOffset: parseMintDiscoverOffset(data?.nativeOffset),
       plutusOffset: parseMintDiscoverOffset(data?.plutusOffset),
+      ...high,
     };
   }
-  return { phase: "native", nativeOffset: 0, plutusOffset: 0 };
+  return { phase: "native", nativeOffset: 0, plutusOffset: 0, ...high };
 }
 
 export async function fetchMintDiscoverState(chain: ChainId): Promise<MintDiscoverState> {
@@ -2738,18 +2807,33 @@ export async function fetchMintDiscoverState(chain: ChainId): Promise<MintDiscov
   return mintDiscoverStateFromDoc(snap.data() as Record<string, unknown> | undefined);
 }
 
-export async function persistMintDiscoverState(chain: ChainId, state: MintDiscoverState): Promise<void> {
+export async function persistMintDiscoverState(
+  chain: ChainId,
+  proposed: MintDiscoverState,
+): Promise<{ applied: boolean; state: MintDiscoverState }> {
   const db = await firestore();
-  if (!db) return;
-  await db.collection(INDEX).doc(mintDiscoverDoc(chain)).set(
-    {
-      phase: state.phase,
-      nativeOffset: state.nativeOffset,
-      plutusOffset: state.plutusOffset,
-      updatedAt: Date.now(),
-    },
-    { merge: true },
-  );
+  if (!db) return { applied: true, state: proposed };
+  const { applyMintDiscoverProposal } = await import("./mint-discover.ts");
+  const ref = db.collection(INDEX).doc(mintDiscoverDoc(chain));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const stored = mintDiscoverStateFromDoc(snap.data() as Record<string, unknown> | undefined);
+    const next = applyMintDiscoverProposal(stored, proposed);
+    if (!next) return { applied: false, state: stored };
+    tx.set(
+      ref,
+      {
+        phase: next.phase,
+        nativeOffset: next.nativeOffset,
+        plutusOffset: next.plutusOffset,
+        nativeHighWater: next.nativeHighWater ?? 0,
+        plutusHighWater: next.plutusHighWater ?? 0,
+        updatedAt: Date.now(),
+      },
+      { merge: true },
+    );
+    return { applied: true, state: next };
+  });
 }
 
 function shardDoc(chain: ChainId) {
@@ -2843,6 +2927,9 @@ export async function beginDiscoverCursor(
   >(chain, (map) => {
     const row = map[address];
     if (row?.cursor === cursor) {
+      if (!shouldRenewLease(row.leaseUntil, now)) {
+        return { map, result: { status: "owned" as const } };
+      }
       return {
         map: { ...map, [address]: { ...row, leaseUntil: now + LEASE_MS } },
         result: { status: "owned" as const },
@@ -3098,6 +3185,9 @@ export async function beginMarketCursor(
       return { map, result: { status: "stale" as const } };
     }
     if (row.market === kind && row.marketCursor === cursor) {
+      if (!shouldRenewLease(row.marketLeaseUntil, now)) {
+        return { map, result: { status: "owned" as const } };
+      }
       return {
         map: {
           ...map,

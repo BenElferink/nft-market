@@ -4,6 +4,11 @@ import {
   emptyMintDiscoverState,
   mintDiscoverCursorKey,
   MINT_DISCOVER_PAGE,
+  applyMintDiscoverProposal,
+  jumpMintDiscoverToHighWater,
+  mintDiscoverBelowHighWater,
+  mintDiscoverJobIsStale,
+  mintDiscoverWriteAllowed,
   nextMintDiscoverState,
   policiesFromScriptList,
   shouldSelfChainDiscover,
@@ -65,6 +70,52 @@ describe("nextMintDiscoverState", () => {
     expect(
       nextMintDiscoverState({ phase: "plutus", nativeOffset: 0, plutusOffset: 2000 }, 1000),
     ).toEqual({ phase: "plutus", nativeOffset: 0, plutusOffset: 3000 });
+  });
+});
+
+describe("mint discover cursor", () => {
+  const base = { phase: "native" as const, nativeOffset: 1000, plutusOffset: 0 };
+
+  it("rejects a rewind and accepts a forward step", () => {
+    expect(mintDiscoverWriteAllowed(base, { ...base, nativeOffset: 500 })).toBe(false);
+    expect(mintDiscoverWriteAllowed(base, { ...base, nativeOffset: 1500 })).toBe(true);
+  });
+
+  it("records high water when plutus wraps, without dropping it", () => {
+    const stored = {
+      phase: "plutus" as const,
+      nativeOffset: 170_000,
+      plutusOffset: 40_000,
+    };
+    const next = applyMintDiscoverProposal(stored, emptyMintDiscoverState());
+    expect(next).toMatchObject({
+      phase: "native",
+      nativeOffset: 0,
+      plutusOffset: 0,
+      nativeHighWater: 170_000,
+      plutusHighWater: 40_000,
+    });
+  });
+
+  it("treats an older in-flight page as stale", () => {
+    expect(
+      mintDiscoverJobIsStale(
+        { phase: "native", nativeOffset: 170_000, plutusOffset: 0 },
+        { phase: "native", nativeOffset: 40_000, plutusOffset: 0 },
+      ),
+    ).toBe(true);
+  });
+
+  it("jumps a wrapped cursor to the high water", () => {
+    const state = {
+      phase: "native" as const,
+      nativeOffset: 0,
+      plutusOffset: 0,
+      nativeHighWater: 170_000,
+      plutusHighWater: 40_000,
+    };
+    expect(mintDiscoverBelowHighWater(state)).toBe(true);
+    expect(jumpMintDiscoverToHighWater(state).nativeOffset).toBe(170_000);
   });
 });
 

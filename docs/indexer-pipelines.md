@@ -22,10 +22,12 @@ flowchart TB
   subgraph qChain [chain-indexer queues]
     QD["chain-indexer-discover"]
     QP["chain-indexer-policy"]
+    QA["chain-indexer-asset"]
   end
 
-  subgraph qMarket [market-indexer queue]
+  subgraph qMarket [market-indexer queues]
     QM["market-indexer"]
+    QI["market-indexer-item"]
   end
 
   subgraph chain [Blockchain APIs]
@@ -53,7 +55,10 @@ flowchart TB
   QD --> KOIOS
   QP --> KUPO
   QP --> KOIOS
+  QA --> KUPO
+  QA --> KOIOS
   QM --> KUPO
+  QI --> KUPO
   QM --> BF
 
   QD --> RUN
@@ -64,6 +69,8 @@ flowchart TB
   QP --> SHARD
   QP --> CAT
   QP --> FAIL
+  QA --> CAT
+  QA --> FAIL
   QM --> RUN
   QM --> DISC
   QM --> CUR
@@ -75,8 +82,8 @@ flowchart TB
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
-| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards leased **or** all in idle cooldown |
-| **Market** | Daily (`0 0 * * *`) | `market-indexer` | `index/{chain}-market-run` | **2** watch addresses leased at a time (`MARKET_PARALLEL`); **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
+| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards leased **or** all in idle cooldown |
+| **Market** | Daily (`0 0 * * *`) | `market-indexer`, `market-indexer-item` | `index/{chain}-market-run` | **2** watch addresses leased at a time (`MARKET_PARALLEL`); **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
 
@@ -88,19 +95,19 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `native_script_list` / `plutus_script_list` | 500 rows (`MINT_DISCOVER_PAGE`) | Extract policy ids from `script_hash`, stub collections | `discover-mints` at next phase offset **only when `canEnqueueDiscover`** (fewer than 4 leases and at least one shard ready or orphan-resumable) |
-| Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) | Pick one policy needing sync | `refresh-policies` seek or `sync-policy` |
-| Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, **bisect** window and re-enqueue halves | Last `sync-asset` in window → next `sync-policy` window or handoff |
+| Koios `native_script_list` / `plutus_script_list` | 500 rows (`MINT_DISCOVER_PAGE`); **1000** on the tail past a recorded high water | Extract policy ids from `script_hash`, stub collections. Offsets below the high water are jumped in one write (no Koios, no stub reads) | `discover-mints` at the next forward offset **only when the CAS write applies** and `canEnqueueDiscover` |
+| Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) with `assetsComplete == false` | Pick one policy needing sync. Parked gaps (`catalogGapParked`) are skipped so the shard can move on | `refresh-policies` seek or `sync-policy` |
+| Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, retry the first **250k** slice, then halve down to **16k**. A span that still times out at the floor is **parked** — `catalogCursorSlot` does not move | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
-| Kupo venue listings window | **1M slots** default (`MARKET_SLOT_WINDOW`) | Fetch matches; enqueue batched `scan-listing` (12 matches/msg). On timeout, **bisect** and re-enqueue | Last worker → next window or step |
+| Kupo venue listings window | **1M slots** default (`MARKET_SLOT_WINDOW`); empty windows double up to **8M**, a non-empty window shrinks back to 1M | Fetch matches; enqueue batched `scan-listing` (12 matches/msg). On timeout, retry one narrower slice (250k, then halves to 16k) | Last worker → next window or step |
 | Kupo venue listing batch | **Up to 12 matches** | Skip if listing doc has current `runId`; else decode + persist (datum concurrency 8) | Decrement `marketWindow.pending` once per batch |
 | Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
 | Kupo venue activity window | **2M slots** spent | Enqueue `scan-activity-tx` per spend tx | Last worker → next window or address |
 | Blockfrost sales fallback | 25 txs (`scanHistoricPage`) | Walk tx inputs for sales | Re-enqueue sales step |
 
-Kupo returns **all matches for the slot window in one HTTP response** (no Kupo-side page cursor inside a window). Slot windows are split across **`sync-policy` deliveries**; assets inside a window fan out to **`sync-asset`** on `chain-indexer-policy`.
+Kupo returns **all matches for the slot window in one HTTP response** (no Kupo-side page cursor inside a window). Slot windows are split across **`sync-policy` deliveries**; assets inside a window fan out to **`sync-asset`** on `chain-indexer-asset`.
 
-Both pipelines fan out window fetches to per-item workers on the same queue topic (`chain-indexer-policy` / `market-indexer`).
+Coordinators (`chain-indexer-discover`, `chain-indexer-policy`, `market-indexer`) run with `maxDuration` **150s**. Item workers (`chain-indexer-asset`, `market-indexer-item`) stay at **60s** so a backlog of asset or listing messages cannot stall the next window.
 
 ---
 
@@ -113,6 +120,7 @@ sequenceDiagram
   participant Cron as chain-index cron
   participant QD as chain-indexer-discover
   participant QP as chain-indexer-policy
+  participant QA as chain-indexer-asset
 
   Note over Cron: Vercel cron daily 00:00 UTC
   Cron->>Cron: isChainIndexerInProcess?
@@ -122,24 +130,24 @@ sequenceDiagram
     Cron->>QD: chain-start (cronFlow)
   end
 
-  Note over QD: filler chain-start every 15m between daily crons
+  Note over QD: filler chain-start every 60s while work is in flight, else 5m
   QD->>QD: isChainIndexerInProcess?
   alt shard lease held
-    QD-->>QD: skip start (no mint/seek, no filler)
+    QD-->>QD: schedule next chain-start (+60s)
   else idle
     QD->>QD: bind chain run
-    QD->>QD: discover-mints (Koios script-list cursor, skip if canEnqueueDiscover false)
+    QD->>QD: discover-mints (monotonic Koios cursor)
     QD->>QP: refresh-policies (per idle shard, max 4)
     QD->>QP: sync-retry-failures (gap-fill, per ready shard)
     QP->>QP: sync-policy (Kupo window)
-    QP->>QP: sync-asset × N (one per incomplete unit)
-    Note over QP: last asset advances window or handoff
+    QP->>QA: sync-asset × N (one batch per incomplete units)
+    Note over QA: last asset advances window or handoff
     QP->>QP: refresh-policies seek (next policy)
-    QD->>QD: schedule next chain-start (+15m)
+    QD->>QD: schedule next chain-start (+5m when nothing is leased)
   end
 ```
 
-The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **15 minutes** (`FILL_DELAY_SECONDS`) between cron fires; filler messages also skip when `cronFlow` and a shard lease is active.
+The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **60 seconds** while a shard lease or queued chain work is in flight, and every **5 minutes** when the pipeline is idle (`fillerDelayMs`). Filler messages still run the in-process check and only schedule the next tick when a lease is already held.
 
 ### Job reference
 
@@ -149,26 +157,26 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | --- | --- |
 | **Chain reads** | None |
 | **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover` (phase + offsets), `policyShardsReady` |
-| **DB writes** | `persistRun` / `bumpRun` on chain run (`cronFlow` only) |
+| **DB writes** | `persistRun` when a chain run is created. Idle ticks do not `bumpRun` |
 | **Enqueues** | `discover-mints` (unless `canEnqueueDiscover` false), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
 
 #### `discover-mints` → `chain-indexer-discover`
 
 | | |
 | --- | --- |
-| **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (`limit=1000`, phase-specific offset) — one page |
-| **DB reads** | `fetchChainRun`, `fetchCollectionsByIds` |
-| **DB writes** | `ensureCollections` (stubs), `persistMintDiscoverState`, `bumpRun` |
-| **Enqueues** | Next `discover-mints` if page length ≥ `MINT_DISCOVER_PAGE` **and** `canEnqueueDiscover`; up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
+| **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (500 rows, or 1000 once the offset is at or past the high water) — one page. A timeout throws; it is not treated as an empty page |
+| **DB reads** | `fetchChainRun`. `ensureCollections` reads stubs only on the incremental tail past `nativeHighWater` / `plutusHighWater` |
+| **DB writes** | `ensureCollections` (new stubs only), `persistMintDiscoverState` in a transaction that rejects a write unless the new offset is strictly ahead for that phase (or the plutus→native wrap). `bumpRun` only when the page is non-empty |
+| **Enqueues** | Next `discover-mints` only when the CAS write applied and the page was full **and** `canEnqueueDiscover`. A stale retry acks without enqueue. Up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
 
-Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
+Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0 and records `nativeHighWater` / `plutusHighWater` from the offsets just finished. The next cycle jumps straight to that high water. A retried older message cannot rewind the cursor. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
 
 #### `refresh-policies` → `chain-indexer-policy`
 
 | | |
 | --- | --- |
 | **Chain reads** | **Kupo** tip slot only (`kupoTipSlot`) |
-| **DB reads** | Policy shard state, up to **8 × 30** collection docs (`fetchCollectionPage`), held collection if lease active |
+| **DB reads** | Policy shard state, up to **8 × 30** collections with `assetsComplete == false` (`fetchCollectionsNeedingSync`, ordered by `policyId`), held collection if lease active |
 | **DB writes** | `claimPolicySync`, `idlePolicyShard` (15m sleep when any shard leased; 5m when all idle) |
 | **Enqueues** | Exactly **one** `sync-policy`, or `refresh-policies` seek |
 
@@ -186,14 +194,14 @@ Does **not** fetch blockchain lists itself — it only chooses the next policy a
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** window fetch (default 1M slots). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. Timeout → bisect down to 250k (`KUPO_MIN_SLOT_WINDOW`); after **5** failed attempts at a window, **skip** and advance cursor past it. |
+| **Chain reads** | **Kupo** window fetch (default 1M slots, match timeout **40s**). Optional `If-None-Match` → 304 (still validates stored `assets.complete`). **Kupo** tip when marking complete. Timeout → one narrower slice: the first **250k** when the span is wider, otherwise the first half, down to a **16k** floor (`KUPO_MIN_SLOT_WINDOW`). A span that still times out at that floor is parked (`policy_window_parked`). The cursor stays. After **30 minutes** gap-fill retries that exact span. A parked policy sets `catalogGapParked`, which keeps `assetsComplete` false and lets the shard seek another policy. One Blockfrost asset page (up to 5 pages) may enqueue `sync-asset` for that parked span only. |
 | **DB reads** | Collection, batch asset metas, `fetchPolicyAssetRows` completeness, open `catalogWindow` recovery |
 | **DB writes** | `collections/*` cursor/etag/`assetsComplete`, `catalogWindow.pending`; failures → `indexSyncFailures` |
 | **Enqueues** | Batched **`sync-asset`** (12 units/msg); next window or `handoffPolicy` when window + completeness gates pass |
 
 Does **not** resolve datums itself — fans out to workers.
 
-#### `sync-asset` → `chain-indexer-policy`
+#### `sync-asset` → `chain-indexer-asset`
 
 | | |
 | --- | --- |
@@ -259,6 +267,7 @@ flowchart LR
 sequenceDiagram
   participant Cron as market-index cron
   participant QM as market-indexer
+  participant QI as market-indexer-item
   participant FS as Firestore
 
   Note over Cron: Vercel cron daily 00:00 UTC
@@ -268,18 +277,18 @@ sequenceDiagram
   else slots available
     Cron->>QM: market-start (cronFlow)
   end
-  Note over QM: filler market-start every 60s between daily crons
+  Note over QM: filler market-start every 60s while a venue is leased, else 5m
   QM->>QM: claim up to MARKET_PARALLEL scan steps
   QM->>QM: market-retry-failures (gap-fill when below cap)
   QM->>QM: scan-listings | scan-sales | scan-activity (windows)
-  QM->>QM: scan-listing | scan-sale | scan-activity-tx (workers)
-  Note over QM: per address: listings then sales then activity
-  QM->>QM: rollup (home stats)
+  QM->>QI: scan-listing | scan-sale | scan-activity-tx (workers)
+  Note over QI: per address: listings then sales then activity
+  QM->>QM: rollup (home stats, skipped when counts are unchanged)
 ```
 
 The Vercel cron runs **once daily** at **00:00 UTC** (`0 0 * * *`). It **skips claiming new work** when any watch address holds an active `marketLeaseUntil` or has `marketWindow.pending > 0`. Idle venues sitting at `listings`/`sales`/`activity` without a lease do **not** block the filler.
 
-`market-start` also schedules itself every **60 seconds** (`MARKET_FILL_DELAY_SECONDS`) and enqueues **`rollup`** (~hourly idempotency bucket).
+`market-start` schedules itself every **60 seconds** while a market lease or open window is in flight, and every **5 minutes** when both venues are idle (`fillerDelayMs`). It enqueues **`rollup`** (~hourly idempotency bucket). At-capacity ticks do not `bumpRun`.
 
 ### Per-address state machine
 
@@ -327,13 +336,13 @@ Several venues may sit at `listings` (or other in-progress phases) in Firestore 
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** unspent matches at one script address, default 1M-slot window (bisect on timeout) |
+| **Chain reads** | **Kupo** unspent matches at one script address. Default 1M-slot window; an empty window doubles the next span up to 8M, and the first non-empty window shrinks it back to 1M. Timeout retries one narrower slice (250k, then halves to 16k) |
 | **DB reads** | Market run, open `marketWindow` on discover address |
 | **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
 | **Enqueues** | Batched **`scan-listing`** (12 matches/msg, up to 32 parallel sends); `pending` = batch count; advance when pending = 0 |
 | **Timing fields** | `kupoFetchMs`, `matchCount`, `fanOutMs`, `fanOutQueued` on coordinator result; **`market-listings-window`** event on advance (see below) |
 
-#### `scan-listing` → `market-indexer`
+#### `scan-listing` → `market-indexer-item`
 
 | | |
 | --- | --- |
@@ -363,13 +372,13 @@ When a listings window completes (`advanceListingsWindow` after the last `scan-l
 
 **Home rollup:** `index/home` is rebuilt by the hourly **`rollup`** job only (not on each listings window advance). Hero stats may lag by up to ~1 hour during active market indexing.
 
-#### `scan-sales` / `scan-sale` → `market-indexer`
+#### `scan-sales` → `market-indexer` / `scan-sale` → `market-indexer-item`
 
 Coordinator fetches spent window and enqueues **`scan-sale`** per match. Worker classifies sale (Kupo spend tx + outputs), persists `sales/*` and volume. Advance step runs **`recordSpendActivity`** for the full window; stale listings deleted on last sales window; stale offers only after Kupo confirms UTXO gone.
 
 Blockfrost fallback (`scanHistoricPage`) remains inline when Kupo spent is unsupported.
 
-#### `scan-activity` / `scan-activity-tx` → `market-indexer`
+#### `scan-activity` → `market-indexer` / `scan-activity-tx` → `market-indexer-item`
 
 Coordinator groups spent matches by spend tx and enqueues **`scan-activity-tx`**. Worker runs `spendObservation` + `eventsFromSpend` for one tx group.
 
@@ -378,8 +387,8 @@ Coordinator groups spent matches by spend tx and enqueues **`scan-activity-tx`**
 | | |
 | --- | --- |
 | **Chain reads** | None |
-| **DB reads** | Listings, offers, sales, collections (for home rollup) |
-| **DB writes** | `index/{chain}-home`, merged `index/home` stats |
+| **DB reads** | `count()` on listings, offers, and sales, plus the previous `index/{chain}-home`. When those three counts match the stored rollup, the job returns without a collection scan. Otherwise ranking uses `fetchCollectionsWithIndexedAssets` (`onChainAssetCount > 0`) — not a full `collections` scan |
+| **DB writes** | `index/{chain}-home` and merged `index/home` only when the counts changed. No empty `bumpRun` |
 
 #### `sync-market-policy` (on-demand / collection resync)
 
@@ -470,11 +479,11 @@ flowchart LR
 | Chain | `sync-asset`, `sync-policy` window fetch | `sync-retry-failures` from `chain-start` (24 assets/tick, per `policyShard`) |
 | Market | `scan-listing`, `scan-sale`, `scan-activity-tx` | `market-retry-failures` from `market-start` (16/tick, resume-first venues) |
 
-**Catalog complete:** `assetsComplete` needs zero retryable asset failures **and** every stored asset row `complete: true` (304 does not skip this). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
+**Catalog complete:** `assetsComplete` needs zero retryable failures **and** every stored asset row `complete: true` (304 does not skip this). A `policy_window_parked` row keeps the policy incomplete and does **not** advance `catalogCursorSlot`. Gap-fill retries that span after 30 minutes (`PARKED_GAP_RETRY_MS`). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
 
 Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Indexes in [`firestore.indexes.json`](../firestore.indexes.json) — deployed to `nft-market-b4008` (includes `policyShard` composites for chain gap-fill). Legacy failure rows missing `policyShard` are handled at runtime by `fetchRetryableFailures` global fallback; `backfillSyncFailurePolicyShards` remains in [`firebase.ts`](../packages/indexer/src/firebase.ts) for one-off ops only (not a committed CLI).
 
-**Env:** `KUPO_SLOT_WINDOW` (1_000_000), `KUPO_MIN_SLOT_WINDOW` (250_000), `KUPO_MATCH_TIMEOUT_MS` (22_000), `KUPO_TIMEOUT_MAX_RETRIES` (1), `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32).
+**Env:** `KUPO_SLOT_WINDOW` (1_000_000), `KUPO_HEAVY_SLOT_WINDOW` (250_000), `KUPO_MIN_SLOT_WINDOW` (16_000), `MARKET_SLOT_WINDOW_MAX` (8_000_000), `KUPO_MATCH_TIMEOUT_MS` (40_000), `KUPO_TIMEOUT_MAX_RETRIES` (1), `SYNC_ASSET_CONCURRENCY` (4), `FANOUT_CONCURRENCY` (32). Discover lease rewrites are skipped while more than 60s remains on the lease.
 
 ---
 

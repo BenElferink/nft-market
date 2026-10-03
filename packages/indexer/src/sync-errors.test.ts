@@ -4,6 +4,7 @@ import {
   classifySyncError,
   failureBlocksWindowAdvance,
   listingEntityKey,
+  parkedGapReady,
   mergeSyncFailureRecord,
   policyWindowEntityKey,
   saleEntityKey,
@@ -155,5 +156,36 @@ describe("failureBlocksWindowAdvance", () => {
         lastFailedAt: 2,
       }),
     ).toBe(false);
+    expect(
+      failureBlocksWindowAdvance({
+        id: "gap",
+        chain: "cardano",
+        pipeline: "chain",
+        entityType: "policy_window",
+        entityKey: "p:1:2",
+        reason: "policy_window_parked",
+        retryable: true,
+        attempts: 8,
+        firstFailedAt: 1,
+        lastFailedAt: 2,
+      }),
+    ).toBe(true);
+  });
+
+  it("waits before retrying a parked gap", () => {
+    const row = {
+      id: "gap",
+      chain: "cardano" as const,
+      pipeline: "chain" as const,
+      entityType: "policy_window" as const,
+      entityKey: "p:1:2",
+      reason: "policy_window_parked" as const,
+      retryable: true,
+      attempts: 5,
+      firstFailedAt: 0,
+      lastFailedAt: 1_000,
+    };
+    expect(parkedGapReady(row, 1_000 + 10 * 60_000)).toBe(false);
+    expect(parkedGapReady(row, 1_000 + 30 * 60_000)).toBe(true);
   });
 });

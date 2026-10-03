@@ -17,6 +17,7 @@ import { unitsFromMatches, unitFromKupoAssetKey } from "./kupo.ts";
 describe("collection sync gates", () => {
   it("routes chain sync and manual resync by completion and lock state", () => {
     expect(needsChainPolicySync({ assetsComplete: false })).toBe(true);
+    expect(needsChainPolicySync({ assetsComplete: false, catalogGapParked: true })).toBe(false);
     expect(
       needsChainPolicySync({
         assetsComplete: true,

@@ -23,6 +23,28 @@ export async function fetchBlockfrostDatumCbor(
   return cbor || null;
 }
 
+type BfPolicyAsset = { asset?: string; quantity?: string };
+
+/** One page (100) of assets under a policy. Used only for a parked Kupo gap. */
+export async function fetchBlockfrostPolicyAssets(
+  cfg: BlockfrostConfig,
+  policyId: string,
+  page = 1,
+): Promise<Array<{ unit: string; quantity: string }>> {
+  const rows = await bf<BfPolicyAsset[]>(
+    cfg,
+    `/assets/policy/${policyId}?page=${page}&count=100&order=asc`,
+    [],
+  );
+  const out: Array<{ unit: string; quantity: string }> = [];
+  for (const row of rows) {
+    const unit = row.asset?.trim().toLowerCase();
+    if (!unit) continue;
+    out.push({ unit, quantity: row.quantity ?? "1" });
+  }
+  return out;
+}
+
 export async function bf<T>(cfg: BlockfrostConfig, path: string, empty: T): Promise<T> {
   const res = await fetch(`${cfg.baseUrl}${path}`, {
     headers: { project_id: cfg.projectId },

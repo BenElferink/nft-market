@@ -11,7 +11,7 @@
   ],
   "functions": {
     "src/app/api/queues/chain-indexer-discover/route.ts": {
-      "maxDuration": 60,
+      "maxDuration": 150,
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
@@ -22,7 +22,7 @@
       ]
     },
     "src/app/api/queues/chain-indexer-policy/route.ts": {
-      "maxDuration": 60,
+      "maxDuration": 150,
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
@@ -32,12 +32,34 @@
         }
       ]
     },
-    "src/app/api/queues/market-indexer/route.ts": {
+    "src/app/api/queues/chain-indexer-asset/route.ts": {
       "maxDuration": 60,
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
+          "topic": "chain-indexer-asset",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
+    },
+    "src/app/api/queues/market-indexer/route.ts": {
+      "maxDuration": 150,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
           "topic": "market-indexer",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 6
+        }
+      ]
+    },
+    "src/app/api/queues/market-indexer-item/route.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "market-indexer-item",
           "retryAfterSeconds": 30,
           "maxDeliveries": 6
         }

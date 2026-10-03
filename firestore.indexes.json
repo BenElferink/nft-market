@@ -178,6 +178,15 @@
       ]
     },
     {
+      "collectionGroup": "collections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "assetsComplete", "order": "ASCENDING" },
+        { "fieldPath": "chain", "order": "ASCENDING" },
+        { "fieldPath": "policyId", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "activity",
       "queryScope": "COLLECTION",
       "fields": [

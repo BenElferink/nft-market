@@ -80,7 +80,9 @@ import { emitIndexerTiming } from "./indexer-timing.ts";
 import { deleteStaleListingsIfAbsent } from "./market-listings.ts";
 import { deleteStaleOffersIfAbsent } from "./market-offers.ts";
 import {
-  bisectSlotWindow,
+  MARKET_SLOT_WINDOW_MAX,
+  narrowSlotWindow,
+  nextMarketSlotSpan,
   FANOUT_CONCURRENCY,
   listingWindowBatchCount,
   MARKET_QUEUE_GENERATION,
@@ -472,7 +474,15 @@ export async function advanceListingsWindow(
     };
   }
   if (!caughtUp) {
-    await enqueueMarketStep(ctx, { kind: "listings", cursor: createdBefore }, enqueue);
+    await enqueueMarketStep(
+      ctx,
+      {
+        kind: "listings",
+        cursor: createdBefore,
+        slotSpan: nextMarketSlotSpan(createdBefore - createdAfter, scanned === 0),
+      },
+      enqueue,
+    );
   }
   const next = await advanceMarketCursor(
     ctx.chain,
@@ -585,7 +595,15 @@ export async function advanceSalesWindow(
     return { type: "scan-sales", runId: ctx.runId, scanned, sales: salesWritten, queued: 1 };
   }
   if (!caughtUp) {
-    await enqueueMarketStep(ctx, { kind: "sales", cursor: to }, enqueue);
+    await enqueueMarketStep(
+      ctx,
+      {
+        kind: "sales",
+        cursor: to,
+        slotSpan: nextMarketSlotSpan(to - from, scanned === 0),
+      },
+      enqueue,
+    );
   }
   const next = await advanceMarketCursor(ctx.chain, ctx.address, "sales", caughtUp ? 1 : to, caughtUp);
   let queued = 0;
@@ -698,9 +716,10 @@ export async function advanceActivityWindow(
 
 async function enqueueMarketStep(
   ctx: MarketScanCtx,
-  step: { kind: MarketKind; cursor: number },
+  step: { kind: MarketKind; cursor: number; slotSpan?: number },
   enqueue: Enqueue,
 ): Promise<void> {
+  const span = step.slotSpan && step.slotSpan > 0 ? Math.min(step.slotSpan, MARKET_SLOT_WINDOW_MAX) : undefined;
   if (step.kind === "listings") {
     await enqueue(
       withCronFlow(
@@ -710,10 +729,11 @@ async function enqueueMarketStep(
           runId: ctx.runId,
           address: ctx.address,
           createdAfter: step.cursor,
+          ...(span ? { createdBefore: step.cursor + span } : {}),
         },
         ctx.cronFlow,
       ),
-      { idempotencyKey: `list:${ctx.chain}:${ctx.address}:${step.cursor}` },
+      { idempotencyKey: `list:${ctx.chain}:${ctx.address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
     );
     return;
   }
@@ -726,10 +746,11 @@ async function enqueueMarketStep(
           runId: ctx.runId,
           address: ctx.address,
           createdAfter: step.cursor,
+          ...(span ? { createdBefore: step.cursor + span } : {}),
         },
         ctx.cronFlow,
       ),
-      { idempotencyKey: `sale:${ctx.chain}:${ctx.address}:${step.cursor}` },
+      { idempotencyKey: `sale:${ctx.chain}:${ctx.address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
     );
     return;
   }
@@ -1049,6 +1070,7 @@ type ScanSalesJob = {
   runId: string;
   address: string;
   createdAfter?: number;
+  createdBefore?: number;
   cronFlow?: boolean;
 };
 
@@ -1142,27 +1164,24 @@ export async function runScanListings(
       createdBefore: windowEnd,
     });
   } catch (error) {
-    const halves = bisectSlotWindow(createdAfter, windowEnd);
-    if (halves && isRetryableKupoError(error)) {
-      let queued = 0;
-      for (const [from, to] of halves) {
-        await enqueue(
-          withCronFlow(
-            {
-              type: "scan-listings",
-              chain: job.chain,
-              runId: job.runId,
-              address: job.address,
-              createdAfter: from,
-              createdBefore: to,
-            },
-            job.cronFlow,
-          ),
-          { idempotencyKey: `listings:${job.chain}:${job.address}:${from}:${to}` },
-        );
-        queued += 1;
-      }
-      return { type: "scan-listings", runId: job.runId, queued };
+    const narrower = isRetryableKupoError(error) ? narrowSlotWindow(createdAfter, windowEnd) : null;
+    if (narrower) {
+      const [from, to] = narrower;
+      await enqueue(
+        withCronFlow(
+          {
+            type: "scan-listings",
+            chain: job.chain,
+            runId: job.runId,
+            address: job.address,
+            createdAfter: from,
+            createdBefore: to,
+          },
+          job.cronFlow,
+        ),
+        { idempotencyKey: `listings:${job.chain}:${job.address}:${from}:${to}` },
+      );
+      return { type: "scan-listings", runId: job.runId, queued: 1 };
     }
     throw error;
   }
@@ -1512,7 +1531,7 @@ export async function runScanSales(
     }, openWindow, enqueue, "sales");
   }
   const from = Math.max(1, createdAfter);
-  const to = from + MARKET_SLOT_WINDOW;
+  const to = job.createdBefore ?? from + MARKET_SLOT_WINDOW;
   const spent = await fetchSpentWindow(cfg, job.address, from, to);
   return fanOutSalesWindow(
     cfg,

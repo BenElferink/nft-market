@@ -13,6 +13,7 @@ export function buildHomeRollup(input: {
   offerCount: number;
   collectionBidCount: number;
   listingCount?: number;
+  saleCount?: number;
   collectionCount?: number;
   offerTvlLovelace?: string;
   volume24hLovelace?: string;
@@ -39,6 +40,7 @@ export function buildHomeRollup(input: {
     offerCount: input.offerCount,
     collectionBidCount: input.collectionBidCount,
     listingCount: input.listingCount ?? input.listings.length,
+    saleCount: input.saleCount,
     collectionCount: input.collectionCount ?? collections.length,
     offerTvlLovelace,
     volume24hLovelace,
@@ -94,6 +96,7 @@ export function mergeHomeRollups(parts: HomeStats[]): HomeStats {
     offerCount: live.reduce((sum, part) => sum + part.offerCount, 0),
     collectionBidCount: live.reduce((sum, part) => sum + part.collectionBidCount, 0),
     listingCount: live.reduce((sum, part) => sum + (part.listingCount ?? 0), 0),
+    saleCount: live.reduce((sum, part) => sum + (part.saleCount ?? 0), 0),
     collectionCount: live.reduce((sum, part) => sum + (part.collectionCount ?? 0), 0),
     offerTvlLovelace: live
       .reduce((sum, part) => sum + BigInt(part.offerTvlLovelace ?? "0"), 0n)

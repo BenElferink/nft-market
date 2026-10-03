@@ -113,6 +113,8 @@ export type CollectionRecord = {
   volumeLovelace?: string;
   /** Retryable asset sync failures under this policy (derived from indexSyncFailures). */
   catalogRetryableErrors?: number;
+  /** Kupo could not fetch a slot span at the park floor. Gap-fill owns that span; seek skips it. */
+  catalogGapParked?: boolean;
 };
 
 export type SyncPipeline = "chain" | "market";
@@ -131,6 +133,7 @@ export type SyncErrorReason =
   | "persist_failed"
   | "unknown_kupo_failure"
   | "policy_window_fetch_failed"
+  | "policy_window_parked"
   | "decode_failed"
   | "datum_resolution_failed"
   | "activity_decode_failed";
@@ -154,6 +157,8 @@ export type IndexSyncFailure = {
   venueAddress?: string;
   runId?: string;
   window?: { createdAfter: number; createdBefore: number };
+  /** Next Blockfrost policy-asset page for a parked gap. Bounded fallback, not a second indexer. */
+  resumePage?: number;
   pipelineHint?: string;
   resolvedAt?: number;
   /** Kupo output identity for market worker retries. */

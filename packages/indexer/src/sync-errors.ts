@@ -13,6 +13,9 @@ export const CHAIN_RETRY_FAILURES_CAP = 24;
 /** Per market-start tick cap for market retry enqueue. */
 export const MARKET_RETRY_FAILURES_CAP = 16;
 
+/** Parked policy windows stay retryable, but not on every filler tick. */
+export const PARKED_GAP_RETRY_MS = 30 * 60_000;
+
 export type SyncFailureWindow = {
   createdAfter: number;
   createdBefore: number;
@@ -31,6 +34,7 @@ export type RecordSyncFailureInput = {
   venueAddress?: string;
   runId?: string;
   window?: SyncFailureWindow;
+  resumePage?: number;
   pipelineHint?: string;
   matchRef?: SyncAssetMatchRef;
   matchRefs?: SyncAssetMatchRef[];
@@ -74,6 +78,12 @@ export function syncErrorHint(reason: SyncErrorReason): { retryable: boolean; pi
       return {
         retryable: true,
         pipelineHint: "Kupo policy window fetch failed — retry on next sync-policy pass.",
+      };
+    case "policy_window_parked":
+      return {
+        retryable: true,
+        pipelineHint:
+          "Kupo timed out at the minimum slot window. Cursor stays put; gap-fill retries this span.",
       };
     case "decode_failed":
       return {
@@ -139,6 +149,7 @@ export function mergeSyncFailureRecord(
     ...(input.venueAddress ? { venueAddress: input.venueAddress } : {}),
     ...(input.runId ? { runId: input.runId } : {}),
     ...(input.window ? { window: input.window } : {}),
+    ...(input.resumePage != null ? { resumePage: input.resumePage } : existing?.resumePage != null ? { resumePage: existing.resumePage } : {}),
     ...(matchRef ? { matchRef } : {}),
     ...(matchRefs?.length ? { matchRefs } : {}),
     ...(spendTx ? { spendTx } : {}),
@@ -147,7 +158,13 @@ export function mergeSyncFailureRecord(
 }
 
 export function failureBlocksWindowAdvance(failure: IndexSyncFailure, maxAttempts = SYNC_FAILURE_MAX_ATTEMPTS): boolean {
-  return failure.retryable && failure.attempts < maxAttempts;
+  if (!failure.retryable) return false;
+  if (failure.reason === "policy_window_parked") return true;
+  return failure.attempts < maxAttempts;
+}
+
+export function parkedGapReady(failure: IndexSyncFailure, now = Date.now()): boolean {
+  return failure.reason === "policy_window_parked" && now - failure.lastFailedAt >= PARKED_GAP_RETRY_MS;
 }
 
 export function listingEntityKey(match: { transaction_id: string; output_index: number }): string {

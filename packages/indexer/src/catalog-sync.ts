@@ -69,7 +69,12 @@ export const POLICY_RECHECK_SLOTS = 200_000;
 
 export type CollectionSyncGate = Pick<
   CollectionRecord,
-  "assetsComplete" | "policyLocked" | "catalogCursorSlot" | "syncStatus" | "catalogRetryableErrors"
+  | "assetsComplete"
+  | "policyLocked"
+  | "catalogCursorSlot"
+  | "syncStatus"
+  | "catalogRetryableErrors"
+  | "catalogGapParked"
 >;
 
 /**
@@ -78,6 +83,7 @@ export type CollectionSyncGate = Pick<
  * `assetsComplete: true` is ignored while retryable asset failures remain.
  */
 export function needsChainPolicySync(row: CollectionSyncGate, tip = 0): boolean {
+  if (row.catalogGapParked) return false;
   if ((row.catalogRetryableErrors ?? 0) > 0) return true;
   if (row.assetsComplete !== true) return true;
   if (row.policyLocked === true) return false;

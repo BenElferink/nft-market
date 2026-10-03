@@ -18,6 +18,10 @@ export type MintDiscoverState = {
   phase: MintDiscoverPhase;
   nativeOffset: number;
   plutusOffset: number;
+  /** End of the last full native pass. Offsets below this skip stub reads. */
+  nativeHighWater?: number;
+  /** End of the last full plutus pass. Offsets below this skip stub reads. */
+  plutusHighWater?: number;
 };
 
 export type KoiosScriptRow = {
@@ -34,19 +38,133 @@ export function discoverStateFromJob(job: {
   phase?: MintDiscoverPhase;
   nativeOffset?: number;
   plutusOffset?: number;
+  nativeHighWater?: number;
+  plutusHighWater?: number;
   offset?: number;
 }): MintDiscoverState {
+  const high = highWaterFrom(job.nativeHighWater, job.plutusHighWater);
   if (job.phase === "native" || job.phase === "plutus") {
     return {
       phase: job.phase,
       nativeOffset: parseDiscoverOffset(job.nativeOffset),
       plutusOffset: parseDiscoverOffset(job.plutusOffset),
+      ...high,
     };
   }
   return {
     phase: "native",
     nativeOffset: parseDiscoverOffset(job.offset),
     plutusOffset: 0,
+    ...high,
+  };
+}
+
+function highWaterFrom(
+  nativeHighWater: number | undefined,
+  plutusHighWater: number | undefined,
+): Pick<MintDiscoverState, "nativeHighWater" | "plutusHighWater"> {
+  return {
+    ...(parseDiscoverOffset(nativeHighWater) > 0
+      ? { nativeHighWater: parseDiscoverOffset(nativeHighWater) }
+      : {}),
+    ...(parseDiscoverOffset(plutusHighWater) > 0
+      ? { plutusHighWater: parseDiscoverOffset(plutusHighWater) }
+      : {}),
+  };
+}
+
+/** Page size for the incremental tail past a recorded high water. */
+export const MINT_DISCOVER_TAIL_PAGE = 1000;
+
+export function mintDiscoverPageSize(state: MintDiscoverState, pageSize = MINT_DISCOVER_PAGE): number {
+  const offset = state.phase === "native" ? state.nativeOffset : state.plutusOffset;
+  const high = state.phase === "native" ? (state.nativeHighWater ?? 0) : (state.plutusHighWater ?? 0);
+  if (high > 0 && offset >= high) return Math.max(pageSize, MINT_DISCOVER_TAIL_PAGE);
+  return pageSize;
+}
+
+export function mintDiscoverBelowHighWater(state: MintDiscoverState): boolean {
+  if (state.phase === "native") {
+    return (state.nativeHighWater ?? 0) > state.nativeOffset;
+  }
+  return (state.plutusHighWater ?? 0) > state.plutusOffset;
+}
+
+/** One write jumps a wrapped cursor to the high water so the tail is the only Koios read. */
+export function jumpMintDiscoverToHighWater(state: MintDiscoverState): MintDiscoverState {
+  if (state.phase === "native" && (state.nativeHighWater ?? 0) > state.nativeOffset) {
+    return { ...state, nativeOffset: state.nativeHighWater ?? 0 };
+  }
+  if (state.phase === "plutus" && (state.plutusHighWater ?? 0) > state.plutusOffset) {
+    return { ...state, plutusOffset: state.plutusHighWater ?? 0 };
+  }
+  return state;
+}
+
+/**
+ * A retried discover message must not rewind the cursor.
+ * Same phase: job offset behind stored. Cross-phase: an older phase after the cursor moved on.
+ */
+export function mintDiscoverJobIsStale(stored: MintDiscoverState, job: MintDiscoverState): boolean {
+  if (job.phase === stored.phase) {
+    const storedOffset = stored.phase === "native" ? stored.nativeOffset : stored.plutusOffset;
+    const jobOffset = job.phase === "native" ? job.nativeOffset : job.plutusOffset;
+    return jobOffset < storedOffset;
+  }
+  if (stored.phase === "plutus" && job.phase === "native") return true;
+  if (
+    stored.phase === "native" &&
+    job.phase === "plutus" &&
+    (stored.nativeHighWater ?? 0) > 0 &&
+    stored.nativeOffset === 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** True when `proposed` is a forward step or the plutus-exhausted wrap back to native 0. */
+export function mintDiscoverWriteAllowed(stored: MintDiscoverState, proposed: MintDiscoverState): boolean {
+  if (stored.phase === proposed.phase) {
+    const storedOffset = stored.phase === "native" ? stored.nativeOffset : stored.plutusOffset;
+    const proposedOffset = proposed.phase === "native" ? proposed.nativeOffset : proposed.plutusOffset;
+    return proposedOffset > storedOffset;
+  }
+  if (stored.phase === "native" && proposed.phase === "plutus") return true;
+  return (
+    stored.phase === "plutus" &&
+    proposed.phase === "native" &&
+    proposed.nativeOffset === 0 &&
+    proposed.plutusOffset === 0
+  );
+}
+
+/** Apply a forward proposal. A plutus wrap records high water and does not drop it. */
+export function applyMintDiscoverProposal(
+  stored: MintDiscoverState,
+  proposed: MintDiscoverState,
+): MintDiscoverState | null {
+  if (!mintDiscoverWriteAllowed(stored, proposed)) return null;
+  const nativeHighWater = Math.max(stored.nativeHighWater ?? 0, proposed.nativeHighWater ?? 0);
+  const plutusHighWater = Math.max(stored.plutusHighWater ?? 0, proposed.plutusHighWater ?? 0);
+  const wrapping =
+    stored.phase === "plutus" &&
+    proposed.phase === "native" &&
+    proposed.nativeOffset === 0 &&
+    proposed.plutusOffset === 0;
+  if (wrapping) {
+    return {
+      phase: "native",
+      nativeOffset: 0,
+      plutusOffset: 0,
+      nativeHighWater: Math.max(nativeHighWater, stored.nativeOffset),
+      plutusHighWater: Math.max(plutusHighWater, stored.plutusOffset),
+    };
+  }
+  return {
+    ...proposed,
+    ...(nativeHighWater > 0 ? { nativeHighWater } : {}),
+    ...(plutusHighWater > 0 ? { plutusHighWater } : {}),
   };
 }
 

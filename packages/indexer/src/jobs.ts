@@ -11,6 +11,7 @@ import { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 import {
   applyCachedMetadata,
   classifySpend,
+  fetchBlockfrostPolicyAssets,
   listingFromUtxo,
   saleFromListing,
   scanHistoricPage,
@@ -53,8 +54,8 @@ import {
   fetchChainRun,
   fetchCatalogWindow,
   fetchCollection,
-  fetchCollectionPage,
   fetchCollectionsByIds,
+  fetchCollectionsNeedingSync,
   fetchFloorListing,
   fetchOffersByPolicy,
   fetchHome,
@@ -78,6 +79,7 @@ import {
   recordSyncFailure,
   releasePolicyShardLease,
   resolveSyncFailure,
+  setCatalogGapParked,
   firebaseConfigured,
   idlePolicyShard,
   listingDocFrom,
@@ -111,8 +113,11 @@ import {
 import {
   discoverStateFromJob,
   fetchKoiosScriptListPage,
+  jumpMintDiscoverToHighWater,
+  mintDiscoverBelowHighWater,
   mintDiscoverCursorKey,
-  MINT_DISCOVER_PAGE,
+  mintDiscoverJobIsStale,
+  mintDiscoverPageSize,
   nextMintDiscoverState,
   policiesFromScriptList,
   shouldSelfChainDiscover,
@@ -158,9 +163,10 @@ import {
   type TxOutput,
 } from "./market-activity.ts";
 import {
-  bisectSlotWindow,
   CHAIN_QUEUE_GENERATION,
   FILL_DELAY_MS,
+  fillerDelayMs,
+  narrowSlotWindow,
   MARKET_QUEUE_GENERATION,
   MARKET_SLOT_WINDOW,
   POLICY_SEEK_PAGE,
@@ -206,6 +212,8 @@ export type IndexerJob =
       phase?: MintDiscoverPhase;
       nativeOffset?: number;
       plutusOffset?: number;
+      nativeHighWater?: number;
+      plutusHighWater?: number;
       /** Legacy asset_list offset — treated as nativeOffset when phase is absent. */
       offset?: number;
       cronFlow?: boolean;
@@ -284,7 +292,15 @@ export type IndexerJob =
       gapFill?: boolean;
       cronFlow?: boolean;
     }
-  | { type: "scan-sales"; chain: ChainId; runId: string; address: string; createdAfter?: number; cronFlow?: boolean }
+  | {
+      type: "scan-sales";
+      chain: ChainId;
+      runId: string;
+      address: string;
+      createdAfter?: number;
+      createdBefore?: number;
+      cronFlow?: boolean;
+    }
   | {
       type: "scan-sale";
       chain: ChainId;
@@ -443,6 +459,8 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
     phase?: unknown;
     nativeOffset?: unknown;
     plutusOffset?: unknown;
+    nativeHighWater?: unknown;
+    plutusHighWater?: unknown;
     shard?: unknown;
     forceRefresh?: unknown;
     resyncMarket?: unknown;
@@ -566,6 +584,8 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       row.phase === "native" || row.phase === "plutus" ? row.phase : undefined;
     const nativeOffset = parseOffset(row.nativeOffset);
     const plutusOffset = parseOffset(row.plutusOffset);
+    const nativeHighWater = parseOffset(row.nativeHighWater);
+    const plutusHighWater = parseOffset(row.plutusHighWater);
     const legacyOffset = parseOffset(row.offset) ?? parseOffset(row.page);
     return {
       type: "discover-mints",
@@ -574,6 +594,8 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       ...(phase ? { phase } : {}),
       ...(nativeOffset != null ? { nativeOffset } : {}),
       ...(plutusOffset != null ? { plutusOffset } : {}),
+      ...(nativeHighWater != null ? { nativeHighWater } : {}),
+      ...(plutusHighWater != null ? { plutusHighWater } : {}),
       ...(legacyOffset != null && phase == null && nativeOffset == null ? { offset: legacyOffset } : {}),
       ...cronFlow,
     };
@@ -669,6 +691,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
       runId: row.runId,
       address: row.address,
       ...(createdAfter != null ? { createdAfter } : {}),
+      ...(createdBefore != null ? { createdBefore } : {}),
       ...cronFlow,
     };
   }
@@ -815,8 +838,6 @@ async function startChainRun(
         },
         "chain",
       );
-    } else {
-      await bumpRun(runId, {}, undefined, chain, "chain");
     }
   }
   let queued = 0;
@@ -839,9 +860,15 @@ async function startChainRun(
     );
     queued += 1;
   }
+  const chainBusy = queued > 0;
+  const chainDelay = fillerDelayMs(chainBusy);
+  const chainBucket = Math.floor(now / chainDelay);
   await enqueue(
     withCronFlow({ type: "chain-start", chain }, cronFlow),
-    { idempotencyKey: `chain-start:${chain}:${bucket + 1}`, delaySeconds: FILL_DELAY_MS / 1000 },
+    {
+      idempotencyKey: `chain-start:${chain}:${chainBusy ? "live" : "idle"}:${chainBucket + 1}`,
+      delaySeconds: chainDelay / 1000,
+    },
   );
   return { type: "chain-start", runId, queued: queued + 1 };
 }
@@ -897,8 +924,6 @@ async function startMarketRun(
         },
         "market",
       );
-    } else {
-      await bumpRun(runId, {}, undefined, chain, "market");
     }
     await prepareMarketWork(chain, addresses, now);
     await detectMarketStalls(chain, addresses, now);
@@ -916,12 +941,14 @@ async function startMarketRun(
     );
     queued += 1;
   }
-  const bucket = Math.floor(now / FILL_DELAY_MS);
+  const marketBusy = queued > 0;
+  const marketDelay = fillerDelayMs(marketBusy);
+  const marketBucket = Math.floor(now / marketDelay);
   await enqueue(
     withCronFlow({ type: "market-start", chain }, cronFlow),
     {
-      idempotencyKey: `market-start:${chain}:${bucket + 1}`,
-      delaySeconds: FILL_DELAY_MS / 1000,
+      idempotencyKey: `market-start:${chain}:${marketBusy ? "live" : "idle"}:${marketBucket + 1}`,
+      delaySeconds: marketDelay / 1000,
     },
   );
   await enqueue(
@@ -947,6 +974,8 @@ async function enqueueDiscoverMints(
         phase: state.phase,
         nativeOffset: state.nativeOffset,
         plutusOffset: state.plutusOffset,
+        ...(state.nativeHighWater ? { nativeHighWater: state.nativeHighWater } : {}),
+        ...(state.plutusHighWater ? { plutusHighWater: state.plutusHighWater } : {}),
       },
       cronFlow,
     ),
@@ -1104,8 +1133,22 @@ async function discoverMints(
   const run = await fetchChainRun(chain);
   if (!sameRun(run, job.runId, "chain")) return { type: "discover-mints", runId: job.runId };
   const state = discoverStateFromJob(job);
+  const stored = await fetchMintDiscoverState(chain);
+  if (mintDiscoverJobIsStale(stored, state)) {
+    return { type: "discover-mints", runId: job.runId, queued: 0 };
+  }
+  if (mintDiscoverBelowHighWater(state)) {
+    const jumped = jumpMintDiscoverToHighWater(state);
+    const saved = await persistMintDiscoverState(chain, jumped);
+    if (saved.applied && (await canEnqueueDiscover(chain, Date.now()))) {
+      await enqueueDiscoverMints(chain, job.runId, saved.state, enqueue, job.cronFlow);
+      return { type: "discover-mints", runId: job.runId, queued: 1 };
+    }
+    return { type: "discover-mints", runId: job.runId, queued: 0 };
+  }
   const offset = state.phase === "native" ? state.nativeOffset : state.plutusOffset;
-  const page = await fetchKoiosScriptListPage(state.phase, offset);
+  const pageSize = mintDiscoverPageSize(state);
+  const page = await fetchKoiosScriptListPage(state.phase, offset, pageSize);
   const policies = policiesFromScriptList(page);
   let queued = 0;
   if (policies.length) {
@@ -1139,11 +1182,15 @@ async function discoverMints(
     }
   }
   if (job.cronFlow) {
-    await bumpRun(job.runId, { scanned: page.length }, undefined, chain, "chain");
-    const nextState = nextMintDiscoverState(state, page.length);
-    await persistMintDiscoverState(chain, nextState);
-    if (shouldSelfChainDiscover(page.length) && (await canEnqueueDiscover(chain, Date.now()))) {
-      await enqueueDiscoverMints(chain, job.runId, nextState, enqueue, job.cronFlow);
+    if (page.length) await bumpRun(job.runId, { scanned: page.length }, undefined, chain, "chain");
+    const nextState = nextMintDiscoverState(state, page.length, pageSize);
+    const saved = await persistMintDiscoverState(chain, nextState);
+    if (
+      saved.applied &&
+      shouldSelfChainDiscover(page.length, pageSize) &&
+      (await canEnqueueDiscover(chain, Date.now()))
+    ) {
+      await enqueueDiscoverMints(chain, job.runId, saved.state, enqueue, job.cronFlow);
       queued += 1;
     }
   }
@@ -1175,6 +1222,7 @@ async function refreshPolicies(
           catalogCursorSlot: held.catalogCursorSlot,
           syncStatus: held.syncStatus,
           catalogRetryableErrors: held.catalogRetryableErrors,
+          catalogGapParked: held.catalogGapParked,
         },
         tip,
       );
@@ -1204,7 +1252,7 @@ async function refreshPolicies(
   const tip = await kupoTipSlot(cfg);
   let after = job.afterPolicyId ?? state.after ?? shardScanStart(shard);
   for (let pageNo = 0; pageNo < 8; pageNo += 1) {
-    const page = await fetchCollectionPage(after, POLICY_SEEK_PAGE, chain);
+    const page = await fetchCollectionsNeedingSync(after, POLICY_SEEK_PAGE, chain);
     const pick = pickPolicy(
       shard,
       page.map((collection) => ({
@@ -1214,6 +1262,7 @@ async function refreshPolicies(
         catalogCursorSlot: collection.catalogCursorSlot,
         syncStatus: collection.syncStatus,
         catalogRetryableErrors: collection.catalogRetryableErrors,
+        catalogGapParked: collection.catalogGapParked,
       })),
       POLICY_SEEK_PAGE,
       tip,
@@ -1282,6 +1331,7 @@ async function enqueueSyncAssets(
   ctx: PolicyCatalogJob & { createdAfter: number; createdBefore: number },
   items: SyncAssetItem[],
   enqueue: Enqueue,
+  gapFill = false,
 ): Promise<number> {
   let queued = 0;
   for (let i = 0; i < items.length; i += SYNC_ASSET_BATCH_SIZE) {
@@ -1298,6 +1348,7 @@ async function enqueueSyncAssets(
           createdAfter: ctx.createdAfter,
           createdBefore: ctx.createdBefore,
           items: batch,
+          ...(gapFill ? { gapFill: true } : {}),
           ...(ctx.resyncMarket ? { resyncMarket: true } : {}),
         },
         ctx.cronFlow,
@@ -1339,36 +1390,64 @@ async function policyCatalogStoredComplete(
   return policyStoredAssetsComplete(rows, onChainAssetCount);
 }
 
-async function skipPolicyWindowAfterExhaustedRetries(
-  cfg: KupoConfig,
+async function parkPolicyWindow(
+  bfCfg: BlockfrostConfig | null,
   ctx: PolicyCatalogJob,
   createdAfter: number,
   windowEnd: number,
   entityKey: string,
+  message: string,
+  resumePage: number,
   enqueue: Enqueue,
 ): Promise<IndexerJobResult> {
   const { chain, policyId, shard, runId } = ctx;
-  await resolveSyncFailure(chain, "chain", "policy_window", entityKey);
-  await refreshStoredCollection(cfg, policyId, chain, { catalogCursorSlot: windowEnd });
-  await enqueue(
-    withCronFlow(
-      {
-        type: "sync-policy",
-        chain,
-        runId,
-        policyId,
-        shard,
-        createdAfter: windowEnd,
-        ...(ctx.resyncMarket ? { resyncMarket: true } : {}),
-      },
-      ctx.cronFlow,
-    ),
-    { idempotencyKey: `pol:${chain}:${policyId}:skip:${windowEnd}` },
-  );
+  await recordSyncFailure({
+    chain,
+    pipeline: "chain",
+    entityType: "policy_window",
+    entityKey,
+    reason: "policy_window_parked",
+    message,
+    policyId,
+    runId,
+    window: { createdAfter, createdBefore: windowEnd },
+    resumePage,
+  });
+  await setCatalogGapParked(policyId, chain, true);
+  let queued = 0;
+  if (bfCfg && resumePage <= 5) {
+    try {
+      const assets = await fetchBlockfrostPolicyAssets(bfCfg, policyId, resumePage);
+      const units = assets.map((row) => row.unit);
+      const metas = await fetchAssetMetas(units, chain);
+      const pending = units.filter((unit) => !metas.get(unit)?.complete);
+      if (pending.length) {
+        queued += await enqueueSyncAssets(
+          { ...ctx, createdAfter, createdBefore: windowEnd },
+          pending.map((unit) => {
+            const quantity = assets.find((row) => row.unit === unit)?.quantity;
+            return { unit, ...(quantity ? { quantity } : {}) };
+          }),
+          enqueue,
+          true,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[indexer] chain=${chain} parked blockfrost policy=${policyId.slice(0, 8)} page=${resumePage}`,
+        error,
+      );
+    }
+  }
+  if (ctx.cronFlow) {
+    await releasePolicyShardLease(chain, shard);
+    await enqueuePolicySeek(chain, runId, shard, enqueue, `park:${policyId}`, undefined, ctx.cronFlow);
+    queued += 1;
+  }
   console.warn(
-    `[indexer] chain=${chain} skipPolicyWindow policy=${policyId.slice(0, 8)} after max retries ${createdAfter}-${windowEnd}`,
+    `[indexer] chain=${chain} parkPolicyWindow policy=${policyId.slice(0, 8)} ${createdAfter}-${windowEnd} (cursor unchanged)`,
   );
-  return { type: "sync-policy", runId, assets: 0, queued: 1 };
+  return { type: "sync-policy", runId, assets: 0, queued };
 }
 
 async function fanOutPolicyWindow(
@@ -1578,34 +1657,45 @@ async function syncPolicy(
       etag,
     );
   } catch (error) {
-    const halves = bisectSlotWindow(createdAfter, windowEnd);
-    if (halves && isRetryableKupoError(error)) {
-      let queued = 0;
-      for (const [from, to] of halves) {
-        await enqueue(
-          withCronFlow(
-            {
-              type: "sync-policy",
-              chain,
-              runId: job.runId,
-              policyId: job.policyId,
-              shard,
-              createdAfter: from,
-              createdBefore: to,
-              ...(job.resyncMarket ? { resyncMarket: true } : {}),
-            },
-            job.cronFlow,
-          ),
-          { idempotencyKey: `pol:${chain}:${job.policyId}:${from}:${to}` },
-        );
-        queued += 1;
-      }
-      return { type: "sync-policy", runId: job.runId, assets: 0, queued };
+    const narrower = isRetryableKupoError(error) ? narrowSlotWindow(createdAfter, windowEnd) : null;
+    if (narrower) {
+      const [from, to] = narrower;
+      await resolveSyncFailure(chain, "chain", "policy_window", policyWindowEntityKey(job.policyId, createdAfter, windowEnd), job.policyId);
+      await enqueue(
+        withCronFlow(
+          {
+            type: "sync-policy",
+            chain,
+            runId: job.runId,
+            policyId: job.policyId,
+            shard,
+            createdAfter: from,
+            createdBefore: to,
+            ...(job.resyncMarket ? { resyncMarket: true } : {}),
+          },
+          job.cronFlow,
+        ),
+        { idempotencyKey: `pol:${chain}:${job.policyId}:${from}:${to}` },
+      );
+      return { type: "sync-policy", runId: job.runId, assets: 0, queued: 1 };
     }
     const entityKey = policyWindowEntityKey(job.policyId, createdAfter, windowEnd);
     const prior = await fetchSyncFailuresByKeys(chain, "chain", "policy_window", [entityKey]);
-    const priorAttempts = prior.get(entityKey.toLowerCase())?.attempts ?? 0;
+    const priorRow = prior.get(entityKey.toLowerCase());
+    const priorAttempts = priorRow?.attempts ?? 0;
     const classified = classifySyncError(error);
+    if (isRetryableKupoError(error) && (priorAttempts + 1 >= SYNC_FAILURE_MAX_ATTEMPTS || priorRow?.reason === "policy_window_parked")) {
+      return parkPolicyWindow(
+        bfCfg,
+        ctx,
+        createdAfter,
+        windowEnd,
+        entityKey,
+        classified.message,
+        (priorRow?.resumePage ?? 0) + 1,
+        enqueue,
+      );
+    }
     const reason =
       classified.reason === "kupo_request_failed" ||
       classified.reason === "unknown_kupo_failure" ||
@@ -1625,16 +1715,6 @@ async function syncPolicy(
       window: { createdAfter, createdBefore: windowEnd },
       pipelineHint,
     });
-    if (isRetryableKupoError(error) && priorAttempts + 1 >= SYNC_FAILURE_MAX_ATTEMPTS) {
-      return skipPolicyWindowAfterExhaustedRetries(
-        cfg,
-        ctx,
-        createdAfter,
-        windowEnd,
-        entityKey,
-        enqueue,
-      );
-    }
     return { type: "sync-policy", runId: job.runId, assets: 0, queued: 0 };
   }
   if (page.notModified) {
@@ -2295,21 +2375,38 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
   const chain = job.chain;
   const run = await fetchMarketRun(chain);
   if (!sameRun(run, job.runId, "market")) return { type: "rollup", runId: job.runId };
-  await bumpRun(job.runId, {}, undefined, chain, "market");
-  await writeHome(chain);
-  const [home, listings, sales] = await Promise.all([
-    fetchHome(),
+  const [listings, offers, sales, home] = await Promise.all([
     countDocs("listings", chain),
+    countDocs("offers", chain),
     countDocs("sales", chain),
+    fetchHome(),
   ]);
+  if (
+    home &&
+    home.listingCount === listings &&
+    home.offerCount === offers &&
+    (home.saleCount ?? -1) === sales
+  ) {
+    return {
+      type: "rollup",
+      runId: job.runId,
+      listings,
+      offers,
+      sales,
+      offerTvlLovelace: home.offerTvlLovelace,
+      volume24hLovelace: home.volume24hLovelace,
+    };
+  }
+  await writeHome(chain);
+  const refreshed = await fetchHome();
   return {
     type: "rollup",
     runId: job.runId,
     listings,
-    offers: home?.offerCount ?? 0,
+    offers: refreshed?.offerCount ?? offers,
     sales,
-    offerTvlLovelace: home?.offerTvlLovelace,
-    volume24hLovelace: home?.volume24hLovelace,
+    offerTvlLovelace: refreshed?.offerTvlLovelace,
+    volume24hLovelace: refreshed?.volume24hLovelace,
   };
 }
 

@@ -12,8 +12,11 @@ import {
   pickMarketClaims,
   ensureMarketAddresses,
   FILL_DELAY_MS,
+  fillerDelayMs,
   indexerTopic,
   KUPO_MIN_SLOT_WINDOW,
+  narrowSlotWindow,
+  nextMarketSlotSpan,
   KUPO_SLOT_WINDOW,
   MARKET_PARALLEL,
   marketIndexerAtCapacity,
@@ -27,6 +30,8 @@ import {
 describe("fill delays", () => {
   it("uses one 60s filler interval for chain and market", () => {
     expect(FILL_DELAY_MS).toBe(60_000);
+    expect(fillerDelayMs(true)).toBe(60_000);
+    expect(fillerDelayMs(false)).toBe(5 * 60_000);
   });
 });
 
@@ -47,6 +52,18 @@ describe("Kupo slot windows", () => {
       [250_000, 500_000],
     ]);
   });
+
+  it("narrows wide timeouts to a 250k slice and stops at the park floor", () => {
+    expect(narrowSlotWindow(0, 1_000_000)).toEqual([0, 250_000]);
+    expect(narrowSlotWindow(0, 200_000)).toEqual([0, 100_000]);
+    expect(narrowSlotWindow(0, KUPO_MIN_SLOT_WINDOW)).toBeNull();
+  });
+
+  it("doubles empty market windows and shrinks after a hit", () => {
+    expect(nextMarketSlotSpan(1_000_000, true)).toBe(2_000_000);
+    expect(nextMarketSlotSpan(8_000_000, true)).toBe(8_000_000);
+    expect(nextMarketSlotSpan(4_000_000, false)).toBe(1_000_000);
+  });
 });
 
 describe("indexer topics", () => {
@@ -54,11 +71,11 @@ describe("indexer topics", () => {
     expect(indexerTopic("discover-mints")).toBe("chain-indexer-discover");
     expect(indexerTopic("chain-start")).toBe("chain-indexer-discover");
     expect(indexerTopic("sync-policy")).toBe("chain-indexer-policy");
-    expect(indexerTopic("sync-asset")).toBe("chain-indexer-policy");
+    expect(indexerTopic("sync-asset")).toBe("chain-indexer-asset");
     expect(indexerTopic("sync-retry-failures")).toBe("chain-indexer-policy");
-    expect(indexerTopic("scan-listing")).toBe("market-indexer");
-    expect(indexerTopic("scan-sale")).toBe("market-indexer");
-    expect(indexerTopic("scan-activity-tx")).toBe("market-indexer");
+    expect(indexerTopic("scan-listing")).toBe("market-indexer-item");
+    expect(indexerTopic("scan-sale")).toBe("market-indexer-item");
+    expect(indexerTopic("scan-activity-tx")).toBe("market-indexer-item");
     expect(indexerTopic("refresh-policies")).toBe("chain-indexer-policy");
     expect(indexerTopic("scan-listings")).toBe("market-indexer");
     expect(indexerTopic("scan-sales")).toBe("market-indexer");

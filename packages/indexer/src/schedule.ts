@@ -16,10 +16,17 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** Slot span of one Kupo window fetch. Override via `KUPO_SLOT_WINDOW` (default 1M — fits ~22s match budget under 60s Vercel limit). */
+/** Slot span of one Kupo window fetch. Override via `KUPO_SLOT_WINDOW` (default 1M). */
 export const KUPO_SLOT_WINDOW = envInt("KUPO_SLOT_WINDOW", 1_000_000);
-/** Do not bisect below this span (four bisects from default 1M). */
-export const KUPO_MIN_SLOT_WINDOW = envInt("KUPO_MIN_SLOT_WINDOW", 250_000);
+/**
+ * Park a policy window only after it still times out at this span.
+ * Default 16k — small enough that a 250k timeout can keep splitting before a gap is parked.
+ */
+export const KUPO_MIN_SLOT_WINDOW = envInt("KUPO_MIN_SLOT_WINDOW", 16_000);
+/** First timeout of a wide window retries a 250k slice instead of another 500k half. */
+export const KUPO_HEAVY_SLOT_WINDOW = envInt("KUPO_HEAVY_SLOT_WINDOW", 250_000);
+/** Cap for empty market windows that double after a zero-match fetch. */
+export const MARKET_SLOT_WINDOW_MAX = envInt("MARKET_SLOT_WINDOW_MAX", 8_000_000);
 
 export const DISCOVER_SLOT_WINDOW = KUPO_SLOT_WINDOW;
 export const MARKET_SLOT_WINDOW = KUPO_SLOT_WINDOW;
@@ -39,13 +46,49 @@ export function bisectSlotWindow(
   ];
 }
 
+/**
+ * Next single slice after a Kupo timeout. Wide windows start at 250k.
+ * Returns null at the park floor — the caller must not advance the cursor.
+ */
+export function narrowSlotWindow(
+  createdAfter: number,
+  createdBefore: number,
+): [number, number] | null {
+  const span = createdBefore - createdAfter;
+  if (span <= KUPO_MIN_SLOT_WINDOW) return null;
+  if (span > KUPO_HEAVY_SLOT_WINDOW) {
+    return [createdAfter, createdAfter + KUPO_HEAVY_SLOT_WINDOW];
+  }
+  const mid = createdAfter + Math.floor(span / 2);
+  if (mid <= createdAfter || mid >= createdBefore) return null;
+  return [createdAfter, mid];
+}
+
+/** Empty market windows double until `MARKET_SLOT_WINDOW_MAX`. A hit shrinks back to the default. */
+export function nextMarketSlotSpan(span: number, empty: boolean): number {
+  const current = span > 0 ? span : KUPO_SLOT_WINDOW;
+  if (!empty) return KUPO_SLOT_WINDOW;
+  return Math.min(current * 2, MARKET_SLOT_WINDOW_MAX);
+}
+
 export const LEASE_MS = 3 * 60_000;
 /** Release a venue lease when cursor/window progress stalls longer than four renewals. */
 export const MARKET_STALL_MS = LEASE_MS * 4;
 /** Short enough that a lost message can be requeued by the next filler, long enough to cover retries. */
 export const MESSAGE_RETENTION_SECONDS = 20 * 60;
-/** Chain + market filler interval and cron idempotency bucket width. */
+/** Chain + market filler interval while work is in flight, and cron idempotency bucket width. */
 export const FILL_DELAY_MS = 60_000;
+/** Filler interval when a pipeline has nothing leased and nothing to claim. */
+export const FILL_IDLE_DELAY_MS = 5 * 60_000;
+
+export function fillerDelayMs(workInFlight: boolean): number {
+  return workInFlight ? FILL_DELAY_MS : FILL_IDLE_DELAY_MS;
+}
+
+/** Skip a lease rewrite when the lease still has more than a minute left. */
+export function shouldRenewLease(leaseUntil: number, now: number, slackMs = 60_000): boolean {
+  return leaseUntil - now <= slackMs;
+}
 export const POLICY_SEEK_PAGE = 30;
 /** Cooldown before a shard re-seeks the next policy after finishing one. */
 export const SHARD_IDLE_MS = 60_000;
@@ -71,7 +114,9 @@ export function listingWindowBatchCount(matchCount: number): number {
 export const TOPICS = {
   chainDiscover: "chain-indexer-discover",
   chainPolicy: "chain-indexer-policy",
+  chainAsset: "chain-indexer-asset",
   market: "market-indexer",
+  marketItem: "market-indexer-item",
 } as const;
 
 export type PolicyShard = 0 | 1 | 2 | 3;
@@ -103,22 +148,18 @@ export type AddrCursor = {
 };
 
 export function indexerTopic(type: string): string {
-  if (
-    type === "sync-policy" ||
-    type === "sync-asset" ||
-    type === "sync-retry-failures" ||
-    type === "refresh-policies" ||
-    type === "discover-mints"
-  ) {
-    return type === "discover-mints" ? TOPICS.chainDiscover : TOPICS.chainPolicy;
+  if (type === "discover-mints" || type === "chain-start") return TOPICS.chainDiscover;
+  if (type === "sync-asset") return TOPICS.chainAsset;
+  if (type === "sync-policy" || type === "sync-retry-failures" || type === "refresh-policies") {
+    return TOPICS.chainPolicy;
+  }
+  if (type === "scan-listing" || type === "scan-sale" || type === "scan-activity-tx") {
+    return TOPICS.marketItem;
   }
   if (
     type === "scan-listings" ||
-    type === "scan-listing" ||
     type === "scan-sales" ||
-    type === "scan-sale" ||
     type === "scan-activity" ||
-    type === "scan-activity-tx" ||
     type === "sync-market-policy" ||
     type === "market-retry-failures" ||
     type === "rollup" ||

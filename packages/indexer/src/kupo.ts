@@ -50,8 +50,8 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** Per-match HTTP timeout. Default 22s × ≤2 attempts stays under Vercel 60s function limit. */
-export const KUPO_MATCH_TIMEOUT_MS = envInt("KUPO_MATCH_TIMEOUT_MS", 22_000);
+/** Per-match HTTP timeout. Default 40s × ≤2 attempts fits coordinator maxDuration 150s. */
+export const KUPO_MATCH_TIMEOUT_MS = envInt("KUPO_MATCH_TIMEOUT_MS", 40_000);
 const MATCH_MS = KUPO_MATCH_TIMEOUT_MS;
 /** Extra attempts after a timeout (0 = one try only; 1 = one retry). */
 const KUPO_TIMEOUT_MAX_RETRIES = envInt("KUPO_TIMEOUT_MAX_RETRIES", 1);

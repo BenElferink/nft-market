@@ -7,7 +7,7 @@ import {
   type IndexerJob,
 } from "@aggro/indexer";
 
-export function consumeIndexer(label: string) {
+export function consumeIndexer(label: string, visibilityTimeoutSeconds = 90) {
   return handleCallback(
     async (payload: unknown) => {
       const job = parseIndexerJob(payload);
@@ -24,6 +24,6 @@ export function consumeIndexer(label: string) {
       });
       console.info(`[queues/${label}]`, result);
     },
-    { visibilityTimeoutSeconds: 90 },
+    { visibilityTimeoutSeconds },
   );
 }
