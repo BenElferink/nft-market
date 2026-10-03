@@ -2938,7 +2938,12 @@ async function withDiscover<T>(
       (snap.data() as { addresses?: Record<string, AddrCursor> } | undefined)
         ?.addresses ?? {};
     const { map, result } = update(current);
-    if (map !== current) tx.set(ref, { addresses: map }, { merge: true });
+    // Replace the map. set+merge deep-merges nested address fields, so a
+    // dropped marketWindow (stall heal, finished window) would stay pending.
+    if (map !== current) {
+      if (snap.exists) tx.update(ref, { addresses: map });
+      else tx.set(ref, { addresses: map });
+    }
     return result;
   });
 }
