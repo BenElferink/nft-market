@@ -1,4 +1,4 @@
-import type { QueryDocumentSnapshot, WriteBatch } from "firebase-admin/firestore";
+import type { Query, QueryDocumentSnapshot, WriteBatch } from "firebase-admin/firestore";
 import {
   latestMintImageFromAssets,
   listingHasAsk,
@@ -2641,6 +2641,47 @@ export async function countDocs(
     const snap = await db.collection(name).count().get();
     return snap.data().count;
   }
+}
+
+async function countCollectionQuery(
+  build: (db: NonNullable<Awaited<ReturnType<typeof firestore>>>) => Query,
+): Promise<number | null> {
+  const db = await firestore();
+  if (!db) return null;
+  try {
+    const snap = await build(db).count().get();
+    return snap.data().count;
+  } catch (error) {
+    console.warn("[indexer] collection count failed", error);
+    return null;
+  }
+}
+
+/** Aggregation only. Seek candidates, not a stub scan. */
+export async function countCollectionsNeedingSync(chain?: ChainId): Promise<number | null> {
+  const desk = chain ? resolveChain(chain) : undefined;
+  return countCollectionQuery((db) => {
+    let query = db.collection(COLLECTIONS).where("assetsComplete", "==", false);
+    if (desk) query = query.where("chain", "==", desk);
+    return query;
+  });
+}
+
+/** Aggregation only. Policies the home rollup ranks, not the ~200k stubs. */
+export async function countIndexedCollections(): Promise<number | null> {
+  return countCollectionQuery((db) =>
+    db.collection(COLLECTIONS).where("onChainAssetCount", ">", 0),
+  );
+}
+
+/** Aggregation only. Open parked Kupo gaps. */
+export async function countParkedCatalogGaps(chain?: ChainId): Promise<number | null> {
+  const desk = chain ? resolveChain(chain) : undefined;
+  return countCollectionQuery((db) => {
+    let query = db.collection(COLLECTIONS).where("catalogGapParked", "==", true);
+    if (desk) query = query.where("chain", "==", desk);
+    return query;
+  });
 }
 
 export async function countCollectionBids(chain?: ChainId): Promise<number> {

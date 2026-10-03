@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   claimMarketIndependent,
   emptyAddr,
+  isAbandonedMarketWindow,
   isMarketAddressStalled,
   LEASE_MS,
   MARKET_STALL_MS,
@@ -53,6 +54,47 @@ describe("isMarketAddressStalled", () => {
     expect(isMarketAddressStalled(row, now)).toBe(false);
   });
 
+});
+
+describe("isAbandonedMarketWindow", () => {
+  const now = 10_000_000;
+  const pending = { kind: "listings" as const, createdAfter: 1, createdBefore: 2, pending: 34 };
+
+  it("flags an expired listings, sales, or activity window with stale progress", () => {
+    for (const market of ["listings", "sales", "activity"] as const) {
+      const row = {
+        ...emptyAddr(),
+        market,
+        marketCursor: 14_000_000,
+        marketLeaseUntil: now - 1,
+        marketUpdatedAt: now - MARKET_STALL_MS - 1,
+        marketWindow: { ...pending, kind: market },
+      };
+      expect(isAbandonedMarketWindow(row, now)).toBe(true);
+    }
+  });
+
+  it("ignores a pending window updated inside the stall window", () => {
+    const row = {
+      ...emptyAddr(),
+      market: "listings" as const,
+      marketLeaseUntil: 0,
+      marketUpdatedAt: now - MARKET_STALL_MS,
+      marketWindow: pending,
+    };
+    expect(isAbandonedMarketWindow(row, now)).toBe(false);
+  });
+
+  it("ignores a pending window that still holds a lease", () => {
+    const row = {
+      ...emptyAddr(),
+      market: "activity" as const,
+      marketLeaseUntil: now + LEASE_MS,
+      marketUpdatedAt: now - MARKET_STALL_MS - 1,
+      marketWindow: { ...pending, kind: "activity" as const },
+    };
+    expect(isAbandonedMarketWindow(row, now)).toBe(false);
+  });
 });
 
 describe("releaseMarketStallsFromState", () => {
@@ -129,5 +171,51 @@ describe("releaseMarketStallsFromState", () => {
     const healed = releaseMarketStallsFromState(["active"], map, now);
     expect(healed.report.released).toBe(0);
     expect(healed.map.active?.marketLeaseUntil).toBe(now + LEASE_MS);
+  });
+
+  it("clears an expired stale pending window and leaves the same phase claimable", () => {
+    const map = {
+      stuck: {
+        ...emptyAddr(),
+        market: "listings" as const,
+        marketCursor: 14_000_000,
+        marketLeaseUntil: now - 1,
+        marketUpdatedAt: now - MARKET_STALL_MS - 1,
+        marketWindow: { kind: "listings" as const, createdAfter: 1, createdBefore: 2, pending: 34 },
+      },
+      w1: { ...emptyAddr(), market: "wait" as const },
+    };
+    const healed = releaseMarketStallsFromState(Object.keys(map), map, now);
+    expect(healed.report).toEqual({ released: 1, addresses: ["stuck"] });
+    expect(healed.map.stuck?.marketLeaseUntil).toBe(0);
+    expect(healed.map.stuck?.marketWindow).toBeUndefined();
+    expect(healed.map.stuck?.market).toBe("listings");
+    expect(healed.map.stuck?.marketCursor).toBe(14_000_000);
+
+    const claimed = claimMarketIndependent(Object.keys(map), healed.map, now);
+    expect(claimed.claimed).toEqual({
+      address: "stuck",
+      kind: "listings",
+      cursor: 14_000_000,
+    });
+  });
+
+  it("leaves a recently updated pending window in place", () => {
+    const window = { kind: "sales" as const, createdAfter: 1, createdBefore: 2, pending: 3 };
+    const map = {
+      live: {
+        ...emptyAddr(),
+        market: "sales" as const,
+        marketCursor: 2_000_000,
+        marketLeaseUntil: now - 1,
+        marketUpdatedAt: now - 60_000,
+        marketWindow: window,
+      },
+    };
+    const healed = releaseMarketStallsFromState(["live"], map, now);
+    expect(healed.report.released).toBe(0);
+    expect(healed.map.live?.marketWindow).toEqual(window);
+    expect(healed.map.live?.market).toBe("sales");
+    expect(healed.map.live?.marketCursor).toBe(2_000_000);
   });
 });

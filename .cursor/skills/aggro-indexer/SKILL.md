@@ -19,24 +19,24 @@ Canonical architecture: [docs/indexer-pipelines.md](../../../docs/indexer-pipeli
 | **Market cron** | `GET /api/cron/market-index` (daily 00:00 UTC) | [`market-jobs.ts`](../../../packages/indexer/src/market-jobs.ts) via queue consumer |
 | **UI resync** | `POST /api/collections/[chain]/[policy]/resync` | [`resync-collection.ts`](../../../packages/indexer/src/resync-collection.ts) |
 
-Fillers (`chain-start` every 15m, `market-start` every 60s) and all follow-on queue jobs are enqueued **from these pipelines** with `cronFlow: true`. Gap-fill (`sync-retry-failures`, `market-retry-failures`) runs inside the same pipelines.
+Fillers (`chain-start` / `market-start` every 60s while work is in flight, otherwise 5 min) and all follow-on queue jobs are enqueued **from these pipelines** with `cronFlow: true`. Gap-fill (`sync-retry-failures`, `market-retry-failures`) runs inside the same pipelines.
 
 ## Do not commit
 
 - **Offline CLIs in `packages/indexer/src/`** — no backfill, reset, pause, audit, or verify scripts in the repo.
-- **Entire `.monitor/` directory** — gitignored. Includes watcher scripts (`tick.sh`, `monitor-indexer-health.ts`, `monitor-indexer-timing.ts`), `watch.jsonl`, baselines, `PAUSED`, and any local ops output. **Keep these on disk locally** for post-re-go watching; never add to git.
+- **Entire `.monitor/` directory** — gitignored. Includes the resume watcher (`tick.sh`, `watch.ts`), `watch.jsonl`, baselines, and any local ops output. **Keep these on disk locally**; never add to git.
 
 ## Local watcher (post-re-go)
 
 After crons are re-enabled, run ticks locally:
 
 ```bash
-.monitor/tick.sh          # append health snapshot to .monitor/watch.jsonl
-# or loop every 15m (example):
-while true; do .monitor/tick.sh; sleep 900; done
+.monitor/tick.sh          # append one resume snapshot to .monitor/watch.jsonl
+# or loop every 5m:
+while true; do .monitor/tick.sh; sleep 300; done
 ```
 
-Watcher code lives under `.monitor/` only — not in `packages/indexer/src/`.
+The tick checks mint-offset direction, `retryableTotal`, aggregation counts for needing-sync and indexed collections, and home `listingCount` / `collectionCount` / `saleCount`. It does not scan collection stubs. Watcher code lives under `.monitor/` only — not in `packages/indexer/src/`.
 
 If one-off Firestore repair is needed, use **Vercel logs + Firestore console**, or call existing helpers in [`firebase.ts`](../../../packages/indexer/src/firebase.ts) (`releaseIndexerLocks`, `resetMarketIndexerState`, `recordSyncFailure`) from an **ephemeral local REPL** — do not add a new committed script unless it becomes a production entry point (cron, API, or queue worker).
 

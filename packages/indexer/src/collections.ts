@@ -124,8 +124,7 @@ export function mergeCollectionDerived(
     policyLocked: derived.policyLocked ?? existing.policyLocked,
     assetsComplete: derived.assetsComplete ?? existing.assetsComplete,
     catalogEtag: derived.catalogEtag ?? existing.catalogEtag,
-    catalogCursorSlot:
-      "catalogCursorSlot" in derived ? derived.catalogCursorSlot : existing.catalogCursorSlot,
+    catalogCursorSlot: forwardCatalogCursor(existing.catalogCursorSlot, derived),
     lastSyncedAt: derived.lastSyncedAt ?? existing.lastSyncedAt,
     syncStatus: "syncStatus" in derived ? derived.syncStatus : existing.syncStatus,
     catalogRetryableErrors:
@@ -136,6 +135,22 @@ export function mergeCollectionDerived(
     banner,
     mediaOwnerSet: locked || undefined,
   };
+}
+
+/**
+ * Catalog windows can finish out of order. A later write of an older window
+ * start must not rewind the slot. Equal or higher still applies. Manual resync
+ * resets the slot with a direct write, not through this merge.
+ */
+function forwardCatalogCursor(
+  stored: number | undefined,
+  derived: Partial<Pick<CollectionDerived, "catalogCursorSlot">>,
+): number | undefined {
+  if (!("catalogCursorSlot" in derived)) return stored;
+  const next = derived.catalogCursorSlot;
+  if (next == null || !Number.isFinite(next)) return stored;
+  if (stored == null || !Number.isFinite(stored)) return next;
+  return next < stored ? stored : next;
 }
 
 /**

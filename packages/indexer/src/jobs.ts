@@ -883,6 +883,8 @@ async function startMarketRun(
   if (!addresses.length) return { type: "market-start", queued: 0 };
   const now = Date.now();
   const current = await fetchMarketRun(chain);
+  // Heal before the capacity return so this same start can claim the freed venues.
+  if (cronFlow) await detectMarketStalls(chain, addresses, now);
   if (cronFlow && (await isMarketIndexerAtCapacity(chain, addresses, now))) {
     const skipRunId = generationRunId(current, MARKET_QUEUE_GENERATION) ?? current?.runId;
     const bucket = Math.floor(now / FILL_DELAY_MS);
@@ -926,7 +928,6 @@ async function startMarketRun(
       );
     }
     await prepareMarketWork(chain, addresses, now);
-    await detectMarketStalls(chain, addresses, now);
   }
   let queued = 0;
   const markets = cronFlow ? await claimMarketWork(chain, addresses, now) : [];

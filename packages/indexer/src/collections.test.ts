@@ -146,6 +146,34 @@ describe("synthesizeCollections", () => {
     expect(row?.banner).toBe("");
   });
 
+  it("keeps catalogCursorSlot from moving backward", () => {
+    const policy = "00".repeat(28);
+    const existing = {
+      policyId: policy,
+      title: "X",
+      description: "",
+      logo: "",
+      banner: "",
+      socials: {},
+      ownerAddress: SERVICE_ADDRESS,
+      catalogCursorSlot: 5_640_000,
+    };
+    expect(mergeCollectionDerived(existing, { catalogCursorSlot: 625_000 }).catalogCursorSlot).toBe(
+      5_640_000,
+    );
+    expect(mergeCollectionDerived(existing, { catalogCursorSlot: 5_640_000 }).catalogCursorSlot).toBe(
+      5_640_000,
+    );
+    expect(mergeCollectionDerived(existing, { catalogCursorSlot: 6_640_000 }).catalogCursorSlot).toBe(
+      6_640_000,
+    );
+    expect(mergeCollectionDerived(existing, { floorLovelace: "2" }).catalogCursorSlot).toBe(5_640_000);
+    expect(
+      mergeCollectionDerived({ ...existing, catalogCursorSlot: undefined }, { catalogCursorSlot: 625_000 })
+        .catalogCursorSlot,
+    ).toBe(625_000);
+  });
+
   it("strips indexer art leftovers on derived writes", () => {
     const policy = "ef".repeat(28);
     const next = mergeCollectionDerived(

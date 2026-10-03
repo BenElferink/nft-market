@@ -556,12 +556,25 @@ export function isMarketAddressStalled(row: AddrCursor, now: number): boolean {
   return now - progressAt > MARKET_STALL_MS;
 }
 
+/**
+ * True when a listings/sales/activity window still has pending units, the lease
+ * is already gone, and `marketUpdatedAt` has not moved for `MARKET_STALL_MS`.
+ * A live worker bumps `marketUpdatedAt` on each finished unit, so a slow window stays.
+ */
+export function isAbandonedMarketWindow(row: AddrCursor, now: number): boolean {
+  if (!ACTIVE_MARKET_PHASES.has(row.market as MarketKind)) return false;
+  if ((row.marketLeaseUntil ?? 0) > now) return false;
+  if ((row.marketWindow?.pending ?? 0) <= 0) return false;
+  if (!row.marketUpdatedAt) return false;
+  return now - row.marketUpdatedAt > MARKET_STALL_MS;
+}
+
 export type MarketStallReport = {
   released: number;
   addresses: string[];
 };
 
-/** Clear stale market leases so resume-first claim can reclaim the venue. */
+/** Clear stale leases and abandoned windows so resume-first claim can restart the same phase. */
 export function releaseMarketStallsFromState(
   addresses: string[],
   map: Record<string, AddrCursor>,
@@ -569,6 +582,7 @@ export function releaseMarketStallsFromState(
 ): { map: Record<string, AddrCursor>; report: MarketStallReport } {
   const next = cloneAddrs(map);
   const released: string[] = [];
+  let changed = false;
   for (const address of addresses) {
     let row = next[address];
     if (!row) continue;
@@ -579,10 +593,22 @@ export function releaseMarketStallsFromState(
     ) {
       row = { ...row, marketUpdatedAt: row.marketLeaseUntil - LEASE_MS };
       next[address] = row;
+      changed = true;
+    }
+    if (isAbandonedMarketWindow(row, now)) {
+      const { marketWindow: _drop, ...rest } = row;
+      next[address] = { ...rest, marketLeaseUntil: 0 };
+      released.push(address);
+      changed = true;
+      continue;
     }
     if (!isMarketAddressStalled(row, now)) continue;
     next[address] = { ...row, marketLeaseUntil: 0 };
     released.push(address);
+    changed = true;
   }
-  return { map: next, report: { released: released.length, addresses: released } };
+  return {
+    map: changed ? next : map,
+    report: { released: released.length, addresses: released },
+  };
 }
