@@ -7,8 +7,8 @@
   "scripts": {},
   "dependencies": {
     "@aggro/adapters": "workspace:*",
-    "@aggro/types": "workspace:*",
     "@aggro/tx": "workspace:*",
+    "@aggro/types": "workspace:*",
     "firebase-admin": "^13.5.0",
     "ws": "^8.18.3"
   },
@@ -17,6 +17,7 @@
     "./stats": "./src/stats.ts"
   },
   "devDependencies": {
+    "@types/ws": "^8.18.2",
     "tsx": "^4.20.5"
   }
 }
