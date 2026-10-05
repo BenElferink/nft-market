@@ -1,6 +1,10 @@
 # Indexer pause and resume
 
-Production indexer was paused on **28 Sep 2026** to stay under Firebase billing limits. The storefront keeps serving cached catalog data from Firestore; only the Kupo walk and Firebase writes stop.
+**Paused 5 Oct 2026. Resume on or after 10 Oct 2026.** Firebase read quota was exceeded while chain block discovery was starting. Crons are disabled and this deploy has no queue consumers, so fillers cannot keep reading Firestore. The storefront keeps serving cached catalog data.
+
+On resume, restore **chain-only** consumers in [`apps/web/vercel.json`](../apps/web/vercel.json): `chain-indexer-discover`, `chain-indexer-policy`, and `chain-indexer-asset`. Leave the market cron and market queues unscheduled. Re-enable crons with the PATCH below, delete the pause deployment's predecessors, then kick `GET /api/cron/chain-index` once. Do not reset the block cursor.
+
+The 28 Sep 2026 pause below is the earlier billing pause. Its steps are the same procedure.
 
 **Initial pause attempt (reverted):** [`8664c4f`](https://github.com/BenElferink/nft-market/commit/8664c4ff86c7961969c87a978ba3c3d90e603871) — added `INDEXER_HALTED` env guard. That was unnecessary; Vercel-native controls below are sufficient.
 

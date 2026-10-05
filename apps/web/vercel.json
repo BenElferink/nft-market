@@ -4,40 +4,5 @@
       "path": "/api/cron/chain-index",
       "schedule": "0 0 * * *"
     }
-  ],
-  "functions": {
-    "src/app/api/queues/chain-indexer-discover/route.ts": {
-      "maxDuration": 150,
-      "experimentalTriggers": [
-        {
-          "type": "queue/v2beta",
-          "topic": "chain-indexer-discover",
-          "retryAfterSeconds": 30,
-          "maxDeliveries": 6
-        }
-      ]
-    },
-    "src/app/api/queues/chain-indexer-policy/route.ts": {
-      "maxDuration": 150,
-      "experimentalTriggers": [
-        {
-          "type": "queue/v2beta",
-          "topic": "chain-indexer-policy",
-          "retryAfterSeconds": 30,
-          "maxDeliveries": 6
-        }
-      ]
-    },
-    "src/app/api/queues/chain-indexer-asset/route.ts": {
-      "maxDuration": 60,
-      "experimentalTriggers": [
-        {
-          "type": "queue/v2beta",
-          "topic": "chain-indexer-asset",
-          "retryAfterSeconds": 30,
-          "maxDeliveries": 6
-        }
-      ]
-    }
-  }
+  ]
 }
