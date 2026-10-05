@@ -142,7 +142,7 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap
 
 ## 5. Indexer: two pipelines on Vercel cron + queues
 
-Kupo indexes assets for **known policies** (discovered via Koios `native_script_list` / `plutus_script_list` pagination or owner CMS), then walks every unspent UTxO under `policy.*`. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
+Chain discovery reads each Ogmios block once and commits that height only after the block's mints are handed to `sync-asset`. Kupo still loads datum and quantity for those units, and UI resync still walks one policy's `policy.*` matches. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
 
 The indexer is split into **two independent pipelines**. Each has its own cron, queues, and Firestore run state (`index/cardano-chain-run`, `index/cardano-market-run`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
 
@@ -150,20 +150,20 @@ The indexer is split into **two independent pipelines**. Each has its own cron, 
 
 ### Chain-indexer (collections + assets)
 
-Daily cron (`0 0 * * *`): `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }` (skipped while a policy shard lease is active).
+Daily cron (`0 0 * * *`): `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }`.
 
-Queues: `chain-indexer-discover`, `chain-indexer-policy`. One object per message. Caps: 4 policy shards concurrently.
+Queues: `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset`.
 
-1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-mints`** from the saved script-list cursor and one seek per idle policy shard (max 4 concurrent). Schedule the next `chain-start` 15 minutes out.
-2. **`discover-mints`** — paginate Koios `native_script_list` then `plutus_script_list` (1000 rows/message). Each `script_hash` is a policy id; `ensureCollections` creates collection stubs. Cursor: `index/cardano-mint-discover` (`phase`, `nativeOffset`, `plutusOffset`). Owner CMS also creates collection stubs immediately.
-3. **`refresh-policies`** (`chain-indexer-policy`) — one shard seeks the next policy that still needs assets. It enqueues a single **`sync-policy`**. A full pass with nothing to do sleeps 15 minutes.
-4. **`sync-policy`** — one 2M-slot Kupo window for one policy; enqueues batched **`sync-asset`** messages (DB skip when already complete). Last asset in the window advances the cursor or marks the policy complete. Locked, finished policies are skipped; open ones are rechecked only after the tip moves.
+1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-blocks`** from the saved block height unless every policy shard is leased or retryable asset failures exceed that cap. Schedule the next `chain-start` (60s while busy, 5m when idle).
+2. **`discover-blocks`** — Ogmios `nextBlock` from the stored point. A block is committed only after its transactions are read and any new units are enqueued to **`sync-asset`**. Cursor: `index/cardano-block-discover` (`height`, `slot`, `blockHash`), mirrored on the chain run. The height never resets.
+3. **`sync-asset`** — datum, metadata, and quantity for units found in a block. Already complete assets are skipped unless the block changes supply.
+4. **UI resync** — still **`sync-policy`** for one collection. It does not move the block cursor.
 
 ### Market-indexer (listings, sales, activity, home rollup)
 
-Daily cron (`0 0 * * *`): `GET /api/cron/market-index` → `{ type: "market-start" }` in `apps/web/vercel.json`.
+Not scheduled. `GET /api/cron/market-index` and the market queues stay in the repo, and they are omitted from `apps/web/vercel.json` until chain block discovery is signed off.
 
-Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales → activity per address).
+Queue code: `market-indexer`. Cap when it is enabled: 2 watch addresses at a time (listings → sales → activity per address).
 
 1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` **60 seconds** out and enqueue **`rollup`**.
 2. **`scan-listings` / `scan-sales` / `scan-activity`** — window coordinators (2M-slot Kupo slice). Each enqueues **`scan-listing`**, **`scan-sale`**, or **`scan-activity-tx`** workers (DB skip when already indexed this run). Stale listing cleanup runs on the last sales window advance.
@@ -173,7 +173,7 @@ Queue: `market-indexer`. Cap: 1 market address at a time (listings → sales →
 
 The old unified pipeline topics (`indexer`, `indexer-discover`, `indexer-policy`, `indexer-market`) only ack and drop stale messages. After deploying, **delete old production deployments** that still had active consumers — see [indexer-pause.md](./indexer-pause.md).
 
-Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Optional Ogmios for txs.
+Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, Firebase Admin, `CRON_SECRET`. Ogmios is required for block discovery and optional for tx submit.
 
 `pnpm indexer` / `pnpm indexer:once` drain both pipelines in-process (useful for laptop catch-up before queues).
 
@@ -183,7 +183,7 @@ Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, Firebase Admin, `CRON_SECRET`. Option
 
 Only jobs in the **cron → queue pipeline** may write **pipeline-owned** `index/*` fields (run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, home rollup). On-demand enqueue paths (collection-desk resync, future UI/API retriggers, `pnpm indexer:once`) reuse the same handlers but **do not** set `cronFlow`.
 
-**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-mints`, `refresh-policies`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
+**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
 
 Architecture: [indexer-architecture.md](./indexer-architecture.md).
 

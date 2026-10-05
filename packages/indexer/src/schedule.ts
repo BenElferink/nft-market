@@ -148,7 +148,10 @@ export type AddrCursor = {
 };
 
 export function indexerTopic(type: string): string {
-  if (type === "discover-mints" || type === "chain-start") return TOPICS.chainDiscover;
+  if (type === "discover-mints" || type === "discover-blocks" || type === "chain-start") {
+    return TOPICS.chainDiscover;
+  }
+  if (type === "finish-policy") return TOPICS.chainPolicy;
   if (type === "sync-asset") return TOPICS.chainAsset;
   if (type === "sync-policy" || type === "sync-retry-failures" || type === "refresh-policies") {
     return TOPICS.chainPolicy;

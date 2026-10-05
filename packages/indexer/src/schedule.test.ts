@@ -69,6 +69,8 @@ describe("Kupo slot windows", () => {
 describe("indexer topics", () => {
   it("routes one object kind to its own queue", () => {
     expect(indexerTopic("discover-mints")).toBe("chain-indexer-discover");
+    expect(indexerTopic("discover-blocks")).toBe("chain-indexer-discover");
+    expect(indexerTopic("finish-policy")).toBe("chain-indexer-policy");
     expect(indexerTopic("chain-start")).toBe("chain-indexer-discover");
     expect(indexerTopic("sync-policy")).toBe("chain-indexer-policy");
     expect(indexerTopic("sync-asset")).toBe("chain-indexer-asset");

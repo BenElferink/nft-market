@@ -53,8 +53,10 @@ describe("prepareCollectionResync", () => {
       forceRefresh: true,
       resyncMarket: true,
     });
-    expect(persistRun).not.toHaveBeenCalled();
+    expect(result.job).not.toHaveProperty("fromHeight");
+    expect(result.job).not.toHaveProperty("blockHeight");
     expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
+    expect(persistRun).not.toHaveBeenCalled();
     expect(claimPolicySync).toHaveBeenCalledWith(
       "cardano",
       expect.any(Number),

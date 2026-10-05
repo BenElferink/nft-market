@@ -1,10 +1,10 @@
 # Indexer pipelines: queues, chain reads, and Firestore writes
 
-Two independent **cron → Vercel Queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. Window coordinators fetch one bounded Kupo/Koios slice; **per-item workers** (`sync-asset`, `scan-listing`, …) handle datum/decode/persist with DB-first skip.
+Two independent **cron → Vercel Queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. Chain discovery reads Ogmios blocks in order and commits a height only after that block is fully handed off. Market scans and UI collection resync still use bounded Kupo windows. **Per-item workers** (`sync-asset`, `scan-listing`, …) handle datum/decode/persist with DB-first skip.
 
 Architecture overview: [indexer-architecture.md](./indexer-architecture.md).
 
-Implementation: [`packages/indexer/src/jobs.ts`](../packages/indexer/src/jobs.ts), [`packages/indexer/src/market-jobs.ts`](../packages/indexer/src/market-jobs.ts), [`packages/indexer/src/kupo.ts`](../packages/indexer/src/kupo.ts), [`packages/indexer/src/schedule.ts`](../packages/indexer/src/schedule.ts).
+Implementation: [`packages/indexer/src/jobs.ts`](../packages/indexer/src/jobs.ts), [`packages/indexer/src/block-discover.ts`](../packages/indexer/src/block-discover.ts), [`packages/indexer/src/ogmios-chain.ts`](../packages/indexer/src/ogmios-chain.ts), [`packages/indexer/src/market-jobs.ts`](../packages/indexer/src/market-jobs.ts), [`packages/indexer/src/kupo.ts`](../packages/indexer/src/kupo.ts), [`packages/indexer/src/schedule.ts`](../packages/indexer/src/schedule.ts).
 
 Related: [deploy.md §5](./deploy.md#5-indexer-two-pipelines-on-vercel-cron--queues), [indexer-pause.md](./indexer-pause.md).
 
@@ -31,8 +31,9 @@ flowchart TB
   end
 
   subgraph chain [Blockchain APIs]
+    OGMIOS["Demeter Ogmios<br/>chain-sync blocks"]
     KUPO["Demeter Kupo<br/>matches, datums, tip"]
-    KOIOS["Koios<br/>script_list, asset_info, script_info"]
+    KOIOS["Koios<br/>asset_info, script_info"]
     BF["Blockfrost fallback<br/>datums, historic sales"]
   end
 
@@ -40,7 +41,7 @@ flowchart TB
     RUN["index/*-run"]
     DISC["index/*-discover"]
     SHARD["index/*-policy-shards"]
-    MINT["index/*-mint-discover"]
+    BLOCK["index/*-block-discover"]
     CUR["index/*-cursor"]
     HOME["index/*-home"]
     FAIL["indexSyncFailures/*"]
@@ -51,8 +52,7 @@ flowchart TB
   CC -->|"daily 00:00 UTC<br/>chain-start + cronFlow"| QD
   CM -->|"daily 00:00 UTC<br/>market-start + cronFlow"| QM
 
-  QD --> KUPO
-  QD --> KOIOS
+  QD --> OGMIOS
   QP --> KUPO
   QP --> KOIOS
   QA --> KUPO
@@ -62,7 +62,7 @@ flowchart TB
   QM --> BF
 
   QD --> RUN
-  QD --> MINT
+  QD --> BLOCK
   QD --> SHARD
   QD --> CAT
   QP --> RUN
@@ -82,7 +82,7 @@ flowchart TB
 
 | Pipeline | Cron | Queues | Run doc | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
-| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset` | `index/{chain}-chain-run` | 4 policy shards; mint discover pauses when all shards leased **or** all in idle cooldown |
+| **Chain** | Daily (`0 0 * * *`) | `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset` | `index/{chain}-chain-run` | One block walker. Asset sync runs in parallel after a block commits. The walker pauses when every policy shard is leased or retryable asset failures exceed the shard cap |
 | **Market** | Daily (`0 0 * * *`) | `market-indexer`, `market-indexer-item` | `index/{chain}-market-run` | **2** watch addresses leased at a time (`MARKET_PARALLEL`); **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
 
 Both pipelines share **`index/{chain}-discover`** (per-address cursors). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
@@ -95,7 +95,7 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 
 | Source | Unit per queue message | In-message processing | Next message |
 | ------ | ---------------------- | --------------------- | ------------ |
-| Koios `native_script_list` / `plutus_script_list` | 500 rows (`MINT_DISCOVER_PAGE`); **1000** on the tail past a recorded high water | Extract policy ids from `script_hash`, stub collections. Offsets below the high water are jumped in one write (no Koios, no stub reads) | `discover-mints` at the next forward offset **only when the CAS write applies** and `canEnqueueDiscover` |
+| Ogmios chain-sync | One block per commit, many blocks per queue message (`BLOCK_DISCOVER_BUDGET_MS`) | Read every transaction. Any parse, short tx list, or enqueue error stops the batch. Height advances only after that block's handoff succeeds | `discover-blocks` continues from the stored height. A block inside `k` (2160 slots) ends the cycle |
 | Firestore policy seek | 30 collections (`POLICY_SEEK_PAGE`) with `assetsComplete == false` | Pick one policy needing sync. Parked gaps (`catalogGapParked`) are skipped so the shard can move on | `refresh-policies` seek or `sync-policy` |
 | Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, retry the first **250k** slice, then halve down to **16k**. A span that still times out at the floor is **parked** — `catalogCursorSlot` does not move | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
@@ -123,31 +123,17 @@ sequenceDiagram
   participant QA as chain-indexer-asset
 
   Note over Cron: Vercel cron daily 00:00 UTC
-  Cron->>Cron: isChainIndexerInProcess?
-  alt shard lease held
-    Cron-->>Cron: skip (no enqueue)
-  else idle
-    Cron->>QD: chain-start (cronFlow)
-  end
-
-  Note over QD: filler chain-start every 60s while work is in flight, else 5m
-  QD->>QD: isChainIndexerInProcess?
-  alt shard lease held
-    QD-->>QD: schedule next chain-start (+60s)
-  else idle
-    QD->>QD: bind chain run
-    QD->>QD: discover-mints (monotonic Koios cursor)
-    QD->>QP: refresh-policies (per idle shard, max 4)
-    QD->>QP: sync-retry-failures (gap-fill, per ready shard)
-    QP->>QP: sync-policy (Kupo window)
-    QP->>QA: sync-asset × N (one batch per incomplete units)
-    Note over QA: last asset advances window or handoff
-    QP->>QP: refresh-policies seek (next policy)
-    QD->>QD: schedule next chain-start (+5m when nothing is leased)
-  end
+  Cron->>QD: chain-start (cronFlow)
+  Note over QD: filler every 60s while a shard is leased or discovery is backpressured, else 5m
+  QD->>QD: discover-blocks from stored height
+  QD->>QA: sync-asset for mints in a committed block
+  QA->>QP: finish-policy when that batch succeeds
+  QD->>QP: sync-retry-failures (gap-fill, per ready shard)
+  Note over QP: in-flight sync-policy and UI resync still use this queue
+  QD->>QD: schedule next chain-start
 ```
 
-The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues `chain-start` (`cronFlow: true`) **unless** `isChainIndexerInProcess` (any policy shard holds `leaseUntil`). A delayed **`chain-start`** filler runs every **60 seconds** while a shard lease or queued chain work is in flight, and every **5 minutes** when the pipeline is idle (`fillerDelayMs`). Filler messages still run the in-process check and only schedule the next tick when a lease is already held.
+The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues `chain-start` (`cronFlow: true`). A delayed **`chain-start`** filler runs every **60 seconds** while a policy shard is leased or block discovery is backpressured, and every **5 minutes** otherwise (`fillerDelayMs`). One leased shard does not skip block discovery. Discovery pauses only when all 4 shards are leased or retryable asset failures exceed that cap.
 
 ### Job reference
 
@@ -156,20 +142,24 @@ The Vercel cron fires **once daily** at **00:00 UTC** (`0 0 * * *`) and enqueues
 | | |
 | --- | --- |
 | **Chain reads** | None |
-| **DB reads** | `index/{chain}-chain-run`, `index/{chain}-mint-discover` (phase + offsets), `policyShardsReady` |
-| **DB writes** | `persistRun` when a chain run is created. Idle ticks do not `bumpRun` |
-| **Enqueues** | `discover-mints` (unless `canEnqueueDiscover` false), one `refresh-policies` per ready shard (0–4), next delayed `chain-start` |
+| **DB reads** | `index/{chain}-chain-run`, `index/{chain}-block-discover`, leased shard count, a bounded retryable-failure read |
+| **DB writes** | `persistRun` when a chain run is created. That write keeps any mirrored `blockHeight`. Idle ticks do not `bumpRun` |
+| **Enqueues** | `discover-blocks` unless backpressured, `sync-retry-failures` when a shard is ready, next delayed `chain-start`. Does not enqueue `refresh-policies` |
 
-#### `discover-mints` → `chain-indexer-discover`
+#### `discover-blocks` → `chain-indexer-discover`
 
 | | |
 | --- | --- |
-| **Chain reads** | **Koios** `GET /native_script_list` or `GET /plutus_script_list` (500 rows, or 1000 once the offset is at or past the high water) — one page. A timeout throws; it is not treated as an empty page |
-| **DB reads** | `fetchChainRun`. `ensureCollections` reads stubs only on the incremental tail past `nativeHighWater` / `plutusHighWater` |
-| **DB writes** | `ensureCollections` (new stubs only), `persistMintDiscoverState` in a transaction that rejects a write unless the new offset is strictly ahead for that phase (or the plutus→native wrap). `bumpRun` only when the page is non-empty |
-| **Enqueues** | Next `discover-mints` only when the CAS write applied and the page was full **and** `canEnqueueDiscover`. A stale retry acks without enqueue. Up to 4 `refresh-policies` wakes (one incomplete policy per shard max) |
+| **Chain reads** | **Ogmios** `findIntersection` at the stored `{ slot, blockHash }` (or `origin` when nothing is committed), then `nextBlock` until the time budget, a mint-heavy handoff, or the stable tip. A timeout, short transaction list, rollback to a different point, or height gap throws or stops. None of those advance the cursor |
+| **DB reads** | Block cursor and the chain-run mirror (resume at the higher height). `getAll` of asset docs for units minted in the block |
+| **DB writes** | New collection stubs only. One `catalogEpoch` bump per policy that queues new units. Cursor transaction writes the point only when `stored.height + 1 === block.height`, and mirrors it onto the chain run |
+| **Enqueues** | `sync-asset` batches (`gapFill`, no shard lease) with idempotency `asset:{chain}:{unit}:{height}:{batch}:{epoch}`. The last batch enqueues `finish-policy`. A stale `fromHeight` acks without a chain call. The next `discover-blocks` is enqueued only after a committed prefix that should continue |
 
-Script-list pagination: empty native page advances to plutus; empty plutus page wraps to native at offset 0 and records `nativeHighWater` / `plutusHighWater` from the offsets just finished. The next cycle jumps straight to that high water. A retried older message cannot rewind the cursor. Legacy `offset`-only Firestore docs reset to `{ phase: "native", nativeOffset: 0, plutusOffset: 0 }` on read.
+`index/{chain}-block-discover` stores `{ height, slot, blockHash }`. A missing doc and a missing mirror mean height `-1` (next block is 0). A saved height is never reset, wrapped, or moved backward. `RollBackward` to the stored point is the chain-sync acknowledgement. Any other rollback stops the job and leaves the height in place. Blocks with `tipSlot - blockSlot < 2160` are not committed.
+
+`finish-policy` sets `assetsComplete` only when `catalogEpoch` is still the epoch captured at handoff and the policy has no retryable asset failures. A newer block's epoch wins. Parallel `sync-asset` batches do not read-modify-write the collection doc.
+
+Queued `discover-mints` messages ack without calling Koios. The old `index/{chain}-mint-discover` doc is left unread.
 
 #### `refresh-policies` → `chain-indexer-policy`
 
@@ -205,7 +195,7 @@ Does **not** resolve datums itself — fans out to workers.
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** `/datums/{hash}` or inline datum; optional CIP-68 sibling ref from coordinator. **Koios** `POST /asset_info` when metadata still incomplete. |
+| **Chain reads** | **Kupo** `/datums/{hash}` or inline datum; optional CIP-68 sibling ref from coordinator. **Koios** `POST /asset_info` when metadata still incomplete. Block handoff passes no Kupo window match; the worker loads the current unspent output. A later supply change re-reads Kupo even when the asset doc is already `complete` |
 | **DB reads** | `assets/{unit}` — **skip chain I/O when `complete`** |
 | **DB writes** | `assets/{unit}`, `indexSyncFailures` on error, `bumpRun` (`cronFlow` only) |
 | **Enqueues** | None directly; last unit in window triggers advance (next `sync-policy` or `handoffPolicy`) |
@@ -233,7 +223,7 @@ flowchart LR
 flowchart LR
   subgraph indexDocs [index/* pipeline state]
     CR["cardano-chain-run<br/>runId, phase, counters, queueGeneration"]
-    MD["cardano-mint-discover<br/>phase, nativeOffset, plutusOffset"]
+    MD["cardano-block-discover<br/>height, slot, blockHash"]
     PS["cardano-policy-shards<br/>after, lease, currentPolicy"]
   end
 
@@ -246,8 +236,8 @@ flowchart LR
     SF["indexSyncFailures/{id}"]
   end
 
-  discoverMints --> MD
-  discoverMints --> COL
+  discoverBlocks --> MD
+  discoverBlocks --> COL
   refreshPolicies --> PS
   syncPolicy --> PS
   syncPolicy --> COL
@@ -439,8 +429,9 @@ flowchart LR
 
 | API | Used by | Endpoints / pattern |
 | --- | ------- | ------------------- |
+| **Ogmios** | Chain discovery | Chain-sync `findIntersection` + `nextBlock` (transaction bodies and mint maps) |
 | **Kupo** | Both pipelines | `/matches/{pattern}` (policy, address, tx), `/datums/{hash}`, tip |
-| **Koios** | Chain mainly | `GET /native_script_list`, `GET /plutus_script_list`, `POST /asset_info`, `POST /script_info` |
+| **Koios** | Chain mainly | `POST /asset_info`, `POST /script_info` |
 | **Blockfrost** | Fallback | Datum CBOR; historic sales when Kupo spent unsupported |
 
 Production bulk indexing uses **Kupo + Koios**, not Blockfrost list walks.
@@ -493,7 +484,8 @@ There are **no committed offline repair/backfill CLIs**. Recovery is handled by 
 
 | Symptom | Action |
 | ------- | ------ |
-| Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy`. Do **not** reset chain cursors. |
+| Chain stall: block walker stopped on a parse, gap, or rollback | Height is unchanged. The next filler retries the same block. Do **not** reset `index/{chain}-block-discover`. |
+| Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy` for work already on that queue. Do **not** reset chain cursors. |
 | Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. |
 | Market: venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Resume-first claiming reclaims in-progress venues; deploy fix if needed. |
 | Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** | `detectMarketStalls` on filler tick releases lease. |
@@ -501,4 +493,4 @@ There are **no committed offline repair/backfill CLIs**. Recovery is handled by 
 | Cron always `{ skipped }` after dead queue consumers | Re-enable crons + promote deployment with queue consumers; clear stale leases via Firestore (`releaseIndexerLocks` in [`firebase.ts`](../packages/indexer/src/firebase.ts)) if needed |
 | Collection catalog out of date | UI **Resync** → [`prepareCollectionResync`](../packages/indexer/src/resync-collection.ts) (chain-only, on-demand queue) |
 
-Orphan shard recovery preserves mint-discover offsets, policy seek cursors (`after`), and per-collection `catalogCursorSlot`. See [indexer-pause.md](./indexer-pause.md) for pause/resume.
+Orphan shard recovery preserves the block cursor, policy seek cursors (`after`), and per-collection `catalogCursorSlot`. See [indexer-pause.md](./indexer-pause.md) for pause/resume.

@@ -99,6 +99,11 @@ export type CollectionRecord = {
   lastMintAt?: string;
   /** True when every known asset under the policy has an `assets/{unit}` doc. */
   assetsComplete?: boolean;
+  /**
+   * Bumped once per block that queues new asset syncs for this policy.
+   * A finisher may mark the collection complete only while this value is unchanged.
+   */
+  catalogEpoch?: number;
   /** ISO-8601 when asset and market indexing last finished for this collection. */
   lastSyncedAt?: string;
   /** Manual or in-flight collection resync. */

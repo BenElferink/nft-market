@@ -20,6 +20,20 @@ describe("parseIndexerJob", () => {
       chain: "cardano",
       cronFlow: true,
     });
+    expect(parseIndexerJob({ type: "discover-blocks", runId: "1", fromHeight: -1, cronFlow: true })).toEqual({
+      type: "discover-blocks",
+      chain: "cardano",
+      runId: "1",
+      fromHeight: -1,
+      cronFlow: true,
+    });
+    expect(parseIndexerJob({ type: "finish-policy", runId: "1", policyId: "ab", epoch: 3 })).toEqual({
+      type: "finish-policy",
+      chain: "cardano",
+      runId: "1",
+      policyId: "ab",
+      epoch: 3,
+    });
     expect(parseIndexerJob({ type: "discover-mints", runId: "1", offset: 1000 })).toEqual({
       type: "discover-mints",
       chain: "cardano",

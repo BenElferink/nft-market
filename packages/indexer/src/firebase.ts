@@ -38,6 +38,15 @@ import {
 import type { AssetMetadata } from "./metadata.ts";
 import { identityCount } from "./catalog-sync.ts";
 import {
+  applyBlockPoint,
+  BLOCK_CURSOR_ORIGIN,
+  bumpCatalogEpoch,
+  finishPolicyEpochAllowed,
+  resumeBlockPoint,
+  type BlockPoint,
+} from "./block-discover.ts";
+export type { BlockPoint };
+import {
   collectionStub,
   mergeCollectionCms,
   mergeCollectionDerived,
@@ -180,6 +189,10 @@ export type IndexRun = {
   updatedAt: number;
   /** Pipeline revision. A mismatch means older queue messages must not continue. */
   queueGeneration?: string;
+  /** Mirror of `index/{chain}-block-discover`. Resume uses the higher height. */
+  blockHeight?: number;
+  blockSlot?: number;
+  blockHash?: string;
 };
 
 export type ListingDoc = Listing & {
@@ -691,6 +704,7 @@ function collectionFromData(
     titleOwnerSet: data?.titleOwnerSet,
     mediaOwnerSet: data?.mediaOwnerSet,
     assetsComplete: data?.assetsComplete,
+    catalogEpoch: typeof data?.catalogEpoch === "number" ? data.catalogEpoch : undefined,
     catalogCursorSlot: data?.catalogCursorSlot,
     catalogEtag: data?.catalogEtag,
     lastSyncedAt: data?.lastSyncedAt,
@@ -1218,6 +1232,7 @@ export async function beginCollectionResync(policyId: string, chain?: ChainId): 
     {
       syncStatus: "queued",
       assetsComplete: false,
+      catalogEpoch: FieldValue.increment(1),
       catalogCursorSlot: 0,
       catalogEtag: FieldValue.delete(),
       catalogWindow: FieldValue.delete(),
@@ -2523,7 +2538,18 @@ export async function fetchMarketRun(chain?: ChainId): Promise<IndexRun | null> 
 }
 
 export async function persistRun(run: IndexRun, pipeline: IndexPipeline = "legacy"): Promise<void> {
-  const next = { ...run, chain: resolveChain(run.chain) };
+  let next = { ...run, chain: resolveChain(run.chain) };
+  if (pipeline === "chain" && next.blockHeight == null) {
+    const existing = await fetchChainRun(next.chain);
+    if (existing?.blockHeight != null) {
+      next = {
+        ...next,
+        blockHeight: existing.blockHeight,
+        ...(existing.blockSlot != null ? { blockSlot: existing.blockSlot } : {}),
+        ...(existing.blockHash ? { blockHash: existing.blockHash } : {}),
+      };
+    }
+  }
   await writeIndexDoc(pipelineRunKind(pipeline), next.chain, next);
   if (pipeline === "legacy" && next.chain === "cardano") {
     await writeIndexDoc("run", next.chain, next);
@@ -2874,6 +2900,116 @@ export async function persistMintDiscoverState(
       { merge: true },
     );
     return { applied: true, state: next };
+  });
+}
+
+function blockDiscoverDoc(chain: ChainId) {
+  return `${resolveChain(chain)}-block-discover`;
+}
+
+function blockPointFromFields(
+  height: unknown,
+  slot: unknown,
+  blockHash: unknown,
+): BlockPoint | null {
+  if (typeof height !== "number" || !Number.isInteger(height) || height < 0) return null;
+  const parsedSlot = typeof slot === "number" && Number.isInteger(slot) && slot >= 0 ? slot : 0;
+  const hash = typeof blockHash === "string" ? blockHash.toLowerCase() : "";
+  return { height, slot: parsedSlot, blockHash: hash };
+}
+
+export async function fetchBlockCursor(chain: ChainId): Promise<BlockPoint | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const snap = await db.collection(INDEX).doc(blockDiscoverDoc(chain)).get();
+  if (!snap.exists) return null;
+  const data = snap.data() as Record<string, unknown> | undefined;
+  return blockPointFromFields(data?.height, data?.slot, data?.blockHash);
+}
+
+/** Higher of the block-discover doc and the chain-run mirror. Never restarts a saved cursor at 0. */
+export async function resolveBlockCursor(chain: ChainId): Promise<BlockPoint> {
+  const cursor = await fetchBlockCursor(chain);
+  const run = await fetchChainRun(chain);
+  const mirror = blockPointFromFields(run?.blockHeight, run?.blockSlot, run?.blockHash);
+  const point = resumeBlockPoint(cursor, mirror);
+  if (point === "unreadable") throw new Error("block cursor unreadable");
+  return point;
+}
+
+export async function commitBlockCursor(
+  chain: ChainId,
+  proposed: BlockPoint,
+): Promise<{ applied: boolean; point: BlockPoint }> {
+  const db = await firestore();
+  if (!db) return { applied: false, point: proposed };
+  const desk = resolveChain(chain);
+  const cursorRef = db.collection(INDEX).doc(blockDiscoverDoc(desk));
+  const runRef = db.collection(INDEX).doc(indexStateDocId("chain-run", desk));
+  return db.runTransaction(async (tx) => {
+    const cursorSnap = await tx.get(cursorRef);
+    const runSnap = await tx.get(runRef);
+    const cursor = cursorSnap.exists
+      ? blockPointFromFields(cursorSnap.get("height"), cursorSnap.get("slot"), cursorSnap.get("blockHash"))
+      : null;
+    const mirror = runSnap.exists
+      ? blockPointFromFields(runSnap.get("blockHeight"), runSnap.get("blockSlot"), runSnap.get("blockHash"))
+      : null;
+    const stored = resumeBlockPoint(cursor, mirror);
+    if (stored === "unreadable") return { applied: false, point: BLOCK_CURSOR_ORIGIN };
+    const next = applyBlockPoint(stored, proposed);
+    if (!next) return { applied: false, point: stored };
+    tx.set(
+      cursorRef,
+      { height: next.height, slot: next.slot, blockHash: next.blockHash, updatedAt: Date.now() },
+      { merge: true },
+    );
+    if (runSnap.exists) {
+      tx.set(
+        runRef,
+        { blockHeight: next.height, blockSlot: next.slot, blockHash: next.blockHash },
+        { merge: true },
+      );
+    }
+    return { applied: true, point: next };
+  });
+}
+
+/** One collection write per policy per block. Returns the epoch captured for finish-policy. */
+export async function notePolicyMintHandoff(policyId: string, chain?: ChainId): Promise<number | null> {
+  const db = await firestore();
+  if (!db) return null;
+  const desk = resolveChain(chain);
+  const ref = db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const current = snap.get("catalogEpoch");
+    const epoch = bumpCatalogEpoch(typeof current === "number" ? current : undefined);
+    tx.set(ref, { catalogEpoch: epoch, assetsComplete: false, updatedAt: Date.now() }, { merge: true });
+    return epoch;
+  });
+}
+
+export async function finishPolicyEpoch(
+  policyId: string,
+  chain: ChainId,
+  capturedEpoch: number,
+): Promise<"finished" | "stale" | "retryable"> {
+  const retryable = await countRetryableFailuresForPolicy(policyId, chain);
+  if (!finishPolicyEpochAllowed(capturedEpoch, capturedEpoch, retryable)) return "retryable";
+  const db = await firestore();
+  if (!db) return "stale";
+  const desk = resolveChain(chain);
+  const ref = db.collection(COLLECTIONS).doc(catalogDocId(desk, policyId));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const status = snap.get("syncStatus");
+    if (status === "queued" || status === "processing") return "stale";
+    const stored = snap.get("catalogEpoch");
+    const storedEpoch = typeof stored === "number" ? stored : 0;
+    if (!finishPolicyEpochAllowed(storedEpoch, capturedEpoch, 0)) return "stale";
+    tx.set(ref, { assetsComplete: true, updatedAt: Date.now() }, { merge: true });
+    return "finished";
   });
 }
 

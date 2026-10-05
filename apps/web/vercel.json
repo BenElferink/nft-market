@@ -3,10 +3,6 @@
     {
       "path": "/api/cron/chain-index",
       "schedule": "0 0 * * *"
-    },
-    {
-      "path": "/api/cron/market-index",
-      "schedule": "0 0 * * *"
     }
   ],
   "functions": {
@@ -38,28 +34,6 @@
         {
           "type": "queue/v2beta",
           "topic": "chain-indexer-asset",
-          "retryAfterSeconds": 30,
-          "maxDeliveries": 6
-        }
-      ]
-    },
-    "src/app/api/queues/market-indexer/route.ts": {
-      "maxDuration": 150,
-      "experimentalTriggers": [
-        {
-          "type": "queue/v2beta",
-          "topic": "market-indexer",
-          "retryAfterSeconds": 30,
-          "maxDeliveries": 6
-        }
-      ]
-    },
-    "src/app/api/queues/market-indexer-item/route.ts": {
-      "maxDuration": 60,
-      "experimentalTriggers": [
-        {
-          "type": "queue/v2beta",
-          "topic": "market-indexer-item",
           "retryAfterSeconds": 30,
           "maxDeliveries": 6
         }

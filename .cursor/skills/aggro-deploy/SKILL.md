@@ -34,7 +34,7 @@ Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` (Demeter Ogmios → Evolution Kupmios 
 
 ## Vercel
 
-Root Directory is **`apps/web`**. Two independent indexer pipelines: **chain-indexer** (`GET /api/cron/chain-index`, daily 00:00 UTC; skips when policy shard lease held) with queues `chain-indexer-discover` + `chain-indexer-policy`; **market-indexer** (`GET /api/cron/market-index`, daily 00:00 UTC; skips when mid-cycle) with queue `market-indexer`. Fillers: `chain-start` every 15 min, `market-start` every 60 sec (also skips new claims when mid-cycle). Both use `cronFlow: true`. **Coordinator + worker pattern:** `sync-policy` → `sync-asset`; `scan-listings` → `scan-listing`; etc. See [docs/indexer-architecture.md](../../../docs/indexer-architecture.md). Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
+Root Directory is **`apps/web`**. Production `apps/web/vercel.json` currently schedules **only the chain indexer**: cron `GET /api/cron/chain-index` (daily 00:00 UTC) and queues `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset`. Market cron and market queues stay in code and are **not** registered until chain block discovery is signed off. Chain filler is `discover-blocks` from the last committed block height. `cronFlow: true` on cron follow-ups. Legacy `indexer*` topics only ack. Node 20. **Node runtime**, not Edge.
 
 ## Sign
 

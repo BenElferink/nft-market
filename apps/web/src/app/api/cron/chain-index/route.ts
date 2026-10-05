@@ -2,7 +2,6 @@ import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
 import {
   FILL_DELAY_MS,
-  isChainIndexerInProcess,
   MESSAGE_RETENTION_SECONDS,
   TOPICS,
   type IndexerJob,
@@ -24,12 +23,7 @@ export async function GET(req: Request) {
   }
   const bucket = Math.floor(Date.now() / FILL_DELAY_MS);
   const queued: string[] = [];
-  const skipped: string[] = [];
   for (const chain of LIVE_CHAINS) {
-    if (await isChainIndexerInProcess(chain)) {
-      skipped.push(chain);
-      continue;
-    }
     await send<IndexerJob>(
       TOPICS.chainDiscover,
       { type: "chain-start", chain, cronFlow: true },
@@ -45,6 +39,5 @@ export async function GET(req: Request) {
     pipeline: "chain",
     chains: LIVE_CHAINS,
     ...(queued.length ? { triggered: queued } : {}),
-    ...(skipped.length ? { skipped } : {}),
   });
 }
