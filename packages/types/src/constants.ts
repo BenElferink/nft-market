@@ -18,7 +18,7 @@ export const SERVICE_ADDRESS =
 /** Required owner X username on collection CMS (no @, no URL). */
 export const DEFAULT_COLLECTION_TWITTER = "aggro_pro";
 
-export const THEME_STORAGE_KEY = "aggro-theme";
+export const THEME_STORAGE_KEY = "aggro_theme";
 
 /** Max assets in one signed transaction (cart, bulk list/unlist/buy). */
 export const BULK_TX_ASSET_CAP = 10;
