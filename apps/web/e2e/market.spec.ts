@@ -477,7 +477,7 @@ test("collection settings open in a drawer and point non-owners at X", async ({
   await expect(page.getByTestId("owner-gate")).toBeVisible();
   await expect(page.getByTestId("owner-x-link")).toHaveAttribute(
     "href",
-    "https://x.com/BenElferink",
+    "https://x.com/aggro_pro",
   );
 });
 

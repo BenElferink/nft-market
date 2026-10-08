@@ -16,7 +16,7 @@ describe("x username", () => {
     expect(xProfileUrl("@aggro")).toBe("https://x.com/aggro");
     expect(xProfileUrl(undefined)).toBe(`https://x.com/${DEFAULT_COLLECTION_TWITTER}`);
     expect(isDefaultCollectionTwitter(DEFAULT_COLLECTION_TWITTER)).toBe(true);
-    expect(isDefaultCollectionTwitter("https://x.com/BenElferink")).toBe(true);
+    expect(isDefaultCollectionTwitter("https://x.com/aggro_pro")).toBe(true);
     expect(isDefaultCollectionTwitter("aggro")).toBe(false);
   });
 });

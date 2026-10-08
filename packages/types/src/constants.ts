@@ -16,7 +16,7 @@ export const SERVICE_ADDRESS =
   "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9";
 
 /** Required owner X username on collection CMS (no @, no URL). */
-export const DEFAULT_COLLECTION_TWITTER = "BenElferink";
+export const DEFAULT_COLLECTION_TWITTER = "aggro_pro";
 
 export const THEME_STORAGE_KEY = "aggro-theme";
 
