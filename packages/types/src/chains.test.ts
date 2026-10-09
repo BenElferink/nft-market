@@ -38,7 +38,7 @@ describe("chains", () => {
     expect(matchesChain("midnight", "cardano")).toBe(false);
     expect(matchesChain(undefined, "cardano")).toBe(true);
     expect(matchesChain("midnight", "midnight")).toBe(true);
-    expect(chainFromAddress("addr1q9p9yq4lz8")).toBe("cardano");
+    expect(chainFromAddress("addr1q9knw3")).toBe("cardano");
     expect(chainFromAddress("addr_test1qz0")).toBe("cardano");
     expect(chainFromAddress("stake1u9abc")).toBe("cardano");
     expect(chainFromAddress("DdzFF123")).toBe("cardano");

@@ -1,6 +1,11 @@
+import {
+  SERVICE_ADDRESS,
+  THEME_STORAGE_KEY,
+  resolveTheme,
+  themeBlockingScript,
+  type Listing,
+} from "@aggro/types";
 import { describe, expect, it } from "vitest";
-import { THEME_STORAGE_KEY } from "@aggro/types";
-import { resolveTheme, themeBlockingScript } from "@aggro/types";
 import {
   aggroServiceFee,
   compactNumber,
@@ -19,7 +24,6 @@ import {
   listIntent,
   updatePriceIntent,
 } from "../src/intents.ts";
-import type { Listing } from "@aggro/types";
 
 const listing = (overrides: Partial<Listing> = {}): Listing => ({
   id: "1",
@@ -33,8 +37,7 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
   name: "Hero",
   image: "",
   priceLovelace: "200000000",
-  seller:
-    "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+  seller: SERVICE_ADDRESS,
   collectionPolicyId: "p".repeat(56),
   ...overrides,
 });

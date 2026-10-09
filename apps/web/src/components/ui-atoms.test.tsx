@@ -186,9 +186,9 @@ describe("SiteActions", () => {
 
 describe("TruncatedAddress", () => {
   it("keeps strings shorter than 16 characters", () => {
-    render(<TruncatedAddress address="addr1q9p9yq4lz8" testId="short" />);
-    expect(screen.getByTestId("short")).toHaveTextContent("addr1q9p9yq4lz8");
-    expect(screen.getByTestId("short")).toHaveAttribute("href", "/wallet/cardano/addr1q9p9yq4lz8");
+    render(<TruncatedAddress address="addr1q9knw3lmv" testId="short" />);
+    expect(screen.getByTestId("short")).toHaveTextContent("addr1q9knw3lmv");
+    expect(screen.getByTestId("short")).toHaveAttribute("href", "/wallet/cardano/addr1q9knw3lmv");
   });
 
   it("truncates a 16-character string as 8…6", () => {

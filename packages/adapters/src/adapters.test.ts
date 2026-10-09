@@ -113,11 +113,7 @@ describe("venue adapters", () => {
 
   it("charges Aggro sale service on our Ask", () => {
     const listing = adapters.aggro.decodeListing(aggroAskFixture);
-    const intent = adapters.aggro.buildBuy(
-      listing!,
-      0n,
-      "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
-    );
+    const intent = adapters.aggro.buildBuy(listing!, 0n, SERVICE_ADDRESS);
     expect(intent.payouts.find((p) => p.label === "Aggro service fee")?.lovelace).toBe(
       TX_SERVICE_FEE.toString(),
     );

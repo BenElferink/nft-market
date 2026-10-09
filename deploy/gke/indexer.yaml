@@ -1,0 +1,147 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indexer-coordinator
+  namespace: aggro
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: indexer-coordinator
+  template:
+    metadata:
+      labels:
+        app: indexer-coordinator
+    spec:
+      terminationGracePeriodSeconds: 200
+      initContainers:
+        - name: migrate
+          image: aggro-indexer:latest
+          command: ["node", "migrate.js"]
+          envFrom:
+            - secretRef:
+                name: indexer-env
+      containers:
+        - name: worker
+          image: aggro-indexer:latest
+          envFrom:
+            - secretRef:
+                name: indexer-env
+          env:
+            - name: INDEXER_QUEUES
+              value: chain-indexer-discover,chain-indexer-policy,market-indexer
+            - name: PG_POOL_MAX
+              value: "4"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: indexer-items
+  namespace: aggro
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: indexer-items
+  template:
+    metadata:
+      labels:
+        app: indexer-items
+    spec:
+      terminationGracePeriodSeconds: 200
+      initContainers:
+        - name: migrate
+          image: aggro-indexer:latest
+          command: ["node", "migrate.js"]
+          envFrom:
+            - secretRef:
+                name: indexer-env
+      containers:
+        - name: worker
+          image: aggro-indexer:latest
+          envFrom:
+            - secretRef:
+                name: indexer-env
+          env:
+            - name: INDEXER_QUEUES
+              value: chain-indexer-asset,market-indexer-item
+            - name: PG_POOL_MAX
+              value: "8"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: chain-index
+  namespace: aggro
+spec:
+  schedule: "0 0 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: kick
+              image: aggro-indexer:latest
+              command: ["node", "kick.js", "chain"]
+              envFrom:
+                - secretRef:
+                    name: indexer-env
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: 1Gi
+                limits:
+                  cpu: "500m"
+                  memory: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: market-index
+  namespace: aggro
+spec:
+  schedule: "0 0 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: kick
+              image: aggro-indexer:latest
+              command: ["node", "kick.js", "market"]
+              envFrom:
+                - secretRef:
+                    name: indexer-env
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: 1Gi
+                limits:
+                  cpu: "500m"
+                  memory: 1Gi

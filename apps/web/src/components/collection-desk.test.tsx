@@ -4,7 +4,7 @@ import { CollectionDesk } from "./collection-desk";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
 import { MockWalletSession } from "@/components/wallet-session";
-import type { CollectionRecord, Listing, Offer } from "@aggro/types";
+import { SERVICE_ADDRESS, type CollectionRecord, type Listing, type Offer } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
 vi.mock("next/navigation", () => ({
@@ -92,7 +92,7 @@ describe("CollectionDesk", () => {
         id: "col",
         kind: "collection",
         amountLovelace: "35000000",
-        offeror: "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+        offeror: SERVICE_ADDRESS,
       }),
       offer({ id: "asset", kind: "asset", assetName: "416c706861", amountLovelace: "70000000" }),
     ]);
@@ -101,7 +101,7 @@ describe("CollectionDesk", () => {
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     expect(screen.getByTestId("offer-row")).toHaveTextContent("₳35");
-    expect(screen.getByTestId("offer-address")).toHaveTextContent("addr1q9p…tazkyh");
+    expect(screen.getByTestId("offer-address")).toHaveTextContent("addr1q9k…lm56p9");
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("Aggro");
     expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
       "data-testid",

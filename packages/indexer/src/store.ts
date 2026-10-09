@@ -1,3 +1,4 @@
+import { databaseConfigured } from "./db/pool.ts";
 import { readAppNetwork } from "@aggro/tx";
 import type { Catalog } from "./seed.ts";
 import { emptyCatalog, seedCatalog, withListingMetadata } from "./seed.ts";
@@ -28,7 +29,7 @@ import {
   persistCollection,
   fetchAssetsByPolicy,
   fetchLatestMintImage,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import { mergeDeskListings } from "./catalog-sync.ts";
 import { toShellCatalog } from "./shell.ts";
 import { sellerStakeOf } from "./stake.ts";
@@ -40,8 +41,9 @@ const globalStore = globalThis as typeof globalThis & {
   __aggroShellUpdatedAt?: number;
 };
 
-/** Demo listings stay on preview. Production / mainnet start empty and overlay chain. */
+/** Demo listings stay on preview. A configured database, production, and mainnet read Postgres. */
 export function usesSeedCatalog(): boolean {
+  if (databaseConfigured()) return false;
   if (process.env.VERCEL_ENV === "production") return false;
   return readAppNetwork(process.env.NEXT_PUBLIC_NETWORK) !== "mainnet";
 }
@@ -117,7 +119,7 @@ export async function loadCatalog(): Promise<Catalog> {
         const cms = await Promise.race([
           fetchCollections(),
           timeoutMs(12_000).then(() => {
-            throw new Error("firebase cms timeout");
+            throw new Error("catalog timeout");
           }),
         ]);
         if (cms.length) {
@@ -128,7 +130,7 @@ export async function loadCatalog(): Promise<Catalog> {
           }
         }
       } catch {
-        // Seed remains the source of truth when Firebase is down.
+        // Seed catalog stays in place when Postgres is unset or unreachable.
       }
     })();
     await globalStore.__aggroHydrate;
@@ -138,7 +140,7 @@ export async function loadCatalog(): Promise<Catalog> {
     const home = await Promise.race([
       fetchHome(),
       timeoutMs(12_000).then(() => {
-        throw new Error("firebase home timeout");
+        throw new Error("home timeout");
       }),
     ]);
     if (home) return homeToCatalog(home);
@@ -148,7 +150,7 @@ export async function loadCatalog(): Promise<Catalog> {
   return emptyCatalog();
 }
 
-/** Capped homepage + chrome. Production reads `index/home` only. */
+/** Capped homepage + chrome. Production reads `home_rollups` only. */
 export async function loadShellCatalog(): Promise<Catalog> {
   if (usesSeedCatalog()) {
     return toShellCatalog(await loadCatalog());
@@ -157,7 +159,7 @@ export async function loadShellCatalog(): Promise<Catalog> {
     const home = await Promise.race([
       fetchHome(),
       timeoutMs(12_000).then(() => {
-        throw new Error("firebase home timeout");
+        throw new Error("home timeout");
       }),
     ]);
     if (home) {
@@ -173,7 +175,7 @@ export async function loadShellCatalog(): Promise<Catalog> {
       return shell;
     }
   } catch {
-    // Fall back to the last shell when Firebase is down.
+    // Fall back to the last shell when Postgres is unreachable.
   }
   return globalStore.__aggroShell ?? emptyCatalog();
 }

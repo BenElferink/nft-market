@@ -10,7 +10,7 @@ Full job reference: [indexer-pipelines.md](./indexer-pipelines.md).
 flowchart LR
   COORD["Window coordinator<br/>sync-policy / scan-listings / …"]
   WORK["Per-item worker<br/>sync-asset / scan-listing / …"]
-  DB[(Firestore)]
+  DB[(Postgres)]
   CHAIN[Kupo / Koios]
 
   COORD --> CHAIN
@@ -26,16 +26,16 @@ flowchart LR
 | ----- | -------------- |
 | **Coordinator** | One Kupo/Koios window per message; set `catalogWindow` or `marketWindow.pending`; enqueue workers |
 | **Worker** | Idempotent per item; DB short-circuit; persist; decrement pending; last worker advances cursor |
-| **Dedupe** | Policy/address lease + Vercel Queue idempotency keys |
+| **Dedupe** | Policy/address lease + `indexer_jobs` idempotency keys |
 
 ## Chain catalog
 
 | Job | Queue | Idempotency |
 | --- | ----- | ----------- |
 | `sync-policy` | `chain-indexer-policy` | `pol:{chain}:{policyId}:{slot}` |
-| `sync-asset` | `chain-indexer-policy` | `asset:{chain}:{unit}:{createdAfter}` |
+| `sync-asset` | `chain-indexer-asset` | `asset:{chain}:{unit}:{createdAfter}` |
 
-Window state: `collections/{id}.catalogWindow.pending`.
+Window state: `collections.catalog_window` (`pending`).
 
 ## Market scans
 
@@ -45,17 +45,17 @@ Window state: `collections/{id}.catalogWindow.pending`.
 | `scan-sales` | `scan-sale` | `sale-utxo:…` |
 | `scan-activity` | `scan-activity-tx` | `act-tx:{chain}:{addr}:{spendTx}:{window}` |
 
-Window state: `index/{chain}-discover.addresses[addr].marketWindow.pending`.
+Window state: `discover_addresses.body` → `marketWindow.pending`.
 
-Workers skip listing writes when the listing doc already has the current `runId`. Policy resync (`sync-market-policy`) reuses the same workers with a `policyId` filter.
+Workers skip listing writes when the listing row already has the current `runId`. Policy resync (`sync-market-policy`) reuses the same workers with a `policyId` filter.
 
 ## Cron skip (in progress)
 
 | Pipeline | Skip when |
 | -------- | --------- |
-| Chain cron + `chain-start` filler | Any policy shard holds `leaseUntil` |
-| Market cron | Any address mid `listings`/`sales`/`activity` or `marketLeaseUntil` |
-| Market `market-start` filler | Same (no new claim; filler + rollup still schedule) |
+| Chain cron + `chain-start` filler | Every policy shard is leased, or retryable asset failures exceed that cap |
+| Market cron | Active market leases or open windows already fill `MARKET_PARALLEL` |
+| Market `market-start` filler | Same cap (no new claim; filler and rollup still schedule) |
 
 ## Recovery
 

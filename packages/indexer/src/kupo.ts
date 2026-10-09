@@ -50,7 +50,7 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-/** Per-match HTTP timeout. Default 40s × ≤2 attempts fits coordinator maxDuration 150s. */
+/** Per-match HTTP timeout. Default 40s × ≤2 attempts fits the 150s coordinator budget. */
 export const KUPO_MATCH_TIMEOUT_MS = envInt("KUPO_MATCH_TIMEOUT_MS", 40_000);
 const MATCH_MS = KUPO_MATCH_TIMEOUT_MS;
 /** Extra attempts after a timeout (0 = one try only; 1 = one retry). */

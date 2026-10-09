@@ -4,7 +4,7 @@ import {
   countOrphanedPolicyShards,
   isChainIndexerBlockedFromState,
   isOrphanedPolicyShard,
-} from "./firebase.ts";
+} from "./db/index.ts";
 
 const { readPolicyShard, fetchCollection, fetchChainRun, detectPolicyStalls } = vi.hoisted(() => ({
   readPolicyShard: vi.fn(),
@@ -13,11 +13,11 @@ const { readPolicyShard, fetchCollection, fetchChainRun, detectPolicyStalls } = 
   detectPolicyStalls: vi.fn(),
 }));
 
-vi.mock("./firebase.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./firebase.ts")>();
+vi.mock("./db/index.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./db/index.ts")>();
   return {
     ...actual,
-    firebaseConfigured: () => true,
+    databaseConfigured: () => true,
     readPolicyShard,
     fetchCollection,
     fetchChainRun,

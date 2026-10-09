@@ -80,7 +80,7 @@ import {
   releasePolicyShardLease,
   resolveSyncFailure,
   setCatalogGapParked,
-  firebaseConfigured,
+  databaseConfigured,
   idlePolicyShard,
   listingDocFrom,
   persistAssetMeta,
@@ -95,12 +95,13 @@ import {
   policyShardsReady,
   prepareMarketWork,
   readPolicyShard,
+  readDiscoverAddresses,
   salesNotStored,
   touchPolicyLease,
   type IndexPipeline,
   type IndexRun,
   type ListingDoc,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import {
   CHAIN_RETRY_FAILURES_CAP,
   classifySyncError,
@@ -766,7 +767,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
 }
 
 export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Promise<IndexerJobResult> {
-  if (!firebaseConfigured()) return { type: "skipped" };
+  if (!databaseConfigured()) return { type: "skipped" };
   if (job.type === "chain-start") {
     return startChainPipeline(enqueue, job.chain, job.cronFlow);
   }
@@ -2211,7 +2212,6 @@ async function inProgressMarketVenues(
   addresses: string[],
   now: number,
 ): Promise<string[]> {
-  const { readDiscoverAddresses } = await import("./firebase.ts");
   const map = await readDiscoverAddresses(chain);
   return addresses.filter((address) => {
     const row = map[address];

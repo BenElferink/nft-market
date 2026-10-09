@@ -1,6 +1,6 @@
 import type { Listing } from "@aggro/types";
 import { fetchMatches, type KupoConfig } from "./kupo.ts";
-import { deleteListings } from "./firebase.ts";
+import { deleteListings } from "./db/index.ts";
 import type { ChainId } from "@aggro/types";
 
 /** Returns listings whose home UTXO is no longer unspent on chain (safe to GC). */

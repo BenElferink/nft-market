@@ -1,17 +1,16 @@
 import { readAppNetwork, type NetworkId } from "@aggro/tx";
 import type { Listing } from "@aggro/types";
-import type { QueryDocumentSnapshot } from "firebase-admin/firestore";
+import { resolveChain } from "@aggro/types";
 import { bf, type BlockfrostConfig } from "./blockfrost.ts";
 import {
   listedAtFromDoc,
+  pageListingDocs,
   patchListingListedAtTimestamps,
   type ListingDoc,
   type TimestampBackfillStats,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import { fetchMatches, type KupoConfig } from "./kupo.ts";
 import { slotToIso } from "./market-activity.ts";
-
-const LISTINGS = "listings";
 
 export function utxoKey(txHash: string, index: number): string {
   return `${txHash}#${index}`;
@@ -88,28 +87,12 @@ async function mapResults<T, R>(
   return results;
 }
 
-async function firestore() {
-  const { getFirestore } = await import("firebase-admin/firestore");
-  const { cert, getApps, initializeApp } = await import("firebase-admin/app");
-  if (!getApps().length) {
-    initializeApp({
-      credential: cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n"),
-      }),
-    });
-  }
-  return getFirestore();
-}
-
 export async function backfillListingListedAtFromChain(opts: {
   dryRun: boolean;
   kupo: KupoConfig;
   bfCfg: BlockfrostConfig;
   network?: NetworkId;
 }): Promise<TimestampBackfillStats & { kupoHits: number; txFallback: number; unchanged: number }> {
-  const db = await firestore();
   const stats = {
     scanned: 0,
     updated: 0,
@@ -122,7 +105,7 @@ export async function backfillListingListedAtFromChain(opts: {
   const network = opts.network ?? readAppNetwork();
   const txCache = new Map<string, string | undefined>();
   const kupoCache = new Map<string, string | undefined>();
-  const pending: Array<{ ref: QueryDocumentSnapshot["ref"]; listedAt: string; listedAtMs: number }> = [];
+  const pending: Array<{ chain: ListingDoc["chain"]; id: string; listedAt: string; listedAtMs: number }> = [];
 
   async function flush(): Promise<void> {
     if (pending.length === 0) return;
@@ -133,15 +116,12 @@ export async function backfillListingListedAtFromChain(opts: {
   }
 
   const pageSize = 200;
-  let cursor: QueryDocumentSnapshot | undefined;
-  while (true) {
-    let query = db.collection(LISTINGS).orderBy("__name__").limit(pageSize);
-    if (cursor) query = query.startAfter(cursor);
-    const snap = await query.get();
-    if (snap.empty) break;
+  let cursor: { chain: string; id: string } | null = null;
+  for (;;) {
+    const docs = await pageListingDocs(cursor, pageSize);
+    if (docs.length === 0) break;
 
-    const resolved = await mapResults(snap.docs, 6, async (doc) => {
-      const data = doc.data() as ListingDoc;
+    const resolved = await mapResults(docs, 6, async (data) => {
       const { listedAt, source } = await listedAtFromListing(
         data,
         opts.kupo,
@@ -150,7 +130,7 @@ export async function backfillListingListedAtFromChain(opts: {
         txCache,
         kupoCache,
       );
-      return { doc, data, listedAt, source };
+      return { data, listedAt, source };
     });
 
     for (const row of resolved) {
@@ -171,7 +151,12 @@ export async function backfillListingListedAtFromChain(opts: {
         stats.unchanged += 1;
         continue;
       }
-      pending.push({ ref: row.doc.ref, listedAt: row.listedAt, listedAtMs });
+      pending.push({
+        chain: resolveChain(row.data.chain),
+        id: row.data.id,
+        listedAt: row.listedAt,
+        listedAtMs,
+      });
     }
 
     if (pending.length >= 400) await flush();
@@ -185,8 +170,9 @@ export async function backfillListingListedAtFromChain(opts: {
       }),
     );
 
-    if (snap.size < pageSize) break;
-    cursor = snap.docs[snap.docs.length - 1];
+    const last = docs[docs.length - 1];
+    if (!last || docs.length < pageSize) break;
+    cursor = { chain: resolveChain(last.chain), id: last.id };
   }
 
   await flush();

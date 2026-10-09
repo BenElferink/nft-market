@@ -1,6 +1,6 @@
 import type { CollectionRecord, Listing, Offer, Sale } from "@aggro/types";
 import { collectionHasNfts, isCatalogNft, resolveChain } from "@aggro/types";
-import type { HomeStats, HomeWindows } from "./firebase.ts";
+import type { HomeStats, HomeWindows } from "./db/types.ts";
 import { sumOfferTvlLovelace, sumSaleVolumeLovelace } from "./stats.ts";
 import { rankCollectionsBySales, topSoldSales } from "./top-sold.ts";
 import type { RankedCollection } from "./top-sold.ts";

@@ -11,7 +11,7 @@ import {
 } from "./catalog-id.ts";
 
 describe("catalog ids", () => {
-  it("namespaces collection and asset docs by chain without double-prefixing", () => {
+  it("namespaces collection and asset ids by chain without double-prefixing", () => {
     const policy = "ab".repeat(28);
     expect(catalogDocId("cardano", policy)).toBe(`cardano:${policy}`);
     expect(catalogDocId("cardano", `cardano:${policy}`)).toBe(`cardano:${policy}`);

@@ -24,20 +24,25 @@ export { loadAssetPage } from "./asset-load.ts";
 export { loadFavoriteAssets, chooseFavoriteListing, dedupeFavorites, FAVORITE_LIMIT } from "./favorites.ts";
 export type { FavoriteRef } from "./favorites.ts";
 export {
-  firebaseConfigured,
+  enqueueIndexerJob,
+  claimIndexerJob,
+  completeIndexerJob,
+  failIndexerJob,
+  databaseConfigured,
   persistMediaObject,
   fetchMediaObject,
   fetchCollection,
   fetchCollections,
   persistCollection,
-  clearFirebase,
+  clearDatabase,
   releaseIndexerLocks,
   fetchRun,
   isChainIndexerInProcess,
   isMarketIndexerAtCapacity,
   isMarketIndexerInProcess,
-} from "./firebase.ts";
-export type { MediaRecord, HomeRollup, HomeStats } from "./firebase.ts";
+  migrate,
+} from "./db/index.ts";
+export type { MediaRecord, HomeRollup, HomeStats } from "./db/index.ts";
 export { processIndexerJob, parseIndexerJob, INDEXER_TOPIC } from "./jobs.ts";
 export type { IndexerJob, IndexerJobResult, Enqueue } from "./jobs.ts";
 export {

@@ -1,11 +1,5 @@
-import { send } from "@vercel/queue";
 import { NextResponse } from "next/server";
-import {
-  MESSAGE_RETENTION_SECONDS,
-  indexerTopic,
-  prepareCollectionResync,
-  type IndexerJob,
-} from "@aggro/indexer";
+import { enqueueIndexerJob, indexerTopic, prepareCollectionResync } from "@aggro/indexer";
 import { chainFromSegment } from "@aggro/types";
 import { sanitizePolicyId } from "@/lib/sanitize";
 
@@ -28,9 +22,13 @@ export async function POST(
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }
-  await send<IndexerJob>(indexerTopic(result.job.type), result.job, {
-    idempotencyKey: result.idempotencyKey,
-    retentionSeconds: MESSAGE_RETENTION_SECONDS,
-  });
+  try {
+    await enqueueIndexerJob(indexerTopic(result.job.type), result.job, {
+      idempotencyKey: result.idempotencyKey,
+    });
+  } catch (error) {
+    console.error("[resync]", error);
+    return NextResponse.json({ error: "indexer queue unavailable" }, { status: 503 });
+  }
   return NextResponse.json({ queued: true });
 }

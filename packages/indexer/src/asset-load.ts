@@ -7,7 +7,7 @@ import {
   fetchListingsByUnit,
   fetchOffersByUnit,
   fetchSalesByUnit,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import { listingStubFromAsset } from "./catalog-sync.ts";
 import { getCatalog, loadCatalog, loadShellCatalog, usesSeedCatalog } from "./store.ts";
 import type { Catalog } from "./seed.ts";

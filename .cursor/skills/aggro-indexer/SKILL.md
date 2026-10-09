@@ -1,54 +1,46 @@
 ---
 name: aggro-indexer
 description: >-
-  Cardano indexer for Aggro: chain block discovery is the only scheduled Vercel
-  cron. Market cron code stays, but it is not in vercel.json until chain discovery
-  is signed off. One UI collection resync trigger. Use when changing indexer jobs, crons, queues,
-  resync, sync failures, gap-fill, or pause/resume. Do NOT add committed offline
-  CLI scripts for backfill, repair, reset, audit, or monitor ticks.
+  Cardano indexer for Aggro. Chain-indexer and market-indexer both run on GKE
+  as Kubernetes CronJobs plus a Postgres job table. Vercel hosts the storefront
+  only. One UI collection resync trigger inserts a job. Use when changing indexer
+  jobs, crons, queues, resync, sync failures, gap-fill, or pause/resume. Do NOT
+  add committed offline CLI scripts for backfill, repair, reset, audit, or
+  monitor ticks. Do NOT put indexer crons or queues back on vercel.json.
 ---
 
 # Aggro indexer
 
-Canonical architecture: [docs/indexer-pipelines.md](../../../docs/indexer-pipelines.md). Pause/resume: [docs/indexer-pause.md](../../../docs/indexer-pause.md).
+Canonical architecture: [docs/indexer-pipelines.md](../../../docs/indexer-pipelines.md). Cluster: [docs/gke.md](../../../docs/gke.md).
 
 ## Production entry points (only these)
 
-| Entry | Route / trigger | Code |
-| ----- | --------------- | ---- |
-| **Chain cron** | `GET /api/cron/chain-index` (daily 00:00 UTC) | [`jobs.ts`](../../../packages/indexer/src/jobs.ts) `discover-blocks` via queue consumer |
-| **Market cron** | Not scheduled. `GET /api/cron/market-index` stays in code; do not add it to `vercel.json` until chain block discovery is signed off | [`market-jobs.ts`](../../../packages/indexer/src/market-jobs.ts) via queue consumer |
-| **UI resync** | `POST /api/collections/[chain]/[policy]/resync` | [`resync-collection.ts`](../../../packages/indexer/src/resync-collection.ts) |
+| Entry | Trigger | Code |
+| ----- | ------- | ---- |
+| **Chain cron** | Kubernetes CronJob `chain-index` daily 00:00 UTC | [`kick.ts`](../../../apps/indexer/src/kick.ts) enqueues `chain-start` |
+| **Market cron** | Kubernetes CronJob `market-index` daily 00:00 UTC | [`kick.ts`](../../../apps/indexer/src/kick.ts) enqueues `market-start` |
+| **Workers** | Deployments `indexer-coordinator` and `indexer-items` | [`worker.ts`](../../../apps/indexer/src/worker.ts) → `processIndexerJob` |
+| **UI resync** | `POST /api/collections/[chain]/[policy]/resync` | [`resync-collection.ts`](../../../packages/indexer/src/resync-collection.ts) inserts `indexer_jobs` |
 
-Fillers (`chain-start` / `market-start` every 60s while work is in flight, otherwise 5 min) and all follow-on queue jobs are enqueued **from these pipelines** with `cronFlow: true`. Gap-fill (`sync-retry-failures`, `market-retry-failures`) runs inside the same pipelines.
+Fillers (`chain-start` / `market-start` every 60s while work is in flight, otherwise 5 min) and all follow-on jobs are enqueued **from these pipelines** with `cronFlow: true`. Gap-fill (`sync-retry-failures`, `market-retry-failures`) runs inside the same pipelines.
+
+Postgres is the catalog, CMS, media store, and job queue. `DATABASE_URL` on Vercel is the public pooler. Workers use the in-cluster primary.
 
 ## Do not commit
 
 - **Offline CLIs in `packages/indexer/src/`** — no backfill, reset, pause, audit, or verify scripts in the repo.
 - **Entire `.monitor/` directory** — gitignored. Includes the resume watcher (`tick.sh`, `watch.ts`), `watch.jsonl`, baselines, and any local ops output. **Keep these on disk locally**; never add to git.
-
-## Local watcher (post-re-go)
-
-After crons are re-enabled, run ticks locally:
-
-```bash
-.monitor/tick.sh          # append one resume snapshot to .monitor/watch.jsonl
-# or loop every 5m:
-while true; do .monitor/tick.sh; sleep 300; done
-```
-
-The tick checks block-height direction, `retryableTotal`, aggregation counts for needing-sync and indexed collections, and home `listingCount` / `collectionCount` / `saleCount`. Block height only moves forward. A UI collection resync does not change it. It does not scan collection stubs. Watcher code lives under `.monitor/` only — not in `packages/indexer/src/`.
-
-If one-off Firestore repair is needed, use **Vercel logs + Firestore console**, or call existing helpers in [`firebase.ts`](../../../packages/indexer/src/firebase.ts) (`releaseIndexerLocks`, `resetMarketIndexerState`, `recordSyncFailure`) from an **ephemeral local REPL** — do not add a new committed script unless it becomes a production entry point (cron, API, or queue worker).
+- **Indexer crons or queue consumers on `apps/web`.** Both pipelines run on GKE.
 
 ## Agents: when fixing indexer issues
 
 1. Prefer **in-pipeline** fixes: workers, gap-fill, stall heal, completeness gates in `jobs.ts` / `market-jobs.ts`.
 2. For catalog gaps on one collection, use **UI resync** (chain-only) — not a new backfill script.
-3. For retryable failures, use **`indexSyncFailures` + gap-fill** — not offline unit retry batches.
-4. Pause/resume via **Vercel cron PATCH** and `.monitor/PAUSED` — not committed pause CLIs.
+3. For retryable failures, use **`index_sync_failures` + gap-fill** — not offline unit retry batches.
+4. Pause by scaling the GKE Deployments to 0. Do not add a committed pause CLI.
 5. Never commit `.monitor/*` backfill or watch output.
+6. Both pipelines stay scheduled. Do not turn market-indexer off.
 
 ## Related skills
 
-- [aggro-deploy](../../../.cursor/skills/aggro-deploy/SKILL.md) — Vercel crons, env, prod deploy
+- [aggro-deploy](../../../.cursor/skills/aggro-deploy/SKILL.md) — Vercel storefront, GKE env, prod deploy

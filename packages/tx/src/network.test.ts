@@ -1,3 +1,4 @@
+import { SERVICE_ADDRESS } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import {
   blockfrostProjectId,
@@ -46,9 +47,7 @@ describe("blockfrost project id", () => {
 
 describe("wallet network", () => {
   it("reads mainnet from addr1", () => {
-    expect(inferWalletNetwork("addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh")).toBe(
-      "mainnet",
-    );
+    expect(inferWalletNetwork(SERVICE_ADDRESS)).toBe("mainnet");
   });
 
   it("reads testnet from addr_test1 even if CIP-30 is missing", () => {
@@ -74,12 +73,7 @@ describe("wallet network", () => {
   });
 
   it("trusts the bech32 prefix over a conflicting CIP-30 id", () => {
-    expect(
-      inferWalletNetwork(
-        "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
-        0,
-      ),
-    ).toBe("mainnet");
+    expect(inferWalletNetwork(SERVICE_ADDRESS, 0)).toBe("mainnet");
   });
 
   it("accepts test wallets on preprod and preview, never on mainnet", () => {

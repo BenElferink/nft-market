@@ -9,14 +9,14 @@
     "start": "pnpm --filter web start",
     "prepare": "husky",
     "lint": "pnpm --filter web lint",
-    "typecheck": "tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && tsc --noEmit -p packages/adapters && tsc --noEmit -p packages/indexer",
+    "typecheck": "tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && tsc --noEmit -p packages/adapters && tsc --noEmit -p packages/indexer && tsc --noEmit -p apps/indexer",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "contracts:check": "cd packages/contracts && aiken check",
     "contracts:build": "cd packages/contracts && aiken build",
-    "indexer": "pnpm --filter @aggro/indexer start",
-    "indexer:once": "INDEXER_ONCE=1 pnpm --filter @aggro/indexer start",
+    "db:migrate": "pnpm --filter @aggro/indexer exec tsx src/db/migrate-cli.ts",
+    "indexer": "pnpm --filter @aggro/indexer-app exec tsx src/worker.ts",
     "check:no-mesh": "node scripts/check-no-mesh.mjs"
   },
   "devDependencies": {
@@ -34,5 +34,8 @@
   "packageManager": "pnpm@10.17.1",
   "engines": {
     "node": ">=20"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
   }
 }

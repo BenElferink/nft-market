@@ -1,0 +1,11 @@
+# Merge this into the live cluster. Do not kubectl apply this file as a full object.
+# kubectl -n aggro patch cluster aggro-pg --type merge --patch-file deploy/gke/backup-patch.yaml
+spec:
+  backup:
+    barmanObjectStore:
+      destinationPath: gs://REPLACE_BACKUP_BUCKET/cnpg
+      googleCredentials:
+        gkeEnvironment: true
+      wal:
+        compression: gzip
+    retentionPolicy: "14d"

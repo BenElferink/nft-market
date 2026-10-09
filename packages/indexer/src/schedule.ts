@@ -103,7 +103,7 @@ export const SCAN_LISTING_BATCH_SIZE = 12;
 /** Datum resolution concurrency inside a batched scan-listing worker. */
 export const SCAN_LISTING_CONCURRENCY = 8;
 
-/** Parallel Vercel Queue sends when fanning out window workers. Override via `FANOUT_CONCURRENCY`. */
+/** How many enqueue calls to run at once when fanning out window workers. Override via `FANOUT_CONCURRENCY`. */
 export const FANOUT_CONCURRENCY = envInt("FANOUT_CONCURRENCY", 32);
 
 export function listingWindowBatchCount(matchCount: number): number {

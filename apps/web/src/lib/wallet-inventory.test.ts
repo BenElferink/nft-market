@@ -1,6 +1,6 @@
+import { SERVICE_ADDRESS, type Listing } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import { holdingFromUnit, collectNativeHolding, hexAssetLabel, splitWalletInventory } from "./wallet-inventory";
-import type { Listing } from "@aggro/types";
 
 const listing: Listing = {
   id: "t1",
@@ -53,11 +53,9 @@ describe("wallet inventory", () => {
   });
 
   it("groups listed asks across payment addresses that share a stake key", () => {
-    const owner =
-      "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
     const sibling =
-      "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
-    const { listed } = splitWalletInventory([{ ...listing, seller: owner }], sibling);
+      "addr1qxfrw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fsy4cypg";
+    const { listed } = splitWalletInventory([{ ...listing, seller: SERVICE_ADDRESS }], sibling);
     expect(listed).toHaveLength(1);
   });
 });

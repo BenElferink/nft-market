@@ -1,11 +1,14 @@
 # Indexer worker
 
-Same code as `packages/indexer`. Default production does **not** use this process: Vercel Cron hits `GET /api/cron/chain-index` and `GET /api/cron/market-index` (no Cardano node).
-
-Use this long-running entry when you outgrow Vercel’s schedule or Blockfrost rate limits - see `docs/deploy.md` (optional Demeter/Fly). Today the worker still speaks Blockfrost, not Kupo.
+Long-running process for the chain-indexer and market-indexer queues. Production runs it on GKE. See [docs/gke.md](../../docs/gke.md).
 
 ```bash
-pnpm --filter @aggro/indexer start
+docker compose -f deploy/docker-compose.yml up -d
+DATABASE_URL=postgresql://aggro:aggro@localhost:5432/aggro pnpm db:migrate
+DATABASE_URL=postgresql://aggro:aggro@localhost:5432/aggro \
+  INDEXER_QUEUES=chain-indexer-discover,chain-indexer-policy,chain-indexer-asset,market-indexer,market-indexer-item \
+  PG_POOL_MAX=4 \
+  pnpm --filter @aggro/indexer-app exec tsx src/worker.ts
 ```
 
-Needs `NEXT_PUBLIC_NETWORK` and the matching `BLOCKFROST_PROJECT_ID_*`. On mainnet also set `CRON_SECRET` if you still expose the HTTP cron.
+`node kick.js chain` and `node kick.js market` enqueue the daily starts. Kubernetes CronJobs run both.

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { SERVICE_ADDRESS } from "@aggro/types";
+import { SERVICE_ADDRESS, THEME_STORAGE_KEY } from "@aggro/types";
 
 export { assetPath, collectionPath, collectionSettingsPath, walletPath } from "@aggro/types";
 
@@ -14,8 +14,8 @@ export const UNIT_BRAVO = `${POLICY_HERO}427261766f`;
 export const UNIT_FOXTROT = `${POLICY_HERO}466f7874726f74`;
 export const UNIT_DUST = `${POLICY_ION}44757374`;
 export const UNIT_ION04 = `${POLICY_ION}496f6e34`;
-export const OWNER =
-  "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
+/** Same wallet as seed sellers / default collection CMS owner. */
+export const OWNER = SERVICE_ADDRESS;
 
 export function shortAddr(addr: string): string {
   if (addr.length < 16) return addr;
@@ -68,7 +68,7 @@ export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark"
         /* private mode */
       }
     },
-    { key: "aggro-theme", theme },
+    { key: THEME_STORAGE_KEY, theme },
   );
   await page.route("**/api/rates/ada-usd", async (route) => {
     await route.fulfill({

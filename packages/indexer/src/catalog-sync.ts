@@ -14,7 +14,7 @@ import {
 } from "@aggro/types";
 import { metadataRecordFromDatumCbor } from "@aggro/tx/plutus-data";
 import { applyCachedMetadata, listingFromUtxo, type BfTxUtxos, type BlockfrostConfig } from "./blockfrost.ts";
-import type { AssetMetaDoc } from "./firebase.ts";
+import type { AssetMetaDoc } from "./db/types.ts";
 import { metadataFromOnchain, needsAssetMetadata, type AssetMetadata } from "./metadata.ts";
 import {
   amountFromKupoValue,

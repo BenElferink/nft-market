@@ -3,7 +3,7 @@
 GitHub: private repo **`benelferink/nft-market`**, default branch **`main`**.
 Only **`apps/web`** ships to Vercel. Contracts compile in CI; `packages/contracts/plutus.json` is the committed blueprint.
 
-**What this deploy does today:** browse, catalog Cardano collections/assets then listings/sales via **Demeter Kupo on Vercel cron + queues**, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution → CIP-30 sign → Kupmios or Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
+**What this deploy does today:** browse, catalog Cardano collections/assets then listings/sales via **Demeter Kupo on the GKE indexer**, CIP-30 connect, collection CMS, cart, UI, and **live Aggro list/buy/offer** (Evolution → CIP-30 sign → Kupmios or Blockfrost submit). Production does **not** show the demo seed catalog. Third-party buy/unlist/migrate is still read-only.
 
 **Scripts:** Ask/Bid addresses are derived from `plutus.json` + `SERVICE_ADDRESS`. The indexer watches those automatically when the indexer is enabled.
 
@@ -36,16 +36,17 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | Component                                               | Needed?                                   | Alternatives                         | Why this                                                                                         |
 | ------------------------------------------------------- | ----------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
 | **GitHub** (`benelferink/nft-market`, private)          | Yes, for CI and Vercel git deploys        | SourceHut, GitLab, local zip uploads | Vercel + Actions expect GitHub; private keeps scripts and env discussion off the public internet |
-| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront and indexer queues | Fly, Railway, a VPS with Node 20     | App Router + cron/queues live here; Edge is **not** used                                         |
+| **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | The indexer runs on GKE | App Router, wallet, and tx routes. Indexer crons and queues are on GKE |
+| **GKE Autopilot** | Yes for Postgres and both indexers | — | [gke.md](./gke.md) |
 | **Node 20** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
 
-Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron fires, **`chain-start`** and **`market-start`** fillers (15 min and 60 s) keep the pipelines moving via Vercel Queues.
+Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`) as Kubernetes CronJobs. Between those fires, **`chain-start`** and **`market-start`** fillers keep the pipelines moving via the Postgres `indexer_jobs` table.
 
 ### Cardano chain reads
 
 | Component                                                 | Needed?                                                         | Alternatives          | Why this                                                                             |
 | --------------------------------------------------------- | --------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------ |
-| **Demeter Kupo Port** (`KUPO_URL` + `KUPO_API_KEY`)       | **Yes on Vercel** for catalog, listings, sales, wallet holdings | Self-hosted node+Kupo | Unspent/spent matches at scripts and `policy.*` without Blockfrost 429s              |
+| **Demeter Kupo Port** (`KUPO_URL` + `KUPO_API_KEY`)       | **Yes** for catalog, listings, sales, and wallet holdings | Self-hosted node+Kupo | Unspent/spent matches at scripts and `policy.*` without Blockfrost 429s              |
 | **Demeter Ogmios Port** (`OGMIOS_URL` + `OGMIOS_API_KEY`) | Optional; **required to drop Blockfrost for txs**               | Stay on Blockfrost    | Evolution `withKupmios`. Kupo cannot submit or evaluate scripts alone                |
 | **Blockfrost**                                            | Fallback for tx build/submit when Ogmios is unset               | Kupmios               | Not used for bulk indexing                                                           |
 | `cardano-node`                                            | No, Demeter operates the node                                   | Run your own          | Do not run a node on Vercel                                                          |
@@ -55,7 +56,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron f
 
 | Component                                | Needed?                                                                                                                                                                         | Alternatives | Why this                                                                                                   |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------- |
-| **Firebase Admin** (Firestore + Storage) | **Yes on Vercel production.** Collections/assets/listings are `{chain}:{id}` with a `chain` field; Cardano index state is `index/cardano-run` (legacy `index/run` still reads). | Postgres     | Owner CMS and indexer share the collection doc; `mergeCollectionCms` keeps them from clobbering each other |
+| **Postgres** (`DATABASE_URL`) | **Yes.** Catalog, listings, CMS, media bytes, and `indexer_jobs` | — | Owner CMS and indexer chain fields share a collection row; `mergeCollectionCms` keeps them apart |
 
 ### Wallets, txs, compilers (in the repo, not hosted)
 
@@ -65,7 +66,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron f
 | **Evolution SDK**                   | Yes for unsigned Aggro txs (`POST /api/tx/build`) | Lucid, Mesh                      | TypeScript, no WASM. CIP-30 `signTx` then `POST /api/tx/submit`                |
 | **Aiken 1.1.23** Plutus V3          | Yes to compile validators                         | Plutus Tx, Helios                | `packages/contracts`; CI uses `aiken-lang/setup-aiken@v1`                      |
 | **TanStack Virtual**                | Activity feed only                                | Windowing by hand, no virtualize | Long activity lists                                                            |
-| **next-themes**                     | Theme toggle                                      | Manual `class` on `<html>`       | Matches Tailwind `dark:` + `aggro-theme` in `localStorage`                     |
+| **next-themes**                     | Theme toggle                                      | Manual `class` on `<html>`       | Matches Tailwind `dark:` + `aggro_theme` in `localStorage`                     |
 | **CoinGecko**, then **Coinbase**    | ADA/USD hints                                     | Set `ADA_USD_RATE`; hide USD     | Server fetch, 120s revalidate. Not required to boot                            |
 
 ### Compile-time addresses (not env)
@@ -78,7 +79,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`). Between cron f
 
 1. [Vercel](https://vercel.com) → **Add New** → **Project** → Import **`benelferink/nft-market`**. Install the Vercel GitHub app on that **private** repo if prompted.
 2. **Framework Preset:** Next.js.
-3. **Root Directory:** `apps/web` (Next.js auto-detect). Cron config must live in `apps/web/vercel.json` - a repo-root `vercel.json` is ignored.
+3. **Root Directory:** `apps/web` (Next.js auto-detect). `apps/web/vercel.json` does not schedule indexer crons.
 4. **Build Command:** leave default (Next in `apps/web`). Workspace packages are transpiled (`transpilePackages`).
 5. **Install Command:** leave default (`pnpm install` from the detected workspace).
 6. **Output:** Next default.
@@ -97,17 +98,15 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `NEXT_PUBLIC_NETWORK` | `mainnet` |
 | `KUPO_URL` | Demeter Kupo HTTP endpoint, e.g. `https://mainnet.kupo-v1.demeter.run` |
 | `KUPO_API_KEY` | Demeter `dmtr-api-key` |
-| `CRON_SECRET` | Long random string. **Required on mainnet** |
-| `FIREBASE_*` | Required so the queue can write catalog + `index/home` |
-| `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios |
+| `DATABASE_URL` | Public PgBouncer URL. See [gke.md](./gke.md) |
+| `DATABASE_SSL_CA` | CloudNativePG CA. No `DATABASE_SSL_SERVERNAME` on Vercel |
+| `PG_POOL_MAX` | `1` |
+| `CRON_SECRET` | Long random string. **Required on mainnet** for any leftover bearer checks |
+| `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios. Required on the GKE workers for block discovery |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 
-Do **not** put a preview Blockfrost key in Production.
-
-Firebase private key: paste the PEM with `\n` between lines.
-
-Indexer: two independent pipelines (see §5): **chain-indexer** and **market-indexer** each have a **daily** Vercel cron; queue fillers drive ongoing work. Deploy Firestore indexes: `firebase deploy --only firestore:indexes`.
+Indexer: both pipelines run on GKE (see §5 and [gke.md](./gke.md)). `pnpm db:migrate` applies the schema.
 
 Local:
 
@@ -128,10 +127,10 @@ Do these in order.
 2. Push `main` to `benelferink/nft-market`. Wait for Actions.
 3. Create the Vercel project (section 2) and set Production env (section 3).
 4. First Production deploy. Confirm `https://<project>.vercel.app` loads.
-5. Confirm crons: `GET /api/cron/chain-index` and `GET /api/cron/market-index` with the bearer token each return `{ queued: true }`. Watch `chain-indexer-*` queues for catalog catch-up and `market-indexer` for listings → sales → activity until `index/home` is written. First catch-up is long; later runs skip complete assets.
+5. Confirm the GKE CronJobs exist and kick both once: [gke.md §7](./gke.md#7-start-both-indexers). Watch coordinator logs for `discover-blocks` and market scans until `home_rollups` has a row. First catch-up is long.
 6. Connect a **mainnet** CIP-30 wallet. A preview wallet is rejected (`walletNetworkError`).
 7. Open a known third-party listing. Holdings on `/wallet/cardano/<addr>` use Kupo when `KUPO_URL` is set.
-8. Collection settings and media: only after Firebase Admin env is set.
+8. Collection settings and media: only after `DATABASE_URL` is set. Uploads are stored in Postgres.
 9. Aggro Sign: list/buy/offer from a funded wallet. Confirm `POST /api/tx/build` then the wallet prompt, then `POST /api/tx/submit`. Third-party spends still error.
 10. Before locking large value in Aggro scripts: third-party audit, freeze service payment key + default collection owner, `aiken build`, commit `plutus.json`.
 11. Confirm `VENUE_CAPABILITIES` still matches watched third-party scripts before enabling a new foreign action.
@@ -140,50 +139,46 @@ DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap
 
 ---
 
-## 5. Indexer: two pipelines on Vercel cron + queues
+## 5. Indexer: two pipelines on GKE
 
-Chain discovery reads each Ogmios block once and commits that height only after the block's mints are handed to `sync-asset`. Kupo still loads datum and quantity for those units, and UI resync still walks one policy's `policy.*` matches. Asset ids live in `assets/{unit}` (not an array on the collection doc). Owner CMS fields and indexer chain fields share `collections/{policyId}` and do not overwrite each other.
+Chain discovery reads each Ogmios block once and commits that height only after the block's mints are handed to `sync-asset`. Kupo still loads datum and quantity for those units, and UI resync still walks one policy's `policy.*` matches. Asset ids live in `assets` (not an array on the collection row). Owner CMS fields and indexer chain fields share `collections` and do not overwrite each other.
 
-The indexer is split into **two independent pipelines**. Each has its own cron, queues, and Firestore run state (`index/cardano-chain-run`, `index/cardano-market-run`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
+The indexer is split into **two independent pipelines**. Each has its own CronJob, queues, and Postgres run row (`pipeline_runs` for `chain` and `market`). They can run in parallel — market activity is picked up even when the chain catalog walk is still catching up.
 
-**Deep dive** (queue jobs, Kupo/Koios fetch patterns, slot-window pagination, Firestore read/write map, mermaid diagrams): [indexer-pipelines.md](./indexer-pipelines.md).
+**Deep dive** (queue jobs, Kupo/Koios fetch patterns, slot-window pagination, Postgres read/write map, mermaid diagrams): [indexer-pipelines.md](./indexer-pipelines.md). Cluster setup: [gke.md](./gke.md).
 
 ### Chain-indexer (collections + assets)
 
-Daily cron (`0 0 * * *`): `GET /api/cron/chain-index` → `{ type: "chain-start", cronFlow: true }`.
+Daily CronJob (`0 0 * * *`): enqueue `{ type: "chain-start", cronFlow: true }`.
 
 Queues: `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset`.
 
 1. **`chain-start`** (`chain-indexer-discover`) — bind the chain run. Enqueue **`discover-blocks`** from the saved block height unless every policy shard is leased or retryable asset failures exceed that cap. Schedule the next `chain-start` (60s while busy, 5m when idle).
-2. **`discover-blocks`** — Ogmios `nextBlock` from the stored point. A block is committed only after its transactions are read and any new units are enqueued to **`sync-asset`**. Cursor: `index/cardano-block-discover` (`height`, `slot`, `blockHash`), mirrored on the chain run. The height never resets.
+2. **`discover-blocks`** — Ogmios `nextBlock` from the stored point. A block is committed only after its transactions are read and any new units are enqueued to **`sync-asset`**. Cursor: `block_cursors` (`height`, `slot`, `block_hash`), mirrored on the chain run. The height never resets. A missing row means height `-1`.
 3. **`sync-asset`** — datum, metadata, and quantity for units found in a block. Already complete assets are skipped unless the block changes supply.
-4. **UI resync** — still **`sync-policy`** for one collection. It does not move the block cursor.
+4. **UI resync** — still **`sync-policy`** for one collection. It does not move the block cursor. The Vercel route inserts the job into `indexer_jobs`.
 
 ### Market-indexer (listings, sales, activity, home rollup)
 
-Not scheduled. `GET /api/cron/market-index` and the market queues stay in the repo, and they are omitted from `apps/web/vercel.json` until chain block discovery is signed off.
+Daily CronJob (`0 0 * * *`): enqueue `{ type: "market-start", cronFlow: true }`.
 
-Queue code: `market-indexer`. Cap when it is enabled: 2 watch addresses at a time (listings → sales → activity per address).
+Queues: `market-indexer`, `market-indexer-item`. Cap: 2 watch addresses at a time (listings → sales → activity per address).
 
 1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` **60 seconds** out and enqueue **`rollup`**.
-2. **`scan-listings` / `scan-sales` / `scan-activity`** — window coordinators (2M-slot Kupo slice). Each enqueues **`scan-listing`**, **`scan-sale`**, or **`scan-activity-tx`** workers (DB skip when already indexed this run). Stale listing cleanup runs on the last sales window advance.
-3. **`rollup`** — refresh `index/home`.
+2. **`scan-listings` / `scan-sales` / `scan-activity`** — window coordinators. Each enqueues **`scan-listing`**, **`scan-sale`**, or **`scan-activity-tx`** workers (DB skip when already indexed this run). Stale listing cleanup runs on the last sales window advance.
+3. **`rollup`** — refresh `home_rollups`.
 
-### Legacy queues
+Set on the workers: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, `DATABASE_URL`. Ogmios is required for block discovery. The same Kupo and Ogmios values stay on Vercel for wallet holdings and transaction submit.
 
-The old unified pipeline topics (`indexer`, `indexer-discover`, `indexer-policy`, `indexer-market`) only ack and drop stale messages. After deploying, **delete old production deployments** that still had active consumers — see [indexer-pause.md](./indexer-pause.md).
+`pnpm indexer` runs the worker in-process when `DATABASE_URL` points at a reachable Postgres.
 
-Set on Vercel: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, Firebase Admin, `CRON_SECRET`. Ogmios is required for block discovery and optional for tx submit.
-
-`pnpm indexer` / `pnpm indexer:once` drain both pipelines in-process (useful for laptop catch-up before queues).
-
-**Pause / resume:** To stop cron, queues, and Firebase writes (e.g. billing limits), see [indexer-pause.md](./indexer-pause.md).
+**Pause:** scale `indexer-coordinator` and `indexer-items` to 0. Resume by scaling them back to 1 and 2 and kicking both CronJobs. See [indexer-pause.md](./indexer-pause.md) and [gke.md](./gke.md).
 
 ### Cron flow vs on-demand queue jobs
 
-Only jobs in the **cron → queue pipeline** may write **pipeline-owned** `index/*` fields (run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, home rollup). On-demand enqueue paths (collection-desk resync, future UI/API retriggers, `pnpm indexer:once`) reuse the same handlers but **do not** set `cronFlow`.
+Only jobs in the **cron pipeline** may write **pipeline-owned** run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, and the home rollup. On-demand enqueue paths (collection-desk resync) reuse the same handlers but **do not** set `cronFlow`.
 
-**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
+**Entry:** Kubernetes CronJobs enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
 
 Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
@@ -191,14 +186,14 @@ Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
 | State | Written when |
 | ----- | ------------ |
-| `index/{chain}-chain-run` / `index/{chain}-market-run` (`persistRun`, `bumpRun`) | `cronFlow` only |
-| `index/{chain}-mint-discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
-| `index/{chain}-policy-shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases lease via `releasePolicyShardLease` |
-| `index/{chain}-discover` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
-| `index/{chain}-cursor` sales/activity slots | `cronFlow` only |
+| `pipeline_runs` (`persistRun`, `bumpRun`) | `cronFlow` only |
+| `mint_discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
+| `policy_shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases the lease via `releasePolicyShardLease` |
+| `discover_addresses` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
+| `index_cursors` sales/activity slots | `cronFlow` only |
 | Global runId stale listing/offer cleanup | `cronFlow` only |
-| `index/home` rollup | `cronFlow` only |
-| Collection/catalog data (`collections/*`, `assets/*`, listings, offers, sales) | Any job that scans the data |
+| `home_rollups` | `cronFlow` only |
+| Collection/catalog data (`collections`, `assets`, listings, offers, sales) | Any job that scans the data |
 
 ### Manual collection resync (collection desk)
 
@@ -216,7 +211,7 @@ Local and Vercel Preview: `NEXT_PUBLIC_NETWORK=preview` + `BLOCKFROST_PROJECT_ID
 
 ## 7. Media
 
-`POST /api/media/upload` scans MIME/magic bytes, rejects scripted SVG, enforces size (logo 1.5 MB, banner 5 MB), stores in Firebase Storage when configured, writes `/media/<id>` on the collection record.
+`POST /api/media/upload` scans MIME/magic bytes, rejects scripted SVG, enforces size (logo 1.5 MB, banner 5 MB), stores the bytes in the `media` table, and writes `/media/<id>` on the collection row.
 
 ---
 

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { THEME_STORAGE_KEY } from "@aggro/types";
 
 test.describe("theme", () => {
   test("manual dark survives reload", async ({ page }) => {
@@ -7,7 +8,10 @@ test.describe("theme", () => {
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.reload();
     await expect(page.locator("html")).toHaveClass(/dark/);
-    const stored = await page.evaluate(() => localStorage.getItem("aggro-theme"));
+    const stored = await page.evaluate(
+      (key) => localStorage.getItem(key),
+      THEME_STORAGE_KEY,
+    );
     expect(stored).toBe("dark");
   });
 

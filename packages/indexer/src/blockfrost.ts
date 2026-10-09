@@ -1,6 +1,6 @@
 import { adapters, type RawUtxo } from "@aggro/adapters";
 import { venueFromAddress, type Listing, type Offer, type Sale, type Venue } from "@aggro/types";
-import type { IndexCursor } from "./firebase.ts";
+import type { IndexCursor } from "./db/index.ts";
 
 export type BlockfrostConfig = {
   projectId: string;
