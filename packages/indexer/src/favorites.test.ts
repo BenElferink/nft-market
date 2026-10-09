@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Listing } from "@aggro/types";
-import type { AssetMetaDoc } from "./firebase.ts";
+import type { AssetMetaDoc } from "./db/index.ts";
 import { chooseFavoriteListing, dedupeFavorites } from "./favorites.ts";
 
 function ask(over: Partial<Listing> & Pick<Listing, "id" | "priceLovelace">): Listing {

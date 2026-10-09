@@ -15,7 +15,7 @@ const {
   persistRun: vi.fn(),
 }));
 
-vi.mock("./firebase.ts", () => ({
+vi.mock("./db/index.ts", () => ({
   beginCollectionResync,
   claimPolicySync,
   fetchChainRun,

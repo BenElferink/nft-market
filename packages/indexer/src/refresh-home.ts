@@ -12,7 +12,7 @@ import {
   persistHome,
   sumOfferLovelace,
   type HomeStats,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import { sumSaleVolumeLovelace } from "./stats.ts";
 

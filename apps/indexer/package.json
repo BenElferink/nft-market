@@ -4,9 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "pnpm --filter @aggro/indexer start"
+    "build": "esbuild src/worker.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/worker.js --external:pg && esbuild src/kick.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/kick.js --external:pg && esbuild src/migrate.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/migrate.js --external:pg"
   },
   "dependencies": {
-    "@aggro/indexer": "workspace:*"
+    "@aggro/indexer": "workspace:*",
+    "@aggro/types": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.10"
   }
 }

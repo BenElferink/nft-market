@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseIndexerJob } from "./jobs.ts";
 import { buildHomeRollup } from "./home.ts";
-import { listingDocFrom, listingFromDoc } from "./firebase.ts";
+import { listingDocFrom, listingFromDoc } from "./db/index.ts";
 import { mergeCollectionCms } from "./collections.ts";
 import { sellerStakeOf } from "./stake.ts";
 import { SERVICE_ADDRESS } from "@aggro/types";

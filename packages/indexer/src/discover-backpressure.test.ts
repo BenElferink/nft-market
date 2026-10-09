@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canEnqueueDiscoverFromState, type PolicyShardState } from "./firebase.ts";
+import { canEnqueueDiscoverFromState, type PolicyShardState } from "./db/index.ts";
 import { SHARD_IDLE_MS, shardIdleMs } from "./schedule.ts";
 
 describe("canEnqueueDiscoverFromState", () => {

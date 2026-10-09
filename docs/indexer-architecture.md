@@ -10,7 +10,7 @@ Full job reference: [indexer-pipelines.md](./indexer-pipelines.md).
 flowchart LR
   COORD["Window coordinator<br/>sync-policy / scan-listings / …"]
   WORK["Per-item worker<br/>sync-asset / scan-listing / …"]
-  DB[(Firestore)]
+  DB[(Postgres)]
   CHAIN[Kupo / Koios]
 
   COORD --> CHAIN
@@ -26,7 +26,7 @@ flowchart LR
 | ----- | -------------- |
 | **Coordinator** | One Kupo/Koios window per message; set `catalogWindow` or `marketWindow.pending`; enqueue workers |
 | **Worker** | Idempotent per item; DB short-circuit; persist; decrement pending; last worker advances cursor |
-| **Dedupe** | Policy/address lease + Vercel Queue idempotency keys |
+| **Dedupe** | Policy/address lease + `indexer_jobs` idempotency keys |
 
 ## Chain catalog
 

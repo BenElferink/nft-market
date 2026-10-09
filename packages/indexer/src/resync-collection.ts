@@ -7,7 +7,7 @@ import {
   fetchCollection,
   persistRun,
   type IndexRun,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import { CHAIN_QUEUE_GENERATION, policyShard } from "./schedule.ts";
 import type { IndexerJob } from "./jobs.ts";
 

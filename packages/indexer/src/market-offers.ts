@@ -1,6 +1,6 @@
 import type { Offer } from "@aggro/types";
 import { fetchMatches, type KupoConfig } from "./kupo.ts";
-import { deleteOffers } from "./firebase.ts";
+import { deleteOffers } from "./db/index.ts";
 import type { ChainId } from "@aggro/types";
 
 /** Returns offers whose home UTXO is no longer unspent on chain (safe to GC). */

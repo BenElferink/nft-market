@@ -9,7 +9,7 @@ import {
   type Listing,
 } from "@aggro/types";
 import { listingStubFromAsset } from "./catalog-sync.ts";
-import { fetchAssetMetas, fetchListingsByUnits, type AssetMetaDoc } from "./firebase.ts";
+import { fetchAssetMetas, fetchListingsByUnits, type AssetMetaDoc } from "./db/index.ts";
 import { getCatalog, usesSeedCatalog } from "./store.ts";
 
 export const FAVORITE_LIMIT = 100;

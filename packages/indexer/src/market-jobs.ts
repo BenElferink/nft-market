@@ -18,6 +18,7 @@ import {
   txUtxosFromMatches,
   type SyncAssetMatchRef,
 } from "./catalog-sync.ts";
+import { needsAssetMetadata } from "./metadata.ts";
 import { kupoConfig, marketWatchAddresses } from "./config.ts";
 import {
   advanceMarketCursor,
@@ -36,10 +37,13 @@ import {
   fetchOffersByPolicy,
   fetchOffersWithOtherRunId,
   fetchSalesByPolicy,
+  fetchAssetMetas,
   countBlockingMarketWindowFailures,
   finishCollectionSync,
   finishMarketWindowUnit,
   persistCollectionDerived,
+  persistListings,
+  persistOffers,
   recordSyncFailure,
   refreshCollectionFloors,
   persistIndexCursor,
@@ -48,9 +52,10 @@ import {
   resolveSyncFailure,
   salesNotStored,
   touchMarketLease,
+  listingDocFrom,
   type IndexRun,
   type ListingDoc,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import {
   activityTxEntityKey,
   classifySyncError,
@@ -795,7 +800,6 @@ async function enqueueMarketPolicyStep(
 }
 
 async function decorateEvents(events: MarketEvent[], chain: ChainId): Promise<MarketEvent[]> {
-  const { fetchAssetMetas } = await import("./firebase.ts");
   const units = [...new Set(events.flatMap((event) => (event.unit ? [event.unit] : [])))];
   const metas = await fetchAssetMetas(units, chain);
   return events.map((event) => {
@@ -814,14 +818,6 @@ async function persistDecoded(
   listings: Listing[],
   offers: Offer[],
 ): Promise<void> {
-  const {
-    fetchAssetMetas,
-    listingDocFrom,
-    persistListings,
-    persistOffers,
-    refreshCollectionFloors: refreshFloors,
-  } = await import("./firebase.ts");
-  const { needsAssetMetadata: needsMeta } = await import("./metadata.ts");
   const metas = await fetchAssetMetas(listings.map((listing) => listing.asset.unit), chain);
   const previous = await fetchListingDocs(listings.map((listing) => listing.id));
   const docs: ListingDoc[] = listings.map((listing) => {
@@ -833,7 +829,7 @@ async function persistDecoded(
       chain,
       listedAt: prev?.listedAt ?? merged.listedAt,
     };
-    const doc = listingDocFrom(withTime, runId, needsMeta(withTime) && !cached);
+    const doc = listingDocFrom(withTime, runId, needsAssetMetadata(withTime) && !cached);
     if (!doc.listedAt && prev?.listedAtMs) return { ...doc, listedAtMs: prev.listedAtMs };
     return doc;
   });
@@ -847,7 +843,7 @@ async function persistDecoded(
     await ensureCollections(stubs.slice(i, i + 80));
   }
   const policies = [...new Set(listings.map((listing) => listing.collectionPolicyId))];
-  await refreshFloors(policies, chain);
+  await refreshCollectionFloors(policies, chain);
 }
 
 function txOutput(match: KupoMatch): TxOutput {
@@ -1339,7 +1335,6 @@ export async function runScanListing(
     const persistStart = Date.now();
     let listingsPersisted = false;
     try {
-      const { fetchAssetMetas } = await import("./firebase.ts");
       const metas = await fetchAssetMetas(freshListings.map((listing) => listing.asset.unit), job.chain);
       const withMeta = freshListings.map((listing) =>
         applyAssetCache(listing, metas.get(listing.asset.unit.toLowerCase())),

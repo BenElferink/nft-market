@@ -95,12 +95,13 @@ import {
   policyShardsReady,
   prepareMarketWork,
   readPolicyShard,
+  readDiscoverAddresses,
   salesNotStored,
   touchPolicyLease,
   type IndexPipeline,
   type IndexRun,
   type ListingDoc,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import {
   CHAIN_RETRY_FAILURES_CAP,
   classifySyncError,
@@ -2211,7 +2212,6 @@ async function inProgressMarketVenues(
   addresses: string[],
   now: number,
 ): Promise<string[]> {
-  const { readDiscoverAddresses } = await import("./firebase.ts");
   const map = await readDiscoverAddresses(chain);
   return addresses.filter((address) => {
     const row = map[address];

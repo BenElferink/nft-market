@@ -1,0 +1,32 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: aggro-pooler
+  namespace: aggro
+spec:
+  cluster:
+    name: aggro-pg
+  instances: 2
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      max_client_conn: "1000"
+      default_pool_size: "20"
+  template:
+    spec:
+      containers:
+        - name: pgbouncer
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 512Mi
+            limits:
+              cpu: "500m"
+              memory: 512Mi
+  serviceTemplate:
+    metadata:
+      annotations:
+        networking.gke.io/load-balancer-ip: REPLACE_POOLER_IP
+    spec:
+      type: LoadBalancer

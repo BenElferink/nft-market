@@ -17,7 +17,7 @@ import {
   fetchCollection,
   fetchCollectionsByPolicyPrefix,
   fetchListingsByUnit,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import type { Catalog } from "./seed.ts";
 import { searchCatalog, type SearchHit } from "./stats.ts";
 import { loadCatalog, loadShellCatalog, usesSeedCatalog } from "./store.ts";

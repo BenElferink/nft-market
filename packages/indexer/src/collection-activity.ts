@@ -17,7 +17,7 @@ import {
   fetchRecentSales,
   fetchSalesByPolicy,
   fetchSalesByUnit,
-} from "./firebase.ts";
+} from "./db/index.ts";
 import {
   eventsFromOpen,
   marketEventsToActivity,

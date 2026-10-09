@@ -1,0 +1,87 @@
+import pg from "pg";
+
+const { Pool } = pg;
+
+export type SqlClient = pg.Pool | pg.PoolClient;
+
+let pool: pg.Pool | null = null;
+
+export function databaseConfigured(): boolean {
+  return Boolean(process.env.DATABASE_URL);
+}
+
+/** Same gate the indexer used for Firestore. It is true when `DATABASE_URL` is set. */
+export function firebaseConfigured(): boolean {
+  return databaseConfigured();
+}
+
+function sslConfig(): pg.ConnectionConfig["ssl"] {
+  const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, "\n");
+  if (!ca) return undefined;
+  const servername = process.env.DATABASE_SSL_SERVERNAME?.trim();
+  return {
+    ca,
+    rejectUnauthorized: true,
+    ...(servername
+      ? { servername }
+      : { checkServerIdentity: () => undefined }),
+  };
+}
+
+export function getPool(): pg.Pool {
+  if (!databaseConfigured()) {
+    throw new Error("DATABASE_URL is not set");
+  }
+  if (!pool) {
+    const max = Number(process.env.PG_POOL_MAX ?? "1");
+    const ssl = sslConfig();
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: Number.isFinite(max) && max > 0 ? max : 1,
+      idleTimeoutMillis: max > 1 ? 30_000 : 5_000,
+      connectionTimeoutMillis: 10_000,
+      ...(ssl ? { ssl } : {}),
+    });
+  }
+  return pool;
+}
+
+export async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function query<T extends pg.QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+  client?: SqlClient,
+): Promise<pg.QueryResult<T>> {
+  const db = client ?? getPool();
+  return db.query<T>(text, params);
+}
+
+export function asNumber(value: unknown, fallback = 0): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return fallback;
+}
+
+export async function closePool(): Promise<void> {
+  if (!pool) return;
+  const current = pool;
+  pool = null;
+  await current.end();
+}

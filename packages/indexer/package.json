@@ -9,8 +9,8 @@
     "@aggro/adapters": "workspace:*",
     "@aggro/tx": "workspace:*",
     "@aggro/types": "workspace:*",
-    "firebase-admin": "^13.5.0",
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "pg": "^8.16.3"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -18,6 +18,7 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.2",
+    "@types/pg": "^8.15.5",
     "tsx": "^4.20.5"
   }
 }
