@@ -66,7 +66,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`) as Kubernetes C
 | **Evolution SDK**                   | Yes for unsigned Aggro txs (`POST /api/tx/build`) | Lucid, Mesh                      | TypeScript, no WASM. CIP-30 `signTx` then `POST /api/tx/submit`                |
 | **Aiken 1.1.23** Plutus V3          | Yes to compile validators                         | Plutus Tx, Helios                | `packages/contracts`; CI uses `aiken-lang/setup-aiken@v1`                      |
 | **TanStack Virtual**                | Activity feed only                                | Windowing by hand, no virtualize | Long activity lists                                                            |
-| **next-themes**                     | Theme toggle                                      | Manual `class` on `<html>`       | Matches Tailwind `dark:` + `aggro-theme` in `localStorage`                     |
+| **next-themes**                     | Theme toggle                                      | Manual `class` on `<html>`       | Matches Tailwind `dark:` + `aggro_theme` in `localStorage`                     |
 | **CoinGecko**, then **Coinbase**    | ADA/USD hints                                     | Set `ADA_USD_RATE`; hide USD     | Server fetch, 120s revalidate. Not required to boot                            |
 
 ### Compile-time addresses (not env)

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { SERVICE_ADDRESS } from "@aggro/types";
+import { SERVICE_ADDRESS, THEME_STORAGE_KEY } from "@aggro/types";
 
 export { assetPath, collectionPath, collectionSettingsPath, walletPath } from "@aggro/types";
 
@@ -68,7 +68,7 @@ export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark"
         /* private mode */
       }
     },
-    { key: "aggro-theme", theme },
+    { key: THEME_STORAGE_KEY, theme },
   );
   await page.route("**/api/rates/ada-usd", async (route) => {
     await route.fulfill({

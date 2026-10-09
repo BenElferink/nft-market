@@ -54,7 +54,7 @@ Copy `.env.example` to `.env.local`. Preview Kupo is enough for local chain read
 
 ## Theme
 
-Class-based (`next-themes` + Tailwind `dark:`). Blocking script in the root layout. Default is **system**; if `matchMedia` is missing, **dark**. Manual choice stored in `localStorage` key `aggro-theme`.
+Class-based (`next-themes` + Tailwind `dark:`). Blocking script in the root layout. Default is **system**; if `matchMedia` is missing, **dark**. Manual choice stored in `localStorage` key `aggro_theme`.
 
 ## Workspace
 

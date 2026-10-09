@@ -226,9 +226,9 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
   await page.goto(assetPath(UNIT_BRAVO));
   await expect(page.getByRole("heading", { name: "Bravo" })).toBeVisible();
-  await expect(
-    page.getByTestId("asset-listing").getByTestId("venue-badge"),
-  ).toHaveText("JPG Store");
+  const bravoVenue = page.getByTestId("asset-listing").getByTestId("venue-badge");
+  await expect(bravoVenue).toHaveCount(1);
+  await expect(bravoVenue).toHaveText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
   await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
