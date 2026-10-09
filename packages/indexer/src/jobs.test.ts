@@ -185,7 +185,7 @@ describe("parseIndexerJob", () => {
   });
 });
 
-describe("listing docs", () => {
+describe("listing rows", () => {
   it("denormalizes unit, price, and run for queries", () => {
     const listing = {
       id: "jpg-v3:aa#1",

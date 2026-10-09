@@ -116,7 +116,7 @@ export type CollectionRecord = {
   policyLocked?: boolean;
   /** All-time sale volume in lovelace across Aggro and third-party venues. */
   volumeLovelace?: string;
-  /** Retryable asset sync failures under this policy (derived from indexSyncFailures). */
+  /** Retryable asset sync failures under this policy (derived from `index_sync_failures`). */
   catalogRetryableErrors?: number;
   /** Kupo could not fetch a slot span at the park floor. Gap-fill owns that span; seek skips it. */
   catalogGapParked?: boolean;
@@ -143,7 +143,7 @@ export type SyncErrorReason =
   | "datum_resolution_failed"
   | "activity_decode_failed";
 
-/** Durable sync failure row in Firestore `indexSyncFailures/{id}`. */
+/** Durable sync failure row in `index_sync_failures`. */
 export type IndexSyncFailure = {
   id: string;
   chain: ChainId;

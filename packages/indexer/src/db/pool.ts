@@ -10,11 +10,6 @@ export function databaseConfigured(): boolean {
   return Boolean(process.env.DATABASE_URL);
 }
 
-/** Same gate the indexer used for Firestore. It is true when `DATABASE_URL` is set. */
-export function firebaseConfigured(): boolean {
-  return databaseConfigured();
-}
-
 function sslConfig(): pg.ConnectionConfig["ssl"] {
   const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, "\n");
   if (!ca) return undefined;

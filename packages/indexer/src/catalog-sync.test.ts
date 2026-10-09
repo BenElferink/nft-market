@@ -73,7 +73,7 @@ describe("policiesFromMatches", () => {
 });
 
 describe("listingStubFromAsset", () => {
-  it("builds an unlisted desk row from an asset doc", () => {
+  it("builds an unlisted desk row from an asset row", () => {
     const policy = "ab".repeat(28);
     const listing = listingStubFromAsset({
       unit: `${policy}01`,

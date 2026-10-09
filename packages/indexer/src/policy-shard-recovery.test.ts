@@ -17,7 +17,7 @@ vi.mock("./db/index.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./db/index.ts")>();
   return {
     ...actual,
-    firebaseConfigured: () => true,
+    databaseConfigured: () => true,
     readPolicyShard,
     fetchCollection,
     fetchChainRun,

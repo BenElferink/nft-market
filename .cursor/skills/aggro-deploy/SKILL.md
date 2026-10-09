@@ -23,8 +23,7 @@ Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`m
 - Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
 - Do not read `SERVICE_ADDRESS` from env.
 - Do not put indexer crons or queues in `apps/web/vercel.json`.
-- Do not set `FIREBASE_*`. Postgres is the catalog, CMS, media, and job queue.
-- Do not copy Firestore data into Postgres.
+- Catalog, CMS, media, and the job queue are Postgres (`DATABASE_URL`). Do not add a second store.
 
 ## Required production env
 

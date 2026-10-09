@@ -1,6 +1,6 @@
 # GKE Autopilot for the Aggro indexer
 
-The storefront stays on Vercel. Postgres, the chain-indexer, and the market-indexer run on a GKE Autopilot cluster. The database starts empty. Do not copy Firestore documents into it.
+The storefront stays on Vercel. Postgres, the chain indexer, and the market indexer run on a GKE Autopilot cluster. The database starts empty: chain discovery begins at height `-1`, and market venues begin at `wait`.
 
 Chain discovery begins at height `-1` (the next block is 0). Market venues begin at `wait`. Collection titles, logos, and banners are empty until someone saves them again in the app. The live site stays empty until the workers write rows. Market listings can show up before the chain walk finishes; the two pipelines do not wait for each other.
 
@@ -155,9 +155,9 @@ The storefront reads and writes Postgres through the public pooler. Set Producti
 - `PG_POOL_MAX` = `1`
 - Do not set `DATABASE_SSL_SERVERNAME` on Vercel. The load balancer IP is not a name on the certificate. The app checks the CA and skips the hostname check when `DATABASE_SSL_SERVERNAME` is unset.
 - Keep `KUPO_URL`, `KUPO_API_KEY`, and Ogmios or Blockfrost for wallet holdings and transaction submit.
-- Remove `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, and `FIREBASE_STORAGE_BUCKET`.
+- Catalog env is `DATABASE_URL` and `DATABASE_SSL_CA`. Delete unused catalog secrets left on the Vercel project.
 
-`apps/web/vercel.json` has no crons. Deploy that, then delete older production deployments so a leftover Vercel queue consumer cannot start. Disable project crons if they are still enabled:
+The new storefront deploy has no indexer crons. Delete older production deployments so a leftover queue consumer cannot start. Disable project crons if they are still enabled:
 
 ```bash
 curl -X PATCH "https://api.vercel.com/v1/projects/prj_39lg4pGgePRDQ0oiHCKkhC0QqSQS/crons?teamId=team_3GVES5fsdoRC0Tby8vFJkpSs" \

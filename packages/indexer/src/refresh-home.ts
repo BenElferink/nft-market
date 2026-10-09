@@ -16,7 +16,7 @@ import {
 import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
 import { sumSaleVolumeLovelace } from "./stats.ts";
 
-/** Rebuild `index/home` from full Firestore counts (hero chips + shell feed). */
+/** Rebuild `home_rollups` from listing, offer, and sale counts (hero chips + shell feed). */
 export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
   const since24h = Date.now() - 24 * 60 * 60 * 1000;
   const [

@@ -124,7 +124,7 @@ describe("synthesizeCollections", () => {
     expect(row?.floorLovelace).toBeUndefined();
   });
 
-  it("does not persist listing images or generated art on collection docs", () => {
+  it("does not persist listing images or generated art on collection rows", () => {
     const policy = "cd".repeat(28);
     const catalog = emptyCatalog();
     catalog.listings = [

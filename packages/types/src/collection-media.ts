@@ -23,14 +23,14 @@ export function ownerCollectionMedia(ref: string | undefined): string {
   return isCollectionOwnerMedia(ref) ? ref! : "";
 }
 
-/** Purple Aggro stock art. Display-only - never written on a collection doc. */
+/** Purple Aggro stock art. Display-only. Never written on a collection row. */
 export function isStockCollectionArt(ref: string | undefined): boolean {
   if (!ref) return false;
   return ref.includes("/api/art/") || ref.includes(AGGRO_STOCK_SEED);
 }
 
 /**
- * Media that may live on the collection doc: an owner upload, or a stored
+ * Media that may live on the collection row: an owner upload, or a stored
  * last-mint URL. Stock art and empty refs become `""`.
  */
 export function storedCollectionMedia(ref: string | undefined): string {

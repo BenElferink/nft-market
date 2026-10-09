@@ -130,7 +130,7 @@ export async function loadCatalog(): Promise<Catalog> {
           }
         }
       } catch {
-        // Seed remains the source of truth when Firebase is down.
+        // Seed catalog stays in place when Postgres is unset or unreachable.
       }
     })();
     await globalStore.__aggroHydrate;
@@ -150,7 +150,7 @@ export async function loadCatalog(): Promise<Catalog> {
   return emptyCatalog();
 }
 
-/** Capped homepage + chrome. Production reads `index/home` only. */
+/** Capped homepage + chrome. Production reads `home_rollups` only. */
 export async function loadShellCatalog(): Promise<Catalog> {
   if (usesSeedCatalog()) {
     return toShellCatalog(await loadCatalog());
@@ -175,7 +175,7 @@ export async function loadShellCatalog(): Promise<Catalog> {
       return shell;
     }
   } catch {
-    // Fall back to the last shell when Firebase is down.
+    // Fall back to the last shell when Postgres is unreachable.
   }
   return globalStore.__aggroShell ?? emptyCatalog();
 }

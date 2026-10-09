@@ -12,7 +12,7 @@ export function collectionHasAssets(collection: Pick<CollectionRecord, "assetCou
   return (collection.assetCount ?? 0) > 0;
 }
 
-/** A policy has indexed asset rows in Firestore (excludes empty collection stubs). */
+/** A policy has indexed asset rows (excludes empty collection stubs). */
 export function collectionHasIndexedAssets(
   collection: Pick<CollectionRecord, "assetCount" | "onChainAssetCount">,
 ): boolean {

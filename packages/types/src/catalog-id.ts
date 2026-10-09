@@ -4,7 +4,7 @@ import { DEFAULT_CHAIN, parseChainParam, resolveChain, type ChainId } from "./ch
 export const CARDANO_POLICY_LEN = 56;
 export const CARDANO_POLICY_ID = /^[0-9a-f]{56}$/;
 
-/** Firestore / queue identity: `{chain}:{localId}`. */
+/** Catalog identity. Accepts `chain:localId` or a bare local id. */
 export function catalogLocalId(value: string): string {
   return parseCatalogDocId(value).localId;
 }

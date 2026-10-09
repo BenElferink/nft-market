@@ -24,13 +24,13 @@ Canonical architecture: [docs/indexer-pipelines.md](../../../docs/indexer-pipeli
 
 Fillers (`chain-start` / `market-start` every 60s while work is in flight, otherwise 5 min) and all follow-on jobs are enqueued **from these pipelines** with `cronFlow: true`. Gap-fill (`sync-retry-failures`, `market-retry-failures`) runs inside the same pipelines.
 
-Postgres replaces Firestore. `DATABASE_URL` on Vercel is the public pooler. Workers use the in-cluster primary. Do not copy old Firestore documents.
+Postgres is the catalog, CMS, media store, and job queue. `DATABASE_URL` on Vercel is the public pooler. Workers use the in-cluster primary.
 
 ## Do not commit
 
 - **Offline CLIs in `packages/indexer/src/`** — no backfill, reset, pause, audit, or verify scripts in the repo.
 - **Entire `.monitor/` directory** — gitignored. Includes the resume watcher (`tick.sh`, `watch.ts`), `watch.jsonl`, baselines, and any local ops output. **Keep these on disk locally**; never add to git.
-- **Indexer crons or `@vercel/queue` consumers on `apps/web`.**
+- **Indexer crons or queue consumers on `apps/web`.** Both pipelines run on GKE.
 
 ## Agents: when fixing indexer issues
 

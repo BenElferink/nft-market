@@ -24,7 +24,7 @@ async function countOf(table: (typeof TABLES)[number]): Promise<number> {
   return Number(result.rows[0]?.count ?? 0);
 }
 
-export async function clearFirebase(): Promise<{
+export async function clearDatabase(): Promise<{
   collections: number;
   listings: number;
   offers: number;

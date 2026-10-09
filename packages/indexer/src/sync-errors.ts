@@ -108,7 +108,7 @@ export function syncErrorHint(reason: SyncErrorReason): { retryable: boolean; pi
 export function classifyUnknownError(error: unknown): SyncErrorReason {
   const message = error instanceof Error ? error.message : String(error);
   if (/429|rate.?limit/i.test(message)) return "kupo_request_failed";
-  if (/firestore|firebase|postgres|database|permission/i.test(message)) return "persist_failed";
+  if (/postgres|database|permission/i.test(message)) return "persist_failed";
   return "unknown_kupo_failure";
 }
 

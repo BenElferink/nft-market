@@ -1,6 +1,6 @@
-export { databaseConfigured, firebaseConfigured, closePool } from "./pool.ts";
+export { databaseConfigured, closePool } from "./pool.ts";
 export { migrate } from "./migrate.ts";
-export { clearFirebase } from "./reset.ts";
+export { clearDatabase } from "./reset.ts";
 export { persistMediaObject, fetchMediaObject } from "./media.ts";
 export {
   enqueueIndexerJob,

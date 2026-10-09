@@ -105,7 +105,6 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios. Required on the GKE workers for block discovery |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
-Do **not** set `FIREBASE_*`.
 
 Indexer: both pipelines run on GKE (see §5 and [gke.md](./gke.md)). `pnpm db:migrate` applies the schema.
 
@@ -173,13 +172,13 @@ Set on the workers: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, `DATABASE_URL`. Og
 
 `pnpm indexer` runs the worker in-process when `DATABASE_URL` points at a reachable Postgres.
 
-**Pause:** scale `indexer-coordinator` and `indexer-items` to 0. See [gke.md](./gke.md). The old Firebase pause note is [indexer-pause.md](./indexer-pause.md), and it is superseded.
+**Pause:** scale `indexer-coordinator` and `indexer-items` to 0. Resume by scaling them back to 1 and 2 and kicking both CronJobs. See [indexer-pause.md](./indexer-pause.md) and [gke.md](./gke.md).
 
 ### Cron flow vs on-demand queue jobs
 
 Only jobs in the **cron pipeline** may write **pipeline-owned** run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, and the home rollup. On-demand enqueue paths (collection-desk resync) reuse the same handlers but **do not** set `cronFlow`.
 
-**Entry:** Vercel crons enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
+**Entry:** Kubernetes CronJobs enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
 
 Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
@@ -187,14 +186,14 @@ Architecture: [indexer-architecture.md](./indexer-architecture.md).
 
 | State | Written when |
 | ----- | ------------ |
-| `index/{chain}-chain-run` / `index/{chain}-market-run` (`persistRun`, `bumpRun`) | `cronFlow` only |
-| `index/{chain}-mint-discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
-| `index/{chain}-policy-shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases lease via `releasePolicyShardLease` |
-| `index/{chain}-discover` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
-| `index/{chain}-cursor` sales/activity slots | `cronFlow` only |
+| `pipeline_runs` (`persistRun`, `bumpRun`) | `cronFlow` only |
+| `mint_discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
+| `policy_shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases the lease via `releasePolicyShardLease` |
+| `discover_addresses` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
+| `index_cursors` sales/activity slots | `cronFlow` only |
 | Global runId stale listing/offer cleanup | `cronFlow` only |
-| `index/home` rollup | `cronFlow` only |
-| Collection/catalog data (`collections/*`, `assets/*`, listings, offers, sales) | Any job that scans the data |
+| `home_rollups` | `cronFlow` only |
+| Collection/catalog data (`collections`, `assets`, listings, offers, sales) | Any job that scans the data |
 
 ### Manual collection resync (collection desk)
 
@@ -212,7 +211,7 @@ Local and Vercel Preview: `NEXT_PUBLIC_NETWORK=preview` + `BLOCKFROST_PROJECT_ID
 
 ## 7. Media
 
-`POST /api/media/upload` scans MIME/magic bytes, rejects scripted SVG, enforces size (logo 1.5 MB, banner 5 MB), stores in Firebase Storage when configured, writes `/media/<id>` on the collection record.
+`POST /api/media/upload` scans MIME/magic bytes, rejects scripted SVG, enforces size (logo 1.5 MB, banner 5 MB), stores the bytes in the `media` table, and writes `/media/<id>` on the collection row.
 
 ---
 

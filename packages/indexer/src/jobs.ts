@@ -80,7 +80,7 @@ import {
   releasePolicyShardLease,
   resolveSyncFailure,
   setCatalogGapParked,
-  firebaseConfigured,
+  databaseConfigured,
   idlePolicyShard,
   listingDocFrom,
   persistAssetMeta,
@@ -767,7 +767,7 @@ export function parseIndexerJob(input: unknown): IndexerJob | null {
 }
 
 export async function processIndexerJob(job: IndexerJob, enqueue: Enqueue): Promise<IndexerJobResult> {
-  if (!firebaseConfigured()) return { type: "skipped" };
+  if (!databaseConfigured()) return { type: "skipped" };
   if (job.type === "chain-start") {
     return startChainPipeline(enqueue, job.chain, job.cronFlow);
   }

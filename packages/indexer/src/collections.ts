@@ -30,7 +30,7 @@ export function cmsFields(record: CollectionRecord): Pick<
   };
 }
 
-/** Owner CMS write: keep indexer floor/volume/counts from the live collection doc. */
+/** Owner CMS write: keep indexer floor, volume, and counts from the live collection row. */
 export function mergeCollectionCms(
   existing: CollectionRecord | undefined,
   cms: CollectionRecord,

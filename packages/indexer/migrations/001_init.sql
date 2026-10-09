@@ -1,4 +1,4 @@
--- Fresh Aggro catalog. Do not load Firestore exports into these tables.
+-- Fresh Aggro catalog.
 -- Indexed columns are the query surface. `body` keeps the document the indexer
 -- already reads and writes (traits, files, UTxO refs, CIP metadata).
 

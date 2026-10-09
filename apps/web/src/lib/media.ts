@@ -12,7 +12,7 @@ export async function saveMedia(id: string, bytes: Uint8Array, contentType: stri
   try {
     await persistMediaObject(id, { bytes, contentType });
   } catch {
-    // Local map still holds the file when Firebase is unset or unreachable.
+    // The in-process map still holds the file when Postgres is unset or unreachable.
   }
 }
 
