@@ -1,11 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { VENUE_ADDRESSES } from "@aggro/types";
 import type { RawUtxo } from "@aggro/adapters";
 import type { KupoMatch } from "@aggro/indexer";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
+import { describe, expect, it } from "vitest";
 import { holderFromAddressRows, holderFromUtxos, holderFromWalletMatches, parseAssetUnit } from "./asset-holder";
 
-const owner =
-  "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
+const owner = SERVICE_ADDRESS;
 const unit = `${"d".repeat(56)}beef`;
 
 describe("parseAssetUnit", () => {
@@ -46,7 +45,7 @@ describe("holder lookup", () => {
 
   it("picks the largest wallet holder from an address list", () => {
     const other =
-      "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
+      "addr1qxfrw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fsy4cypg";
     const holder = holderFromAddressRows([
       { address: VENUE_ADDRESSES["jpg-v3"], quantity: "1" },
       { address: other, quantity: "2" },

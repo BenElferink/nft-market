@@ -1,10 +1,10 @@
+import { SERVICE_ADDRESS, type ChainId, type Listing, type TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ListingActions } from "./listing-actions";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import { CartProvider } from "@/lib/cart";
-import type { ChainId, Listing, TxIntent } from "@aggro/types";
 
 afterEach(cleanup);
 
@@ -71,11 +71,7 @@ describe("ListingActions", () => {
   });
 
   it("explains a mainnet wallet on the preview market instead of closing", async () => {
-    renderActions(
-      "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
-      "cardano",
-      1,
-    );
+    renderActions(SERVICE_ADDRESS, "cardano", 1);
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("tx-confirm"));

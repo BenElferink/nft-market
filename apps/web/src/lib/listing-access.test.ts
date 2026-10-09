@@ -1,6 +1,6 @@
+import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import { listingAccess, sameAddress } from "./listing-access";
-import { VENUE_ADDRESSES } from "@aggro/types";
 
 const listing = {
   seller: "addr1seller",
@@ -130,10 +130,9 @@ describe("listingAccess", () => {
   });
 
   it("hides buy on another payment address of the same stake, but only unlists CIP-30 keys", () => {
-    const owner =
-      "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh";
+    const owner = SERVICE_ADDRESS;
     const sibling =
-      "addr1qx46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2a4guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqjhwqll";
+      "addr1qxfrw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fsy4cypg";
     const sameStake = listingAccess({
       listing: { ...listing, seller: sibling },
       connectedAddress: owner,

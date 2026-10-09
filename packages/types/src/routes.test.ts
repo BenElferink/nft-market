@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SERVICE_ADDRESS } from "./constants.ts";
 import {
   assetPath,
   chainFromSegment,
@@ -20,13 +21,7 @@ describe("entity routes", () => {
     expect(assetPath("unit1")).toBe("/asset/cardano/unit1");
     expect(assetPath("unit1", "midnight", { migrate: true })).toBe("/asset/midnight/unit1?migrate=1");
     expect(assetPath("unit1", "cardano", { migrate: "1" })).toBe("/asset/cardano/unit1?migrate=1");
-    expect(
-      walletPath(
-        "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
-      ),
-    ).toBe(
-      "/wallet/cardano/addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
-    );
+    expect(walletPath(SERVICE_ADDRESS)).toBe(`/wallet/cardano/${SERVICE_ADDRESS}`);
     expect(walletPath("bc1qaggro")).toBe("/wallet/cardano/bc1qaggro");
     expect(walletPath("DAggro")).toBe("/wallet/cardano/DAggro");
     expect(walletPath("addr/odd?x")).toBe("/wallet/cardano/addr%2Fodd%3Fx");

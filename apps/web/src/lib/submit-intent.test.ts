@@ -1,6 +1,6 @@
+import { SERVICE_ADDRESS, type TxIntent } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import { evaluateSubmit } from "./submit-intent";
-import type { TxIntent } from "@aggro/types";
 
 const intent: TxIntent = {
   kind: "buy",
@@ -17,8 +17,7 @@ describe("evaluateSubmit", () => {
       await evaluateSubmit({
         intent,
         connected: false,
-        address:
-          "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+        address: SERVICE_ADDRESS,
         networkId: 1,
         appNetwork: "mainnet",
       }),
@@ -29,8 +28,7 @@ describe("evaluateSubmit", () => {
     const result = await evaluateSubmit({
       intent,
       connected: true,
-      address:
-        "addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh",
+      address: SERVICE_ADDRESS,
       networkId: 1,
       appNetwork: "preview",
     });

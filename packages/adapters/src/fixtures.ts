@@ -43,7 +43,7 @@ export const wayupListingFixture: RawUtxo = {
   lovelace: "2000000",
   assets: [{ unit: `${"f".repeat(56)}00ab`, quantity: "1" }],
   datum: {
-    owner: "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9",
+    owner: SERVICE_ADDRESS,
     payouts: [{ amount: "55000000" }],
   },
 };

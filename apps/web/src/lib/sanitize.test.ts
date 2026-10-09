@@ -1,3 +1,4 @@
+import { SERVICE_ADDRESS } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import { parseAdaAmount, sanitizeAddress, sanitizeBps, sanitizeCollectionMediaRef, sanitizeMediaRef, sanitizeText, sanitizeUrl, sanitizeXUsername } from "./sanitize";
 
@@ -18,7 +19,7 @@ describe("sanitizeUrl", () => {
 
 describe("sanitizeAddress", () => {
   it("accepts bech32-looking strings", () => {
-    expect(sanitizeAddress("addr1q9p9yq4lz834729chxsdwa7utfp5wr754zkn6hltxz42m594guty04nldwlxnhw8xcgd5pndaaqzzu5qzyvnc8tlgdsqtazkyh").length).toBeGreaterThan(20);
+    expect(sanitizeAddress(SERVICE_ADDRESS).length).toBeGreaterThan(20);
     expect(sanitizeAddress("<img>")).toBe("");
   });
 });
