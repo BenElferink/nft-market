@@ -2,7 +2,8 @@ import { test, expect, type Locator } from "@playwright/test";
 import {
   LISTING_SELLER,
   POLICY_HERO,
-  SEED_SELLER_SHORT,
+  SEED_SELLER_STAKE,
+  SEED_SELLER_STAKE_SHORT,
   UNIT_ALPHA,
   UNIT_BRAVO,
   UNIT_DUST,
@@ -170,7 +171,7 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(page.getByTestId("asset-media-gallery")).toBeVisible();
   await page.goto(assetPath(UNIT_ALPHA));
   await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
-  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
   await expect(page.getByTestId("market-activity")).toBeVisible();
   await expect(page.getByTestId("market-activity")).toContainText(/last sold/i);
   await expect(
@@ -230,7 +231,7 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(bravoVenue).toHaveCount(1);
   await expect(bravoVenue).toHaveText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
-  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
   await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);
   await page.getByRole("button", { name: "Offer" }).click();
@@ -421,7 +422,7 @@ test("asset page lets anyone except the holder place a per-asset offer", async (
   page,
 }) => {
   await page.goto(assetPath(UNIT_ALPHA));
-  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_SHORT);
+  await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
   await expect(page.getByTestId("asset-offers")).toBeVisible();
   await expect(page.getByTestId("offer-form")).toBeVisible();
   await expect(page.getByTestId("offer-form").locator(".chip")).toHaveCount(0);
@@ -596,10 +597,10 @@ test("truncated addresses open a public wallet page", async ({ page }) => {
   await page.goto(assetPath(UNIT_ALPHA));
   await expect(page.getByTestId("asset-owner")).toHaveAttribute(
     "href",
-    walletPath(LISTING_SELLER),
+    walletPath(SEED_SELLER_STAKE),
   );
   await page.getByTestId("asset-owner").click();
-  await expect(page).toHaveURL(new RegExp(`${walletPath(LISTING_SELLER)}$`));
+  await expect(page).toHaveURL(new RegExp(`${walletPath(SEED_SELLER_STAKE)}$`));
   await expect(page.getByTestId("chain-filter")).toHaveCount(0);
   await expect(page.getByTestId("chain-badge")).toHaveCount(1);
   await expect(page.getByTestId("chain-badge")).toHaveAttribute(

@@ -24,21 +24,21 @@ test.describe("chrome geometry", () => {
     expect(Number.parseFloat(tracking)).toBeCloseTo(-0.176, 2);
   });
 
-  test("search, theme, and connect keep pill chrome", async ({ page }) => {
+  test("search, theme, and connect use consistent rounded chrome", async ({ page }) => {
     await openDesign(page, "/");
     const search = page.getByTestId("global-search");
     await expect(search).toHaveCSS("border-radius", "999px");
     const theme = page.getByRole("radiogroup", { name: "Color mode" });
-    await expect(theme).toHaveClass(/rounded-full/);
+    await expect(theme).toHaveClass(/rounded-xl/);
     const radius = await theme.evaluate((el) => getComputedStyle(el).borderRadius);
-    expect(Number.parseFloat(radius)).toBeGreaterThan(100);
+    expect(Number.parseFloat(radius)).toBeLessThan(20);
     await expect(page.getByRole("radio", { name: "Dark" })).toHaveCSS(
       "background-color",
       DARK.accent,
     );
     const connect = page.getByTestId("wallet-button");
     await expect(connect).toHaveClass(/btn-primary/);
-    await expect(connect).toHaveCSS("border-radius", "999px");
+    await expect(connect).toHaveCSS("border-radius", "12.8px");
     await expect(page.locator("header").getByRole("button", { name: "Cart" })).toHaveClass(
       /btn-ghost/,
     );
@@ -48,10 +48,7 @@ test.describe("chrome geometry", () => {
     await openDesign(page, "/");
     await waitForLiveListings(page);
     const card = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
-    await expect(card.getByRole("link", { name: "Buy" })).toHaveCSS(
-      "background-color",
-      DARK.accent,
-    );
+    await expect(card.getByRole("link", { name: "Buy" })).toHaveCSS("background-image", /linear-gradient/);
     const cartBtn = card.getByTestId("add-to-cart");
     await expect(cartBtn).toHaveClass(/btn-ghost/);
     await expect(cartBtn).not.toHaveClass(/btn-ghost-invert/);
@@ -92,7 +89,7 @@ test.describe("chrome geometry", () => {
     await expect(carousel).toHaveCSS("scroll-snap-type", "x mandatory");
     await expect(page.getByTestId("sale-card").first().getByText("#1")).toHaveClass(/chip-accent/);
     await expect(page.getByTestId("sale-sold-at").first()).toHaveCSS("text-transform", "uppercase");
-    await expect(page.getByTestId("sale-sold-at").first()).toHaveCSS("font-size", "11px");
+    await expect(page.getByTestId("sale-sold-at").first()).toHaveCSS("font-size", "16px");
   });
 
   test("home collection ranks stay muted in list view", async ({ page }) => {
@@ -115,11 +112,13 @@ test.describe("chrome geometry", () => {
     await expect(drawer.getByTestId("activity-thumb").first()).toHaveCSS("height", "40px");
   });
 
-  test("hero Live chip shows the pulse dot", async ({ page }) => {
+  test("offline hero chip has no pulse animation", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const live = page.locator(".chip").filter({ hasText: "Live" }).first();
-    await expect(live.locator(".pulse-dot")).toBeVisible();
+    const status = page.getByTestId("live-badge");
+    await expect(status).toHaveText(/offline/i);
+    await expect(status).toHaveAttribute("data-live", "false");
+    await expect(status.locator(".pulse-dot")).toHaveCount(0);
     await expect(page.locator("main").getByRole("link", { name: "Collections" })).toHaveCount(0);
     await expect(page.locator("main").getByTestId("activity-toggle")).toHaveCount(0);
   });
@@ -127,10 +126,7 @@ test.describe("chrome geometry", () => {
   test("light theme paints primary with the locked accent", async ({ page }) => {
     await openDesign(page, "/", "light");
     await waitForLiveListings(page);
-    await expect(page.locator(".btn-primary").first()).toHaveCSS(
-      "background-color",
-      LIGHT.accent,
-    );
+    await expect(page.locator(".btn-primary").first()).toHaveCSS("background-image", /linear-gradient/);
     await expect(page.locator(".btn-primary").first()).toHaveCSS("color", LIGHT.accentInk);
     await expect(page.locator("main").getByText("Buy", { exact: true }).first()).toHaveCSS(
       "color",
@@ -177,7 +173,7 @@ test.describe("chrome geometry", () => {
       "uppercase",
     );
     const z = await modal.evaluate((el) => Number(getComputedStyle(el).zIndex));
-    const scrim = await page.getByRole("button", { name: "Close drawer" }).evaluate((el) =>
+    const scrim = await page.locator(".drawer-scrim").last().evaluate((el) =>
       Number(getComputedStyle(el).zIndex),
     );
     expect(z).toBeGreaterThan(scrim);

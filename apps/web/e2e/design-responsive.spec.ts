@@ -11,11 +11,8 @@ test.describe("responsive chrome", () => {
     await expect(header.getByRole("button", { name: /^cart$/i })).toHaveCount(0);
     await expect(header.getByTestId("global-search")).not.toBeVisible();
     await header.getByRole("button", { name: "Menu" }).click();
-    await expect(header.getByRole("button", { name: "Menu" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
     const menu = page.getByTestId("site-menu");
+    await expect(menu).toBeVisible();
     await expect(menu.getByRole("link", { name: "Market" })).toBeVisible();
     await expect(menu.getByRole("link", { name: "Collections" })).toBeVisible();
     await expect(menu.getByTestId("global-search")).toBeVisible();

@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 import {
-  LISTING_SELLER,
   POLICY_HERO,
-  SEED_SELLER_SHORT,
+  SEED_SELLER_STAKE,
+  SEED_SELLER_STAKE_SHORT,
   UNIT_ALPHA,
   UNIT_BRAVO,
   UNIT_DUST,
@@ -44,6 +44,7 @@ test.describe("page geometry", () => {
     await openFilterDrawer(page, "top-sold");
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
+    await page.getByRole("button", { name: "Close drawer" }).click();
     await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Lend" })).toHaveCount(0);
@@ -147,8 +148,8 @@ test.describe("page geometry", () => {
   });
 
   test("public wallet pages use truncated addresses in the intro", async ({ page }) => {
-    await openDesign(page, walletPath(LISTING_SELLER));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(SEED_SELLER_SHORT);
+    await openDesign(page, walletPath(SEED_SELLER_STAKE));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(SEED_SELLER_STAKE_SHORT);
     await expect(page.getByTestId("chain-filter")).toHaveCount(0);
     await expect(page.getByTestId("chain-badge")).toHaveCount(1);
     await expect(page.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
