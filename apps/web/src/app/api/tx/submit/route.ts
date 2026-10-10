@@ -3,6 +3,7 @@ import { readAppNetwork } from "@aggro/tx";
 import { makeChainClient } from "@aggro/tx/evolution";
 import { assembleSignedCbor } from "@aggro/tx/witness";
 import { submitSignedCbor } from "@aggro/tx/build";
+import { allowRequest, requestClientKey } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,9 @@ type Body = {
 };
 
 export async function POST(req: Request) {
+  if (!allowRequest(`tx-submit:${requestClientKey(req)}`, 20)) {
+    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  }
   let body: Body;
   try {
     body = (await req.json()) as Body;

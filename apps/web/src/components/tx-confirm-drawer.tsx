@@ -6,6 +6,8 @@ import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
+import { connectedNetworkError } from "@/lib/listing-access";
+import { hideIntentListings } from "@/lib/spent-listings";
 
 function checkoutNotes(notes: string[]): string[] {
   return notes.filter((note) => !/third-party/i.test(note) && !/redeemer/i.test(note));
@@ -41,6 +43,7 @@ export function TxConfirmDrawer({
 }) {
   const session = useWalletSession();
   const toast = useToast();
+  const networkError = connectedNetworkError(session);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,6 +63,7 @@ export function TxConfirmDrawer({
         return;
       }
       toast.ok(result.message);
+      hideIntentListings(intent);
       onClose();
     } finally {
       setBusy(false);
@@ -79,16 +83,16 @@ export function TxConfirmDrawer({
       testId="tx-confirm-drawer"
       footer={
         <div className="space-y-3">
-          {error ? (
+          {networkError || error ? (
             <p data-testid="tx-confirm-error" className="text-sm text-danger" role="alert">
-              {error}
+              {networkError ?? error}
             </p>
           ) : null}
           <button
             type="button"
             data-testid="tx-confirm"
             className="btn-primary w-full px-4 py-2.5 text-sm"
-            disabled={busy}
+            disabled={busy || Boolean(networkError)}
             onClick={() => {
               void confirm();
             }}

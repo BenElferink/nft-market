@@ -7,6 +7,7 @@ export {
   loadCollections,
   loadCollectionsByPolicyIds,
   loadCollectionDesk,
+  loadCollectionHeadline,
   loadLatestMintImages,
   loadLatestMintImage,
   loadCollectionByPolicy,

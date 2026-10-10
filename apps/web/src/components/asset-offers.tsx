@@ -100,6 +100,7 @@ export function AssetOffers({
         <ul className="space-y-2">
           {rows.map((offer) => {
             const isOfferor = controlsPayment(identity, offer.offeror);
+            const aggroBid = offer.venue === "aggro";
             return (
               <li
                 key={offer.id}
@@ -113,10 +114,16 @@ export function AssetOffers({
                 <OfferRowActions
                   venue={offer.venue}
                   chain={offer.chain ?? listing.chain}
-                  onAccept={canFill ? () => setPending({ action: "accept", offer }) : undefined}
-                  onReject={canFill ? () => setPending({ action: "reject", offer }) : undefined}
+                  onAccept={
+                    aggroBid && canFill ? () => setPending({ action: "accept", offer }) : undefined
+                  }
+                  onReject={
+                    aggroBid && canFill ? () => setPending({ action: "reject", offer }) : undefined
+                  }
                   onCancel={
-                    isOfferor && !canFill ? () => setPending({ action: "cancel", offer }) : undefined
+                    aggroBid && isOfferor && !canFill
+                      ? () => setPending({ action: "cancel", offer })
+                      : undefined
                   }
                 />
               </li>

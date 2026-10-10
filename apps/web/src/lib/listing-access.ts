@@ -12,6 +12,7 @@ import {
   venueActionUnavailable,
   venueCan,
 } from "@aggro/types";
+import { inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
 import { walletOwnerAddress } from "@/lib/asset-owner";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import {
@@ -79,6 +80,8 @@ export function listingAccess(opts: {
   identity?: WalletIdentity;
   /** Connected CIP-30 wallet currently holds this NFT (quantity 1). */
   holdsAsset?: boolean;
+  /** Set when the connected wallet is on a different Cardano network than the app. */
+  networkError?: string | null;
 }): ListingAccess {
   const chain = resolveChain(opts.listing.chain);
   // Cardano identity (stake + CIP-30 payment set) does not apply to other UTXO
@@ -114,6 +117,26 @@ export function listingAccess(opts: {
   const isSeller = Boolean(connected && chainMatch && owner && controlsPayment(identity, owner));
   const flags = tradeFlags(opts.listing);
   const listed = listingHasAsk(opts.listing);
+
+  if (opts.networkError) {
+    return {
+      chain,
+      isSeller: false,
+      ownAccount: false,
+      chainMatch: true,
+      canBuy: false,
+      buyDisabledReason: opts.networkError,
+      canOffer: false,
+      showOffer: true,
+      offerDisabledReason: opts.networkError,
+      canUnlist: false,
+      canMigrate: false,
+      canUpdatePrice: false,
+      canList: false,
+      canCart: false,
+      reason: "buyer",
+    };
+  }
 
   if (opts.connectedChain && !chainMatch) {
     return {
@@ -208,6 +231,19 @@ export function listingAccess(opts: {
   };
 }
 
+export function connectedNetworkError(session: {
+  address?: string | null;
+  networkId?: Cip30NetworkId | null;
+  connectedChain?: ChainId | null;
+  isConnected?: boolean;
+}): string | null {
+  const connected = Boolean(session.isConnected || session.address || session.connectedChain);
+  if (!connected) return null;
+  const wallet = inferWalletNetwork(session.address, session.networkId ?? null);
+  if (wallet === "unknown") return null;
+  return walletNetworkError(wallet, readAppNetwork());
+}
+
 export function listingAccessForSession(
   listing: ListingKey,
   session: {
@@ -215,6 +251,8 @@ export function listingAccessForSession(
     stakeAddress?: string | null;
     addresses?: string[];
     connectedChain?: ChainId | null;
+    networkId?: Cip30NetworkId | null;
+    isConnected?: boolean;
     heldUnits?: ReadonlySet<string>;
   },
 ): ListingAccess {
@@ -225,6 +263,7 @@ export function listingAccessForSession(
     connectedAddresses: session.addresses,
     connectedChain: session.connectedChain,
     holdsAsset: sessionHoldsUnit(session.heldUnits, listing.asset?.unit),
+    networkError: connectedNetworkError(session),
   });
 }
 

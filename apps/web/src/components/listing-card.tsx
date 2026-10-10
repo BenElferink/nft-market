@@ -9,6 +9,7 @@ import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-ba
 import { AddToCart } from "@/lib/cart";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { listingAccessForSession } from "@/lib/listing-access";
+import { useListingSpent } from "@/lib/spent-listings";
 import { useWalletSession } from "@/components/wallet-session";
 
 export function ListingCard({
@@ -24,6 +25,7 @@ export function ListingCard({
   onBuy?: (listing: Listing) => void;
 }) {
   const session = useWalletSession();
+  const spent = useListingSpent(listing.id);
   const access = listingAccessForSession(listing, session);
   const listed = listingHasAsk(listing);
   const listedAt = listing.listedAt ? Date.parse(listing.listedAt) : NaN;
@@ -31,6 +33,7 @@ export function ListingCard({
   const href = assetPath(listing.asset.unit, listing.chain);
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
+  if (spent) return null;
 
   return (
     <article data-testid="listing-card" className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl">

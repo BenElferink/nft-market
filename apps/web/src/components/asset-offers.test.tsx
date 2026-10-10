@@ -153,6 +153,24 @@ describe("AssetOffers", () => {
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/current holder/i);
   });
 
+  it("hides accept, reject, and cancel on a foreign bid", async () => {
+    render(
+      <ToastProvider>
+        <MockWalletSession address="addr_alex" chain="cardano" heldUnits={[listing.asset.unit]}>
+          <AssetOffers
+            listing={listing}
+            offers={[{ ...offer, id: "jpg:bid:1", venue: "jpg-v2" }]}
+            royalty={royalty}
+          />
+        </MockWalletSession>
+      </ToastProvider>,
+    );
+    expect(await screen.findByText("₳70")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  });
+
   it("does not let the listing script accept, even if it currently holds the UTxO", async () => {
     renderOffers("addr_alex", "cardano", { ...listing, seller: VENUE_ADDRESSES["jpg-v3"] });
     expect(screen.getByTestId("offer-form")).toBeInTheDocument();

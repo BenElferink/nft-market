@@ -42,7 +42,8 @@ import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
 import { ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
-import { listingAccessForSession, migrateHint } from "@/lib/listing-access";
+import { connectedNetworkError, listingAccessForSession, migrateHint } from "@/lib/listing-access";
+import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { AddToCart } from "@/lib/cart";
 import { parseAdaAmount } from "@/lib/sanitize";
 import {
@@ -72,6 +73,7 @@ export function WalletDesk({
   >[];
 }) {
   const session = useWalletSession();
+  const networkError = connectedNetworkError(session);
   const connected = sessionIdentity(session);
   const ownPage = ownsWalletPage(connected, address);
   const deskChain = chain ?? chainFromAddress(address);
@@ -201,6 +203,7 @@ export function WalletDesk({
           </button>
         </div>
       </div>
+      {networkError ? <p className="text-sm text-danger">{networkError}</p> : null}
       {lookup === "no-indexer" || lookup === "chain-soon" ? (
         tab === "unlisted" ? (
           <p className="text-sm text-muted">Couldn’t load unlisted holdings.</p>
@@ -275,13 +278,16 @@ function WalletAsset({
   const collectionLabel =
     collection?.title ?? defaultCollectionTitle(holding.policyId);
   const access = listing ? listingAccessForSession(listing, session) : null;
+  const networkError = connectedNetworkError(session);
   const canUnlist = Boolean(ownPage && listing && access?.canUnlist);
   const canUpdatePrice = Boolean(ownPage && listing && access?.canUpdatePrice);
   const canMigrate = Boolean(ownPage && listing && access?.canMigrate);
   const canList =
     ownPage &&
+    !networkError &&
     item.status === "unlisted" &&
-    assetKindFromQuantity(holding.quantity) !== "burned";
+    assetKindFromQuantity(holding.quantity) !== "burned" &&
+    sessionHoldsUnit(session.heldUnits, holding.unit);
   const canBuy = Boolean(listing && access?.canBuy);
   const canOfferUnlisted = !ownPage && item.status === "unlisted";
   const offerUnlistedOk =

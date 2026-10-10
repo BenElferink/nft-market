@@ -1,6 +1,6 @@
 import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
 import { describe, expect, it } from "vitest";
-import { listingAccess, sameAddress } from "./listing-access";
+import { listingAccess, listingAccessForSession, sameAddress } from "./listing-access";
 
 const listing = {
   seller: "addr1seller",
@@ -152,6 +152,30 @@ describe("listingAccess", () => {
     expect(withKeys.isSeller).toBe(true);
     expect(withKeys.canUnlist).toBe(true);
     expect(withKeys.canMigrate).toBe(true);
+  });
+
+  it("blocks a mainnet wallet while the app is on preview", () => {
+    const access = listingAccessForSession(
+      { ...listing, venue: "aggro" },
+      { address: "addr1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", connectedChain: "cardano", isConnected: true, networkId: 1 },
+    );
+    expect(access.canBuy).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.buyDisabledReason).toMatch(/mainnet/i);
+  });
+
+  it("disables trades when the connected wallet is on another network", () => {
+    const access = listingAccess({
+      listing,
+      connectedAddress: "addr1buyer",
+      connectedChain: "cardano",
+      networkError: "This market is on Cardano preview. Your wallet is on Cardano mainnet.",
+    });
+    expect(access.canBuy).toBe(false);
+    expect(access.canList).toBe(false);
+    expect(access.canOffer).toBe(false);
+    expect(access.canCart).toBe(false);
+    expect(access.buyDisabledReason).toMatch(/mainnet/i);
   });
 
   it("lets a wallet that holds the nft list it, and hides buy", () => {

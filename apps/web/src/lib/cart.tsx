@@ -19,6 +19,8 @@ import { ListingCard } from "@/components/listing-card";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
 import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
+import { connectedNetworkError } from "@/lib/listing-access";
+import { hideIntentListings } from "@/lib/spent-listings";
 import { useClientReady } from "@/lib/use-client-ready";
 
 export const CART_STORAGE_KEY = "aggro-cart";
@@ -330,10 +332,13 @@ function CartDrawer({
   const ownItem = cart.items.some((item) =>
     identitySameAccount(identity, item.seller),
   );
+  const networkError = connectedNetworkError(session);
   const canSign =
     session.isConnected &&
+    !networkError &&
     session.connectedChain === "cardano" &&
     !ownItem &&
+    !intentError &&
     cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
 
   return (
@@ -359,16 +364,16 @@ function CartDrawer({
           {intent ? (
           <FeeBreakdown intent={intent} collapsible={false} combine />
           ) : null}
-          {intentError || submitError ? (
+          {networkError || intentError || submitError ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-              {intentError ?? submitError}
+              {networkError ?? intentError ?? submitError}
             </p>
           ) : null}
           <button
             type="button"
             data-testid="cart-sign"
             className="btn-primary w-full px-4 py-2 text-sm"
-            disabled={submitting || Boolean(intentError)}
+            disabled={submitting || Boolean(intentError) || Boolean(networkError)}
             onClick={() => {
               if (submitting) return;
               void (async () => {
@@ -390,6 +395,7 @@ function CartDrawer({
                     return;
                   }
                   toast.ok(result.message);
+                  hideIntentListings(intent);
                   cart.clear();
                   cart.setOpen(false);
                 } finally {
@@ -400,11 +406,13 @@ function CartDrawer({
           >
             {submitting
               ? "Signing…"
-              : canSign
-                ? "Sign bulk buy"
-                : ownItem
-                  ? "Remove your own listings"
-                  : "Connect Cardano wallet"}
+              : networkError
+                ? "Wrong network"
+                : canSign
+                  ? "Sign bulk buy"
+                  : ownItem
+                    ? "Remove your own listings"
+                    : "Connect Cardano wallet"}
           </button>
         </div>
       ) : null}

@@ -147,10 +147,21 @@ function bytesToHex(bytes: Uint8Array): string {
   return out;
 }
 
+function addressNetworkNibble(address?: string | null): number | null {
+  const value = normalizeAddr(address);
+  if (!value) return null;
+  const decoded = decodeBech32(value);
+  if (!decoded || decoded.bytes.length < 1) return null;
+  return decoded.bytes[0]! & 0x0f;
+}
+
 function samePaymentKey(a?: string | null, b?: string | null): boolean {
   const left = paymentCredentialHex(a);
   const right = paymentCredentialHex(b);
-  return Boolean(left && right && left === right);
+  if (!left || !right || left !== right) return false;
+  const leftNetwork = addressNetworkNibble(a);
+  const rightNetwork = addressNetworkNibble(b);
+  return leftNetwork != null && leftNetwork === rightNetwork;
 }
 
 export function stakeAddressFrom(address?: string | null): string | null {

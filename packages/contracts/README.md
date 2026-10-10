@@ -2,7 +2,7 @@
 
 Plutus V3 scripts compiled with Aiken 1.1. Blueprint: `plutus.json`.
 
-Ask buys require exactly one registry reference input for the listing policy. That input must sit at the registry script and hold its one-shot token. Royalty is paid to the datum owner. Seller, royalty, and NFT outputs carry a tag of the spent outref, so one output cannot settle two scripts. Bid accept pays the holder `amount - royalty` and the royalty leg, and pins the NFT to the authorizing input. Price updates must continue the same Ask value at `new_price`. The service fee remains one output of at least 2 ADA for the whole transaction.
+Ask buys require exactly one registry reference input for the listing policy. That input must sit at the registry script and hold its one-shot token. Royalty is paid to the datum owner. Seller, royalty, and NFT outputs carry a tag of the spent outref, so one output cannot settle two scripts. Bid accept pays the holder `amount - royalty` and the royalty leg, and pins the NFT to the authorizing input. Price updates must continue the same Ask value at `new_price`. The service fee remains one output of at least 2 ADA for the whole transaction. The extra 2 ADA charged when creating a list or offer is a builder policy. The scripts do not enforce it at mint time.
 
 | Validator | Purpose |
 | --- | --- |

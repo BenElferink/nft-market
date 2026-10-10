@@ -75,7 +75,12 @@ describe("WalletDesk", () => {
     ]);
     render(
       <ToastProvider>
-        <MockWalletSession address="addr_test1mine" chain="cardano" networkId={0}>
+        <MockWalletSession
+          address="addr_test1mine"
+          chain="cardano"
+          networkId={0}
+          heldUnits={[`${"b".repeat(56)}01`]}
+        >
           <WalletDesk address="addr_test1mine" listings={[listing]} />
         </MockWalletSession>
       </ToastProvider>,
@@ -96,10 +101,32 @@ describe("WalletDesk", () => {
       "href",
       `/asset/cardano/${"b".repeat(56)}01`,
     );
-    expect(screen.getByRole("button", { name: "List" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Ask");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+  });
+
+  it("hides List when the connected balance does not hold the NFT", async () => {
+    mockHoldings([
+      {
+        unit: `${"b".repeat(56)}01`,
+        policyId: "b".repeat(56),
+        assetName: "01",
+        name: "Held",
+      },
+    ]);
+    render(
+      <ToastProvider>
+        <MockWalletSession address="addr_test1mine" chain="cardano" networkId={0}>
+          <WalletDesk address="addr_test1mine" listings={[]} />
+        </MockWalletSession>
+      </ToastProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /unlisted/i }));
+    expect(await screen.findByText("Held")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });
 
   it("lets the owner migrate a third-party listing onto Aggro", async () => {

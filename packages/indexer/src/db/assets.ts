@@ -154,24 +154,42 @@ export async function fetchPolicyAssetRows(policyId: string, chain?: ChainId): P
   if (!databaseConfigured()) return [];
   const desk = resolveChain(chain);
   const local = catalogLocalId(policyId);
-  const result = await query<AssetRow>(
-    `SELECT body FROM assets WHERE chain = $1 AND policy_id = $2`,
+  const result = await query<{
+    asset_name: string | null;
+    name: string | null;
+    unit: string | null;
+    image: string | null;
+    quantity: string | null;
+    created_at_slot: string | null;
+    fetched_at: string | null;
+    complete: string | null;
+  }>(
+    `SELECT body->>'assetName' AS asset_name,
+            body->>'name' AS name,
+            body->>'unit' AS unit,
+            body->>'image' AS image,
+            body->>'quantity' AS quantity,
+            body->>'createdAtSlot' AS created_at_slot,
+            body->>'fetchedAt' AS fetched_at,
+            body->>'complete' AS complete
+     FROM assets WHERE chain = $1 AND policy_id = $2`,
     [desk, local],
   );
   return result.rows.flatMap((row) => {
-    const data = row.body;
-    const assetName = data.assetName?.trim();
+    const assetName = row.asset_name?.trim();
     if (!assetName) return [];
+    const createdAtSlot = Number(row.created_at_slot);
+    const fetchedAt = Number(row.fetched_at);
     return [
       {
         assetName,
-        name: data.name?.trim() || undefined,
-        unit: data.unit?.trim() || undefined,
-        image: data.image?.trim() || undefined,
-        quantity: data.quantity?.trim() || undefined,
-        createdAtSlot: typeof data.createdAtSlot === "number" ? data.createdAtSlot : undefined,
-        fetchedAt: typeof data.fetchedAt === "number" ? data.fetchedAt : undefined,
-        complete: data.complete === true ? true : undefined,
+        name: row.name?.trim() || undefined,
+        unit: row.unit?.trim() || undefined,
+        image: row.image?.trim() || undefined,
+        quantity: row.quantity?.trim() || undefined,
+        createdAtSlot: row.created_at_slot && Number.isFinite(createdAtSlot) ? createdAtSlot : undefined,
+        fetchedAt: row.fetched_at && Number.isFinite(fetchedAt) ? fetchedAt : undefined,
+        complete: row.complete === "true" ? true : undefined,
       },
     ];
   });

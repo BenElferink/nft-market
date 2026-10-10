@@ -25,7 +25,6 @@ import {
   fetchOffersByPolicy,
   fetchRecentListings,
   fetchRecentOffers,
-  fetchSalesByPolicy,
   persistCollection,
   fetchAssetsByPolicy,
   fetchLatestMintImage,
@@ -264,11 +263,10 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
       ]),
     };
   }
-  const [collection, listings, offers, sales, assets] = await Promise.all([
+  const [collection, listings, offers, assets] = await Promise.all([
     fetchCollection(policyId, desk),
     fetchListingsByPolicy(policyId, 1_000, desk),
     fetchOffersByPolicy(policyId, 1_000, desk),
-    fetchSalesByPolicy(policyId, 1_000, desk),
     fetchAssetsByPolicy(policyId, DESK_ASSET_CAP, desk),
   ]);
   if (collection && onDesk(collection) && !collectionHasNfts(collection)) {
@@ -288,9 +286,29 @@ export async function loadCollectionDesk(policyId: string, chain?: ChainId): Pro
     collection: collection && onDesk(collection) ? collection : undefined,
     listings: mergeDeskListings(nftListings, nftAssets),
     offers: offers.filter(onDesk),
-    sales: sales.filter(onDesk).filter((item) => isCatalogNft(item.asset)),
+    sales: [],
     latestMintImage: latestMintImageFromAssets(nftAssets),
   };
+}
+
+/** Collection title and art for metadata. Does not load the desk. */
+export async function loadCollectionHeadline(
+  policyId: string,
+  chain?: ChainId,
+): Promise<{ collection: CollectionRecord | undefined; latestMintImage: string }> {
+  if (usesSeedCatalog()) {
+    const desk = await loadCollectionDesk(policyId, chain);
+    return { collection: desk.collection, latestMintImage: desk.latestMintImage };
+  }
+  const resolved = chain ? resolveChain(chain) : undefined;
+  const collection = await fetchCollection(policyId, resolved);
+  if (!collection || (resolved && resolveChain(collection.chain) !== resolved) || !collectionHasNfts(collection)) {
+    return { collection: undefined, latestMintImage: "" };
+  }
+  const latestMintImage = collectionNeedsMintImage(collection)
+    ? await loadLatestMintImage(policyId, resolved)
+    : "";
+  return { collection, latestMintImage };
 }
 
 /** Latest mint thumbnails for collections that still have no stored logo or banner. */

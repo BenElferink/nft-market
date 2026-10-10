@@ -3,6 +3,20 @@ import type { TxIntent } from "@aggro/types";
 import { readAppNetwork } from "@aggro/tx";
 import { buildUnsignedTx } from "@aggro/tx/build";
 import { makeChainClient } from "@aggro/tx/evolution";
+import { allowRequest, requestClientKey } from "@/lib/rate-limit";
+
+function publicBuildError(error: unknown): string {
+  const message = error instanceof Error ? error.message.trim() : "";
+  if (
+    message &&
+    message.length <= 200 &&
+    !/[\r\n]/.test(message) &&
+    !/password|secret|database_url|stack/i.test(message)
+  ) {
+    return message;
+  }
+  return "Transaction build failed.";
+}
 
 export const runtime = "nodejs";
 
@@ -14,6 +28,9 @@ type Body = {
 };
 
 export async function POST(req: Request) {
+  if (!allowRequest(`tx-build:${requestClientKey(req)}`, 20)) {
+    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  }
   let body: Body;
   try {
     body = (await req.json()) as Body;
@@ -44,7 +61,7 @@ export async function POST(req: Request) {
     });
     return NextResponse.json(built);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Transaction build failed.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    console.error("[tx/build]", error);
+    return NextResponse.json({ error: publicBuildError(error) }, { status: 400 });
   }
 }

@@ -87,6 +87,12 @@ describe("catalog sort", () => {
       }),
     ];
     expect(sortAssets(rows).map((row) => row.name)).toEqual(["Alpha", "Bravo"]);
+    const withStub = [
+      ...rows,
+      listing({ id: "0", name: "Stub", priceLovelace: "0", seller: "" }),
+    ];
+    expect(sortAssets(withStub).map((row) => row.name)).toEqual(["Alpha", "Bravo", "Stub"]);
+    expect(sortAssets(withStub, "price", "desc").map((row) => row.name)).toEqual(["Bravo", "Alpha", "Stub"]);
     expect(sortAssets(rows, "price", "desc").map((row) => row.name)).toEqual(["Bravo", "Alpha"]);
     expect(filterAssets(rows, { traits: { Class: "Captain" } }).map((row) => row.name)).toEqual(["Bravo"]);
     expect(traitFacets(rows).map((facet) => facet.trait)).toEqual(["Class"]);

@@ -83,7 +83,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`) as Kubernetes C
 4. **Build Command:** leave default (Next in `apps/web`). Workspace packages are transpiled (`transpilePackages`).
 5. **Install Command:** leave default (`pnpm install` from the detected workspace).
 6. **Output:** Next default.
-7. **Node.js Version:** 20.
+7. **Node.js Version:** 22. The indexer image is Node 22 as well.
 8. Confirm **Node** runtime (not Edge). API routes set `export const runtime = "nodejs"`.
 9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Set `NEXT_PUBLIC_SITE_URL` to that origin. Request hosts are ignored unless they match it, this Vercel deployment, or localhost.
 

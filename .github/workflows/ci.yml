@@ -15,7 +15,7 @@ jobs:
           version: 10.17.1
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - uses: aiken-lang/setup-aiken@v1
         with:

@@ -327,7 +327,8 @@ export function CollectionDesk({
               empty={<p className="text-sm text-muted">No collection offers yet.</p>}
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
-                const canFill = canFillOffers && !isOfferor;
+                const aggroBid = offer.venue === "aggro";
+                const canFill = aggroBid && canFillOffers && !isOfferor;
                 const chosen =
                   ownAsks.find((item) => item.id === chosenAskId) ??
                   (ownAsks.length === 1 ? ownAsks[0] : undefined);
@@ -357,7 +358,7 @@ export function CollectionDesk({
                           : undefined
                       }
                       onCancel={
-                        isOfferor
+                        aggroBid && isOfferor
                           ? () => setPending({ kind: "offer", action: "cancel", offer })
                           : undefined
                       }

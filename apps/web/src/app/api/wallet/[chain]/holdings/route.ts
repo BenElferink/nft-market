@@ -3,10 +3,14 @@ import { chainFromAddress, chainFromSegment } from "@aggro/types";
 import { sanitizeAddress } from "@/lib/sanitize";
 import { loadWalletHoldings } from "@/lib/wallet-holdings";
 import { stakeAddressFrom } from "@/lib/cardano-address";
+import { allowRequest, requestClientKey } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request, ctx: { params: Promise<{ chain: string }> }) {
+  if (!allowRequest(`holdings:${requestClientKey(request)}`, 30)) {
+    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+  }
   const { chain: chainSegment } = await ctx.params;
   const chain = chainFromSegment(chainSegment);
   if (!chain) {

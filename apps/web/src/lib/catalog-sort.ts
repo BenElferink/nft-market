@@ -1,5 +1,5 @@
 import type { ChainId, CollectionRecord, Listing } from "@aggro/types";
-import { collectionHasNfts, isCatalogNft, matchesChain } from "@aggro/types";
+import { collectionHasNfts, isCatalogNft, listingHasAsk, matchesChain } from "@aggro/types";
 
 export function compareLovelace(left?: string, right?: string): number {
   let a = 0n;
@@ -110,6 +110,11 @@ export function sortAssets(
 ): Listing[] {
   const sign = dir === "desc" ? -1 : 1;
   return [...listings].sort((left, right) => {
+    if (sort === "price") {
+      const leftAsk = listingHasAsk(left) ? 0 : 1;
+      const rightAsk = listingHasAsk(right) ? 0 : 1;
+      if (leftAsk !== rightAsk) return leftAsk - rightAsk;
+    }
     const cmp = sort === "name" ? left.name.localeCompare(right.name) : compareLovelace(left.priceLovelace, right.priceLovelace);
     if (cmp !== 0) return cmp * sign;
     return left.name.localeCompare(right.name);
