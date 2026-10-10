@@ -8,6 +8,7 @@ import {
   parseIndexerJob,
   processIndexerJob,
   TOPICS,
+  assertIndexerNetwork,
 } from "@aggro/indexer";
 
 const DEFAULT_CONCURRENCY: Record<string, number> = {
@@ -66,6 +67,7 @@ async function runQueue(queue: string, shouldStop: () => boolean): Promise<void>
 }
 
 async function main(): Promise<void> {
+  assertIndexerNetwork();
   await migrate();
   let stop = false;
   const requestStop = () => {

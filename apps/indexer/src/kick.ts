@@ -5,6 +5,7 @@ import {
   marketWatchAddresses,
   migrate,
   TOPICS,
+  assertIndexerNetwork,
 } from "@aggro/indexer";
 import { LIVE_CHAINS } from "@aggro/types";
 
@@ -38,6 +39,7 @@ async function kickMarket(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  assertIndexerNetwork();
   const command = process.argv[2];
   await migrate();
   if (command === "migrate") return;

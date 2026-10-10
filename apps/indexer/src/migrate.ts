@@ -1,5 +1,6 @@
-import { migrate } from "@aggro/indexer";
+import { assertIndexerNetwork, migrate } from "@aggro/indexer";
 
+assertIndexerNetwork();
 migrate()
   .then((applied) => {
     console.info(`[migrate] applied=${applied.join(",") || "none"}`);

@@ -13,8 +13,10 @@ export function blockfrostBaseUrl(network: NetworkId): string {
 
 export function readAppNetwork(value?: string | null): NetworkId {
   if (value === "mainnet" || value === "preprod" || value === "preview") return value;
-  const production = process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production";
-  if (production) {
+  // `next build` sets NODE_ENV=production for local and CI builds. Only a
+  // Vercel production deploy must refuse an unset network. Indexer pods
+  // check the same variable in assertIndexerNetwork.
+  if (process.env.VERCEL_ENV === "production") {
     throw new Error("Set NEXT_PUBLIC_NETWORK to mainnet, preprod, or preview before boot.");
   }
   return "preview";
