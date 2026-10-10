@@ -159,7 +159,7 @@ function forwardCatalogCursor(
 
 /**
  * Last-mint image for both logo and banner. Skipped once the owner has
- * changed either file, and never writes the purple stock placeholder.
+ * changed either file, and never writes the stock placeholder.
  * Returns undefined when there is nothing new to store.
  */
 export function derivedCollectionMedia(

@@ -52,7 +52,9 @@ describe("SiteHeader", () => {
     expect(drawer.getByTestId("global-search")).toBeInTheDocument();
     expect(drawer.getByTestId("wallet-button")).toBeInTheDocument();
     expect(drawer.getByRole("button", { name: "Cart" })).toBeInTheDocument();
-    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toBeInTheDocument();
+    expect(drawer.getByTestId("wallet-button")).toHaveClass("header-control", "rounded-full");
+    expect(drawer.getByRole("button", { name: "Cart" })).toHaveClass("header-control", "rounded-full");
+    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-full");
   });
 
   it("paints the active Market pill on glass-strong", () => {

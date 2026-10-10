@@ -472,7 +472,7 @@ export function WalletButton() {
         <button
           type="button"
           data-testid="wallet-button"
-          className="btn-ghost h-10 px-3 text-sm"
+          className="header-control btn-ghost h-9 rounded-full px-3 text-sm"
           aria-expanded={menu}
           aria-haspopup="menu"
           onClick={() => {
@@ -543,7 +543,7 @@ export function WalletButton() {
     <button
       type="button"
       data-testid="wallet-button"
-      className="btn-primary h-10 px-3.5 text-sm"
+      className="header-control btn-primary h-9 rounded-full px-3.5 text-sm"
       onClick={() => session.openConnect()}
       disabled={session.isConnecting ? true : undefined}
     >

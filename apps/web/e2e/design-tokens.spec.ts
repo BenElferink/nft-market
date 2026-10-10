@@ -11,24 +11,24 @@ import {
 test.describe("painted tokens", () => {
   test("dark theme matches the locked palette", async ({ page }) => {
     await openDesign(page, "/", "dark");
-    expect(await cssVar(page, "--background")).toBe("#0b0c1c");
-    expect(await cssVar(page, "--foreground")).toBe("#f6f5ff");
-    expect(await cssVar(page, "--muted")).toBe("#a6a8c2");
-    expect(await cssVar(page, "--accent")).toBe("#a98aff");
+    expect(await cssVar(page, "--background")).toBe("#07060b");
+    expect(await cssVar(page, "--foreground")).toBe("#f5f2ff");
+    expect(await cssVar(page, "--muted")).toBe("#a8a2bd");
+    expect(await cssVar(page, "--accent")).toBe("#a78bff");
     expect(await cssVar(page, "--accent-ink")).toBe("#1b1038");
-    expect(await cssVar(page, "--cardano")).toBe("#80aaff");
+    expect(await cssVar(page, "--cardano")).toBe("#7aa3ff");
     expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#ffffff");
-    expect(await cssVar(page, "--up")).toBe("#4be0bc");
-    expect(await cssVar(page, "--down")).toBe("#ff91b1");
-    expect(await cssVar(page, "--danger")).toBe("#ff718f");
+    expect(await cssVar(page, "--up")).toBe("#34d399");
+    expect(await cssVar(page, "--down")).toBe("#f0a8c0");
+    expect(await cssVar(page, "--danger")).toBe("#fb7185");
     await expect(page.locator("body")).toHaveCSS("background-color", DARK.background);
     await expect(page.locator("body")).toHaveCSS("color", DARK.foreground);
   });
 
   test("light theme matches the locked palette", async ({ page }) => {
     await openDesign(page, "/", "light");
-    expect(await cssVar(page, "--background")).toBe("#f0f2fa");
-    expect(await cssVar(page, "--foreground")).toBe("#17172a");
+    expect(await cssVar(page, "--background")).toBe("#f3f1f7");
+    expect(await cssVar(page, "--foreground")).toBe("#161221");
     expect(await cssVar(page, "--accent")).toBe("#6d4aff");
     expect(await cssVar(page, "--cardano")).toBe("#3d6cf0");
     expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#000000");
@@ -38,7 +38,7 @@ test.describe("painted tokens", () => {
     await expect(page.locator("body")).toHaveCSS("color", LIGHT.foreground);
   });
 
-  test("header is sticky glass with a four-stop brand rule", async ({ page }) => {
+  test("header is sticky glass without a decorative gradient rule", async ({ page }) => {
     await openDesign(page, "/");
     const header = page.locator("header");
     await expect(header).toHaveCSS("position", "sticky");
@@ -52,19 +52,24 @@ test.describe("painted tokens", () => {
         image: after.backgroundImage,
       };
     });
-    expect(line.position).toBe("absolute");
-    expect(line.height).toBe("1px");
-    expect(line.image).toContain("linear-gradient");
+    expect(line.position).toBe("static");
+    expect(line.image).toBe("none");
   });
 
-  test("primary and ghost buttons keep rounded chrome", async ({ page }) => {
+  test("header actions share the theme toggle's pill radius", async ({ page }) => {
     await openDesign(page, "/");
-    const primary = page.locator(".btn-primary").first();
-    await expect(primary).toHaveCSS("border-radius", "12.8px");
-    await expect(primary).toHaveCSS("background-image", /linear-gradient/);
-    await expect(primary).toHaveCSS("color", DARK.accentInk);
-    const ghost = page.locator(".btn-ghost").first();
-    await expect(ghost).toHaveCSS("border-radius", "12.8px");
+    const theme = page.getByRole("radiogroup", { name: "Color mode" });
+    const radius = await theme.evaluate((el) => getComputedStyle(el).borderRadius);
+    const header = page.locator("header");
+    await expect(header.getByTestId("wallet-button")).toHaveCSS("border-radius", radius);
+    await expect(header.getByRole("button", { name: "Cart" })).toHaveCSS("border-radius", radius);
+  });
+
+  test("landing hero has no clipped translucent background wash", async ({ page }) => {
+    await openDesign(page, "/");
+    const hero = page.locator(".hero-band");
+    await expect(hero).toHaveCSS("background-image", "none");
+    await expect(hero).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   });
 
   test("PRO tag and feed headline use the brand gradient", async ({ page }) => {

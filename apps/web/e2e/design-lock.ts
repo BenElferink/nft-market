@@ -35,28 +35,28 @@ export function hexRgb(hex: string): string {
 }
 
 export const LIGHT = {
-  background: hexRgb("#f0f2fa"),
-  foreground: hexRgb("#17172a"),
-  muted: hexRgb("#656b83"),
+  background: hexRgb("#f3f1f7"),
+  foreground: hexRgb("#161221"),
+  muted: hexRgb("#6b6580"),
   accent: hexRgb("#6d4aff"),
   accentInk: hexRgb("#ffffff"),
   cardano: hexRgb("#3d6cf0"),
   up: hexRgb("#0f9f6e"),
   down: hexRgb("#c45d82"),
-  danger: hexRgb("#e83e67"),
+  danger: hexRgb("#e11d48"),
   midnightBlob: hexRgb("#000000"),
 } as const;
 
 export const DARK = {
-  background: hexRgb("#0b0c1c"),
-  foreground: hexRgb("#f6f5ff"),
-  muted: hexRgb("#a6a8c2"),
-  accent: hexRgb("#a98aff"),
+  background: hexRgb("#07060b"),
+  foreground: hexRgb("#f5f2ff"),
+  muted: hexRgb("#a8a2bd"),
+  accent: hexRgb("#a78bff"),
   accentInk: hexRgb("#1b1038"),
-  cardano: hexRgb("#80aaff"),
-  up: hexRgb("#4be0bc"),
-  down: hexRgb("#ff91b1"),
-  danger: hexRgb("#ff718f"),
+  cardano: hexRgb("#7aa3ff"),
+  up: hexRgb("#34d399"),
+  down: hexRgb("#f0a8c0"),
+  danger: hexRgb("#fb7185"),
   midnightBlob: hexRgb("#ffffff"),
 } as const;
 

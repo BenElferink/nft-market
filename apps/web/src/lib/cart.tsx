@@ -244,7 +244,7 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
   return (
     <button
       type="button"
-      className="btn-ghost relative inline-flex size-10 items-center justify-center p-0"
+      className="header-control btn-ghost relative inline-flex size-9 items-center justify-center rounded-full p-0"
       aria-label={
         cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"
       }

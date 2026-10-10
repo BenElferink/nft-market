@@ -13,7 +13,6 @@ import { CartLink } from "@/lib/cart";
 import { NAV } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
-import { Button } from "@/components/ui/button";
 
 function navActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -45,22 +44,20 @@ export function SiteHeader() {
           <ActivityToggle className="rounded-full px-3 py-1.5 text-sm text-muted hover:text-foreground" />
         </nav>
         <GlobalSearch className="relative hidden min-w-0 flex-1 lg:block lg:max-w-md" />
-        <div className="header-actions ml-auto hidden items-center gap-1.5 lg:flex">
+        <div className="ml-auto hidden items-center gap-1.5 lg:flex">
           <CartLink />
           <ThemeToggle />
           <WalletButton />
         </div>
-        <Button
+        <button
           type="button"
-          variant="secondary"
-          size="icon"
-          className="ml-auto lg:hidden"
+          className="btn-ghost ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center p-0 lg:hidden"
           aria-expanded={open}
           aria-label="Menu"
           onClick={() => setOpen((value) => !value)}
         >
           <BurgerGlyph />
-        </Button>
+        </button>
       </div>
       <Drawer
         open={open}
@@ -69,7 +66,7 @@ export function SiteHeader() {
         testId="site-menu"
       >
         <div className="flex flex-col gap-4">
-          <div className="header-actions flex flex-wrap items-center">
+          <div className="flex flex-wrap items-center gap-2">
             <CartLink onOpen={() => setOpen(false)} />
             <ThemeToggle />
             <WalletButton />

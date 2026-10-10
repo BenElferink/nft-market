@@ -10,7 +10,7 @@ export function HeroBand({ children }: { children: ReactNode }) {
 
   return (
     <section
-      className="hero-band relative isolate rounded-[2rem] p-4 sm:p-6 lg:p-8"
+      className="hero-band relative isolate"
       data-desk={desk}
       suppressHydrationWarning
     >

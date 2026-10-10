@@ -212,7 +212,7 @@ export function RankedDesk<T>({
       ) : (
         <ol
           data-testid={resolvedListTestId}
-          className="glass market-list divide-y divide-border overflow-hidden rounded-2xl"
+          className="market-list divide-y divide-border"
         >
           {items.map((item, index) => (
             <li key={getKey(item)}>{renderListRow(item, index, { showChain })}</li>

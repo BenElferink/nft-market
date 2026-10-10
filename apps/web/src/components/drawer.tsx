@@ -3,7 +3,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 
 export function Drawer({
   open,
@@ -39,7 +38,7 @@ export function Drawer({
         <Dialog.Content
           aria-modal="true"
           data-testid={testId}
-          className={`drawer-panel fixed inset-y-0 right-0 ${elevated ? "z-[92]" : "z-[90]"} flex ${wide ? "w-[min(100%,42rem)]" : "w-[min(100%,28rem)]"} flex-col border-l border-border shadow-[0_0_80px_-24px_rgba(0,0,0,0.55)] focus:outline-none`}
+          className={`drawer-panel fixed inset-y-0 right-0 ${elevated ? "z-[92]" : "z-[90]"} flex ${wide ? "w-[min(100%,42rem)]" : "w-[min(100%,28rem)]"} flex-col border-l border-border shadow-[0_12px_36px_-24px_rgba(0,0,0,0.32)] focus:outline-none`}
         >
           <div
             data-testid="drawer-header"
@@ -52,10 +51,14 @@ export function Drawer({
               </Dialog.Title>
             </div>
             <Dialog.Close asChild>
-              <Button type="button" variant="secondary" size="sm" aria-label="Close drawer">
+              <button
+                type="button"
+                className="btn-ghost h-9 rounded-lg px-3 text-sm"
+                aria-label="Close drawer"
+              >
                 <X aria-hidden="true" />
                 Close
-              </Button>
+              </button>
             </Dialog.Close>
           </div>
           <div className="drawer-body flex min-h-0 flex-1 flex-col overflow-hidden backdrop-blur-[28px]">

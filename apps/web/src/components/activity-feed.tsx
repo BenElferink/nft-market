@@ -85,11 +85,11 @@ export function ActivityRow({
           {event.ago}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Badge data-testid="activity-kind" size="s" variant={KIND_VARIANT[event.kind]}>
+      <div className="activity-chips flex shrink-0 items-center gap-1.5">
+        <Badge data-testid="activity-kind" size="m" variant={KIND_VARIANT[event.kind]}>
           {KIND_LABEL[event.kind]}
         </Badge>
-        <VenueBadge venue={event.venue} chain={event.chain} />
+        <VenueBadge venue={event.venue} chain={event.chain} size="m" />
       </div>
     </>
   );

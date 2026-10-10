@@ -15,7 +15,6 @@ import { TopCollectionsDesk } from "@/components/top-collections-desk";
 import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
-import { Card } from "@/components/ui/card";
 
 export const dynamic = "force-dynamic";
 
@@ -58,24 +57,23 @@ export default async function HomePage() {
   const collectionCount = catalog.collectionCount ?? collections.length;
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       <HeroBand>
         <HeroIntro headline={SITE_HEADLINE} />
 
         <HeroVenueBanner />
 
-        <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="primary">
+        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="home-stat rounded-xl border px-3 py-2">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               24h volume
             </dt>
             <dd className="mt-0.5 text-sm font-semibold tabular">
               {formatAda(volume24hLovelace)}
             </dd>
-          </Card>
-          <Card
-            className="home-stat rounded-2xl px-4 py-3"
-            data-tone="secondary"
+          </div>
+          <div
+            className="home-stat rounded-xl border px-3 py-2"
           >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Offer TVL
@@ -83,18 +81,17 @@ export default async function HomePage() {
             <dd className="mt-0.5 text-sm font-semibold tabular">
               {formatAda(offerTvlLovelace)}
             </dd>
-          </Card>
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="primary">
+          </div>
+          <div className="home-stat rounded-xl border px-3 py-2">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Listings
             </dt>
             <dd className="mt-0.5 text-sm font-semibold tabular">
               {compactNumber(listingCount)}
             </dd>
-          </Card>
-          <Card
-            className="home-stat rounded-2xl px-4 py-3"
-            data-tone="secondary"
+          </div>
+          <div
+            className="home-stat rounded-xl border px-3 py-2"
           >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Collections
@@ -102,7 +99,7 @@ export default async function HomePage() {
             <dd className="mt-0.5 text-sm font-semibold tabular">
               {compactNumber(collectionCount)}
             </dd>
-          </Card>
+          </div>
         </dl>
       </HeroBand>
 

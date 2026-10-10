@@ -1,7 +1,7 @@
 import { cip67Label } from "./cip67.ts";
 import { rewriteMediaUrl } from "./media-url.ts";
 
-/** Locked Aggro purple placeholder when nothing else applies. */
+/** Locked neutral, transparent stock placeholder when nothing else applies. */
 export const AGGRO_STOCK_SEED = "aggro-chain";
 
 export type StockArtKind = "token" | "banner" | "logo";
@@ -23,7 +23,7 @@ export function ownerCollectionMedia(ref: string | undefined): string {
   return isCollectionOwnerMedia(ref) ? ref! : "";
 }
 
-/** Purple Aggro stock art. Display-only. Never written on a collection row. */
+/** Neutral placeholder art. Display-only. Never written on a collection row. */
 export function isStockCollectionArt(ref: string | undefined): boolean {
   if (!ref) return false;
   return ref.includes("/api/art/") || ref.includes(AGGRO_STOCK_SEED);

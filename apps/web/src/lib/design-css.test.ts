@@ -45,34 +45,34 @@ describe("painted design tokens", () => {
     expect(root.cardano).toBe(BRAND_CARDANO);
     expect(root.up).toBe(BRAND_UP);
     expect(root.down).toBe(BRAND_DOWN);
-    expect(root.background).toBe("#f0f2fa");
-    expect(root.foreground).toBe("#17172a");
-    expect(root.muted).toBe("#656b83");
+    expect(root.background).toBe("#f3f1f7");
+    expect(root.foreground).toBe("#161221");
+    expect(root.muted).toBe("#6b6580");
     expect(root["accent-ink"]).toBe("#ffffff");
     expect(root["cardano-ink"]).toBe("#ffffff");
     expect(root["midnight-ink"]).toBe("#ffffff");
     expect(root["up-ink"]).toBe("#ffffff");
     expect(root["down-ink"]).toBe("#ffffff");
-    expect(root.danger).toBe("#e83e67");
+    expect(root.danger).toBe("#e11d48");
     expect(root["midnight-blob"]).toBe("#000000");
     expect(root["midnight-blob"]).not.toBe(BRAND_CARDANO);
   });
 
   it("lifts chain and accent inks for dark glass", () => {
-    expect(dark.background).toBe("#0b0c1c");
-    expect(dark.foreground).toBe("#f6f5ff");
-    expect(dark.muted).toBe("#a6a8c2");
-    expect(dark.accent).toBe("#a98aff");
+    expect(dark.background).toBe("#07060b");
+    expect(dark.foreground).toBe("#f5f2ff");
+    expect(dark.muted).toBe("#a8a2bd");
+    expect(dark.accent).toBe("#a78bff");
     expect(dark["accent-ink"]).toBe("#1b1038");
-    expect(dark.cardano).toBe("#80aaff");
+    expect(dark.cardano).toBe("#7aa3ff");
     expect(dark["cardano-ink"]).toBe("#101d3a");
     expect(dark["midnight-blob"]).toBe("#ffffff");
     expect(dark["midnight-ink"]).toBe("#07060b");
-    expect(dark.danger).toBe("#ff718f");
-    expect(dark.up).toBe("#4be0bc");
+    expect(dark.danger).toBe("#fb7185");
+    expect(dark.up).toBe("#34d399");
     expect(dark["up-ink"]).toBe("#062418");
-    expect(dark.down).toBe("#ff91b1");
-    expect(dark["down-ink"]).toBe("#321020");
+    expect(dark.down).toBe("#f0a8c0");
+    expect(dark["down-ink"]).toBe("#2a1018");
     expect(dark.accent).not.toBe(root.accent);
     expect(dark.cardano).not.toBe(root.cardano);
   });
@@ -97,11 +97,21 @@ describe("painted design tokens", () => {
 });
 
 describe("component chrome", () => {
-  it("paints primary actions with accent and a pill radius", () => {
+  it("keeps the hero open and ranked feeds free of an outer card", () => {
+    const hero = cssBlock(css, ".hero-band {");
+    expect(hero).not.toContain("border:");
+    expect(hero).not.toContain("box-shadow:");
+    expect(hero).not.toContain("background:");
+    expect(cssBlock(css, ".market-list {")).toContain("background: transparent");
+    expect(css).not.toContain(".header-actions {");
+  });
+
+  it("paints primary actions with the active desk accent and a compact radius", () => {
     const primary = cssBlock(css, ".btn-primary {");
     expect(primary).toContain("border-radius: 0.8rem");
-    expect(primary).toContain("var(--accent)");
-    expect(primary).toContain("color: var(--accent-ink) !important");
+    expect(primary).toContain("background: var(--shell-accent)");
+    expect(primary).toContain("color: var(--shell-accent-ink) !important");
+    expect(primary).toContain("box-shadow: none");
     expect(cssBlock(css, ".btn-primary:disabled,")).toContain("opacity: 0.42");
     expect(cssBlock(css, ".btn-ghost {")).toContain("background: var(--glass)");
     expect(cssBlock(css, ".btn-ghost-invert {")).toContain("background: var(--foreground)");
@@ -110,15 +120,17 @@ describe("component chrome", () => {
     expect(css).toMatch(/\.btn-down \{\s*background: var\(--down\)/);
   });
 
-  it("keeps badges frosted, sentence case, sized, and subtly tinted", () => {
+  it("keeps badges crisp, sentence case, sized, and subtly tinted", () => {
     const badge = cssBlock(css, ".badge,");
     expect(badge).toContain("text-transform: none");
     expect(badge).toContain("background: var(--badge-fill)");
     expect(badge).toContain("color: var(--foreground)");
-    expect(badge).toContain("backdrop-filter: blur(22px) saturate(1.7)");
+    expect(badge).toContain("backdrop-filter: blur(10px) saturate(1.1)");
     expect(cssBlock(css, ".badge-m,")).toContain("font-size: 12px");
     expect(cssBlock(css, ".badge-s,")).toContain("font-size: 10px");
     expect(cssBlock(css, ".badge-l,")).toContain("font-size: 14px");
+    expect(cssBlock(css, ".activity-chips .badge {")).toContain("font-size: 12px");
+    expect(cssBlock(css, ".activity-chips .badge {")).toContain("padding: 0.35rem 0.6rem 0.25rem");
     expect(cssBlock(css, ".badge-accent,")).toContain("var(--accent)");
     expect(cssBlock(css, ".badge-cardano,")).toContain("var(--cardano)");
     expect(cssBlock(css, ".badge-midnight,")).toContain("var(--foreground)");
@@ -126,12 +138,12 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".badge-down,")).toContain("var(--down)");
   });
 
-  it("locks sticky header, feed headline, and PRO sheen", () => {
+  it("locks sticky header, feed headline, and restrained PRO badge", () => {
     const header = cssBlock(css, ".site-header {");
     expect(header).toContain("position: sticky");
     expect(header).toContain("top: 0");
     expect(header).toContain("z-index: 80");
-    expect(css).toContain(".site-header::after");
+    expect(cssBlock(css, ".site-header::after {")).toContain("content: none");
     const headline = cssBlock(css, ".hero-band .headline-feed {");
     expect(headline).toContain("var(--hero-primary)");
     expect(headline).toContain("var(--hero-secondary)");
@@ -140,6 +152,7 @@ describe("component chrome", () => {
     expect(pro).toContain("letter-spacing: 0.12em");
     expect(pro).toContain("color: var(--pro-tone)");
     expect(pro).toContain("background: color-mix(in srgb, var(--pro-tone)");
+    expect(pro).toContain("animation: none");
     expect(cssBlock(css, ".pro-tag,")).toContain("--pro-tone: var(--accent)");
     expect(css).toContain('.pro-tag[data-tone="cardano"]');
     expect(css).toContain('.pro-tag[data-tone="midnight"]');
@@ -223,12 +236,12 @@ describe("component chrome", () => {
     expect(selection).toContain("color: var(--accent-ink)");
   });
 
-  it("locks glass, search, select, and segmented chrome", () => {
+  it("keeps glass, search, select, and segmented chrome restrained", () => {
     const glass = cssBlock(css, ".glass {");
     expect(glass).toContain("background: var(--glass)");
-    expect(glass).toContain("backdrop-filter: blur(28px) saturate(1.65)");
+    expect(glass).toContain("backdrop-filter: blur(14px) saturate(1.15)");
     const toast = cssBlock(css, ".toast-card {");
-    expect(toast).toContain("backdrop-filter: blur(32px) saturate(1.8)");
+    expect(toast).toContain("backdrop-filter: blur(18px) saturate(1.2)");
     expect(toast).toContain("var(--glass)");
     expect(css).toContain('.toast-card[data-tone="ok"]');
     expect(css).toContain('.toast-card[data-tone="error"]');
@@ -237,7 +250,7 @@ describe("component chrome", () => {
     expect(glass).toContain("-webkit-backdrop-filter");
     expect(glass).toContain("inset 0 1px 0 var(--glass-shine)");
     const strong = cssBlock(css, ".glass-strong {");
-    expect(strong).toContain("backdrop-filter: blur(38px) saturate(1.8)");
+    expect(strong).toContain("backdrop-filter: blur(20px) saturate(1.25)");
     expect(strong).toContain("-webkit-backdrop-filter");
     const search = cssBlock(css, ".search-field {");
     expect(search).toContain("border-radius: 999px");
@@ -260,7 +273,7 @@ describe("component chrome", () => {
     expect(stack).toContain("display: inline-flex");
     expect(cssBlock(css, ".wallet-stack img,")).toContain("margin-left: -6px");
     expect(cssBlock(css, ".wallet-stack img,")).toContain("border-radius: 999px");
-    expect(cssBlock(css, ".badge {")).toContain("padding-block: 0.42em 0.16em");
+    expect(css).not.toMatch(/(?:^|\n)\.badge \{/);
     expect(cssBlock(css, ".kind-dot {")).toContain("height: 0.4rem");
     expect(cssBlock(css, ".kind-loan {")).toContain("background: var(--down)");
   });
@@ -305,7 +318,7 @@ describe("component chrome", () => {
     expect(cssBlock(css, ".site-content {")).toContain("z-index: 1");
     expect(cssBlock(css, ".drawer-scrim,")).toContain("position: fixed");
     expect(cssBlock(css, ".pro-tag {")).toContain("height: 1.2rem");
-    expect(cssBlock(css, ".card-hover:hover {")).toContain("translateY(-3px) scale(1.005)");
+    expect(cssBlock(css, ".card-hover:hover {")).toContain("translateY(-2px)");
     expect(cssBlock(css, ".media-zoom {")).toContain("overflow: hidden");
   });
 

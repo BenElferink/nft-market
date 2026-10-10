@@ -58,7 +58,7 @@ export function ThemeToggle() {
     <div
       role="radiogroup"
       aria-label="Color mode"
-      className="theme-toggle-control inline-flex rounded-xl border border-border bg-[var(--glass)] p-1 text-xs backdrop-blur-xl"
+      className="theme-toggle-control inline-flex rounded-full border border-border bg-[var(--glass)] p-0.5 text-xs backdrop-blur-xl"
     >
       {OPTIONS.map((opt) => {
         const selected = current === opt.id;
