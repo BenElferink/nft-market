@@ -1,7 +1,6 @@
 import { resolveChain, type ChainId } from "@aggro/types";
 import { canTriggerManualResync } from "./catalog-sync.ts";
 import {
-  beginCollectionResync,
   claimPolicySync,
   fetchChainRun,
   fetchCollection,
@@ -59,8 +58,7 @@ async function ensureChainRunForResync(chain: ChainId): Promise<string | null> {
  * Manual resync enqueues without `cronFlow`, so shared handlers skip
  * pipeline-owned index writes — see docs/deploy.md §5 (Manual collection resync).
  *
- * Marks the collection incomplete, clears policy sync failures, and enqueues chain policy sync
- * with `resyncMarket` so catalog completion hands off to per-policy market replay.
+ * Claims the policy shard and returns the job. The route rewinds the catalog only after the job is queued.
  */
 export async function prepareCollectionResync(
   policyId: string,
@@ -84,7 +82,6 @@ export async function prepareCollectionResync(
   if (!claimed) {
     return { ok: false, error: "could not claim policy shard", status: 409 };
   }
-  await beginCollectionResync(local, desk);
   const job: IndexerJob = {
     type: "sync-policy",
     chain: desk,

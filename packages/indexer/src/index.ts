@@ -61,6 +61,7 @@ export {
 } from "./schedule.ts";
 export { chainIndexerReady, readyIndexerChains } from "./chain-index.ts";
 export { prepareCollectionResync } from "./resync-collection.ts";
+export { beginCollectionResync } from "./db/index.ts";
 export type { CollectionResyncResult } from "./resync-collection.ts";
 export { assertIndexerNetwork, kupoConfig, marketWatchAddresses } from "./config.ts";
 export {

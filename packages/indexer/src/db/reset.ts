@@ -24,12 +24,18 @@ async function countOf(table: (typeof TABLES)[number]): Promise<number> {
   return Number(result.rows[0]?.count ?? 0);
 }
 
+function loopbackHost(host: string): boolean {
+  const name = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return name === "localhost" || name === "127.0.0.1" || name === "::1";
+}
+
 /** Refuse anything that is not a loopback Postgres. Production and the pooler are not local. */
 export function clearDatabaseAllowed(databaseUrl = process.env.DATABASE_URL ?? ""): boolean {
   try {
     const url = new URL(databaseUrl);
-    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    if (!loopbackHost(url.hostname)) return false;
+    const overrides = [...url.searchParams.getAll("host"), ...url.searchParams.getAll("hostaddr")];
+    return overrides.every((host) => loopbackHost(host));
   } catch {
     return false;
   }

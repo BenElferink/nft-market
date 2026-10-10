@@ -1648,7 +1648,7 @@ async function advancePolicyCatalog(
     return { type: "sync-policy", runId, assets: 0, queued: 1 };
   }
   const retryableErrors = await countRetryableFailuresForPolicy(policyId, chain);
-  const storedComplete = await policyCatalogStoredComplete(policyId, chain, units.length);
+  const storedComplete = await policyCatalogStoredComplete(policyId, chain);
   await refreshStoredCollection(
     cfg,
     policyId,

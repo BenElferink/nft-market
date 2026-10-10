@@ -134,12 +134,12 @@ describe("breakdown conservation", () => {
         "addr_royalty",
       ),
       buyIntent(
-        [{ ...aggro, venue: "jpg-v3", priceLovelace: "100000000" }],
+        [{ ...aggro, venue: "cnftio", priceLovelace: "100000000" }],
         500n,
         "addr_royalty",
       ),
       buyIntent(
-        [aggro, { ...aggro, id: "jpg", venue: "jpg-v3", priceLovelace: "100000000" }],
+        [aggro, { ...aggro, id: "escrow", venue: "flipr", priceLovelace: "100000000" }],
         500n,
         "addr_royalty",
       ),
@@ -186,7 +186,7 @@ describe("breakdown conservation", () => {
     const intent = buyIntent(
       [
         { ...aggro, priceLovelace: "88000000" },
-        { ...aggro, id: "r", venue: "wayup", priceLovelace: "55000000", collectionPolicyId: "b".repeat(56) },
+        { ...aggro, id: "r", venue: "cnftio", priceLovelace: "55000000", collectionPolicyId: "b".repeat(56) },
       ],
       (item) =>
         item.collectionPolicyId === aggro.collectionPolicyId
@@ -195,8 +195,8 @@ describe("breakdown conservation", () => {
     );
     const preview = breakdownLines(intent, undefined, { combine: true });
     expect(preview.rows).toEqual([
-      { label: "Sellers", value: "₳137.5", side: "debit" },
-      { label: "Collections royalties", value: "₳5.5", side: "debit" },
+      { label: "Sellers", value: "₳138.6", side: "debit" },
+      { label: "Collections royalties", value: "₳4.4", side: "debit" },
       { label: "Aggro service fee", value: "₳10", side: "debit" },
     ]);
     expect(preview.total).toBe(payoutSum(intent.payouts));
@@ -269,13 +269,13 @@ describe("breakdown conservation", () => {
     const update = breakdownLines(updatePriceIntent(aggro, "88000000"));
     expect(update.rows[0]).toEqual({ label: "New ask", value: "₳88", side: "info" });
     expect(update.total).toBe(TX_SERVICE_FEE);
-    const migrate = breakdownLines(migrateIntent({ ...aggro, venue: "jpg-v3" }));
+    const migrate = breakdownLines(migrateIntent({ ...aggro, venue: "cnftio" }));
     expect(migrate.rows.map((row) => row.label)).toEqual(["Ask", "Aggro service fee"]);
     expect(migrate.total).toBe(TX_SERVICE_FEE);
   });
 
   it("does not show contract notes in the checkout breakdown", () => {
-    const foreign = { ...aggro, venue: "jpg-v3" as const };
+    const foreign = { ...aggro, venue: "cnftio" as const };
     const intent = buyIntent(
       [
         { ...foreign, id: "1", seller: "s1" },

@@ -1,11 +1,6 @@
 import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { blake2b224 } from "@/lib/blake2b";
-import {
-  cardanoHexToBech32,
-  paymentCredentialHex,
-  stakeAddressFrom,
-  stakeCredentialHex,
-} from "@/lib/cardano-address";
+import { cardanoHexToBech32, stakeAddressFrom, stakeCredentialHex } from "@/lib/cardano-address";
 import { decodeCbor, encodeCbor, type CborValue } from "@/lib/cbor-min";
 
 export type Cip30Signature = {
@@ -69,13 +64,10 @@ function signingAddress(protectedBytes: Uint8Array): string | null {
   return null;
 }
 
-function credentialMatches(address: string, keyHash: string): boolean {
-  return paymentCredentialHex(address) === keyHash || stakeCredentialHex(address) === keyHash;
-}
-
 function keyControlsOwner(address: string, keyHash: string, ownerStakeKey: string): boolean {
-  if (!credentialMatches(address, keyHash)) return false;
   const owner = ownerStakeKey.trim().toLowerCase();
+  const ownerHash = stakeCredentialHex(owner);
+  if (!ownerHash || keyHash !== ownerHash) return false;
   if (address.toLowerCase() === owner) return true;
   const stake = stakeAddressFrom(address);
   return Boolean(stake && stake.toLowerCase() === owner);

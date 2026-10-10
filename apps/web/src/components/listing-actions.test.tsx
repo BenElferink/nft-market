@@ -70,15 +70,12 @@ describe("ListingActions", () => {
     expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm buy");
   });
 
-  it("explains a mainnet wallet on the preview market instead of closing", async () => {
+  it("explains a mainnet wallet on the preview market instead of opening confirm", () => {
     renderActions(SERVICE_ADDRESS, "cardano", 1);
-    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("tx-confirm"));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-error")).toBeInTheDocument());
-    expect(screen.getByTestId("tx-confirm-error")).toHaveTextContent(/mainnet/i);
-    expect(screen.getByTestId("toast")).toHaveTextContent(/preview/i);
-    expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument();
+    const buy = screen.getByRole("button", { name: "Buy" });
+    expect(buy).toBeDisabled();
+    expect(buy).toHaveAttribute("title", expect.stringMatching(/mainnet/i));
+    expect(screen.queryByTestId("tx-confirm-drawer")).not.toBeInTheDocument();
   });
 
   it("lets the seller unlist and hides buy", () => {
@@ -95,7 +92,7 @@ describe("ListingActions", () => {
         <CartProvider>
           <MockWalletSession address="addr_seller" chain="cardano">
             <ListingActions
-              listing={{ ...listing, venue: "jpg-v3" }}
+              listing={{ ...listing, venue: "cnftio" }}
               buy={intent}
               unlist={unlist}
               migrate={migrate}

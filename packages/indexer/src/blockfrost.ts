@@ -1,4 +1,5 @@
 import { adapters, type RawUtxo } from "@aggro/adapters";
+import { paymentKeyHashHex } from "@aggro/tx/scripts";
 import { venueFromAddress, type Listing, type Offer, type Sale, type Venue } from "@aggro/types";
 import type { IndexCursor } from "./db/index.ts";
 
@@ -144,6 +145,16 @@ export function applyCachedMetadata(
   };
 }
 
+function samePayment(left: string, right: string): boolean {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  try {
+    return paymentKeyHashHex(left) === paymentKeyHashHex(right);
+  } catch {
+    return false;
+  }
+}
+
 export function classifySpend(
   tx: BfTxUtxos,
   watch: Set<string>,
@@ -153,15 +164,10 @@ export function classifySpend(
   const nftOut = tx.outputs.find((output) => output.amount.some((row) => row.unit === nft));
   if (!nftOut) return "other";
   if (watch.has(nftOut.address)) return "other";
-  if (listing.seller && listing.seller !== "unknown" && nftOut.address === listing.seller) {
+  if (listing.seller && listing.seller !== "unknown" && samePayment(nftOut.address, listing.seller)) {
     return "unlist";
   }
-  const paid = tx.outputs.some((output) => {
-    if (watch.has(output.address) || output.address === nftOut.address) return false;
-    const ada = BigInt(output.amount.find((row) => row.unit === "lovelace")?.quantity ?? "0");
-    return ada >= 1_000_000n;
-  });
-  return paid ? "sale" : "unlist";
+  return "sale";
 }
 
 export function saleFromListing(listing: Listing, txHash: string, soldAt: string): Sale {

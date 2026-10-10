@@ -78,6 +78,8 @@ describe("Bid validator stays locked to asset and collection kinds", () => {
     expect(validator).toMatch(/settlement.paid_with_tag/);
     expect(validator).toMatch(/settlement.Owner/);
     expect(validator).toMatch(/settlement.nft_with_tag/);
+    expect(validator).toMatch(/settlement.refunded_in_full/);
+    expect(validator).toMatch(/without_lovelace\(spent.output.value\)/);
   });
 });
 
@@ -101,6 +103,8 @@ describe("Ask quantity classification stays locked to Aiken", () => {
     expect(assetsAk).toMatch(/bid_fill_qty_ok/);
     expect(askAk).toMatch(/royalty.registry_for/);
     expect(askAk).toMatch(/settlement.paid_with_tag/);
+    expect(askAk).toMatch(/seller_gets \+ deposit/);
+    expect(askAk).toMatch(/fees.service_paid/);
     expect(askAk).toMatch(/aggro_assets.ask_qty_ok\(qty\)/);
     expect(askAk).toMatch(/assets.quantity_of\(spent.output.value, policy_id, asset_name\)/);
   });

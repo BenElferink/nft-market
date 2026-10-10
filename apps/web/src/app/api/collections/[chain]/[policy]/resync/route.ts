@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
-import { enqueueIndexerJob, indexerTopic, loadCollectionByPolicy, prepareCollectionResync } from "@aggro/indexer";
+import {
+  beginCollectionResync,
+  enqueueIndexerJob,
+  indexerTopic,
+  loadCollectionByPolicy,
+  prepareCollectionResync,
+} from "@aggro/indexer";
 import { chainFromSegment, SERVICE_STAKE_KEY } from "@aggro/types";
 import { unauthorizedCollection } from "@/lib/collection-auth";
 import { collectionResyncMessage } from "@/lib/cip30-sign";
@@ -38,5 +44,6 @@ export async function POST(
     console.error("[resync]", error);
     return NextResponse.json({ error: "indexer queue unavailable" }, { status: 503 });
   }
+  await beginCollectionResync(policy, chain);
   return NextResponse.json({ queued: true });
 }

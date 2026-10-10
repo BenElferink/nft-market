@@ -240,10 +240,8 @@ describe("buy settlement conservation", () => {
         },
       ]),
     );
-    expect(sum(intent.payouts, "Seller")).toBe(83_600_000n + 95n * ADA);
-    expect(sum(intent.payouts, "Collection royalties")).toBe(
-      4_400_000n + 5n * ADA,
-    );
+    expect(sum(intent.payouts, "Seller")).toBe(83_600_000n + 100n * ADA);
+    expect(sum(intent.payouts, "Collection royalties")).toBe(4_400_000n);
     expect(sum(intent.payouts, "Aggro service fee")).toBe(BULK_TX_SERVICE_FEE);
     expect(
       intent.payouts.filter((payout) => payout.label === "Aggro service fee"),
@@ -280,8 +278,8 @@ describe("buy settlement conservation", () => {
         "addr_relic",
       );
       expect(sum(intent.payouts, "Aggro service fee")).toBe(TX_SERVICE_FEE);
-      expect(sum(intent.payouts, "Collection royalties")).toBe(1_100_000n);
-      expect(sum(intent.payouts, "Seller")).toBe(53_900_000n);
+      expect(sum(intent.payouts, "Collection royalties")).toBe(0n);
+      expect(sum(intent.payouts, "Seller")).toBe(55n * ADA);
       expect(sum(intent.payouts)).toBe(55n * ADA + TX_SERVICE_FEE);
       expect(
         intent.notes.some((note) => note.includes("third-party contract")),

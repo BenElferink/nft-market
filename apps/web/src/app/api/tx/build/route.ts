@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import type { TxIntent } from "@aggro/types";
-import { readAppNetwork } from "@aggro/tx";
+import { resolveChain, type TxIntent } from "@aggro/types";
+import { inferWalletNetwork, readAppNetwork, walletNetworkError } from "@aggro/tx";
 import { buildUnsignedTx } from "@aggro/tx/build";
 import { makeChainClient } from "@aggro/tx/evolution";
 import { allowRequest, requestClientKey } from "@/lib/rate-limit";
@@ -40,7 +40,14 @@ export async function POST(req: Request) {
   if (!body.intent || !body.changeAddress) {
     return NextResponse.json({ error: "intent and changeAddress are required" }, { status: 400 });
   }
+  if (body.intent.chain && resolveChain(body.intent.chain) !== "cardano") {
+    return NextResponse.json({ error: "This market only builds Cardano transactions." }, { status: 400 });
+  }
   const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+  const mismatch = walletNetworkError(inferWalletNetwork(body.changeAddress, null), network);
+  if (mismatch) {
+    return NextResponse.json({ error: mismatch }, { status: 400 });
+  }
   const client = makeChainClient(network);
   if (!client) {
     return NextResponse.json(

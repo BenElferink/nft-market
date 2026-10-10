@@ -9,13 +9,17 @@ const listing = {
 };
 
 describe("listingAccess", () => {
-  it("lets a guest buy a JPG v3 listing and still offer on Aggro", () => {
+  it("lets a guest offer on a JPG listing and buy an escrow listing", () => {
     const access = listingAccess({ listing });
-    expect(access.canBuy).toBe(true);
+    expect(access.canBuy).toBe(false);
+    expect(access.buyDisabledReason).toMatch(/not available/i);
     expect(access.canOffer).toBe(true);
     expect(access.showOffer).toBe(true);
     expect(access.offerDisabledReason).toBeUndefined();
-    expect(access.canCart).toBe(true);
+    expect(access.canCart).toBe(false);
+    const escrow = listingAccess({ listing: { ...listing, venue: "cnftio" } });
+    expect(escrow.canBuy).toBe(true);
+    expect(escrow.canCart).toBe(true);
     expect(access.canUnlist).toBe(false);
     expect(access.canMigrate).toBe(false);
     expect(access.canUpdatePrice).toBe(false);
@@ -34,7 +38,7 @@ describe("listingAccess", () => {
 
   it("blocks buy and offer for the listing seller and allows unlist/migrate", () => {
     const access = listingAccess({
-      listing,
+      listing: { ...listing, venue: "cnftio" },
       connectedAddress: "addr1seller",
       connectedChain: "cardano",
     });
@@ -88,7 +92,7 @@ describe("listingAccess", () => {
       connectedChain: "cardano",
     });
     expect(access.reason).toBe("buyer");
-    expect(access.canBuy).toBe(true);
+    expect(access.canBuy).toBe(false);
     expect(access.canOffer).toBe(true);
     expect(access.isSeller).toBe(false);
   });
@@ -144,7 +148,7 @@ describe("listingAccess", () => {
     expect(sameStake.canUnlist).toBe(false);
 
     const withKeys = listingAccess({
-      listing: { ...listing, seller: sibling },
+      listing: { ...listing, venue: "cnftio", seller: sibling },
       connectedAddress: owner,
       connectedAddresses: [owner, sibling],
       connectedChain: "cardano",

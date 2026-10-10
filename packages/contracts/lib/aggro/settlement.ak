@@ -45,6 +45,16 @@ fn tagged(output: Output, own_ref: OutputReference, role: PayRole) -> Bool {
   }
 }
 
+fn role_outputs(
+  outputs: List<Output>,
+  own_ref: OutputReference,
+  role: PayRole,
+) -> List<Output> {
+  list.filter(outputs, fn(output) { tagged(output, own_ref, role) })
+}
+
+/// Exactly one output may carry this role for the spent outref. A second tag
+/// cannot split assets away from the payment.
 pub fn paid_with_tag(
   outputs: List<Output>,
   own_ref: OutputReference,
@@ -53,17 +63,13 @@ pub fn paid_with_tag(
   stake: Option<VerificationKeyHash>,
   min_lovelace: Int,
 ) -> Bool {
-  let expected = expected_address(pkh, stake)
-  list.any(
-    outputs,
-    fn(output) {
-      output.address == expected && assets.lovelace_of(output.value) >= min_lovelace && tagged(
-        output,
-        own_ref,
-        role,
-      )
-    },
-  )
+  when role_outputs(outputs, own_ref, role) is {
+    [output] ->
+      output.address == expected_address(pkh, stake) && assets.lovelace_of(
+        output.value,
+      ) >= min_lovelace
+    _ -> False
+  }
 }
 
 pub fn nft_with_tag(
@@ -75,21 +81,20 @@ pub fn nft_with_tag(
   name: AssetName,
   quantity: Int,
 ) -> Bool {
-  let expected = expected_address(buyer, stake)
-  list.any(
-    outputs,
-    fn(output) {
-      output.address == expected && tagged(output, own_ref, Nft) && assets.quantity_of(
+  when role_outputs(outputs, own_ref, Nft) is {
+    [output] ->
+      output.address == expected_address(buyer, stake) && assets.quantity_of(
         output.value,
         policy,
         name,
       ) == quantity
-    },
-  )
+    _ -> False
+  }
 }
 
 /// Native assets on the spent output, other than the listed unit, must sit on
-/// the seller payment. Lovelace stays with the sale split.
+/// the single seller payment. The ask validator adds the locked lovelace to
+/// that payment's minimum, so the listing deposit returns to the seller.
 pub fn extras_on_seller(
   outputs: List<Output>,
   own_ref: OutputReference,
@@ -97,14 +102,8 @@ pub fn extras_on_seller(
   policy: PolicyId,
   name: AssetName,
 ) -> Bool {
-  let seller =
-    list.find(
-      outputs,
-      fn(output) { tagged(output, own_ref, Seller) },
-    )
-  when seller is {
-    None -> False
-    Some(output) ->
+  when role_outputs(outputs, own_ref, Seller) is {
+    [output] ->
       list.all(
         assets.flatten(assets.without_lovelace(input)),
         fn(row) {
@@ -116,6 +115,30 @@ pub fn extras_on_seller(
           }
         },
       )
+    _ -> False
+  }
+}
+
+/// Cancel and Reject return the whole bid UTxO, not only the datum amount.
+pub fn refunded_in_full(
+  outputs: List<Output>,
+  own_ref: OutputReference,
+  pkh: VerificationKeyHash,
+  stake: Option<VerificationKeyHash>,
+  input: Value,
+) -> Bool {
+  when role_outputs(outputs, own_ref, Refund) is {
+    [output] ->
+      output.address == expected_address(pkh, stake) && assets.lovelace_of(
+        output.value,
+      ) >= assets.lovelace_of(input) && list.all(
+        assets.flatten(assets.without_lovelace(input)),
+        fn(row) {
+          let (row_policy, row_name, qty) = row
+          assets.quantity_of(output.value, row_policy, row_name) >= qty
+        },
+      )
+    _ -> False
   }
 }
 
@@ -179,5 +202,30 @@ test seller_tag_is_not_a_royalty_tag() {
     seller_key(),
     None,
     20_000_000,
+  )
+}
+
+test a_second_seller_tag_cannot_split_the_payment() {
+  let own = sample_ref()
+  let output =
+    Output {
+      address: expected_address(seller_key(), None),
+      value: assets.from_lovelace(50_000_000),
+      datum: InlineDatum(
+        PayTag {
+          tx_hash: own.transaction_id,
+          output_index: 0,
+          role: Seller,
+        },
+      ),
+      reference_script: None,
+    }
+  paid_with_tag([output], own, Seller, seller_key(), None, 50_000_000) && !paid_with_tag(
+    [output, output],
+    own,
+    Seller,
+    seller_key(),
+    None,
+    50_000_000,
   )
 }

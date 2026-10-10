@@ -137,12 +137,9 @@ test("aggregated home lists venues", async ({ page }) => {
 test("listing opens on the asset route", async ({ page }) => {
   await page.goto("/");
   await waitForLiveListings(page);
-  await expect(page.getByTestId("listing-card").first().getByRole("link", { name: "Buy" })).toBeVisible();
-  await page
-    .getByTestId("listing-card")
-    .first()
-    .getByRole("link", { name: "Buy" })
-    .click();
+  const alpha = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
+  await expect(alpha.getByRole("link", { name: "Buy" })).toBeVisible();
+  await alpha.getByRole("link", { name: "Buy" }).click();
   await expect(page).toHaveURL(/\/asset\//);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByTestId("asset-media")).toBeVisible();

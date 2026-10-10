@@ -330,8 +330,11 @@ export function CollectionDesk({
                 const aggroBid = offer.venue === "aggro";
                 const canFill = aggroBid && canFillOffers && !isOfferor;
                 const chosen =
-                  ownAsks.find((item) => item.id === chosenAskId) ??
-                  (ownAsks.length === 1 ? ownAsks[0] : undefined);
+                  ownAsks.length > 1
+                    ? ownAsks.find((item) => item.id === chosenAskId)
+                    : ownAsks.length === 1 && heldHere.length <= 1
+                      ? ownAsks[0]
+                      : undefined;
                 const unit = heldHere.length === 1 ? heldHere[0] : chosenUnit || undefined;
                 return (
                   <div

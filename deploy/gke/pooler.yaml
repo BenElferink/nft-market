@@ -14,6 +14,10 @@ spec:
       max_client_conn: "1000"
       default_pool_size: "20"
       client_tls_sslmode: "require"
+      # Transaction mode does not keep a session GUC. Set the storefront cap on
+      # every server release. No semicolon: pgbouncer.ini treats one as a comment.
+      server_reset_query: "SET statement_timeout TO 15000"
+      server_reset_query_always: "1"
   template:
     spec:
       containers:

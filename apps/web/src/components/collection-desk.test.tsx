@@ -189,6 +189,7 @@ describe("CollectionDesk", () => {
   it("shows seller, royalties, and service on a collection offer checkout", async () => {
     renderDesk([]);
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "35" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
@@ -273,11 +274,12 @@ describe("CollectionDesk", () => {
     expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");
   });
 
-  it("shows empty offer copy and a 35 ADA default collection bid", () => {
+  it("shows empty offer copy until an amount is entered", () => {
     renderDesk([]);
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     expect(screen.getByText("No collection offers yet.")).toHaveClass("text-muted");
-    expect(screen.getByLabelText("Amount")).toHaveValue("35");
+    expect(screen.getByLabelText("Amount")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Offer" })).toBeDisabled();
   });
 
   it("shows multiple collection offers from one offeror at different price targets", () => {

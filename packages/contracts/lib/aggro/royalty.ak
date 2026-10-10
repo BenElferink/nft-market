@@ -53,21 +53,26 @@ fn is_registry_output(
 }
 
 /// The single registry UTxO for this policy. A user-key datum is ignored.
-/// Zero matches or two token-bearing matches both fail closed.
+/// Zero matches, two token-bearing matches, or a mint of that token in this
+/// transaction all fail closed.
 pub fn registry_for(
   self: Transaction,
   registry: ScriptHash,
   collection: PolicyId,
 ) -> Option<RegistryDatum> {
-  let matched =
-    list.filter(
-      self.reference_inputs,
-      fn(input: Input) {
-        is_registry_output(input.output, registry, collection)
-      },
-    )
-  when matched is {
-    [input] -> datum_for(input.output, collection)
-    _ -> None
+  if assets.quantity_of(self.mint, registry, collection_name(collection)) != 0 {
+    None
+  } else {
+    let matched =
+      list.filter(
+        self.reference_inputs,
+        fn(input: Input) {
+          is_registry_output(input.output, registry, collection)
+        },
+      )
+    when matched is {
+      [input] -> datum_for(input.output, collection)
+      _ -> None
+    }
   }
 }

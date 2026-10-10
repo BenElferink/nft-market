@@ -3,7 +3,7 @@ export const LOVELACE_PER_ADA = 1_000_000n;
 
 /**
  * Flat service fee on a single-asset Aggro spend (list, buy, offer, …).
- * On-chain `paid_to_key` is `>=` this amount, so a bulk tx that pays
+ * On-chain the service fee is an untagged output of at least this amount, so a bulk tx that pays
  * `BULK_TX_SERVICE_FEE` still satisfies every spent validator.
  */
 export const TX_SERVICE_FEE = 2_000_000n;

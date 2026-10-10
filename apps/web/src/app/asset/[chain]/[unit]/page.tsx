@@ -52,8 +52,11 @@ export default async function AssetPage({
     (item) => item.policyId === listing.collectionPolicyId && onDesk(item, chain),
   );
   const royalty = collectionRoyalty(listing, catalog.collections);
-  const buy = listed ? adapters[listing.venue].buildBuy(listing, royalty.bps, royalty.address) : undefined;
-  const unlist = listed ? unlistIntent([listing]) : undefined;
+  const buy =
+    listed && venueCan(listing.venue, "buy")
+      ? adapters[listing.venue].buildBuy(listing, royalty.bps, royalty.address)
+      : undefined;
+  const unlist = listed && venueCan(listing.venue, "unlist") ? unlistIntent([listing]) : undefined;
   const migrateTx =
     listed && venueCan(listing.venue, "migrate") ? migrateIntent(listing) : undefined;
 

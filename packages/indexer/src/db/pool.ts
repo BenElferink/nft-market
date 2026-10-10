@@ -37,9 +37,10 @@ export function getPool(): pg.Pool {
       connectionTimeoutMillis: 10_000,
       ...(ssl ? { ssl } : {}),
     });
-    const statementTimeout = Number(process.env.PG_STATEMENT_TIMEOUT_MS ?? "");
-    if (Number.isFinite(statementTimeout) && statementTimeout > 0) {
-      const timeout = String(Math.floor(statementTimeout));
+    const timeout = statementTimeoutMs();
+    if (timeout) {
+      // Direct Postgres keeps this for the session. Transaction-mode PgBouncer
+      // discards it, so the pooler also sets the timeout on every server release.
       pool.on("connect", (client) => {
         client.query("SELECT set_config('statement_timeout', $1, false)", [timeout]).catch((error: unknown) => {
           console.error("statement_timeout", error);
@@ -50,10 +51,23 @@ export function getPool(): pg.Pool {
   return pool;
 }
 
+function statementTimeoutMs(): string | null {
+  const statementTimeout = Number(process.env.PG_STATEMENT_TIMEOUT_MS ?? "");
+  if (!Number.isFinite(statementTimeout) || statementTimeout <= 0) return null;
+  return String(Math.floor(statementTimeout));
+}
+
+async function beginWithTimeout(client: pg.PoolClient): Promise<void> {
+  await client.query("BEGIN");
+  const timeout = statementTimeoutMs();
+  if (!timeout) return;
+  await client.query("SELECT set_config('statement_timeout', $1, true)", [timeout]);
+}
+
 export async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await getPool().connect();
   try {
-    await client.query("BEGIN");
+    await beginWithTimeout(client);
     const result = await fn(client);
     await client.query("COMMIT");
     return result;
@@ -70,8 +84,22 @@ export async function query<T extends pg.QueryResultRow>(
   params: unknown[] = [],
   client?: SqlClient,
 ): Promise<pg.QueryResult<T>> {
-  const db = client ?? getPool();
-  return db.query<T>(text, params);
+  if (client || !statementTimeoutMs()) {
+    const db = client ?? getPool();
+    return db.query<T>(text, params);
+  }
+  const db = await getPool().connect();
+  try {
+    await beginWithTimeout(db);
+    const result = await db.query<T>(text, params);
+    await db.query("COMMIT");
+    return result;
+  } catch (error) {
+    await db.query("ROLLBACK");
+    throw error;
+  } finally {
+    db.release();
+  }
 }
 
 export function asNumber(value: unknown, fallback = 0): number {

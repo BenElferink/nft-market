@@ -106,21 +106,36 @@ function payKey(vkh: string, stake: string | null | undefined, network: NetworkI
   return addr(addressFromPaymentStake(vkh, stake, network));
 }
 
+function shownLovelace(intent: TxIntent, labels: readonly string[]): bigint {
+  let sum = 0n;
+  for (const row of intent.payouts) {
+    if (row.label && labels.includes(row.label)) sum += BigInt(row.lovelace);
+  }
+  return sum;
+}
+
+function assertShownAmount(label: string, onChain: bigint, shown: bigint) {
+  if (shown !== onChain) {
+    fail(
+      `On-chain ${label} is ${onChain.toString()} lovelace. The confirmation showed ${shown.toString()}. Refresh and confirm again.`,
+    );
+  }
+}
+
 function assertShownSplit(intent: TxIntent | undefined, seller: bigint, royalty: bigint) {
   if (!intent) return;
-  const royaltyLine = intent.payouts.find((row) => row.label === "Collection royalties");
-  const shownRoyalty = royaltyLine ? BigInt(royaltyLine.lovelace) : 0n;
-  if (shownRoyalty !== royalty) {
-    fail(
-      `On-chain royalty is ${royalty.toString()} lovelace. The confirmation showed ${shownRoyalty.toString()}. Refresh and confirm again.`,
-    );
-  }
-  const sellerLine = intent.payouts.find((row) => row.label === "Seller");
-  if (sellerLine && BigInt(sellerLine.lovelace) !== seller) {
-    fail(
-      `On-chain proceeds are ${seller.toString()} lovelace. The confirmation showed ${sellerLine.lovelace}. Refresh and confirm again.`,
-    );
-  }
+  assertShownAmount(
+    "royalty",
+    royalty,
+    shownLovelace(intent, ["Collection royalties", "Collections royalties"]),
+  );
+  assertShownAmount("proceeds", seller, shownLovelace(intent, ["Seller", "Sellers"]));
+}
+
+function assertShownBuy(intent: TxIntent | undefined, seller: bigint, royalty: bigint, service: bigint) {
+  if (!intent) return;
+  assertShownSplit(intent, seller, royalty);
+  assertShownAmount("service fee", service, shownLovelace(intent, ["Aggro service fee"]));
 }
 
 type RegistryHit = { utxo: UTxO.UTxO; bps: bigint; ownerVkh: string };
@@ -133,14 +148,21 @@ async function loadRegistry(
   const policy = ScriptHash.toHex(ScriptHash.fromScript(scripts.registry));
   const unit = `${policy}${policyId}`;
   const rows = await client.getUtxos(addr(scripts.registryAddress));
-  const hit = rows.find((row) => {
+  const hits = rows.filter((row) => {
     try {
       return Assets.getByUnit(row.assets, unit) === 1n;
     } catch {
       return false;
     }
   });
-  if (!hit) fail("This collection has no royalty registry yet.");
+  const hit = hits[0];
+  if (!hit || hits.length !== 1) {
+    fail(
+      hits.length > 1
+        ? "This collection has more than one royalty registry token."
+        : "This collection has no royalty registry yet.",
+    );
+  }
   const data = inlineData(hit);
   const parsed = data ? parseRegistryDatum(data) : null;
   if (!parsed || parsed.policyId !== policyId) {
@@ -285,6 +307,10 @@ async function finish(
   };
 }
 
+function bidRefundAssets(utxo: UTxO.UTxO) {
+  return utxo.assets;
+}
+
 function payService(
   builder: ReturnType<QueryClient["newTx"]>,
   lovelace: bigint,
@@ -351,6 +377,8 @@ async function buildBuy(
   const buyer = payKey(buyerVkh, buyerStake, scripts.network);
   const seenRegistry = new Set<string>();
   const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
+  let sellerPaid = 0n;
+  let royaltyPaid = 0n;
   builder = builder.addSigner({ keyHash: KeyHash.fromHex(buyerVkh) });
   for (const listing of listings) {
     const utxo = await fetchUtxo(client, listing.utxo);
@@ -364,8 +392,10 @@ async function buildBuy(
     if (listing.venue === "aggro") {
       const registry = await loadRegistry(client, scripts, fields.policyId);
       const sellerGets = sellerProceeds(fields.price, registry.bps);
+      const deposit = Assets.lovelaceOf(utxo.assets);
       const royalty = royaltyAmount(fields.price, registry.bps);
-      assertShownSplit(intent, sellerGets, royalty);
+      sellerPaid += sellerGets;
+      royaltyPaid += royalty;
       if (!seenRegistry.has(fields.policyId)) {
         seenRegistry.add(fields.policyId);
         builder = builder.readFrom({ referenceInputs: [registry.utxo] });
@@ -384,7 +414,12 @@ async function buildBuy(
         })
         .payToAddress({
           address: payKey(fields.sellerVkh, fields.stakeHex, scripts.network),
-          assets: sellerValue(utxo, fields.policyId, fields.assetName, sellerGets),
+          assets: sellerValue(
+            utxo,
+            fields.policyId,
+            fields.assetName,
+            sellerGets + deposit,
+          ),
           datum: tagDatum(utxo, PayRole.Seller),
         });
       if (royalty > 0n) {
@@ -411,8 +446,10 @@ async function buildBuy(
           address: payKey(fields.sellerVkh, fields.stakeHex, scripts.network),
           assets: Assets.fromLovelace(fields.price),
         });
+      sellerPaid += fields.price;
     }
   }
+  assertShownBuy(intent, sellerPaid, royaltyPaid, aggroServiceFee(listings.length));
   builder = payService(builder, aggroServiceFee(listings.length));
   return finish(builder, wallet, available);
 }
@@ -567,8 +604,9 @@ async function buildCancelOffer(
       .addSigner({ keyHash: KeyHash.fromHex(fields.offerorVkh) })
       .payToAddress({
         address: payKey(fields.offerorVkh, fields.stakeHex, scripts.network),
-        assets: Assets.fromLovelace(fields.amount),
+        assets: bidRefundAssets(utxo),
         datum: tagDatum(utxo, PayRole.Refund),
+        autoMinUtxo: true,
       }),
     TX_SERVICE_FEE,
   );
@@ -812,8 +850,9 @@ async function buildRejectOffer(
       })
       .payToAddress({
         address: payKey(fields.offerorVkh, fields.stakeHex, scripts.network),
-        assets: Assets.fromLovelace(fields.amount),
+        assets: bidRefundAssets(bidUtxo),
         datum: tagDatum(bidUtxo, PayRole.Refund),
+        autoMinUtxo: true,
       }),
     TX_SERVICE_FEE,
   );

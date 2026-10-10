@@ -82,8 +82,8 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
       datum
     let spent = own_input(self, own_ref)
     let qty = assets.quantity_of(spent.output.value, policy_id, asset_name)
-    let service_ok =
-      fees.paid_to_key(self.outputs, service, fees.tx_service_fee)
+    let deposit = assets.lovelace_of(spent.output.value)
+    let service_ok = fees.service_paid(self.outputs, service)
 
     when redeemer is {
       Cancel -> signed_by(self, seller) && service_ok
@@ -114,7 +114,7 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
             settlement.Seller,
             seller,
             stake,
-            seller_gets,
+            seller_gets + deposit,
           ),
           if royalty > 0 {
             settlement.paid_with_tag(
@@ -144,7 +144,7 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
             policy_id,
             asset_name,
           ),
-          fees.paid_to_key(self.outputs, service, fees.sale_service()),
+          fees.service_paid(self.outputs, service),
         }
       }
     }

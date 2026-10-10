@@ -165,11 +165,12 @@ export async function persistMarketEvents(events: MarketEvent[]): Promise<number
   return unique.length;
 }
 
-export async function fetchRecentMarketEvents(limit = 1_000): Promise<MarketEvent[]> {
+export async function fetchRecentMarketEvents(limit = 1_000, chain?: ChainId): Promise<MarketEvent[]> {
   if (!databaseConfigured()) return [];
+  const desk = resolveChain(chain);
   const result = await query<BodyRow<MarketEventDoc>>(
-    `SELECT chain, id, body FROM activity ORDER BY at_ms DESC LIMIT $1`,
-    [limit],
+    `SELECT chain, id, body FROM activity WHERE chain = $1 ORDER BY at_ms DESC LIMIT $2`,
+    [desk, limit],
   );
   return result.rows.map((row) => marketEventFromDoc(row.body));
 }
@@ -228,16 +229,11 @@ export async function fetchListingDocs(ids: string[], chain?: ChainId): Promise<
 
 export async function fetchRecentListings(limit: number, chain?: ChainId): Promise<Listing[]> {
   if (!databaseConfigured()) return [];
-  const desk = chain ? resolveChain(chain) : undefined;
-  const result = desk
-    ? await query<BodyRow<ListingDoc>>(
-        `SELECT chain, id, body FROM listings WHERE chain = $1 ORDER BY listed_at_ms DESC LIMIT $2`,
-        [desk, limit],
-      )
-    : await query<BodyRow<ListingDoc>>(
-        `SELECT chain, id, body FROM listings ORDER BY listed_at_ms DESC LIMIT $1`,
-        [limit],
-      );
+  const desk = resolveChain(chain);
+  const result = await query<BodyRow<ListingDoc>>(
+    `SELECT chain, id, body FROM listings WHERE chain = $1 ORDER BY listed_at_ms DESC LIMIT $2`,
+    [desk, limit],
+  );
   return onChain(result.rows.map((row) => listingFromDoc(row.body)), desk);
 }
 
@@ -401,16 +397,11 @@ export async function fetchSalesSince(sinceMs: number, limit = 10_000, chain?: C
 
 export async function fetchRecentSales(limit: number, chain?: ChainId): Promise<Sale[]> {
   if (!databaseConfigured()) return [];
-  const desk = chain ? resolveChain(chain) : undefined;
-  const result = desk
-    ? await query<BodyRow<SaleDoc>>(
-        `SELECT chain, id, body FROM sales WHERE chain = $1 ORDER BY sold_at_ms DESC LIMIT $2`,
-        [desk, limit],
-      )
-    : await query<BodyRow<SaleDoc>>(
-        `SELECT chain, id, body FROM sales ORDER BY sold_at_ms DESC LIMIT $1`,
-        [limit],
-      );
+  const desk = resolveChain(chain);
+  const result = await query<BodyRow<SaleDoc>>(
+    `SELECT chain, id, body FROM sales WHERE chain = $1 ORDER BY sold_at_ms DESC LIMIT $2`,
+    [desk, limit],
+  );
   return onChain(result.rows.map((row) => saleFromDoc(row.body)), desk);
 }
 
@@ -488,19 +479,20 @@ export async function addCollectionVolume(
   const desk = resolveChain(chain);
   const local = catalogLocalId(policyId);
   await query(
-    `WITH next AS (
-       SELECT (
-         CASE WHEN volume_lovelace ~ '^[0-9]+$' THEN volume_lovelace::numeric ELSE 0 END + $3::numeric
-       )::text AS volume
-       FROM collections
-       WHERE chain = $1 AND policy_id = $2
-     )
-     UPDATE collections AS c
-     SET volume_lovelace = next.volume,
-         body = jsonb_set(c.body, '{volumeLovelace}', to_jsonb(next.volume), true),
-         updated_at = now()
-     FROM next
-     WHERE c.chain = $1 AND c.policy_id = $2`,
+    `UPDATE collections
+     SET volume_lovelace = (
+           CASE WHEN volume_lovelace ~ '^[0-9]+$' THEN volume_lovelace::numeric ELSE 0 END + $3::numeric
+         )::text,
+         body = jsonb_set(
+           body,
+           '{volumeLovelace}',
+           to_jsonb((
+             CASE WHEN volume_lovelace ~ '^[0-9]+$' THEN volume_lovelace::numeric ELSE 0 END + $3::numeric
+           )::text),
+           true
+         ),
+         updated_at = (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
+     WHERE chain = $1 AND policy_id = $2`,
     [desk, local, priceLovelace],
   );
 }

@@ -264,7 +264,8 @@ export function buyIntent(
     requireNotBurned(listing.asset.quantity, "buy");
     const price = BigInt(listing.priceLovelace);
     const { bps, address } = resolveRoyalty(listing, royalty);
-    payouts.push(...saleSplit(price, listing.seller, { bps, address }));
+    const split = listing.venue === "aggro" ? { bps, address } : { bps: 0n, address: "" };
+    payouts.push(...saleSplit(price, listing.seller, split));
     if (listing.venue !== "aggro") {
       notes.push(`Buy on the ${VENUE_LABEL[listing.venue]} third-party contract: their payouts only`);
     }

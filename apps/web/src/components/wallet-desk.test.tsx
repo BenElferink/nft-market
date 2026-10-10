@@ -134,7 +134,7 @@ describe("WalletDesk", () => {
     render(
       <ToastProvider>
         <MockWalletSession address="addr_test1mine" chain="cardano" networkId={0}>
-          <WalletDesk address="addr_test1mine" listings={[{ ...listing, venue: "crashr" }]} />
+          <WalletDesk address="addr_test1mine" listings={[{ ...listing, venue: "cnftio" }]} />
         </MockWalletSession>
       </ToastProvider>,
     );

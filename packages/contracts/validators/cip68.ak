@@ -28,10 +28,9 @@ fn pair_name(prefix: ByteArray, name: ByteArray) -> ByteArray {
 
 validator cip68(admin: VerificationKeyHash, service: VerificationKeyHash) {
   mint(redeemer: MintRedeemer, _policy_id: PolicyId, self: Transaction) {
-    list.has(self.extra_signatories, admin) && fees.paid_to_key(
+    list.has(self.extra_signatories, admin) && fees.service_paid(
       self.outputs,
       service,
-      fees.tx_service_fee,
     ) && when redeemer is {
       Mint { names } -> list.length(names) > 0
       Burn { names } -> list.length(names) > 0
@@ -46,10 +45,9 @@ validator cip68(admin: VerificationKeyHash, service: VerificationKeyHash) {
     self: Transaction,
   ) {
     expect Some(_) = datum
-    list.has(self.extra_signatories, admin) && fees.paid_to_key(
+    list.has(self.extra_signatories, admin) && fees.service_paid(
       self.outputs,
       service,
-      fees.tx_service_fee,
     ) && when redeemer is {
       Update -> True
       Burn { names } -> list.length(names) > 0

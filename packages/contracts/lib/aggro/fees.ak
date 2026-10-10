@@ -1,8 +1,8 @@
 use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
-use cardano/address.{VerificationKey}
+use cardano/address.{VerificationKey, from_verification_key}
 use cardano/assets
-use cardano/transaction.{Output}
+use cardano/transaction.{InlineDatum, NoDatum, Output}
 
 pub const lovelace_per_ada: Int = 1_000_000
 
@@ -43,6 +43,25 @@ pub fn paid_to_key(
       when output.address.payment_credential is {
         VerificationKey(hash) ->
           hash == pkh && ( output.value |> assets.lovelace_of ) >= min_lovelace
+        _ -> False
+      }
+    },
+  )
+}
+
+/// The protocol fee is an untagged output. A seller or royalty payment to the
+/// same key cannot stand in for it.
+pub fn service_paid(outputs: List<Output>, pkh: VerificationKeyHash) -> Bool {
+  list.any(
+    outputs,
+    fn(output) {
+      when output.address.payment_credential is {
+        VerificationKey(hash) ->
+          when output.datum is {
+            NoDatum ->
+              hash == pkh && assets.lovelace_of(output.value) >= tx_service_fee
+            _ -> False
+          }
         _ -> False
       }
     },
@@ -91,4 +110,27 @@ test sale_ok_allows_zero_or_missing_royalty() {
 
 test royalty_zero_skips_a_zero_output() {
   royalty_amount(88_000_000, 0) == 0
+}
+
+test service_fee_requires_an_untagged_output() {
+  let key: VerificationKeyHash =
+    #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let bare =
+    Output {
+      address: from_verification_key(key),
+      value: assets.from_lovelace(tx_service_fee),
+      datum: NoDatum,
+      reference_script: None,
+    }
+  let tagged =
+    Output {
+      address: from_verification_key(key),
+      value: assets.from_lovelace(tx_service_fee),
+      datum: InlineDatum(0),
+      reference_script: None,
+    }
+  service_paid([bare], key) && !service_paid([tagged], key) && service_paid(
+    [bare, tagged],
+    key,
+  )
 }

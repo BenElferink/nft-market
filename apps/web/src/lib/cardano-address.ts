@@ -167,7 +167,6 @@ function samePaymentKey(a?: string | null, b?: string | null): boolean {
 export function stakeAddressFrom(address?: string | null): string | null {
   const value = normalizeAddr(address);
   if (!value) return null;
-  if (isStakeHrp(value)) return value.toLowerCase();
   const decoded = decodeBech32(value);
   if (!decoded) return null;
   const { hrp, bytes } = decoded;
@@ -175,6 +174,7 @@ export function stakeAddressFrom(address?: string | null): string | null {
   const header = bytes[0]!;
   const type = header >> 4;
   const network = header & 0x0f;
+  if (isStakeHrp(value) && type !== 14) return null;
   if (type >= 14) {
     if (type !== 14) return null;
     return encodeBech32(network === 0 ? "stake_test" : "stake", bytes);
@@ -208,8 +208,8 @@ export function cardanoHexToBech32(input?: string | null): string | null {
   const type = header >> 4;
   const network = header & 0x0f;
   const test = network === 0;
-  if (type === 14 || type === 15)
-    return encodeBech32(test ? "stake_test" : "stake", bytes);
+  if (type === 15) return null;
+  if (type === 14) return encodeBech32(test ? "stake_test" : "stake", bytes);
   return encodeBech32(test ? "addr_test" : "addr", bytes);
 }
 

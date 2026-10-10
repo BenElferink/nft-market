@@ -41,7 +41,7 @@ import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
-import { ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
+import { identitySameAccount, ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
 import { connectedNetworkError, listingAccessForSession, migrateHint } from "@/lib/listing-access";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { AddToCart } from "@/lib/cart";
@@ -289,7 +289,11 @@ function WalletAsset({
     assetKindFromQuantity(holding.quantity) !== "burned" &&
     sessionHoldsUnit(session.heldUnits, holding.unit);
   const canBuy = Boolean(listing && access?.canBuy);
-  const canOfferUnlisted = !ownPage && item.status === "unlisted";
+  const canOfferUnlisted =
+    !ownPage &&
+    !identitySameAccount(sessionIdentity(session), pageAddress) &&
+    !networkError &&
+    item.status === "unlisted";
   const offerUnlistedOk =
     canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft" && Boolean(pageAddress);
   const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;

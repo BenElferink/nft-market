@@ -55,7 +55,7 @@ describe("prepareCollectionResync", () => {
     });
     expect(result.job).not.toHaveProperty("fromHeight");
     expect(result.job).not.toHaveProperty("blockHeight");
-    expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
+    expect(beginCollectionResync).not.toHaveBeenCalled();
     expect(persistRun).not.toHaveBeenCalled();
     expect(claimPolicySync).toHaveBeenCalledWith(
       "cardano",
@@ -94,7 +94,7 @@ describe("prepareCollectionResync", () => {
     if (!result.ok) return;
     expect(result.job.type).toBe("sync-policy");
     expect(result.job).toMatchObject({ resyncMarket: true });
-    expect(beginCollectionResync).toHaveBeenCalledWith(policyId, "cardano");
+    expect(beginCollectionResync).not.toHaveBeenCalled();
     expect(claimPolicySync).toHaveBeenCalled();
   });
 

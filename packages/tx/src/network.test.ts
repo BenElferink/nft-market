@@ -10,9 +10,21 @@ import {
 
 describe("app network", () => {
   it("defaults to preview", () => {
+    const previous = process.env.NEXT_PUBLIC_NETWORK;
+    delete process.env.NEXT_PUBLIC_NETWORK;
     expect(readAppNetwork()).toBe("preview");
     expect(readAppNetwork("nope")).toBe("preview");
     expect(readAppNetwork("mainnet")).toBe("mainnet");
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
+    else process.env.NEXT_PUBLIC_NETWORK = previous;
+  });
+
+  it("uses NEXT_PUBLIC_NETWORK when the caller does not pass one", () => {
+    const previous = process.env.NEXT_PUBLIC_NETWORK;
+    process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+    expect(readAppNetwork()).toBe("mainnet");
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
+    else process.env.NEXT_PUBLIC_NETWORK = previous;
   });
 });
 

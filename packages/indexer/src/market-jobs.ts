@@ -655,14 +655,16 @@ export async function advanceActivityWindow(
   scanned: number,
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  const latest = (await fetchIndexCursor(ctx.chain)) ?? emptyIndexCursor();
-  await persistIndexCursor(
-    {
-      ...latest,
-      activityByAddress: { ...latest.activityByAddress, [ctx.address]: to },
-    },
-    ctx.chain,
-  );
+  if (ctx.policyId == null) {
+    const latest = (await fetchIndexCursor(ctx.chain)) ?? emptyIndexCursor();
+    await persistIndexCursor(
+      {
+        ...latest,
+        activityByAddress: { ...latest.activityByAddress, [ctx.address]: to },
+      },
+      ctx.chain,
+    );
+  }
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(to, tip);
   if (ctx.cronFlow) {

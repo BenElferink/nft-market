@@ -49,6 +49,10 @@ spec:
               value: /tls/tls.crt
             - name: CLIENT_TLS_KEY_FILE
               value: /tls/tls.key
+            - name: SERVER_RESET_QUERY
+              value: "SET statement_timeout TO 15000"
+            - name: SERVER_RESET_QUERY_ALWAYS
+              value: "1"
           volumeMounts:
             - name: tls
               mountPath: /tls

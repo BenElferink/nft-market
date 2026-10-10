@@ -156,16 +156,16 @@ validator bid(
     self: Transaction,
   ) {
     expect Some(BidDatum { offeror, amount, kind, stake }) = datum
-    let locked = assets.lovelace_of(own_input(self, own_ref).output.value)
-    let service_ok = fees.paid_to_key(self.outputs, service, fees.tx_service_fee)
+    let spent = own_input(self, own_ref)
+    let locked = assets.lovelace_of(spent.output.value)
+    let service_ok = fees.service_paid(self.outputs, service)
     let refunded =
-      settlement.paid_with_tag(
+      settlement.refunded_in_full(
         self.outputs,
         own_ref,
-        settlement.Refund,
         offeror,
         stake,
-        amount,
+        spent.output.value,
       )
 
     when redeemer is {
@@ -191,7 +191,7 @@ validator bid(
             accept_ok(
               amount,
               locked,
-              fees.paid_to_key(self.outputs, service, fees.sale_service()),
+              fees.service_paid(self.outputs, service),
               settlement.nft_with_tag(
                 self.outputs,
                 own_ref,
@@ -221,7 +221,9 @@ validator bid(
                 True
               },
               True,
-            ) && fees.sale_ok(amount, record.royalty_bps)
+            ) && fees.sale_ok(amount, record.royalty_bps) && list.is_empty(
+              assets.flatten(assets.without_lovelace(spent.output.value)),
+            )
           }
         }
     }

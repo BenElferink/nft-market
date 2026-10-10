@@ -22,7 +22,7 @@ Do not add Mesh. CI fails if `@meshsdk` appears in the lockfile.
 
 ## Fees (validators, not just UI)
 
-- Every spend of **our** validators: at least **2 ADA** to the service address (on top of the listing or offer). `paid_to_key` is `>=`, so a bulk tx that pays **10 ADA** still satisfies each spent script.
+- Every spend of **our** validators: at least **2 ADA** to the service address (on top of the listing or offer), in an output with no datum. A bulk tx that pays **10 ADA** still satisfies each spent script. A royalty or seller output to the same key does not.
 - Single-asset list, buy, offer, unlist, migrate, update, accept/reject/cancel: **2 ADA** Aggro service fee.
 - Cart and bulk (2–10 assets): **10 ADA** Aggro service fee. Cap is **10** assets per signed transaction.
 - Royalties: **Collection royalties** to the collection registry owner. `0` or missing is none.

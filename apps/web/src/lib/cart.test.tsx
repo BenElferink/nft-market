@@ -112,11 +112,11 @@ describe("cart breakdown", () => {
     await addToCart([alpha, relic]);
     const preview = screen.getByTestId("fee-breakdown");
     expect(preview).toHaveTextContent("Sellers");
-    expect(preview).toHaveTextContent("₳137.5");
+    expect(preview).toHaveTextContent("₳138.6");
     expect(preview).toHaveTextContent("Collections royalties");
-    expect(preview).toHaveTextContent("₳5.5");
+    expect(preview).toHaveTextContent("₳4.4");
     expect(preview).not.toHaveTextContent("₳83.6");
-    expect(preview).not.toHaveTextContent("₳4.4");
+    expect(preview).not.toHaveTextContent("₳5.5");
     expect(preview).not.toHaveTextContent("Seller 1% tax");
     expect(preview).toHaveTextContent("₳10");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳153");

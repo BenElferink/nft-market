@@ -59,7 +59,7 @@ test.describe("chrome geometry", () => {
     await expect(page.getByTestId("wallet-button")).toHaveCSS("border-radius", themeRadius);
     await expect(page.getByRole("radio", { name: "Dark" })).toHaveCSS("background-color", cardano);
     await waitForLiveListings(page);
-    await page.getByTestId("listing-card").first().getByTestId("add-to-cart").click();
+    await page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByTestId("add-to-cart").click();
     await expect(page.locator("header").getByRole("button", { name: /cart, 1 items/i }).locator("span").last())
       .toHaveCSS("background-color", cardano);
   });

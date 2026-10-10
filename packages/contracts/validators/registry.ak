@@ -79,6 +79,9 @@ validator registry(service: VerificationKeyHash) {
           list.all(
             self.inputs,
             fn(input) { assets.quantity_of(input.output.value, policy_id, name) == 0 },
+          ) && list.all(
+            self.reference_inputs,
+            fn(input) { assets.quantity_of(input.output.value, policy_id, name) == 0 },
           )
         signed_by(self, service) && bps_ok(royalty_bps) && token_only && unseen && continuing(
           self,
@@ -101,7 +104,7 @@ validator registry(service: VerificationKeyHash) {
   ) {
     expect Some(current) = datum
     expect bps_ok(current.royalty_bps)
-    let service_ok = fees.paid_to_key(self.outputs, service, fees.tx_service_fee)
+    let service_ok = fees.service_paid(self.outputs, service)
     let registry_hash = policy_of_own(self, own_ref)
     when redeemer is {
       Update { royalty_bps, metadata_hash } ->

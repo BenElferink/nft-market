@@ -56,4 +56,41 @@ describe("collection signature", () => {
       }),
     ).toBe(false);
   });
+
+  it("rejects a payment key on an address that only copies the owner stake", () => {
+    const ownerKeys = generateKeyPairSync("ed25519");
+    const attackerKeys = generateKeyPairSync("ed25519");
+    const ownerPub = new Uint8Array(ownerKeys.publicKey.export({ type: "spki", format: "der" }).subarray(-32));
+    const attackerPub = new Uint8Array(
+      attackerKeys.publicKey.export({ type: "spki", format: "der" }).subarray(-32),
+    );
+    const owner = stakeAddressForKeyHash(bytesToHex(blake2b224(ownerPub)));
+    expect(owner).toBeTruthy();
+    const message = collectionResyncMessage("cardano", "ab".repeat(28));
+    const payload = new TextEncoder().encode(message);
+    const addressBytes = new Uint8Array(57);
+    addressBytes[0] = 0x01;
+    addressBytes.set(blake2b224(attackerPub), 1);
+    addressBytes.set(blake2b224(ownerPub), 29);
+    const protectedBytes = encodeCbor(new Map<CborValue, CborValue>([["address", addressBytes]]));
+    const structure = encodeCbor(["Signature1", protectedBytes, new Uint8Array(), payload]);
+    const signature = new Uint8Array(sign(null, structure, attackerKeys.privateKey));
+    const key = encodeCbor(
+      new Map<CborValue, CborValue>([
+        [1, 1],
+        [3, -8],
+        [-1, 6],
+        [-2, attackerPub],
+      ]),
+    );
+    const cose = encodeCbor([protectedBytes, new Map(), payload, signature]);
+    expect(
+      verifyCollectionSignature({
+        message,
+        signatureHex: bytesToHex(cose),
+        keyHex: bytesToHex(key),
+        ownerStakeKey: owner!,
+      }),
+    ).toBe(false);
+  });
 });

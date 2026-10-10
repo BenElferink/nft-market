@@ -47,8 +47,8 @@ describe("ListingCard", () => {
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByText("₳42")).toBeInTheDocument();
     expect(screen.getByTestId("listed-ago")).toHaveTextContent(/ago$/);
-    expect(screen.getByRole("link", { name: "Buy" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /add to cart/i })).toBeDisabled();
     expect(screen.queryByText("Migrate")).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Hero" })).toHaveAttribute(
       "src",
@@ -125,7 +125,7 @@ describe("ListingCard", () => {
       <ToastProvider>
         <MockWalletSession address="addr_test" chain="cardano">
           <CartProvider>
-            <ListingCard listing={listing} showMigrate />
+            <ListingCard listing={{ ...listing, venue: "cnftio" }} showMigrate />
           </CartProvider>
         </MockWalletSession>
       </ToastProvider>,
@@ -161,13 +161,13 @@ describe("ListingCard", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={listing} onBuy={onBuy} />
+          <ListingCard listing={{ ...listing, venue: "cnftio" }} onBuy={onBuy} />
         </CartProvider>
       </ToastProvider>,
     );
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
-    expect(onBuy).toHaveBeenCalledWith(listing);
+    expect(onBuy).toHaveBeenCalledWith(expect.objectContaining({ venue: "cnftio", id: listing.id }));
     expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
   });
 
@@ -188,7 +188,7 @@ describe("ListingCard", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={{ ...listing, name: "   ", priceLovelace: "1" }} />
+          <ListingCard listing={{ ...listing, venue: "cnftio", name: "   ", priceLovelace: "1" }} />
         </CartProvider>
       </ToastProvider>,
     );

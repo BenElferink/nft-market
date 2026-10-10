@@ -38,7 +38,7 @@ Every dependency that is not this repo. Default production uses the **bold** row
 | **GitHub** (`benelferink/nft-market`, private)          | Yes, for CI and Vercel git deploys        | SourceHut, GitLab, local zip uploads | Vercel + Actions expect GitHub; private keeps scripts and env discussion off the public internet |
 | **Vercel** (Next.js, **Node** runtime, Pro recommended) | Yes for the storefront | The indexer runs on GKE | App Router, wallet, and tx routes. Indexer crons and queues are on GKE |
 | **GKE Autopilot** | Yes for Postgres and both indexers | — | [gke.md](./gke.md) |
-| **Node 20** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
+| **Node 22** + **pnpm 10.17.1**                          | Yes                                       | npm/yarn                             | Lockfile and `packageManager` field are pnpm                                                     |
 
 Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`) as Kubernetes CronJobs. Between those fires, **`chain-start`** and **`market-start`** fillers keep the pipelines moving via the Postgres `indexer_jobs` table.
 
@@ -101,9 +101,9 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `DATABASE_URL` | Public PgBouncer URL. See [gke.md](./gke.md) |
 | `DATABASE_SSL_CA` | CloudNativePG CA. No `DATABASE_SSL_SERVERNAME` on Vercel |
 | `PG_POOL_MAX` | `1` |
-| `PG_STATEMENT_TIMEOUT_MS` | `15000` on Vercel only. Do not set this on the indexer workers |
+| `PG_STATEMENT_TIMEOUT_MS` | `15000` on Vercel only. The storefront applies it inside each query. The pooler also sets it on server release. Do not set this on the indexer workers |
 | `NEXT_PUBLIC_SITE_URL` | Canonical origin, `https://aggro.pro` |
-| `CRON_SECRET` | Long random string. **Required on mainnet** for any leftover bearer checks |
+| `CRON_SECRET` | Unused. Indexer crons run on GKE and no route reads this value |
 | `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios. Required on the GKE workers for block discovery |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
 Do **not** set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
