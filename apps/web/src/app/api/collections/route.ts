@@ -3,8 +3,11 @@ import { loadCollections, loadCollectionsByPolicyIds } from "@aggro/indexer";
 
 export const runtime = "nodejs";
 
-export async function GET() {
-  return NextResponse.json(await loadCollections());
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const requested = Number(url.searchParams.get("limit") ?? "200");
+  const limit = Number.isFinite(requested) ? Math.min(Math.max(Math.floor(requested), 1), 500) : 200;
+  return NextResponse.json(await loadCollections(limit));
 }
 
 export async function POST(req: Request) {

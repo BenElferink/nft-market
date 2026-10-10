@@ -7,7 +7,7 @@ import { listingsForSitemap } from "@/lib/catalog-shell";
 export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [collections, listings] = await Promise.all([loadCollections(), loadRecentListings(2_000)]);
+  const [collections, listings] = await Promise.all([loadCollections(2_000), loadRecentListings(2_000)]);
   const origin = await siteOrigin();
   const now = new Date();
   return [

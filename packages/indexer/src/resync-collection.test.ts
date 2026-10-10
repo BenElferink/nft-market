@@ -62,7 +62,7 @@ describe("prepareCollectionResync", () => {
       expect.any(Number),
       policyId,
       expect.any(Number),
-      true,
+      false,
     );
   });
 

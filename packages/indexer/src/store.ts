@@ -191,18 +191,18 @@ function uniqueCollectionIds(policyIds: readonly string[], chain?: ChainId): str
   ];
 }
 
-export async function loadCollections(): Promise<CollectionRecord[]> {
-  const rows = await loadCollectionRows();
+export async function loadCollections(limit = 500): Promise<CollectionRecord[]> {
+  const rows = await loadCollectionRows(limit);
   return rows.filter(collectionHasNfts);
 }
 
-async function loadCollectionRows(): Promise<CollectionRecord[]> {
+async function loadCollectionRows(limit = 500): Promise<CollectionRecord[]> {
   if (usesSeedCatalog()) return (await loadCatalog()).collections;
   try {
-    return await fetchCollectionCatalog();
+    return await fetchCollectionCatalog(limit);
   } catch {
     try {
-      return await fetchCollections();
+      return await fetchCollections(limit);
     } catch {
       return [];
     }

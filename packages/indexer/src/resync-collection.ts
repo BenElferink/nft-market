@@ -80,7 +80,7 @@ export async function prepareCollectionResync(
   const runId = await ensureChainRunForResync(desk);
   if (!runId) return { ok: false, error: "chain indexer unavailable", status: 503 };
   const shard = policyShard(local);
-  const claimed = await claimPolicySync(desk, shard, local, Date.now(), true);
+  const claimed = await claimPolicySync(desk, shard, local, Date.now(), false);
   if (!claimed) {
     return { ok: false, error: "could not claim policy shard", status: 409 };
   }
@@ -95,5 +95,5 @@ export async function prepareCollectionResync(
     forceRefresh: true,
     resyncMarket: true,
   };
-  return { ok: true, job, idempotencyKey: `resync:${desk}:${local}:${Date.now()}` };
+  return { ok: true, job, idempotencyKey: `resync:${desk}:${local}` };
 }

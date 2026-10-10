@@ -180,10 +180,16 @@ export async function fetchCollectionsByPolicyPrefix(
   return result.rows.map(recordFromRow).filter((row) => resolveChain(row.chain) === desk).slice(0, limit);
 }
 
-export async function fetchCollections(): Promise<CollectionRecord[]> {
+export async function fetchCollections(limit = 500): Promise<CollectionRecord[]> {
   if (!databaseConfigured()) return [];
+  const capped = Math.min(Math.max(Math.floor(limit), 1), 2_000);
   const result = await query<CollectionRow>(
-    `SELECT chain, policy_id, catalog_window, updated_at, body FROM collections`,
+    `SELECT chain, policy_id, catalog_window, updated_at, body
+     FROM collections
+     WHERE nft_count > 0
+     ORDER BY policy_id
+     LIMIT $1`,
+    [capped],
   );
   return result.rows.map(recordFromRow);
 }
@@ -197,8 +203,8 @@ export async function fetchCollectionsWithIndexedAssets(): Promise<CollectionRec
   return result.rows.map(recordFromRow);
 }
 
-export async function fetchCollectionCatalog(): Promise<CollectionRecord[]> {
-  return fetchCollections();
+export async function fetchCollectionCatalog(limit = 500): Promise<CollectionRecord[]> {
+  return fetchCollections(limit);
 }
 
 export async function fetchCollectionsByIds(policyIds: string[], chain?: ChainId): Promise<CollectionRecord[]> {
