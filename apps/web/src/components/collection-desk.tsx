@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
-import { matchesVenue } from "@aggro/types";
+import { matchesVenue, SERVICE_STAKE_KEY } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import {
   acceptOfferIntent,
@@ -11,7 +11,6 @@ import {
   collectionRoyalty,
   formatAda,
   policyRoyalty,
-  rejectOfferIntent,
 } from "@aggro/tx";
 import {
   collectionMediaLocked,
@@ -44,8 +43,9 @@ import { FilterButton, FilterDrawer } from "@/components/filter-drawer";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForCollection } from "@/lib/offers";
 import { useWalletSession } from "@/components/wallet-session";
+import { stakeAddressFrom } from "@/lib/cardano-address";
 
-type OfferAction = "accept" | "reject" | "cancel";
+type OfferAction = "accept" | "cancel";
 type Pending =
   | { kind: "offer"; action: OfferAction; offer: Offer }
   | { kind: "buy"; listing: Listing };
@@ -59,7 +59,6 @@ function aggroAsk(listing?: Listing): Listing | undefined {
 function confirmLabel(pending: Pending): string {
   if (pending.kind === "buy") return "Confirm buy";
   if (pending.action === "accept") return "Confirm accept";
-  if (pending.action === "reject") return "Confirm reject";
   return "Confirm cancel";
 }
 
@@ -118,9 +117,7 @@ export function CollectionDesk({
           royalty,
           listing: aggroAsk(fillListing),
         })
-      : pending.action === "reject"
-        ? rejectOfferIntent(pending.offer, { listing: aggroAsk(fillListing) })
-        : cancelOfferIntent(pending.offer)
+      : cancelOfferIntent(pending.offer)
     : null;
 
   return (
@@ -196,6 +193,7 @@ export function CollectionDesk({
               initial={{
                 title: collection.title,
                 description: collection.description,
+                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? SERVICE_STAKE_KEY,
                 ownerAddress: collection.ownerAddress,
                 royaltyBps: collection.royaltyBps ?? 0,
                 logo: ownerCollectionMedia(collection.logo),
@@ -305,11 +303,6 @@ export function CollectionDesk({
                       onAccept={
                         canFill
                           ? () => setPending({ kind: "offer", action: "accept", offer })
-                          : undefined
-                      }
-                      onReject={
-                        canFill
-                          ? () => setPending({ kind: "offer", action: "reject", offer })
                           : undefined
                       }
                       onCancel={

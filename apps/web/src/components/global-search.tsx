@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { isHexIdQuery, mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
 import { useCatalogView } from "@/lib/catalog-view";
 
@@ -57,26 +58,29 @@ export function GlobalSearch({
 
   return (
     <div ref={rootRef} className={className}>
-      <input
-        type="search"
-        data-testid="global-search"
-        className="search-field"
-        placeholder="Search collections and assets"
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            setOpen(false);
-            (event.target as HTMLInputElement).blur();
-          }
-        }}
-        aria-label="Search collections and assets"
-        autoComplete="off"
-      />
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+        <input
+          type="search"
+          data-testid="global-search"
+          className="search-field pl-10"
+          placeholder="Search collections and assets"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setOpen(false);
+              (event.target as HTMLInputElement).blur();
+            }
+          }}
+          aria-label="Search collections and assets"
+          autoComplete="off"
+        />
+      </div>
       {show ? (
         <ul
           data-testid="global-search-results"

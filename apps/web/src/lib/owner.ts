@@ -1,4 +1,4 @@
-import { SERVICE_ADDRESS } from "@aggro/types";
+import { SERVICE_STAKE_KEY } from "@aggro/types";
 import {
   identityFromAddresses,
   identitySameAccount,
@@ -7,13 +7,13 @@ import {
 
 export function isCollectionOwner(
   connected: string | null | undefined | WalletIdentity,
-  ownerAddress: string,
+  ownerStakeKey: string,
 ): boolean {
   if (!connected) return false;
   const identity = typeof connected === "string" ? identityFromAddresses({ address: connected }) : connected;
-  return identitySameAccount(identity, ownerAddress);
+  return identitySameAccount(identity, ownerStakeKey);
 }
 
-export function ownerHint(ownerAddress: string = SERVICE_ADDRESS): string {
-  return `Only ${ownerAddress.slice(0, 10)}…${ownerAddress.slice(-6)} can submit this form.`;
+export function ownerHint(ownerStakeKey: string = SERVICE_STAKE_KEY): string {
+  return `Only ${ownerStakeKey.slice(0, 10)}…${ownerStakeKey.slice(-6)} can submit this form.`;
 }

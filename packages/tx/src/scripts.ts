@@ -107,7 +107,11 @@ function appliedScripts() {
   const serviceBytes = KeyHash.toBytes(serviceKey);
   appliedCache.serviceKey = serviceKey;
   appliedCache.ask = apply(compiled("ask.ask.spend"), [serviceBytes]);
-  appliedCache.bid = apply(compiled("bid.bid.spend"), [serviceBytes]);
+  const askHash = ScriptHash.fromScript(appliedCache.ask);
+  appliedCache.bid = apply(compiled("bid.bid.spend"), [
+    serviceBytes,
+    ScriptHash.toBytes(askHash),
+  ]);
   appliedCache.registry = apply(compiled("registry.registry.spend"), [serviceBytes]);
   return appliedCache;
 }

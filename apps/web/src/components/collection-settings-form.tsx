@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ChainId } from "@aggro/types";
-import { DEFAULT_COLLECTION_TWITTER, SERVICE_ADDRESS, collectionApiPath, xUsername } from "@aggro/types";
+import { DEFAULT_COLLECTION_TWITTER, SERVICE_STAKE_KEY, collectionApiPath, xUsername } from "@aggro/types";
 import { OwnerGate } from "@/components/owner-gate";
 import { Drawer } from "@/components/drawer";
 import { useWalletSession } from "@/components/wallet-session";
@@ -10,6 +10,7 @@ import { useWalletSession } from "@/components/wallet-session";
 type SettingsState = {
   title: string;
   description: string;
+  ownerStakeKey: string;
   ownerAddress: string;
   royaltyBps: number;
   logo: string;
@@ -115,7 +116,7 @@ export function CollectionSettingsForm({
   }
 
   return (
-    <OwnerGate ownerAddress={state.ownerAddress || SERVICE_ADDRESS} twitter={state.twitter}>
+    <OwnerGate ownerStakeKey={state.ownerStakeKey || SERVICE_STAKE_KEY} twitter={state.twitter}>
       <form data-testid="collection-settings" className="space-y-4" onSubmit={onSubmit}>
         <Field label="Title" value={state.title} onChange={(title) => setState({ ...state, title })} />
         <label className="block text-sm">
@@ -129,7 +130,12 @@ export function CollectionSettingsForm({
           />
         </label>
         <Field
-          label="Owner address"
+          label="Owner stake key"
+          value={state.ownerStakeKey}
+          onChange={(ownerStakeKey) => setState({ ...state, ownerStakeKey })}
+        />
+        <Field
+          label="Royalty payment address"
           value={state.ownerAddress}
           onChange={(ownerAddress) => setState({ ...state, ownerAddress })}
         />

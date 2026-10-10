@@ -393,6 +393,9 @@ export function rejectOfferIntent(
   offer: Offer,
   opts?: { listing?: Listing },
 ): TxIntent {
+  if (offer.kind === "collection") {
+    throw new Error("collection offers can be accepted or canceled, not rejected");
+  }
   const amount = BigInt(offer.amountLovelace);
   if (amount <= 0n) {
     throw new Error("offer amount must be positive");

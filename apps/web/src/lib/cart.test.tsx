@@ -240,13 +240,10 @@ describe("cart breakdown", () => {
   it("keeps listings when checkout fails", async () => {
     await addToCart([alpha], "addr_buyer", async () => ({ status: "error", message: "Checkout failed" }));
     fireEvent.click(screen.getByTestId("cart-sign"));
-    await waitFor(() =>
-      expect(screen.getAllByTestId("toast").some((node) => /checkout failed/i.test(node.textContent ?? ""))).toBe(
-        true,
-      ),
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Checkout failed");
     expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /cart, 1 items/i })).toBeInTheDocument();
+    expect(screen.getByTestId("cart-sign")).toBeInTheDocument();
+    expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
   });
 
   it("does not show a breakdown on an empty cart", async () => {
@@ -255,6 +252,7 @@ describe("cart breakdown", () => {
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
     expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument();
     expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     expect(screen.getByRole("button", { name: "Cart" })).toHaveClass("btn-ghost");
     expect(screen.queryByText("1")).not.toBeInTheDocument();
   });

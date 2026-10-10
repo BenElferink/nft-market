@@ -1,5 +1,6 @@
 use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
+use aggro/asks.{AskDatum}
 use aggro/assets as aggro_assets
 use aggro/fees
 use cardano/assets.{PolicyId}
@@ -7,13 +8,6 @@ use cardano/assets
 use cardano/script_context.{ScriptContext}
 use cardano/transaction.{
   InlineDatum, Input, OutputReference, Transaction,
-}
-
-pub type AskDatum {
-  seller: VerificationKeyHash,
-  policy_id: PolicyId,
-  asset_name: ByteArray,
-  price: Int,
 }
 
 pub type AskRedeemer {

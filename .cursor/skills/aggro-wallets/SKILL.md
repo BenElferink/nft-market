@@ -42,6 +42,24 @@ Offer **place** blocks `identitySameAccount` with the listing seller (cannot bid
 
 `MockWalletSession` must pass `addresses` (and `stakeAddress` when needed) to test spend vs same-stake view. A single `address` is only the change key.
 
+## Change verification
+
+- Trace wallet behavior from connector events and CIP-30 address retrieval
+  through normalization, identity predicates, route/holdings lookup, UI
+  eligibility, server validation, and signing. Find all callers before changing
+  an identity helper or wallet-session contract.
+- Test a payment address in the connected set, a same-stake sibling outside
+  the set, an enterprise address with no stake, a stake-page route, disconnect,
+  and unavailable/malformed address data where relevant. Verify that view
+  ownership never grants spend authority.
+- Review network/chain matching, address parsing, request bounds, personal data
+  exposure, and logging for wallet or holdings changes. Use mock sessions and
+  test data; never request or log seed phrases, signing keys, or production
+  signatures.
+- Update wallet-flow documentation and user-facing ownership explanations when
+  predicates or routes change. Run the focused address/identity/session tests
+  plus affected web and package checks.
+
 ## Other Cardano layers
 
 CIP-30 is Cardano-only. Midnight and future layers need native connectors when live. See [aggro-utxo](../aggro-utxo/SKILL.md).

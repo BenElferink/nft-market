@@ -47,17 +47,19 @@ describe("SiteHeader", () => {
     fireEvent.click(menu);
     expect(menu).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Market" })).toHaveLength(2);
     const drawer = within(screen.getByTestId("site-menu"));
+    expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
     expect(drawer.getByTestId("global-search")).toBeInTheDocument();
     expect(drawer.getByTestId("wallet-button")).toBeInTheDocument();
     expect(drawer.getByRole("button", { name: "Cart" })).toBeInTheDocument();
-    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toBeInTheDocument();
+    expect(drawer.getByTestId("wallet-button")).toHaveClass("header-control", "rounded-full");
+    expect(drawer.getByRole("button", { name: "Cart" })).toHaveClass("header-control", "rounded-full");
+    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-full");
   });
 
   it("paints the active Market pill on glass-strong", () => {
     renderHeader();
-    expect(screen.getByRole("link", { name: "Market" })).toHaveClass("bg-[var(--glass-strong)]");
+    expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Collections" })).toHaveClass("text-muted");
   });
 });

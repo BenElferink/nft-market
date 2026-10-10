@@ -11,11 +11,8 @@ test.describe("responsive chrome", () => {
     await expect(header.getByRole("button", { name: /^cart$/i })).toHaveCount(0);
     await expect(header.getByTestId("global-search")).not.toBeVisible();
     await header.getByRole("button", { name: "Menu" }).click();
-    await expect(header.getByRole("button", { name: "Menu" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
     const menu = page.getByTestId("site-menu");
+    await expect(menu).toBeVisible();
     await expect(menu.getByRole("link", { name: "Market" })).toBeVisible();
     await expect(menu.getByRole("link", { name: "Collections" })).toBeVisible();
     await expect(menu.getByTestId("global-search")).toBeVisible();
@@ -25,6 +22,7 @@ test.describe("responsive chrome", () => {
     const headerBox = await header.boundingBox();
     expect(headerBox?.width).toBeLessThanOrEqual(320);
     expect(headerBox?.height).toBeLessThan(72);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     const searchBox = await menu.getByTestId("global-search").boundingBox();
     expect(searchBox?.width).toBeLessThan(320);
   });
@@ -43,6 +41,27 @@ test.describe("responsive chrome", () => {
     expect(bannerBox!.y).toBeLessThan(statsBox!.y);
     await expect(page.getByTestId("top-sold")).toBeVisible();
     await expect(page.getByTestId("listing-card").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
+  test("320px activity drawer keeps larger chips inside each row", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await openDesign(page, "/");
+    await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByTestId("site-menu").getByTestId("activity-toggle").click();
+    const drawer = page.getByTestId("activity-drawer");
+    await expect(drawer).toBeVisible();
+    const row = drawer.getByTestId("activity-row").first();
+    const chip = row.locator(".activity-chips .chip").first();
+    await expect(chip).toHaveCSS("font-size", "12px");
+    const widths = await row.evaluate((el) => ({
+      row: el.clientWidth,
+      content: el.scrollWidth,
+      right: el.getBoundingClientRect().right,
+      chipRight: el.querySelector(".activity-chips")?.getBoundingClientRect().right ?? 0,
+    }));
+    expect(widths.content).toBeLessThanOrEqual(widths.row);
+    expect(widths.chipRight).toBeLessThanOrEqual(widths.right);
   });
 
   test("768px still uses the burger and keeps only the wordmark in the bar", async ({

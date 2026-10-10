@@ -63,7 +63,7 @@ export function CollectionQuotes({
   volumeLovelace,
 }: {
   collection: CollectionRecord;
-  size?: "header" | "card";
+  size?: "header" | "card" | "market";
   showFloor?: boolean;
   showAssets?: boolean;
   showRoyalty?: boolean;
@@ -73,6 +73,7 @@ export function CollectionQuotes({
   const volume = volumeLovelace ?? collection.volumeLovelace;
   const volumeLive = positiveLovelace(volume);
   const header = size === "header";
+  const market = size === "market";
   const cip68 = collection.metadataStandard === "cip-68";
   const nfts = catalogNftCount(collection);
   const onChain = collection.onChainAssetCount ?? (cip68 ? nfts * 2 : nfts);
@@ -89,16 +90,22 @@ export function CollectionQuotes({
         : "grid-cols-1";
   const box = header
     ? "glass flex min-w-[10rem] flex-1 basis-[10rem] items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2.5"
-    : "glass flex min-w-0 flex-col overflow-hidden rounded-lg px-1.5 py-1.5";
+    : market
+      ? "flex min-w-0 flex-col justify-center"
+      : "glass flex min-w-0 flex-col overflow-hidden rounded-lg px-1.5 py-1.5";
   const label = header
     ? "shrink-0 truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-muted"
-    : "text-[10px] font-semibold uppercase leading-none text-muted";
+    : market
+      ? "market-quote-label"
+      : "text-[10px] font-semibold uppercase leading-none text-muted";
   const value = header
     ? "min-w-0 flex-1 text-right text-sm font-medium tabular"
     : "mt-0.5 text-xs font-medium tabular";
   const valueRow = header
     ? "flex min-w-0 flex-1 items-baseline justify-end gap-x-1 text-sm font-medium tabular"
-    : "mt-0.5 flex items-baseline gap-x-1 text-xs font-medium tabular";
+    : market
+      ? "market-quote-value flex items-baseline gap-x-1 tabular"
+      : "mt-0.5 flex items-baseline gap-x-1 text-xs font-medium tabular";
   const floor =
     positiveLovelace(collection.floorLovelace) && collection.floorLovelace
       ? formatAda(collection.floorLovelace, collection.chain)
@@ -118,13 +125,37 @@ export function CollectionQuotes({
       : collection.policyLocked
         ? "Locked"
         : "Open";
+  const floorQuote = showFloor ? (
+    <div className={market ? "market-quote" : box} data-quote="floor">
+      <p className={label}>Floor</p>
+      <QuoteLine title={floor} className={valueRow}>
+        <span className="min-w-0 truncate">{floor}</span>
+        {header && positiveLovelace(collection.floorLovelace) ? (
+          <UsdHint lovelace={collection.floorLovelace} size="sm" />
+        ) : null}
+      </QuoteLine>
+    </div>
+  ) : null;
+  const volumeQuote = (
+    <div className={market ? "market-quote" : box} data-quote="volume">
+      <p className={label}>Volume</p>
+      <QuoteLine title={volumeText} className={valueRow}>
+        <span className="min-w-0 truncate">{volumeText}</span>
+        {header && volumeLive && volume ? (
+          <UsdHint lovelace={volume} size="sm" />
+        ) : null}
+      </QuoteLine>
+    </div>
+  );
 
   return (
     <div
       className={
         header
           ? "flex w-full min-w-0 flex-wrap items-stretch justify-between gap-2"
-          : `grid w-full min-w-0 ${cols} gap-1.5`
+          : market
+            ? `market-quotes grid w-full min-w-0 ${cols} items-center gap-0`
+            : `grid w-full min-w-0 ${cols} gap-1.5`
       }
       data-testid="collection-quotes"
     >
@@ -136,26 +167,17 @@ export function CollectionQuotes({
           </QuoteLine>
         </div>
       ) : null}
-      {showFloor ? (
-        <div className={box} data-quote="floor">
-          <p className={label}>Floor</p>
-          <QuoteLine title={floor} className={valueRow}>
-            <span className="min-w-0 truncate">{floor}</span>
-            {header && positiveLovelace(collection.floorLovelace) ? (
-              <UsdHint lovelace={collection.floorLovelace} size="sm" />
-            ) : null}
-          </QuoteLine>
-        </div>
-      ) : null}
-      <div className={box} data-quote="volume">
-        <p className={label}>Volume</p>
-        <QuoteLine title={volumeText} className={valueRow}>
-          <span className="min-w-0 truncate">{volumeText}</span>
-          {header && volumeLive && volume ? (
-            <UsdHint lovelace={volume} size="sm" />
-          ) : null}
-        </QuoteLine>
-      </div>
+      {market ? (
+        <>
+          {volumeQuote}
+          {floorQuote}
+        </>
+      ) : (
+        <>
+          {floorQuote}
+          {volumeQuote}
+        </>
+      )}
       {showRoyalty ? (
         <div className={box} data-quote="royalty">
           <p className={label}>Royalty</p>

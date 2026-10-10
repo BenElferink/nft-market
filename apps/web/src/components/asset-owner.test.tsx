@@ -2,6 +2,7 @@ import { SERVICE_ADDRESS } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { AssetOwner } from "./asset-owner";
+import { stakeAddressFrom } from "@/lib/cardano-address";
 
 const owner = SERVICE_ADDRESS;
 const live =
@@ -14,7 +15,7 @@ afterEach(() => {
 });
 
 describe("AssetOwner", () => {
-  it("shows the indexed seller and stake, then replaces them with the live holder", async () => {
+  it("shows the indexed seller stake, then replaces it with the live holder stake", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -23,12 +24,12 @@ describe("AssetOwner", () => {
       }),
     );
     render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
-    expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", owner);
-    expect(screen.getByTestId("asset-stake")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", live));
-    expect(screen.getByTestId("asset-stake")).toHaveAttribute(
-      "title",
-      "stake1u9liveholder000000000000000000000000000000000000000000",
+    expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", stakeAddressFrom(owner));
+    await waitFor(() =>
+      expect(screen.getByTestId("asset-owner")).toHaveAttribute(
+        "title",
+        "stake1u9liveholder000000000000000000000000000000000000000000",
+      ),
     );
   });
 });

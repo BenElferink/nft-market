@@ -72,17 +72,24 @@ function encodeBech32(hrp: string, bytes: Uint8Array): string {
 export function sellerStakeOf(seller?: string): string | undefined {
   const value = seller?.trim();
   if (!value || value === "unknown") return undefined;
-  if (value.startsWith("stake1") || value.startsWith("stake_test1")) return value.toLowerCase();
+  const lowerValue = value.toLowerCase();
+  if (lowerValue.startsWith("stake1") || lowerValue.startsWith("stake_test1")) {
+    const decodedStake = decodeBech32(value);
+    return decodedStake?.bytes[0] != null && (decodedStake.bytes[0]! >> 4) === 14
+      ? lowerValue
+      : undefined;
+  }
   const decoded = decodeBech32(value);
   if (!decoded || decoded.bytes.length < 1) return undefined;
   const header = decoded.bytes[0]!;
   const type = header >> 4;
   const network = header & 0x0f;
-  if (type >= 14) return encodeBech32(network === 0 ? "stake_test" : "stake", decoded.bytes);
-  if (type > 3 || decoded.bytes.length < 57) return undefined;
-  const stakeIsScript = type === 2 || type === 3;
+  if (type >= 14) {
+    return type === 14 ? encodeBech32(network === 0 ? "stake_test" : "stake", decoded.bytes) : undefined;
+  }
+  if (type !== 0 || decoded.bytes.length < 57) return undefined;
   const stakeBytes = new Uint8Array(29);
-  stakeBytes[0] = ((stakeIsScript ? 15 : 14) << 4) | network;
+  stakeBytes[0] = (14 << 4) | network;
   stakeBytes.set(decoded.bytes.subarray(29, 57), 1);
   const stakeHrp = decoded.hrp.includes("test") || network === 0 ? "stake_test" : "stake";
   return encodeBech32(stakeHrp, stakeBytes);

@@ -49,7 +49,7 @@ describe("HomePageFeeds", () => {
     fireEvent.click(screen.getByTestId("home-collections-filters-open"));
     expect(screen.getByRole("radio", { name: "7d" })).toHaveAttribute("aria-checked", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     fireEvent.click(screen.getByTestId("listing-filters-open"));
     expect(screen.queryByRole("radio", { name: "7d" })).not.toBeInTheDocument();
 

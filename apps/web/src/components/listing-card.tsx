@@ -33,7 +33,7 @@ export function ListingCard({
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
 
   return (
-    <article data-testid="listing-card" className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl">
+    <article data-testid="listing-card" className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl">
       <Link href={href} className="relative block">
         <MediaWell>
           <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} />

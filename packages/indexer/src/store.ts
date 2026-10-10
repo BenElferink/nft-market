@@ -358,15 +358,19 @@ export async function loadLatestMintImage(policyId: string, chain?: ChainId): Pr
 }
 
 export async function loadWalletListings(address: string): Promise<Listing[]> {
+  const stake = sellerStakeOf(address);
   if (usesSeedCatalog()) {
-    return (await loadCatalog()).listings;
+    const listings = (await loadCatalog()).listings;
+    return stake ? listings.filter((listing) => sellerStakeOf(listing.seller) === stake) : listings;
   }
-  const [bySeller, byStake] = await Promise.all([
-    fetchListingsBySeller(address),
-    fetchListingsByStake(sellerStakeOf(address) ?? address),
-  ]);
+  if (stake) {
+    return (await fetchListingsByStake(stake)).filter(
+      (listing) => isCatalogNft(listing.asset) && sellerStakeOf(listing.seller) === stake,
+    );
+  }
+  const bySeller = await fetchListingsBySeller(address);
   const map = new Map<string, Listing>();
-  for (const listing of [...bySeller, ...byStake]) {
+  for (const listing of bySeller) {
     if (isCatalogNft(listing.asset)) map.set(listing.id, listing);
   }
   return [...map.values()];

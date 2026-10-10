@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { chainFromAddress, chainFromSegment } from "@aggro/types";
 import { sanitizeAddress } from "@/lib/sanitize";
 import { loadWalletHoldings } from "@/lib/wallet-holdings";
+import { stakeAddressFrom } from "@/lib/cardano-address";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,9 @@ export async function GET(request: Request, ctx: { params: Promise<{ chain: stri
   }
   if (chainFromAddress(address) !== chain) {
     return NextResponse.json({ error: "Address does not belong to this chain." }, { status: 400 });
+  }
+  if (chain === "cardano" && stakeAddressFrom(address)?.toLowerCase() !== address.toLowerCase()) {
+    return NextResponse.json({ error: "Use the wallet stake key." }, { status: 400 });
   }
   if (chain !== "cardano") {
     return NextResponse.json({

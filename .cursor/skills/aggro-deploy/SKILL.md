@@ -71,3 +71,20 @@ Crons enqueue `{ type: "chain-start" | "market-start", cronFlow: true }`. **Ever
 On-demand jobs (collection-desk resync) omit `cronFlow`. Gate new pipeline writes with `if (job.cronFlow)`.
 
 Full table: [docs/deploy.md §5 — Cron flow vs on-demand queue jobs](../../../docs/deploy.md).
+
+## Change verification and operational safety
+
+- Trace configuration changes across local examples, CI, Vercel, GKE
+  manifests/secrets, runtime consumers, and deployment/runbook documentation.
+  Verify which environment owns each variable; do not copy secrets into tracked
+  examples, command output, screenshots, or logs.
+- For build or runtime changes, run the relevant build/type/lint checks and
+  inspect the generated deployment configuration. For data or service changes,
+  verify both the storefront and worker side where applicable.
+- Review least privilege, secret exposure, network boundaries, TLS settings,
+  rollback/recovery steps, and whether a change alters production traffic.
+  Keep deploys, migrations, secret updates, and production mutations behind the
+  user's existing authorization; a code-change request alone is not permission
+  to perform a live operation.
+- Update operational docs and examples with changed behavior. Never claim a
+  deployment, smoke test, secret audit, or rollback check ran unless it did.

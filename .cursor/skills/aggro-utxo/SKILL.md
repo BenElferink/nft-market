@@ -19,3 +19,20 @@ Do not add a chain to `LIVE_CHAINS` until `UtxoChainPort`, a native connector, a
 `connectDrawerMode` → `cip30` | `chain-soon` | `native-soon`. `adaptersForChain` returns Cardano venue adapters or null. `cip30CanSignIntent` gates submit.
 
 Cardano identity (stake / CIP-30 payment set) stays in [aggro-wallets](../aggro-wallets/SKILL.md). Other layers implement `controlsPayment` / `sameAccount` on their own port.
+
+## Change verification
+
+- Trace a chain change through route parsing, entity-chain validation, chain
+  availability, connector selection, signing ports, adapters, and badges. Find
+  every caller of the changed chain contract before editing it.
+- Verify Cardano behavior and the relevant reserved/unsupported-chain behavior;
+  a reserved chain must fail clearly and must never silently fall back to
+  Cardano signing. If a chain becomes live, verify the indexer and transaction
+  path end to end before changing `LIVE_CHAINS`.
+- Add regression tests for route mismatch, unsupported connector/signing, and
+  any new live capability. Update [docs/cross-chain.md](../../../docs/cross-chain.md)
+  or other affected architecture guidance when the supported workflow changes.
+- Review wallet address and signing changes for identity confusion, incorrect
+  network selection, accidental transaction submission, and sensitive data in
+  logs. Run the scoped wallet/adapter tests and package checks described by the
+  repository `AGENTS.md`.

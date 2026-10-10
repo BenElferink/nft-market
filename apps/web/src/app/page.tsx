@@ -15,6 +15,7 @@ import { TopCollectionsDesk } from "@/components/top-collections-desk";
 import { HomeLiveListings } from "@/components/home-live-listings";
 import { HomePageFeeds } from "@/components/home-page-feeds";
 import { TopSoldDesk } from "@/components/top-sold-desk";
+
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
@@ -31,8 +32,14 @@ export default async function HomePage() {
   const collectionWindows = {
     1: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 1 }),
     7: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 7 }),
-    30: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 30 }),
-    90: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 90 }),
+    30: rankCollectionsBySales(collections, sales, {
+      limit: 10,
+      windowDays: 30,
+    }),
+    90: rankCollectionsBySales(collections, sales, {
+      limit: 10,
+      windowDays: 90,
+    }),
     ...catalog.topCollections,
   };
   const offerTvlLovelace =
@@ -57,7 +64,7 @@ export default async function HomePage() {
         <HeroVenueBanner />
 
         <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="glass rounded-xl px-3 py-2">
+          <div className="home-stat rounded-xl border px-3 py-2">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               24h volume
             </dt>
@@ -65,7 +72,9 @@ export default async function HomePage() {
               {formatAda(volume24hLovelace)}
             </dd>
           </div>
-          <div className="glass rounded-xl px-3 py-2">
+          <div
+            className="home-stat rounded-xl border px-3 py-2"
+          >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Offer TVL
             </dt>
@@ -73,7 +82,7 @@ export default async function HomePage() {
               {formatAda(offerTvlLovelace)}
             </dd>
           </div>
-          <div className="glass rounded-xl px-3 py-2">
+          <div className="home-stat rounded-xl border px-3 py-2">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Listings
             </dt>
@@ -81,7 +90,9 @@ export default async function HomePage() {
               {compactNumber(listingCount)}
             </dd>
           </div>
-          <div className="glass rounded-xl px-3 py-2">
+          <div
+            className="home-stat rounded-xl border px-3 py-2"
+          >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Collections
             </dt>

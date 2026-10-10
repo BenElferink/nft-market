@@ -41,6 +41,24 @@ Postgres is the catalog, CMS, media store, and job queue. `DATABASE_URL` on Verc
 5. Never commit `.monitor/*` backfill or watch output.
 6. Both pipelines stay scheduled. Do not turn market-indexer off.
 
+## Change verification
+
+- Trace the full job lifecycle for the affected behavior: producer/trigger,
+  persisted job, claim/lease, worker, database writes, retries or gap-fill,
+  completion state, and the UI/API that observes the result. Check both
+  scheduled and on-demand flows when they share code.
+- Exercise idempotency, duplicate delivery, retryable and terminal failure,
+  stale leases/cursors, and partial progress as applicable. Verify transaction
+  boundaries and `cronFlow` propagation for every new follow-on job.
+- For schema or query changes, inspect migration compatibility, constraints,
+  indexes, transaction scope, and production-sized query behavior. Update the
+  architecture/runbook docs when operational behavior changes. Respect the
+  existing prohibition on committed offline repair scripts and `.monitor/`
+  artifacts.
+- Run focused job/database tests and relevant package/type checks. Review
+  authorization of resync endpoints, input bounds, SQL parameterization, and
+  sensitive payloads in logs whenever the change crosses those boundaries.
+
 ## Related skills
 
 - [aggro-deploy](../../../.cursor/skills/aggro-deploy/SKILL.md) — Vercel storefront, GKE env, prod deploy

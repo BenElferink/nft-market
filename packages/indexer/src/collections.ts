@@ -1,6 +1,7 @@
 import {
   cip67Label,
   SERVICE_ADDRESS,
+  SERVICE_STAKE_KEY,
   DEFAULT_COLLECTION_TWITTER,
   collectionMediaLocked,
   defaultCollectionTitle,
@@ -14,10 +15,11 @@ import {
   type Sale,
 } from "@aggro/types";
 import type { Catalog } from "./seed.ts";
+import { sellerStakeOf } from "./stake.ts";
 
 export function cmsFields(record: CollectionRecord): Pick<
   CollectionRecord,
-  "title" | "description" | "logo" | "banner" | "socials" | "ownerAddress" | "royaltyBps"
+  "title" | "description" | "logo" | "banner" | "socials" | "ownerStakeKey" | "ownerAddress" | "royaltyBps"
 > {
   return {
     title: record.title,
@@ -25,6 +27,7 @@ export function cmsFields(record: CollectionRecord): Pick<
     logo: storedCollectionMedia(record.logo),
     banner: storedCollectionMedia(record.banner),
     socials: record.socials,
+    ownerStakeKey: record.ownerStakeKey ?? sellerStakeOf(record.ownerAddress) ?? SERVICE_STAKE_KEY,
     ownerAddress: record.ownerAddress,
     royaltyBps: record.royaltyBps,
   };
@@ -71,6 +74,7 @@ export function collectionStub(policyId: string, listing?: Listing, sale?: Sale)
     banner: "",
     socials: { twitter: DEFAULT_COLLECTION_TWITTER },
     ownerAddress: SERVICE_ADDRESS,
+    ownerStakeKey: SERVICE_STAKE_KEY,
     floorLovelace: listing ? floorOf([listing]) : undefined,
   };
 }
@@ -155,7 +159,7 @@ function forwardCatalogCursor(
 
 /**
  * Last-mint image for both logo and banner. Skipped once the owner has
- * changed either file, and never writes the purple stock placeholder.
+ * changed either file, and never writes the stock placeholder.
  * Returns undefined when there is nothing new to store.
  */
 export function derivedCollectionMedia(
@@ -312,6 +316,7 @@ export function synthesizeCollections(catalog: Catalog): CollectionRecord[] {
       banner: "",
       socials: prev?.socials ?? { twitter: DEFAULT_COLLECTION_TWITTER },
       ownerAddress: prev?.ownerAddress ?? SERVICE_ADDRESS,
+      ownerStakeKey: prev?.ownerStakeKey ?? SERVICE_STAKE_KEY,
       floorLovelace: floorOf(listings),
       bestBidLovelace: bestBidOf(catalog, policyId),
     };

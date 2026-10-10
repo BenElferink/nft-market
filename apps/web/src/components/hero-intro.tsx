@@ -4,6 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/badge";
 import { SiteActions } from "@/components/wordmark";
 
+// Flip to true when the marketplace is actually live.
+export const MARKET_IS_LIVE = false;
+
 const CYCLE = 80;
 const BASELINE = 12;
 const BEAT_COUNT = 1;
@@ -43,16 +46,23 @@ function LiveHeartbeatWave({
   waveWidth,
   reducedMotion,
   path,
+  active,
 }: {
   waveWidth: number;
   reducedMotion: boolean;
   path: string;
+  active: boolean;
 }) {
   const dotRx = (DOT_RADIUS * PATH_LENGTH) / waveWidth;
   const dotRy = (DOT_RADIUS * WAVE_VIEW_HEIGHT) / WAVE_HEIGHT;
 
   return (
-    <span className="hero-live-wave" aria-hidden="true" style={{ width: waveWidth }}>
+    <span
+      className="hero-live-wave"
+      data-live={active ? "true" : "false"}
+      aria-hidden="true"
+      style={{ width: waveWidth }}
+    >
       <svg
         className="hero-live-wave-svg"
         viewBox={`0 0 ${PATH_LENGTH} ${WAVE_VIEW_HEIGHT}`}
@@ -60,7 +70,7 @@ function LiveHeartbeatWave({
         aria-hidden="true"
       >
         <path className="hero-live-wave-path" d={path} vectorEffect="non-scaling-stroke" />
-        {reducedMotion ? null : (
+        {!active || reducedMotion ? null : (
           <ellipse className="hero-live-wave-dot" rx={dotRx} ry={dotRy}>
             <animateMotion
               dur={WAVE_CYCLE}
@@ -132,15 +142,25 @@ export function HeroIntro({ headline }: { headline: string }) {
     <div data-testid="hero-intro">
       <div className="hero-live-row">
         <span ref={badgeRef}>
-          <Badge size="s" variant="up" data-testid="live-badge">
-            <span className="pulse-dot inline-block h-1.5 w-1.5 rounded-full bg-up" />
-            Live
+          <Badge
+            size="s"
+            className="hero-live-status"
+            data-live={MARKET_IS_LIVE ? "true" : "false"}
+            data-testid="live-badge"
+          >
+            <span
+              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                MARKET_IS_LIVE ? "pulse-dot bg-up" : "bg-muted"
+              }`}
+            />
+            {MARKET_IS_LIVE ? "Live" : "Offline"}
           </Badge>
         </span>
         <LiveHeartbeatWave
           waveWidth={waveWidth}
           reducedMotion={reducedMotion}
           path={path}
+          active={MARKET_IS_LIVE}
         />
       </div>
       <h1

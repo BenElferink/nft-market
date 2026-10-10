@@ -244,7 +244,7 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
   return (
     <button
       type="button"
-      className="btn-ghost relative px-2.5 py-1.5"
+      className="header-control btn-ghost relative inline-flex size-9 items-center justify-center rounded-full p-0"
       aria-label={
         cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"
       }
@@ -274,6 +274,7 @@ function CartDrawer({
   const cart = useCart();
   const session = useWalletSession();
   const toast = useToast();
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const intent =
     cart.items.length > 0
       ? buyIntent(cart.items, (listing) =>
@@ -311,7 +312,12 @@ function CartDrawer({
       {cart.items.length > 0 ? (
         <div className="mt-4 space-y-3">
           {intent ? (
-            <FeeBreakdown intent={intent} collapsible={false} combine />
+          <FeeBreakdown intent={intent} collapsible={false} combine />
+          ) : null}
+          {submitError ? (
+            <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+              {submitError}
+            </p>
           ) : null}
           <button
             type="button"
@@ -319,8 +325,9 @@ function CartDrawer({
             className="btn-primary w-full px-4 py-2 text-sm"
             onClick={() => {
               void (async () => {
+                setSubmitError(null);
                 if (ownItem) {
-                  toast.error("Remove your own listings from the cart first.");
+                  setSubmitError("Remove your own listings from the cart first.");
                   return;
                 }
                 if (!intent) return;
@@ -330,7 +337,7 @@ function CartDrawer({
                   return;
                 }
                 if (result.status === "error") {
-                  toast.error(result.message);
+                  setSubmitError(result.message);
                   return;
                 }
                 toast.ok(result.message);

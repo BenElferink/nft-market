@@ -62,18 +62,23 @@ describe("Bid validator stays locked to asset and collection kinds", () => {
     "utf8",
   );
 
-  it("pins BidKind Asset vs Collection and holder-gated reject/accept", () => {
+  it("pins BidKind Asset vs Collection and owner-authorized reject/accept", () => {
     expect(bidAk).toMatch(/pub type BidKind/);
     expect(bidAk).toMatch(/Asset \{ policy_id: PolicyId, asset_name: ByteArray \}/);
     expect(bidAk).toMatch(/Collection \{ policy_id: PolicyId \}/);
     expect(bidAk).toMatch(/reject_ok\(/);
-    expect(bidAk).toMatch(/holder_present/);
+    expect(bidAk).toMatch(/is_asset_kind\(kind\) && owner_signed && service_paid && refunded/);
+    expect(bidAk).toMatch(/owner_signed: Bool/);
+    expect(bidAk).toMatch(/nft_to_offeror && owner_signed/);
     expect(bidAk).toMatch(/nft_to_offeror/);
     expect(bidAk).toMatch(/value_holds_kind/);
     expect(bidAk).toMatch(/assets.has_nft/);
     expect(bidAk).toMatch(/assets.has_any_nft/);
     expect(validator).toMatch(/use aggro\/bids/);
-    expect(validator).toMatch(/inputs_hold\(self, kind\)/);
+    expect(validator).toMatch(/owner_signed\(self, kind, ask_hash\)/);
+    expect(validator).toMatch(/Script\(hash\)/);
+    expect(validator).toMatch(/signed_by\(self, seller\)/);
+    expect(validator).toMatch(/ScriptHash/);
     expect(validator).toMatch(/nft_to_key\(self, offeror, kind\)/);
   });
 });

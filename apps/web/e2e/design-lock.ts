@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { SERVICE_ADDRESS, THEME_STORAGE_KEY } from "@aggro/types";
+import { SERVICE_ADDRESS, SERVICE_STAKE_KEY, THEME_STORAGE_KEY } from "@aggro/types";
 
 export { assetPath, collectionPath, collectionSettingsPath, walletPath } from "@aggro/types";
 
@@ -23,6 +23,8 @@ export function shortAddr(addr: string): string {
 }
 
 export const SEED_SELLER_SHORT = shortAddr(SERVICE_ADDRESS);
+export const SEED_SELLER_STAKE = SERVICE_STAKE_KEY;
+export const SEED_SELLER_STAKE_SHORT = shortAddr(SERVICE_STAKE_KEY);
 
 export function hexRgb(hex: string): string {
   const n = hex.replace("#", "");
@@ -50,7 +52,7 @@ export const DARK = {
   foreground: hexRgb("#f5f2ff"),
   muted: hexRgb("#a8a2bd"),
   accent: hexRgb("#a78bff"),
-  accentInk: hexRgb("#1a1038"),
+  accentInk: hexRgb("#1b1038"),
   cardano: hexRgb("#7aa3ff"),
   up: hexRgb("#34d399"),
   down: hexRgb("#f0a8c0"),
