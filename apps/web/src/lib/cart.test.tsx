@@ -27,7 +27,7 @@ const alpha: Listing = {
 
 const relic: Listing = {
   id: "wayup:ask:3",
-  venue: "wayup",
+  venue: "cnftio",
   utxo: { txHash: "cc", index: 1 },
   asset: {
     policyId: "b".repeat(56),

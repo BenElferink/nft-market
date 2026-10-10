@@ -58,7 +58,7 @@ describe("NftMedia", () => {
       </div>,
     );
     const frame = container.querySelector("iframe");
-    expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-popups-to-escape-sandbox");
+    expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     expect(frame).toHaveAttribute("referrerPolicy", "no-referrer");
     rerender(
       <div className="relative h-40 w-40">

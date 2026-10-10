@@ -217,9 +217,11 @@ export function WalletDesk({
         columns={{ min: 1, mid: 2, max: 3 }}
         empty={
           <p className="text-sm text-muted">
-            {tab === "listed"
-              ? "No open asks from this wallet."
-              : "No unlisted NFTs found in this wallet."}
+            {lookup === "loading"
+              ? "Loading wallet…"
+              : tab === "listed"
+                ? "No open asks from this wallet."
+                : "No unlisted NFTs found in this wallet."}
           </p>
         }
         render={(item) => (

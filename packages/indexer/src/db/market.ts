@@ -430,18 +430,35 @@ export async function fetchSalesByPolicy(policyId: string, limit = 1_000, chain?
   return sortSales(onChain(result.rows.map((row) => saleFromDoc(row.body)), desk));
 }
 
-export async function fetchSalesByUnit(unit: string, chain?: ChainId): Promise<Sale[]> {
+export async function fetchMarketActivityStamps(chain?: ChainId): Promise<{ listed: number; sold: number }> {
+  if (!databaseConfigured()) return { listed: 0, sold: 0 };
+  const desk = resolveChain(chain);
+  const [listed, sold] = await Promise.all([
+    query<{ n: string }>(
+      `SELECT COALESCE(MAX(listed_at_ms), 0)::text AS n FROM listings WHERE chain = $1`,
+      [desk],
+    ),
+    query<{ n: string }>(
+      `SELECT COALESCE(MAX(sold_at_ms), 0)::text AS n FROM sales WHERE chain = $1`,
+      [desk],
+    ),
+  ]);
+  return { listed: asNumber(listed.rows[0]?.n), sold: asNumber(sold.rows[0]?.n) };
+}
+
+export async function fetchSalesByUnit(unit: string, chain?: ChainId, limit = 200): Promise<Sale[]> {
   if (!databaseConfigured()) return [];
   const desk = chain ? resolveChain(chain) : undefined;
   const local = catalogLocalId(unit);
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
   const result = desk
     ? await query<BodyRow<SaleDoc>>(
-        `SELECT chain, id, body FROM sales WHERE chain = $1 AND unit = $2 ORDER BY sold_at_ms DESC`,
-        [desk, local],
+        `SELECT chain, id, body FROM sales WHERE chain = $1 AND unit = $2 ORDER BY sold_at_ms DESC LIMIT $3`,
+        [desk, local, cap],
       )
     : await query<BodyRow<SaleDoc>>(
-        `SELECT chain, id, body FROM sales WHERE unit = $1 ORDER BY sold_at_ms DESC`,
-        [local],
+        `SELECT chain, id, body FROM sales WHERE unit = $1 ORDER BY sold_at_ms DESC LIMIT $2`,
+        [local, cap],
       );
   return sortSales(onChain(result.rows.map((row) => saleFromDoc(row.body)), desk));
 }

@@ -11,6 +11,7 @@ import {
   fetchSalesSince,
   persistHome,
   sumOfferLovelace,
+  fetchMarketActivityStamps,
   type HomeStats,
 } from "./db/index.ts";
 import { SHELL_LISTING_CAP, SHELL_SALE_CAP } from "./shell.ts";
@@ -45,6 +46,7 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
   const scopedCollections = collections.filter(
     (row) => resolveChain(row.chain) === chain && collectionHasNfts(row),
   );
+  const stamps = await fetchMarketActivityStamps(chain);
   const home = buildHomeRollup({
     listings: listings.filter((listing) => isCatalogNft(listing.asset)),
     offers,
@@ -58,6 +60,8 @@ export async function refreshHomeForChain(chain: ChainId): Promise<HomeStats> {
     offerTvlLovelace,
     volume24hLovelace: sumSaleVolumeLovelace(sales24h, 1),
   });
+  home.maxListedAtMs = stamps.listed;
+  home.maxSoldAtMs = stamps.sold;
   await persistHome(home, chain);
   return home;
 }

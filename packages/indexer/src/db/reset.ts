@@ -24,6 +24,17 @@ async function countOf(table: (typeof TABLES)[number]): Promise<number> {
   return Number(result.rows[0]?.count ?? 0);
 }
 
+/** Refuse anything that is not a loopback Postgres. Production and the pooler are not local. */
+export function clearDatabaseAllowed(databaseUrl = process.env.DATABASE_URL ?? ""): boolean {
+  try {
+    const url = new URL(databaseUrl);
+    const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
 export async function clearDatabase(): Promise<{
   collections: number;
   listings: number;
@@ -47,6 +58,9 @@ export async function clearDatabase(): Promise<{
     files: 0,
   };
   if (!databaseConfigured()) return empty;
+  if (!clearDatabaseAllowed()) {
+    throw new Error("clearDatabase only runs against a loopback Postgres");
+  }
   const collections = await countOf("collections");
   const listings = await countOf("listings");
   const offers = await countOf("offers");

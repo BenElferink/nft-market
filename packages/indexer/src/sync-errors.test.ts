@@ -155,7 +155,7 @@ describe("failureBlocksWindowAdvance", () => {
         firstFailedAt: 1,
         lastFailedAt: 2,
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       failureBlocksWindowAdvance({
         id: "gap",

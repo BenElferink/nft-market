@@ -160,6 +160,7 @@ export function mergeSyncFailureRecord(
 export function failureBlocksWindowAdvance(failure: IndexSyncFailure, maxAttempts = SYNC_FAILURE_MAX_ATTEMPTS): boolean {
   if (!failure.retryable) return false;
   if (failure.reason === "policy_window_parked") return true;
+  if (failure.pipeline === "market") return true;
   return failure.attempts < maxAttempts;
 }
 

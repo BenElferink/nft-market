@@ -12,7 +12,7 @@ const unit = `${"d".repeat(56)}aa`;
 function listing(seller: string, chain: Listing["chain"] = "cardano"): Listing {
   return {
     id: "fav-1",
-    venue: "jpg-v3",
+    venue: "aggro",
     chain,
     utxo: { txHash: "ab".repeat(32), index: 0 },
     asset: { policyId: "d".repeat(56), assetName: "aa", unit },

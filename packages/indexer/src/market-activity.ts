@@ -242,9 +242,11 @@ export function eventsFromSpend(tx: SpendObservation): MarketEvent[] {
       amountLovelace: listing.priceLovelace,
       txHash: tx.txHash,
     };
-    if (sameWallet(dest.address, listing.seller) || !paidOut(tx.outputs, tx.watch, dest.address)) {
+    if (sameWallet(dest.address, listing.seller)) {
       events.push({ ...shared, id: `unlist:${tx.txHash}:${listing.asset.unit}`, kind: "unlist" });
     } else {
+      // A payout under 1 ADA is still a sale. The threshold only marks a priced leg.
+      void paidOut(tx.outputs, tx.watch, dest.address);
       events.push({ ...shared, id: `sale:${tx.txHash}:${listing.asset.unit}`, kind: "sale" });
     }
   }

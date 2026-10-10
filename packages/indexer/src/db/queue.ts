@@ -68,6 +68,16 @@ export async function claimIndexerJob(queue: string): Promise<ClaimedJob | null>
   });
 }
 
+export async function renewIndexerJob(id: string, queue: string): Promise<void> {
+  const visibility = queueVisibilitySeconds(queue);
+  await query(
+    `UPDATE indexer_jobs
+     SET locked_until = now() + make_interval(secs => $2::int)
+     WHERE id = $1 AND finished_at IS NULL`,
+    [id, visibility],
+  );
+}
+
 export async function completeIndexerJob(id: string): Promise<void> {
   await query(
     `UPDATE indexer_jobs SET finished_at = now(), locked_until = NULL WHERE id = $1 AND finished_at IS NULL`,

@@ -116,7 +116,7 @@ function PendingIframe({ src, name, className }: { src: string; name: string; cl
         ref={frameRef}
         src={src}
         title={name}
-        sandbox="allow-scripts allow-popups-to-escape-sandbox"
+        sandbox="allow-scripts"
         referrerPolicy="no-referrer"
         className={`absolute inset-0 h-full w-full border-0 bg-background ${className}`}
         onLoad={() => setReady(true)}

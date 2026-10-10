@@ -118,6 +118,16 @@ describe("eventsFromSpend", () => {
     expect(marketEventsToActivity(events).some((event) => event.label === "Sold Alpha for ₳50")).toBe(true);
   });
 
+  it("records a sale when the NFT leaves and the payout is under 1 ADA", () => {
+    const events = eventsFromSpend(
+      spend({
+        spentListings: [{ ...listing(), postedAt: "2026-08-01T00:00:00.000Z" }],
+        outputs: [out("addr_buyer", 500_000n, [unit])],
+      }),
+    );
+    expect(events.map((event) => event.kind).sort()).toEqual(["list", "sale"]);
+  });
+
   it("records an unlist when the NFT returns to the seller", () => {
     const events = eventsFromSpend(
       spend({

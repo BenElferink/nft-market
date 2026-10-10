@@ -70,6 +70,7 @@ import {
   isRetryableKupoError,
   fetchSpentWindow,
   kupoSpentSupported,
+  kupoSpentSupportState,
   kupoTipSlot,
   matchesToUtxos,
   resolveMatchDatum,
@@ -1648,11 +1649,19 @@ export async function runScanActivity(
   }
   if (claim.status === "wait") return { type: "scan-activity", runId: job.runId, queued: 0 };
   if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
-  if (!(await kupoSpentSupported(cfg))) {
+  const spentSupport = await kupoSpentSupportState(cfg);
+  if (spentSupport === "unknown") {
+    return { type: "scan-activity", runId: job.runId, scanned: 0, queued: 0 };
+  }
+  if (spentSupport === "no") {
     const next = await advanceMarketCursor(job.chain, job.address, "activity", 1, true);
     let queued = 0;
     if (next) {
-      await enqueueMarketStep({ chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow }, next, enqueue);
+      await enqueueMarketStep(
+        { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
+        next,
+        enqueue,
+      );
       queued = 1;
     } else {
       queued = await kickMarketIfIdle(job.chain, job.runId, enqueue, job.cronFlow);

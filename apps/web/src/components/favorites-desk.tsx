@@ -90,7 +90,7 @@ export function FavoritesDesk() {
         </button>
       )}
       {session.isConnected && error ? <p className="text-sm text-danger">{error}</p> : null}
-      {session.isConnected ? (
+      {session.isConnected && !error ? (
         cards.length === 0 ? (
           <p className="text-sm text-muted">
             {items.length === 0

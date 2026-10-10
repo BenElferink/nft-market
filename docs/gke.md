@@ -111,7 +111,9 @@ kubectl -n aggro wait --for=condition=Ready cluster/aggro-pg --timeout=600s
 kubectl -n aggro get svc
 ```
 
-The pooler Service should show `EXTERNAL-IP` equal to `$POOLER_IP`. Postgres listens only inside the cluster at `aggro-pg-rw.aggro.svc`. The public address is PgBouncer in transaction mode, TLS required, role `aggro_app` only.
+The pooler Service should show `EXTERNAL-IP` equal to `$POOLER_IP`. Postgres listens only inside the cluster at `aggro-pg-rw.aggro.svc`. The public address is PgBouncer in transaction mode, TLS required, role `aggro_app` only. The pooler pod checks TCP 5432 before it is Ready. Indexer workers serve `/healthz` and `/readyz` on port 8080.
+
+Patch backups in section 8 before the first indexer write. A cluster without that patch has no WAL archive.
 
 If the operator pods are rejected by Autopilot admission, stop and use the fallback in section 9. Do not switch this database to Cloud SQL.
 

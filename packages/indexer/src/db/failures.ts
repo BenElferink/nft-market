@@ -178,7 +178,7 @@ export async function fetchRetryableFailures(
     if (!row?.retryable) continue;
     if (row.reason === "policy_window_parked") {
       if (!parkedGapReady(row)) continue;
-    } else if (row.attempts >= maxAttempts) continue;
+    } else if (row.pipeline !== "market" && row.attempts >= maxAttempts) continue;
     if (shardFilter && row.policyId && !shardFilter.has(policyShard(row.policyId))) continue;
     if (venueSet) {
       if (row.venueAddress && venueSet.has(row.venueAddress)) rows.push(row);
@@ -329,7 +329,7 @@ export async function countBlockingMarketWindowFailures(
   let count = 0;
   for (const doc of snap.rows) {
     const row = rowToFailure(doc);
-    if (!row || row.attempts >= maxAttempts) continue;
+    if (!row || !failureBlocksWindowAdvance(row, maxAttempts)) continue;
     if (row.window?.createdAfter === window.createdAfter && row.window?.createdBefore === window.createdBefore) {
       count += 1;
     }

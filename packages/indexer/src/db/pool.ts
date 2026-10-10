@@ -37,6 +37,15 @@ export function getPool(): pg.Pool {
       connectionTimeoutMillis: 10_000,
       ...(ssl ? { ssl } : {}),
     });
+    const statementTimeout = Number(process.env.PG_STATEMENT_TIMEOUT_MS ?? "");
+    if (Number.isFinite(statementTimeout) && statementTimeout > 0) {
+      const timeout = String(Math.floor(statementTimeout));
+      pool.on("connect", (client) => {
+        client.query("SELECT set_config('statement_timeout', $1, false)", [timeout]).catch((error: unknown) => {
+          console.error("statement_timeout", error);
+        });
+      });
+    }
   }
   return pool;
 }

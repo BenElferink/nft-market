@@ -21,8 +21,8 @@ export async function migrate(): Promise<string[]> {
       `SELECT id FROM schema_migrations WHERE id = $1`,
       [id],
     ).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!/schema_migrations/.test(message)) throw error;
+      const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+      if (code !== "42P01") throw error;
       return { rows: [] as Array<{ id: string }> };
     });
     if (already.rows.length > 0) continue;

@@ -18,6 +18,14 @@ spec:
     spec:
       containers:
         - name: pgbouncer
+          readinessProbe:
+            tcpSocket:
+              port: 5432
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            periodSeconds: 20
           resources:
             requests:
               cpu: "500m"

@@ -17,6 +17,7 @@ export function GlobalSearch({
   const [remote, setRemote] = useState<SearchHit[]>([]);
   const [remoteQuery, setRemoteQuery] = useState("");
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const local = useMemo(
     () => searchCatalog({ listings, collections }, query),
@@ -40,15 +41,27 @@ export function GlobalSearch({
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
       setPending(true);
+      setFailed(false);
       void fetch(`/api/search?q=${encodeURIComponent(needle)}`, { signal: ac.signal })
-        .then((res) => (res.ok ? res.json() : []))
+        .then((res) => {
+          if (!res.ok) throw new Error("search");
+          return res.json();
+        })
         .then((body: SearchHit[]) => {
-          if (!Array.isArray(body)) return;
+          if (!Array.isArray(body)) throw new Error("search");
           setRemote(body);
           setRemoteQuery(needle);
+          setFailed(false);
         })
-        .catch(() => {})
-        .finally(() => setPending(false));
+        .catch((error: unknown) => {
+          if (ac.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+          setRemote([]);
+          setRemoteQuery(needle);
+          setFailed(true);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setPending(false);
+        });
     }, 200);
     return () => {
       window.clearTimeout(timer);
@@ -88,6 +101,8 @@ export function GlobalSearch({
         >
           {waiting ? (
             <li className="px-4 py-3 text-sm text-muted">Searching…</li>
+          ) : hits.length === 0 && failed ? (
+            <li className="px-4 py-3 text-sm text-danger">Search failed.</li>
           ) : hits.length === 0 ? (
             <li className="px-4 py-3 text-sm text-muted">No matches.</li>
           ) : (

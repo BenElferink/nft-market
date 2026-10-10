@@ -42,7 +42,7 @@ export async function POST(req: Request) {
     const hash = await submitSignedCbor(client, signed);
     return NextResponse.json({ hash, cbor: signed });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Submit failed.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    console.error("[tx/submit]", error);
+    return NextResponse.json({ error: "Submit failed." }, { status: 400 });
   }
 }

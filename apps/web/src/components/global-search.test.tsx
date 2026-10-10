@@ -149,4 +149,22 @@ describe("GlobalSearch", () => {
     expect(screen.getByRole("link", { name: /far asset/i })).toHaveAttribute("href", `/asset/cardano/${unit}`);
     expect(screen.queryByRole("link", { name: /far policy/i })).not.toBeInTheDocument();
   });
+
+  it("shows a failure when search errors instead of no matches", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        json: async () => [],
+      }),
+    );
+    render(
+      <CatalogViewProvider listings={[]} collections={[]}>
+        <GlobalSearch />
+      </CatalogViewProvider>,
+    );
+    fireEvent.change(screen.getByTestId("global-search"), { target: { value: "missing name" } });
+    await waitFor(() => expect(screen.getByText("Search failed.")).toBeInTheDocument());
+    expect(screen.queryByText("No matches.")).not.toBeInTheDocument();
+  });
 });

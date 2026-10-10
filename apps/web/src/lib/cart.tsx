@@ -3,6 +3,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -275,12 +276,56 @@ function CartDrawer({
   const session = useWalletSession();
   const toast = useToast();
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const intent =
-    cart.items.length > 0
-      ? buyIntent(cart.items, (listing) =>
-          collectionRoyalty(listing, collections),
-        )
-      : null;
+  const [submitting, setSubmitting] = useState(false);
+  const [extra, setExtra] = useState<
+    readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[]
+  >([]);
+  const royaltyCollections = useMemo(() => {
+    const map = new Map(collections.map((row) => [row.policyId, row]));
+    for (const row of extra) {
+      if (!map.has(row.policyId)) map.set(row.policyId, row);
+    }
+    return [...map.values()];
+  }, [collections, extra]);
+  const missingPolicies = useMemo(() => {
+    const known = new Set(royaltyCollections.map((row) => row.policyId.toLowerCase()));
+    return [
+      ...new Set(cart.items.map((item) => item.collectionPolicyId.toLowerCase())),
+    ].filter((id) => /^[0-9a-f]{56}$/.test(id) && !known.has(id));
+  }, [cart.items, royaltyCollections]);
+  useEffect(() => {
+    if (missingPolicies.length === 0) return;
+    let cancelled = false;
+    void fetch("/api/collections", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ policyIds: missingPolicies }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { collections?: CollectionRecord[] } | null) => {
+        if (cancelled || !body?.collections?.length) return;
+        setExtra((current) => {
+          const map = new Map(current.map((row) => [row.policyId, row]));
+          for (const row of body.collections!) map.set(row.policyId, row);
+          return [...map.values()];
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [missingPolicies]);
+  let intent: ReturnType<typeof buyIntent> | null = null;
+  let intentError: string | null = null;
+  if (cart.items.length > 0) {
+    try {
+      intent = buyIntent(cart.items, (listing) =>
+        collectionRoyalty(listing, royaltyCollections),
+      );
+    } catch (error) {
+      intentError = error instanceof Error ? error.message : "This cart cannot be signed.";
+    }
+  }
   const identity = sessionIdentity(session);
   const ownItem = cart.items.some((item) =>
     identitySameAccount(identity, item.seller),
@@ -314,43 +359,52 @@ function CartDrawer({
           {intent ? (
           <FeeBreakdown intent={intent} collapsible={false} combine />
           ) : null}
-          {submitError ? (
+          {intentError || submitError ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-              {submitError}
+              {intentError ?? submitError}
             </p>
           ) : null}
           <button
             type="button"
             data-testid="cart-sign"
             className="btn-primary w-full px-4 py-2 text-sm"
+            disabled={submitting || Boolean(intentError)}
             onClick={() => {
+              if (submitting) return;
               void (async () => {
+                setSubmitting(true);
                 setSubmitError(null);
-                if (ownItem) {
-                  setSubmitError("Remove your own listings from the cart first.");
-                  return;
+                try {
+                  if (ownItem) {
+                    setSubmitError("Remove your own listings from the cart first.");
+                    return;
+                  }
+                  if (!intent) return;
+                  const result = await session.submitIntent(intent);
+                  if (result.status === "need-wallet") {
+                    session.openConnect({ chain: "cardano" });
+                    return;
+                  }
+                  if (result.status === "error") {
+                    setSubmitError(result.message);
+                    return;
+                  }
+                  toast.ok(result.message);
+                  cart.clear();
+                  cart.setOpen(false);
+                } finally {
+                  setSubmitting(false);
                 }
-                if (!intent) return;
-                const result = await session.submitIntent(intent);
-                if (result.status === "need-wallet") {
-                  session.openConnect({ chain: "cardano" });
-                  return;
-                }
-                if (result.status === "error") {
-                  setSubmitError(result.message);
-                  return;
-                }
-                toast.ok(result.message);
-                cart.clear();
-                cart.setOpen(false);
               })();
             }}
           >
-            {canSign
-              ? "Sign bulk buy"
-              : ownItem
-                ? "Remove your own listings"
-                : "Connect Cardano wallet"}
+            {submitting
+              ? "Signing…"
+              : canSign
+                ? "Sign bulk buy"
+                : ownItem
+                  ? "Remove your own listings"
+                  : "Connect Cardano wallet"}
           </button>
         </div>
       ) : null}

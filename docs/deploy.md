@@ -85,7 +85,7 @@ Both indexer crons run **once daily** at 00:00 UTC (`0 0 * * *`) as Kubernetes C
 6. **Output:** Next default.
 7. **Node.js Version:** 20.
 8. Confirm **Node** runtime (not Edge). API routes set `export const runtime = "nodejs"`.
-9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Canonical URLs use the request host (or `VERCEL_URL` when there is no request).
+9. Attach `aggro.pro` in the domain UI when DNS is ready. This repo does not buy or configure DNS. Set `NEXT_PUBLIC_SITE_URL` to that origin. Request hosts are ignored unless they match it, this Vercel deployment, or localhost.
 
 Preview deployments (PRs) should stay on **preview** network. Production is mainnet. Use Vercel **environment** scopes (Production vs Preview) on every secret below.
 
@@ -101,6 +101,8 @@ Set these on the Vercel project, **Production** environment. Copy the names from
 | `DATABASE_URL` | Public PgBouncer URL. See [gke.md](./gke.md) |
 | `DATABASE_SSL_CA` | CloudNativePG CA. No `DATABASE_SSL_SERVERNAME` on Vercel |
 | `PG_POOL_MAX` | `1` |
+| `PG_STATEMENT_TIMEOUT_MS` | `15000` on Vercel only. Do not set this on the indexer workers |
+| `NEXT_PUBLIC_SITE_URL` | Canonical origin, `https://aggro.pro` |
 | `CRON_SECRET` | Long random string. **Required on mainnet** for any leftover bearer checks |
 | `OGMIOS_URL` / `OGMIOS_API_KEY` | Optional Demeter Ogmios. With Kupo, txs use Kupmios. Required on the GKE workers for block discovery |
 | `BLOCKFROST_PROJECT_ID_MAINNET` | Fallback for txs if Ogmios is unset |
@@ -135,7 +137,7 @@ Do these in order.
 10. Before locking large value in Aggro scripts: third-party audit, freeze service payment key + default collection owner, `aiken build`, commit `plutus.json`.
 11. Confirm `VENUE_CAPABILITIES` still matches watched third-party scripts before enabling a new foreign action.
 
-DNS: point `aggro.pro` at Vercel when you are ready. No origin env var - sitemap, robots, and metadata use the host of the request.
+DNS: point `aggro.pro` at Vercel when you are ready. Set `NEXT_PUBLIC_SITE_URL=https://aggro.pro` so sitemap, robots, and metadata do not follow a forwarded host.
 
 ---
 

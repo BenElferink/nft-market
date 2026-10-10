@@ -25,6 +25,20 @@ spec:
               value: chain-indexer-discover,chain-indexer-policy,market-indexer
             - name: PG_POOL_MAX
               value: "4"
+          ports:
+            - name: health
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
           resources:
             requests:
               cpu: "1"
@@ -60,6 +74,20 @@ spec:
               value: chain-indexer-asset,market-indexer-item
             - name: PG_POOL_MAX
               value: "8"
+          ports:
+            - name: health
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
           resources:
             requests:
               cpu: "1"

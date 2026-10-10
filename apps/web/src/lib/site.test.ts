@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SITE_DESCRIPTION, SITE_HEADLINE, SITE_NAME } from "@aggro/types";
-import { pageMetadata, siteOrigin, siteUrl } from "./site";
+import { pageMetadata, resolveSiteOrigin, siteOrigin, siteUrl } from "./site";
 
 describe("site metadata", () => {
   it("brands titles and keeps the public description", async () => {
@@ -16,5 +16,17 @@ describe("site metadata", () => {
     const collections = await pageMetadata({ title: "Collections", path: "/collections" });
     expect(collections.twitter?.card).toBe("summary_large_image");
     expect(collections.twitter?.images).toBeUndefined();
+  });
+
+  it("ignores a forwarded host that is not this deployment", () => {
+    expect(
+      resolveSiteOrigin({
+        host: "evil.example",
+        proto: "https",
+        configured: "https://aggro.market",
+      }),
+    ).toBe("https://aggro.market");
+    expect(resolveSiteOrigin({ host: "evil.example", proto: "https" })).toBe("http://localhost:3000");
+    expect(resolveSiteOrigin({ host: "localhost:3000", proto: "http" })).toBe("http://localhost:3000");
   });
 });

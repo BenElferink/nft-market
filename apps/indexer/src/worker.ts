@@ -1,8 +1,10 @@
+import { createServer } from "node:http";
 import {
   claimIndexerJob,
   completeIndexerJob,
   enqueueIndexerJob,
   failIndexerJob,
+  renewIndexerJob,
   indexerTopic,
   parseIndexerJob,
   processIndexerJob,
@@ -50,6 +52,11 @@ async function runQueue(queue: string, shouldStop: () => boolean): Promise<void>
       await sleep(500);
       continue;
     }
+    const renew = setInterval(() => {
+      void renewIndexerJob(claimed.id, queue).catch((error: unknown) => {
+        console.error(`[indexer/${queue}] lease renew failed`, error);
+      });
+    }, 30_000);
     try {
       const job = parseIndexerJob(claimed.payload);
       if (!job) throw new Error(`[indexer/${queue}] invalid job payload`);
@@ -61,12 +68,30 @@ async function runQueue(queue: string, shouldStop: () => boolean): Promise<void>
     } catch (error) {
       console.error(`[indexer/${queue}]`, error);
       await failIndexerJob(claimed.id, error);
+    } finally {
+      clearInterval(renew);
     }
   }
 }
 
+function startHealthServer(): void {
+  const port = Number(process.env.INDEXER_HEALTH_PORT ?? "8080");
+  if (!Number.isFinite(port) || port <= 0) return;
+  const server = createServer((req, res) => {
+    if (req.url === "/healthz" || req.url === "/readyz") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(port, "0.0.0.0");
+}
+
 async function main(): Promise<void> {
   assertIndexerNetwork();
+  startHealthServer();
   let stop = false;
   const requestStop = () => {
     stop = true;

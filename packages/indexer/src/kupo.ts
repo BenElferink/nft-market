@@ -58,16 +58,34 @@ const KUPO_TIMEOUT_MAX_RETRIES = envInt("KUPO_TIMEOUT_MAX_RETRIES", 1);
 
 let spentSupport: boolean | undefined;
 
-/** Demeter Kupo v2 often indexes unspent outputs only; spent queries 400. */
-export async function kupoSpentSupported(cfg: KupoConfig): Promise<boolean> {
-  if (spentSupport !== undefined) return spentSupport;
+export type SpentSupport = "yes" | "no" | "unknown";
+
+/**
+ * Demeter Kupo v2 often indexes unspent outputs only; spent queries 400.
+ * A timeout or 5xx stays "unknown" so one blip does not disable activity for the process.
+ */
+export async function kupoSpentSupportState(cfg: KupoConfig): Promise<SpentSupport> {
+  if (spentSupport === true) return "yes";
+  if (spentSupport === false) return "no";
   try {
     const res = await kupoGetRaw(cfg, "/matches/*?spent", HEALTH_MS);
-    spentSupport = res.ok;
+    if (res.ok) {
+      spentSupport = true;
+      return "yes";
+    }
+    if (res.status === 400 || res.status === 404) {
+      spentSupport = false;
+      return "no";
+    }
+    return "unknown";
   } catch {
-    spentSupport = false;
+    return "unknown";
   }
-  return spentSupport;
+}
+
+/** True only after Kupo accepts a spent query. Unknown and unsupported are both false. */
+export async function kupoSpentSupported(cfg: KupoConfig): Promise<boolean> {
+  return (await kupoSpentSupportState(cfg)) === "yes";
 }
 
 export function resetKupoSpentSupportCache(): void {
@@ -237,13 +255,14 @@ async function kupoGetRaw(
   throw new Error(`Kupo ${path} retries exhausted`);
 }
 
+/** Integers past 2^53 are quoted so JSON.parse does not round asset quantities. */
+export function quoteOversizedIntegers(text: string): string {
+  return text.replace(/([:[\],]\s*)(-?\d{16,})(?=\s*[,}\]])/g, '$1"$2"');
+}
+
 function parseKupoJson(text: string): unknown {
   if (!text) return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
+  return JSON.parse(quoteOversizedIntegers(text)) as unknown;
 }
 
 async function kupoGet<T>(
@@ -391,8 +410,15 @@ async function fetchMatchPage(
       if (res.status === 304) return { matches: [], etag: ifNoneMatch, notModified: true };
       if (res.status === 404) return { matches: [], notModified: false };
       if (!res.ok) throw new Error(`Kupo ${path} ${res.status}`);
-      const json = parseKupoJson(await res.text());
-      const matches = Array.isArray(json) ? (json as KupoMatch[]) : [];
+      const text = await res.text();
+      let json: unknown;
+      try {
+        json = parseKupoJson(text);
+      } catch {
+        throw new Error(`Kupo ${path} returned invalid JSON`);
+      }
+      if (!Array.isArray(json)) throw new Error(`Kupo ${path} returned invalid JSON`);
+      const matches = json as KupoMatch[];
       return {
         matches,
         etag: res.headers.get("etag") ?? undefined,

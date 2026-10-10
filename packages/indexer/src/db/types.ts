@@ -108,6 +108,8 @@ export type HomeStats = {
   topSold: HomeWindows<Sale[]>;
   topCollections: HomeWindows<RankedCollection[]>;
   updatedAt: number;
+  maxListedAtMs?: number;
+  maxSoldAtMs?: number;
 };
 
 export type HomeRollup = HomeStats & {

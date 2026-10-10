@@ -60,6 +60,7 @@ import {
   sumCollectionVolume,
   fetchOffersByPolicy,
   fetchHome,
+  fetchMarketActivityStamps,
   finishCatalogAssetUnit,
   finishCollectionSync,
   countRetryableFailuresForPolicy,
@@ -2502,17 +2503,20 @@ async function rollup(job: Extract<IndexerJob, { type: "rollup" }>): Promise<Ind
   const chain = job.chain;
   const run = await fetchMarketRun(chain);
   if (!sameRun(run, job.runId, "market")) return { type: "rollup", runId: job.runId };
-  const [listings, offers, sales, home] = await Promise.all([
+  const [listings, offers, sales, home, stamps] = await Promise.all([
     countDocs("listings", chain),
     countDocs("offers", chain),
     countDocs("sales", chain),
     fetchHome(),
+    fetchMarketActivityStamps(chain),
   ]);
   if (
     home &&
     home.listingCount === listings &&
     home.offerCount === offers &&
-    (home.saleCount ?? -1) === sales
+    (home.saleCount ?? -1) === sales &&
+    home.maxListedAtMs === stamps.listed &&
+    home.maxSoldAtMs === stamps.sold
   ) {
     return {
       type: "rollup",

@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS listings (
   unit text NOT NULL,
   seller text NOT NULL DEFAULT '',
   seller_stake text,
-  price_num double precision NOT NULL DEFAULT 0,
+  price_num numeric NOT NULL DEFAULT 0,
   listed_at_ms bigint NOT NULL DEFAULT 0,
   needs_meta boolean NOT NULL DEFAULT false,
   run_id text NOT NULL DEFAULT '',

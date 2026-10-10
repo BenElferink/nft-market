@@ -1,11 +1,12 @@
 export { databaseConfigured, closePool } from "./pool.ts";
 export { migrate } from "./migrate.ts";
-export { clearDatabase } from "./reset.ts";
+export { clearDatabase, clearDatabaseAllowed } from "./reset.ts";
 export { persistMediaObject, fetchMediaObject } from "./media.ts";
 export {
   enqueueIndexerJob,
   claimIndexerJob,
   completeIndexerJob,
+  renewIndexerJob,
   failIndexerJob,
   queueVisibilitySeconds,
   QUEUE_MAX_ATTEMPTS,
@@ -86,6 +87,7 @@ export {
   fetchRecentSales,
   fetchSalesByPolicy,
   fetchSalesByUnit,
+  fetchMarketActivityStamps,
   fetchFloorListing,
   refreshCollectionFloor,
   refreshCollectionFloors,

@@ -12,37 +12,78 @@ function originFromHost(host: string, proto: string): string {
   return trimSlash(`${protocol}://${hostname}`);
 }
 
-function vercelDeploymentOrigin(): string {
-  const url = process.env.VERCEL_URL?.trim();
-  if (!url) return "http://localhost:3000";
-  return url.startsWith("http://") || url.startsWith("https://")
-    ? trimSlash(url)
-    : `https://${url}`;
+function hostOf(value: string | null | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  try {
+    const withProto = raw.includes("://") ? raw : `https://${raw}`;
+    return new URL(withProto).host.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function configuredOrigin(value: string | null | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  const withProto = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`;
+  try {
+    return trimSlash(new URL(withProto).origin);
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSiteOrigin(input: {
+  host?: string | null;
+  proto?: string | null;
+  configured?: string | null;
+  vercelUrl?: string | null;
+  productionUrl?: string | null;
+}): string {
+  const configured = configuredOrigin(input.configured);
+  if (configured) return configured;
+  const allowed = new Set<string>(["localhost:3000", "127.0.0.1:3000", "localhost", "127.0.0.1"]);
+  for (const candidate of [input.vercelUrl, input.productionUrl]) {
+    const host = hostOf(candidate);
+    if (host) allowed.add(host);
+  }
+  const host = input.host?.split(",")[0]?.trim().toLowerCase();
+  if (host && allowed.has(host)) {
+    const proto =
+      input.proto?.split(",")[0]?.trim() ||
+      (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+    return originFromHost(host, proto);
+  }
+  const vercel = configuredOrigin(input.vercelUrl);
+  if (vercel) return vercel;
+  return "http://localhost:3000";
 }
 
 /**
- * Same value as `window.location.origin`.
- * On the server: `Host` / `x-forwarded-*`, then this Vercel deployment, then localhost.
+ * Canonical origin for metadata. A configured site URL wins.
+ * Request hosts are used only when they match that URL, this Vercel deployment, or localhost.
  */
 export async function siteOrigin(): Promise<string> {
   if (typeof window !== "undefined") {
     return trimSlash(window.location.origin);
   }
+  let host: string | null = null;
+  let proto: string | null = null;
   try {
     const h = await headers();
-    const host = h.get("x-forwarded-host") ?? h.get("host");
-    if (host) {
-      const proto =
-        h.get("x-forwarded-proto") ??
-        (host.includes("localhost") || host.startsWith("127.0.0.1")
-          ? "http"
-          : "https");
-      return originFromHost(host, proto);
-    }
+    host = h.get("x-forwarded-host") ?? h.get("host");
+    proto = h.get("x-forwarded-proto");
   } catch {
     // Tests, `next build`, or any call outside a request.
   }
-  return vercelDeploymentOrigin();
+  return resolveSiteOrigin({
+    host,
+    proto,
+    configured: process.env.NEXT_PUBLIC_SITE_URL,
+    vercelUrl: process.env.VERCEL_URL,
+    productionUrl: process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  });
 }
 
 export function pathOnOrigin(origin: string, path = "/"): string {

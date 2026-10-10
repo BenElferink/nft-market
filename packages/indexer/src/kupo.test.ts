@@ -9,7 +9,10 @@ import {
   fetchUnspentMatches,
   kupoAssetKey,
   kupoMatchesQuery,
+  kupoSpentSupported,
   kupoTipSlot,
+  quoteOversizedIntegers,
+  resetKupoSpentSupportCache,
   matchToBfUtxo,
   maxQuantityFromMatches,
   quantityFromMatch,
@@ -146,6 +149,36 @@ describe("Demeter Kupo responses", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("keeps asset quantities past 2^53 as strings", () => {
+    const raw = '{"assets":{"ab.01":12345678901234567890}}';
+    const parsed = JSON.parse(quoteOversizedIntegers(raw)) as { assets: Record<string, string> };
+    expect(parsed.assets["ab.01"]).toBe("12345678901234567890");
+    expect(maxQuantityFromMatches("ab01", [{
+      transaction_id: "aa",
+      output_index: 0,
+      address: "addr",
+      value: { coins: 1, assets: { "ab.01": parsed.assets["ab.01"] } },
+    }])).toBe("12345678901234567890");
+  });
+
+  it("does not treat invalid JSON as an empty unspent set", async () => {
+    vi.stubGlobal("fetch", async () => new Response("not-json", { status: 200 }));
+    await expect(fetchMatches(cfg, "addr1", { unspent: true })).rejects.toThrow(/invalid JSON/);
+  });
+
+  it("does not cache a transient spent-probe failure", async () => {
+    resetKupoSpentSupportCache();
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => {
+      calls += 1;
+      if (calls === 1) return new Response("nope", { status: 401 });
+      return new Response("[]", { status: 200 });
+    });
+    expect(await kupoSpentSupported(cfg)).toBe(false);
+    expect(await kupoSpentSupported(cfg)).toBe(true);
+    resetKupoSpentSupportCache();
   });
 
   it("reads the tip from /health most_recent_checkpoint", async () => {
