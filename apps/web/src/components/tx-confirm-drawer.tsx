@@ -91,7 +91,7 @@ export function TxConfirmDrawer({
           <button
             type="button"
             data-testid="tx-confirm"
-            className="btn-primary w-full px-4 py-2.5 text-sm"
+            className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
             disabled={busy || Boolean(networkError)}
             onClick={() => {
               void confirm();

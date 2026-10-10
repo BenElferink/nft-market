@@ -53,7 +53,7 @@ export function Drawer({
             <Dialog.Close asChild>
               <button
                 type="button"
-                className="btn-ghost h-9 rounded-lg px-3 text-sm"
+                className="btn-ghost h-9 rounded-full px-3 text-sm"
                 aria-label="Close drawer"
               >
                 <X aria-hidden="true" />
@@ -72,7 +72,11 @@ export function Drawer({
             >
               {children}
             </div>
-            {footer ? <div className="border-t border-border p-4">{footer}</div> : null}
+            {footer ? (
+              <div data-testid="drawer-footer" className="drawer-footer border-t border-border p-4">
+                {footer}
+              </div>
+            ) : null}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

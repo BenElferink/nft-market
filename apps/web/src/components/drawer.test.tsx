@@ -19,7 +19,7 @@ describe("Drawer", () => {
     expect(screen.getByTestId("drawer-header")).toBeInTheDocument();
     expect(screen.getByText("Bag")).toHaveClass("uppercase", "text-muted");
     expect(panel).toHaveAttribute("aria-labelledby", screen.getByRole("heading", { name: "Cart" }).id);
-    expect(screen.getByRole("button", { name: "Close drawer" })).toHaveClass("btn-ghost", "rounded-lg");
+    expect(screen.getByRole("button", { name: "Close drawer" })).toHaveClass("btn-ghost", "rounded-full");
   });
 
   it("widens and elevates when asked", () => {
@@ -69,10 +69,8 @@ describe("Drawer", () => {
       </Drawer>,
     );
     expect(screen.queryByText("Bag")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" }).parentElement).toHaveClass(
-      "border-t",
-      "border-border",
-    );
+    expect(screen.getByTestId("drawer-footer")).toHaveClass("border-t", "border-border");
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   });
 
   it("fills the body when fill is set", () => {

@@ -372,7 +372,7 @@ function CartDrawer({
           <button
             type="button"
             data-testid="cart-sign"
-            className="btn-primary w-full px-4 py-2 text-sm"
+            className="btn-primary w-full rounded-full px-4 py-2 text-sm"
             disabled={submitting || Boolean(intentError) || Boolean(networkError)}
             onClick={() => {
               if (submitting) return;

@@ -146,18 +146,26 @@ export function FilterDrawer({
           <div className="flex gap-2">
             <button
               type="button"
-              className="btn-ghost flex-1 px-4 py-2.5 text-sm"
+              className="btn-ghost flex-1 rounded-full px-4 py-2.5 text-sm"
               disabled={clearDisabled}
               onClick={onClear}
             >
               Clear
             </button>
-            <button type="button" className="btn-primary flex-1 px-4 py-2.5 text-sm" onClick={onClose}>
+            <button
+              type="button"
+              className="btn-primary flex-1 rounded-full px-4 py-2.5 text-sm"
+              onClick={onClose}
+            >
               Done
             </button>
           </div>
         ) : (
-          <button type="button" className="btn-primary w-full px-4 py-2.5 text-sm" onClick={onClose}>
+          <button
+            type="button"
+            className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
+            onClick={onClose}
+          >
             Done
           </button>
         )
