@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS collections (
   banner text NOT NULL DEFAULT '',
   socials jsonb NOT NULL DEFAULT '{}'::jsonb,
   owner_address text NOT NULL DEFAULT '',
+  owner_stake_key text NOT NULL DEFAULT '',
   royalty_bps integer,
   title_owner_set boolean,
   media_owner_set boolean,

@@ -78,7 +78,7 @@ export function WalletDesk({
   const [tab, setTab] = useState<"listed" | "unlisted">("listed");
   const [holdings, setHoldings] = useState<WalletHolding[]>([]);
   const [royaltyCollections, setRoyaltyCollections] = useState(collections);
-  const [pageAddresses, setPageAddresses] = useState<string[]>([address]);
+  const [pageAddresses, setPageAddresses] = useState<string[]>([]);
   const [pageStake, setPageStake] = useState<string | null>(null);
   const [lookup, setLookup] = useState<string | null>("loading");
   const requestKey = `${deskChain}:${address}`;
@@ -88,7 +88,7 @@ export function WalletDesk({
     setLookup("loading");
     setHoldings([]);
     setRoyaltyCollections(collections);
-    setPageAddresses([address]);
+    setPageAddresses([]);
     setPageStake(null);
   }
   const inventory = useMemo(() => {
@@ -112,7 +112,13 @@ export function WalletDesk({
         };
         if (cancelled) return;
         setHoldings(json.assets ?? []);
-        setPageAddresses(json.addresses?.length ? json.addresses : [address]);
+        setPageAddresses(
+          json.addresses?.length
+            ? json.addresses
+            : /^(addr1|addr_test1)/i.test(address)
+              ? [address]
+              : [],
+        );
         setPageStake(json.stakeAddress ?? null);
         setLookup(json.error ?? json.reason ?? null);
       })
@@ -161,6 +167,7 @@ export function WalletDesk({
   }, [holdings, royaltyCollections]);
 
   const rows = tab === "listed" ? inventory.listed : inventory.unlisted;
+  const payoutAddress = pageAddresses.find((value) => /^(addr1|addr_test1)/i.test(value)) ?? "";
 
   return (
     <div className="space-y-5">
@@ -219,7 +226,7 @@ export function WalletDesk({
           <WalletAsset
             item={item}
             ownPage={ownPage}
-            pageAddress={address}
+            pageAddress={payoutAddress}
             collections={royaltyCollections}
             chain={deskChain}
           />
@@ -276,7 +283,7 @@ function WalletAsset({
   const canBuy = Boolean(listing && access?.canBuy);
   const canOfferUnlisted = !ownPage && item.status === "unlisted";
   const offerUnlistedOk =
-    canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft";
+    canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft" && Boolean(pageAddress);
   const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;
   const currencyChain = listing?.chain ?? session.connectedChain ?? undefined;
   const [ada, setAda] = useState(

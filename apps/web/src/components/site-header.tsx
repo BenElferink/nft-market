@@ -13,6 +13,7 @@ import { CartLink } from "@/lib/cart";
 import { NAV } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
+import { Button } from "@/components/ui/button";
 
 function navActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -49,15 +50,17 @@ export function SiteHeader() {
           <ThemeToggle />
           <WalletButton />
         </div>
-        <button
+        <Button
           type="button"
-          className="btn-ghost ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center p-0 lg:hidden"
+          variant="secondary"
+          size="icon"
+          className="ml-auto lg:hidden"
           aria-expanded={open}
           aria-label="Menu"
           onClick={() => setOpen((value) => !value)}
         >
           <BurgerGlyph />
-        </button>
+        </Button>
       </div>
       <Drawer
         open={open}

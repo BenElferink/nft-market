@@ -3,10 +3,8 @@ use cardano/assets.{PolicyId, Value}
 use cardano/assets
 
 /// Per-asset bids lock ADA against one NFT. Collection bids lock ADA against
-/// any NFT under the policy. Datum has no seller: listing on Ask does not
-/// change ownership, and a later buy does not cancel the bid. Whoever currently
-/// holds a matching NFT (wallet after a sale, or the lister while it sits on
-/// the Ask script) can accept or reject.
+/// any NFT under the policy. The current owner must authorize acceptance;
+/// only per-asset bids can be rejected by their NFT owner.
 pub type BidKind {
   Asset { policy_id: PolicyId, asset_name: ByteArray }
   Collection { policy_id: PolicyId }
@@ -36,14 +34,14 @@ pub fn cancel_ok(
   offeror_signed && service_paid && refunded
 }
 
-/// Reject is the current holder walking the bid off the book. The NFT must
-/// appear in a spent input so a stranger cannot grief the offeror.
+/// Reject is only for per-asset bids and requires the owner to authorize it.
 pub fn reject_ok(
-  holder_present: Bool,
+  kind: BidKind,
+  owner_signed: Bool,
   service_paid: Bool,
   refunded: Bool,
 ) -> Bool {
-  holder_present && service_paid && refunded
+  is_asset_kind(kind) && owner_signed && service_paid && refunded
 }
 
 /// Accept pays the 2 ADA service and delivers a matching NFT to the offeror.
@@ -51,8 +49,9 @@ pub fn accept_ok(
   amount: Int,
   service_paid: Bool,
   nft_to_offeror: Bool,
+  owner_signed: Bool,
 ) -> Bool {
-  amount_ok(amount) && service_paid && nft_to_offeror
+  amount_ok(amount) && service_paid && nft_to_offeror && owner_signed
 }
 
 pub fn is_asset_kind(kind: BidKind) -> Bool {
@@ -99,19 +98,23 @@ test cancel_requires_offeror_signature_service_and_refund() {
     && !cancel_ok(True, True, False)
 }
 
-test reject_requires_the_holder_service_and_refund() {
-  reject_ok(True, True, True)
-    && !reject_ok(False, True, True)
-    && !reject_ok(True, False, True)
-    && !reject_ok(True, True, False)
+test reject_requires_asset_owner_service_and_refund() {
+  let asset = Asset { policy_id: sample_policy(), asset_name: alpha_name() }
+  let collection = Collection { policy_id: sample_policy() }
+  reject_ok(asset, True, True, True)
+    && !reject_ok(asset, False, True, True)
+    && !reject_ok(asset, True, False, True)
+    && !reject_ok(asset, True, True, False)
+    && !reject_ok(collection, True, True, True)
 }
 
 test accept_requires_positive_amount_service_and_nft() {
-  accept_ok(70_000_000, True, True)
-    && !accept_ok(0, True, True)
-    && !accept_ok(-5, True, True)
-    && !accept_ok(70_000_000, False, True)
-    && !accept_ok(70_000_000, True, False)
+  accept_ok(70_000_000, True, True, True)
+    && !accept_ok(0, True, True, True)
+    && !accept_ok(-5, True, True, True)
+    && !accept_ok(70_000_000, False, True, True)
+    && !accept_ok(70_000_000, True, False, True)
+    && !accept_ok(70_000_000, True, True, False)
 }
 
 test asset_kind_is_not_a_collection_kind() {
@@ -169,5 +172,5 @@ test token_quantity_does_not_fill_an_nft_bid() {
 }
 
 test one_lovelace_asset_offer_is_a_valid_lock() {
-  amount_ok(1) && accept_ok(1, True, True)
+  amount_ok(1) && accept_ok(1, True, True, True)
 }

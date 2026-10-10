@@ -145,7 +145,7 @@ export function HeroIntro({ headline }: { headline: string }) {
       </div>
       <h1
         ref={headlineRef}
-        className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl"
+        className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl"
       >
         <span className="headline-feed">{headline}</span>{" "}
         <SiteActions showSuffix={false} className="text-sm sm:text-base" />

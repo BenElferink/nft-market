@@ -26,17 +26,17 @@ function recordFromRow(row: CollectionRow): CollectionRecord {
 
 const UPSERT = `
 INSERT INTO collections (
-  chain, policy_id, title, description, logo, banner, socials, owner_address, royalty_bps,
+  chain, policy_id, title, description, logo, banner, socials, owner_address, owner_stake_key, royalty_bps,
   title_owner_set, media_owner_set, floor_lovelace, best_bid_lovelace, asset_count, nft_count,
   on_chain_asset_count, metadata_standard, first_mint_at, last_mint_at, assets_complete,
   catalog_epoch, last_synced_at, sync_status, catalog_etag, catalog_cursor_slot, policy_locked,
   volume_lovelace, catalog_retryable_errors, catalog_gap_parked, catalog_window, updated_at, body
 ) VALUES (
-  $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,
-  $10,$11,$12,$13,$14,$15,
-  $16,$17,$18,$19,$20,
-  $21,$22,$23,$24,$25,$26,
-  $27,$28,$29,$30::jsonb,$31,$32::jsonb
+  $1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,
+  $11,$12,$13,$14,$15,$16,
+  $17,$18,$19,$20,$21,
+  $22,$23,$24,$25,$26,$27,
+  $28,$29,$30,$31::jsonb,$32,$33::jsonb
 )
 ON CONFLICT (chain, policy_id) DO UPDATE SET
   title = EXCLUDED.title,
@@ -45,6 +45,7 @@ ON CONFLICT (chain, policy_id) DO UPDATE SET
   banner = EXCLUDED.banner,
   socials = EXCLUDED.socials,
   owner_address = EXCLUDED.owner_address,
+  owner_stake_key = EXCLUDED.owner_stake_key,
   royalty_bps = EXCLUDED.royalty_bps,
   title_owner_set = EXCLUDED.title_owner_set,
   media_owner_set = EXCLUDED.media_owner_set,
@@ -67,8 +68,8 @@ ON CONFLICT (chain, policy_id) DO UPDATE SET
   catalog_retryable_errors = EXCLUDED.catalog_retryable_errors,
   catalog_gap_parked = EXCLUDED.catalog_gap_parked,
   body = EXCLUDED.body,
-  catalog_window = CASE WHEN $33::boolean THEN EXCLUDED.catalog_window ELSE collections.catalog_window END,
-  updated_at = CASE WHEN $34::boolean THEN EXCLUDED.updated_at ELSE collections.updated_at END
+  catalog_window = CASE WHEN $34::boolean THEN EXCLUDED.catalog_window ELSE collections.catalog_window END,
+  updated_at = CASE WHEN $35::boolean THEN EXCLUDED.updated_at ELSE collections.updated_at END
 `;
 
 function boolOrNull(value: boolean | undefined): boolean | null {
@@ -103,6 +104,7 @@ async function saveCollection(
       body.banner ?? "",
       JSON.stringify(body.socials ?? {}),
       body.ownerAddress ?? "",
+      body.ownerStakeKey ?? "",
       numOrNull(body.royaltyBps),
       boolOrNull(body.titleOwnerSet),
       boolOrNull(body.mediaOwnerSet),

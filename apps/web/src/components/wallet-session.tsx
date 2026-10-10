@@ -498,7 +498,13 @@ export function WalletButton() {
               >
                 <div className="animate-pop">
                   <Link
-                    href={session.address ? walletPath(session.address) : "/inventory"}
+                    href={
+                      session.stakeAddress
+                        ? walletPath(session.stakeAddress)
+                        : session.address
+                          ? walletPath(session.address)
+                          : "/inventory"
+                    }
                     role="menuitem"
                     className="block px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}

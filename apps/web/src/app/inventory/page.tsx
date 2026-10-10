@@ -13,8 +13,9 @@ export default function InventoryRedirectPage() {
   const deskChain = session.connectedChain ?? session.connectTarget;
 
   useEffect(() => {
-    if (session.address) router.replace(walletPath(session.address));
-  }, [router, session.address]);
+    const identity = session.stakeAddress ?? session.address;
+    if (identity) router.replace(walletPath(identity));
+  }, [router, session.address, session.stakeAddress]);
 
   return (
     <div className="space-y-5">

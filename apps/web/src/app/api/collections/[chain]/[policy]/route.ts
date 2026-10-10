@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { loadCollectionByPolicy, saveCollection } from "@aggro/indexer";
-import { chainFromSegment, SERVICE_ADDRESS, resolveChain } from "@aggro/types";
+import { chainFromSegment, SERVICE_ADDRESS, SERVICE_STAKE_KEY, resolveChain } from "@aggro/types";
 import { isCollectionOwner } from "@/lib/owner";
+import { stakeAddressFrom } from "@/lib/cardano-address";
 import {
   sanitizeAddress,
   sanitizeBps,
@@ -26,6 +27,7 @@ function emptyCollection(policyId: string, chain: ReturnType<typeof resolveChain
     banner: "",
     socials: {},
     ownerAddress: SERVICE_ADDRESS,
+    ownerStakeKey: SERVICE_STAKE_KEY,
     royaltyBps: 0,
   };
 }
@@ -56,7 +58,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
   }
   const body = (await req.json()) as Record<string, unknown>;
   const existing = await loadCollectionByPolicy(policy, chain);
-  const owner = existing?.ownerAddress ?? SERVICE_ADDRESS;
+  const owner = existing?.ownerStakeKey ?? stakeAddressFrom(existing?.ownerAddress) ?? SERVICE_STAKE_KEY;
   const connected = req.headers.get("x-connected-address");
   if (connected && !isCollectionOwner(connected, owner)) {
     return NextResponse.json({ error: "not collection owner" }, { status: 403 });
@@ -65,7 +67,14 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
   if (royaltyBps == null) {
     return NextResponse.json({ error: "royalty bps must be 0–10000" }, { status: 400 });
   }
-  const ownerAddress = sanitizeAddress(body.ownerAddress) || owner;
+  const ownerStakeKey = sanitizeAddress(body.ownerStakeKey) || owner;
+  if (stakeAddressFrom(ownerStakeKey)?.toLowerCase() !== ownerStakeKey.toLowerCase()) {
+    return NextResponse.json({ error: "owner must be a Cardano stake key" }, { status: 400 });
+  }
+  const ownerAddress = sanitizeAddress(body.ownerAddress) || existing?.ownerAddress || SERVICE_ADDRESS;
+  if (!/^(addr1|addr_test1)/i.test(ownerAddress)) {
+    return NextResponse.json({ error: "royalty payout must be a payment address" }, { status: 400 });
+  }
   const twitter = sanitizeXUsername(body.twitter !== undefined ? body.twitter : existing?.socials.twitter);
   if (!twitter) {
     return NextResponse.json({ error: "X username is required" }, { status: 400 });
@@ -84,6 +93,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string; 
       website: sanitizeUrl(body.website ?? existing?.socials.website),
     },
     ownerAddress,
+    ownerStakeKey,
     royaltyBps,
     floorLovelace: existing?.floorLovelace,
     bestBidLovelace: existing?.bestBidLovelace,

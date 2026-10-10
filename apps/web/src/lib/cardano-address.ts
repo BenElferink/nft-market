@@ -32,7 +32,7 @@ export function identityFromAddresses(opts: {
   }
   const givenStake = normalizeAddr(opts.stakeAddress);
   const stakeAddress =
-    (givenStake && isStakeHrp(givenStake) ? givenStake : null) ||
+    (givenStake && isStakeHrp(givenStake) ? stakeAddressFrom(givenStake) : null) ||
     (givenStake && !isStakeHrp(givenStake)
       ? stakeAddressFrom(givenStake)
       : null) ||
@@ -156,11 +156,13 @@ export function stakeAddressFrom(address?: string | null): string | null {
   const type = header >> 4;
   const network = header & 0x0f;
   if (type >= 14) {
+    if (type !== 14) return null;
     return encodeBech32(network === 0 ? "stake_test" : "stake", bytes);
   }
-  if (type > 3 || bytes.length < 57) return null;
-  const stakeIsScript = type === 2 || type === 3;
-  const stakeType = stakeIsScript ? 15 : 14;
+  // Only a key-payment/key-stake base address identifies a wallet. Script
+  // payment or stake credentials are not a wallet identity.
+  if (type !== 0 || bytes.length < 57) return null;
+  const stakeType = 14;
   const stakeBytes = new Uint8Array(29);
   stakeBytes[0] = (stakeType << 4) | network;
   stakeBytes.set(bytes.subarray(29, 57), 1);

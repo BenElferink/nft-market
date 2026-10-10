@@ -13,9 +13,13 @@ export function PageIntro({
 }) {
   return (
     <div className="max-w-3xl">
-      {kicker ? <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-accent">{kicker}</p> : null}
+      {kicker ? (
+        <p className="inline-flex rounded-full border border-accent/15 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">
+          {kicker}
+        </p>
+      ) : null}
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
         {badge}
       </div>
       {children ? <div className="mt-2 max-w-xl text-sm text-muted">{children}</div> : null}

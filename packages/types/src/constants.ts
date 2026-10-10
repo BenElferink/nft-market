@@ -14,6 +14,8 @@ export const BULK_TX_SERVICE_FEE = 10_000_000n;
 /** Compile-time payout and default registry owner. Not an env var - must match the Aiken `service` parameter. */
 export const SERVICE_ADDRESS =
   "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9";
+export const SERVICE_STAKE_KEY =
+  "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7";
 
 /** Required owner X username on collection CMS (no @, no URL). */
 export const DEFAULT_COLLECTION_TWITTER = "aggro_pro";

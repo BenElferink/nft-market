@@ -81,6 +81,9 @@ export type CollectionRecord = {
     discord?: string;
     website?: string;
   };
+  /** Cardano wallet identity used for collection ownership and wallet grouping. */
+  ownerStakeKey?: string;
+  /** Payment address used as the royalty payout destination. */
   ownerAddress: string;
   /** Policy royalty in bps. Omit, 0, or missing means no royalty. */
   royaltyBps?: number;

@@ -197,7 +197,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/any nft under this policy/i);
   });
 
-  it("lets a collection holder accept a collection bid with a full split", async () => {
+  it("lets a collection holder accept a collection bid with a full split and no reject action", async () => {
     render(
       <ToastProvider>
         <CartProvider>
@@ -214,7 +214,7 @@ describe("CollectionDesk", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
-    expect(screen.getByRole("button", { name: "Reject" })).toHaveClass("btn-down");
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
     expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
       "data-testid",
       "venue-badge",
@@ -278,5 +278,18 @@ describe("CollectionDesk", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     expect(screen.getByText("No collection offers yet.")).toHaveClass("text-muted");
     expect(screen.getByLabelText("Amount")).toHaveValue("35");
+  });
+
+  it("shows multiple collection offers from one offeror at different price targets", () => {
+    renderDesk([
+      offer({ id: "low", kind: "collection", amountLovelace: "25000000" }),
+      offer({ id: "high", kind: "collection", amountLovelace: "40000000" }),
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+
+    const rows = screen.getAllByTestId("offer-row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("₳40");
+    expect(rows[1]).toHaveTextContent("₳25");
   });
 });

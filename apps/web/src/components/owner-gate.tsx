@@ -6,16 +6,16 @@ import { isCollectionOwner } from "@/lib/owner";
 import { sessionIdentity } from "@/lib/cardano-address";
 
 export function OwnerGate({
-  ownerAddress,
+  ownerStakeKey,
   twitter,
   children,
 }: {
-  ownerAddress: string;
+  ownerStakeKey: string;
   twitter?: string;
   children: React.ReactNode;
 }) {
   const session = useWalletSession();
-  const allowed = isCollectionOwner(sessionIdentity(session), ownerAddress);
+  const allowed = isCollectionOwner(sessionIdentity(session), ownerStakeKey);
   const href = xProfileUrl(xUsername(twitter) ?? DEFAULT_COLLECTION_TWITTER);
 
   if (!allowed) {

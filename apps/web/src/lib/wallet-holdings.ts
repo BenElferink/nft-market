@@ -25,7 +25,7 @@ export async function loadWalletHoldings(address: string): Promise<WalletHolding
   const localStake = stakeAddressFrom(address);
   const fallback: WalletHoldingsResponse = {
     assets: [],
-    addresses: [address],
+    addresses: isStakeAddress(address) ? [] : [address],
     stakeAddress: localStake,
   };
   const kupo = kupoConfig();
@@ -35,7 +35,7 @@ export async function loadWalletHoldings(address: string): Promise<WalletHolding
       const pattern = stakeAddress || address;
       const matches = await fetchUnspentMatches(kupo, pattern);
       const assets = new Map<string, WalletHolding>();
-      const addresses = new Set<string>([address]);
+      const addresses = new Set<string>(isStakeAddress(address) ? [] : [address]);
       for (const match of matches) {
         addresses.add(match.address);
         for (const row of amountFromKupoValue(match.value)) {
@@ -68,7 +68,7 @@ export async function loadWalletHoldings(address: string): Promise<WalletHolding
       if (info.ok) stakeAddress = info.data.stake_address ?? localStake;
     }
 
-    const addresses = new Set<string>([address]);
+    const addresses = new Set<string>(isStakeAddress(address) ? [] : [address]);
     const assets = new Map<string, WalletHolding>();
 
     if (stakeAddress) {

@@ -42,25 +42,14 @@ export function AssetOwner({
 
   const address = live?.address ?? fallback;
   const stake = live ? live.stakeAddress : address ? stakeAddressFrom(address) : null;
-  const showStake = Boolean(stake && address && stake.toLowerCase() !== address.toLowerCase());
-  if (!address) return null;
+  if (!stake) return null;
 
   return (
     <div className="mt-2 space-y-1">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-          Owner
-        </span>
-        <TruncatedAddress address={address} testId="asset-owner" />
+        <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Owner</span>
+        <TruncatedAddress address={stake} testId="asset-owner" />
       </div>
-      {showStake && stake ? (
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Stake
-          </span>
-          <TruncatedAddress address={stake} testId="asset-stake" />
-        </div>
-      ) : null}
     </div>
   );
 }

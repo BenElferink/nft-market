@@ -12,6 +12,7 @@ import {
   catalogLocalId,
   parseCatalogDocId,
   resolveChain,
+  SERVICE_STAKE_KEY,
 } from "@aggro/types";
 import type { AssetMetadata } from "../metadata.ts";
 import type { BlockPoint } from "../block-discover.ts";
@@ -296,6 +297,7 @@ export function collectionFromData(
     banner: data?.banner ?? "",
     socials: data?.socials ?? {},
     ownerAddress: data?.ownerAddress ?? "",
+    ownerStakeKey: data?.ownerStakeKey ?? sellerStakeOf(data?.ownerAddress) ?? SERVICE_STAKE_KEY,
     royaltyBps: data?.royaltyBps,
     floorLovelace: data?.floorLovelace,
     bestBidLovelace: data?.bestBidLovelace,

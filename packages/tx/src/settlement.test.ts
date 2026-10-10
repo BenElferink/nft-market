@@ -636,6 +636,12 @@ describe("per-asset offers", () => {
     ).toBe("info");
   });
 
+  it("does not allow collection offers to be rejected", () => {
+    expect(() => rejectOfferIntent(offer({ kind: "collection" }))).toThrow(
+      /accepted or canceled, not rejected/i,
+    );
+  });
+
   it("accept-offer still charges 2 ADA with no seller tax and names the asset path", () => {
     const intent = acceptOfferIntent(
       offer({ amountLovelace: String(70n * ADA) }),
