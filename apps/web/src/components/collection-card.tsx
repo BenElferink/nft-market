@@ -37,10 +37,13 @@ export function CollectionCard({
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         io.disconnect();
-        void fetch(collectionMintImageApiPath(collection.policyId, collection.chain))
+        void fetch(
+          collectionMintImageApiPath(collection.policyId, collection.chain),
+        )
           .then((res) => (res.ok ? res.json() : null))
           .then((body: { image?: string } | null) => {
-            const image = typeof body?.image === "string" ? body.image.trim() : "";
+            const image =
+              typeof body?.image === "string" ? body.image.trim() : "";
             if (image) setFetchedMint(image);
           })
           .catch(() => {});
@@ -58,7 +61,7 @@ export function CollectionCard({
     <div ref={nodeRef} className="h-full">
       <Link
         href={collectionPath(collection.policyId, collection.chain)}
-        className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
+        className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
       >
         <MediaWell aspect="aspect-[16/10]">
           <NftMedia
@@ -88,7 +91,11 @@ export function CollectionCard({
             </h2>
           </div>
           <div className="mt-2">
-            <CollectionQuotes collection={collection} showAssets showRoyalty={false} />
+            <CollectionQuotes
+              collection={collection}
+              showAssets
+              showRoyalty={false}
+            />
           </div>
         </div>
       </Link>

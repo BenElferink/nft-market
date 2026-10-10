@@ -117,7 +117,10 @@ describe("CollectionQuotes", () => {
     expect(screen.getByTestId("policy-lock")).toHaveClass("text-down");
     expect(screen.getByTestId("policy-lock").querySelector("svg")).toBeTruthy();
     expect(quotes.querySelector("[data-quote=sync]")).toBeTruthy();
-    expect(screen.getByTestId("collection-sync")).toHaveAttribute("data-complete", "false");
+    expect(screen.getByTestId("collection-sync")).toHaveAttribute(
+      "data-complete",
+      "false",
+    );
     expect(screen.getByTestId("collection-resync")).toBeDisabled();
   });
 
@@ -214,9 +217,11 @@ describe("CollectionQuotes", () => {
         showAssets
       />,
     );
-    expect(screen.getByTestId("collection-quotes").querySelector("[data-quote=assets]")).toHaveTextContent(
-      "1",
-    );
+    expect(
+      screen
+        .getByTestId("collection-quotes")
+        .querySelector("[data-quote=assets]"),
+    ).toHaveTextContent("1");
   });
 
   it("shows assets before floor and volume on collection cards", () => {
@@ -228,8 +233,8 @@ describe("CollectionQuotes", () => {
       />,
     );
     const quotes = screen.getByTestId("collection-quotes");
-    const order = [...quotes.children].map(
-      (node) => node.getAttribute("data-quote"),
+    const order = [...quotes.children].map((node) =>
+      node.getAttribute("data-quote"),
     );
     expect(order).toEqual(["assets", "floor", "volume"]);
     expect(quotes.querySelector("[data-quote=assets]")).toHaveTextContent(

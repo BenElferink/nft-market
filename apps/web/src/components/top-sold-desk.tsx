@@ -3,12 +3,20 @@
 import Link from "next/link";
 import type { Sale } from "@aggro/types";
 import { VENUE_LABEL, assetPath, matchesChain } from "@aggro/types";
-import { formatAda } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
 import { Badge } from "@/components/badge";
-import { ChainListQuote, SoldAgoQuote, soldAgoLabel } from "@/components/ranked-list-quote";
+import {
+  ChainListQuote,
+  SalePriceQuote,
+  SoldAgoQuote,
+} from "@/components/ranked-list-quote";
 import { ListingBadges } from "@/components/venue-badge";
-import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
+import {
+  RankedDesk,
+  rankClass,
+  rangePhrase,
+  type RankedViewMode,
+} from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
 
 function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
@@ -16,7 +24,7 @@ function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
     <Link
       href={assetPath(sale.asset.unit, sale.chain)}
       data-testid="sale-card"
-      className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
+      className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
     >
       <div className="relative aspect-square">
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} />
@@ -29,42 +37,64 @@ function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
           <ListingBadges venue={sale.venue} chain={sale.chain} stacked />
         </span>
       </div>
-      <div className="flex items-baseline justify-between gap-2 px-3 py-2.5">
-        <span className="truncate text-sm font-semibold tracking-tight">{sale.name}</span>
-        <span className="shrink-0 tabular text-sm">{formatAda(sale.priceLovelace, sale.chain)}</span>
+      <div className="px-3 pt-2.5">
+        <p className="truncate text-sm font-semibold tracking-tight">
+          {sale.name}
+        </p>
       </div>
-      <p
-        data-testid="sale-sold-at"
-        className="px-3 pb-3 text-[11px] uppercase tracking-[0.12em] text-muted"
-        suppressHydrationWarning
-      >
-        Sold {soldAgoLabel(sale.soldAt)}
-      </p>
+      <div className="sale-card-footer mt-auto px-3 pb-3 pt-3">
+        <div className="market-quotes sale-quote-group">
+          <SalePriceQuote
+            priceLovelace={sale.priceLovelace}
+            chain={sale.chain}
+            featured
+          />
+          <SoldAgoQuote soldAt={sale.soldAt} />
+        </div>
+      </div>
     </Link>
   );
 }
 
-function SaleListRow({ sale, rank, showChain }: { sale: Sale; rank: number; showChain: boolean }) {
+function SaleListRow({
+  sale,
+  rank,
+  showChain,
+}: {
+  sale: Sale;
+  rank: number;
+  showChain: boolean;
+}) {
   return (
     <Link
       href={assetPath(sale.asset.unit, sale.chain)}
       data-testid="sale-row"
-      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
+      className="market-list-row flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
     >
-      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>{rank}</span>
+      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>
+        {rank}
+      </span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block min-w-0 truncate text-sm font-medium">{sale.name}</span>
-        <span className="text-[11px] text-muted">
-          {formatAda(sale.priceLovelace, sale.chain)} • {VENUE_LABEL[sale.venue]}
+        <span className="block min-w-0 truncate text-sm font-medium">
+          {sale.name}
+        </span>
+        <span data-testid="sale-vendor" className="text-[11px] text-muted">
+          {VENUE_LABEL[sale.venue]}
         </span>
       </span>
-      <span className="flex shrink-0 items-stretch gap-1.5">
-        <SoldAgoQuote soldAt={sale.soldAt} />
+      <div className="flex shrink-0 items-stretch gap-1.5">
+        <div className="market-quotes sale-quote-group sale-quote-group-compact">
+          <SalePriceQuote
+            priceLovelace={sale.priceLovelace}
+            chain={sale.chain}
+          />
+          <SoldAgoQuote soldAt={sale.soldAt} />
+        </div>
         {showChain ? <ChainListQuote chain={sale.chain} /> : null}
-      </span>
+      </div>
     </Link>
   );
 }
@@ -80,7 +110,9 @@ export function TopSoldDesk({
     <RankedDesk
       testId="top-sold"
       title="Top sold"
-      describeRange={(range) => `Top 10 unique sales by price in ${rangePhrase(range)}.`}
+      describeRange={(range) =>
+        `Top 10 unique sales by price in ${rangePhrase(range)}.`
+      }
       windows={windows}
       defaultView={defaultView}
       filterItem={(sale, chain) => matchesChain(sale.chain, chain)}
@@ -88,7 +120,9 @@ export function TopSoldDesk({
       emptyMessage="No sales in this range."
       filterTestIdPrefix="top-sold"
       carouselStepLabels={{ prev: "Previous sales", next: "Next sales" }}
-      renderCarousel={(sale, index) => <SaleTile sale={sale} rank={index + 1} />}
+      renderCarousel={(sale, index) => (
+        <SaleTile sale={sale} rank={index + 1} />
+      )}
       renderListRow={(sale, index, { showChain }) => (
         <SaleListRow sale={sale} rank={index + 1} showChain={showChain} />
       )}

@@ -306,7 +306,7 @@ function WalletAsset({
   return (
     <article
       data-testid="wallet-asset"
-      className="glass flex h-full flex-col overflow-hidden rounded-2xl"
+      className="glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
     >
       <Link href={assetHref} className="block">
         <MediaWell>

@@ -472,7 +472,7 @@ export function WalletButton() {
         <button
           type="button"
           data-testid="wallet-button"
-          className="btn-ghost px-3 py-1.5 text-sm"
+          className="btn-ghost h-10 px-3 text-sm"
           aria-expanded={menu}
           aria-haspopup="menu"
           onClick={() => {
@@ -484,7 +484,7 @@ export function WalletButton() {
             setMenu(true);
           }}
         >
-          <span className="inline-block h-2 w-2 rounded-full bg-cardano pulse-dot" />
+          <span className="header-wallet-dot inline-block h-2 w-2 rounded-full bg-cardano pulse-dot" />
           {session.displayName} • {shortAddr(session.address ?? "")}
         </button>
         {menu && menuPos
@@ -543,7 +543,7 @@ export function WalletButton() {
     <button
       type="button"
       data-testid="wallet-button"
-      className="btn-primary px-3.5 py-1.5 text-sm"
+      className="btn-primary h-10 px-3.5 text-sm"
       onClick={() => session.openConnect()}
       disabled={session.isConnecting ? true : undefined}
     >

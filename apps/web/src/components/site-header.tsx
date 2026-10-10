@@ -45,7 +45,7 @@ export function SiteHeader() {
           <ActivityToggle className="rounded-full px-3 py-1.5 text-sm text-muted hover:text-foreground" />
         </nav>
         <GlobalSearch className="relative hidden min-w-0 flex-1 lg:block lg:max-w-md" />
-        <div className="ml-auto hidden items-center gap-1.5 lg:flex">
+        <div className="header-actions ml-auto hidden items-center gap-1.5 lg:flex">
           <CartLink />
           <ThemeToggle />
           <WalletButton />
@@ -69,7 +69,7 @@ export function SiteHeader() {
         testId="site-menu"
       >
         <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="header-actions flex flex-wrap items-center">
             <CartLink onOpen={() => setOpen(false)} />
             <ThemeToggle />
             <WalletButton />

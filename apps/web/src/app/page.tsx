@@ -33,8 +33,14 @@ export default async function HomePage() {
   const collectionWindows = {
     1: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 1 }),
     7: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 7 }),
-    30: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 30 }),
-    90: rankCollectionsBySales(collections, sales, { limit: 10, windowDays: 90 }),
+    30: rankCollectionsBySales(collections, sales, {
+      limit: 10,
+      windowDays: 30,
+    }),
+    90: rankCollectionsBySales(collections, sales, {
+      limit: 10,
+      windowDays: 90,
+    }),
     ...catalog.topCollections,
   };
   const offerTvlLovelace =
@@ -59,7 +65,7 @@ export default async function HomePage() {
         <HeroVenueBanner />
 
         <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="accent">
+          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="primary">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               24h volume
             </dt>
@@ -67,7 +73,10 @@ export default async function HomePage() {
               {formatAda(volume24hLovelace)}
             </dd>
           </Card>
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="cardano">
+          <Card
+            className="home-stat rounded-2xl px-4 py-3"
+            data-tone="secondary"
+          >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Offer TVL
             </dt>
@@ -75,7 +84,7 @@ export default async function HomePage() {
               {formatAda(offerTvlLovelace)}
             </dd>
           </Card>
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="up">
+          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="primary">
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Listings
             </dt>
@@ -83,7 +92,10 @@ export default async function HomePage() {
               {compactNumber(listingCount)}
             </dd>
           </Card>
-          <Card className="home-stat rounded-2xl px-4 py-3" data-tone="down">
+          <Card
+            className="home-stat rounded-2xl px-4 py-3"
+            data-tone="secondary"
+          >
             <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
               Collections
             </dt>

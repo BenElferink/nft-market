@@ -42,3 +42,19 @@ Never mention competitor brand names except as `VenueBadge` labels (JPG Store, e
 These adapters and validators are **Cardano**. Other UTXO desks get a separate `UtxoChainPort` - see [aggro-utxo](../aggro-utxo/SKILL.md). Mainnet watch addresses are in `VENUE_ADDRESSES`; Aggro Ask/Bid/registry are derived from `plutus.json` - [aggro-deploy](../aggro-deploy/SKILL.md).
 
 Sign: Aggro list/unlist/buy/offer/update-price/cancel/accept/reject via Evolution (`POST /api/tx/build`) then CIP-30. Third-party buy/unlist/migrate resolve the venue script from chain, read price from the UTxO datum at spend time (`listingFieldsFrom` → `parseEscrowListingDatum` or payout decode), and attach the venue redeemer. Foreign bid accept/reject/cancel still require Aggro Ask/Bid.
+
+## Change verification
+
+- Trace each affected action from its UI eligibility state through intent
+  construction, API validation, transaction building/signing, adapter or
+  contract decoding, and the resulting listing/offer state. Search for every
+  producer and consumer of changed intent, venue, and quantity rules.
+- Cover owned and unowned listings, Aggro and foreign venues, same-account
+  wallets, accepted/rejected/cancelled offers, and native-asset quantities 0,
+  1, and greater than 1 when those cases apply. Assert that invalid actions
+  stay unavailable and cannot bypass server-side validation.
+- When contract code, redeemers, or serialized data change, run the relevant
+  contract checks and compatibility tests. Review untrusted datum decoding,
+  spend-time price derivation, and authorization at the transaction boundary.
+- Update UI explanations and venue/contract docs with behavior changes. Use
+  mocked wallets and test networks for QA; do not submit production transactions.

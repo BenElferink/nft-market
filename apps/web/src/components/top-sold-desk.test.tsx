@@ -46,8 +46,19 @@ describe("TopSoldDesk", () => {
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
     expect(screen.getByTestId("sale-sold-at")).toHaveClass("uppercase", "text-muted");
     expect(screen.getByTestId("sale-sold-at")).toHaveTextContent(/ago$/);
-    expect(screen.queryByTestId("sale-price-quote")).not.toBeInTheDocument();
-    expect(screen.getByText("₳210")).toHaveClass("tabular");
+    expect(screen.getByTestId("sale-price-quote")).toHaveAttribute(
+      "data-chain",
+      "cardano",
+    );
+    expect(screen.getByTestId("sale-price-quote").parentElement).toHaveClass(
+      "market-quotes",
+      "sale-quote-group",
+    );
+    expect(screen.getByText("Sold for")).toBeInTheDocument();
+    expect(screen.getByText("₳210")).toHaveClass(
+      "sale-price-value",
+      "tabular",
+    );
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     expect(screen.getByTestId("top-sold-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
@@ -86,7 +97,24 @@ describe("TopSoldDesk", () => {
     expect(screen.getByTestId("sale-sold-at").querySelector(".ranked-list-quote-label")).toHaveTextContent(
       "Sold",
     );
-    expect(screen.getByText("₳210 • Aggro")).toHaveClass("text-muted");
+    expect(screen.getByTestId("sale-price-quote")).toHaveAttribute(
+      "data-size",
+      "compact",
+    );
+    expect(screen.getByTestId("sale-price-quote").parentElement).toHaveClass(
+      "sale-quote-group-compact",
+    );
+    const saleRow = screen.getByTestId("sale-row");
+    expect(saleRow).toHaveTextContent("₳210");
+    expect(screen.getByTestId("sale-vendor")).toHaveTextContent("Aggro");
+    expect(screen.getByTestId("sale-vendor")).not.toHaveTextContent("₳210");
+    expect(
+      Array.from(
+        saleRow.querySelectorAll(
+          '[data-testid="sale-price-quote"], [data-testid="sale-sold-at"]',
+        ),
+      ).map((quote) => quote.getAttribute("data-testid")),
+    ).toEqual(["sale-price-quote", "sale-sold-at"]);
 
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "7d" }));

@@ -34,7 +34,7 @@ export function NavLink({
       onClick={onClick}
       className={`nav-link rounded-full px-3 py-1.5 ${
         active
-          ? "bg-[var(--glass-strong)] text-foreground shadow-[inset_0_1px_0_var(--glass-shine)]"
+          ? "bg-accent/12 text-accent ring-1 ring-accent/20 shadow-[inset_0_1px_0_var(--glass-shine)]"
           : "text-muted hover:text-foreground"
       } ${className}`}
     >
@@ -63,7 +63,7 @@ export function NavDrawerLink({
       aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={`nav-link rounded-lg px-3 py-2 text-sm ${
-        active ? "bg-[var(--glass-strong)] text-foreground" : "hover:bg-card"
+        active ? "bg-accent/12 text-accent ring-1 ring-accent/20" : "hover:bg-card"
       } ${className}`}
     >
       <NavLinkLabel>{children}</NavLinkLabel>

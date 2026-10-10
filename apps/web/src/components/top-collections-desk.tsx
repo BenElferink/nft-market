@@ -14,7 +14,12 @@ import { CollectionQuotes } from "@/components/collection-quotes";
 import { Badge } from "@/components/badge";
 import { ChainListQuote } from "@/components/ranked-list-quote";
 import { ChainBadge } from "@/components/venue-badge";
-import { RankedDesk, rankClass, rangePhrase, type RankedViewMode } from "@/components/ranked-desk";
+import {
+  RankedDesk,
+  rankClass,
+  rangePhrase,
+  type RankedViewMode,
+} from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
 
 function CollectionCarouselTile({
@@ -37,7 +42,7 @@ function CollectionCarouselTile({
     <Link
       href={collectionPath(collection.policyId, collection.chain)}
       data-testid="collection-carousel-card"
-      className="card-hover group glass flex h-full flex-col overflow-hidden rounded-2xl"
+      className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
     >
       <div className="relative aspect-[16/10]">
         <NftMedia
@@ -72,11 +77,13 @@ function CollectionCarouselTile({
           </span>
         </div>
         <p className="mt-1 text-[11px] uppercase tracking-[0.12em] text-muted">
-          {compactNumber(row.salesCount)} {row.salesCount === 1 ? "sale" : "sales"}
+          {compactNumber(row.salesCount)}{" "}
+          {row.salesCount === 1 ? "sale" : "sales"}
         </p>
         <div className="mt-2">
           <CollectionQuotes
             collection={collection}
+            size="market"
             volumeLovelace={row.volumeLovelace}
             showRoyalty={false}
           />
@@ -103,9 +110,11 @@ function CollectionListRow({
     <Link
       href={collectionPath(collection.policyId, collection.chain)}
       data-testid="collection-row"
-      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
+      className="market-list-row flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
     >
-      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>{rank}</span>
+      <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>
+        {rank}
+      </span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
         <NftMedia
           seed={collection.policyId}
@@ -117,15 +126,19 @@ function CollectionListRow({
         />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block min-w-0 truncate text-sm font-medium">{collection.title}</span>
+        <span className="block min-w-0 truncate text-sm font-medium">
+          {collection.title}
+        </span>
         <span className="text-[11px] uppercase tracking-[0.12em] text-muted">
-          {compactNumber(row.salesCount)} {row.salesCount === 1 ? "sale" : "sales"}
+          {compactNumber(row.salesCount)}{" "}
+          {row.salesCount === 1 ? "sale" : "sales"}
         </span>
       </span>
       <span className="flex shrink-0 items-stretch gap-1.5">
-        <span className="w-[min(100%,18rem)]">
+        <span className="w-24 shrink-0 sm:w-28 lg:w-32">
           <CollectionQuotes
             collection={collection}
+            size="market"
             volumeLovelace={row.volumeLovelace}
             showRoyalty={false}
           />
@@ -168,14 +181,23 @@ export function TopCollectionsDesk({
       filterTestIdPrefix={filterTestIdPrefix}
       listTestId={listTestId}
       carouselTestId={carouselTestId}
-      carouselStepLabels={{ prev: "Previous collections", next: "Next collections" }}
+      carouselStepLabels={{
+        prev: "Previous collections",
+        next: "Next collections",
+      }}
       headerExtra={
         showAllLink ? (
           <>
-            <Link href="/collections" className="text-sm text-muted hover:text-foreground sm:hidden">
+            <Link
+              href="/collections"
+              className="text-sm text-muted hover:text-foreground sm:hidden"
+            >
               All
             </Link>
-            <Link href="/collections" className="hidden text-sm text-muted hover:text-foreground sm:inline">
+            <Link
+              href="/collections"
+              className="hidden text-sm text-muted hover:text-foreground sm:inline"
+            >
               All
             </Link>
           </>

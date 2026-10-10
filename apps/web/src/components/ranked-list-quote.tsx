@@ -1,7 +1,33 @@
 import type { ChainId } from "@aggro/types";
 import { CHAIN_LABEL, CHAIN_TONE, resolveChain } from "@aggro/types";
-import { formatAgo } from "@aggro/tx";
+import { formatAda, formatAgo } from "@aggro/tx";
 import { ChainMark } from "@/components/brand-marks";
+
+export function SalePriceQuote({
+  priceLovelace,
+  chain,
+  featured = false,
+}: {
+  priceLovelace: string;
+  chain?: ChainId;
+  featured?: boolean;
+}) {
+  const price = formatAda(priceLovelace, chain);
+  return (
+    <div
+      className={`market-quote sale-price-quote ${featured ? "sale-price-quote-featured" : "sale-price-quote-compact"}`}
+      data-testid="sale-price-quote"
+      data-quote="price"
+      data-chain={resolveChain(chain)}
+      data-size={featured ? "featured" : "compact"}
+      role="group"
+      aria-label={`Sale price ${price}`}
+    >
+      <p className="market-quote-label">{featured ? "Sold for" : "Price"}</p>
+      <p className="market-quote-value sale-price-value tabular">{price}</p>
+    </div>
+  );
+}
 
 export function ChainListQuote({ chain }: { chain?: ChainId }) {
   const id = resolveChain(chain);
@@ -28,9 +54,13 @@ export function soldAgoLabel(soldAt: string): string {
 
 export function SoldAgoQuote({ soldAt }: { soldAt: string }) {
   return (
-    <div className="ranked-list-quote" data-testid="sale-sold-at">
-      <p className="ranked-list-quote-label">Sold</p>
-      <p className="ranked-list-quote-value tabular" suppressHydrationWarning>
+    <div
+      className="market-quote market-quote-sold ranked-list-quote uppercase text-muted"
+      data-quote="sold"
+      data-testid="sale-sold-at"
+    >
+      <p className="market-quote-label ranked-list-quote-label">Sold</p>
+      <p className="market-quote-value tabular" suppressHydrationWarning>
         {soldAgoLabel(soldAt)}
       </p>
     </div>
