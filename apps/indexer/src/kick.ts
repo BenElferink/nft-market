@@ -41,8 +41,10 @@ async function kickMarket(): Promise<void> {
 async function main(): Promise<void> {
   assertIndexerNetwork();
   const command = process.argv[2];
-  await migrate();
-  if (command === "migrate") return;
+  if (command === "migrate") {
+    await migrate();
+    return;
+  }
   if (command === "chain") {
     await kickChain();
     return;

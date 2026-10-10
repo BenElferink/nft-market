@@ -9,4 +9,4 @@ resources:
 images:
   - name: aggro-indexer
     newName: us-central1-docker.pkg.dev/REPLACE_PROJECT/aggro/indexer
-    newTag: latest
+    newTag: REPLACE_IMAGE_TAG

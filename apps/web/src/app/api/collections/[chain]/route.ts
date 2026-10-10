@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { loadCollectionByPolicy, saveCollection } from "@aggro/indexer";
 import { chainFromSegment, SERVICE_ADDRESS, SERVICE_STAKE_KEY } from "@aggro/types";
-import { isCollectionOwner } from "@/lib/owner";
+import { unauthorizedCollection } from "@/lib/collection-auth";
+import { collectionSettingsMessage } from "@/lib/cip30-sign";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 import {
   sanitizeAddress,
@@ -55,10 +56,8 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string }
   const body = (await req.json()) as Record<string, unknown>;
   const existing = await loadCollectionByPolicy(policy);
   const owner = existing?.ownerStakeKey ?? stakeAddressFrom(existing?.ownerAddress) ?? SERVICE_STAKE_KEY;
-  const connected = req.headers.get("x-connected-address");
-  if (connected && !isCollectionOwner(connected, owner)) {
-    return NextResponse.json({ error: "not collection owner" }, { status: 403 });
-  }
+  const title = sanitizeText(body.title ?? existing?.title ?? "", 120);
+  const description = sanitizeMultiline(body.description ?? existing?.description ?? "", 4000);
   const royaltyBps = sanitizeBps(body.royaltyBps ?? existing?.royaltyBps ?? 0);
   if (royaltyBps == null) {
     return NextResponse.json({ error: "royalty bps must be 0–10000" }, { status: 400 });
@@ -76,17 +75,38 @@ export async function PUT(req: Request, ctx: { params: Promise<{ chain: string }
     return NextResponse.json({ error: "X username is required" }, { status: 400 });
   }
   const media = collectionMediaForSave(body.logo, body.banner, existing);
+  const discord = sanitizeSocial(body.discord ?? existing?.socials.discord) ?? "";
+  const website = sanitizeUrl(body.website ?? existing?.socials.website) ?? "";
+  const denied = unauthorizedCollection(
+    body,
+    collectionSettingsMessage({
+      chain: "cardano",
+      policyId: policy,
+      title,
+      description,
+      ownerStakeKey,
+      ownerAddress,
+      royaltyBps,
+      logo: media.logo,
+      banner: media.banner,
+      twitter,
+      discord,
+      website,
+    }),
+    owner,
+  );
+  if (denied) return denied;
   const saved = await saveCollection({
     policyId: policy,
     chain: existing?.chain ?? "cardano",
-    title: sanitizeText(body.title ?? existing?.title ?? "", 120),
-    description: sanitizeMultiline(body.description ?? existing?.description ?? "", 4000),
+    title,
+    description,
     logo: media.logo,
     banner: media.banner,
     socials: {
       twitter,
-      discord: sanitizeSocial(body.discord ?? existing?.socials.discord),
-      website: sanitizeUrl(body.website ?? existing?.socials.website),
+      discord: discord || undefined,
+      website: website || undefined,
     },
     ownerAddress,
     ownerStakeKey,

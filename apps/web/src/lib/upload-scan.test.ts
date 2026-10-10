@@ -19,6 +19,6 @@ describe("scanUpload", () => {
   it("rejects SVG with script", () => {
     const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
     const file = new File([bytes], "x.svg", { type: "image/svg+xml" });
-    expect(() => scanUpload(file, bytes, "logo")).toThrow(/disallowed/i);
+    expect(() => scanUpload(file, bytes, "logo")).toThrow(/only png/i);
   });
 });

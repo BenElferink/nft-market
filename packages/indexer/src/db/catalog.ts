@@ -12,6 +12,10 @@ import {
 } from "./types.ts";
 import { clearSyncFailuresForPolicy, countRetryableFailuresForPolicy } from "./failures.ts";
 
+function likeContains(query: string): string {
+  return `%${query.replace(/[%_\\]/g, "\\$&")}%`;
+}
+
 type CollectionRow = {
   chain: string;
   policy_id: string;
@@ -201,6 +205,27 @@ export async function fetchCollectionsWithIndexedAssets(): Promise<CollectionRec
      FROM collections WHERE on_chain_asset_count > 0`,
   );
   return result.rows.map(recordFromRow);
+}
+
+export async function fetchCollectionsByTitle(
+  text: string,
+  limit = 12,
+  chain?: ChainId,
+): Promise<CollectionRecord[]> {
+  if (!databaseConfigured()) return [];
+  const needle = text.trim().slice(0, 80);
+  if (needle.length < 2) return [];
+  const desk = resolveChain(chain);
+  const like = likeContains(needle);
+  const result = await query<CollectionRow>(
+    `SELECT chain, policy_id, catalog_window, updated_at, body
+     FROM collections
+     WHERE chain = $1 AND nft_count > 0 AND title ILIKE $2 ESCAPE '\\'
+     ORDER BY nft_count DESC NULLS LAST, policy_id
+     LIMIT $3`,
+    [desk, like, limit],
+  );
+  return onChain(result.rows.map(recordFromRow), desk);
 }
 
 export async function fetchCollectionCatalog(limit = 500): Promise<CollectionRecord[]> {

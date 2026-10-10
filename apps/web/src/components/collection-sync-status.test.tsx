@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { CollectionSyncStatus } from "./collection-sync-status";
+import { MockWalletSession } from "./wallet-session";
 
 const refresh = vi.fn();
 
@@ -57,12 +58,19 @@ describe("CollectionSyncStatus", () => {
       json: async () => ({ queued: true }),
     } as Response);
     render(
-      <CollectionSyncStatus policyId="aa" chain="cardano" assetsComplete={true} />,
+      <MockWalletSession
+        address="addr1test"
+        signPayload={async () => ({ signature: "aa", key: "bb" })}
+      >
+        <CollectionSyncStatus policyId="aa" chain="cardano" assetsComplete={true} />
+      </MockWalletSession>,
     );
     fireEvent.click(screen.getByTestId("collection-resync"));
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith("/api/collections/cardano/aa/resync", {
         method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ signature: "aa", key: "bb" }),
       });
     });
     expect(refresh).toHaveBeenCalled();

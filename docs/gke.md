@@ -90,11 +90,11 @@ From the repo root. Cloud Build does not need a local Docker install.
 
 ```bash
 gcloud builds submit \
-  --tag "${REGION}-docker.pkg.dev/${PROJECT}/aggro/indexer:latest" \
+  --tag "${REGION}-docker.pkg.dev/${PROJECT}/aggro/indexer:${TAG}" \
   -f apps/indexer/Dockerfile .
 ```
 
-Edit [deploy/gke/kustomization.yaml](../deploy/gke/kustomization.yaml) so `newName` is `${REGION}-docker.pkg.dev/${PROJECT}/aggro/indexer`. Edit [deploy/gke/pooler.yaml](../deploy/gke/pooler.yaml) and replace `REPLACE_POOLER_IP` with `$POOLER_IP`. Do the same in [deploy/gke/fallback/pgbouncer.yaml](../deploy/gke/fallback/pgbouncer.yaml) if you use the fallback.
+Set `newTag` in [deploy/gke/kustomization.yaml](../deploy/gke/kustomization.yaml) to that same `${TAG}` (a git sha or image digest, not `latest`). Apply the schema once with [deploy/gke/migrate-job.yaml](../deploy/gke/migrate-job.yaml) before the workers start. The indexer Deployments do not migrate on boot.
 
 ## 4. CloudNativePG
 

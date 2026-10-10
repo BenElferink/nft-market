@@ -177,6 +177,31 @@ export async function fetchPolicyAssetRows(policyId: string, chain?: ChainId): P
   });
 }
 
+export async function fetchAssetsByName(text: string, limit = 8, chain?: ChainId): Promise<AssetMetaDoc[]> {
+  if (!databaseConfigured()) return [];
+  const needle = text.trim().slice(0, 80);
+  if (needle.length < 2) return [];
+  const desk = resolveChain(chain);
+  const like = `%${needle.replace(/[%_\\]/g, "\\$&")}%`;
+  const result = await query<AssetRow>(
+    `SELECT body FROM assets
+     WHERE chain = $1 AND name ILIKE $2 ESCAPE '\\'
+     ORDER BY name
+     LIMIT $3`,
+    [desk, like, limit],
+  );
+  const seen = new Set<string>();
+  const out: AssetMetaDoc[] = [];
+  for (const row of result.rows) {
+    const data = assetDoc(row, desk);
+    if (data.chain !== desk || seen.has(data.unit)) continue;
+    seen.add(data.unit);
+    out.push(data);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function fetchAssetsByUnitPrefix(prefix: string, limit = 8, chain?: ChainId): Promise<AssetMetaDoc[]> {
   const id = catalogLocalId(prefix);
   if (!/^[0-9a-f]{8,184}$/.test(id) || !databaseConfigured()) return [];

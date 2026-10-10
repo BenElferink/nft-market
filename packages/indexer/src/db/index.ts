@@ -19,6 +19,7 @@ export {
   fetchCollectionsByPolicyPrefix,
   fetchCollectionsWithIndexedAssets,
   fetchCollectionCatalog,
+  fetchCollectionsByTitle,
   fetchCollectionsByIds,
   fetchCollectionPage,
   fetchCollectionsNeedingSync,
@@ -53,6 +54,7 @@ export {
   countAssetsByPolicy,
   fetchPolicyAssetRows,
   fetchAssetsByUnitPrefix,
+  fetchAssetsByName,
 } from "./assets.ts";
 
 export {

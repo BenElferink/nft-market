@@ -3,6 +3,17 @@
 import { useState } from "react";
 import type { ChainId } from "@aggro/types";
 import { DEFAULT_COLLECTION_TWITTER, SERVICE_STAKE_KEY, collectionApiPath, xUsername } from "@aggro/types";
+import { collectionSettingsMessage } from "@/lib/cip30-sign";
+import {
+  collectionMediaForSave,
+  sanitizeAddress,
+  sanitizeBps,
+  sanitizeMultiline,
+  sanitizeSocial,
+  sanitizeText,
+  sanitizeUrl,
+  sanitizeXUsername,
+} from "@/lib/sanitize";
 import { OwnerGate } from "@/components/owner-gate";
 import { Drawer } from "@/components/drawer";
 import { useWalletSession } from "@/components/wallet-session";
@@ -100,13 +111,51 @@ export function CollectionSettingsForm({
       setError("An X username is required so collectors can reach the owner.");
       return;
     }
+    const royaltyBps = sanitizeBps(state.royaltyBps);
+    if (royaltyBps == null) {
+      setError("Royalty must be 0–10000");
+      return;
+    }
+    const ownerStakeKey = sanitizeAddress(state.ownerStakeKey);
+    const ownerAddress = sanitizeAddress(state.ownerAddress);
+    const twitter = sanitizeXUsername(state.twitter);
+    if (!twitter) {
+      setError("An X username is required so collectors can reach the owner.");
+      return;
+    }
+    const media = collectionMediaForSave(state.logo, state.banner, initial);
+    const discord = sanitizeSocial(state.discord) ?? "";
+    const website = sanitizeUrl(state.website) ?? "";
+    const message = collectionSettingsMessage({
+      chain: chain ?? "cardano",
+      policyId,
+      title: sanitizeText(state.title, 120),
+      description: sanitizeMultiline(state.description, 4000),
+      ownerStakeKey,
+      ownerAddress,
+      royaltyBps,
+      logo: media.logo,
+      banner: media.banner,
+      twitter,
+      discord,
+      website,
+    });
+    let proof: { signature: string; key: string };
+    try {
+      proof = await session.signPayload(message);
+    } catch (signError) {
+      setError(signError instanceof Error ? signError.message : "Wallet signature rejected.");
+      return;
+    }
     const res = await fetch(collectionApiPath(policyId, chain), {
       method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "x-connected-address": session.address ?? "",
-      },
-      body: JSON.stringify({ ...state, twitter: xUsername(state.twitter) }),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...state,
+        twitter,
+        signature: proof.signature,
+        key: proof.key,
+      }),
     });
     if (!res.ok) {
       setError((await res.json()).error ?? "Save failed");

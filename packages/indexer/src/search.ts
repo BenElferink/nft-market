@@ -14,8 +14,10 @@ import { catalogAsset } from "./catalog-asset.ts";
 import {
   fetchAssetMeta,
   fetchAssetsByUnitPrefix,
+  fetchAssetsByName,
   fetchCollection,
   fetchCollectionsByPolicyPrefix,
+  fetchCollectionsByTitle,
   fetchListingsByUnit,
 } from "./db/index.ts";
 import type { Catalog } from "./seed.ts";
@@ -87,6 +89,16 @@ export async function searchMarket(query: string, limit = 12): Promise<SearchHit
   if (HEX.test(id) && id.length >= 56) {
     const listing = await lookupAsset(id, catalog);
     if (listing && isCatalogNft(listing.asset)) add(assetHit(listing));
+  }
+
+  if (!usesSeedCatalog()) {
+    for (const row of await fetchCollectionsByTitle(raw, limit, DEFAULT_CHAIN)) {
+      if (collectionHasNfts(row)) add(collectionHit(row));
+    }
+    for (const doc of await fetchAssetsByName(raw, Math.min(8, limit), DEFAULT_CHAIN)) {
+      if (!isCatalogNft({ quantity: doc.quantity, assetName: doc.assetName ?? "" })) continue;
+      add(assetHit(listingStubFromAsset(doc)));
+    }
   }
 
   for (const hit of searchCatalog(catalog, raw, limit)) add(hit);

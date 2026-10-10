@@ -35,7 +35,7 @@ export function OfferForm({
   const session = useWalletSession();
   const isAsset = Boolean(assetName);
   const isOwner = Boolean(ownerAddress && identitySameAccount(sessionIdentity(session), ownerAddress));
-  const [ada, setAda] = useState(isAsset ? "10" : "35");
+  const [ada, setAda] = useState("");
   const [open, setOpen] = useState(false);
   const parsed = parseAdaAmount(ada);
   const lovelace = "lovelace" in parsed ? parsed.lovelace : 0n;

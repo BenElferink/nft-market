@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
-import { enqueueIndexerJob, indexerTopic, prepareCollectionResync } from "@aggro/indexer";
-import { chainFromSegment } from "@aggro/types";
+import { enqueueIndexerJob, indexerTopic, loadCollectionByPolicy, prepareCollectionResync } from "@aggro/indexer";
+import { chainFromSegment, SERVICE_STAKE_KEY } from "@aggro/types";
+import { unauthorizedCollection } from "@/lib/collection-auth";
+import { collectionResyncMessage } from "@/lib/cip30-sign";
+import { stakeAddressFrom } from "@/lib/cardano-address";
 import { sanitizePolicyId } from "@/lib/sanitize";
 
 export const runtime = "nodejs";
 
 export async function POST(
-  _req: Request,
+  req: Request,
   ctx: { params: Promise<{ chain: string; policy: string }> },
 ) {
   const { chain: chainSegment, policy: raw } = await ctx.params;
@@ -18,6 +21,11 @@ export async function POST(
   if (!policy) {
     return NextResponse.json({ error: "invalid policy id" }, { status: 400 });
   }
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const existing = await loadCollectionByPolicy(policy, chain);
+  const owner = existing?.ownerStakeKey ?? stakeAddressFrom(existing?.ownerAddress) ?? SERVICE_STAKE_KEY;
+  const denied = unauthorizedCollection(body ?? {}, collectionResyncMessage(chain, policy), owner);
+  if (denied) return denied;
   const result = await prepareCollectionResync(policy, chain);
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });

@@ -14,13 +14,6 @@ spec:
         app: indexer-coordinator
     spec:
       terminationGracePeriodSeconds: 200
-      initContainers:
-        - name: migrate
-          image: aggro-indexer:latest
-          command: ["node", "migrate.js"]
-          envFrom:
-            - secretRef:
-                name: indexer-env
       containers:
         - name: worker
           image: aggro-indexer:latest
@@ -56,13 +49,6 @@ spec:
         app: indexer-items
     spec:
       terminationGracePeriodSeconds: 200
-      initContainers:
-        - name: migrate
-          image: aggro-indexer:latest
-          command: ["node", "migrate.js"]
-          envFrom:
-            - secretRef:
-                name: indexer-env
       containers:
         - name: worker
           image: aggro-indexer:latest
@@ -96,6 +82,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      activeDeadlineSeconds: 600
       template:
         spec:
           restartPolicy: OnFailure
@@ -128,6 +115,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      activeDeadlineSeconds: 600
       template:
         spec:
           restartPolicy: OnFailure

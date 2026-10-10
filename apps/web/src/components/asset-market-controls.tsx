@@ -11,7 +11,7 @@ import { listingAccessForSession } from "@/lib/listing-access";
 import { parseAdaAmount } from "@/lib/sanitize";
 
 function ListForm({ listing }: { listing: Listing }) {
-  const [ada, setAda] = useState("42");
+  const [ada, setAda] = useState("");
   const [pending, setPending] = useState<TxIntent | null>(null);
   const parsed = parseAdaAmount(ada);
   const canPrice = "lovelace" in parsed;

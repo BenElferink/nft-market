@@ -13,6 +13,7 @@ spec:
     parameters:
       max_client_conn: "1000"
       default_pool_size: "20"
+      client_tls_sslmode: "require"
   template:
     spec:
       containers:

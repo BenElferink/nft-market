@@ -132,6 +132,15 @@ export function paymentCredentialHex(address?: string | null): string | null {
   return bytesToHex(decoded.bytes.subarray(1, 29));
 }
 
+/** Stake credential (28-byte hex) for a base address or a stake address. */
+export function stakeCredentialHex(address?: string | null): string | null {
+  const stake = stakeAddressFrom(address);
+  if (!stake) return null;
+  const decoded = decodeBech32(stake);
+  if (!decoded || decoded.bytes.length < 29) return null;
+  return bytesToHex(decoded.bytes.subarray(1, 29));
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
   for (const value of bytes) out += value.toString(16).padStart(2, "0");
@@ -292,4 +301,17 @@ function encodeBech32(hrp: string, bytes: Uint8Array): string | null {
   for (const d of data) out += CHARSET[d];
   for (const d of checksum) out += CHARSET[d];
   return out;
+}
+
+export function stakeAddressForKeyHash(
+  keyHashHex: string,
+  network: "mainnet" | "testnet" = "mainnet",
+): string | null {
+  if (!/^[0-9a-f]{56}$/.test(keyHashHex)) return null;
+  const bytes = new Uint8Array(29);
+  bytes[0] = network === "mainnet" ? 0xe1 : 0xe0;
+  for (let i = 0; i < 28; i += 1) {
+    bytes[i + 1] = Number.parseInt(keyHashHex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return encodeBech32(network === "mainnet" ? "stake" : "stake_test", bytes);
 }

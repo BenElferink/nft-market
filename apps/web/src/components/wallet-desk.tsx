@@ -286,9 +286,7 @@ function WalletAsset({
     canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft" && Boolean(pageAddress);
   const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;
   const currencyChain = listing?.chain ?? session.connectedChain ?? undefined;
-  const [ada, setAda] = useState(
-    listing ? adaAmount(listing.priceLovelace) : "42",
-  );
+  const [ada, setAda] = useState(listing ? adaAmount(listing.priceLovelace) : "");
   const [pending, setPending] = useState<TxIntent | null>(null);
   const parsed = parseAdaAmount(ada);
   const canPrice = "lovelace" in parsed;

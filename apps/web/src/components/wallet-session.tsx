@@ -61,6 +61,7 @@ type WalletSession = {
   displayName: string | null;
   disconnect: () => void;
   submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
+  signPayload: (message: string) => Promise<{ signature: string; key: string }>;
   /** Chain the connect drawer is targeting. CIP-30 list only when this is live Cardano. */
   connectTarget: ChainId;
   setConnectTarget: (chain: ChainId) => void;
@@ -84,6 +85,9 @@ const GUEST: WalletSession = {
   displayName: null,
   disconnect: () => {},
   submitIntent: async () => ({ status: "need-wallet" }),
+  signPayload: async () => {
+    throw new Error("Connect the collection owner wallet.");
+  },
   connectTarget: DEFAULT_CHAIN,
   setConnectTarget: () => {},
 };
@@ -100,6 +104,7 @@ export function MockWalletSession({
   addresses,
   heldUnits,
   submitIntent,
+  signPayload,
   children,
 }: {
   address?: string | null;
@@ -109,6 +114,7 @@ export function MockWalletSession({
   addresses?: string[];
   heldUnits?: readonly string[];
   submitIntent?: WalletSession["submitIntent"];
+  signPayload?: WalletSession["signPayload"];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -150,8 +156,13 @@ export function MockWalletSession({
             addresses: payment,
             stakeAddress: stake,
           })),
+      signPayload:
+        signPayload ??
+        (async () => {
+          throw new Error("Connect the collection owner wallet.");
+        }),
     };
-  }, [address, addresses, chain, connectTarget, held, networkId, open, stakeAddress, submitIntent]);
+  }, [address, addresses, chain, connectTarget, held, networkId, open, signPayload, stakeAddress, submitIntent]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -273,6 +284,23 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
     [cardano.handler, sessionSlice],
   );
 
+  const signPayload = useCallback(
+    async (message: string) => {
+      const api = cardano.handler?.enabledApi as
+        | { signData?: (address: string, payload: string) => Promise<{ signature: string; key: string }> }
+        | undefined;
+      const address = sessionSlice.stakeAddress || sessionSlice.address;
+      if (!api?.signData || !address) {
+        throw new Error("Connect the collection owner wallet.");
+      }
+      const payload = [...new TextEncoder().encode(message)]
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+      return api.signData(address, payload);
+    },
+    [cardano.handler, sessionSlice.address, sessionSlice.stakeAddress],
+  );
+
   const value = useMemo<WalletSession>(
     () => ({
       open,
@@ -282,6 +310,7 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
       isConnecting: clientReady && Boolean(cardano.isConnecting),
       disconnect,
       submitIntent,
+      signPayload,
       connectTarget,
       setConnectTarget,
       ...sessionSlice,
@@ -296,6 +325,7 @@ export function WalletSessionProvider({ children }: { children: ReactNode }) {
       cardano.isConnecting,
       disconnect,
       submitIntent,
+      signPayload,
       connectTarget,
       setConnectTarget,
       sessionSlice,

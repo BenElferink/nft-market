@@ -5,6 +5,8 @@ import { useState } from "react";
 import type { ChainId, CollectionRecord } from "@aggro/types";
 import { formatAgo } from "@aggro/tx";
 import { ResyncGlyph } from "@/components/brand-marks";
+import { useWalletSession } from "@/components/wallet-session";
+import { collectionResyncMessage } from "@/lib/cip30-sign";
 
 function syncBusy(collection: Pick<CollectionRecord, "syncStatus">): boolean {
   return (
@@ -72,7 +74,9 @@ export function CollectionSyncStatus({
   lastSyncedAt?: string;
 }) {
   const router = useRouter();
+  const session = useWalletSession();
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const busy = syncBusy({ syncStatus }) || pending;
   const canResync = assetsComplete === true && !busy;
   const lastSyncMs = lastSyncedAt ? Date.parse(lastSyncedAt) : NaN;
@@ -83,11 +87,15 @@ export function CollectionSyncStatus({
   async function resync(): Promise<void> {
     if (!canResync) return;
     setPending(true);
+    setError(null);
     try {
+      const proof = await session.signPayload(collectionResyncMessage(chain, policyId));
       const response = await fetch(
         `/api/collections/${chain}/${policyId}/resync`,
         {
           method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(proof),
         },
       );
       if (!response.ok) {
@@ -98,8 +106,12 @@ export function CollectionSyncStatus({
           "collection resync failed",
           body?.error ?? response.status,
         );
+        setError(body?.error ?? "Re-sync failed");
+        return;
       }
       router.refresh();
+    } catch (signError) {
+      setError(signError instanceof Error ? signError.message : "Re-sync failed");
     } finally {
       setPending(false);
     }
@@ -117,6 +129,7 @@ export function CollectionSyncStatus({
         title={tooltip}
       >
         {status}
+        {error ? <span className="sr-only">{error}</span> : null}
       </span>
       <button
         type="button"

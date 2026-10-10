@@ -1,6 +1,6 @@
 import { MAX_BANNER_BYTES, MAX_LOGO_BYTES } from "@aggro/types";
 
-const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"]);
+const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export type UploadKind = "logo" | "banner" | "media";
 
@@ -27,17 +27,7 @@ function sniff(bytes: Uint8Array): string | null {
   ) {
     return "image/webp";
   }
-  const head = new TextDecoder().decode(bytes.slice(0, 256)).trimStart().toLowerCase();
-  if (head.startsWith("<svg") || head.startsWith("<?xml")) return "image/svg+xml";
   return null;
-}
-
-function sanitizeSvg(bytes: Uint8Array): Uint8Array {
-  const text = new TextDecoder().decode(bytes);
-  if (/<script|on[a-z]+\s*=|javascript:|data:text\/html|<foreignObject|<iframe|<embed|<object/i.test(text)) {
-    throw new Error("SVG contains disallowed content");
-  }
-  return bytes;
 }
 
 export function scanUpload(file: File, bytes: Uint8Array, kind: UploadKind): ScannedUpload {
@@ -48,15 +38,12 @@ export function scanUpload(file: File, bytes: Uint8Array, kind: UploadKind): Sca
   }
   const sniffed = sniff(bytes);
   if (!sniffed || !ALLOWED.has(sniffed)) {
-    throw new Error("Only PNG, JPEG, WebP, GIF, or SVG images are allowed.");
+    throw new Error("Only PNG, JPEG, WebP, or GIF images are allowed.");
   }
   const declared = (file.type || sniffed).toLowerCase();
-  if (declared && declared !== sniffed && !(declared === "image/svg+xml" && sniffed === "image/svg+xml")) {
-    if (declared !== "application/octet-stream") {
-      throw new Error("File type does not match its contents.");
-    }
+  if (declared && declared !== sniffed && declared !== "application/octet-stream") {
+    throw new Error("File type does not match its contents.");
   }
-  const safe = sniffed === "image/svg+xml" ? sanitizeSvg(bytes) : bytes;
   const filename = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "upload";
-  return { bytes: safe, contentType: sniffed, filename };
+  return { bytes, contentType: sniffed, filename };
 }

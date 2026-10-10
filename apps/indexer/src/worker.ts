@@ -4,7 +4,6 @@ import {
   enqueueIndexerJob,
   failIndexerJob,
   indexerTopic,
-  migrate,
   parseIndexerJob,
   processIndexerJob,
   TOPICS,
@@ -68,7 +67,6 @@ async function runQueue(queue: string, shouldStop: () => boolean): Promise<void>
 
 async function main(): Promise<void> {
   assertIndexerNetwork();
-  await migrate();
   let stop = false;
   const requestStop = () => {
     stop = true;
