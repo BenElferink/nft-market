@@ -89,7 +89,7 @@ describe("WalletDesk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unlist" }));
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Ask");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
-    fireEvent.click(screen.getByRole("button", { name: /^Close$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute(

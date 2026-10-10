@@ -8,7 +8,7 @@ afterEach(cleanup);
 describe("OwnerGate", () => {
   it("blocks guests with a glass card and the owner X link", () => {
     render(
-      <OwnerGate ownerAddress="addr_owner">
+      <OwnerGate ownerStakeKey="addr_owner">
         <form>secret</form>
       </OwnerGate>,
     );
@@ -21,7 +21,7 @@ describe("OwnerGate", () => {
   it("renders children when the connected wallet is the owner", () => {
     render(
       <MockWalletSession address="addr_owner" chain="cardano">
-        <OwnerGate ownerAddress="addr_owner">
+        <OwnerGate ownerStakeKey="addr_owner">
           <form>secret</form>
         </OwnerGate>
       </MockWalletSession>,

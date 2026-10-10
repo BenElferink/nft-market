@@ -55,22 +55,26 @@ describe("CollectionExplorer", () => {
     fireEvent.click(screen.getByTestId("collection-sort"));
     expect(screen.getAllByRole("option").map((node) => node.textContent)).toEqual(["Volume", "Floor", "Name"]);
     fireEvent.click(screen.getByTestId("collection-sort"));
+    expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     const titles = within(screen.getByTestId("virtual-grid"))
       .getAllByRole("heading", { level: 2 })
       .map((node) => node.textContent);
     expect(titles[0]).toBe("High vol");
-    expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
-    expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "Asc" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(
       within(screen.getByTestId("virtual-grid"))
         .getAllByRole("heading", { level: 2 })
         .map((node) => node.textContent)[0],
     ).toBe("Low vol");
+    fireEvent.click(screen.getByTestId("collection-filters-open"));
     fireEvent.click(screen.getByRole("radio", { name: "Desc" }));
     fireEvent.click(screen.getByTestId("collection-policy-filter"));
     fireEvent.click(screen.getByRole("option", { name: "Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("heading", { name: "Low vol" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "High vol" })).not.toBeInTheDocument();
   });
@@ -136,6 +140,7 @@ describe("CollectionExplorer", () => {
     );
     fireEvent.click(screen.getByTestId("collection-filters-open"));
     expect(screen.getByTestId("chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("heading", { name: "Ada Drop" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Ordinals" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();

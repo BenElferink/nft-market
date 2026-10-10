@@ -27,7 +27,7 @@ describe("ThemeToggle", () => {
       </ThemeProvider>,
     );
     const group = screen.getByRole("radiogroup", { name: "Color mode" });
-    expect(group).toHaveClass("rounded-full", "border");
+    expect(group).toHaveClass("rounded-xl", "border");
     expect(screen.getByRole("radio", { name: "System" })).toHaveAttribute("data-theme-option", "system");
     expect(screen.getByRole("radio", { name: "Dark" })).toHaveAttribute("data-theme-option", "dark");
     expect(screen.getByRole("radio", { name: "Light" })).toHaveAttribute("data-theme-option", "light");

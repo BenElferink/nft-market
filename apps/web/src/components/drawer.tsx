@@ -37,6 +37,7 @@ export function Drawer({
           className={`drawer-scrim fixed inset-0 ${elevated ? "z-[88]" : "z-[85]"} bg-black/45 backdrop-blur-sm`}
         />
         <Dialog.Content
+          aria-modal="true"
           data-testid={testId}
           className={`drawer-panel fixed inset-y-0 right-0 ${elevated ? "z-[92]" : "z-[90]"} flex ${wide ? "w-[min(100%,42rem)]" : "w-[min(100%,28rem)]"} flex-col border-l border-border shadow-[0_0_80px_-24px_rgba(0,0,0,0.55)] focus:outline-none`}
         >

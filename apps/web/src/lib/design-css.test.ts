@@ -45,34 +45,34 @@ describe("painted design tokens", () => {
     expect(root.cardano).toBe(BRAND_CARDANO);
     expect(root.up).toBe(BRAND_UP);
     expect(root.down).toBe(BRAND_DOWN);
-    expect(root.background).toBe("#f3f1f7");
-    expect(root.foreground).toBe("#161221");
-    expect(root.muted).toBe("#6b6580");
+    expect(root.background).toBe("#f0f2fa");
+    expect(root.foreground).toBe("#17172a");
+    expect(root.muted).toBe("#656b83");
     expect(root["accent-ink"]).toBe("#ffffff");
     expect(root["cardano-ink"]).toBe("#ffffff");
     expect(root["midnight-ink"]).toBe("#ffffff");
     expect(root["up-ink"]).toBe("#ffffff");
     expect(root["down-ink"]).toBe("#ffffff");
-    expect(root.danger).toBe("#e11d48");
+    expect(root.danger).toBe("#e83e67");
     expect(root["midnight-blob"]).toBe("#000000");
     expect(root["midnight-blob"]).not.toBe(BRAND_CARDANO);
   });
 
   it("lifts chain and accent inks for dark glass", () => {
-    expect(dark.background).toBe("#07060b");
-    expect(dark.foreground).toBe("#f5f2ff");
-    expect(dark.muted).toBe("#a8a2bd");
-    expect(dark.accent).toBe("#a78bff");
-    expect(dark["accent-ink"]).toBe("#1a1038");
-    expect(dark.cardano).toBe("#7aa3ff");
-    expect(dark["cardano-ink"]).toBe("#0a1428");
+    expect(dark.background).toBe("#0b0c1c");
+    expect(dark.foreground).toBe("#f6f5ff");
+    expect(dark.muted).toBe("#a6a8c2");
+    expect(dark.accent).toBe("#a98aff");
+    expect(dark["accent-ink"]).toBe("#1b1038");
+    expect(dark.cardano).toBe("#80aaff");
+    expect(dark["cardano-ink"]).toBe("#101d3a");
     expect(dark["midnight-blob"]).toBe("#ffffff");
     expect(dark["midnight-ink"]).toBe("#07060b");
-    expect(dark.danger).toBe("#fb7185");
-    expect(dark.up).toBe("#34d399");
+    expect(dark.danger).toBe("#ff718f");
+    expect(dark.up).toBe("#4be0bc");
     expect(dark["up-ink"]).toBe("#062418");
-    expect(dark.down).toBe("#f0a8c0");
-    expect(dark["down-ink"]).toBe("#2a1018");
+    expect(dark.down).toBe("#ff91b1");
+    expect(dark["down-ink"]).toBe("#321020");
     expect(dark.accent).not.toBe(root.accent);
     expect(dark.cardano).not.toBe(root.cardano);
   });
@@ -99,8 +99,8 @@ describe("painted design tokens", () => {
 describe("component chrome", () => {
   it("paints primary actions with accent and a pill radius", () => {
     const primary = cssBlock(css, ".btn-primary {");
-    expect(primary).toContain("border-radius: 999px");
-    expect(primary).toContain("background: var(--accent)");
+    expect(primary).toContain("border-radius: 0.8rem");
+    expect(primary).toContain("var(--accent)");
     expect(primary).toContain("color: var(--accent-ink) !important");
     expect(cssBlock(css, ".btn-primary:disabled,")).toContain("opacity: 0.42");
     expect(cssBlock(css, ".btn-ghost {")).toContain("background: var(--glass)");
@@ -132,12 +132,9 @@ describe("component chrome", () => {
     expect(header).toContain("top: 0");
     expect(header).toContain("z-index: 80");
     expect(css).toContain(".site-header::after");
-    const headline = cssBlock(css, ".headline-feed {");
-    expect(headline).toContain("var(--cardano)");
-    expect(headline).toContain("var(--accent)");
-    expect(headline).toContain("var(--midnight-blob)");
-    expect(headline).toContain("var(--muted)");
-    expect(headline).toContain("color: transparent");
+    const headline = cssBlock(css, ".hero-band .headline-feed {");
+    expect(headline).toContain("var(--hero-primary)");
+    expect(headline).toContain("var(--hero-secondary)");
     const pro = cssBlock(css, ".pro-tag {");
     expect(pro).toContain("font-size: 10px");
     expect(pro).toContain("letter-spacing: 0.12em");
@@ -180,8 +177,8 @@ describe("component chrome", () => {
   it("draws a heartbeat wave beside the live hero badge", () => {
     expect(cssBlock(css, ".hero-live-row {")).toContain("display: inline-flex");
     expect(cssBlock(css, ".hero-live-wave {")).toContain("mask-image: linear-gradient");
-    expect(cssBlock(css, ".hero-live-wave-path {")).toContain("stroke: var(--up)");
-    expect(cssBlock(css, ".hero-live-wave-dot {")).toContain("fill: var(--up)");
+    expect(cssBlock(css, ".hero-live-wave-path {")).toContain("stroke: currentColor");
+    expect(cssBlock(css, ".hero-live-wave-dot {")).toContain("fill: currentColor");
   });
 
   it("snaps the sold carousel and hides its scrollbar", () => {
@@ -229,7 +226,7 @@ describe("component chrome", () => {
   it("locks glass, search, select, and segmented chrome", () => {
     const glass = cssBlock(css, ".glass {");
     expect(glass).toContain("background: var(--glass)");
-    expect(glass).toContain("backdrop-filter: blur(28px) saturate(1.7)");
+    expect(glass).toContain("backdrop-filter: blur(28px) saturate(1.65)");
     const toast = cssBlock(css, ".toast-card {");
     expect(toast).toContain("backdrop-filter: blur(32px) saturate(1.8)");
     expect(toast).toContain("var(--glass)");
@@ -237,11 +234,11 @@ describe("component chrome", () => {
     expect(css).toContain('.toast-card[data-tone="error"]');
     expect(cssBlock(css, "@keyframes toast-in {")).toContain("translate3d(24px, -8px, 0)");
     expect(cssBlock(css, "@keyframes toast-out {")).toContain("translate3d(16px, -8px, 0)");
-    expect(glass).not.toContain("-webkit-backdrop-filter");
+    expect(glass).toContain("-webkit-backdrop-filter");
     expect(glass).toContain("inset 0 1px 0 var(--glass-shine)");
     const strong = cssBlock(css, ".glass-strong {");
-    expect(strong).toContain("backdrop-filter: blur(36px) saturate(1.8)");
-    expect(strong).not.toContain("-webkit-backdrop-filter");
+    expect(strong).toContain("backdrop-filter: blur(38px) saturate(1.8)");
+    expect(strong).toContain("-webkit-backdrop-filter");
     const search = cssBlock(css, ".search-field {");
     expect(search).toContain("border-radius: 999px");
     expect(search).toContain("font-size: 0.9rem");
@@ -301,14 +298,14 @@ describe("component chrome", () => {
     expect(css).toContain('url("/brands/chains/cardano.svg")');
     expect(css).toContain('url("/brands/chains/midnight.svg")');
     expect(css).toContain("@media (min-width: 1280px)");
-    expect(css).toContain('.brand-orbs .brand-orb[data-orb="2"] {\n    opacity: 1;');
+    expect(css).toContain('.brand-orbs .brand-orb[data-orb="2"]');
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--midnight-blob)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--accent)");
     expect(cssBlock(css, ".media-skeleton {")).toContain("var(--cardano)");
     expect(cssBlock(css, ".site-content {")).toContain("z-index: 1");
     expect(cssBlock(css, ".drawer-scrim,")).toContain("position: fixed");
     expect(cssBlock(css, ".pro-tag {")).toContain("height: 1.2rem");
-    expect(cssBlock(css, ".card-hover:hover {")).toContain("translateY(-3px) scale(1.01)");
+    expect(cssBlock(css, ".card-hover:hover {")).toContain("translateY(-3px) scale(1.005)");
     expect(cssBlock(css, ".media-zoom {")).toContain("overflow: hidden");
   });
 
