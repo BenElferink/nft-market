@@ -88,6 +88,8 @@ export {
   refreshCollectionFloor,
   refreshCollectionFloors,
   refreshCollectionVolume,
+  addCollectionVolume,
+  sumCollectionVolume,
   refreshStoredCollectionCounts,
   countDocs,
   countCollectionBids,

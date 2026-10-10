@@ -6,7 +6,9 @@ use cardano/transaction.{Output}
 
 pub const lovelace_per_ada: Int = 1_000_000
 
-/// On-chain minimum. Single-asset txs pay this; bulk txs pay more off-chain (`>=` still holds).
+/// On-chain minimum for the whole transaction. One service output of at least
+/// this amount satisfies every Aggro script in the tx. Bulk txs pay more
+/// off-chain; that extra is not split per script.
 pub const tx_service_fee: Int = 2_000_000
 
 pub fn royalty_amount(price: Int, royalty_bps: Int) -> Int {

@@ -27,7 +27,7 @@ import {
   type SaleRoyalty,
 } from "@aggro/tx";
 import { decodeAskDatum, decodeBidDatum, decodeEscrowListingDatum, normalizeMarketDatum } from "@aggro/tx/plutus-data";
-import { enterpriseFromKeyHashHex } from "@aggro/tx/scripts";
+import { addressFromPaymentStake, enterpriseFromKeyHashHex } from "@aggro/tx/scripts";
 
 export type RawUtxo = {
   address: string;
@@ -290,7 +290,7 @@ export const aggro: Adapter = {
         "aggro",
         utxo,
         chain.price.toString(),
-        enterpriseFromKeyHashHex(chain.sellerVkh, network),
+        addressFromPaymentStake(chain.sellerVkh, chain.stakeHex, network),
       );
     }
     const datum = normalizeMarketDatum(utxo.datum) as ListingDatum;
@@ -314,7 +314,7 @@ export const aggro: Adapter = {
         policyId: chain.policyId,
         assetName: chain.kind === "asset" ? chain.assetName : undefined,
         amountLovelace: chain.amount.toString(),
-        offeror: enterpriseFromKeyHashHex(chain.offerorVkh, network),
+        offeror: addressFromPaymentStake(chain.offerorVkh, chain.stakeHex, network),
       };
     }
     const datum = normalizeMarketDatum(utxo.datum) as {

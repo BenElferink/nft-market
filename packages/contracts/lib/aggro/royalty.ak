@@ -1,0 +1,73 @@
+use aiken/collection/list
+use aiken/crypto.{ScriptHash, VerificationKeyHash}
+use cardano/address
+use cardano/assets.{AssetName, PolicyId}
+use cardano/assets
+use cardano/transaction.{InlineDatum, Input, Output, Transaction}
+
+pub type RegistryDatum {
+  policy_id: PolicyId,
+  owner: VerificationKeyHash,
+  royalty_bps: Int,
+  metadata_hash: ByteArray,
+}
+
+pub fn bps_ok(royalty_bps: Int) -> Bool {
+  royalty_bps >= 0 && royalty_bps <= 10_000
+}
+
+pub fn collection_name(collection: PolicyId) -> AssetName {
+  collection
+}
+
+fn datum_for(output: Output, policy_id: PolicyId) -> Option<RegistryDatum> {
+  when output.datum is {
+    InlineDatum(raw) ->
+      if raw is datum: RegistryDatum {
+        if datum.policy_id == policy_id && bps_ok(datum.royalty_bps) {
+          Some(datum)
+        } else {
+          None
+        }
+      } else {
+        None
+      }
+    _ -> None
+  }
+}
+
+fn holds_token(output: Output, registry: ScriptHash, collection: PolicyId) -> Bool {
+  assets.quantity_of(output.value, registry, collection_name(collection)) == 1
+}
+
+fn is_registry_output(
+  output: Output,
+  registry: ScriptHash,
+  collection: PolicyId,
+) -> Bool {
+  when output.address.payment_credential is {
+    address.Script(hash) ->
+      hash == registry && holds_token(output, registry, collection)
+    _ -> False
+  }
+}
+
+/// The single registry UTxO for this policy. A user-key datum is ignored.
+/// Zero matches or two token-bearing matches both fail closed.
+pub fn registry_for(
+  self: Transaction,
+  registry: ScriptHash,
+  collection: PolicyId,
+) -> Option<RegistryDatum> {
+  let matched =
+    list.filter(
+      self.reference_inputs,
+      fn(input: Input) {
+        is_registry_output(input.output, registry, collection)
+      },
+    )
+  when matched is {
+    [input] -> datum_for(input.output, collection)
+    _ -> None
+  }
+}

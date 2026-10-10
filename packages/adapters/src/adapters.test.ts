@@ -35,29 +35,25 @@ describe("venue adapters", () => {
     expect(listing?.priceLovelace).toBe("42000000");
   });
 
-  it("builds a JPG buy that does not rewrite third-party payouts", () => {
+  it("refuses a JPG buy until that datum layout is pinned", () => {
     const listing = adapters["jpg-v3"].decodeListing(jpgV3ListingFixture);
     expect(listing).not.toBeNull();
-    const intent = adapters["jpg-v3"].buildBuy(listing!, 500n, "addr_royalty");
-    expect(intent.notes.some((n) => n.includes("third-party contract"))).toBe(true);
-    expect(intent.payouts.find((p) => p.label === "Aggro service fee")?.lovelace).toBe(
-      TX_SERVICE_FEE.toString(),
+    expect(() => adapters["jpg-v3"].buildBuy(listing!, 500n, "addr_royalty")).toThrow(
+      /not available/,
     );
   });
 
   it("migrates a third-party listing onto Aggro", () => {
-    const listing = adapters.wayup.decodeListing(wayupListingFixture);
-    const intent = adapters.wayup.buildMigrate(listing!);
+    const listing = adapters.cnftio.decodeListing(cnftioListingFixture);
+    const intent = adapters.cnftio.buildMigrate(listing!);
     expect(intent.kind).toBe("migrate");
     expect(intent.description).toContain("onto Aggro");
     expect(intent.aggroService).toBe(true);
   });
 
-  it("unlists from the source venue", () => {
+  it("refuses unlist on a payout-datum venue", () => {
     const listing = adapters["jpg-v2"].decodeListing(jpgV2ListingFixture);
-    const intent = adapters["jpg-v2"].buildUnlist(listing!);
-    expect(intent.kind).toBe("unlist");
-    expect(intent.notes[0]).toContain("JPG Store");
+    expect(() => adapters["jpg-v2"].buildUnlist(listing!)).toThrow(/not available/);
   });
 
   it("decodes Flipr, Jam on Bread, Crashr, Tokhun, CNFT.io, Genesis House, and Token Riot listings", () => {
@@ -176,6 +172,12 @@ describe("adapter buy settlement", () => {
     ];
     for (const listing of fixtures) {
       expect(listing).not.toBeNull();
+      if (listing!.venue !== "flipr" && listing!.venue !== "cnftio") {
+        expect(() => adapters[listing!.venue].buildBuy(listing!, royaltyBps, royaltyAddr)).toThrow(
+          /not available/,
+        );
+        continue;
+      }
       const intent = adapters[listing!.venue].buildBuy(listing!, royaltyBps, royaltyAddr);
       const price = BigInt(listing!.priceLovelace);
       const paid = intent.payouts.reduce((sum, payout) => sum + BigInt(payout.lovelace), 0n);

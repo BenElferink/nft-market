@@ -9,5 +9,7 @@ pub type AskDatum {
     policy_id: PolicyId,
     asset_name: ByteArray,
     price: Int,
+    /// Stake key of the seller's base address. None is an enterprise address.
+    stake: Option<VerificationKeyHash>,
   }
 }

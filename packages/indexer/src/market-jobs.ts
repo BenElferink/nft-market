@@ -26,6 +26,10 @@ import {
   beginMarketWindow,
   bumpRun,
   emptyIndexCursor,
+  deleteListings,
+  deleteOffers,
+  addCollectionVolume,
+  sumCollectionVolume,
   ensureCollections,
   fetchCollection,
   fetchFloorListing,
@@ -36,7 +40,6 @@ import {
   fetchMarketWindow,
   fetchOffersByPolicy,
   fetchOffersWithOtherRunId,
-  fetchSalesByPolicy,
   fetchAssetMetas,
   countBlockingMarketWindowFailures,
   finishCollectionSync,
@@ -196,18 +199,6 @@ function bestBidLovelace(offers: Offer[]): string | undefined {
   return best?.toString();
 }
 
-function saleVolumeLovelace(sales: Sale[]): string {
-  let total = 0n;
-  for (const sale of sales) {
-    try {
-      total += BigInt(sale.priceLovelace);
-    } catch {
-      // skip malformed rows
-    }
-  }
-  return total.toString();
-}
-
 async function finalizePolicyMarketSync(
   cfg: KupoConfig,
   chain: ChainId,
@@ -229,17 +220,17 @@ async function finalizePolicyMarketSync(
       await deleteStaleOffersIfAbsent(cfg, staleOffers, chain);
     }
   }
-  const [floor, offers, sales] = await Promise.all([
+  const [floor, offers, volumeLovelace] = await Promise.all([
     fetchFloorListing(policyId, chain),
     fetchOffersByPolicy(policyId, 1_000, chain),
-    fetchSalesByPolicy(policyId, 10_000, chain),
+    sumCollectionVolume(policyId, chain),
   ]);
   await persistCollectionDerived(
     policyId,
     {
       floorLovelace: floor?.priceLovelace,
       bestBidLovelace: bestBidLovelace(offers),
-      volumeLovelace: saleVolumeLovelace(sales),
+      volumeLovelace,
     },
     chain,
   );
@@ -1442,11 +1433,7 @@ export async function runScanSalesBlockfrost(
   if (fresh.length) {
     await persistSales(fresh);
     for (const sale of fresh) {
-      const existing = await fetchCollection(sale.collectionPolicyId, job.chain);
-      const current = BigInt(existing?.volumeLovelace ?? "0");
-      await persistCollectionDerived(sale.collectionPolicyId, {
-        volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
-      }, job.chain);
+      await addCollectionVolume(sale.collectionPolicyId, sale.priceLovelace, job.chain);
     }
     await ensureCollections(fresh.map((sale) => ({ policyId: sale.collectionPolicyId, chain: job.chain, sale })));
   }
@@ -1584,21 +1571,20 @@ export async function runScanSale(
         const outputs = await fetchMatches(cfg, spendTx, {});
         const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
         if (classified === "sale") {
+          const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+          const spentAt = slotToIso(match.spent_at?.slot_no, network) ?? new Date().toISOString();
           const sale: Sale = {
-            ...saleFromListing(decoded.listing, spendTx, new Date().toISOString()),
+            ...saleFromListing(decoded.listing, spendTx, spentAt),
             chain: job.chain,
           };
           const fresh = await salesNotStored([sale]);
           if (fresh.length) {
             await persistSales(fresh);
-            const existing = await fetchCollection(sale.collectionPolicyId, job.chain);
-            const current = BigInt(existing?.volumeLovelace ?? "0");
-            await persistCollectionDerived(sale.collectionPolicyId, {
-              volumeLovelace: (current + BigInt(sale.priceLovelace)).toString(),
-            }, job.chain);
             await ensureCollections([{ policyId: sale.collectionPolicyId, chain: job.chain, sale }]);
+            await addCollectionVolume(sale.collectionPolicyId, sale.priceLovelace, job.chain);
             salesWritten = 1;
           }
+          await deleteListings([decoded.listing.id], job.chain);
           await resolveSyncFailure(job.chain, "market", "sale", entityKey);
         }
       }
@@ -1744,6 +1730,14 @@ export async function runScanActivityTx(
       const decorated = await decorateEvents(events, job.chain);
       if (decorated.length) {
         await persistMarketEvents(decorated);
+        await deleteListings(
+          observation.spentListings.map((listing) => listing.id),
+          job.chain,
+        );
+        await deleteOffers(
+          observation.spentOffers.map((offer) => offer.id),
+          job.chain,
+        );
         await resolveSyncFailure(job.chain, "market", "activity_tx", entityKey);
       } else {
         await recordSyncFailure({

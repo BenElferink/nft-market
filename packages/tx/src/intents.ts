@@ -420,7 +420,7 @@ export function rejectOfferIntent(
 
 export function acceptOfferIntent(
   offer: Offer,
-  opts?: { sellerAddress?: string; royalty?: SaleRoyalty; listing?: Listing },
+  opts?: { sellerAddress?: string; royalty?: SaleRoyalty; listing?: Listing; assetUnit?: string },
 ): TxIntent {
   const amount = BigInt(offer.amountLovelace);
   if (amount <= 0n) {
@@ -432,7 +432,11 @@ export function acceptOfferIntent(
     kind: "accept-offer",
     venue: offer.venue,
     chain: offer.chain,
-    description: offer.kind === "asset" ? "Accept asset offer" : "Accept collection offer",
+    description: opts?.listing?.name
+      ? `Accept offer for ${opts.listing.name}`
+      : offer.kind === "asset"
+        ? "Accept asset offer"
+        : "Accept collection offer",
     aggroService: offer.venue === "aggro",
     payouts: [
       ...saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }),
@@ -442,7 +446,7 @@ export function acceptOfferIntent(
       "NFT goes to the offeror",
       "Paid to the current holder minus collection royalties",
     ],
-    build: { action: "accept-offer", offer, listing: opts?.listing },
+    build: { action: "accept-offer", offer, listing: opts?.listing, assetUnit: opts?.assetUnit },
   };
 }
 

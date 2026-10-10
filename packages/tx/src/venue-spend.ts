@@ -8,8 +8,6 @@ import {
 } from "@evolution-sdk/evolution";
 import type { Listing, Venue } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
-import { bytesToHex } from "./hex.ts";
-import { marketDatumFromData } from "./market-datum.ts";
 import { blockfrostBaseUrl, blockfrostProjectId, type NetworkId } from "./network.ts";
 import {
   cnftioRedeemer,
@@ -18,7 +16,7 @@ import {
   parseEscrowListingDatum,
   tokhunRedeemer,
 } from "./plutus-data.ts";
-import { enterpriseFromKeyHashHex, paymentKeyHashHex } from "./scripts.ts";
+import { addressFromPaymentStake } from "./scripts.ts";
 
 export type ListingFields = {
   sellerVkh: string;
@@ -26,6 +24,7 @@ export type ListingFields = {
   assetName: string;
   price: bigint;
   sellerAddress?: string;
+  stakeHex?: string | null;
 };
 
 export type VenueSpendProfile = "escrow" | "payout" | "tokhun";
@@ -36,8 +35,6 @@ type VenueSpendConfig = {
   spend: VenueSpendProfile;
   redeemer: VenueRedeemerProfile;
 };
-
-const ESCROW_VENUES = new Set<Venue>(["flipr", "cnftio"]);
 
 const VENUE_SPEND: Record<Venue, VenueSpendConfig | null> = {
   aggro: null,
@@ -57,55 +54,10 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
-function asConstr(data: Data.Data): Data.Constr | null {
-  return data instanceof Data.Constr ? data : null;
-}
-
-function hexField(data: Data.Data): string | null {
-  return data instanceof Uint8Array ? bytesToHex(data) : null;
-}
-
 function inlineDatumData(utxo: UTxO.UTxO): Data.Data | null {
   const option = utxo.datumOption;
   if (option && option._tag === "InlineDatum") return option.data;
   return null;
-}
-
-function payoutFields(data: Data.Data): ListingFields | null {
-  const mapped = marketDatumFromData(data);
-  const price = mapped.price ?? mapped.amount;
-  if (!price || BigInt(price) <= 0n) return null;
-  const sellerAddress = mapped.owner ?? mapped.seller ?? mapped.beneficier;
-  if (!sellerAddress) return null;
-  const body = asConstr(data);
-  let policyId = mapped.policyId ?? "";
-  let assetName = mapped.assetName ?? "";
-  if ((!policyId || assetName === "") && body) {
-    for (const field of body.fields) {
-      const hex = hexField(field);
-      if (!hex) continue;
-      if (hex.length === 56 && !policyId) policyId = hex;
-      else if (hex.length > 0 && hex.length < 56 && !assetName) assetName = hex;
-    }
-  }
-  if (!policyId) return null;
-  let sellerVkh = "";
-  try {
-    sellerVkh = paymentKeyHashHex(sellerAddress);
-  } catch {
-    const vkh = body
-      ? body.fields.map(hexField).find((hex) => hex?.length === 56)
-      : null;
-    if (!vkh) return null;
-    sellerVkh = vkh;
-  }
-  return {
-    sellerVkh,
-    policyId,
-    assetName,
-    price: BigInt(price),
-    sellerAddress,
-  };
 }
 
 function escrowFields(data: Data.Data): ListingFields | null {
@@ -117,20 +69,6 @@ function escrowFields(data: Data.Data): ListingFields | null {
     assetName: parsed.assetName,
     price: parsed.price,
   };
-}
-
-function fallbackFields(listing: Listing): ListingFields {
-  try {
-    return {
-      sellerVkh: paymentKeyHashHex(listing.seller),
-      policyId: listing.asset.policyId,
-      assetName: listing.asset.assetName,
-      price: BigInt(listing.priceLovelace),
-      sellerAddress: listing.seller.startsWith("addr") ? listing.seller : undefined,
-    };
-  } catch {
-    fail("Listing datum is missing a seller payment key.");
-  }
 }
 
 export function venueSpendConfig(venue: Venue): VenueSpendConfig {
@@ -149,40 +87,40 @@ function withListingAsset(fields: ListingFields, listing: Listing): ListingField
 
 export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFields {
   const data = inlineDatumData(utxo);
-  if (data) {
-    if (listing.venue === "aggro") {
-      const ask = parseAskDatum(data);
-      if (ask) {
-        return withListingAsset(
-          {
-            sellerVkh: ask.sellerVkh,
-            policyId: ask.policyId,
-            assetName: ask.assetName,
-            price: ask.price,
-          },
-          listing,
-        );
-      }
+  if (!data) fail("Listing has no inline datum. Refusing to use the request body.");
+  if (listing.venue === "aggro") {
+    const ask = parseAskDatum(data);
+    if (!ask) fail("Aggro ask datum could not be read.");
+    if (ask.price !== BigInt(listing.priceLovelace)) {
+      fail("The ask changed. Review the new price before signing.");
     }
-    const config = venueSpendConfig(listing.venue);
-    if (config.spend === "escrow" || ESCROW_VENUES.has(listing.venue)) {
-      const escrow = escrowFields(data);
-      if (escrow) return withListingAsset(escrow, listing);
-    }
-    const payout = payoutFields(data);
-    if (payout) return withListingAsset(payout, listing);
+    return withListingAsset(
+      {
+        sellerVkh: ask.sellerVkh,
+        policyId: ask.policyId,
+        assetName: ask.assetName,
+        price: ask.price,
+        stakeHex: ask.stakeHex,
+      },
+      listing,
+    );
   }
-  return fallbackFields(listing);
+  const config = venueSpendConfig(listing.venue);
+  if (config.spend === "payout" || config.spend === "tokhun") {
+    fail(
+      "Buy, unlist, and migrate on this venue stay off until its datum layout is pinned to the script.",
+    );
+  }
+  const escrow = escrowFields(data);
+  if (!escrow) fail("Escrow datum does not include the seller and price.");
+  if (escrow.price !== BigInt(listing.priceLovelace)) {
+    fail("The ask changed. Review the new price before signing.");
+  }
+  return withListingAsset(escrow, listing);
 }
 
-export function sellerPayAddress(
-  fields: ListingFields,
-  listing: Listing,
-  network: NetworkId,
-): string {
-  if (fields.sellerAddress?.startsWith("addr")) return fields.sellerAddress;
-  if (listing.seller.startsWith("addr")) return listing.seller;
-  return enterpriseFromKeyHashHex(fields.sellerVkh, network);
+export function sellerPayAddress(fields: ListingFields, _listing: Listing, network: NetworkId): string {
+  return addressFromPaymentStake(fields.sellerVkh, fields.stakeHex, network);
 }
 
 export function venueRedeemer(

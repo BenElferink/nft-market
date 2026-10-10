@@ -6,6 +6,7 @@ export type AskDatumFields = {
   policyId: string;
   assetName: string;
   price: bigint;
+  stakeHex: string | null;
 };
 
 export type BidKindFields =
@@ -15,13 +16,35 @@ export type BidKindFields =
 export type BidDatumFields = {
   offerorVkh: string;
   amount: bigint;
+  stakeHex: string | null;
 } & BidKindFields;
 
 export type RegistryDatumFields = {
   policyId: string;
   ownerVkh: string;
   royaltyBps: bigint;
+  metadataHash: string;
 };
+
+export const PayRole = {
+  Seller: 0,
+  Royalty: 1,
+  Refund: 2,
+  Nft: 3,
+  Owner: 4,
+} as const;
+
+function optionHex(hex: string | null): Data.Data {
+  if (!hex) return constr(1, []);
+  return constr(0, [hexToBytes(hex)]);
+}
+
+function parseOptionHex(data: Data.Data): string | null {
+  const body = asConstr(data);
+  if (!body || body.index === 1n) return null;
+  if (body.index !== 0n || body.fields.length < 1) return null;
+  return hexField(body.fields[0]!);
+}
 
 function constr(index: number, fields: Data.Data[]): Data.Constr {
   return new Data.Constr({ index: BigInt(index), fields });
@@ -50,6 +73,7 @@ export function askDatum(fields: AskDatumFields): Data.Constr {
     hexToBytes(fields.policyId),
     hexToBytes(fields.assetName),
     fields.price,
+    optionHex(fields.stakeHex),
   ]);
 }
 
@@ -61,13 +85,19 @@ export function bidKindData(kind: BidKindFields): Data.Constr {
 }
 
 export function bidDatum(fields: BidDatumFields): Data.Constr {
-  return constr(0, [hexToBytes(fields.offerorVkh), fields.amount, bidKindData(fields)]);
+  return constr(0, [
+    hexToBytes(fields.offerorVkh),
+    fields.amount,
+    bidKindData(fields),
+    optionHex(fields.stakeHex),
+  ]);
 }
 
 export const askRedeemer = {
   cancel: () => constr(0, []),
   update: (newPrice: bigint) => constr(1, [newPrice]),
-  buy: () => constr(2, []),
+  buy: (buyerVkh: string, buyerStake: string | null) =>
+    constr(2, [hexToBytes(buyerVkh), optionHex(buyerStake)]),
 };
 
 export const bidRedeemer = {
@@ -88,6 +118,19 @@ export const cnftioRedeemer = {
   cancel: () => constr(0, []),
 };
 
+/** Binds a payment to the spent outref so another script input cannot reuse it. */
+export function payTag(txHash: string, outputIndex: number, role: number): Data.Constr {
+  return constr(0, [hexToBytes(txHash), BigInt(outputIndex), constr(role, [])]);
+}
+
+export function registryDatum(fields: RegistryDatumFields): Data.Constr {
+  return constr(0, [
+    hexToBytes(fields.policyId),
+    hexToBytes(fields.ownerVkh),
+    fields.royaltyBps,
+    hexToBytes(fields.metadataHash),
+  ]);
+}
 /** Tokhun buy uses an empty redeemer; cancel uses Constr 0 plus seller signature. */
 export const tokhunRedeemer = {
   buy: () => new Uint8Array(0),
@@ -121,13 +164,15 @@ export function decodeEscrowListingDatum(raw: unknown): EscrowListingDatumFields
 
 export function parseAskDatum(data: Data.Data): AskDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length !== 4) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 5) return null;
   const sellerVkh = hexField(body.fields[0]!);
   const policyId = hexField(body.fields[1]!);
   const assetName = hexField(body.fields[2]!);
   const price = asInt(body.fields[3]!);
+  const stakeHex = parseOptionHex(body.fields[4]!);
   if (!sellerVkh || !policyId || assetName == null || price == null || price <= 0n) return null;
-  return { sellerVkh, policyId, assetName, price };
+  if (body.fields[4] && asConstr(body.fields[4])?.index === 0n && !stakeHex) return null;
+  return { sellerVkh, policyId, assetName, price, stakeHex };
 }
 
 export function parseBidKind(data: Data.Data): BidKindFields | null {
@@ -144,23 +189,26 @@ export function parseBidKind(data: Data.Data): BidKindFields | null {
 
 export function parseBidDatum(data: Data.Data): BidDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length !== 3) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 4) return null;
   const offerorVkh = hexField(body.fields[0]!);
   const amount = asInt(body.fields[1]!);
   const kind = parseBidKind(body.fields[2]!);
+  const stakeHex = parseOptionHex(body.fields[3]!);
   if (!offerorVkh || amount == null || amount <= 0n || !kind) return null;
-  return { offerorVkh, amount, ...kind };
+  if (asConstr(body.fields[3]!)?.index === 0n && !stakeHex) return null;
+  return { offerorVkh, amount, stakeHex, ...kind };
 }
 
 export function parseRegistryDatum(data: Data.Data): RegistryDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length < 3) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 4) return null;
   const policyId = hexField(body.fields[0]!);
   const ownerVkh = hexField(body.fields[1]!);
   const royaltyBps = asInt(body.fields[2]!);
-  if (!policyId || !ownerVkh || royaltyBps == null) return null;
+  const metadataHash = hexField(body.fields[3]!);
+  if (!policyId || !ownerVkh || royaltyBps == null || metadataHash == null) return null;
   if (royaltyBps < 0n || royaltyBps > 10_000n) return null;
-  return { policyId, ownerVkh, royaltyBps };
+  return { policyId, ownerVkh, royaltyBps, metadataHash };
 }
 
 export function datumFromCborHex(hex: string): Data.Data | null {

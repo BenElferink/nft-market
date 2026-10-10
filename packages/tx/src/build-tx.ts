@@ -6,6 +6,7 @@ import {
   KeyHash,
   PlutusV2,
   PlutusV3,
+  ScriptHash,
   Transaction,
   TransactionBody,
   TransactionHash,
@@ -20,29 +21,31 @@ import type {
   Venue,
 } from "@aggro/types";
 import { SERVICE_ADDRESS, TX_SERVICE_FEE, VENUE_LABEL } from "@aggro/types";
-import { aggroServiceFee } from "./fees.ts";
+import { aggroServiceFee, royaltyAmount, sellerProceeds } from "./fees.ts";
 import { type ChainClient } from "./evolution.ts";
 import { splitUnit } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
 import {
+  PayRole,
   askDatum,
   askRedeemer,
   bidDatum,
   bidRedeemer,
   parseBidDatum,
+  parseRegistryDatum,
+  payTag,
   type BidDatumFields,
 } from "./plutus-data.ts";
 import {
+  addressFromPaymentStake,
   aggroScripts,
-  enterpriseFromKeyHashHex,
-  paymentKeyHash,
   paymentKeyHashHex,
+  stakeKeyHex,
   type AggroScripts,
 } from "./scripts.ts";
 import {
   listingFieldsFrom,
   resolveVenueScript,
-  sellerPayAddress,
   venueRedeemer,
   type ListingFields,
 } from "./venue-spend.ts";
@@ -60,7 +63,7 @@ export type BuiltTx = {
 
 type QueryClient = ChainClient;
 
-const WALLET_ADDRESS_CAP = 24;
+const WALLET_ADDRESS_SCAN = 200;
 
 function fail(message: string): never {
   throw new Error(message);
@@ -85,6 +88,79 @@ function addr(bech32: string): Address.Address {
 
 function inlineDatum(data: Data.Data) {
   return new InlineDatum.InlineDatum({ data });
+}
+
+function spentRef(utxo: UTxO.UTxO): { txHash: string; index: number } {
+  return {
+    txHash: TransactionHash.toHex(utxo.transactionId),
+    index: Number(utxo.index),
+  };
+}
+
+function tagDatum(utxo: UTxO.UTxO, role: number) {
+  const ref = spentRef(utxo);
+  return inlineDatum(payTag(ref.txHash, ref.index, role));
+}
+
+function payKey(vkh: string, stake: string | null | undefined, network: NetworkId) {
+  return addr(addressFromPaymentStake(vkh, stake, network));
+}
+
+function assertShownSplit(intent: TxIntent | undefined, seller: bigint, royalty: bigint) {
+  if (!intent) return;
+  const royaltyLine = intent.payouts.find((row) => row.label === "Collection royalties");
+  const shownRoyalty = royaltyLine ? BigInt(royaltyLine.lovelace) : 0n;
+  if (shownRoyalty !== royalty) {
+    fail(
+      `On-chain royalty is ${royalty.toString()} lovelace. The confirmation showed ${shownRoyalty.toString()}. Refresh and confirm again.`,
+    );
+  }
+  const sellerLine = intent.payouts.find((row) => row.label === "Seller");
+  if (sellerLine && BigInt(sellerLine.lovelace) !== seller) {
+    fail(
+      `On-chain proceeds are ${seller.toString()} lovelace. The confirmation showed ${sellerLine.lovelace}. Refresh and confirm again.`,
+    );
+  }
+}
+
+type RegistryHit = { utxo: UTxO.UTxO; bps: bigint; ownerVkh: string };
+
+async function loadRegistry(
+  client: QueryClient,
+  scripts: AggroScripts,
+  policyId: string,
+): Promise<RegistryHit> {
+  const policy = ScriptHash.toHex(ScriptHash.fromScript(scripts.registry));
+  const unit = `${policy}${policyId}`;
+  const rows = await client.getUtxos(addr(scripts.registryAddress));
+  const hit = rows.find((row) => {
+    try {
+      return Assets.getByUnit(row.assets, unit) === 1n;
+    } catch {
+      return false;
+    }
+  });
+  if (!hit) fail("This collection has no royalty registry yet.");
+  const data = inlineData(hit);
+  const parsed = data ? parseRegistryDatum(data) : null;
+  if (!parsed || parsed.policyId !== policyId) {
+    fail("Royalty registry datum does not match this policy.");
+  }
+  return { utxo: hit, bps: parsed.royaltyBps, ownerVkh: parsed.ownerVkh };
+}
+
+function sellerValue(utxo: UTxO.UTxO, policyId: string, assetName: string, lovelace: bigint) {
+  const listed = `${policyId}${assetName}`;
+  let assets = Assets.fromLovelace(lovelace);
+  for (const unit of Assets.getUnits(utxo.assets)) {
+    if (unit === "lovelace" || unit === listed) continue;
+    const { policyId: extraPolicy, assetName: extraName } = splitUnit(unit);
+    assets = Assets.merge(
+      assets,
+      Assets.fromHexStrings(extraPolicy, extraName, Assets.getByUnit(utxo.assets, unit), 0n),
+    );
+  }
+  return assets;
 }
 
 function utxoId(utxo: UTxO.UTxO): string {
@@ -141,7 +217,8 @@ async function walletUtxos(
   ].filter(Boolean);
   const out: UTxO.UTxO[] = [];
   const seen = new Set<string>();
-  for (const address of listed.slice(0, WALLET_ADDRESS_CAP)) {
+  const failures: string[] = [];
+  for (const address of listed.slice(0, WALLET_ADDRESS_SCAN)) {
     try {
       const batch = await client.getUtxos(addr(address));
       for (const utxo of batch) {
@@ -150,12 +227,13 @@ async function walletUtxos(
         seen.add(id);
         out.push(utxo);
       }
-    } catch {
-      // Skip addresses Blockfrost has not seen yet.
+    } catch (error) {
+      failures.push(causeMessage(error));
     }
   }
   if (out.length === 0) {
-    fail("No wallet UTxOs on this address. Fund it with ADA and try again.");
+    const detail = failures[0] ? ` ${failures[0]}` : "";
+    fail(`No wallet UTxOs on this address. Fund it with ADA and try again.${detail}`);
   }
   return out;
 }
@@ -167,22 +245,6 @@ function findUnit(
 ): UTxO.UTxO {
   const hit = utxos.find((utxo) => utxoHasUnit(utxo, unit, quantity));
   if (!hit) fail("This wallet does not hold that asset.");
-  return hit;
-}
-
-function findPolicyNft(
-  utxos: readonly UTxO.UTxO[],
-  policyId: string,
-): UTxO.UTxO {
-  const hit = utxos.find((utxo) =>
-    Assets.getUnits(utxo.assets).some(
-      (unit) =>
-        unit.startsWith(policyId) &&
-        unit.length > 56 &&
-        Assets.getByUnit(utxo.assets, unit) === 1n,
-    ),
-  );
-  if (!hit) fail("This wallet does not hold an NFT of that policy.");
   return hit;
 }
 
@@ -199,44 +261,11 @@ function askFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFields {
   return listingFieldsFrom(utxo, listing);
 }
 
-function bidFieldsFrom(utxo: UTxO.UTxO, offer: Offer): BidDatumFields {
-  const parsed = (() => {
-    const data = inlineData(utxo);
-    return data ? parseBidDatum(data) : null;
-  })();
-  if (parsed) return parsed;
-  try {
-    if (offer.kind === "collection") {
-      return {
-        offerorVkh: paymentKeyHashHex(offer.offeror),
-        amount: BigInt(offer.amountLovelace),
-        kind: "collection",
-        policyId: offer.policyId,
-      };
-    }
-    return {
-      offerorVkh: paymentKeyHashHex(offer.offeror),
-      amount: BigInt(offer.amountLovelace),
-      kind: "asset",
-      policyId: offer.policyId,
-      assetName: offer.assetName ?? "",
-    };
-  } catch {
-    fail("Bid datum is missing an offeror payment key.");
-  }
-}
-
-function offerorPayAddress(
-  offer: Offer,
-  fields: BidDatumFields,
-  network: NetworkId,
-): string {
-  try {
-    paymentKeyHash(offer.offeror);
-    return offer.offeror;
-  } catch {
-    return enterpriseFromKeyHashHex(fields.offerorVkh, network);
-  }
+function bidFieldsFrom(utxo: UTxO.UTxO, _offer: Offer): BidDatumFields {
+  const data = inlineData(utxo);
+  const parsed = data ? parseBidDatum(data) : null;
+  if (!parsed) fail("Bid datum is missing an offeror and amount.");
+  return parsed;
 }
 
 async function finish(
@@ -285,7 +314,8 @@ async function buildList(
     const quantity = BigInt(item.quantity ?? "1");
     if (quantity <= 0n) fail("Cannot list a burned asset.");
     const nft = findUnit(available, item.unit, quantity);
-    const seller = paymentKeyHashHex(Address.toBech32(nft.address));
+    const holder = Address.toBech32(nft.address);
+    const seller = paymentKeyHashHex(holder);
     builder = builder.collectFrom({ inputs: [nft] }).payToAddress({
       address: addr(scripts.askAddress),
       assets: nftAssets(policyId, assetName, quantity),
@@ -295,6 +325,7 @@ async function buildList(
           policyId,
           assetName,
           price: BigInt(item.priceLovelace),
+          stakeHex: stakeKeyHex(holder),
         }),
       ),
       autoMinUtxo: true,
@@ -310,45 +341,77 @@ async function buildBuy(
   listings: Listing[],
   wallet: BuildWallet,
   available: UTxO.UTxO[],
+  intent?: TxIntent,
 ): Promise<BuiltTx> {
   if (!listings.length) fail("Buy needs at least one listing.");
   let builder = client.newTx();
-  const buyer = addr(wallet.changeAddress);
+  const buyerBech = wallet.changeAddress;
+  const buyerVkh = paymentKeyHashHex(buyerBech);
+  const buyerStake = stakeKeyHex(buyerBech);
+  const buyer = payKey(buyerVkh, buyerStake, scripts.network);
+  const seenRegistry = new Set<string>();
   const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
+  builder = builder.addSigner({ keyHash: KeyHash.fromHex(buyerVkh) });
   for (const listing of listings) {
     const utxo = await fetchUtxo(client, listing.utxo);
     const fields = listingFieldsFrom(utxo, listing);
     const quantity = quantityOf(listing);
-    const seller = addr(sellerPayAddress(fields, listing, scripts.network));
+    if (fields.assetName !== listing.asset.assetName || fields.policyId !== listing.asset.policyId) {
+      fail("The listing asset does not match the ask datum.");
+    }
+    const onChainQty = Assets.getByUnit(utxo.assets, `${fields.policyId}${fields.assetName}`);
+    if (onChainQty !== quantity) fail("The listing quantity does not match the UTxO.");
     if (listing.venue === "aggro") {
+      const registry = await loadRegistry(client, scripts, fields.policyId);
+      const sellerGets = sellerProceeds(fields.price, registry.bps);
+      const royalty = royaltyAmount(fields.price, registry.bps);
+      assertShownSplit(intent, sellerGets, royalty);
+      if (!seenRegistry.has(fields.policyId)) {
+        seenRegistry.add(fields.policyId);
+        builder = builder.readFrom({ referenceInputs: [registry.utxo] });
+      }
       builder = builder.attachScript({ script: scripts.ask }).collectFrom({
         inputs: [utxo],
-        redeemer: askRedeemer.buy(),
+        redeemer: askRedeemer.buy(buyerVkh, buyerStake),
         label: `buy ${listing.name}`,
       });
+      builder = builder
+        .payToAddress({
+          address: buyer,
+          assets: nftAssets(fields.policyId, fields.assetName, quantity),
+          datum: tagDatum(utxo, PayRole.Nft),
+          autoMinUtxo: true,
+        })
+        .payToAddress({
+          address: payKey(fields.sellerVkh, fields.stakeHex, scripts.network),
+          assets: sellerValue(utxo, fields.policyId, fields.assetName, sellerGets),
+          datum: tagDatum(utxo, PayRole.Seller),
+        });
+      if (royalty > 0n) {
+        builder = builder.payToAddress({
+          address: payKey(registry.ownerVkh, null, scripts.network),
+          assets: Assets.fromLovelace(royalty),
+          datum: tagDatum(utxo, PayRole.Royalty),
+        });
+      }
     } else {
-      const script = await resolveVenueScript(
-        client,
-        utxo,
-        scriptCache,
-        scripts.network,
-      );
+      const script = await resolveVenueScript(client, utxo, scriptCache, scripts.network);
       builder = builder.attachScript({ script }).collectFrom({
         inputs: [utxo],
         redeemer: venueRedeemer(listing.venue, "buy"),
         label: `buy ${listing.name}`,
       });
+      builder = builder
+        .payToAddress({
+          address: buyer,
+          assets: nftAssets(fields.policyId, fields.assetName, quantity),
+          autoMinUtxo: true,
+        })
+        .payToAddress({
+          address: payKey(fields.sellerVkh, fields.stakeHex, scripts.network),
+          assets: Assets.fromLovelace(fields.price),
+        });
     }
-    builder = builder
-      .payToAddress({
-        address: buyer,
-        assets: nftAssets(fields.policyId, fields.assetName, quantity),
-        autoMinUtxo: true,
-      })
-      .payToAddress({
-        address: seller,
-        assets: Assets.fromLovelace(fields.price),
-      });
   }
   builder = payService(builder, aggroServiceFee(listings.length));
   return finish(builder, wallet, available);
@@ -429,14 +492,16 @@ async function buildUpdatePrice(
       .addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) })
       .payToAddress({
         address: addr(scripts.askAddress),
-        assets: nftAssets(
-          fields.policyId,
-          fields.assetName,
-          quantityOf(listing),
-          Assets.lovelaceOf(utxo.assets),
+        assets: utxo.assets,
+        datum: inlineDatum(
+          askDatum({
+            sellerVkh: fields.sellerVkh,
+            policyId: fields.policyId,
+            assetName: fields.assetName,
+            price: newPrice,
+            stakeHex: fields.stakeHex ?? null,
+          }),
         ),
-        datum: inlineDatum(askDatum({ ...fields, price: newPrice })),
-        autoMinUtxo: true,
       }),
     TX_SERVICE_FEE,
   );
@@ -452,7 +517,7 @@ async function buildOffer(
 ): Promise<BuiltTx> {
   const amount = BigInt(spec.amountLovelace);
   if (amount <= 0n) fail("offer amount must be positive");
-  const offeror = spec.offeror || wallet.changeAddress;
+  const offeror = wallet.changeAddress;
   const kind =
     spec.target.kind === "collection"
       ? { kind: "collection" as const, policyId: spec.target.policyId }
@@ -469,6 +534,7 @@ async function buildOffer(
         bidDatum({
           offerorVkh: paymentKeyHashHex(offeror),
           amount,
+          stakeHex: stakeKeyHex(offeror),
           ...kind,
         }),
       ),
@@ -500,8 +566,9 @@ async function buildCancelOffer(
       })
       .addSigner({ keyHash: KeyHash.fromHex(fields.offerorVkh) })
       .payToAddress({
-        address: addr(offerorPayAddress(offer, fields, scripts.network)),
+        address: payKey(fields.offerorVkh, fields.stakeHex, scripts.network),
         assets: Assets.fromLovelace(fields.amount),
+        datum: tagDatum(utxo, PayRole.Refund),
       }),
     TX_SERVICE_FEE,
   );
@@ -532,21 +599,33 @@ async function buildAcceptOffer(
   scripts: AggroScripts,
   offer: Offer,
   listing: Listing | undefined,
+  assetUnit: string | undefined,
   wallet: BuildWallet,
   available: UTxO.UTxO[],
+  intent?: TxIntent,
 ): Promise<BuiltTx> {
   requireAggro(offer.venue, "Accept offer");
   const bidUtxo = await fetchUtxo(client, offer.utxo);
   const fields = bidFieldsFrom(bidUtxo, offer);
-  const offeror = offerorPayAddress(offer, fields, scripts.network);
-  let builder = client.newTx().attachScript({ script: scripts.bid });
+  const registry = await loadRegistry(client, scripts, fields.policyId);
+  const holderGets = sellerProceeds(fields.amount, registry.bps);
+  const royalty = royaltyAmount(fields.amount, registry.bps);
+  assertShownSplit(intent, holderGets, royalty);
+  let builder = client
+    .newTx()
+    .attachScript({ script: scripts.bid })
+    .readFrom({ referenceInputs: [registry.utxo] });
   let nftUtxo: UTxO.UTxO;
   let assetName = fields.kind === "asset" ? fields.assetName : undefined;
+  let ownerVkh: string;
+  let ownerStake: string | null;
   if (listing) {
     requireAggro(listing.venue, "Accept offer");
     nftUtxo = await fetchUtxo(client, listing.utxo);
     const ask = askFieldsFrom(nftUtxo, listing);
     assetName = ask.assetName;
+    ownerVkh = ask.sellerVkh;
+    ownerStake = ask.stakeHex ?? null;
     builder = builder
       .attachScript({ script: scripts.ask })
       .collectFrom({
@@ -555,14 +634,25 @@ async function buildAcceptOffer(
         label: "ask-cancel",
       })
       .addSigner({ keyHash: KeyHash.fromHex(ask.sellerVkh) });
-  } else if (fields.kind === "asset") {
-    nftUtxo = findUnit(available, `${fields.policyId}${fields.assetName}`);
-    builder = builder.collectFrom({ inputs: [nftUtxo] });
+  } else if (fields.kind === "asset" || assetUnit) {
+    const unit =
+      assetUnit ??
+      (fields.kind === "asset" ? `${fields.policyId}${fields.assetName}` : "");
+    if (!unit) fail("Choose the NFT to sell into this collection offer.");
+    nftUtxo = findExactNft(available, unit);
+    if (!assetName) assetName = splitUnit(unit).assetName;
+    const holder = Address.toBech32(nftUtxo.address);
+    ownerVkh = paymentKeyHashHex(holder);
+    ownerStake = stakeKeyHex(holder);
+    builder = builder
+      .collectFrom({ inputs: [nftUtxo] })
+      .addSigner({ keyHash: KeyHash.fromHex(ownerVkh) });
   } else {
-    nftUtxo = findPolicyNft(available, fields.policyId);
-    builder = builder.collectFrom({ inputs: [nftUtxo] });
+    fail("Choose the NFT to sell into this collection offer.");
   }
+  if (!assetName) fail("Choose the NFT to sell into this collection offer.");
   const nft = nftPiece(nftUtxo, fields.policyId, assetName);
+  if (nft.quantity !== 1n) fail("Aggro bids can only be filled with one NFT.");
   builder = builder
     .collectFrom({
       inputs: [bidUtxo],
@@ -570,12 +660,37 @@ async function buildAcceptOffer(
       label: "accept-offer",
     })
     .payToAddress({
-      address: addr(offeror),
-      assets: nftAssets(nft.policyId, nft.assetName, nft.quantity),
+      address: payKey(fields.offerorVkh, fields.stakeHex, scripts.network),
+      assets: nftAssets(nft.policyId, nft.assetName, 1n),
+      datum: tagDatum(bidUtxo, PayRole.Nft),
       autoMinUtxo: true,
+    })
+    .payToAddress({
+      address: payKey(ownerVkh, ownerStake, scripts.network),
+      assets: Assets.fromLovelace(holderGets),
+      datum: tagDatum(bidUtxo, PayRole.Owner),
     });
+  if (royalty > 0n) {
+    builder = builder.payToAddress({
+      address: payKey(registry.ownerVkh, null, scripts.network),
+      assets: Assets.fromLovelace(royalty),
+      datum: tagDatum(bidUtxo, PayRole.Royalty),
+    });
+  }
   builder = payService(builder, TX_SERVICE_FEE);
   return finish(builder, wallet, available);
+}
+
+function findExactNft(utxos: readonly UTxO.UTxO[], unit: string): UTxO.UTxO {
+  const hit = utxos.find((utxo) => {
+    try {
+      return Assets.getByUnit(utxo.assets, unit) === 1n;
+    } catch {
+      return false;
+    }
+  });
+  if (!hit) fail("Accept needs a UTxO that holds exactly one of that NFT.");
+  return hit;
 }
 
 async function buildMigrate(
@@ -622,6 +737,10 @@ async function buildMigrate(
             policyId: fields.policyId,
             assetName: fields.assetName,
             price: fields.price,
+            stakeHex:
+              paymentKeyHashHex(wallet.changeAddress) === fields.sellerVkh
+                ? stakeKeyHex(wallet.changeAddress)
+                : (fields.stakeHex ?? null),
           }),
         ),
         autoMinUtxo: true,
@@ -642,6 +761,9 @@ async function buildRejectOffer(
   requireAggro(offer.venue, "Reject offer");
   const bidUtxo = await fetchUtxo(client, offer.utxo);
   const fields = bidFieldsFrom(bidUtxo, offer);
+  if (fields.kind === "collection") {
+    fail("Collection offers cannot be rejected. Cancel is the offeror's action.");
+  }
   let builder = client.newTx().attachScript({ script: scripts.bid });
   if (listing) {
     requireAggro(listing.venue, "Reject offer");
@@ -663,17 +785,23 @@ async function buildRejectOffer(
           quantityOf(listing),
           Assets.lovelaceOf(askUtxo.assets),
         ),
-        datum: inlineDatum(askDatum(ask)),
+        datum: inlineDatum(
+          askDatum({
+            sellerVkh: ask.sellerVkh,
+            policyId: ask.policyId,
+            assetName: ask.assetName,
+            price: ask.price,
+            stakeHex: ask.stakeHex ?? null,
+          }),
+        ),
         autoMinUtxo: true,
       });
-  } else if (fields.kind === "asset") {
-    builder = builder.collectFrom({
-      inputs: [findUnit(available, `${fields.policyId}${fields.assetName}`)],
-    });
   } else {
-    builder = builder.collectFrom({
-      inputs: [findPolicyNft(available, fields.policyId)],
-    });
+    const nftUtxo = findExactNft(available, `${fields.policyId}${fields.assetName}`);
+    const holder = Address.toBech32(nftUtxo.address);
+    builder = builder
+      .collectFrom({ inputs: [nftUtxo] })
+      .addSigner({ keyHash: KeyHash.fromHex(paymentKeyHashHex(holder)) });
   }
   builder = payService(
     builder
@@ -683,8 +811,9 @@ async function buildRejectOffer(
         label: "reject-offer",
       })
       .payToAddress({
-        address: addr(offerorPayAddress(offer, fields, scripts.network)),
+        address: payKey(fields.offerorVkh, fields.stakeHex, scripts.network),
         assets: Assets.fromLovelace(fields.amount),
+        datum: tagDatum(bidUtxo, PayRole.Refund),
       }),
     TX_SERVICE_FEE,
   );
@@ -717,6 +846,7 @@ export async function buildUnsignedTx(opts: {
           spec.listings,
           opts.wallet,
           available,
+          opts.intent,
         );
       case "unlist":
         return await buildUnlist(
@@ -757,8 +887,10 @@ export async function buildUnsignedTx(opts: {
           scripts,
           spec.offer,
           spec.listing,
+          spec.assetUnit,
           opts.wallet,
           available,
+          opts.intent,
         );
       case "reject-offer":
         return await buildRejectOffer(

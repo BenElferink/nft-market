@@ -1,7 +1,6 @@
 import type { ChainId, Listing, MarketEvent, Offer, Sale } from "@aggro/types";
 import { catalogLocalId, countCatalogNfts, listingHasAsk, resolveChain } from "@aggro/types";
 import { identityCount } from "../catalog-sync.ts";
-import { saleVolumeLovelace } from "../stats.ts";
 import { asNumber, databaseConfigured, query } from "./pool.ts";
 import { fetchPolicyAssetRows } from "./assets.ts";
 import { persistCollectionDerived } from "./catalog.ts";
@@ -248,11 +247,11 @@ export async function fetchListingsByPolicy(policyId: string, limit = 1_000, cha
   const local = catalogLocalId(policyId);
   const result = desk
     ? await query<BodyRow<ListingDoc>>(
-        `SELECT chain, id, body FROM listings WHERE chain = $1 AND collection_policy_id = $2 LIMIT $3`,
+        `SELECT chain, id, body FROM listings WHERE chain = $1 AND collection_policy_id = $2 ORDER BY listed_at_ms DESC LIMIT $3`,
         [desk, local, limit],
       )
     : await query<BodyRow<ListingDoc>>(
-        `SELECT chain, id, body FROM listings WHERE collection_policy_id = $1 LIMIT $2`,
+        `SELECT chain, id, body FROM listings WHERE collection_policy_id = $1 ORDER BY listed_at_ms DESC LIMIT $2`,
         [local, limit],
       );
   return sortListings(onChain(result.rows.map((row) => listingFromDoc(row.body)), desk));
@@ -448,18 +447,57 @@ export async function fetchSalesByUnit(unit: string, chain?: ChainId): Promise<S
 }
 
 export async function fetchFloorListing(policyId: string, chain?: ChainId): Promise<Listing | null> {
-  const listings = await fetchListingsByPolicy(policyId, 1_000, chain);
-  let floor: Listing | null = null;
-  for (const listing of listings) {
-    if (!listingHasAsk(listing)) continue;
-    try {
-      const price = BigInt(listing.priceLovelace);
-      if (!floor || price < BigInt(floor.priceLovelace)) floor = listing;
-    } catch {
-      // Skip malformed prices.
-    }
-  }
-  return floor;
+  if (!databaseConfigured()) return null;
+  const desk = resolveChain(chain);
+  const local = catalogLocalId(policyId);
+  const result = await query<BodyRow<ListingDoc>>(
+    `SELECT chain, id, body FROM listings
+     WHERE chain = $1 AND collection_policy_id = $2 AND price_num > 0
+     ORDER BY price_num ASC
+     LIMIT 1`,
+    [desk, local],
+  );
+  const listing = result.rows[0]?.body;
+  return listing && listingHasAsk(listing) ? onChain([listingFromDoc(listing)], desk)[0] ?? null : null;
+}
+
+export async function addCollectionVolume(
+  policyId: string,
+  priceLovelace: string,
+  chain?: ChainId,
+): Promise<void> {
+  if (!databaseConfigured()) return;
+  if (!/^[0-9]+$/.test(priceLovelace)) return;
+  const desk = resolveChain(chain);
+  const local = catalogLocalId(policyId);
+  await query(
+    `WITH next AS (
+       SELECT (
+         CASE WHEN volume_lovelace ~ '^[0-9]+$' THEN volume_lovelace::numeric ELSE 0 END + $3::numeric
+       )::text AS volume
+       FROM collections
+       WHERE chain = $1 AND policy_id = $2
+     )
+     UPDATE collections AS c
+     SET volume_lovelace = next.volume,
+         body = jsonb_set(c.body, '{volumeLovelace}', to_jsonb(next.volume), true),
+         updated_at = now()
+     FROM next
+     WHERE c.chain = $1 AND c.policy_id = $2`,
+    [desk, local, priceLovelace],
+  );
+}
+
+export async function sumCollectionVolume(policyId: string, chain?: ChainId): Promise<string> {
+  if (!databaseConfigured()) return "0";
+  const desk = resolveChain(chain);
+  const local = catalogLocalId(policyId);
+  const result = await query<{ sum: string }>(
+    `SELECT COALESCE(SUM(CASE WHEN price_lovelace ~ '^[0-9]+$' THEN price_lovelace::numeric ELSE 0 END), 0)::text AS sum
+     FROM sales WHERE chain = $1 AND collection_policy_id = $2`,
+    [desk, local],
+  );
+  return result.rows[0]?.sum ?? "0";
 }
 
 export async function refreshCollectionFloor(policyId: string, chain?: ChainId): Promise<void> {
@@ -473,8 +511,8 @@ export async function refreshCollectionFloors(policyIds: Iterable<string>, chain
 }
 
 export async function refreshCollectionVolume(policyId: string, chain?: ChainId): Promise<void> {
-  const sales = await fetchSalesByPolicy(policyId, 10_000, chain);
-  await persistCollectionDerived(policyId, { volumeLovelace: saleVolumeLovelace(sales) }, chain);
+  const volumeLovelace = await sumCollectionVolume(policyId, chain);
+  await persistCollectionDerived(policyId, { volumeLovelace }, chain);
 }
 
 export async function refreshStoredCollectionCounts(policyId: string, chain?: ChainId): Promise<void> {

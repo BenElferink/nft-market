@@ -56,6 +56,31 @@ export function enterpriseFromKeyHashHex(hashHex: string, network: NetworkId): s
   return enterpriseFromKeyHash(KeyHash.fromHex(hashHex), network);
 }
 
+/** Base address when the datum stored a stake key, otherwise enterprise. */
+export function addressFromPaymentStake(
+  paymentHex: string,
+  stakeHex: string | null | undefined,
+  network: NetworkId,
+): string {
+  const paymentCredential = KeyHash.fromHex(paymentHex);
+  const stakingCredential = stakeHex ? KeyHash.fromHex(stakeHex) : undefined;
+  return Address.toBech32(
+    new Address.Address({
+      networkId: networkNum(network),
+      paymentCredential,
+      stakingCredential,
+    }),
+  );
+}
+
+/** Stake verification key from a base address. Enterprise addresses return null. */
+export function stakeKeyHex(bech32: string): string | null {
+  const address = Address.fromBech32(bech32);
+  const stake = address.stakingCredential;
+  if (!stake || stake._tag !== "KeyHash") return null;
+  return KeyHash.toHex(stake);
+}
+
 /** Decode a CIP-19 address from raw header+payload bytes. */
 export function bech32FromAddressBytes(bytes: Uint8Array): string | null {
   try {
@@ -106,13 +131,18 @@ function appliedScripts() {
   const serviceKey = paymentKeyHash(SERVICE_ADDRESS);
   const serviceBytes = KeyHash.toBytes(serviceKey);
   appliedCache.serviceKey = serviceKey;
-  appliedCache.ask = apply(compiled("ask.ask.spend"), [serviceBytes]);
+  appliedCache.registry = apply(compiled("registry.registry.spend"), [serviceBytes]);
+  const registryHash = ScriptHash.fromScript(appliedCache.registry);
+  appliedCache.ask = apply(compiled("ask.ask.spend"), [
+    serviceBytes,
+    ScriptHash.toBytes(registryHash),
+  ]);
   const askHash = ScriptHash.fromScript(appliedCache.ask);
   appliedCache.bid = apply(compiled("bid.bid.spend"), [
     serviceBytes,
     ScriptHash.toBytes(askHash),
+    ScriptHash.toBytes(registryHash),
   ]);
-  appliedCache.registry = apply(compiled("registry.registry.spend"), [serviceBytes]);
   return appliedCache;
 }
 

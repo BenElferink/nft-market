@@ -2,99 +2,228 @@ use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aggro/asks.{AskDatum}
 use aggro/bids.{
-  Accept, BidDatum, BidKind, BidRedeemer, Cancel, Reject, accept_ok, cancel_ok,
-  reject_ok, value_holds_kind,
+  Accept, Asset, BidDatum, BidKind, BidRedeemer, Cancel, Collection, Reject, accept_ok,
+  cancel_ok, reject_ok, value_holds_kind,
 }
 use aggro/fees
-use cardano/address.{Script, VerificationKey}
+use aggro/royalty
+use aggro/settlement
+use cardano/address
+use cardano/assets.{PolicyId}
+use cardano/assets
 use cardano/script_context.{ScriptContext}
-use cardano/transaction.{InlineDatum, Input, Output, OutputReference, Transaction}
+use cardano/transaction.{InlineDatum, Input, OutputReference, Transaction}
 
 fn signed_by(self: Transaction, pkh: VerificationKeyHash) -> Bool {
   list.has(self.extra_signatories, pkh)
 }
 
-/// Find a matching NFT input whose owner authorized this transaction.
-/// Wallet UTxOs identify the owner by payment key; Aggro Ask UTxOs identify
-/// the owner in their datum and require that seller's signature.
-fn owner_signed(
+fn own_input(self: Transaction, own_ref: OutputReference) -> Input {
+  expect Some(input) =
+    list.find(self.inputs, fn(input: Input) { input.output_reference == own_ref })
+  input
+}
+
+fn policy_of(kind: BidKind) -> PolicyId {
+  when kind is {
+    Asset { policy_id, .. } -> policy_id
+    Collection { policy_id } -> policy_id
+  }
+}
+
+fn stake_key(input: Input) -> Option<VerificationKeyHash> {
+  when input.output.address.stake_credential is {
+    Some(address.Inline(address.VerificationKey(stake))) -> Some(stake)
+    _ -> None
+  }
+}
+
+fn authorizes(input: Input, kind: BidKind, ask_hash: ScriptHash, self: Transaction) -> Bool {
+  if !value_holds_kind(input.output.value, kind) {
+    False
+  } else {
+    when input.output.address.payment_credential is {
+      address.VerificationKey(hash) -> signed_by(self, hash)
+      address.Script(hash) ->
+        if hash != ask_hash {
+          False
+        } else {
+          when input.output.datum is {
+            InlineDatum(raw) ->
+              if raw is ask: AskDatum {
+                signed_by(self, ask.seller)
+              } else {
+                False
+              }
+            _ -> False
+          }
+        }
+    }
+  }
+}
+
+fn sole_name(input: Input, policy: PolicyId) -> Option<ByteArray> {
+  let names =
+    list.filter_map(
+      assets.flatten(assets.without_lovelace(input.output.value)),
+      fn(row) {
+        let (row_policy, row_name, qty) = row
+        if row_policy == policy && qty == 1 {
+          Some(row_name)
+        } else {
+          None
+        }
+      },
+    )
+  when names is {
+    [name] -> Some(name)
+    _ -> None
+  }
+}
+
+/// Owner payment key, asset name, and stake. Collection fills are pinned to
+/// the one NFT on the authorizing input.
+fn authorized_nft(
   self: Transaction,
   kind: BidKind,
   ask_hash: ScriptHash,
-) -> Bool {
-  list.any(
-    self.inputs,
-    fn(input: Input) {
-      if !value_holds_kind(input.output.value, kind) {
-        False
-      } else {
-        when input.output.address.payment_credential is {
-          VerificationKey(hash) -> signed_by(self, hash)
-          Script(hash) ->
-            if hash != ask_hash {
-              False
-            } else {
-              when input.output.datum is {
-                InlineDatum(raw) -> {
-                  expect AskDatum { seller, .. } = raw
-                  signed_by(self, seller)
-                }
-                _ -> False
+) -> Option<(VerificationKeyHash, ByteArray, Option<VerificationKeyHash>)> {
+  let matched =
+    list.filter(
+      self.inputs,
+      fn(input: Input) { authorizes(input, kind, ask_hash, self) },
+    )
+  when matched is {
+    [input] -> {
+      let policy = policy_of(kind)
+      when sole_name(input, policy) is {
+        None -> None
+        Some(name) ->
+          when kind is {
+            Asset { asset_name, .. } ->
+              if name == asset_name {
+                Some(owner_parts(input, ask_hash, name))
+              } else {
+                None
               }
+            Collection { .. } -> Some(owner_parts(input, ask_hash, name))
+          }
+      }
+    }
+    _ -> None
+  }
+}
+
+fn owner_parts(
+  input: Input,
+  ask_hash: ScriptHash,
+  name: ByteArray,
+) -> (VerificationKeyHash, ByteArray, Option<VerificationKeyHash>) {
+  when input.output.address.payment_credential is {
+    address.VerificationKey(hash) -> (hash, name, stake_key(input))
+    address.Script(hash) ->
+      if hash == ask_hash {
+        when input.output.datum is {
+          InlineDatum(raw) ->
+            if raw is ask: AskDatum {
+              (ask.seller, name, ask.stake)
+            } else {
+              (seller_placeholder(input), name, None)
             }
+          _ -> (seller_placeholder(input), name, None)
         }
+      } else {
+        (seller_placeholder(input), name, None)
       }
-    },
-  )
+  }
 }
 
-fn nft_to_key(
-  self: Transaction,
-  pkh: VerificationKeyHash,
-  kind: BidKind,
-) -> Bool {
-  list.any(
-    self.outputs,
-    fn(output: Output) {
-      when output.address.payment_credential is {
-        VerificationKey(hash) ->
-          hash == pkh && value_holds_kind(output.value, kind)
-        _ -> False
-      }
-    },
-  )
+/// Unreachable when `authorizes` already checked the datum. Keeps the branch total.
+fn seller_placeholder(input: Input) -> VerificationKeyHash {
+  expect address.VerificationKey(hash) = input.output.address.payment_credential
+  hash
 }
 
-validator bid(service: VerificationKeyHash, ask_hash: ScriptHash) {
+validator bid(
+  service: VerificationKeyHash,
+  ask_hash: ScriptHash,
+  registry_hash: ScriptHash,
+) {
   spend(
     datum: Option<BidDatum>,
     redeemer: BidRedeemer,
-    _own_ref: OutputReference,
+    own_ref: OutputReference,
     self: Transaction,
   ) {
-    expect Some(BidDatum { offeror, amount, kind }) = datum
+    expect Some(BidDatum { offeror, amount, kind, stake }) = datum
+    let locked = assets.lovelace_of(own_input(self, own_ref).output.value)
+    let service_ok = fees.paid_to_key(self.outputs, service, fees.tx_service_fee)
+    let refunded =
+      settlement.paid_with_tag(
+        self.outputs,
+        own_ref,
+        settlement.Refund,
+        offeror,
+        stake,
+        amount,
+      )
 
     when redeemer is {
-      Cancel ->
-        cancel_ok(
-          signed_by(self, offeror),
-          fees.paid_to_key(self.outputs, service, fees.tx_service_fee),
-          fees.paid_to_key(self.outputs, offeror, amount),
-        )
+      Cancel -> cancel_ok(signed_by(self, offeror), service_ok, refunded)
       Reject ->
         reject_ok(
           kind,
-          owner_signed(self, kind, ask_hash),
-          fees.paid_to_key(self.outputs, service, fees.tx_service_fee),
-          fees.paid_to_key(self.outputs, offeror, amount),
+          when authorized_nft(self, kind, ask_hash) is {
+            Some(_) -> True
+            None -> False
+          },
+          service_ok,
+          refunded,
         )
       Accept ->
-        accept_ok(
-          amount,
-          fees.paid_to_key(self.outputs, service, fees.sale_service()),
-          nft_to_key(self, offeror, kind),
-          owner_signed(self, kind, ask_hash),
-        )
+        when authorized_nft(self, kind, ask_hash) is {
+          None -> False
+          Some((owner, asset_name, owner_stake)) -> {
+            expect Some(record) =
+              royalty.registry_for(self, registry_hash, policy_of(kind))
+            let holder_gets = fees.seller_proceeds(amount, record.royalty_bps)
+            let royalty = fees.royalty_amount(amount, record.royalty_bps)
+            accept_ok(
+              amount,
+              locked,
+              fees.paid_to_key(self.outputs, service, fees.sale_service()),
+              settlement.nft_with_tag(
+                self.outputs,
+                own_ref,
+                offeror,
+                stake,
+                policy_of(kind),
+                asset_name,
+                1,
+              ),
+              settlement.paid_with_tag(
+                self.outputs,
+                own_ref,
+                settlement.Owner,
+                owner,
+                owner_stake,
+                holder_gets,
+              ) && if royalty > 0 {
+                settlement.paid_with_tag(
+                  self.outputs,
+                  own_ref,
+                  settlement.Royalty,
+                  record.owner,
+                  None,
+                  royalty,
+                )
+              } else {
+                True
+              },
+              True,
+            ) && fees.sale_ok(amount, record.royalty_bps)
+          }
+        }
     }
   }
 

@@ -13,6 +13,10 @@ export function blockfrostBaseUrl(network: NetworkId): string {
 
 export function readAppNetwork(value?: string | null): NetworkId {
   if (value === "mainnet" || value === "preprod" || value === "preview") return value;
+  const production = process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production";
+  if (production) {
+    throw new Error("Set NEXT_PUBLIC_NETWORK to mainnet, preprod, or preview before boot.");
+  }
   return "preview";
 }
 

@@ -48,7 +48,7 @@ export type TxBuildSpec =
   | { action: "update-price"; listing: Listing; newPriceLovelace: string }
   | { action: "offer"; amountLovelace: string; target: TxBuildTarget; offeror?: string }
   | { action: "cancel-offer"; offer: Offer }
-  | { action: "accept-offer"; offer: Offer; listing?: Listing }
+  | { action: "accept-offer"; offer: Offer; listing?: Listing; assetUnit?: string }
   | { action: "reject-offer"; offer: Offer; listing?: Listing }
   | { action: "migrate"; listing: Listing };
 

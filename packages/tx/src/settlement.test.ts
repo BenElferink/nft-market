@@ -220,7 +220,7 @@ describe("buy settlement conservation", () => {
     });
     const foreign = listing({
       id: "b",
-      venue: "jpg-v3",
+      venue: "cnftio",
       name: "Bravo",
       collectionPolicyId: "d".repeat(56),
       priceLovelace: String(100n * ADA),
@@ -257,19 +257,23 @@ describe("buy settlement conservation", () => {
   });
 
   it("foreign-only single buy attaches 2 ADA service and never a seller tax", () => {
-    const venues: Venue[] = [
+    const settled: Venue[] = ["flipr", "cnftio"];
+    const blocked: Venue[] = [
       "jpg-v2",
       "jpg-v3",
       "wayup",
-      "flipr",
       "jamonbread",
       "crashr",
       "tokhun",
-      "cnftio",
       "genesishouse",
       "tokenriot",
     ];
-    for (const venue of venues) {
+    for (const venue of blocked) {
+      expect(() =>
+        buyIntent([listing({ venue, priceLovelace: String(55n * ADA) })], 200n, "addr_relic"),
+      ).toThrow(/not available/);
+    }
+    for (const venue of settled) {
       const intent = buyIntent(
         [listing({ venue, priceLovelace: String(55n * ADA) })],
         200n,
@@ -396,7 +400,7 @@ describe("other intents and service outputs", () => {
       { priceLovelace: item.priceLovelace, name: item.name },
     ]);
     const unlisted = unlistIntent([item]);
-    const migrated = migrateIntent(listing({ venue: "jpg-v3" }));
+    const migrated = migrateIntent(listing({ venue: "cnftio" }));
     const offered = offerIntent(String(35n * ADA), {
       kind: "collection",
       policyId: item.collectionPolicyId,
@@ -442,7 +446,7 @@ describe("other intents and service outputs", () => {
   });
 
   it("foreign unlist does not attach an Aggro service output", () => {
-    const intent = unlistIntent([listing({ venue: "jpg-v3" })]);
+    const intent = unlistIntent([listing({ venue: "cnftio" })]);
     expect(intent.aggroService).toBe(false);
     expect(payoutSum(intent.payouts)).toBe(0n);
     expect(intent.payouts.find((payout) => payout.label === "Ask")?.side).toBe(
@@ -741,7 +745,7 @@ describe("venue and quantity guards", () => {
     expect(() =>
       listIntent([{ name: "Dust", priceLovelace: "2000000", quantity: "0" }]),
     ).toThrow(/burned/);
-    expect(() => migrateIntent({ ...burned, venue: "jpg-v3" })).toThrow(
+    expect(() => migrateIntent({ ...burned, venue: "cnftio" })).toThrow(
       /burned/,
     );
     expect(() =>
@@ -761,9 +765,7 @@ describe("venue and quantity guards", () => {
 
   it("migrates only from a third-party ask", () => {
     expect(() => migrateIntent(listing())).toThrow(/not available on Aggro/);
-    expect(migrateIntent(listing({ venue: "crashr" })).notes[0]).toMatch(
-      /Crashr/,
-    );
+    expect(migrateIntent(listing({ venue: "cnftio" })).notes[0]).toMatch(/CNFT\.io/);
   });
 });
 

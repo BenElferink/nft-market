@@ -47,18 +47,14 @@ import { stakeAddressFrom } from "@/lib/cardano-address";
 
 type OfferAction = "accept" | "cancel";
 type Pending =
-  | { kind: "offer"; action: OfferAction; offer: Offer }
+  | { kind: "offer"; action: OfferAction; offer: Offer; listing?: Listing; assetUnit?: string }
   | { kind: "buy"; listing: Listing };
-
-function aggroAsk(listing?: Listing): Listing | undefined {
-  if (!listing || listing.venue !== "aggro") return undefined;
-  if (!listing.seller || listing.priceLovelace === "0") return undefined;
-  return listing;
-}
 
 function confirmLabel(pending: Pending): string {
   if (pending.kind === "buy") return "Confirm buy";
-  if (pending.action === "accept") return "Confirm accept";
+  if (pending.action === "accept") {
+    return pending.listing ? `Confirm accept ${pending.listing.name}` : "Confirm accept";
+  }
   return "Confirm cancel";
 }
 
@@ -80,7 +76,23 @@ export function CollectionDesk({
   const session = useWalletSession();
   const identity = sessionIdentity(session);
   const royalty = policyRoyalty(collection);
-  const fillListing = listings.find((item) => listingAccessForSession(item, session).isSeller);
+  const ownAsks = useMemo(
+    () =>
+      listings.filter(
+        (item) => item.venue === "aggro" && listingAccessForSession(item, session).isSeller,
+      ),
+    [listings, session],
+  );
+  const heldHere = useMemo(
+    () =>
+      [...session.heldUnits].filter(
+        (unit) => unit.startsWith(collection.policyId) && unit.length > collection.policyId.length,
+      ),
+    [session.heldUnits, collection.policyId],
+  );
+  const fillListing = ownAsks[0];
+  const [chosenAskId, setChosenAskId] = useState("");
+  const [chosenUnit, setChosenUnit] = useState("");
   const holdsPolicyNft = sessionHoldsPolicy(session.heldUnits, collection.policyId);
   const canFillOffers = sessionCanFillOffer({
     identity,
@@ -115,7 +127,8 @@ export function CollectionDesk({
       ? acceptOfferIntent(pending.offer, {
           sellerAddress: fillPayout,
           royalty,
-          listing: aggroAsk(fillListing),
+          listing: pending.listing,
+          assetUnit: pending.assetUnit,
         })
       : cancelOfferIntent(pending.offer)
     : null;
@@ -280,6 +293,33 @@ export function CollectionDesk({
         <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
+            {ownAsks.length > 1 || heldHere.length > 1 ? (
+              <label className="block text-sm">
+                NFT to sell
+                <select
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2"
+                  value={ownAsks.length > 1 ? chosenAskId : chosenUnit}
+                  onChange={(event) =>
+                    ownAsks.length > 1
+                      ? setChosenAskId(event.target.value)
+                      : setChosenUnit(event.target.value)
+                  }
+                >
+                  <option value="">Choose an NFT</option>
+                  {ownAsks.length > 1
+                    ? ownAsks.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))
+                    : heldHere.map((unit) => (
+                        <option key={unit} value={unit}>
+                          {unit.slice(collection.policyId.length) || unit}
+                        </option>
+                      ))}
+                </select>
+              </label>
+            ) : null}
             <VirtualList
               items={collectionOffers}
               getKey={(offer) => offer.id}
@@ -288,6 +328,10 @@ export function CollectionDesk({
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
                 const canFill = canFillOffers && !isOfferor;
+                const chosen =
+                  ownAsks.find((item) => item.id === chosenAskId) ??
+                  (ownAsks.length === 1 ? ownAsks[0] : undefined);
+                const unit = heldHere.length === 1 ? heldHere[0] : chosenUnit || undefined;
                 return (
                   <div
                     data-testid="offer-row"
@@ -301,8 +345,15 @@ export function CollectionDesk({
                       venue={offer.venue}
                       chain={offer.chain ?? collection.chain}
                       onAccept={
-                        canFill
-                          ? () => setPending({ kind: "offer", action: "accept", offer })
+                        canFill && (chosen || unit)
+                          ? () =>
+                              setPending({
+                                kind: "offer",
+                                action: "accept",
+                                offer,
+                                listing: chosen,
+                                assetUnit: chosen ? undefined : unit,
+                              })
                           : undefined
                       }
                       onCancel={

@@ -68,18 +68,16 @@ describe("Bid validator stays locked to asset and collection kinds", () => {
     expect(bidAk).toMatch(/Collection \{ policy_id: PolicyId \}/);
     expect(bidAk).toMatch(/reject_ok\(/);
     expect(bidAk).toMatch(/is_asset_kind\(kind\) && owner_signed && service_paid && refunded/);
-    expect(bidAk).toMatch(/owner_signed: Bool/);
-    expect(bidAk).toMatch(/nft_to_offeror && owner_signed/);
-    expect(bidAk).toMatch(/nft_to_offeror/);
+    expect(bidAk).toMatch(/input_lovelace == amount && service_paid && nft_to_offeror && owner_paid && owner_signed/);
     expect(bidAk).toMatch(/value_holds_kind/);
     expect(bidAk).toMatch(/assets.has_nft/);
     expect(bidAk).toMatch(/assets.has_any_nft/);
     expect(validator).toMatch(/use aggro\/bids/);
-    expect(validator).toMatch(/owner_signed\(self, kind, ask_hash\)/);
-    expect(validator).toMatch(/Script\(hash\)/);
-    expect(validator).toMatch(/signed_by\(self, seller\)/);
-    expect(validator).toMatch(/ScriptHash/);
-    expect(validator).toMatch(/nft_to_key\(self, offeror, kind\)/);
+    expect(validator).toMatch(/authorized_nft\(self, kind, ask_hash\)/);
+    expect(validator).toMatch(/royalty.registry_for/);
+    expect(validator).toMatch(/settlement.paid_with_tag/);
+    expect(validator).toMatch(/settlement.Owner/);
+    expect(validator).toMatch(/settlement.nft_with_tag/);
   });
 });
 
@@ -101,7 +99,9 @@ describe("Ask quantity classification stays locked to Aiken", () => {
     expect(assetsAk).toMatch(/pub fn is_burned\(quantity: Int\)/);
     expect(assetsAk).toMatch(/ask_qty_ok/);
     expect(assetsAk).toMatch(/bid_fill_qty_ok/);
+    expect(askAk).toMatch(/royalty.registry_for/);
+    expect(askAk).toMatch(/settlement.paid_with_tag/);
     expect(askAk).toMatch(/aggro_assets.ask_qty_ok\(qty\)/);
-    expect(askAk).toMatch(/own_quantity/);
+    expect(askAk).toMatch(/assets.quantity_of\(spent.output.value, policy_id, asset_name\)/);
   });
 });

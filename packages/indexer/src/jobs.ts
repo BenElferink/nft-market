@@ -1,5 +1,5 @@
 import { readAppNetwork } from "@aggro/tx";
-import { cip67Label, type ChainId, type Listing, type MarketEvent, type Offer, type Sale } from "@aggro/types";
+import { cip67Label, type ChainId, type Listing, type MarketEvent, type Offer } from "@aggro/types";
 import {
   countCatalogNfts,
   DEFAULT_CHAIN,
@@ -57,9 +57,9 @@ import {
   fetchCollection,
   fetchCollectionsNeedingSync,
   fetchFloorListing,
+  sumCollectionVolume,
   fetchOffersByPolicy,
   fetchHome,
-  fetchSalesByPolicy,
   finishCatalogAssetUnit,
   finishCollectionSync,
   countRetryableFailuresForPolicy,
@@ -2337,18 +2337,6 @@ function bestBidLovelace(offers: Offer[]): string | undefined {
   return best?.toString();
 }
 
-function saleVolumeLovelace(sales: Sale[]): string {
-  let total = 0n;
-  for (const sale of sales) {
-    try {
-      total += BigInt(sale.priceLovelace);
-    } catch {
-      // skip malformed rows
-    }
-  }
-  return total.toString();
-}
-
 async function finalizePolicyMarketSync(
   cfg: KupoConfig,
   chain: ChainId,
@@ -2372,17 +2360,17 @@ async function finalizePolicyMarketSync(
       await deleteStaleOffersIfAbsent(cfg, staleOffers, chain);
     }
   }
-  const [floor, offers, sales] = await Promise.all([
+  const [floor, offers, volumeLovelace] = await Promise.all([
     fetchFloorListing(policyId, chain),
     fetchOffersByPolicy(policyId, 1_000, chain),
-    fetchSalesByPolicy(policyId, 10_000, chain),
+    sumCollectionVolume(policyId, chain),
   ]);
   await persistCollectionDerived(
     policyId,
     {
       floorLovelace: floor?.priceLovelace,
       bestBidLovelace: bestBidLovelace(offers),
-      volumeLovelace: saleVolumeLovelace(sales),
+      volumeLovelace,
     },
     chain,
   );

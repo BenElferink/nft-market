@@ -14,6 +14,8 @@ pub type BidDatum {
   offeror: VerificationKeyHash,
   amount: Int,
   kind: BidKind,
+  /// Stake key of the offeror's base address. None is an enterprise address.
+  stake: Option<VerificationKeyHash>,
 }
 
 pub type BidRedeemer {
@@ -44,14 +46,17 @@ pub fn reject_ok(
   is_asset_kind(kind) && owner_signed && service_paid && refunded
 }
 
-/// Accept pays the 2 ADA service and delivers a matching NFT to the offeror.
+/// Accept delivers the NFT, pays the holder their share of `amount`, and
+/// charges the service fee on top. `input_lovelace` must equal the datum.
 pub fn accept_ok(
   amount: Int,
+  input_lovelace: Int,
   service_paid: Bool,
   nft_to_offeror: Bool,
+  owner_paid: Bool,
   owner_signed: Bool,
 ) -> Bool {
-  amount_ok(amount) && service_paid && nft_to_offeror && owner_signed
+  amount_ok(amount) && input_lovelace == amount && service_paid && nft_to_offeror && owner_paid && owner_signed
 }
 
 pub fn is_asset_kind(kind: BidKind) -> Bool {
@@ -108,13 +113,14 @@ test reject_requires_asset_owner_service_and_refund() {
     && !reject_ok(collection, True, True, True)
 }
 
-test accept_requires_positive_amount_service_and_nft() {
-  accept_ok(70_000_000, True, True, True)
-    && !accept_ok(0, True, True, True)
-    && !accept_ok(-5, True, True, True)
-    && !accept_ok(70_000_000, False, True, True)
-    && !accept_ok(70_000_000, True, False, True)
-    && !accept_ok(70_000_000, True, True, False)
+test accept_requires_the_locked_amount_and_the_holder_payment() {
+  accept_ok(70_000_000, 70_000_000, True, True, True, True)
+    && !accept_ok(0, 0, True, True, True, True)
+    && !accept_ok(70_000_000, 1_000_000, True, True, True, True)
+    && !accept_ok(70_000_000, 70_000_000, False, True, True, True)
+    && !accept_ok(70_000_000, 70_000_000, True, False, True, True)
+    && !accept_ok(70_000_000, 70_000_000, True, True, False, True)
+    && !accept_ok(70_000_000, 70_000_000, True, True, True, False)
 }
 
 test asset_kind_is_not_a_collection_kind() {
@@ -172,5 +178,5 @@ test token_quantity_does_not_fill_an_nft_bid() {
 }
 
 test one_lovelace_asset_offer_is_a_valid_lock() {
-  amount_ok(1) && accept_ok(1, True, True, True)
+  amount_ok(1) && accept_ok(1, 1, True, True, True, True)
 }

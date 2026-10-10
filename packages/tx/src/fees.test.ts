@@ -118,7 +118,7 @@ describe("intents", () => {
   });
 
   it("does not rewrite a foreign buy beyond attaching the service fee", () => {
-    const intent = buyIntent([listing({ venue: "jpg-v3" })], 500n, "addr_royalty");
+    const intent = buyIntent([listing({ venue: "cnftio" })], 500n, "addr_royalty");
     expect(intent.notes.some((n) => n.includes("third-party contract"))).toBe(true);
     expect(intent.payouts.find((p) => p.label === "Seller")?.lovelace).toBe("190000000");
   });

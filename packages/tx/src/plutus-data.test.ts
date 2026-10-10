@@ -26,6 +26,7 @@ describe("Aggro Plutus datums", () => {
       policyId: policy,
       assetName: name,
       price: 88_000_000n,
+      stakeHex: null,
     });
     const hex = Data.toCBORHex(encoded);
     const parsed = parseAskDatum(Data.fromCBORHex(hex));
@@ -34,6 +35,7 @@ describe("Aggro Plutus datums", () => {
       policyId: policy,
       assetName: name,
       price: 88_000_000n,
+      stakeHex: null,
     });
   });
 
@@ -44,6 +46,7 @@ describe("Aggro Plutus datums", () => {
       kind: "asset",
       policyId: policy,
       assetName: name,
+      stakeHex: null,
     });
     expect(parseBidDatum(asset)).toMatchObject({ kind: "asset", assetName: name, amount: 70_000_000n });
     const collection = bidDatum({
@@ -51,6 +54,7 @@ describe("Aggro Plutus datums", () => {
       amount: 35_000_000n,
       kind: "collection",
       policyId: policy,
+      stakeHex: null,
     });
     expect(parseBidDatum(collection)).toMatchObject({ kind: "collection", policyId: policy });
   });
@@ -58,7 +62,7 @@ describe("Aggro Plutus datums", () => {
   it("uses Aiken constructor indices for redeemers", () => {
     expect(askRedeemer.cancel().index).toBe(0n);
     expect(askRedeemer.update(1n).index).toBe(1n);
-    expect(askRedeemer.buy().index).toBe(2n);
+    expect(askRedeemer.buy(seller, null).index).toBe(2n);
     expect(bidRedeemer.cancel().index).toBe(0n);
     expect(bidRedeemer.reject().index).toBe(1n);
     expect(bidRedeemer.accept().index).toBe(2n);
