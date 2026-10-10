@@ -195,8 +195,8 @@ body:has(.brand-orbs[data-desk="midnight"]) {
 .brand-orb {
   position: absolute;
   display: block;
-  filter: blur(88px);
-  opacity: 0.32;
+  filter: blur(76px);
+  opacity: 0.5;
   will-change: transform, border-radius, opacity;
   transition:
     opacity 0.7s ease,
@@ -209,7 +209,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
   height: min(40rem, 78vw);
   left: -14%;
   top: -22%;
-  background-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background-color: color-mix(in srgb, var(--accent) 38%, transparent);
 }
 
 .brand-orb[data-orb="2"] {
@@ -217,7 +217,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
   height: min(36rem, 72vw);
   right: -16%;
   top: 6%;
-  background-color: color-mix(in srgb, var(--cardano) 28%, transparent);
+  background-color: color-mix(in srgb, var(--cardano) 38%, transparent);
   animation-name: orb-morph-b;
   animation-delay: -14s;
 }
@@ -227,7 +227,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
   height: min(34rem, 70vw);
   left: 16%;
   bottom: -26%;
-  background-color: color-mix(in srgb, var(--midnight-blob) 18%, transparent);
+  background-color: color-mix(in srgb, var(--midnight-blob) 28%, transparent);
   animation-name: orb-morph-c;
   animation-delay: -27s;
 }
@@ -237,7 +237,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
   height: min(32rem, 64vw);
   right: 10%;
   bottom: -18%;
-  background-color: color-mix(in srgb, var(--muted) 22%, transparent);
+  background-color: color-mix(in srgb, var(--muted) 30%, transparent);
   animation-name: orb-morph-d;
   animation-delay: -8s;
 }
@@ -282,7 +282,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
 
 .brand-orbs .brand-orb[data-orb="1"],
 .brand-orbs .brand-orb[data-orb="2"] {
-  background-color: color-mix(in srgb, var(--desk-tone) 32%, transparent);
+  background-color: color-mix(in srgb, var(--desk-tone) 46%, transparent);
   animation-name: orb-morph;
 }
 
@@ -314,7 +314,7 @@ body:has(.brand-orbs[data-desk="midnight"]) {
   height: min(56rem, 92vw);
   left: -18%;
   top: -24%;
-  opacity: 0.14;
+  opacity: 0.23;
 }
 
 .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="2"] {
@@ -328,22 +328,22 @@ body:has(.brand-orbs[data-desk="midnight"]) {
 }
 
 html.dark .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="1"] {
-  opacity: 0.2;
+  opacity: 0.3;
 }
 
 @media (min-width: 1280px) {
   .brand-orbs .brand-orb[data-orb="2"] {
-    opacity: 0.24;
+    opacity: 0.38;
   }
 
   .brand-orbs:not([data-desk="guest"]) .brand-orb-mark[data-mark="2"] {
-    opacity: 0.09;
+    opacity: 0.15;
   }
 
   html.dark
     .brand-orbs:not([data-desk="guest"])
     .brand-orb-mark[data-mark="2"] {
-    opacity: 0.12;
+    opacity: 0.2;
   }
 }
 
@@ -1750,20 +1750,20 @@ html.dark .ranked-list-quote-chain {
     transform: none;
   }
   .brand-orb[data-orb="1"] {
-    background-color: color-mix(in srgb, var(--accent) 28%, transparent);
+    background-color: color-mix(in srgb, var(--accent) 38%, transparent);
   }
   .brand-orb[data-orb="2"] {
-    background-color: color-mix(in srgb, var(--cardano) 28%, transparent);
+    background-color: color-mix(in srgb, var(--cardano) 38%, transparent);
   }
   .brand-orb[data-orb="3"] {
-    background-color: color-mix(in srgb, var(--midnight-blob) 18%, transparent);
+    background-color: color-mix(in srgb, var(--midnight-blob) 28%, transparent);
   }
   .brand-orb[data-orb="4"] {
-    background-color: color-mix(in srgb, var(--muted) 22%, transparent);
+    background-color: color-mix(in srgb, var(--muted) 30%, transparent);
   }
   .brand-orbs .brand-orb[data-orb="1"],
   .brand-orbs .brand-orb[data-orb="2"] {
-    background-color: color-mix(in srgb, var(--desk-tone) 28%, transparent);
+    background-color: color-mix(in srgb, var(--desk-tone) 46%, transparent);
   }
   .card-hover:hover,
   .btn-primary:hover,
