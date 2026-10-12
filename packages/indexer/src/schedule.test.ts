@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   advanceDiscover,
-  advanceMarket,
+  advanceMarketStream,
+  beginMarketStreamDecision,
   bisectSlotWindow,
+  cappedMarketWindowEnd,
   claimDiscover,
   claimMarketIndependent,
   claimMarketsParallel,
@@ -15,13 +17,13 @@ import {
   fillerDelayMs,
   indexerTopic,
   KUPO_MIN_SLOT_WINDOW,
+  marketStableTip,
   narrowSlotWindow,
   nextMarketSlotSpan,
   KUPO_SLOT_WINDOW,
   MARKET_PARALLEL,
   marketIndexerAtCapacity,
   marketIndexerInProcess,
-  restartMarketIfIdle,
   pickPolicy,
   policyShard,
   shardContains,
@@ -178,32 +180,50 @@ describe("discover pool", () => {
     expect(done.nextDiscover).toEqual({ address: "b", cursor: 1 });
   });
 
-  it("walks listings, sales, then activity before the next address", () => {
+  it("walks created slots forward, then continues spent from its own cursor", () => {
+    const stableTip = 9;
     const discovered = advanceDiscover(["a"], claimDiscover(["a"], {}, now, 1).map, "a", 9, true, now);
     let map = ensureMarketAddresses(["a"], discovered.map);
-    const claimed = claimMarketIndependent(["a"], map, now);
-    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
+    const claimed = claimMarketIndependent(["a"], map, now, stableTip);
+    expect(claimed.claimed).toEqual({ address: "a", stream: "created", cursor: 1 });
     map = claimed.map;
-    const sales = advanceMarket(map, ["a"], "a", "listings", 0, true, now);
-    expect(sales.next).toEqual({ address: "a", kind: "sales", cursor: 1 });
-    const activity = advanceMarket(sales.map, ["a"], "a", "sales", 0, true, now);
-    expect(activity.next).toEqual({ address: "a", kind: "activity", cursor: 1 });
-    const finished = advanceMarket(activity.map, ["a"], "a", "activity", 0, true, now);
+    const mid = advanceMarketStream(map, ["a"], "a", "created", 5, stableTip, now);
+    expect(mid.next).toEqual({ address: "a", stream: "created", cursor: 5 });
+    expect(mid.map.a?.createdSlot).toBe(5);
+    expect(mid.map.a?.spentSlot).toBe(1);
+    const spent = advanceMarketStream(mid.map, ["a"], "a", "created", stableTip, stableTip, now);
+    expect(spent.next).toEqual({ address: "a", stream: "spent", cursor: 1 });
+    expect(spent.map.a?.createdSlot).toBe(stableTip);
+    const finished = advanceMarketStream(spent.map, ["a"], "a", "spent", stableTip, stableTip, now);
     expect(finished.next).toBeUndefined();
-    expect(finished.map.a?.market).toBe("done");
+    expect(finished.map.a?.spentSlot).toBe(stableTip);
+    expect(finished.map.a?.marketLeaseUntil).toBe(0);
   });
 
-  it("does not treat idle listings venues as in-process", () => {
-    const map = ensureMarketAddresses(["a", "b"], {
-      a: { ...emptyAddr(), market: "listings" },
-      b: { ...emptyAddr(), market: "done" },
+  it("does not move a slot backward", () => {
+    const map = ensureMarketAddresses(["a"], {
+      a: { ...emptyAddr(), createdSlot: 40, spentSlot: 12, marketStream: "created" },
     });
+    const applied = advanceMarketStream(map, ["a"], "a", "created", 10, 100, now);
+    expect(applied.map.a?.createdSlot).toBe(40);
+    expect(applied.map.a?.spentSlot).toBe(12);
+  });
+
+  it("does not claim an address that has reached the stable tip", () => {
+    const map = ensureMarketAddresses(["a"], {
+      a: { ...emptyAddr(), createdSlot: 50, spentSlot: 50 },
+    });
+    expect(claimMarketIndependent(["a"], map, now, 50).claimed).toBeNull();
+  });
+
+  it("does not treat an unleased address as in-process", () => {
+    const map = ensureMarketAddresses(["a", "b"], {});
     expect(marketIndexerInProcess(["a", "b"], map, now)).toBe(false);
   });
 
   it("detects active leases and pending window workers", () => {
     let map = ensureMarketAddresses(["a"], {});
-    const claimed = claimMarketIndependent(["a"], map, now);
+    const claimed = claimMarketIndependent(["a"], map, now, 100);
     map = claimed.map;
     expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
     map = {
@@ -213,130 +233,165 @@ describe("discover pool", () => {
     expect(marketIndexerInProcess(["a"], map, now)).toBe(true);
   });
 
-  it("is idle after a venue completes with no lease or pending window", () => {
+  it("is idle after both streams reach the stable tip", () => {
     let map = ensureMarketAddresses(["a"], {});
-    map = claimMarketIndependent(["a"], map, now).map;
-    map = advanceMarket(map, ["a"], "a", "listings", 0, true, now).map;
-    map = advanceMarket(map, ["a"], "a", "sales", 0, true, now).map;
-    map = advanceMarket(map, ["a"], "a", "activity", 0, true, now).map;
+    map = claimMarketIndependent(["a"], map, now, 9).map;
+    map = advanceMarketStream(map, ["a"], "a", "created", 9, 9, now).map;
+    map = advanceMarketStream(map, ["a"], "a", "spent", 9, 9, now).map;
     expect(marketIndexerInProcess(["a"], map, now)).toBe(false);
+    expect(claimMarketIndependent(["a"], map, now, 9).claimed).toBeNull();
   });
 
-  it("claims from wait and promotes to listings", () => {
-    const map = ensureMarketAddresses(["a"], {});
-    const claimed = claimMarketIndependent(["a"], map, now);
-    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
-    expect(claimed.map.a?.market).toBe("listings");
+  it("claims the created stream from the stored slot", () => {
+    const map = ensureMarketAddresses(["a"], {
+      a: { ...emptyAddr(), createdSlot: 20, spentSlot: 4 },
+    });
+    const claimed = claimMarketIndependent(["a"], map, now, 100);
+    expect(claimed.claimed).toEqual({ address: "a", stream: "created", cursor: 20 });
+    expect(claimed.map.a?.marketStream).toBe("created");
     expect(claimed.map.a?.marketLeaseUntil).toBeGreaterThan(now);
+    expect(claimed.map.a?.spentSlot).toBe(4);
   });
 
-  it("ignores stale leases on non-watch addresses", () => {
+  it("ignores leases on addresses outside the watch list", () => {
     const map = {
-      other: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
-      a: { ...emptyAddr(), market: "wait" as const },
+      other: { ...emptyAddr(), marketLeaseUntil: now + 60_000, marketStream: "created" as const },
+      a: { ...emptyAddr() },
     };
-    const claimed = claimMarketIndependent(["a"], map, now);
+    const claimed = claimMarketIndependent(["a"], map, now, 100);
     expect(claimed.claimed?.address).toBe("a");
   });
 
-  it("restarts to wait when every address finished a market cycle", () => {
-    let map = ensureMarketAddresses(["a", "b"], {});
-    for (const address of ["a", "b"] as const) {
-      map = claimMarketIndependent([address], map, now).map;
-      map = advanceMarket(map, ["a", "b"], address, "listings", 0, true, now).map;
-      map = advanceMarket(map, ["a", "b"], address, "sales", 0, true, now).map;
-      map = advanceMarket(map, ["a", "b"], address, "activity", 0, true, now).map;
-    }
-    expect(map.a?.market).toBe("done");
-    expect(map.b?.market).toBe("done");
-    const restarted = restartMarketIfIdle(["a", "b"], map);
-    expect(restarted.a?.market).toBe("wait");
-    expect(restarted.b?.market).toBe("wait");
+  it("keeps both cursors when a stream catches up", () => {
+    let map = ensureMarketAddresses(["a", "b"], {
+      a: { ...emptyAddr(), createdSlot: 80, spentSlot: 80 },
+      b: { ...emptyAddr(), createdSlot: 80, spentSlot: 80 },
+    });
+    map = claimMarketIndependent(["a", "b"], map, now, 90).map;
+    const created = advanceMarketStream(map, ["a", "b"], "a", "created", 90, 90, now);
+    expect(created.next).toEqual({ address: "a", stream: "spent", cursor: 80 });
+    expect(created.map.a?.spentSlot).toBe(80);
+    const finished = advanceMarketStream(created.map, ["a", "b"], "a", "spent", 90, 90, now);
+    expect(finished.map.a?.createdSlot).toBe(90);
+    expect(finished.map.a?.spentSlot).toBe(90);
+    expect(finished.map.b?.createdSlot).toBe(80);
+    expect(finished.next?.address).toBe("b");
   });
 
   it("claims two venues in parallel when MARKET_PARALLEL allows", () => {
     let map = ensureMarketAddresses(["a", "b"], {});
-    const claimed = claimMarketsParallel(["a", "b"], map, now, MARKET_PARALLEL);
+    const claimed = claimMarketsParallel(["a", "b"], map, now, 100, MARKET_PARALLEL);
     map = claimed.map;
     expect(claimed.claimed).toHaveLength(2);
-    expect(map.a?.market).toBe("listings");
-    expect(map.b?.market).toBe("listings");
-    map = advanceMarket(map, ["a", "b"], "a", "listings", 0, true, now).map;
-    map = advanceMarket(map, ["a", "b"], "a", "sales", 0, true, now).map;
-    const handoff = advanceMarket(map, ["a", "b"], "a", "activity", 0, true, now);
+    expect(map.a?.marketStream).toBe("created");
+    expect(map.b?.marketStream).toBe("created");
+    map = advanceMarketStream(map, ["a", "b"], "a", "created", 100, 100, now).map;
+    const handoff = advanceMarketStream(map, ["a", "b"], "a", "spent", 100, 100, now);
     expect(handoff.next).toBeUndefined();
-    expect(handoff.map.a?.market).toBe("done");
-    expect(handoff.map.b?.market).toBe("listings");
+    expect(handoff.map.a?.marketLeaseUntil).toBe(0);
+    expect(handoff.map.b?.marketStream).toBe("created");
+  });
+});
+
+describe("market slot bounds", () => {
+  it("stops 2160 slots behind the tip", () => {
+    expect(marketStableTip(0)).toBe(0);
+    expect(marketStableTip(2160)).toBe(0);
+    expect(marketStableTip(10_000)).toBe(10_000 - 2160);
+  });
+
+  it("cuts a window at the stable tip", () => {
+    expect(cappedMarketWindowEnd(1, 1_000_000, 500)).toBe(500);
+    expect(cappedMarketWindowEnd(500, 1_000_000, 500)).toBeNull();
+    expect(cappedMarketWindowEnd(10, 20, 100)).toBe(30);
+  });
+
+  it("acks a job behind the stored cursor and heals an expired lease to that cursor", () => {
+    const now = 1_000_000;
+    const row = { ...emptyAddr(), createdSlot: 40, spentSlot: 10, marketLeaseUntil: now - 1 };
+    expect(beginMarketStreamDecision(row, "created", 12, 100, now)).toEqual({ status: "stale" });
+    expect(beginMarketStreamDecision(row, "spent", 10, 100, now)).toEqual({
+      status: "heal",
+      stream: "created",
+      cursor: 40,
+    });
+    const leased = { ...row, marketLeaseUntil: now + 60_000, marketStream: "created" as const };
+    expect(beginMarketStreamDecision(leased, "created", 40, 100, now).status).toBe("owned");
   });
 });
 
 describe("pickMarketClaim resume-first", () => {
   const now = 1_000_000;
+  const stableTip = 30_000_000;
 
-  it("prefers in-progress listings over wait venues regardless of cursor", () => {
+  it("resumes an open window before a lower cursor", () => {
     const map = {
-      stalled: { ...emptyAddr(), market: "listings" as const, marketCursor: 14_000_000 },
-      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w3: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w4: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w5: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      stalled: {
+        ...emptyAddr(),
+        createdSlot: 14_000_000,
+        marketWindow: { kind: "listings" as const, createdAfter: 14_000_000, createdBefore: 15_000_000, pending: 2 },
+      },
+      w1: { ...emptyAddr(), createdSlot: 1 },
     };
-    expect(pickMarketClaim(Object.keys(map), map, now)).toBe("stalled");
-    const claimed = claimMarketIndependent(Object.keys(map), map, now);
-    expect(claimed.claimed).toEqual({ address: "stalled", kind: "listings", cursor: 14_000_000 });
+    expect(pickMarketClaim(Object.keys(map), map, now, stableTip)).toBe("stalled");
+    const claimed = claimMarketIndependent(Object.keys(map), map, now, stableTip);
+    expect(claimed.claimed).toEqual({ address: "stalled", stream: "created", cursor: 14_000_000 });
   });
 
-  it("prefers in-progress sales over wait venues", () => {
+  it("prefers created over spent when both lag", () => {
     const map = {
-      salesVenue: { ...emptyAddr(), market: "sales" as const, marketCursor: 1 },
-      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      spentVenue: { ...emptyAddr(), createdSlot: stableTip, spentSlot: 1 },
+      createdVenue: { ...emptyAddr(), createdSlot: 24_000_000, spentSlot: 1 },
     };
-    expect(pickMarketClaim(["salesVenue", "w1", "w2"], map, now)).toBe("salesVenue");
+    expect(pickMarketClaim(["spentVenue", "createdVenue"], map, now, stableTip)).toBe("createdVenue");
+  });
+
+  it("claims spent once created has reached the stable tip", () => {
+    const map = {
+      spentVenue: { ...emptyAddr(), createdSlot: stableTip, spentSlot: 8 },
+      idle: { ...emptyAddr(), createdSlot: stableTip, spentSlot: stableTip },
+    };
+    expect(pickMarketClaim(["spentVenue", "idle"], map, now, stableTip)).toBe("spentVenue");
+    expect(claimMarketIndependent(["spentVenue", "idle"], map, now, stableTip).claimed).toEqual({
+      address: "spentVenue",
+      stream: "spent",
+      cursor: 8,
+    });
   });
 
   it("claims a second venue while one lease is active", () => {
     const map = {
-      busy: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
-      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      busy: { ...emptyAddr(), marketStream: "created" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr(), createdSlot: 1 },
+      w2: { ...emptyAddr(), createdSlot: 3 },
     };
-    expect(pickMarketClaim(["busy", "w1", "w2"], map, now)).toBe("w1");
-    expect(claimMarketIndependent(["busy", "w1", "w2"], map, now).claimed).toEqual({
+    expect(pickMarketClaim(["busy", "w1", "w2"], map, now, stableTip)).toBe("w1");
+    expect(claimMarketIndependent(["busy", "w1", "w2"], map, now, stableTip).claimed).toEqual({
       address: "w1",
-      kind: "listings",
+      stream: "created",
       cursor: 1,
     });
   });
 
   it("returns null when active leases reach MARKET_PARALLEL", () => {
     const map = {
-      busyA: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
-      busyB: { ...emptyAddr(), market: "sales" as const, marketLeaseUntil: now + 60_000 },
-      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      busyA: { ...emptyAddr(), marketStream: "created" as const, marketLeaseUntil: now + 60_000 },
+      busyB: { ...emptyAddr(), marketStream: "spent" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr() },
     };
-    expect(pickMarketClaim(["busyA", "busyB", "w1"], map, now)).toBeNull();
-    expect(claimMarketIndependent(["busyA", "busyB", "w1"], map, now).claimed).toBeNull();
+    expect(pickMarketClaim(["busyA", "busyB", "w1"], map, now, stableTip)).toBeNull();
+    expect(claimMarketIndependent(["busyA", "busyB", "w1"], map, now, stableTip).claimed).toBeNull();
   });
 
-  it("claims lowest-cursor wait venue when all are waiting", () => {
+  it("claims the lowest created slot", () => {
     const map = {
-      c: { ...emptyAddr(), market: "wait" as const, marketCursor: 5 },
-      a: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      b: { ...emptyAddr(), market: "wait" as const, marketCursor: 3 },
+      c: { ...emptyAddr(), createdSlot: 5 },
+      a: { ...emptyAddr(), createdSlot: 1 },
+      b: { ...emptyAddr(), createdSlot: 3 },
     };
-    expect(pickMarketClaim(["c", "a", "b"], map, now)).toBe("a");
-    const claimed = claimMarketIndependent(["c", "a", "b"], map, now);
-    expect(claimed.claimed).toEqual({ address: "a", kind: "listings", cursor: 1 });
-  });
-
-  it("prefers listings over sales when both are in progress", () => {
-    const map = {
-      salesVenue: { ...emptyAddr(), market: "sales" as const, marketCursor: 1 },
-      listingsVenue: { ...emptyAddr(), market: "listings" as const, marketCursor: 24_000_000 },
-    };
-    expect(pickMarketClaim(["salesVenue", "listingsVenue"], map, now)).toBe("listingsVenue");
+    expect(pickMarketClaim(["c", "a", "b"], map, now, stableTip)).toBe("a");
+    const claimed = claimMarketIndependent(["c", "a", "b"], map, now, stableTip);
+    expect(claimed.claimed).toEqual({ address: "a", stream: "created", cursor: 1 });
   });
 });
 
@@ -345,19 +400,18 @@ describe("marketIndexerAtCapacity", () => {
 
   it("is false with one active venue when MARKET_PARALLEL is 2", () => {
     const map = {
-      busy: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
-      w1: { ...emptyAddr(), market: "wait" as const },
+      busy: { ...emptyAddr(), marketStream: "created" as const, marketLeaseUntil: now + 60_000 },
+      w1: { ...emptyAddr() },
     };
     expect(marketIndexerAtCapacity(["busy", "w1"], map, now)).toBe(false);
   });
 
   it("is true when two venues hold leases or pending windows", () => {
     const map = {
-      leased: { ...emptyAddr(), market: "listings" as const, marketLeaseUntil: now + 60_000 },
+      leased: { ...emptyAddr(), marketStream: "created" as const, marketLeaseUntil: now + 60_000 },
       pending: {
         ...emptyAddr(),
-        market: "sales" as const,
-        marketWindow: { kind: "sales" as const, createdAfter: 1, createdBefore: 2, pending: 1 },
+        marketWindow: { kind: "spent" as const, createdAfter: 1, createdBefore: 2, pending: 1 },
       },
     };
     expect(marketIndexerAtCapacity(["leased", "pending"], map, now)).toBe(true);
@@ -369,17 +423,21 @@ describe("pickMarketClaims parallel", () => {
 
   it("claims up to MARKET_PARALLEL distinct venues in one pass", () => {
     const map = ensureMarketAddresses(["a", "b", "c"], {});
-    const claimed = claimMarketsParallel(["a", "b", "c"], map, now, MARKET_PARALLEL);
+    const claimed = claimMarketsParallel(["a", "b", "c"], map, now, 100, MARKET_PARALLEL);
     expect(claimed.claimed.map((step) => step.address)).toEqual(["a", "b"]);
-    expect(claimed.claimed.every((step) => step.kind === "listings")).toBe(true);
+    expect(claimed.claimed.every((step) => step.stream === "created")).toBe(true);
   });
 
-  it("respects resume-first ordering when filling parallel slots", () => {
+  it("resumes an open window before filling the next slot", () => {
     const map = {
-      stalled: { ...emptyAddr(), market: "listings" as const, marketCursor: 14_000_000 },
-      w1: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
-      w2: { ...emptyAddr(), market: "wait" as const, marketCursor: 1 },
+      stalled: {
+        ...emptyAddr(),
+        createdSlot: 14_000_000,
+        marketWindow: { kind: "listings" as const, createdAfter: 14_000_000, createdBefore: 15_000_000, pending: 1 },
+      },
+      w1: { ...emptyAddr(), createdSlot: 1 },
+      w2: { ...emptyAddr(), createdSlot: 2 },
     };
-    expect(pickMarketClaims(Object.keys(map), map, now, MARKET_PARALLEL)).toEqual(["stalled", "w1"]);
+    expect(pickMarketClaims(Object.keys(map), map, now, 30_000_000, MARKET_PARALLEL)).toEqual(["stalled", "w1"]);
   });
 });

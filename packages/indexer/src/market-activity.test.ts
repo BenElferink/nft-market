@@ -6,6 +6,7 @@ import {
   marketEventsToActivity,
   presentMarketEvents,
   slotToIso,
+  spentOutputRemovals,
   withCollectionLogos,
   withRecordedSales,
   type SpendObservation,
@@ -208,6 +209,55 @@ describe("eventsFromSpend", () => {
     const visible = presentMarketEvents([...sale, ...accept]);
     expect(visible.some((event) => event.kind === "sale")).toBe(false);
     expect(visible.some((event) => event.kind === "accept")).toBe(true);
+  });
+});
+
+describe("spentOutputRemovals", () => {
+  it("deletes a sold listing and leaves the buyer's output in place", () => {
+    const tx = spend({
+      txHash: "sale",
+      spentListings: [{ ...listing(), postedAt: "2026-08-01T00:00:00.000Z" }],
+      outputs: [out("addr_buyer", 2_000_000n, [unit]), out("addr_seller", 50_000_000n)],
+    });
+    expect(eventsFromSpend(tx).map((event) => event.kind)).toContain("sale");
+    expect(spentOutputRemovals(tx)).toEqual({ listingIds: [listing().id], offerIds: [] });
+  });
+
+  it("deletes an unlisted ask", () => {
+    const tx = spend({
+      txHash: "unlist",
+      spentListings: [{ ...listing(), postedAt: "2026-08-01T00:00:00.000Z" }],
+      outputs: [out("addr_seller", 2_000_000n, [unit])],
+    });
+    expect(eventsFromSpend(tx).map((event) => event.kind)).toContain("unlist");
+    expect(spentOutputRemovals(tx).listingIds).toEqual([listing().id]);
+  });
+
+  it("deletes a cancelled bid", () => {
+    const posted = { ...offer(), postedAt: "2026-08-02T00:00:00.000Z" };
+    const tx = spend({
+      txHash: "cancel",
+      spentOffers: [posted],
+      outputs: [out("addr_bid", 40_000_000n)],
+    });
+    expect(eventsFromSpend(tx).map((event) => event.kind)).toContain("cancel");
+    expect(spentOutputRemovals(tx)).toEqual({ listingIds: [], offerIds: [posted.id] });
+  });
+
+  it("deletes a same-price replacement even when that spend emits no sale or unlist", () => {
+    const previous = listing({ id: "old" });
+    const next = listing({ id: "new", utxo: { txHash: "bb", index: 1 } });
+    const tx = spend({
+      txHash: "replace",
+      spentListings: [previous],
+      createdListings: [next],
+      outputs: [out("addr_script", 2_000_000n, [unit])],
+    });
+    const kinds = eventsFromSpend(tx).map((event) => event.kind);
+    expect(kinds).not.toContain("sale");
+    expect(kinds).not.toContain("unlist");
+    expect(spentOutputRemovals(tx).listingIds).toEqual(["old"]);
+    expect(spentOutputRemovals(tx).listingIds).not.toContain("new");
   });
 });
 

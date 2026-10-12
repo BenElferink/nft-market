@@ -1,3 +1,5 @@
+import { BLOCK_STABILITY_SLOTS } from "./block-discover.ts";
+
 /** Bump to orphan in-flight jobs from the previous pipeline revision. */
 export const CHAIN_QUEUE_GENERATION = "chain-v1";
 export const MARKET_QUEUE_GENERATION = "market-v1";
@@ -121,10 +123,34 @@ export const TOPICS = {
 
 export type PolicyShard = 0 | 1 | 2 | 3;
 export const POLICY_SHARDS: PolicyShard[] = [0, 1, 2, 3];
+/** Per-policy resync still walks these phases. The cron pipeline does not. */
 export type MarketKind = "listings" | "sales" | "activity";
+/** Cron streams. `created` is unspent outputs. `spent` is sales, cancels, and activity. */
+export type MarketStream = "created" | "spent";
+export type MarketWindowKind = MarketKind | "spent";
+
+/** Slots at or after this bound are inside k and are not committed. */
+export function marketStableTip(tipSlot: number): number {
+  if (!Number.isFinite(tipSlot) || tipSlot <= BLOCK_STABILITY_SLOTS) return 0;
+  return tipSlot - BLOCK_STABILITY_SLOTS;
+}
+
+/** Window end for a cursor. Null when the cursor is already at the stable tip. */
+export function cappedMarketWindowEnd(cursor: number, span: number, stableTip: number): number | null {
+  if (!(stableTip > cursor)) return null;
+  const width = span > 0 ? span : MARKET_SLOT_WINDOW;
+  const end = Math.min(cursor + width, stableTip);
+  return end > cursor ? end : null;
+}
+
+export type MarketStep = {
+  address: string;
+  stream: MarketStream;
+  cursor: number;
+};
 
 export type MarketWindowState = {
-  kind: MarketKind;
+  kind: MarketWindowKind;
   createdAfter: number;
   createdBefore: number;
   pending: number;
@@ -139,8 +165,12 @@ export type AddrCursor = {
   cursor: number;
   caughtUp: boolean;
   leaseUntil: number;
-  market: "wait" | MarketKind | "done";
-  marketCursor: number;
+  /** Exclusive lower bound of the next unspent window. Never decreases. */
+  createdSlot: number;
+  /** Exclusive lower bound of the next spent window. Never decreases. */
+  spentSlot: number;
+  /** Set while a cron stream holds the lease. */
+  marketStream?: MarketStream;
   marketLeaseUntil: number;
   /** Last market cursor/window progress — used for stale-lease heal. */
   marketUpdatedAt?: number;
@@ -178,8 +208,8 @@ export function emptyAddr(): AddrCursor {
     cursor: 1,
     caughtUp: false,
     leaseUntil: 0,
-    market: "wait",
-    marketCursor: 1,
+    createdSlot: 1,
+    spentSlot: 1,
     marketLeaseUntil: 0,
   };
 }
@@ -299,7 +329,7 @@ export function advanceDiscover(
   return { map: opened.map, nextDiscover: opened.claimed[0] };
 }
 
-/** Ensure every watch address has a discover row. Does not promote venues out of `wait`. */
+/** Ensure every watch address has a discover row. Does not move slot cursors. */
 export function ensureMarketAddresses(
   addresses: string[],
   map: Record<string, AddrCursor>,
@@ -355,109 +385,96 @@ export function marketIndexerAtCapacity(
   return countActiveMarketVenues(addresses, map, now) >= MARKET_PARALLEL;
 }
 
-/** Restart market walks when every address finished a full listings→sales→activity cycle. */
-export function restartMarketIfIdle(
-  addresses: string[],
-  map: Record<string, AddrCursor>,
-): Record<string, AddrCursor> {
-  const ready = addresses.filter((address) => {
-    const row = map[address];
-    return row && row.market !== "wait";
-  });
-  if (!ready.length) return map;
-  const allDone = ready.every((address) => map[address]?.market === "done");
-  if (!allDone) return map;
-  const next = cloneAddrs(map);
-  for (const address of ready) {
-    const row = next[address]!;
-    next[address] = { ...row, market: "wait", marketLeaseUntil: 0 };
-  }
-  return next;
+export function marketSlot(row: AddrCursor, stream: MarketStream): number {
+  return stream === "created" ? row.createdSlot : row.spentSlot;
 }
 
-export const MARKET_PHASE_PRIORITY: Record<MarketKind | "wait" | "done", number> = {
-  listings: 0,
-  sales: 1,
-  activity: 2,
-  wait: 3,
-  done: 99,
-};
+/** Created lags before spent. Null when both cursors have reached the stable tip. */
+export function nextMarketStream(row: AddrCursor, stableTip: number): MarketStream | null {
+  if (row.createdSlot < stableTip) return "created";
+  if (row.spentSlot < stableTip) return "spent";
+  return null;
+}
+
+/** An open window is resumed before either cursor is advanced again. */
+export function openMarketStream(row: AddrCursor): MarketStream | null {
+  const window = row.marketWindow;
+  if (!window || window.pending <= 0) return null;
+  if (window.kind === "listings") return "created";
+  return "spent";
+}
 
 function compareMarketClaim(
   left: string,
   right: string,
   map: Record<string, AddrCursor>,
-  usePhasePriority: boolean,
+  stableTip: number,
 ): number {
   const leftRow = map[left]!;
   const rightRow = map[right]!;
-  if (usePhasePriority) {
-    const leftPhase = leftRow.market as MarketKind;
-    const rightPhase = rightRow.market as MarketKind;
-    const byPhase = MARKET_PHASE_PRIORITY[leftPhase] - MARKET_PHASE_PRIORITY[rightPhase];
-    if (byPhase !== 0) return byPhase;
-  }
-  const byCursor = (leftRow.marketCursor ?? 1) - (rightRow.marketCursor ?? 1);
+  const leftOpen = openMarketStream(leftRow) != null;
+  const rightOpen = openMarketStream(rightRow) != null;
+  if (leftOpen !== rightOpen) return leftOpen ? -1 : 1;
+  const leftStream = openMarketStream(leftRow) ?? nextMarketStream(leftRow, stableTip);
+  const rightStream = openMarketStream(rightRow) ?? nextMarketStream(rightRow, stableTip);
+  if (leftStream !== rightStream) return leftStream === "created" ? -1 : 1;
+  const byCursor = marketSlot(leftRow, leftStream ?? "created") - marketSlot(rightRow, rightStream ?? "created");
   if (byCursor !== 0) return byCursor;
   return left.localeCompare(right);
 }
 
-/** Pick the next market address: in-progress phases before wait, then cursor asc. */
+/** Pick the next market address: open windows, then created, then spent. */
 export function pickMarketClaim(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now: number,
+  stableTip: number,
 ): string | null {
-  return pickMarketClaims(addresses, map, now, 1)[0] ?? null;
+  return pickMarketClaims(addresses, map, now, stableTip, 1)[0] ?? null;
 }
 
-/** Pick up to `limit` market addresses without active leases. */
+/** Pick up to `limit` market addresses that are behind the stable tip and not leased. */
 export function pickMarketClaims(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now: number,
+  stableTip: number,
   limit: number,
 ): string[] {
   if (limit <= 0 || countActiveMarketLeases(addresses, map, now) >= MARKET_PARALLEL) {
     return [];
   }
 
-  const inProgress: string[] = [];
-  const waiting: string[] = [];
-  for (const address of addresses) {
+  const ready = addresses.filter((address) => {
     const row = map[address];
-    if (!row || row.market === "done") continue;
-    if ((row.marketLeaseUntil ?? 0) > now) continue;
-    if (row.market === "wait") waiting.push(address);
-    else inProgress.push(address);
-  }
-
-  const pickBest = (candidates: string[], usePhasePriority: boolean): string[] =>
-    [...candidates].sort((left, right) => compareMarketClaim(left, right, map, usePhasePriority));
-
-  const ordered = [...pickBest(inProgress, true), ...pickBest(waiting, false)];
+    if (!row || (row.marketLeaseUntil ?? 0) > now) return false;
+    return openMarketStream(row) != null || nextMarketStream(row, stableTip) != null;
+  });
+  ready.sort((left, right) => compareMarketClaim(left, right, map, stableTip));
   const slots = Math.min(limit, MARKET_PARALLEL - countActiveMarketLeases(addresses, map, now));
-  return ordered.slice(0, slots);
+  return ready.slice(0, slots);
 }
 
 function claimMarketAddress(
   map: Record<string, AddrCursor>,
   address: string,
+  stableTip: number,
   now: number,
-): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
+): { map: Record<string, AddrCursor>; claimed: MarketStep | null } {
   const row = map[address];
-  if (!row || row.market === "done") return { map, claimed: null };
-  const kind: MarketKind = row.market === "wait" ? "listings" : row.market;
+  if (!row || (row.marketLeaseUntil ?? 0) > now) return { map, claimed: null };
+  const open = openMarketStream(row);
+  const stream = open ?? nextMarketStream(row, stableTip);
+  if (!stream) return { map, claimed: null };
+  const cursor = open ? (row.marketWindow?.createdAfter ?? marketSlot(row, stream)) : marketSlot(row, stream);
   const next = cloneAddrs(map);
-  const updated = { ...next[address]! };
-  updated.market = kind;
-  updated.marketLeaseUntil = now + LEASE_MS;
-  updated.marketUpdatedAt = now;
-  if (row.market === "wait") {
-    updated.marketCursor = row.marketCursor || 1;
-  }
-  next[address] = updated;
-  return { map: next, claimed: { address, kind, cursor: updated.marketCursor } };
+  next[address] = {
+    ...next[address]!,
+    marketStream: stream,
+    marketLeaseUntil: now + LEASE_MS,
+    marketUpdatedAt: now,
+  };
+  return { map: next, claimed: { address, stream, cursor } };
 }
 
 /** Claim up to `limit` market steps. Independent of chain discover progress. */
@@ -465,15 +482,16 @@ export function claimMarketsParallel(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now: number,
+  stableTip: number,
   limit = MARKET_PARALLEL,
 ): {
   map: Record<string, AddrCursor>;
-  claimed: Array<{ address: string; kind: MarketKind; cursor: number }>;
+  claimed: MarketStep[];
 } {
   let next = map;
-  const claimed: Array<{ address: string; kind: MarketKind; cursor: number }> = [];
-  for (const address of pickMarketClaims(addresses, next, now, limit)) {
-    const applied = claimMarketAddress(next, address, now);
+  const claimed: MarketStep[] = [];
+  for (const address of pickMarketClaims(addresses, next, now, stableTip, limit)) {
+    const applied = claimMarketAddress(next, address, stableTip, now);
     next = applied.map;
     if (applied.claimed) claimed.push(applied.claimed);
   }
@@ -485,63 +503,96 @@ export function claimMarketIndependent(
   addresses: string[],
   map: Record<string, AddrCursor>,
   now: number,
-): { map: Record<string, AddrCursor>; claimed: { address: string; kind: MarketKind; cursor: number } | null } {
-  const result = claimMarketsParallel(addresses, map, now, 1);
+  stableTip: number,
+): { map: Record<string, AddrCursor>; claimed: MarketStep | null } {
+  const result = claimMarketsParallel(addresses, map, now, stableTip, 1);
   return { map: result.map, claimed: result.claimed[0] ?? null };
 }
 
-export function advanceMarket(
+export type MarketBegin =
+  | { status: "owned"; renew: boolean }
+  | { status: "stale" }
+  | { status: "wait" }
+  | { status: "heal"; stream: MarketStream; cursor: number };
+
+/**
+ * A job behind the stored slot is stale. A job for the wrong stream heals back
+ * to the stream that is actually behind the stable tip.
+ */
+export function beginMarketStreamDecision(
+  row: AddrCursor | undefined,
+  stream: MarketStream,
+  cursor: number,
+  stableTip: number,
+  now: number,
+): MarketBegin {
+  if (!row) return { status: "stale" };
+  const stored = marketSlot(row, stream);
+  if (cursor < stored) return { status: "stale" };
+  const open = openMarketStream(row);
+  const leaseExpired = (row.marketLeaseUntil ?? 0) <= now;
+  if (open && open !== stream) {
+    if (leaseExpired) {
+      return { status: "heal", stream: open, cursor: row.marketWindow?.createdAfter ?? marketSlot(row, open) };
+    }
+    return { status: "stale" };
+  }
+  const preferred = nextMarketStream(row, stableTip);
+  if (preferred && preferred !== stream && open !== stream) {
+    if (leaseExpired) return { status: "heal", stream: preferred, cursor: marketSlot(row, preferred) };
+    return { status: "stale" };
+  }
+  if (cursor > stored) {
+    if (leaseExpired) return { status: "heal", stream, cursor: stored };
+    return { status: "wait" };
+  }
+  return { status: "owned", renew: leaseExpired || shouldRenewLease(row.marketLeaseUntil, now) };
+}
+
+/**
+ * Move one stream forward. Never decreases a slot. When created reaches the
+ * stable tip, the same address continues at its spent slot.
+ */
+export function advanceMarketStream(
   map: Record<string, AddrCursor>,
   addresses: string[],
   address: string,
-  kind: MarketKind,
+  stream: MarketStream,
   nextCursor: number,
-  caughtUp: boolean,
+  stableTip: number,
   now: number,
 ): {
   map: Record<string, AddrCursor>;
-  next?: { address: string; kind: MarketKind; cursor: number };
+  next?: MarketStep;
 } {
   const row = map[address];
-  if (!row || row.market !== kind) return { map };
+  if (!row) return { map };
+  if (row.marketStream && row.marketStream !== stream) return { map };
   const next = cloneAddrs(map);
   const updated = { ...next[address]! };
-  if (!caughtUp) {
-    updated.marketCursor = nextCursor;
-    updated.marketLeaseUntil = now + LEASE_MS;
-    updated.marketUpdatedAt = now;
-    next[address] = updated;
-    return { map: next, next: { address, kind, cursor: nextCursor } };
+  const current = marketSlot(updated, stream);
+  if (nextCursor > current) {
+    if (stream === "created") updated.createdSlot = nextCursor;
+    else updated.spentSlot = nextCursor;
   }
-  if (kind === "listings") {
-    updated.market = "sales";
-    updated.marketCursor = 1;
-    updated.marketLeaseUntil = now + LEASE_MS;
-    updated.marketUpdatedAt = now;
-    next[address] = updated;
-    return { map: next, next: { address, kind: "sales", cursor: 1 } };
-  }
-  if (kind === "sales") {
-    updated.market = "activity";
-    updated.marketCursor = 1;
-    updated.marketLeaseUntil = now + LEASE_MS;
-    updated.marketUpdatedAt = now;
-    next[address] = updated;
-    return { map: next, next: { address, kind: "activity", cursor: 1 } };
-  }
-  updated.market = "done";
-  updated.marketLeaseUntil = 0;
   updated.marketUpdatedAt = now;
+  const follow = nextMarketStream(updated, stableTip);
+  if (follow) {
+    updated.marketStream = follow;
+    updated.marketLeaseUntil = now + LEASE_MS;
+    next[address] = updated;
+    return { map: next, next: { address, stream: follow, cursor: marketSlot(updated, follow) } };
+  }
+  updated.marketStream = undefined;
+  updated.marketLeaseUntil = 0;
   next[address] = updated;
-  const claimed = claimMarketIndependent(addresses, next, now);
+  const claimed = claimMarketIndependent(addresses, next, now, stableTip);
   return { map: claimed.map, next: claimed.claimed ?? undefined };
 }
 
 function cloneAddrs(map: Record<string, AddrCursor>): Record<string, AddrCursor> {
   return Object.fromEntries(Object.entries(map).map(([key, row]) => [key, { ...row }]));
 }
-
-const ACTIVE_MARKET_PHASES = new Set<MarketKind>(["listings", "sales", "activity"]);
 
 function marketProgressAt(row: AddrCursor, now: number): number {
   if (row.marketUpdatedAt) return row.marketUpdatedAt;
@@ -551,7 +602,6 @@ function marketProgressAt(row: AddrCursor, now: number): number {
 
 /** True when a venue holds a lease with no in-flight window and no recent cursor progress. */
 export function isMarketAddressStalled(row: AddrCursor, now: number): boolean {
-  if (!ACTIVE_MARKET_PHASES.has(row.market as MarketKind)) return false;
   if ((row.marketLeaseUntil ?? 0) <= now) return false;
   if ((row.marketWindow?.pending ?? 0) > 0) return false;
   const progressAt = marketProgressAt(row, now);
@@ -560,12 +610,11 @@ export function isMarketAddressStalled(row: AddrCursor, now: number): boolean {
 }
 
 /**
- * True when a listings/sales/activity window still has pending units, the lease
- * is already gone, and `marketUpdatedAt` has not moved for `MARKET_STALL_MS`.
- * A live worker bumps `marketUpdatedAt` on each finished unit, so a slow window stays.
+ * True when a window still has pending units, the lease is already gone, and
+ * `marketUpdatedAt` has not moved for `MARKET_STALL_MS`. A live worker bumps
+ * `marketUpdatedAt` on each finished unit, so a slow window stays.
  */
 export function isAbandonedMarketWindow(row: AddrCursor, now: number): boolean {
-  if (!ACTIVE_MARKET_PHASES.has(row.market as MarketKind)) return false;
   if ((row.marketLeaseUntil ?? 0) > now) return false;
   if ((row.marketWindow?.pending ?? 0) <= 0) return false;
   if (!row.marketUpdatedAt) return false;
@@ -589,11 +638,7 @@ export function releaseMarketStallsFromState(
   for (const address of addresses) {
     let row = next[address];
     if (!row) continue;
-    if (
-      !row.marketUpdatedAt &&
-      ACTIVE_MARKET_PHASES.has(row.market as MarketKind) &&
-      (row.marketLeaseUntil ?? 0) > now
-    ) {
+    if (!row.marketUpdatedAt && (row.marketLeaseUntil ?? 0) > now) {
       row = { ...row, marketUpdatedAt: row.marketLeaseUntil - LEASE_MS };
       next[address] = row;
       changed = true;

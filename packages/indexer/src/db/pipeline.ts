@@ -10,7 +10,8 @@ import {
 } from "../block-discover.ts";
 import {
   advanceDiscover,
-  advanceMarket,
+  advanceMarketStream,
+  beginMarketStreamDecision,
   claimDiscover,
   claimMarketsParallel,
   emptyAddr,
@@ -22,13 +23,13 @@ import {
   POLICY_SHARDS,
   policyShard,
   releaseMarketStallsFromState,
-  restartMarketIfIdle,
   shardIdleMs,
   shardScanStart,
   shouldRenewLease,
   type AddrCursor,
-  type MarketKind,
+  type MarketBegin,
   type MarketStallReport,
+  type MarketStream,
   type MarketWindowState,
   type PolicyShard,
 } from "../schedule.ts";
@@ -594,14 +595,14 @@ export async function touchMarketLease(chain: ChainId, address: string, now = Da
 export async function advanceMarketCursor(
   chain: ChainId,
   address: string,
-  kind: MarketKind,
+  stream: MarketStream,
   nextCursor: number,
-  caughtUp: boolean,
+  stableTip: number,
   now = Date.now(),
 ) {
   const addresses = chain === "cardano" ? marketWatchAddresses() : [];
   return withDiscover(chain, (map) => {
-    const applied = advanceMarket(map, addresses, address, kind, nextCursor, caughtUp, now);
+    const applied = advanceMarketStream(map, addresses, address, stream, nextCursor, stableTip, now);
     return { map: applied.map, result: applied.next };
   });
 }
@@ -618,8 +619,7 @@ export async function isMarketIndexerAtCapacity(chain: ChainId, addresses: strin
 
 export async function prepareMarketWork(chain: ChainId, addresses: string[], _now = Date.now()): Promise<void> {
   await withDiscover(chain, (map) => {
-    let next = ensureMarketAddresses(addresses, map);
-    next = restartMarketIfIdle(addresses, next);
+    const next = ensureMarketAddresses(addresses, map);
     return { map: next, result: undefined };
   });
 }
@@ -637,35 +637,50 @@ export async function detectMarketStalls(chain: ChainId, addresses: string[], no
   return report;
 }
 
-export async function claimMarketWork(chain: ChainId, addresses: string[], now = Date.now()) {
+export async function claimMarketWork(chain: ChainId, addresses: string[], stableTip: number, now = Date.now()) {
   return withDiscover(chain, (map) => {
-    const claimed = claimMarketsParallel(addresses, map, now, MARKET_PARALLEL);
+    const claimed = claimMarketsParallel(addresses, map, now, stableTip, MARKET_PARALLEL);
     return { map: claimed.map, result: claimed.claimed };
   });
 }
 
-export async function beginMarketCursor(chain: ChainId, address: string, kind: MarketKind, cursor: number, now = Date.now()) {
-  return withDiscover<
-    | { status: "owned" | "stale" | "wait" }
-    | { status: "heal"; kind: MarketKind; cursor: number }
-  >(chain, (map) => {
-    const row = map[address];
-    if (!row || row.market === "wait" || row.market === "done") return { map, result: { status: "stale" as const } };
-    if (row.market === kind && row.marketCursor === cursor) {
-      if (!shouldRenewLease(row.marketLeaseUntil, now)) return { map, result: { status: "owned" as const } };
+export async function beginMarketCursor(
+  chain: ChainId,
+  address: string,
+  stream: MarketStream,
+  cursor: number,
+  stableTip: number,
+  now = Date.now(),
+) {
+  return withDiscover<MarketBegin | { status: "heal"; stream: MarketStream; cursor: number }>(chain, (map) => {
+    const decision = beginMarketStreamDecision(map[address], stream, cursor, stableTip, now);
+    if (decision.status === "owned" && decision.renew) {
+      const row = map[address]!;
       return {
-        map: { ...map, [address]: { ...row, marketLeaseUntil: now + LEASE_MS } },
-        result: { status: "owned" as const },
+        map: {
+          ...map,
+          [address]: { ...row, marketStream: stream, marketLeaseUntil: now + LEASE_MS },
+        },
+        result: { status: "owned" as const, renew: true },
       };
     }
-    if (row.market === kind && row.marketCursor < cursor) return { map, result: { status: "wait" as const } };
-    if (row.marketLeaseUntil <= now) {
+    if (decision.status === "heal") {
+      const row = map[address];
+      if (!row) return { map, result: decision };
       return {
-        map: { ...map, [address]: { ...row, marketLeaseUntil: now + LEASE_MS } },
-        result: { status: "heal" as const, kind: row.market, cursor: row.marketCursor },
+        map: {
+          ...map,
+          [address]: {
+            ...row,
+            marketStream: decision.stream,
+            marketLeaseUntil: now + LEASE_MS,
+            marketUpdatedAt: now,
+          },
+        },
+        result: decision,
       };
     }
-    return { map, result: { status: "stale" as const } };
+    return { map, result: decision };
   });
 }
 
@@ -837,15 +852,12 @@ export async function resetMarketIndexerState(chain: ChainId, watchAddresses: st
       const row = next[address] ?? emptyAddr();
       const resetWatch = watch.has(address);
       const { marketWindow: _drop, ...rowWithoutWindow } = row;
+      const { marketStream: _stream, ...rowWithoutStream } = rowWithoutWindow;
       next[address] = {
-        ...rowWithoutWindow,
+        ...rowWithoutStream,
         leaseUntil: 0,
         marketLeaseUntil: 0,
-        ...(resetWatch
-          ? { market: "wait" as const, marketCursor: 1 }
-          : row.market !== "wait" && row.market !== "done"
-            ? { market: "wait" as const, marketCursor: 1 }
-            : {}),
+        ...(resetWatch ? { createdSlot: 1, spentSlot: 1 } : {}),
       };
       addressesReset += 1;
     }

@@ -70,7 +70,6 @@ import {
   isRetryableKupoError,
   fetchSpentWindow,
   kupoSpentSupported,
-  kupoSpentSupportState,
   kupoTipSlot,
   matchesToUtxos,
   resolveMatchDatum,
@@ -82,6 +81,7 @@ import {
   eventsFromOpen,
   eventsFromSpend,
   slotToIso,
+  spentOutputRemovals,
   type SpendObservation,
   type TxOutput,
 } from "./market-activity.ts";
@@ -90,6 +90,8 @@ import { deleteStaleListingsIfAbsent } from "./market-listings.ts";
 import { deleteStaleOffersIfAbsent } from "./market-offers.ts";
 import {
   MARKET_SLOT_WINDOW_MAX,
+  cappedMarketWindowEnd,
+  marketStableTip,
   narrowSlotWindow,
   nextMarketSlotSpan,
   FANOUT_CONCURRENCY,
@@ -99,6 +101,7 @@ import {
   SCAN_LISTING_BATCH_SIZE,
   SCAN_LISTING_CONCURRENCY,
   type MarketKind,
+  type MarketStream,
   type MarketWindowState,
 } from "./schedule.ts";
 
@@ -470,29 +473,29 @@ export async function advanceListingsWindow(
       caughtUp,
     };
   }
-  if (!caughtUp) {
-    await enqueueMarketStep(
-      ctx,
-      {
-        kind: "listings",
-        cursor: createdBefore,
-        slotSpan: nextMarketSlotSpan(createdBefore - createdAfter, scanned === 0),
-      },
-      enqueue,
-    );
-  }
+  const stableTip = marketStableTip(tip);
+  const createdCaughtUp = stableTip > 0 && createdBefore >= stableTip;
   const next = await advanceMarketCursor(
     ctx.chain,
     ctx.address,
-    "listings",
-    caughtUp ? 1 : createdBefore,
-    caughtUp,
+    "created",
+    createdBefore,
+    stableTip,
   );
   let queued = 0;
-  if (next && (caughtUp || next.address !== ctx.address)) {
-    await enqueueMarketStep(ctx, next, enqueue);
+  if (next) {
+    await enqueueMarketStep(
+      ctx,
+      {
+        ...next,
+        ...(next.address === ctx.address && next.stream === "created"
+          ? { slotSpan: nextMarketSlotSpan(createdBefore - createdAfter, scanned === 0) }
+          : {}),
+      },
+      enqueue,
+    );
     queued = 1;
-  } else if (caughtUp && !next && kickMarketIfIdle) {
+  } else if (createdCaughtUp && kickMarketIfIdle) {
     queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
   }
   logListingsWindowTiming();
@@ -502,8 +505,48 @@ export async function advanceListingsWindow(
     scanned,
     queued,
     advanceMs: Date.now() - advanceStart,
-    caughtUp,
+    caughtUp: createdCaughtUp,
   };
+}
+
+function spendTxGroups(spent: KupoMatch[]): Array<[string, KupoMatch[]]> {
+  const groups = new Map<string, KupoMatch[]>();
+  for (const match of spent) {
+    const txHash = match.spent_at?.transaction_id;
+    if (!txHash) continue;
+    const rows = groups.get(txHash) ?? [];
+    rows.push(match);
+    groups.set(txHash, rows);
+  }
+  return [...groups.entries()];
+}
+
+async function fanOutCronSpentWindow(
+  cfg: KupoConfig,
+  ctx: MarketScanCtx,
+  from: number,
+  to: number,
+  spent: KupoMatch[],
+  enqueue: Enqueue,
+): Promise<MarketJobResult> {
+  const txs = spendTxGroups(spent);
+  const pending = spent.length + txs.length;
+  if (pending === 0) {
+    return advanceSpentCursor(cfg, ctx, from, to, enqueue, 0);
+  }
+  await beginMarketWindow(ctx.chain, ctx.address, {
+    kind: "spent",
+    createdAfter: from,
+    createdBefore: to,
+    pending,
+  });
+  for (const match of spent) {
+    await enqueueScanSale(ctx, from, to, match, enqueue);
+  }
+  for (const [spendTx, inputs] of txs) {
+    await enqueueScanActivityTx(ctx, from, to, spendTx, inputs, enqueue);
+  }
+  return { type: "scan-sales", runId: ctx.runId, scanned: spent.length, sales: 0, queued: pending };
 }
 
 async function fanOutSalesWindow(
@@ -516,6 +559,7 @@ async function fanOutSalesWindow(
   enqueue: Enqueue,
 ): Promise<MarketJobResult> {
   void bfCfg;
+  if (!ctx.policyId) return fanOutCronSpentWindow(cfg, ctx, from, to, spent, enqueue);
   if (spent.length === 0) {
     return advanceSalesWindow(cfg, bfCfg, ctx, from, to, enqueue, 0);
   }
@@ -532,6 +576,43 @@ async function fanOutSalesWindow(
   return { type: "scan-sales", runId: ctx.runId, scanned: spent.length, sales: 0, queued: spent.length };
 }
 
+async function advanceSpentCursor(
+  cfg: KupoConfig,
+  ctx: MarketScanCtx,
+  from: number,
+  to: number,
+  enqueue: Enqueue,
+  scanned: number,
+  salesWritten = 0,
+  kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
+  tipSlot?: number,
+): Promise<MarketJobResult> {
+  const tip = tipSlot ?? (await kupoTipSlot(cfg));
+  const stableTip = marketStableTip(tip);
+  const caughtUp = stableTip > 0 && to >= stableTip;
+  if (ctx.cronFlow) {
+    await bumpRun(ctx.runId, { sales: salesWritten, scanned }, undefined, ctx.chain, "market");
+  }
+  const next = await advanceMarketCursor(ctx.chain, ctx.address, "spent", to, stableTip);
+  let queued = 0;
+  if (next) {
+    await enqueueMarketStep(
+      ctx,
+      {
+        ...next,
+        ...(next.address === ctx.address && next.stream === "spent"
+          ? { slotSpan: nextMarketSlotSpan(to - from, scanned === 0) }
+          : {}),
+      },
+      enqueue,
+    );
+    queued = 1;
+  } else if (caughtUp && kickMarketIfIdle) {
+    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
+  }
+  return { type: "scan-sales", runId: ctx.runId, sales: salesWritten, scanned, queued, caughtUp };
+}
+
 export async function advanceSalesWindow(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
@@ -543,33 +624,13 @@ export async function advanceSalesWindow(
   salesWritten = 0,
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  const spent = await fetchSpentWindow(cfg, ctx.address, from, to);
-  await recordSpendActivity(cfg, bfCfg, spent, ctx.chain, ctx.policyId);
-  const cursor = (await fetchIndexCursor(ctx.chain)) ?? emptyIndexCursor();
-  let maxSlot = cursor.salesSlot ?? 0;
-  for (const match of spent) {
-    const slot = match.spent_at?.slot_no ?? 0;
-    if (slot > maxSlot) maxSlot = slot;
-  }
+  void bfCfg;
   const tip = await kupoTipSlot(cfg);
-  const caughtUp = catalogCaughtUp(to, tip);
-  if (caughtUp && ctx.cronFlow && !ctx.policyId) {
-    const staleOffers = await fetchOffersWithOtherRunId(ctx.runId, 400, ctx.chain);
-    if (staleOffers.length) await deleteStaleOffersIfAbsent(cfg, staleOffers, ctx.chain);
-    const vanished = await fetchListingsWithOtherRunId(ctx.runId, 400, ctx.chain);
-    if (vanished.length) {
-      const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
-      await deleteStaleListingsIfAbsent(cfg, vanished, ctx.chain);
-      await refreshCollectionFloors(policies, ctx.chain);
-    }
-  }
-  if (maxSlot) {
-    await persistIndexCursor({ ...cursor, salesSlot: Math.max(maxSlot, to) }, ctx.chain);
-  }
-  if (ctx.cronFlow) {
-    await bumpRun(ctx.runId, { sales: salesWritten, scanned }, undefined, ctx.chain, "market");
-  }
   if (ctx.policyId != null && ctx.addressIndex != null) {
+    const caughtUp = catalogCaughtUp(to, tip);
+    if (ctx.cronFlow) {
+      await bumpRun(ctx.runId, { sales: salesWritten, scanned }, undefined, ctx.chain, "market");
+    }
     if (!caughtUp) {
       await enqueueMarketPolicyStep(
         ctx.chain,
@@ -591,26 +652,7 @@ export async function advanceSalesWindow(
     );
     return { type: "scan-sales", runId: ctx.runId, scanned, sales: salesWritten, queued: 1 };
   }
-  if (!caughtUp) {
-    await enqueueMarketStep(
-      ctx,
-      {
-        kind: "sales",
-        cursor: to,
-        slotSpan: nextMarketSlotSpan(to - from, scanned === 0),
-      },
-      enqueue,
-    );
-  }
-  const next = await advanceMarketCursor(ctx.chain, ctx.address, "sales", caughtUp ? 1 : to, caughtUp);
-  let queued = 0;
-  if (next && (caughtUp || next.address !== ctx.address)) {
-    await enqueueMarketStep(ctx, next, enqueue);
-    queued = 1;
-  } else if (caughtUp && !next && kickMarketIfIdle) {
-    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
-  }
-  return { type: "scan-sales", runId: ctx.runId, sales: salesWritten, scanned, queued };
+  return advanceSpentCursor(cfg, ctx, from, to, enqueue, scanned, salesWritten, kickMarketIfIdle, tip);
 }
 
 async function fanOutActivityWindow(
@@ -655,22 +697,12 @@ export async function advanceActivityWindow(
   scanned: number,
   kickMarketIfIdle?: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
-  if (ctx.policyId == null) {
-    const latest = (await fetchIndexCursor(ctx.chain)) ?? emptyIndexCursor();
-    await persistIndexCursor(
-      {
-        ...latest,
-        activityByAddress: { ...latest.activityByAddress, [ctx.address]: to },
-      },
-      ctx.chain,
-    );
-  }
   const tip = await kupoTipSlot(cfg);
   const caughtUp = catalogCaughtUp(to, tip);
-  if (ctx.cronFlow) {
-    await bumpRun(ctx.runId, { scanned }, undefined, ctx.chain, "market");
-  }
   if (ctx.policyId != null && ctx.addressIndex != null) {
+    if (ctx.cronFlow) {
+      await bumpRun(ctx.runId, { scanned }, undefined, ctx.chain, "market");
+    }
     if (!caughtUp) {
       await enqueueMarketPolicyStep(
         ctx.chain,
@@ -699,72 +731,46 @@ export async function advanceActivityWindow(
     );
     return { type: "scan-activity", runId: ctx.runId, scanned, queued: 1 };
   }
-  if (!caughtUp) {
-    await enqueueMarketStep(ctx, { kind: "activity", cursor: to }, enqueue);
-  }
-  const next = await advanceMarketCursor(ctx.chain, ctx.address, "activity", caughtUp ? 1 : to, caughtUp);
-  let queued = 0;
-  if (next && (caughtUp || next.address !== ctx.address)) {
-    await enqueueMarketStep(ctx, next, enqueue);
-    queued = 1;
-  } else if (caughtUp && !next && kickMarketIfIdle) {
-    queued = await kickMarketIfIdle(ctx.chain, ctx.runId, enqueue, ctx.cronFlow);
-  }
-  return { type: "scan-activity", runId: ctx.runId, scanned, queued };
+  return advanceSpentCursor(cfg, ctx, from, to, enqueue, scanned, 0, kickMarketIfIdle, tip);
 }
 
 async function enqueueMarketStep(
   ctx: MarketScanCtx,
-  step: { kind: MarketKind; cursor: number; slotSpan?: number },
+  step: { address?: string; stream: MarketStream; cursor: number; slotSpan?: number },
   enqueue: Enqueue,
 ): Promise<void> {
+  const address = step.address ?? ctx.address;
   const span = step.slotSpan && step.slotSpan > 0 ? Math.min(step.slotSpan, MARKET_SLOT_WINDOW_MAX) : undefined;
-  if (step.kind === "listings") {
+  if (step.stream === "created") {
     await enqueue(
       withCronFlow(
         {
           type: "scan-listings",
           chain: ctx.chain,
           runId: ctx.runId,
-          address: ctx.address,
+          address,
           createdAfter: step.cursor,
           ...(span ? { createdBefore: step.cursor + span } : {}),
         },
         ctx.cronFlow,
       ),
-      { idempotencyKey: `list:${ctx.chain}:${ctx.address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
-    );
-    return;
-  }
-  if (step.kind === "sales") {
-    await enqueue(
-      withCronFlow(
-        {
-          type: "scan-sales",
-          chain: ctx.chain,
-          runId: ctx.runId,
-          address: ctx.address,
-          createdAfter: step.cursor,
-          ...(span ? { createdBefore: step.cursor + span } : {}),
-        },
-        ctx.cronFlow,
-      ),
-      { idempotencyKey: `sale:${ctx.chain}:${ctx.address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
+      { idempotencyKey: `list:${ctx.chain}:${address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
     );
     return;
   }
   await enqueue(
     withCronFlow(
       {
-        type: "scan-activity",
+        type: "scan-sales",
         chain: ctx.chain,
         runId: ctx.runId,
-        address: ctx.address,
-        spentAfter: step.cursor,
+        address,
+        createdAfter: step.cursor,
+        ...(span ? { createdBefore: step.cursor + span } : {}),
       },
       ctx.cronFlow,
     ),
-    { idempotencyKey: `act:${ctx.chain}:${ctx.address}:${step.cursor}` },
+    { idempotencyKey: `sale:${ctx.chain}:${address}:${step.cursor}:${span ?? MARKET_SLOT_WINDOW}` },
   );
 }
 
@@ -896,41 +902,13 @@ async function spendObservation(
   };
 }
 
-async function recordSpendActivity(
-  cfg: KupoConfig,
-  bfCfg: BlockfrostConfig | null,
-  matches: KupoMatch[],
-  chain: ChainId,
-  policyId?: string,
-): Promise<void> {
-  const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-  const groups = new Map<string, KupoMatch[]>();
-  for (const match of matches) {
-    const txHash = match.spent_at?.transaction_id;
-    if (!txHash) continue;
-    const rows = groups.get(txHash) ?? [];
-    rows.push(match);
-    groups.set(txHash, rows);
-  }
-  const cache = new Map<string, string | null>();
-  const events: MarketEvent[] = [];
-  for (const [txHash, inputs] of groups) {
-    const observation = await spendObservation(cfg, bfCfg, txHash, inputs, cache, network);
-    if (!observation) continue;
-    const decoded = eventsFromSpend(observation);
-    events.push(...(policyId ? decoded.filter((event) => policyMarketEvent(event, policyId)) : decoded));
-  }
-  const decorated = await decorateEvents(events, chain);
-  if (decorated.length) await persistMarketEvents(decorated);
-}
-
 async function recoverMarketWindow(
   cfg: KupoConfig,
   bfCfg: BlockfrostConfig | null,
   ctx: MarketScanCtx,
   window: MarketWindowState,
   enqueue: Enqueue,
-  kind: "listings" | "sales" | "activity",
+  kind: MarketWindowState["kind"],
 ): Promise<MarketJobResult> {
   if (kind === "listings") {
     const kupoStart = Date.now();
@@ -965,6 +943,9 @@ async function recoverMarketWindow(
     };
   }
   const spent = await fetchSpentWindow(cfg, ctx.address, window.createdAfter, window.createdBefore);
+  if (kind === "spent" || (kind === "sales" && !ctx.policyId)) {
+    return fanOutCronSpentWindow(cfg, ctx, window.createdAfter, window.createdBefore, spent, enqueue);
+  }
   if (kind === "sales") {
     await beginMarketWindow(ctx.chain, ctx.address, { ...window, pending: spent.length });
     for (const match of spent) {
@@ -1124,27 +1105,26 @@ export async function runScanListings(
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-listings", runId: job.runId };
   const createdAfter = job.createdAfter ?? 1;
-  const claim = await beginMarketCursor(job.chain, job.address, "listings", createdAfter);
+  const stableTip = marketStableTip(await kupoTipSlot(cfg));
+  const ctx: MarketScanCtx = { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow };
+  const claim = await beginMarketCursor(job.chain, job.address, "created", createdAfter, stableTip);
   if (claim.status === "heal") {
-    await enqueueMarketStep(
-      { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-      { kind: claim.kind, cursor: claim.cursor },
-      enqueue,
-    );
+    await enqueueMarketStep(ctx, { stream: claim.stream, cursor: claim.cursor }, enqueue);
     return { type: "scan-listings", runId: job.runId, queued: 1 };
   }
   if (claim.status === "wait") return { type: "scan-listings", runId: job.runId, queued: 0 };
   if (claim.status !== "owned") return { type: "scan-listings", runId: job.runId };
   const openWindow = await fetchMarketWindow(job.chain, job.address);
   if (openWindow?.kind === "listings" && openWindow.pending > 0) {
-    return recoverMarketWindow(cfg, bfCfg, {
-      chain: job.chain,
-      runId: job.runId,
-      address: job.address,
-      cronFlow: job.cronFlow,
-    }, openWindow, enqueue, "listings");
+    return recoverMarketWindow(cfg, bfCfg, ctx, openWindow, enqueue, "listings");
   }
-  const windowEnd = job.createdBefore ?? createdAfter + MARKET_SLOT_WINDOW;
+  const requestedEnd = job.createdBefore ?? createdAfter + MARKET_SLOT_WINDOW;
+  const windowEnd = cappedMarketWindowEnd(createdAfter, requestedEnd - createdAfter, stableTip);
+  if (windowEnd == null) {
+    const next = await advanceMarketCursor(job.chain, job.address, "created", createdAfter, stableTip);
+    if (next) await enqueueMarketStep(ctx, next, enqueue);
+    return { type: "scan-listings", runId: job.runId, queued: next ? 1 : 0, caughtUp: true };
+  }
   const kupoStart = Date.now();
   let page: Awaited<ReturnType<typeof fetchMatches>>;
   try {
@@ -1441,43 +1421,24 @@ export async function runScanSalesBlockfrost(
     await ensureCollections(fresh.map((sale) => ({ policyId: sale.collectionPolicyId, chain: job.chain, sale })));
   }
   await persistIndexCursor(cursor, job.chain);
-  const caughtUp = page.complete;
-  if (caughtUp && job.cronFlow) {
-    const staleOffers = await fetchOffersWithOtherRunId(job.runId, 400, job.chain);
-    const kupo = kupoConfig();
-    if (staleOffers.length && kupo) {
-      await deleteStaleOffersIfAbsent(kupo, staleOffers, job.chain);
-    }
-    const vanished = await fetchListingsWithOtherRunId(job.runId, 400, job.chain);
-    if (vanished.length && kupo) {
-      const policies = [...new Set(vanished.map((listing) => listing.collectionPolicyId))];
-      await deleteStaleListingsIfAbsent(kupo, vanished, job.chain);
-      await refreshCollectionFloors(policies, job.chain);
-    }
-  }
+  const ctx: MarketScanCtx = { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow };
   await bumpRun(job.runId, { sales: fresh.length, scanned: page.txs }, undefined, job.chain, "market");
   const cursorSlot = job.createdAfter ?? 1;
-  if (!caughtUp) {
-    await enqueueMarketStep(
-      { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-      { kind: "sales", cursor: cursorSlot },
-      enqueue,
-    );
+  if (!page.complete) {
+    await enqueueMarketStep(ctx, { stream: "spent", cursor: cursorSlot }, enqueue);
+    return { type: "scan-sales", runId: job.runId, sales: fresh.length, scanned: page.txs, queued: 1 };
   }
-  const next = await advanceMarketCursor(job.chain, job.address, "sales", cursorSlot, caughtUp);
-  if (next && (caughtUp || next.address !== job.address)) {
-    await enqueueMarketStep(
-      { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-      next,
-      enqueue,
-    );
-  }
+  const kupo = kupoConfig();
+  const stableTip = kupo ? marketStableTip(await kupoTipSlot(kupo)) : cursorSlot;
+  const next = await advanceMarketCursor(job.chain, job.address, "spent", Math.max(cursorSlot, stableTip), stableTip);
+  if (next) await enqueueMarketStep(ctx, next, enqueue);
   return {
     type: "scan-sales",
     runId: job.runId,
     sales: fresh.length,
     scanned: page.txs,
-    queued: (caughtUp ? 0 : 1) + (next ? 1 : 0),
+    queued: next ? 1 : 0,
+    caughtUp: true,
   };
 }
 
@@ -1491,13 +1452,11 @@ export async function runScanSales(
   const run = await fetchMarketRun(job.chain);
   if (!sameMarketRun(run, job.runId)) return { type: "scan-sales", runId: job.runId };
   const createdAfter = job.createdAfter ?? 1;
-  const claim = await beginMarketCursor(job.chain, job.address, "sales", createdAfter);
+  const stableTip = marketStableTip(await kupoTipSlot(cfg));
+  const ctx: MarketScanCtx = { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow };
+  const claim = await beginMarketCursor(job.chain, job.address, "spent", createdAfter, stableTip);
   if (claim.status === "heal") {
-    await enqueueMarketStep(
-      { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-      { kind: claim.kind, cursor: claim.cursor },
-      enqueue,
-    );
+    await enqueueMarketStep(ctx, { stream: claim.stream, cursor: claim.cursor }, enqueue);
     return { type: "scan-sales", runId: job.runId, queued: 1 };
   }
   if (claim.status === "wait") return { type: "scan-sales", runId: job.runId, queued: 0 };
@@ -1507,26 +1466,19 @@ export async function runScanSales(
     return runScanSalesBlockfrost(bfCfg, job, enqueue);
   }
   const openWindow = await fetchMarketWindow(job.chain, job.address);
-  if (openWindow?.kind === "sales" && openWindow.pending > 0) {
-    return recoverMarketWindow(cfg, bfCfg, {
-      chain: job.chain,
-      runId: job.runId,
-      address: job.address,
-      cronFlow: job.cronFlow,
-    }, openWindow, enqueue, "sales");
+  if (openWindow && openWindow.pending > 0 && (openWindow.kind === "spent" || openWindow.kind === "sales" || openWindow.kind === "activity")) {
+    return recoverMarketWindow(cfg, bfCfg, ctx, openWindow, enqueue, openWindow.kind);
   }
   const from = Math.max(1, createdAfter);
-  const to = job.createdBefore ?? from + MARKET_SLOT_WINDOW;
+  const requestedEnd = job.createdBefore ?? from + MARKET_SLOT_WINDOW;
+  const to = cappedMarketWindowEnd(from, requestedEnd - from, stableTip);
+  if (to == null) {
+    const next = await advanceMarketCursor(job.chain, job.address, "spent", from, stableTip);
+    if (next) await enqueueMarketStep(ctx, next, enqueue);
+    return { type: "scan-sales", runId: job.runId, queued: next ? 1 : 0, caughtUp: true };
+  }
   const spent = await fetchSpentWindow(cfg, job.address, from, to);
-  return fanOutSalesWindow(
-    cfg,
-    bfCfg,
-    { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-    from,
-    to,
-    spent,
-    enqueue,
-  );
+  return fanOutSalesWindow(cfg, bfCfg, ctx, from, to, spent, enqueue);
 }
 
 export async function runScanSale(
@@ -1569,28 +1521,37 @@ export async function runScanSale(
   try {
     const datum = await resolveMatchDatum(cfg, match, cache, bfCfg);
     const decoded = decodeListingMatch(match, job.address, datum);
-    if (decoded.listing && spendTx) {
-      if (!job.policyId || decoded.listing.collectionPolicyId === job.policyId) {
-        const outputs = await fetchMatches(cfg, spendTx, {});
-        const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
-        if (classified === "sale") {
-          const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
-          const spentAt = slotToIso(match.spent_at?.slot_no, network) ?? new Date().toISOString();
-          const sale: Sale = {
-            ...saleFromListing(decoded.listing, spendTx, spentAt),
-            chain: job.chain,
-          };
-          const fresh = await salesNotStored([sale]);
-          if (fresh.length) {
-            await persistSales(fresh);
-            await ensureCollections([{ policyId: sale.collectionPolicyId, chain: job.chain, sale }]);
-            await addCollectionVolume(sale.collectionPolicyId, sale.priceLovelace, job.chain);
-            salesWritten = 1;
-          }
-          await deleteListings([decoded.listing.id], job.chain);
-          await resolveSyncFailure(job.chain, "market", "sale", entityKey);
+    const listingMatches =
+      decoded.listing && (!job.policyId || decoded.listing.collectionPolicyId === job.policyId);
+    const offerMatches =
+      decoded.offer?.policyId && (!job.policyId || decoded.offer.policyId === job.policyId);
+    if (listingMatches && decoded.listing && spendTx) {
+      const outputs = await fetchMatches(cfg, spendTx, {});
+      const classified = classifySpend(txUtxosFromMatches(outputs.matches, match), watch, decoded.listing);
+      if (classified === "sale") {
+        const network = readAppNetwork(process.env.NEXT_PUBLIC_NETWORK);
+        const spentAt = slotToIso(match.spent_at?.slot_no, network) ?? new Date().toISOString();
+        const sale: Sale = {
+          ...saleFromListing(decoded.listing, spendTx, spentAt),
+          chain: job.chain,
+        };
+        const fresh = await salesNotStored([sale]);
+        if (fresh.length) {
+          await persistSales(fresh);
+          await ensureCollections([{ policyId: sale.collectionPolicyId, chain: job.chain, sale }]);
+          await addCollectionVolume(sale.collectionPolicyId, sale.priceLovelace, job.chain);
+          salesWritten = 1;
         }
       }
+    }
+    if (listingMatches && decoded.listing) {
+      await deleteListings([decoded.listing.id], job.chain);
+      await refreshCollectionFloors([decoded.listing.collectionPolicyId], job.chain);
+      await resolveSyncFailure(job.chain, "market", "sale", entityKey);
+    }
+    if (offerMatches && decoded.offer) {
+      await deleteOffers([decoded.offer.id], job.chain);
+      await resolveSyncFailure(job.chain, "market", "sale", entityKey);
     }
   } catch (error) {
     const classified = classifySyncError(error);
@@ -1636,59 +1597,19 @@ export async function runScanActivity(
   enqueue: Enqueue,
   kickMarketIfIdle: (chain: ChainId, runId: string, enqueue: Enqueue, cronFlow?: boolean) => Promise<number>,
 ): Promise<MarketJobResult> {
+  void kickMarketIfIdle;
   if (!job.cronFlow) return { type: "scan-activity", runId: job.runId };
-  const run = await fetchMarketRun(job.chain);
-  if (!sameMarketRun(run, job.runId)) return { type: "scan-activity", runId: job.runId };
-  const spentAfter = job.spentAfter ?? 1;
-  const claim = await beginMarketCursor(job.chain, job.address, "activity", spentAfter);
-  if (claim.status === "heal") {
-    await enqueueMarketStep(
-      { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-      { kind: claim.kind, cursor: claim.cursor },
-      enqueue,
-    );
-    return { type: "scan-activity", runId: job.runId, queued: 1 };
-  }
-  if (claim.status === "wait") return { type: "scan-activity", runId: job.runId, queued: 0 };
-  if (claim.status !== "owned") return { type: "scan-activity", runId: job.runId };
-  const spentSupport = await kupoSpentSupportState(cfg);
-  if (spentSupport === "unknown") {
-    return { type: "scan-activity", runId: job.runId, scanned: 0, queued: 0 };
-  }
-  if (spentSupport === "no") {
-    const next = await advanceMarketCursor(job.chain, job.address, "activity", 1, true);
-    let queued = 0;
-    if (next) {
-      await enqueueMarketStep(
-        { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-        next,
-        enqueue,
-      );
-      queued = 1;
-    } else {
-      queued = await kickMarketIfIdle(job.chain, job.runId, enqueue, job.cronFlow);
-    }
-    return { type: "scan-activity", runId: job.runId, scanned: 0, queued };
-  }
-  const openWindow = await fetchMarketWindow(job.chain, job.address);
-  if (openWindow?.kind === "activity" && openWindow.pending > 0) {
-    return recoverMarketWindow(cfg, bfCfg, {
+  return runScanSales(
+    cfg,
+    bfCfg,
+    {
+      type: "scan-sales",
       chain: job.chain,
       runId: job.runId,
       address: job.address,
+      createdAfter: job.spentAfter,
       cronFlow: job.cronFlow,
-    }, openWindow, enqueue, "activity");
-  }
-  const cursor = (await fetchIndexCursor(job.chain)) ?? emptyIndexCursor();
-  const from = spentAfter > 1 ? spentAfter : Math.max(1, cursor.activityByAddress?.[job.address] ?? 1);
-  const to = from + MARKET_SLOT_WINDOW;
-  const matches = await fetchSpentWindow(cfg, job.address, from, to);
-  return fanOutActivityWindow(
-    cfg,
-    { chain: job.chain, runId: job.runId, address: job.address, cronFlow: job.cronFlow },
-    from,
-    to,
-    matches,
+    },
     enqueue,
   );
 }
@@ -1739,25 +1660,24 @@ export async function runScanActivityTx(
         (event) => !job.policyId || policyMarketEvent(event, job.policyId),
       );
       const decorated = await decorateEvents(events, job.chain);
-      if (decorated.length) {
-        await persistMarketEvents(decorated);
-        await deleteListings(
-          observation.spentListings.map((listing) => listing.id),
+      if (decorated.length) await persistMarketEvents(decorated);
+      const removals = spentOutputRemovals({
+        spentListings: observation.spentListings.filter(
+          (listing) => !job.policyId || listing.collectionPolicyId === job.policyId,
+        ),
+        spentOffers: observation.spentOffers.filter((offer) => !job.policyId || offer.policyId === job.policyId),
+      });
+      if (removals.listingIds.length) {
+        await deleteListings(removals.listingIds, job.chain);
+        await refreshCollectionFloors(
+          observation.spentListings
+            .filter((listing) => removals.listingIds.includes(listing.id))
+            .map((listing) => listing.collectionPolicyId),
           job.chain,
         );
-        await deleteOffers(
-          observation.spentOffers.map((offer) => offer.id),
-          job.chain,
-        );
-        await resolveSyncFailure(job.chain, "market", "activity_tx", entityKey);
-      } else {
-        await recordSyncFailure({
-          ...failureBase,
-          reason: "activity_decode_failed",
-          retryable: true,
-          message: "Spend observation produced no activity events",
-        });
       }
+      if (removals.offerIds.length) await deleteOffers(removals.offerIds, job.chain);
+      await resolveSyncFailure(job.chain, "market", "activity_tx", entityKey);
     } else {
       await recordSyncFailure({
         ...failureBase,

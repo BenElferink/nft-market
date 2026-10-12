@@ -1,6 +1,6 @@
 # Indexer pipelines: queues, chain reads, and Postgres writes
 
-Two independent **CronJob → Postgres queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. The workers run on GKE. Vercel hosts the storefront and inserts resync jobs into the same `indexer_jobs` table. Chain discovery reads Ogmios blocks in order and commits a height only after that block is fully handed off. Market scans and UI collection resync still use bounded Kupo windows. **Per-item workers** (`sync-asset`, `scan-listing`, …) handle datum/decode/persist with DB-first skip.
+Two independent **CronJob → Postgres queue → `processIndexerJob`** pipelines index Cardano catalog data and market data. The workers run on GKE. Vercel hosts the storefront and inserts resync jobs into the same `indexer_jobs` table. Chain discovery reads Ogmios blocks in order and commits a height only after that block is fully handed off. The market cron reads Kupo slot windows after `createdSlot` and `spentSlot` and does not rewind those cursors. UI collection resync still walks one policy from slot 1. **Per-item workers** (`sync-asset`, `scan-listing`, …) handle datum/decode/persist with DB-first skip.
 
 Table shapes are in [packages/indexer/migrations/001_init.sql](../packages/indexer/migrations/001_init.sql). Deploy steps are in [gke.md](./gke.md). A missing `block_cursors` row means height `-1`.
 
@@ -88,9 +88,9 @@ flowchart TB
 | Pipeline | Cron | Queues | Run row | Parallelism |
 | -------- | ---- | ------ | ------- | ----------- |
 | **Chain** | Daily (`0 0 * * *`) on GKE | `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset` | `pipeline_runs` pipeline `chain` | One block walker. Asset sync runs in parallel after a block commits. The walker pauses when every policy shard is leased or retryable asset failures exceed the shard cap |
-| **Market** | Daily (`0 0 * * *`) on GKE | `market-indexer`, `market-indexer-item` | `pipeline_runs` pipeline `market` | **2** watch addresses leased at a time (`MARKET_PARALLEL`); **resume-first** claim (`listings`/`sales`/`activity` before `wait`) |
+| **Market** | Daily (`0 0 * * *`) on GKE | `market-indexer`, `market-indexer-item` | `pipeline_runs` pipeline `market` | **2** watch addresses leased at a time (`MARKET_PARALLEL`). Open windows resume first; otherwise the address furthest behind on `createdSlot`, then `spentSlot` |
 
-Both pipelines share **`discover_addresses`** (one row per watch address). Chain jobs use catalog fields; market jobs use `market` / `marketCursor` on the same address rows.
+Both pipelines share **`discover_addresses`** (one row per watch address). Chain jobs use catalog fields. Market jobs use `createdSlot` and `spentSlot` on the same address rows. Neither slot moves backward.
 
 ---
 
@@ -104,11 +104,10 @@ Kupo policy catalog uses a **coordinator + worker** split: one `sync-policy` mes
 | Postgres policy seek | 30 collections (`POLICY_SEEK_PAGE`) with `assetsComplete == false` | Pick one policy needing sync. Parked gaps (`catalogGapParked`) are skipped so the shard can move on | `refresh-policies` seek or `sync-policy` |
 | Kupo policy catalog window | **1M slots** default (`KUPO_SLOT_WINDOW` / `POLICY_SLOT_WINDOW`) | Fetch matches; enqueue batched `sync-asset` (12 units/msg). On timeout, retry the first **250k** slice, then halve down to **16k**. A span that still times out at the floor is **parked** — `catalogCursorSlot` does not move | Last `sync-asset` in window → next `sync-policy` window or handoff |
 | Kupo policy catalog asset | **Up to 12 units** | DB skip if complete; datum + Koios; persist assets (concurrency 8) | Decrement window once per unit; advance when pending = 0 |
-| Kupo venue listings window | **1M slots** default (`MARKET_SLOT_WINDOW`); empty windows double up to **8M**, a non-empty window shrinks back to 1M | Fetch matches; enqueue batched `scan-listing` (12 matches/msg). On timeout, retry one narrower slice (250k, then halves to 16k) | Last worker → next window or step |
+| Kupo venue created window | **1M slots** default (`MARKET_SLOT_WINDOW`), capped at the stable tip (`tip - 2160`); empty windows double up to **8M**, a non-empty window shrinks back to 1M | Fetch unspent matches after `createdSlot`; enqueue batched `scan-listing` (12 matches/msg). On timeout, retry one narrower slice (250k, then halves to 16k). A job behind the stored slot acks with no Kupo call | Last worker → `createdSlot = windowEnd`. Never resets |
 | Kupo venue listing batch | **Up to 12 matches** | Skip if the listing row has the current `runId`; else decode + persist (datum concurrency 8) | Decrement `marketWindow.pending` once per batch |
-| Kupo venue sales window | **2M slots** spent | Enqueue `scan-sale` per spent match | Last worker → activity or next window |
-| Kupo venue activity window | **2M slots** spent | Enqueue `scan-activity-tx` per spend tx | Last worker → next window or address |
-| Blockfrost sales fallback | 25 txs (`scanHistoricPage`) | Walk tx inputs for sales | Re-enqueue sales step |
+| Kupo venue spent window | Same span as created, capped at the stable tip | One fetch fans out `scan-sale` per spent match and `scan-activity-tx` per spend tx. `pending` is the sum | Last of either worker → `spentSlot = windowEnd`. A decoded listing, asset bid, or collection bid is deleted even when the spend is not a sale and emits no activity event |
+| Blockfrost sales fallback | 25 txs (`scanHistoricPage`) | Walk tx inputs for sales. The page cursor in `index_cursors.addressTx` is not cleared when the spent stream catches up | Re-enqueue the spent step until the page walk is done, then advance `spentSlot` |
 
 Kupo returns **all matches for the slot window in one HTTP response** (no Kupo-side page cursor inside a window). Slot windows are split across **`sync-policy` deliveries**; assets inside a window fan out to **`sync-asset`** on `chain-indexer-asset`.
 
@@ -273,48 +272,50 @@ sequenceDiagram
     Cron->>QM: market-start (cronFlow)
   end
   Note over QM: filler market-start every 60s while a venue is leased, else 5m
-  QM->>QM: claim up to MARKET_PARALLEL scan steps
+  QM->>QM: Kupo tip, stable tip = tip - 2160
+  QM->>QM: claim up to MARKET_PARALLEL streams behind the stable tip
   QM->>QM: market-retry-failures (gap-fill when below cap)
-  QM->>QM: scan-listings | scan-sales | scan-activity (windows)
-  QM->>QI: scan-listing | scan-sale | scan-activity-tx (workers)
-  Note over QI: per address: listings then sales then activity
+  QM->>QM: scan-listings from createdSlot, then scan-sales from spentSlot
+  QM->>QI: scan-listing, and for a spent window scan-sale plus scan-activity-tx
   QM->>QM: rollup (home stats, skipped when counts are unchanged)
 ```
 
-The Kubernetes CronJob runs **once daily** at **00:00 UTC** (`0 0 * * *`). It **skips claiming new work** when any watch address holds an active `marketLeaseUntil` or has `marketWindow.pending > 0`. Idle venues sitting at `listings`/`sales`/`activity` without a lease do **not** block the filler.
+The Kubernetes CronJob runs **once daily** at **00:00 UTC** (`0 0 * * *`). It **skips claiming new work** when active leases or open windows already fill `MARKET_PARALLEL`. An address whose `createdSlot` and `spentSlot` are both at the stable tip is idle and is not claimed. The filler interval follows in-flight leases and windows (60s), not the mere presence of a gap-fill enqueue (5m when idle).
 
-`market-start` schedules itself every **60 seconds** while a market lease or open window is in flight, and every **5 minutes** when both venues are idle (`fillerDelayMs`). It enqueues **`rollup`** (~hourly idempotency bucket). At-capacity ticks do not `bumpRun`.
+`market-start` reads the Kupo tip, schedules itself, and enqueues **`rollup`** (~hourly idempotency bucket). At-capacity ticks do not `bumpRun`.
 
-### Per-address state machine
+### Per-address cursors
 
 ```mermaid
 stateDiagram-v2
-  [*] --> wait
-  wait --> listings: claimMarketWork (promote on claim)
-  listings --> listings: next 2M slot window
-  listings --> sales: window caught up to tip
-  sales --> sales: next spent window
-  sales --> activity: caught up
-  activity --> activity: next spent window
-  activity --> done: caught up
-  done --> wait: restartMarketIfIdle (all addresses done)
+  [*] --> created: createdSlot_below_stableTip
+  created --> created: next_created_window
+  created --> spent: createdSlot_at_stableTip
+  spent --> spent: next_spent_window
+  spent --> idle: spentSlot_at_stableTip
+  idle --> created: stableTip_moves_past_createdSlot
+  idle --> spent: stableTip_moves_past_spentSlot
 ```
 
-`prepareMarketWork` only ensures discover rows exist — it does **not** bulk-promote venues from `wait` to `listings`. Up to **`MARKET_PARALLEL` (2)** watch addresses hold `marketLeaseUntil` at a time (lease gate scoped to watch addresses only). Phase handoffs call `kickMarketIfIdle` when a venue completes listings or sales and internal claim fails — it fills any empty parallel slots. Cursor for the active step lives on `discover_addresses.market_cursor`.
+`prepareMarketWork` only ensures discover rows exist. It does not rewind slots. Both cursors start at 1. A missing row is the same as slot 1. Up to **`MARKET_PARALLEL` (2)** watch addresses hold `marketLeaseUntil` at a time. `createdSlot` is the next unspent window (`created_after`). `spentSlot` is the next spent window (`spent_after`). A window ends at `min(cursor + span, stableTip)` where `stableTip = max(0, kupoTip - 2160)`, the same `k` as block discovery. The cursor advances to that end only after the window's workers finish and retryable failures for the window are clear. Catch-up does not write 1.
 
-#### Resume-first claiming (`pickMarketClaim`)
+When `createdSlot` reaches the stable tip, the same address continues at its existing `spentSlot`. When both have reached it, the lease drops. The next run reads only slots after the stored cursors.
+
+A listing, asset bid, or collection bid is removed when its UTxO is spent (buy, cancel, unlist, accept, reject, or replace). `scan-sale` still writes a sale only when the spend classifies as a sale. `scan-activity-tx` still writes an activity event only when `eventsFromSpend` produces one. Both delete the decoded row either way. A replacement is a new unspent output and is inserted by the created stream. A decode or delete failure is retryable and holds `spentSlot`.
+
+#### Claiming (`pickMarketClaim`)
 
 `claimMarketWork` → `claimMarketsParallel` → `pickMarketClaims` in [`schedule.ts`](../packages/indexer/src/schedule.ts). Claim order:
 
 1. **Lease gate:** if `countActiveMarketLeases >= MARKET_PARALLEL`, return no claims; otherwise claim up to the remaining slots.
-2. **Tier A — in progress:** prefer venues already at `listings`, `sales`, or `activity` over `wait`. Among in-progress venues: phase priority `listings` → `sales` → `activity`, then lowest `marketCursor`, then address `localeCompare`.
-3. **Tier B — wait:** pick lowest `marketCursor`, then address; promote `wait → listings` on claim (existing behavior).
+2. **Open windows:** an address with `marketWindow.pending > 0` and no lease is resumed at that window before any other address.
+3. **Created, then spent:** if `createdSlot < stableTip`, claim created. Otherwise if `spentSlot < stableTip`, claim spent. Lowest slot, then address `localeCompare`.
 
-Several venues may sit at `listings` (or other in-progress phases) at the same time; the filler resumes the earliest stalled walk instead of claiming new `wait` venues while tier A is non-empty. `beginMarketCursor` **heal** (expired lease + stored cursor) still re-enqueues the coordinator for that address and complements resume-first claiming.
+`beginMarketCursor` acks a job whose window start is behind the stored slot and does not call Kupo. An expired lease re-enqueues the stored cursor for the stream that is actually behind. It does not rewind.
 
 #### Stale market lease heal (`detectMarketStalls`)
 
-`market-start` and `kickMarketIfIdle` call `detectMarketStalls` before claiming. When a watch address holds `marketLeaseUntil > now`, has no `marketWindow.pending`, and no cursor/window progress for **`MARKET_STALL_MS`** (~12 min, `LEASE_MS × 4`), the lease is cleared (`marketLeaseUntil = 0`) so resume-first claim can reclaim the venue. Progress is tracked on `addresses[addr].marketUpdatedAt` (bumped on claim, cursor advance, and window fan-out/finish).
+`market-start` and `kickMarketIfIdle` call `detectMarketStalls` before claiming. When a watch address holds `marketLeaseUntil > now`, has no `marketWindow.pending`, and no cursor/window progress for **`MARKET_STALL_MS`** (~12 min, `LEASE_MS × 4`), the lease is cleared (`marketLeaseUntil = 0`) so the next claim can take that address at its stored slot. Progress is tracked on `marketUpdatedAt` (bumped on claim, cursor advance, and window fan-out/finish). An abandoned window (pending, lease already gone, no progress for `MARKET_STALL_MS`) is dropped without moving the slot.
 
 ### Job reference
 
@@ -322,18 +323,18 @@ Several venues may sit at `listings` (or other in-progress phases) at the same t
 
 | | |
 | --- | --- |
-| **Chain reads** | None |
+| **Chain reads** | **Kupo** tip slot, to compute the stable tip |
 | **DB reads** | `pipeline_runs` pipeline `market`, `discover_addresses` |
-| **DB writes** | `persistRun`, `prepareMarketWork`, `claimMarketWork` (lease up to `MARKET_PARALLEL` steps) |
-| **Enqueues** | Up to `MARKET_PARALLEL` `scan-listings` / `scan-sales` / `scan-activity`, `rollup`, delayed `market-start` |
+| **DB writes** | `persistRun`, `prepareMarketWork`, `claimMarketWork` (lease up to `MARKET_PARALLEL` streams that are behind the stable tip) |
+| **Enqueues** | Up to `MARKET_PARALLEL` `scan-listings` / `scan-sales`, `rollup`, delayed `market-start` |
 
 #### `scan-listings` → `market-indexer` (window coordinator)
 
 | | |
 | --- | --- |
-| **Chain reads** | **Kupo** unspent matches at one script address. Default 1M-slot window; an empty window doubles the next span up to 8M, and the first non-empty window shrinks it back to 1M. Timeout retries one narrower slice (250k, then halves to 16k) |
+| **Chain reads** | **Kupo** unspent matches at one script address, after `createdSlot`, never past the stable tip. Default 1M-slot window; an empty window doubles the next span up to 8M, and the first non-empty window shrinks it back to 1M. Timeout retries one narrower slice (250k, then halves to 16k) |
 | **DB reads** | Market run, open `marketWindow` on discover address |
-| **DB writes** | `addresses[addr].marketWindow.pending` while workers run |
+| **DB writes** | `createdSlot` when the window finishes; `marketWindow.pending` while workers run |
 | **Enqueues** | Batched **`scan-listing`** (12 matches/msg, up to 32 parallel sends); `pending` = batch count; advance when pending = 0 |
 | **Timing fields** | `kupoFetchMs`, `matchCount`, `fanOutMs`, `fanOutQueued` on coordinator result; **`market-listings-window`** event on advance (see below) |
 
@@ -369,13 +370,13 @@ When a listings window completes (`advanceListingsWindow` after the last `scan-l
 
 #### `scan-sales` → `market-indexer` / `scan-sale` → `market-indexer-item`
 
-Coordinator fetches spent window and enqueues **`scan-sale`** per match. Worker classifies sale (Kupo spend tx + outputs), persists `sales/*` and volume. Advance step runs **`recordSpendActivity`** for the full window; stale listings deleted on last sales window; stale offers only after Kupo confirms UTXO gone.
+Coordinator fetches one spent window after `spentSlot` (capped at the stable tip) and enqueues **`scan-sale`** per match and **`scan-activity-tx`** per spend tx. `pending` is the sum. `spentSlot` advances when both are done.
 
-Blockfrost fallback (`scanHistoricPage`) remains inline when Kupo spent is unsupported.
+`scan-sale` writes a sale and volume only when the spend classifies as a sale. It deletes the decoded listing or offer either way. `scan-activity-tx` writes activity events when `eventsFromSpend` produces them, and deletes every decoded spent listing and offer even when it does not. The cron path does not re-walk spent history as a separate activity phase, and it does not point-check every older row by `runId`.
 
-#### `scan-activity` → `market-indexer` / `scan-activity-tx` → `market-indexer-item`
+A cron `scan-activity` message is handled as this same spent window. Per-policy resync still walks listings, then sales, then activity on its own cursor and does not move `createdSlot` or `spentSlot`.
 
-Coordinator groups spent matches by spend tx and enqueues **`scan-activity-tx`**. Worker runs `spendObservation` + `eventsFromSpend` for one tx group.
+Blockfrost fallback (`scanHistoricPage`) remains inline when Kupo spent is unsupported. Its `index_cursors.addressTx` page cursor is not cleared when `spentSlot` catches up. `index_cursors.salesSlot` and `activityByAddress` are not cron watermarks.
 
 #### `rollup` → `market-indexer`
 
@@ -387,7 +388,7 @@ Coordinator groups spent matches by spend tx and enqueues **`scan-activity-tx`**
 
 #### `sync-market-policy` (on-demand / collection resync)
 
-Same Kupo patterns as `scan-*`, but **filtered to one `policyId`** and chained via `addressIndex` + `kind` + `cursor` on the **same queue**. Does **not** use discover market cursor leases (`cronFlow` false for manual resync). Writes listings/offers/sales/activity for that policy only; may call `finalizePolicyMarketSync` for derived floor/bid/volume.
+Same Kupo patterns as `scan-*`, but **filtered to one `policyId`** and chained via `addressIndex` + `kind` + `cursor` on the **same queue**, starting at slot 1 for that policy. Does **not** use discover market cursor leases and does **not** call `advanceMarketCursor` (`cronFlow` false for manual resync). Writes listings/offers/sales/activity for that policy only; may call `finalizePolicyMarketSync` for derived floor/bid/volume. The cron `runId` stale sweep is not used here unless `cronFlow` is set.
 
 ### Market-indexer Postgres map
 
@@ -395,8 +396,8 @@ Same Kupo patterns as `scan-*`, but **filtered to one `policyId`** and chained v
 flowchart LR
   subgraph indexDocs [pipeline state]
     MR["pipeline_runs market"]
-    DISC["discover_addresses<br/>market, marketCursor, leases"]
-    CUR["index_cursors<br/>salesSlot, activityByAddress"]
+    DISC["discover_addresses<br/>createdSlot, spentSlot, leases"]
+    CUR["index_cursors<br/>addressTx page cursor"]
     HOME["home_rollups"]
   end
 
@@ -420,11 +421,10 @@ flowchart LR
   scanListings --> O
   scanListing --> SF
   scanSales --> DISC
-  scanSales --> CUR
   scanSales --> S
   scanSales --> L
-  scanActivity --> DISC
-  scanActivity --> CUR
+  scanSales --> O
+  scanSales --> E
   rollup --> HOME
 ```
 
@@ -473,9 +473,9 @@ flowchart LR
 | Pipeline | Records on | Gap-fill filler |
 | -------- | ---------- | --------------- |
 | Chain | `sync-asset`, `sync-policy` window fetch | `sync-retry-failures` from `chain-start` (24 assets/tick, per `policyShard`) |
-| Market | `scan-listing`, `scan-sale`, `scan-activity-tx` | `market-retry-failures` from `market-start` (16/tick, resume-first venues) |
+| Market | `scan-listing`, `scan-sale`, `scan-activity-tx` | `market-retry-failures` from `market-start` (16/tick). Gap-fill does not move `createdSlot` or `spentSlot` |
 
-**Catalog complete:** `assetsComplete` needs zero retryable failures **and** every stored asset row `complete: true` (304 does not skip this). A `policy_window_parked` row keeps the policy incomplete and does **not** advance `catalogCursorSlot`. Gap-fill retries that span after 30 minutes (`PARKED_GAP_RETRY_MS`). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block advance while retryable failures remain for that venue+window (`attempts < 5`). **Stale offers:** deleted only when Kupo shows the bid UTXO is gone.
+**Catalog complete:** `assetsComplete` needs zero retryable failures **and** every stored asset row `complete: true` (304 does not skip this). A `policy_window_parked` row keeps the policy incomplete and does **not** advance `catalogCursorSlot`. Gap-fill retries that span after 30 minutes (`PARKED_GAP_RETRY_MS`). Permanent `kupo_no_quantity` is skipped in fan-out. **Market windows** block `createdSlot` or `spentSlot` while retryable failures remain for that venue+window (`attempts < 5`). A spent listing or bid is deleted from the spent stream; the cron path does not scan older rows to find ones that disappeared.
 
 Gap-fill jobs set `gapFill: true` so they do not decrement open window `pending`. Query indexes are in [`001_init.sql`](../packages/indexer/migrations/001_init.sql). `backfillSyncFailurePolicyShards` remains in [`failures.ts`](../packages/indexer/src/db/failures.ts) for one-off ops only (not a committed CLI).
 
@@ -492,8 +492,8 @@ There are **no committed offline repair/backfill CLIs**. Recovery is handled by 
 | Chain stall: block walker stopped on a parse, gap, or rollback | Height is unchanged. The next filler retries the same block. Do **not** reset `block_cursors`. |
 | Chain stall: orphan shard (`currentPolicy` set, lease expired) after 429 / queue failure | **Wait ~15 min** — `refresh-policies` auto-resumes `sync-policy` for work already on that queue. Do **not** reset chain cursors. |
 | Chain stall: active lease + no catalog progress **> 2 h** | `detectPolicyStalls` releases lease; filler re-seeks. |
-| Market: venues stuck at `listings`/`sales` while filler keeps promoting `wait` | Resume-first claiming reclaims in-progress venues; deploy fix if needed. |
-| Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** | `detectMarketStalls` on filler tick releases lease. |
+| Market: a stream stopped on a Kupo or decode error | The slot is unchanged. The next filler retries that window. Do **not** reset `createdSlot` or `spentSlot`. |
+| Market stall: active lease + `pending=0` + cursor unchanged **> ~12 min** | `detectMarketStalls` on filler tick releases the lease. The stored slot stays. |
 | Retryable asset/listing/sale failures | `sync-retry-failures` / `market-retry-failures` gap-fill from cron fillers |
 | Cron always `{ skipped }` after workers are down | Scale the Deployments back up. Clear stale leases with `releaseIndexerLocks` in [`pipeline.ts`](../packages/indexer/src/db/pipeline.ts) if a lease is still in the future |
 | Collection catalog out of date | UI **Resync** → [`prepareCollectionResync`](../packages/indexer/src/resync-collection.ts) (on-demand queue, no `cronFlow`) |

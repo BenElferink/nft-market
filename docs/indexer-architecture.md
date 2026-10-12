@@ -41,13 +41,12 @@ Window state: `collections.catalog_window` (`pending`).
 
 | Coordinator | Worker | Idempotency |
 | ----------- | ------ | ----------- |
-| `scan-listings` | `scan-listing` | `list-utxo:{chain}:{addr}:{tx}:{ix}:{window}` |
-| `scan-sales` | `scan-sale` | `sale-utxo:…` |
-| `scan-activity` | `scan-activity-tx` | `act-tx:{chain}:{addr}:{spendTx}:{window}` |
+| `scan-listings` | `scan-listing` | `list-batch:{chain}:{addr}:{createdAfter}:{batch}` |
+| `scan-sales` | `scan-sale` and `scan-activity-tx` | `sale-utxo:…` and `act-tx:{chain}:{addr}:{spendTx}:{window}` |
 
-Window state: `discover_addresses.body` → `marketWindow.pending`.
+Window state: `discover_addresses.body` → `createdSlot`, `spentSlot`, and `marketWindow.pending`. Cron cursors only move forward, and only up to `tip - 2160`. A spent window deletes every decoded listing, asset bid, and collection bid.
 
-Workers skip listing writes when the listing row already has the current `runId`. Policy resync (`sync-market-policy`) reuses the same workers with a `policyId` filter.
+Workers skip listing writes when the listing row already has the current `runId`. Policy resync (`sync-market-policy`) reuses the same workers with a `policyId` filter and does not move the cron cursors. A cron `scan-activity` message is run as a spent window.
 
 ## Cron skip (in progress)
 
@@ -62,7 +61,7 @@ Workers skip listing writes when the listing row already has the current `runId`
 | Stuck state | In-pipeline action |
 | ----------- | ------------------ |
 | Chain orphan shard | `refresh-policies` auto-resumes; `detectPolicyStalls` releases stale leases |
-| Market mid-cycle stall | `detectMarketStalls` + resume-first venue claiming |
+| Market stream stall | `detectMarketStalls` releases the lease; the stored slot is claimed again |
 | Open `catalogWindow` / `marketWindow` | `recover*Window` on next coordinator delivery |
 | Retryable failures | Gap-fill fillers (`sync-retry-failures`, `market-retry-failures`) |
 

@@ -164,11 +164,12 @@ Queues: `chain-indexer-discover`, `chain-indexer-policy`, `chain-indexer-asset`.
 
 Daily CronJob (`0 0 * * *`): enqueue `{ type: "market-start", cronFlow: true }`.
 
-Queues: `market-indexer`, `market-indexer-item`. Cap: 2 watch addresses at a time (listings → sales → activity per address).
+Queues: `market-indexer`, `market-indexer-item`. Cap: 2 watch addresses at a time.
 
-1. **`market-start`** — bind the market run. Prepare market cursors for every watch address (no dependency on chain-indexer). Claim one free market step. Schedule the next `market-start` **60 seconds** out and enqueue **`rollup`**.
-2. **`scan-listings` / `scan-sales` / `scan-activity`** — window coordinators. Each enqueues **`scan-listing`**, **`scan-sale`**, or **`scan-activity-tx`** workers (DB skip when already indexed this run). Stale listing cleanup runs on the last sales window advance.
-3. **`rollup`** — refresh `home_rollups`.
+1. **`market-start`** — bind the market run. Ensure a discover row for every watch address (no dependency on chain-indexer). Read the Kupo tip and claim streams whose `createdSlot` or `spentSlot` is behind `tip - 2160`. Schedule the next `market-start` (**60 seconds** while a lease or window is in flight, **5 minutes** when idle) and enqueue **`rollup`**.
+2. **`scan-listings`** — unspent window after `createdSlot`. Enqueues **`scan-listing`**. The slot advances only after that window finishes, and it never rewinds.
+3. **`scan-sales`** — one spent window after `spentSlot`. Enqueues **`scan-sale`** and **`scan-activity-tx`**. A decoded listing, asset bid, or collection bid is deleted when its UTxO is spent. A sale row is written only for a classified sale.
+4. **`rollup`** — refresh `home_rollups`.
 
 Set on the workers: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, `DATABASE_URL`. Ogmios is required for block discovery. The same Kupo and Ogmios values stay on Vercel for wallet holdings and transaction submit.
 
@@ -178,7 +179,7 @@ Set on the workers: `KUPO_URL`, `KUPO_API_KEY`, `OGMIOS_URL`, `DATABASE_URL`. Og
 
 ### Cron flow vs on-demand queue jobs
 
-Only jobs in the **cron pipeline** may write **pipeline-owned** run counters, shard seek cursors, discover/market cursors, global stale listing cleanup, and the home rollup. On-demand enqueue paths (collection-desk resync) reuse the same handlers but **do not** set `cronFlow`.
+Only jobs in the **cron pipeline** may write **pipeline-owned** run counters, shard seek cursors, discover/market cursors, and the home rollup. On-demand enqueue paths (collection-desk resync) reuse the same handlers but **do not** set `cronFlow`.
 
 **Entry:** Kubernetes CronJobs enqueue `{ type: "chain-start" | "market-start", chain, cronFlow: true }`. Every job those starters enqueue must propagate `cronFlow: true` via `withCronFlow()` in `packages/indexer/src/jobs.ts` — including delayed filler `chain-start` / `market-start`, `discover-blocks`, `finish-policy`, `sync-policy`, `sync-asset`, `scan-*` (coordinators + workers), `rollup`, and chained follow-ups.
 
@@ -191,9 +192,8 @@ Architecture: [indexer-architecture.md](./indexer-architecture.md).
 | `pipeline_runs` (`persistRun`, `bumpRun`) | `cronFlow` only |
 | `mint_discover` (phase, nativeOffset, plutusOffset) | `cronFlow` only |
 | `policy_shards` seek cursor (`finishPolicyShard`, `idlePolicyShard`) | `cronFlow` only; on-demand releases the lease via `releasePolicyShardLease` |
-| `discover_addresses` market cursors (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-*`) |
-| `index_cursors` sales/activity slots | `cronFlow` only |
-| Global runId stale listing/offer cleanup | `cronFlow` only |
+| `discover_addresses` `createdSlot` / `spentSlot` (`beginMarketCursor`, `advanceMarketCursor`) | `cronFlow` only (`scan-listings`, `scan-sales`) |
+| `index_cursors.addressTx` (Blockfrost spent fallback) | `cronFlow` only. Not cleared when `spentSlot` catches up |
 | `home_rollups` | `cronFlow` only |
 | Collection/catalog data (`collections`, `assets`, listings, offers, sales) | Any job that scans the data |
 

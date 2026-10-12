@@ -149,6 +149,17 @@ function paidOut(outputs: TxOutput[], watch: Set<string>, nftAddress: string): b
   });
 }
 
+/** Listing and offer rows whose UTxO was spent. Independent of whether an activity event was emitted. */
+export function spentOutputRemovals(tx: Pick<SpendObservation, "spentListings" | "spentOffers">): {
+  listingIds: string[];
+  offerIds: string[];
+} {
+  return {
+    listingIds: tx.spentListings.map((listing) => listing.id),
+    offerIds: tx.spentOffers.map((offer) => offer.id),
+  };
+}
+
 export function eventsFromSpend(tx: SpendObservation): MarketEvent[] {
   const events: MarketEvent[] = [];
   const continuations = new Set<string>();

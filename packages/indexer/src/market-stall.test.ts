@@ -9,25 +9,26 @@ import {
   releaseMarketStallsFromState,
 } from "./schedule.ts";
 
+const stableTip = 30_000_000;
+
 describe("isMarketAddressStalled", () => {
   const now = 10_000_000;
 
-  it("flags active lease with no pending window and stale progress", () => {
+  it("flags an active lease with no pending window and stale progress", () => {
     const row = {
       ...emptyAddr(),
-      market: "listings" as const,
-      marketCursor: 14_000_000,
+      createdSlot: 14_000_000,
+      marketStream: "created" as const,
       marketLeaseUntil: now + LEASE_MS,
       marketUpdatedAt: now - MARKET_STALL_MS - 1,
     };
     expect(isMarketAddressStalled(row, now)).toBe(true);
   });
 
-  it("ignores wait and done venues", () => {
+  it("ignores an address that holds no lease", () => {
     const row = {
       ...emptyAddr(),
-      market: "wait" as const,
-      marketLeaseUntil: now + LEASE_MS,
+      marketLeaseUntil: 0,
       marketUpdatedAt: now - MARKET_STALL_MS - 1,
     };
     expect(isMarketAddressStalled(row, now)).toBe(false);
@@ -36,7 +37,7 @@ describe("isMarketAddressStalled", () => {
   it("ignores expired leases", () => {
     const row = {
       ...emptyAddr(),
-      market: "listings" as const,
+      marketStream: "created" as const,
       marketLeaseUntil: now - 1,
       marketUpdatedAt: now - MARKET_STALL_MS - 1,
     };
@@ -46,29 +47,27 @@ describe("isMarketAddressStalled", () => {
   it("ignores venues with pending window workers", () => {
     const row = {
       ...emptyAddr(),
-      market: "listings" as const,
+      marketStream: "created" as const,
       marketLeaseUntil: now + LEASE_MS,
       marketUpdatedAt: now - MARKET_STALL_MS - 1,
       marketWindow: { kind: "listings" as const, createdAfter: 1, createdBefore: 2, pending: 3 },
     };
     expect(isMarketAddressStalled(row, now)).toBe(false);
   });
-
 });
 
 describe("isAbandonedMarketWindow", () => {
   const now = 10_000_000;
   const pending = { kind: "listings" as const, createdAfter: 1, createdBefore: 2, pending: 34 };
 
-  it("flags an expired listings, sales, or activity window with stale progress", () => {
-    for (const market of ["listings", "sales", "activity"] as const) {
+  it("flags an expired listings or spent window with stale progress", () => {
+    for (const kind of ["listings", "spent"] as const) {
       const row = {
         ...emptyAddr(),
-        market,
-        marketCursor: 14_000_000,
+        createdSlot: 14_000_000,
         marketLeaseUntil: now - 1,
         marketUpdatedAt: now - MARKET_STALL_MS - 1,
-        marketWindow: { ...pending, kind: market },
+        marketWindow: { ...pending, kind },
       };
       expect(isAbandonedMarketWindow(row, now)).toBe(true);
     }
@@ -77,7 +76,6 @@ describe("isAbandonedMarketWindow", () => {
   it("ignores a pending window updated inside the stall window", () => {
     const row = {
       ...emptyAddr(),
-      market: "listings" as const,
       marketLeaseUntil: 0,
       marketUpdatedAt: now - MARKET_STALL_MS,
       marketWindow: pending,
@@ -88,10 +86,10 @@ describe("isAbandonedMarketWindow", () => {
   it("ignores a pending window that still holds a lease", () => {
     const row = {
       ...emptyAddr(),
-      market: "activity" as const,
+      marketStream: "spent" as const,
       marketLeaseUntil: now + LEASE_MS,
       marketUpdatedAt: now - MARKET_STALL_MS - 1,
-      marketWindow: { ...pending, kind: "activity" as const },
+      marketWindow: { ...pending, kind: "spent" as const },
     };
     expect(isAbandonedMarketWindow(row, now)).toBe(false);
   });
@@ -100,41 +98,39 @@ describe("isAbandonedMarketWindow", () => {
 describe("releaseMarketStallsFromState", () => {
   const now = 10_000_000;
 
-  it("releases stale lease so resume-first claim can reclaim the venue", () => {
+  it("releases a stale lease so the stored created slot can be claimed again", () => {
     const map = {
       stalled: {
         ...emptyAddr(),
-        market: "listings" as const,
-        marketCursor: 14_000_000,
+        createdSlot: 14_000_000,
+        marketStream: "created" as const,
         marketLeaseUntil: now + LEASE_MS,
         marketUpdatedAt: now - MARKET_STALL_MS - 1,
       },
-      w1: { ...emptyAddr(), market: "wait" as const },
+      caughtUp: { ...emptyAddr(), createdSlot: stableTip, spentSlot: stableTip },
     };
-    expect(claimMarketIndependent(Object.keys(map), map, now).claimed).toEqual({
-      address: "w1",
-      kind: "listings",
-      cursor: 1,
-    });
+    expect(claimMarketIndependent(Object.keys(map), map, now, stableTip).claimed).toBeNull();
 
     const healed = releaseMarketStallsFromState(Object.keys(map), map, now);
     expect(healed.report).toEqual({ released: 1, addresses: ["stalled"] });
     expect(healed.map.stalled?.marketLeaseUntil).toBe(0);
+    expect(healed.map.stalled?.createdSlot).toBe(14_000_000);
 
-    const claimed = claimMarketIndependent(Object.keys(map), healed.map, now);
+    const claimed = claimMarketIndependent(Object.keys(map), healed.map, now, stableTip);
     expect(claimed.claimed).toEqual({
       address: "stalled",
-      kind: "listings",
+      stream: "created",
       cursor: 14_000_000,
     });
   });
 
-  it("backfills legacy rows on first pass then heals after stall window", () => {
+  it("backfills a missing progress timestamp then heals after the stall window", () => {
     const map = {
       legacy: {
         ...emptyAddr(),
-        market: "sales" as const,
-        marketCursor: 2_000_000,
+        createdSlot: stableTip,
+        spentSlot: 2_000_000,
+        marketStream: "spent" as const,
         marketLeaseUntil: now + LEASE_MS,
       },
     };
@@ -156,14 +152,15 @@ describe("releaseMarketStallsFromState", () => {
     );
     expect(stalled.report.released).toBe(1);
     expect(stalled.map.legacy?.marketLeaseUntil).toBe(0);
+    expect(stalled.map.legacy?.spentSlot).toBe(2_000_000);
   });
 
   it("leaves healthy active leases untouched", () => {
     const map = {
       active: {
         ...emptyAddr(),
-        market: "listings" as const,
-        marketCursor: 2_000_000,
+        createdSlot: 2_000_000,
+        marketStream: "created" as const,
         marketLeaseUntil: now + LEASE_MS,
         marketUpdatedAt: now - 60_000,
       },
@@ -173,40 +170,38 @@ describe("releaseMarketStallsFromState", () => {
     expect(healed.map.active?.marketLeaseUntil).toBe(now + LEASE_MS);
   });
 
-  it("clears an expired stale pending window and leaves the same phase claimable", () => {
+  it("clears an expired stale pending window and keeps the created slot", () => {
     const map = {
       stuck: {
         ...emptyAddr(),
-        market: "listings" as const,
-        marketCursor: 14_000_000,
+        createdSlot: 14_000_000,
         marketLeaseUntil: now - 1,
         marketUpdatedAt: now - MARKET_STALL_MS - 1,
-        marketWindow: { kind: "listings" as const, createdAfter: 1, createdBefore: 2, pending: 34 },
+        marketWindow: { kind: "listings" as const, createdAfter: 14_000_000, createdBefore: 15_000_000, pending: 34 },
       },
-      w1: { ...emptyAddr(), market: "wait" as const },
+      caughtUp: { ...emptyAddr(), createdSlot: stableTip, spentSlot: stableTip },
     };
     const healed = releaseMarketStallsFromState(Object.keys(map), map, now);
     expect(healed.report).toEqual({ released: 1, addresses: ["stuck"] });
     expect(healed.map.stuck?.marketLeaseUntil).toBe(0);
     expect(healed.map.stuck?.marketWindow).toBeUndefined();
-    expect(healed.map.stuck?.market).toBe("listings");
-    expect(healed.map.stuck?.marketCursor).toBe(14_000_000);
+    expect(healed.map.stuck?.createdSlot).toBe(14_000_000);
 
-    const claimed = claimMarketIndependent(Object.keys(map), healed.map, now);
+    const claimed = claimMarketIndependent(Object.keys(map), healed.map, now, stableTip);
     expect(claimed.claimed).toEqual({
       address: "stuck",
-      kind: "listings",
+      stream: "created",
       cursor: 14_000_000,
     });
   });
 
   it("leaves a recently updated pending window in place", () => {
-    const window = { kind: "sales" as const, createdAfter: 1, createdBefore: 2, pending: 3 };
+    const window = { kind: "spent" as const, createdAfter: 1, createdBefore: 2, pending: 3 };
     const map = {
       live: {
         ...emptyAddr(),
-        market: "sales" as const,
-        marketCursor: 2_000_000,
+        spentSlot: 2_000_000,
+        marketStream: "spent" as const,
         marketLeaseUntil: now - 1,
         marketUpdatedAt: now - 60_000,
         marketWindow: window,
@@ -215,7 +210,6 @@ describe("releaseMarketStallsFromState", () => {
     const healed = releaseMarketStallsFromState(["live"], map, now);
     expect(healed.report.released).toBe(0);
     expect(healed.map.live?.marketWindow).toEqual(window);
-    expect(healed.map.live?.market).toBe("sales");
-    expect(healed.map.live?.marketCursor).toBe(2_000_000);
+    expect(healed.map.live?.spentSlot).toBe(2_000_000);
   });
 });

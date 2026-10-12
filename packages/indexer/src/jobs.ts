@@ -36,9 +36,7 @@ import {
 import { marketWatchAddresses, indexerConfig, kupoConfig } from "./config.ts";
 import { derivedCollectionMedia, derivedCollectionTitle, namesForCollectionTitle } from "./collections.ts";
 import {
-  advanceMarketCursor,
   beginCatalogAssetWindow,
-  beginMarketCursor,
   bumpRun,
   claimMarketWork,
   claimPolicySync,
@@ -67,6 +65,7 @@ import {
   fetchRetryableFailures,
   fetchSyncFailuresByKeys,
   isMarketIndexerAtCapacity,
+  isMarketIndexerInProcess,
   markCollectionSyncProcessing,
   fetchIndexCursor,
   fetchListingDocs,
@@ -168,6 +167,7 @@ import {
   narrowSlotWindow,
   MARKET_QUEUE_GENERATION,
   MARKET_SLOT_WINDOW,
+  marketStableTip,
   POLICY_SEEK_PAGE,
   POLICY_SHARD_COUNT,
   POLICY_SLOT_WINDOW,
@@ -987,7 +987,8 @@ async function startMarketRun(
     await prepareMarketWork(chain, addresses, now);
   }
   let queued = 0;
-  const markets = cronFlow ? await claimMarketWork(chain, addresses, now) : [];
+  const stableTip = cronFlow ? await currentMarketStableTip() : 0;
+  const markets = cronFlow ? await claimMarketWork(chain, addresses, stableTip, now) : [];
   for (const market of markets) {
     await enqueueMarket(chain, runId, market, enqueue, cronFlow);
     queued += 1;
@@ -999,7 +1000,7 @@ async function startMarketRun(
     );
     queued += 1;
   }
-  const marketBusy = queued > 0;
+  const marketBusy = markets.length > 0 || (await isMarketIndexerInProcess(chain, addresses, now));
   const marketDelay = fillerDelayMs(marketBusy);
   const marketBucket = Math.floor(now / marketDelay);
   await enqueue(
@@ -1054,7 +1055,7 @@ async function enqueuePolicySeek(
   );
 }
 
-/** When every venue address finished a cycle, restart listings at tip immediately. */
+/** After a stream catches up, fill any free parallel slot from the stored cursors. */
 async function kickMarketIfIdle(
   chain: ChainId,
   runId: string,
@@ -1067,7 +1068,7 @@ async function kickMarketIfIdle(
   const now = Date.now();
   await prepareMarketWork(chain, addresses, now);
   await detectMarketStalls(chain, addresses, now);
-  const markets = await claimMarketWork(chain, addresses, now);
+  const markets = await claimMarketWork(chain, addresses, await currentMarketStableTip(), now);
   if (!markets.length) return 0;
   for (const market of markets) {
     await enqueueMarket(chain, runId, market, enqueue, cronFlow);
@@ -1075,14 +1076,25 @@ async function kickMarketIfIdle(
   return markets.length;
 }
 
+async function currentMarketStableTip(): Promise<number> {
+  const cfg = kupoConfig();
+  if (!cfg) return 0;
+  try {
+    return marketStableTip(await kupoTipSlot(cfg));
+  } catch (error) {
+    console.warn(`[market] tip unavailable: ${error instanceof Error ? error.message : "unknown"}`);
+    return 0;
+  }
+}
+
 async function enqueueMarket(
   chain: ChainId,
   runId: string,
-  step: { address: string; kind: MarketKind; cursor: number },
+  step: { address: string; stream: "created" | "spent"; cursor: number },
   enqueue: Enqueue,
   cronFlow?: boolean,
 ): Promise<void> {
-  if (step.kind === "listings") {
+  if (step.stream === "created") {
     await enqueue(
       withCronFlow(
         { type: "scan-listings", chain, runId, address: step.address, createdAfter: step.cursor },
@@ -1092,22 +1104,12 @@ async function enqueueMarket(
     );
     return;
   }
-  if (step.kind === "sales") {
-    await enqueue(
-      withCronFlow(
-        { type: "scan-sales", chain, runId, address: step.address, createdAfter: step.cursor },
-        cronFlow,
-      ),
-      { idempotencyKey: `sale:${chain}:${step.address}:${step.cursor}` },
-    );
-    return;
-  }
   await enqueue(
     withCronFlow(
-      { type: "scan-activity", chain, runId, address: step.address, spentAfter: step.cursor },
+      { type: "scan-sales", chain, runId, address: step.address, createdAfter: step.cursor },
       cronFlow,
     ),
-    { idempotencyKey: `act:${chain}:${step.address}:${step.cursor}` },
+    { idempotencyKey: `sale:${chain}:${step.address}:${step.cursor}` },
   );
 }
 
