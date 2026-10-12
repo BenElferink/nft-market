@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS collections (
   catalog_window jsonb,
   updated_at bigint NOT NULL DEFAULT 0,
   body jsonb NOT NULL,
-  PRIMARY KEY (chain, policy_id)
+  PRIMARY KEY (chain, policy_id),
+  CONSTRAINT collections_royalty_bps_range
+    CHECK (royalty_bps IS NULL OR (royalty_bps >= 0 AND royalty_bps <= 10000))
 );
 
 CREATE INDEX IF NOT EXISTS collections_needing_sync
