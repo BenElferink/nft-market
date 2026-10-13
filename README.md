@@ -46,6 +46,8 @@ pnpm dev
 
 Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` runs Chromium against captured API fixtures at narrow, medium and wide widths; it is separate from live GKE verification.
 
+With that same isolated database and Go available, `pnpm test:e2e:go` runs the storefront against the real Go public handlers and PostgreSQL persistence/projections at those three widths. It covers catalog, collection, asset and wallet reads, disabled trading, keyboard interaction and controlled API outages. The opt-in Go test harness binds only loopback and mocks chain queries; its fixture/control routes are absent from the production executable. These tests do not sign transactions or establish mainnet settlement.
+
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 
 See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md). The pre-refactor audit record is retained in [production-launch-reaudit.md](docs/production-launch-reaudit.md); a new repository scan and operator-reviewed mainnet lifecycle remain release gates.

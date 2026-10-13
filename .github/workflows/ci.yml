@@ -57,6 +57,9 @@ jobs:
       - run: pnpm test:e2e
         env:
           CI: true
+      - run: pnpm test:e2e:go
+        env:
+          CI: true
   images:
     runs-on: ubuntu-latest
     steps:

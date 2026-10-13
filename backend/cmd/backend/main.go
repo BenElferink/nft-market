@@ -61,15 +61,15 @@ func run() error {
 			return err
 		}
 		if err := p.Verify(checkCtx, engine.ProofAddresses()); err != nil {
-			return err
+			return fmt.Errorf("chain-check identity verification: %w", err)
 		}
 		protocol, err := p.Protocol(checkCtx)
 		if err != nil {
-			return err
+			return fmt.Errorf("chain-check protocol parameters: %w", err)
 		}
 		tip, err := p.Tip(checkCtx)
 		if err != nil {
-			return err
+			return fmt.Errorf("chain-check tip query: %w", err)
 		}
 		return json.NewEncoder(os.Stdout).Encode(store.Document{"network": c.Public.Network, "networkMagic": c.Public.NetworkMagic, "verifiedTipSlot": tip, "maxTxSize": protocol.MaxTxSize, "coinsPerUtxoByte": protocol.CoinsPerUtxoByte, "plutusV3": len(protocol.CostModels["PlutusV3"]) > 0})
 	}

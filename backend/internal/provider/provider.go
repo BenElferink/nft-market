@@ -190,7 +190,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	}
 	s, _, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
 	if e != nil {
-		return nil, errors.New("Ogmios connection failed")
+		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
 	}
 	s.SetReadLimit(8000000)
 	return &Session{Socket: s}, nil
@@ -208,7 +208,7 @@ func (s *Session) Call(ctx context.Context, method string, params any) (store.Do
 	for {
 		_, b, e := s.Socket.Read(ctx)
 		if e != nil {
-			return nil, errors.New("Ogmios response failed")
+			return nil, fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
 		}
 		var envelope store.Document
 		d := json.NewDecoder(bytes.NewReader(b))

@@ -13,6 +13,7 @@
     "test": "vitest run --maxWorkers=2",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config playwright.public-api.config.ts",
+    "test:e2e:go": "playwright test --config playwright.go-api.config.ts",
     "contracts:check": "cd packages/contracts && aiken check",
     "contracts:build": "cd packages/contracts && aiken build",
     "db:migrate": "go -C backend run ./cmd/backend migrate",
