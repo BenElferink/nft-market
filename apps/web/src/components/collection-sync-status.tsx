@@ -33,7 +33,7 @@ function syncStatusTooltip(input: {
   const lines: string[] = [];
   if (input.syncStatus === "queued" || input.syncStatus === "processing") {
     lines.push(
-      "Manual re-sync in progress: chain catalog refresh for this policy.",
+      "Manual re-sync in progress: catalog and market history refresh for this policy.",
     );
   } else if (input.assetsComplete === true) {
     lines.push(
@@ -47,13 +47,13 @@ function syncStatusTooltip(input: {
       "Chain indexer: catalog still indexing assets under this policy.",
     );
   }
-  lines.push("Re-sync marks the catalog incomplete and reruns chain policy sync for this policy only.");
+  lines.push("Re-sync marks the catalog incomplete and refreshes catalog plus listing/offer history for this policy.");
   return lines.join(" ");
 }
 
 function resyncButtonTooltip(canResync: boolean, syncStatus?: CollectionRecord["syncStatus"]): string {
   if (canResync) {
-    return "Re-sync this collection (chain catalog only — marks incomplete and reruns policy sync)";
+    return "Re-sync this collection (refresh catalog and market history)";
   }
   if (syncStatus === "queued" || syncStatus === "processing") {
     return "Re-sync already in progress for this collection";

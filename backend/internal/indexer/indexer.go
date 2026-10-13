@@ -37,22 +37,24 @@ type Engine struct {
 	Venues   []Venue
 }
 type Work struct {
-	Kind     string          `json:"kind"`
-	Policy   string          `json:"policy,omitempty"`
-	Unit     string          `json:"unit,omitempty"`
-	Address  string          `json:"address,omitempty"`
-	Venue    string          `json:"venue,omitempty"`
-	Stream   string          `json:"stream,omitempty"`
-	Window   string          `json:"window,omitempty"`
-	Item     string          `json:"item,omitempty"`
-	Epoch    int64           `json:"epoch,omitempty"`
-	Start    int64           `json:"start,omitempty"`
-	End      int64           `json:"end,omitempty"`
-	Slot     int64           `json:"slot,omitempty"`
-	Match    *provider.Match `json:"match,omitempty"`
-	Metadata store.Document  `json:"metadata,omitempty"`
-	GapID    string          `json:"gapId,omitempty"`
-	TxHash   string          `json:"txHash,omitempty"`
+	Kind      string          `json:"kind"`
+	Policy    string          `json:"policy,omitempty"`
+	Unit      string          `json:"unit,omitempty"`
+	Address   string          `json:"address,omitempty"`
+	Venue     string          `json:"venue,omitempty"`
+	Stream    string          `json:"stream,omitempty"`
+	Window    string          `json:"window,omitempty"`
+	Item      string          `json:"item,omitempty"`
+	Epoch     int64           `json:"epoch,omitempty"`
+	Start     int64           `json:"start,omitempty"`
+	End       int64           `json:"end,omitempty"`
+	Slot      int64           `json:"slot,omitempty"`
+	Match     *provider.Match `json:"match,omitempty"`
+	Metadata  store.Document  `json:"metadata,omitempty"`
+	GapID     string          `json:"gapId,omitempty"`
+	TxHash    string          `json:"txHash,omitempty"`
+	querySpan int64
+	queryGap  string
 }
 
 func (e *Engine) ProofAddresses() []string {
@@ -261,9 +263,11 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 }
 
 type Block struct {
-	Height, Slot int64
-	Hash         string
-	Transactions []store.Document
+	Height, Slot  int64
+	Hash          string
+	Ancestor      string
+	EpochBoundary bool
+	Transactions  []store.Document
 }
 
 func strictInteger(v any) (int64, bool) {
@@ -290,8 +294,20 @@ func ParseBlock(d store.Document) (Block, error) {
 	if hash == "" {
 		hash = store.String(d, "hash")
 	}
-	b := Block{Height: height, Slot: slot, Hash: strings.ToLower(hash)}
-	if !hOK || !sOK || !cardano.Hash.MatchString(hash) || height < 0 || slot < 0 {
+	b := Block{Height: height, Slot: slot, Hash: strings.ToLower(hash), Ancestor: store.String(d, "ancestor")}
+	if !hOK || !cardano.Hash.MatchString(hash) || height < 0 {
+		return b, errors.New("invalid chain block")
+	}
+	if store.String(d, "type") == "ebb" {
+		// Ogmios Byron boundary headers omit slot and transactions. Their
+		// difficulty is the previous ordinary block's height, not a new height.
+		if store.String(d, "era") != "byron" || !cardano.Hash.MatchString(b.Ancestor) || d["slot"] != nil || d["transactions"] != nil || d["transactionCount"] != nil || d["txCount"] != nil {
+			return b, errors.New("invalid Byron epoch boundary")
+		}
+		b.EpochBoundary, b.Slot = true, -1
+		return b, nil
+	}
+	if !sOK || slot < 0 || (b.Ancestor != "" && !cardano.Hash.MatchString(b.Ancestor)) {
 		return b, errors.New("invalid chain block")
 	}
 	rows, ok := d["transactions"].([]any)
@@ -391,10 +407,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		return errors.New("saved chain intersection is unavailable")
 	}
 	blocks := []Block{}
-	previousHeight, previousSlot := height, slot
+	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
 	queuedUnits := map[string]bool{}
 	deadline := time.Now().Add(90 * time.Second)
-	for len(blocks) < 5000 && time.Now().Before(deadline) {
+	sawForward := false
+	for responses := 0; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
 		r, err = s.Call(ctx, "nextBlock", map[string]any{})
 		if err != nil {
 			return err
@@ -405,7 +422,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		}
 		if store.String(r, "direction") == "backward" {
 			p := mapOf(r["point"])
-			if (r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0) {
+			if !sawForward && ((r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0)) {
 				continue
 			}
 			return errors.New("unexpected chain rollback; operator review required")
@@ -413,22 +430,27 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		if store.String(r, "direction") != "forward" {
 			return errors.New("invalid chain direction")
 		}
+		sawForward = true
 		b, err := ParseBlock(mapOf(r["block"]))
 		if err != nil {
 			return err
 		}
-		if b.Slot > tip-StabilitySlots {
+		if !b.EpochBoundary && b.Slot > tip-StabilitySlots {
 			break
 		}
-		if b.Height != previousHeight+1 || b.Slot < previousSlot {
-			return errors.New("chain height or slot gap")
+		if err = progress.accept(b); err != nil {
+			return err
+		}
+		if b.EpochBoundary {
+			// Resume from the last ordinary point. If the pull ends at a boundary,
+			// its header is consumed again next time; never invent an EBB slot.
+			continue
 		}
 		units, err := MintUnits(b)
 		if err != nil {
 			return err
 		}
 		blocks = append(blocks, b)
-		previousHeight, previousSlot = b.Height, b.Slot
 		for unit := range units {
 			queuedUnits[unit] = true
 		}

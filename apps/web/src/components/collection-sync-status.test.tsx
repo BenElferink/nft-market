@@ -48,8 +48,15 @@ describe("CollectionSyncStatus", () => {
     expect(screen.getByTestId("collection-sync")).toHaveTextContent("Complete");
     expect(screen.getByText("Complete")).toHaveClass("text-up");
     expect(screen.getByText("Complete").title).toContain("Chain indexer: catalog complete");
-    expect(screen.getByText("Complete").title).toContain("chain policy sync");
+    expect(screen.getByText("Complete").title).toContain("catalog plus listing/offer history");
     expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  it("remains busy while market refresh follows a complete catalog", () => {
+    render(<CollectionSyncStatus policyId="aa" chain="cardano" assetsComplete={true} syncStatus="processing" />);
+    expect(screen.getByTestId("collection-sync")).toHaveTextContent("Syncing");
+    expect(screen.getByTestId("collection-resync")).toBeDisabled();
+    expect(screen.getByText("Syncing").title).toContain("catalog and market history");
   });
 
   it("posts to the resync API when clicked", async () => {

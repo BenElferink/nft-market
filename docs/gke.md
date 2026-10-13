@@ -51,6 +51,8 @@ Choose a new version for every publish; tags cannot be overwritten. Buildx cross
 
 `make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. Indexer rollout requires the restore proof to belong to the current primary database UID. A migration or restore failure blocks backfill.
 
+API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute and health policy to reconcile, then verify `/health/ready` and `/config` through the public HTTPS hostname. Certificate validation, mainnet identity, configured origins and the exact contract release must match. Ready Pods alone do not establish public availability; Gateway fallback errors remain a failed deployment until routing converges.
+
 The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema.
 
 ## Backups, restore and rollback

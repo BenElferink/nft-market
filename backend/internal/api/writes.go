@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -217,8 +218,8 @@ func (s *Server) resync(r *http.Request) (any, error) {
 	}
 	err = s.DB.WithTx(r.Context(), func(tx pgx.Tx) error {
 		var status *string
-		var epoch int64
-		err := tx.QueryRow(r.Context(), `SELECT sync_status,COALESCE(catalog_epoch,0) FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, p).Scan(&status, &epoch)
+		var epoch, marketEpoch int64
+		err := tx.QueryRow(r.Context(), `SELECT sync_status,COALESCE(catalog_epoch,0),COALESCE((body->>'marketResyncEpoch')::bigint,0) FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, p).Scan(&status, &epoch, &marketEpoch)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return publicError{404, "Collection unavailable."}
 		}
@@ -241,17 +242,18 @@ func (s *Server) resync(r *http.Request) (any, error) {
 			return publicError{409, "This signed resync request was already used. Sign a new request."}
 		}
 		epoch++
-		_, err = tx.Exec(r.Context(), `UPDATE collections SET catalog_epoch=$2::bigint,catalog_cursor_slot=0,catalog_window=NULL,catalog_etag=NULL,catalog_gap_parked=false,catalog_retryable_errors=0,assets_complete=false,sync_status='queued',body=(body-ARRAY['catalogWindow','catalogEtag'])||jsonb_build_object('catalogGapParked',false,'catalogRetryableErrors',0,'catalogEpoch',$2::bigint,'catalogCursorSlot',0,'assetsComplete',false,'syncStatus','queued') WHERE chain='cardano' AND policy_id=$1`, p, epoch)
+		marketEpoch++
+		_, err = tx.Exec(r.Context(), `UPDATE collections SET catalog_epoch=$2::bigint,catalog_cursor_slot=0,catalog_window=NULL,catalog_etag=NULL,catalog_gap_parked=false,catalog_retryable_errors=0,assets_complete=false,sync_status='queued',body=(body-ARRAY['catalogWindow','catalogEtag'])||jsonb_build_object('catalogGapParked',false,'catalogRetryableErrors',0,'catalogEpoch',$2::bigint,'marketResyncEpoch',$3::bigint,'marketSyncStatus','queued','catalogCursorSlot',0,'assetsComplete',false,'syncStatus','queued') WHERE chain='cardano' AND policy_id=$1`, p, epoch, marketEpoch)
 		if err != nil {
 			return err
 		}
 		if _, err = tx.Exec(r.Context(), `UPDATE index_sync_failures SET resolved_at=$2,retryable=false WHERE chain='cardano' AND pipeline='chain' AND policy_id=$1 AND resolved_at IS NULL`, p, time.Now().UnixMilli()); err != nil {
 			return err
 		}
-		if _, err = queue.Enqueue(r.Context(), tx, "chain-indexer-policy", indexer.Work{Kind: "policy-window", Policy: p, Epoch: epoch}, "resync-catalog:"+p, 0); err != nil {
+		if _, err = queue.Enqueue(r.Context(), tx, "chain-indexer-policy", indexer.Work{Kind: "policy-window", Policy: p, Epoch: epoch}, fmt.Sprintf("resync-catalog:%s:%d", p, epoch), 0); err != nil {
 			return err
 		}
-		_, err = queue.Enqueue(r.Context(), tx, "market-indexer", indexer.Work{Kind: "sync-market-policy", Policy: p}, "resync-market:"+p, 0)
+		_, err = queue.Enqueue(r.Context(), tx, "market-indexer", indexer.Work{Kind: "sync-market-policy", Policy: p, Epoch: marketEpoch}, fmt.Sprintf("resync-market:%s:%d", p, marketEpoch), 0)
 		return err
 	})
 	return store.Document{"queued": err == nil}, err

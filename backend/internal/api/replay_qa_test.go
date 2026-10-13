@@ -50,6 +50,32 @@ func TestResyncProofCannotReplayAfterEarlierEpochCompletes(t *testing.T) {
 		t.Fatalf("replay rewound complete epoch or expiry cleanup failed: %d %d jobs=%d receipts=%d %v", epoch, cursor, jobs, receipts, err)
 	}
 }
+
+func TestFreshSignedResyncIsNotSuppressedByUnfinishedEarlierInitializer(t *testing.T) {
+	db := integrationDB(t)
+	f := newOwnershipFixture(t, db, true)
+	f.seedCollection()
+	ctx := context.Background()
+	if _, err := f.server.resync(f.resyncRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `UPDATE collections SET sync_status=NULL,catalog_epoch=99,body=body-'syncStatus' WHERE policy_id=$1`, f.policy); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := f.server.resync(f.resyncRequest()); err != nil {
+		t.Fatal(err)
+	}
+	var marketJobs, catalogJobs int
+	var generation, epoch int64
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM indexer_jobs WHERE payload->>'kind'='sync-market-policy'),(SELECT count(*) FROM indexer_jobs WHERE payload->>'kind'='policy-window'),(body->>'marketResyncEpoch')::bigint,catalog_epoch FROM collections WHERE policy_id=$1`, f.policy).Scan(&marketJobs, &catalogJobs, &generation, &epoch); err != nil || marketJobs != 2 || catalogJobs != 2 || generation != 2 || epoch != 100 {
+		t.Fatalf("generation enqueue suppressed: market=%d catalog=%d gen=%d epoch=%d error=%v", marketJobs, catalogJobs, generation, epoch, err)
+	}
+	var captured int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE payload->>'kind'='sync-market-policy' AND (payload->>'epoch')::bigint IN (1,2)`).Scan(&captured); err != nil || captured != 2 {
+		t.Fatalf("market generation omitted: %d %v", captured, err)
+	}
+}
 func TestFailedResyncDoesNotConsumeProofReceipt(t *testing.T) {
 	db := integrationDB(t)
 	f := newOwnershipFixture(t, db, true)

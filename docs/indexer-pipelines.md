@@ -22,6 +22,8 @@ The stable boundary is `tip - 2160` slots. Policy windows narrow on upstream fai
 
 `chain-start` selects shard work and queues `chain-discover`. A fresh `block_cursors` row starts at height -1; discovery intersects origin and walks contiguous blocks rather than jumping to tip. Forward blocks must match height/slot ordering. An unexpected rollback fails for operator review instead of silently rewriting collected history.
 
+Byron epoch-boundary headers omit slots and transactions in Ogmios and repeat the previous block's consensus difficulty. Discovery verifies their height and ancestor linkage, but persists only ordinary block points. It never invents a boundary slot; a pull ending at a boundary resumes from the preceding ordinary block and consumes that header again.
+
 Mint quantities, including burns, identify changed policies/units. Each block's cursor update, policy epoch change, durable mint window and item deliveries share a database transaction. `policy-window` queries bounded Kupo history and enqueues `sync-asset` items. Supply changes preserve burned assets at quantity zero. Metadata supports CIP-25 and CIP-68, mixed hex/text asset keys, fragmented text/media and absent/malformed metadata. Quantity and large monetary values retain decimal precision.
 
 Finalization waits for every durable item, prunes vanished live assets, derives collection count/title/media/mint dates/stats and updates known native-policy lock state at the stable tip. Unknown or malformed policy scripts leave lock status unknown. CMS title/art/social fields remain protected from chain-derived refreshes. Collection identity counts normalize CIP-68 reference/user/fungible siblings while NFT eligibility excludes labels 100 and 333.
@@ -38,11 +40,11 @@ Rollups recompute home/rankings, floor/volume/sales and top-sold windows from co
 
 `indexer_jobs` uses `FOR UPDATE SKIP LOCKED`, bounded attempts and active idempotency keys. Every claim increments a token. Workers renew every 30 seconds; renewal failure cancels their network work. `Queue.Commit` locks the job, checks token/expiry before work and checks expiry again before commit. A late or replaced worker cannot persist item writes or progress.
 
-`work_windows` and `window_completions` provide durable per-item completion. Duplicate deliveries cannot decrement pending twice. Completing the final item and handing off the cursor/next window occur in the same transaction as that item's writes. Old resync epochs cannot close new windows or overwrite their data.
+`work_windows` and `window_completions` provide durable per-item completion. Duplicate deliveries cannot decrement pending twice. Completing the final item and handing off the cursor/next window occur in the same transaction as that item's writes. A dedicated signed-market resync generation is independent of catalog epochs advanced by mint discovery. Every policy market commit locks and rechecks that generation after provider reads; superseded workers cannot write current book, diagnostics, receipts or progress.
 
 Failures retain bounded messages and retry state. Exhausted final claims become durable queue failures even when the process crashes without calling Fail. A bounded cooldown requeues them; gap repairs retain policy/address/window identity. A successful repair resolves its failure record. Failed/abandoned windows do not report completion.
 
-Owner-signed resync increments the policy epoch, clears obsolete windows/gaps, resolves old retry records and enqueues both catalog and market refresh atomically. The proof includes the resync domain, chain, policy and timestamp; current ownership and durable replay receipts prevent stale authority or duplicate accepted resyncs.
+Owner-signed resync captures distinct catalog and market generations and enqueues both with generation-specific keys atomically. Market initialization resets historical cursors once per generation, retires its obsolete lifecycle diagnostics and covers both created/spent streams through a frozen stable target. Detached datum retries remain independent. The public busy state lasts until both catalog and market work finish. The proof includes the resync domain, chain, policy and timestamp; current ownership and durable replay receipts prevent stale authority or duplicate accepted resyncs.
 
 ## Operations and verification
 

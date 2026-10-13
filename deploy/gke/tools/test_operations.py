@@ -300,7 +300,7 @@ class OperatorTests(unittest.TestCase):
             events.append(("apply", objects))
         stack.enter_context(patch.object(operations, "verify_context", side_effect=event("context")))
         stack.enter_context(patch.object(operations, "image_reference", side_effect=image))
-        for name in ["secret", "migrate", "schema_compatible", "require_restore", "restore_check", "ca_config"]:
+        for name in ["secret", "migrate", "schema_compatible", "require_restore", "restore_check", "ca_config", "wait_public_api"]:
             stack.enter_context(patch.object(operations, name, side_effect=event(name)))
         stack.enter_context(patch.object(operations, "apply", side_effect=apply))
         stack.enter_context(patch.object(operations, "run", return_value=result(returncode=1 if missing_proof else 0)))
@@ -498,3 +498,72 @@ class WebhookFirewallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PublicReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.a=arguments()
+        self.config={'network':'mainnet','networkMagic':764824073,'apiOrigin':'https://api.aggro.pro','storefrontOrigin':'https://aggro.pro','release':None,'tradingAvailable':False}
+
+    def objects(self,ready=True,generation=1):
+        def condition(kind,observed=1):return {'type':kind,'status':'True' if ready else 'False','observedGeneration':observed}
+        return {'items':[
+            {'kind':'Gateway','metadata':{'name':'api','generation':generation},'status':{'conditions':[condition('Programmed')]}},
+            {'kind':'HTTPRoute','metadata':{'name':'api','generation':generation},'status':{'parents':[{'controllerName':'networking.gke.io/gateway','parentRef':{'name':'api','sectionName':'https'},'conditions':[condition(k) for k in ['Accepted','ResolvedRefs','Reconciled']]}]}},
+            {'kind':'HealthCheckPolicy','metadata':{'name':'api','generation':generation},'status':{'conditions':[condition('Attached')]}}
+        ]}
+
+    def test_waits_for_route_before_public_requests_and_verifies_release_object(self):
+        self.a.contract_release='{"network":"mainnet","id":"release-1"}'
+        self.config.update(release=json.loads(self.a.contract_release),tradingAvailable=True)
+        with patch.object(operations,'value',side_effect=[self.objects(False),self.objects()]),patch.object(operations,'public_json',side_effect=[{'ok':True},self.config]) as fetch,patch.object(operations.time,'sleep') as sleep,contextlib.redirect_stdout(io.StringIO()):
+            operations.wait_public_api(self.a)
+        self.assertEqual(fetch.call_count,2)
+        sleep.assert_called_once_with(5)
+
+    def test_stale_generation_does_not_use_old_ready_conditions(self):
+        with patch.object(operations,'value',return_value=self.objects(generation=2)),patch.object(operations,'public_json') as fetch:
+            self.assertFalse(operations.public_ready(self.a))
+        fetch.assert_not_called()
+
+    def test_installed_release_can_be_ready_before_registry_initialization(self):
+        self.a.contract_release='{"network":"mainnet","id":"release-1"}'
+        config=self.config|{'release':json.loads(self.a.contract_release),'tradingAvailable':False}
+        for available in [False,True]:
+            with self.subTest(available=available),patch.object(operations,'value',return_value=self.objects()),patch.object(operations,'public_json',side_effect=[{'ok':True},config|{'tradingAvailable':available}]):
+                self.assertTrue(operations.public_ready(self.a))
+        for bad in [None,'false',0,1]:
+            with self.subTest(bad=bad),patch.object(operations,'value',return_value=self.objects()),patch.object(operations,'public_json',side_effect=[{'ok':True},config|{'tradingAvailable':bad}]):
+                self.assertFalse(operations.public_ready(self.a))
+
+    def test_configuration_health_and_release_mismatch_fail_readiness(self):
+        for key,bad in [('network','preprod'),('networkMagic',1),('apiOrigin','https://other.example'),('storefrontOrigin','https://other.example'),('release',{}),('tradingAvailable',True)]:
+            with self.subTest(key=key),patch.object(operations,'value',return_value=self.objects()),patch.object(operations,'public_json',side_effect=[{'ok':True},self.config|{key:bad}]):
+                self.assertFalse(operations.public_ready(self.a))
+        with patch.object(operations,'value',return_value=self.objects()),patch.object(operations,'public_json',return_value={'ok':False}):
+            self.assertFalse(operations.public_ready(self.a))
+
+    def test_gateway_500_and_html_retried_until_ready(self):
+        from urllib.error import HTTPError
+        for failure in [HTTPError('https://api.aggro.pro',500,'Gateway fallback',None,None),ValueError('HTML')]:
+            with self.subTest(failure=type(failure).__name__),patch.object(operations,'public_ready',side_effect=[failure,True]),patch.object(operations.time,'sleep') as sleep,contextlib.redirect_stdout(io.StringIO()):
+                operations.wait_public_api(self.a)
+            sleep.assert_called_once_with(5)
+
+    def test_timeout_does_not_report_rollout_success(self):
+        with patch.object(operations.time,'monotonic',side_effect=[0,601]),patch.object(operations,'public_ready') as ready,contextlib.redirect_stdout(io.StringIO()),self.assertRaises(ValueError):
+            operations.wait_public_api(self.a)
+        ready.assert_not_called()
+
+    def test_json_http_checks_limit_status_mime_and_redirect_policy(self):
+        from email.message import Message
+        from unittest.mock import MagicMock
+        for status,mime,raw,accepted in [(200,'application/json',b'{"ok":true}',True),(500,'application/json',b'{}',False),(200,'text/html',b'<html>',False),(200,'application/json',b'[]',False),(200,'application/json',b'{',False),(200,'application/json',b' '*1048577,False)]:
+            response=MagicMock();response.__enter__.return_value=response;response.status=status;response.headers=Message();response.headers['Content-Type']=mime;response.read.return_value=raw
+            opener=MagicMock();opener.open.return_value=response
+            with self.subTest(status=status,mime=mime,length=len(raw)),patch.object(operations,'build_opener',return_value=opener) as build:
+                if accepted:self.assertEqual(operations.public_json('https://api.aggro.pro/health/ready'),{'ok':True})
+                else:
+                    with self.assertRaises(ValueError):operations.public_json('https://api.aggro.pro/health/ready')
+            self.assertIsInstance(build.call_args.args[0],operations.NoRedirect)
+            self.assertEqual(opener.open.call_args.kwargs,{'timeout':5})
+            self.assertEqual(operations.NoRedirect().redirect_request(None,None,302,'',{},'https://other.example'),None)

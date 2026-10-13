@@ -35,7 +35,7 @@ func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) err
 	if w.Window == "" {
 		return errMarketDatumUnavailable
 	}
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		outref := w.Match.UTxO().Ref.String()
 		now := time.Now().UnixMilli()
 		_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_datum',$2,$3,'market_datum_unavailable',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET retryable=true,resolved_at=NULL,last_failed_at=EXCLUDED.last_failed_at`, "market-datum:"+outref, outref, w.Address, now, store.JSON(store.Document{"outref": outref, "datumHash": w.Match.DatumHash}))
@@ -43,7 +43,8 @@ func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) err
 			return err
 		}
 		retry := w
-		retry.Window, retry.Item = "", ""
+		retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
+		retry.Epoch = 0
 		if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, 1800); err != nil {
 			return err
 		}
@@ -52,7 +53,7 @@ func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) err
 }
 
 func (e *Engine) rejectRegistryOutput(ctx context.Context, j *queue.Job, w Work) error {
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		if err := e.rejectMarketOutput(ctx, tx, *w.Match, w.Venue, "unauthenticated_registry_output"); err != nil {
 			return err
 		}
@@ -61,9 +62,9 @@ func (e *Engine) rejectRegistryOutput(ctx context.Context, j *queue.Job, w Work)
 }
 
 func (e *Engine) parkMarketWindow(ctx context.Context, j *queue.Job, w Work, start, end int64) error {
-	gap := windowID("market-gap-"+w.Stream, w.Address+":"+w.Policy, start, end, 0)
+	gap := windowID("market-gap-"+w.Stream, w.Address+":"+w.Policy, start, end, w.Epoch)
 	w.Start, w.End, w.GapID = start, end, gap
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		now := time.Now().UnixMilli()
 		_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,policy_id,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_window',$1,NULLIF($2,''),$3,'market_window_parked',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,retryable=true,resolved_at=NULL`, gap, w.Policy, w.Address, now, store.JSON(w))
 		if err != nil {

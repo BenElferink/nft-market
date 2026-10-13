@@ -23,8 +23,15 @@ func (e *Engine) recordFailure(ctx context.Context, j *queue.Job, cause error) {
 			if err := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live); err != nil || !live {
 				return err
 			}
+			current, err := e.currentMarketWork(ctx, tx, w)
+			if err != nil {
+				return err
+			}
+			if !current {
+				return nil
+			}
 			now := time.Now().UnixMilli()
-			_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','spend_tx',$2,$3,'spent_hydration_parked',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,retryable=true,resolved_at=NULL`, "market-spend-gap:"+w.TxHash, w.TxHash, w.Address, now, store.JSON(store.Document{"txHash": w.TxHash, "address": w.Address}))
+			_, err = tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body,policy_id) VALUES($1,'cardano','market','spend_tx',$2,$3,'spent_hydration_parked',true,1,$4,$4,$5::jsonb,NULLIF($6,'')) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,retryable=true,resolved_at=NULL,body=EXCLUDED.body,policy_id=EXCLUDED.policy_id`, "market-spend-gap:"+w.TxHash, w.TxHash, w.Address, now, store.JSON(store.Document{"txHash": w.TxHash, "address": w.Address, "epoch": w.Epoch}), w.Policy)
 			return err
 		})
 		return

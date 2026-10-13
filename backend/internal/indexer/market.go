@@ -114,21 +114,35 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 		return errors.New("missing market state")
 	}
 	if existing := store.String(state, w.Stream+"Window"); existing != "" {
-		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
+		return e.commitMarket(ctx, j, w, func(pgx.Tx) error { return nil })
+	}
+	if w.Policy != "" && store.Number(state, "epoch") != w.Epoch {
+		return e.commitMarket(ctx, j, w, func(pgx.Tx) error { return nil })
 	}
 	start := max(1, store.Number(state, w.Stream+"Slot"))
+	w.Start = start
 	w.GapID = store.String(state, w.Stream+"Gap")
+	w.queryGap = w.GapID
 	span := store.Number(state, w.Stream+"Span")
 	if span <= 0 {
 		span = WindowSpan
 	}
+	w.querySpan = span
 	tip, err := e.Provider.Tip(ctx)
 	if err != nil {
 		return err
 	}
 	end := min(start+span, tip-StabilitySlots)
+	if w.Policy != "" {
+		end = min(end, store.Number(state, "targetSlot"))
+	}
 	if end <= start {
-		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.updateMarket(ctx, tx, w, store.Document{"leaseUntil": 0}) })
+		return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
+			if err := e.updateMarket(ctx, tx, w, store.Document{"leaseUntil": 0}); err != nil {
+				return err
+			}
+			return e.scheduleMarketResync(ctx, tx, w, 60, "resync-idle:"+j.ID)
+		})
 	}
 	var rows []provider.Match
 	for {
@@ -186,15 +200,15 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 			continue
 		}
 		seen[key] = true
-		items = append(items, Work{Kind: kind, Address: w.Address, Venue: w.Venue, Policy: w.Policy, Stream: w.Stream, Match: &m, Item: key, TxHash: txHash, Slot: m.UTxO().CreatedSlot})
+		items = append(items, Work{Kind: kind, Address: w.Address, Venue: w.Venue, Policy: w.Policy, Stream: w.Stream, Epoch: w.Epoch, Match: &m, Item: key, TxHash: txHash, Slot: m.UTxO().CreatedSlot})
 	}
-	window := windowID("market-"+w.Stream, w.Address+":"+w.Policy, start, end, 0)
+	window := windowID("market-"+w.Stream, w.Address+":"+w.Policy, start, end, w.Epoch)
 	w.Window = window
 	w.Start = start
 	w.End = end
 	w.Slot = span
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,start_slot,end_slot,pending,body,completed_at) VALUES($1,'market',$2,$3,$4,$5,$6::jsonb,CASE WHEN $5=0 THEN now() ELSE NULL END) ON CONFLICT DO NOTHING`, window, w.Address, start, end, len(items), store.JSON(w))
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,start_slot,end_slot,pending,body,epoch,completed_at) VALUES($1,'market',$2,$3,$4,$5,$6::jsonb,$7,CASE WHEN $5=0 THEN now() ELSE NULL END) ON CONFLICT DO NOTHING`, window, w.Address, start, end, len(items), store.JSON(w), w.Epoch)
 		if err != nil {
 			return err
 		}
@@ -228,17 +242,7 @@ func (e *Engine) finishMarketWindow(ctx context.Context, tx pgx.Tx, w Work) erro
 	if err := e.updateMarket(ctx, tx, w, store.Document{w.Stream + "Slot": w.End, w.Stream + "Window": "", w.Stream + "Gap": "", w.Stream + "Span": span, "leaseUntil": 0, "lastStepAt": time.Now().UnixMilli()}); err != nil {
 		return err
 	}
-	if w.Policy != "" {
-		next := w
-		next.Window = ""
-		next.Kind = "market-window"
-		if w.Stream == "created" {
-			next.Stream = "spent"
-		}
-		_, err := queue.Enqueue(ctx, tx, "market-indexer", next, "resync-next:"+w.Window, 0)
-		return err
-	}
-	return nil
+	return e.scheduleMarketResync(ctx, tx, w, 0, "resync-next:"+w.Window)
 }
 func (e *Engine) completeMarket(ctx context.Context, tx pgx.Tx, w Work) error {
 	if w.Window == "" {
@@ -322,7 +326,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 			return e.deferMarketDatum(ctx, j, w)
 		}
 		if errors.Is(err, errUnsupportedMarketOutput) {
-			return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+			return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 				if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
 					return err
 				}
@@ -335,7 +339,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 	if err != nil {
 		return err
 	}
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$2 WHERE id=$1`, "market-datum:"+m.UTxO().Ref.String(), time.Now().UnixMilli()); err != nil {
 			return err
 		}
@@ -429,7 +433,7 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 		return err
 	}
 	if len(live) != 1 || live[0].Address != release.Scripts["registry"].Address || live[0].Quantity(unit).String() != "1" {
-		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
+		return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
 	}
 	u = live[0]
 	if u.Datum == nil && u.DatumHash != "" {
@@ -447,7 +451,7 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 		return err
 	}
 	stake := cardano.Stake(owner)
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		if err = store.EnsureCollection(ctx, tx, r.Policy); err != nil {
 			return err
 		}
@@ -574,7 +578,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	}
 	at := SlotTime(w.Match.Spent.Slot, e.Provider.Config.Public.Network)
 	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch(), proofs)
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		for _, m := range rejected {
 			if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
 				return err
@@ -862,17 +866,38 @@ func (e *Engine) resyncMarket(ctx context.Context, j *queue.Job, w Work) error {
 	if !cardano.Policy.MatchString(w.Policy) {
 		return errors.New("invalid resync policy")
 	}
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	tip, err := e.Provider.Tip(ctx)
+	if err != nil {
+		return err
+	}
+	target := max(int64(1), tip-StabilitySlots)
+	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE work_windows SET body=body||jsonb_build_object('superseded',true,'supersededAt',$3::bigint) WHERE pipeline='market' AND body->>'policy'=$1 AND epoch<$2 AND completed_at IS NULL`, w.Policy, w.Epoch, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$3 WHERE pipeline='market' AND policy_id=$1 AND reason IN ('market_window_parked','spent_hydration_parked') AND COALESCE((body->>'epoch')::bigint,0)<$2`, w.Policy, w.Epoch, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+		initialized := false
 		for _, v := range e.Watch() {
-			_, err := tx.Exec(ctx, `INSERT INTO market_resync_windows(chain,address,policy_id,body) VALUES('cardano',$1,$2,$3::jsonb) ON CONFLICT DO NOTHING`, v.Address, w.Policy, store.JSON(store.Document{"createdSlot": 1, "spentSlot": 1}))
+			body := store.Document{"createdSlot": 1, "spentSlot": 1, "epoch": w.Epoch, "targetSlot": target}
+			result, err := tx.Exec(ctx, `INSERT INTO market_resync_windows(chain,address,policy_id,body) VALUES('cardano',$1,$2,$3::jsonb) ON CONFLICT(chain,address,policy_id) DO UPDATE SET body=EXCLUDED.body WHERE COALESCE((market_resync_windows.body->>'epoch')::bigint,-1)<$4`, v.Address, w.Policy, store.JSON(body), w.Epoch)
 			if err != nil {
 				return err
 			}
-			_, err = queue.Enqueue(ctx, tx, "market-indexer", Work{Kind: "market-window", Policy: w.Policy, Address: v.Address, Venue: v.Venue, Stream: "created"}, "market-policy:"+w.Policy+":"+v.Address, 0)
+			if result.RowsAffected() == 0 {
+				continue
+			}
+			initialized = true
+			_, err = queue.Enqueue(ctx, tx, "market-indexer", Work{Kind: "market-window", Policy: w.Policy, Epoch: w.Epoch, Address: v.Address, Venue: v.Venue, Stream: "created"}, fmt.Sprintf("market-policy:%s:%s:%d", w.Policy, v.Address, w.Epoch), 0)
 			if err != nil {
 				return err
 			}
 		}
-		return nil
+		if !initialized {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `UPDATE collections SET body=body||'{"marketSyncStatus":"processing"}'::jsonb WHERE chain='cardano' AND policy_id=$1`, w.Policy)
+		return err
 	})
 }

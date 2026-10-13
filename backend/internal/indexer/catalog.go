@@ -82,7 +82,7 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 			if err := store.RefreshCollection(ctx, tx, w.Policy); err != nil {
 				return err
 			}
-			result, err := tx.Exec(ctx, `UPDATE collections SET assets_complete=true,last_synced_at=$3,body=(body-ARRAY['syncStatus','catalogWindow'])||jsonb_build_object('assetsComplete',true,'lastSyncedAt',$3::text) WHERE chain='cardano' AND policy_id=$1 AND COALESCE(catalog_epoch,0)=$2 AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$2 AND completed_at IS NULL) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND COALESCE(catalog_gap_parked,false)=false`, w.Policy, epoch, time.Now().UTC().Format(time.RFC3339))
+			result, err := tx.Exec(ctx, `UPDATE collections SET assets_complete=true,last_synced_at=$3,sync_status=CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN 'processing' ELSE NULL END,body=(body-ARRAY['syncStatus','catalogWindow'])||jsonb_build_object('assetsComplete',true,'lastSyncedAt',$3::text)||CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN '{"syncStatus":"processing"}'::jsonb ELSE '{}'::jsonb END WHERE chain='cardano' AND policy_id=$1 AND COALESCE(catalog_epoch,0)=$2 AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$2 AND completed_at IS NULL) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND COALESCE(catalog_gap_parked,false)=false`, w.Policy, epoch, time.Now().UTC().Format(time.RFC3339))
 			if err != nil {
 				return err
 			}
@@ -167,7 +167,7 @@ func (e *Engine) releasePolicy(ctx context.Context, tx pgx.Tx, policy string) er
 	return err
 }
 func (e *Engine) finishPolicyWindow(ctx context.Context, tx pgx.Tx, w Work) error {
-	result, err := tx.Exec(ctx, `UPDATE collections SET catalog_cursor_slot=GREATEST(COALESCE(catalog_cursor_slot,0),$2),catalog_window=NULL,sync_status=NULL,body=(body-ARRAY['catalogWindow','syncStatus'])||jsonb_build_object('catalogCursorSlot',GREATEST(COALESCE(catalog_cursor_slot,0),$2)) WHERE chain='cardano' AND policy_id=$1 AND COALESCE(catalog_epoch,0)=$3`, w.Policy, w.End, w.Epoch)
+	result, err := tx.Exec(ctx, `UPDATE collections SET catalog_cursor_slot=GREATEST(COALESCE(catalog_cursor_slot,0),$2),catalog_window=NULL,sync_status=CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN 'processing' ELSE NULL END,body=(body-ARRAY['catalogWindow','syncStatus'])||jsonb_build_object('catalogCursorSlot',GREATEST(COALESCE(catalog_cursor_slot,0),$2))||CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN '{"syncStatus":"processing"}'::jsonb ELSE '{}'::jsonb END WHERE chain='cardano' AND policy_id=$1 AND COALESCE(catalog_epoch,0)=$3`, w.Policy, w.End, w.Epoch)
 	if err != nil {
 		return err
 	}

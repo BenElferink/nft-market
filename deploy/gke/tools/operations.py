@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import URLError
 from env_file import read_env
 import resources
 
@@ -124,6 +126,62 @@ def secret(a):
 
 def wait_job(a,name):
     run(kc(a,'wait','--for=condition=complete','job/'+name,'-n','postgres','--timeout=600s'))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def public_json(url):
+    # The default HTTPS handler verifies the certificate and hostname. Refuse
+    # redirects and bound both time and bytes; never accept a Gateway HTML page.
+    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json'}),timeout=5) as response:
+        if response.status != 200 or response.headers.get_content_type() != 'application/json':
+            raise ValueError('Public API response is not successful JSON')
+        raw=response.read(1048577)
+        if len(raw)>1048576: raise ValueError('Public API response exceeds readiness bound')
+        body=json.loads(raw)
+        if not isinstance(body,dict): raise ValueError('Public API response must be an object')
+        return body
+
+
+def true_condition(conditions,kind,generation=None):
+    return any(c.get('type')==kind and c.get('status')=='True' and (generation is None or c.get('observedGeneration')==generation) for c in conditions)
+
+
+def public_ready(a):
+    objects=value(kc(a,'get','gateway,httproute,healthcheckpolicy','-n','public','-o','json'))['items']
+    selected={o['kind']:o for o in objects if o['metadata']['name']=='api'}
+    gateway,route,policy=(selected.get(kind,{}) for kind in ('Gateway','HTTPRoute','HealthCheckPolicy'))
+    if not true_condition(gateway.get('status',{}).get('conditions',[]),'Programmed',gateway.get('metadata',{}).get('generation')): return False
+    if not true_condition(policy.get('status',{}).get('conditions',[]),'Attached'): return False
+    parents=route.get('status',{}).get('parents',[])
+    generation=route.get('metadata',{}).get('generation')
+    if not any(p.get('controllerName')=='networking.gke.io/gateway' and p.get('parentRef',{}).get('name')=='api' and p.get('parentRef',{}).get('sectionName')=='https' and all(true_condition(p.get('conditions',[]),k,generation) for k in ('Accepted','ResolvedRefs','Reconciled')) for p in parents): return False
+    origin='https://'+a.api_host
+    if public_json(origin+'/health/ready').get('ok') is not True: return False
+    config=public_json(origin+'/config')
+    release=json.loads(a.contract_release) if a.contract_release else None
+    expected={'network':'mainnet','networkMagic':764824073,'apiOrigin':origin,'storefrontOrigin':'https://'+a.storefront_host,'release':release}
+    available=config.get('tradingAvailable')
+    # Installing scripts precedes the operator's registry initialization. A
+    # healthy deployment may correctly report trading unavailable until then.
+    return isinstance(available,bool) and (release is not None or available is False) and all(config.get(k)==v for k,v in expected.items())
+
+
+def wait_public_api(a,timeout=600):
+    deadline=time.monotonic()+timeout
+    print('Waiting for Gateway reconciliation and verified public HTTPS API readiness...')
+    while time.monotonic()<deadline:
+        try:
+            if public_ready(a):
+                print('Public HTTPS health and mainnet release configuration verified.')
+                return
+        except (ValueError,RuntimeError,OSError,KeyError,URLError):
+            pass
+        time.sleep(5)
+    raise ValueError('Public HTTPS API did not become ready; inspect Gateway, HTTPRoute and backend health before cutover')
 
 
 def migrate(a):
@@ -362,6 +420,7 @@ def main():
         for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
             if scope=='api' and command!='api' or scope=='indexers' and command=='api': continue
             run(kc(a,'rollout','status','deployment/'+command,'-n',ns,'--timeout=600s'))
+        if scope!='indexers': wait_public_api(a)
         print('Applied compatible immutable '+a.version+'; no SQL or data was reversed')
     elif c=='backup-check': backup_check(a)
     elif c=='restore-check': restore_check(a)
