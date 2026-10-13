@@ -30,6 +30,7 @@ function asConstr(data: Data.Data): Data.Constr | null {
 function collect(data: Data.Data): {
   ints: bigint[];
   payouts: bigint[];
+  ambiguous: boolean;
   addresses: string[];
   vkhs: string[];
 } {
@@ -37,6 +38,7 @@ function collect(data: Data.Data): {
   const payouts: bigint[] = [];
   const addresses: string[] = [];
   const vkhs: string[] = [];
+  let ambiguous = false;
   const seenAddr = new Set<string>();
   const seenVkh = new Set<string>();
 
@@ -80,14 +82,15 @@ function collect(data: Data.Data): {
     if (!body) return;
     const lovelaceFields = body.fields.filter(
       (field): field is bigint =>
-        typeof field === "bigint" && isLovelace(field),
+        typeof field === "bigint" && field > 0n && field <= MAX_LOVELACE,
     );
+    if (lovelaceFields.length > 1) ambiguous = true;
     if (lovelaceFields.length === 1) payouts.push(lovelaceFields[0]!);
     for (const field of body.fields) walk(field);
   };
 
   walk(data);
-  return { ints, payouts, addresses, vkhs };
+  return { ints, payouts, addresses, vkhs, ambiguous };
 }
 
 function sellerFrom(extracted: ReturnType<typeof collect>): string | undefined {
@@ -106,14 +109,14 @@ function sellerFrom(extracted: ReturnType<typeof collect>): string | undefined {
 
 export function marketDatumFromData(data: Data.Data): MarketDatum {
   const extracted = collect(data);
+  const positive = extracted.ints.filter((amount) => amount > 0n);
+  if (extracted.ambiguous || positive.length > 1 || positive.some((amount) => !isLovelace(amount))) {
+    throw new Error("Payout datum requires a pinned decoder for every payment leg.");
+  }
   const payouts = extracted.payouts.map((amount) => ({
     amount: amount.toString(),
   }));
-  const payoutSum = extracted.payouts.reduce((sum, amount) => sum + amount, 0n);
-  const fromInts = extracted.ints
-    .filter(isLovelace)
-    .sort((left, right) => (left < right ? 1 : -1))[0];
-  const amount = payoutSum > 0n ? payoutSum : fromInts;
+  const amount = positive[0];
   const seller = sellerFrom(extracted);
   const out: MarketDatum = {};
   if (amount != null) {

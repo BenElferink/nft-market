@@ -4,12 +4,14 @@ import { SiteHeader } from "@/components/site-header";
 import { FooterPro } from "@/components/pro-tag";
 import { SiteActions } from "@/components/wordmark";
 import { NAV } from "@/lib/nav";
+import { TradingStatus } from "@/components/trading-status";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <SiteHeader />
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
+        <TradingStatus />
         {children}
       </main>
       <footer className="border-t border-border bg-[var(--glass)] px-4 py-8 backdrop-blur-xl">

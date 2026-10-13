@@ -1,0 +1,62 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Data, KeyHash, PlutusV3, ScriptHash } from "@evolution-sdk/evolution";
+import { SERVICE_ADDRESS } from "@aggro/types";
+import type { ContractRelease } from "@aggro/api";
+import { paymentKeyHash, scriptAddressFromHash, verifyContractRelease } from "./scripts.ts";
+import { outputReference } from "./plutus-data.ts";
+import type { NetworkId } from "./network.ts";
+
+/** Offline compiler application. No seed is invented, reserved, signed or spent. */
+export function compileRelease(network: NetworkId, seed: string, id: string): ContractRelease {
+  const match = /^([a-f0-9]{64})#([0-9]+)$/.exec(seed);
+  if (!match || Number(match[2]) > 65535 || !/^[a-zA-Z0-9._-]{1,80}$/.test(id)) throw new Error("Supply an explicit release ID and valid operator-controlled seed outref.");
+  const work = mkdtempSync(join(tmpdir(), "aggro-release-"));
+  const blueprint = resolve(dirname(fileURLToPath(import.meta.url)), "../../contracts/plutus.json");
+  const scripts: ContractRelease["scripts"] = {} as ContractRelease["scripts"];
+  const service = KeyHash.toBytes(paymentKeyHash(SERVICE_ADDRESS));
+  function apply(name: "registry" | "ask" | "bid", params: Data.Data[]) {
+    let input = blueprint;
+    for (const [index, param] of params.entries()) {
+      const output = join(work, `${name}-${index}.json`);
+      execFileSync("aiken", ["blueprint", "apply", "--in", input, "--out", output, "--module", name, "--validator", name, Data.toCBORHex(param)], { stdio: "pipe" });
+      input = output;
+    }
+    const result = JSON.parse(readFileSync(input, "utf8")) as { validators: Array<{ title: string; compiledCode: string; hash: string; parameters?: unknown[] }> };
+    const row = result.validators.find(row => row.title === `${name}.${name}.spend`);
+    if (!row || row.parameters?.length || !/^(?:[a-f0-9]{2})+$/.test(row.compiledCode)) throw new Error(`Aiken did not fully apply ${name}`);
+    const script = new PlutusV3.PlutusV3({ bytes: new Uint8Array(Buffer.from(row.compiledCode, "hex")) });
+    const hash = ScriptHash.fromScript(script);
+    if (ScriptHash.toHex(hash) !== row.hash) throw new Error(`Aiken ${name} script hash mismatch`);
+    scripts[name] = { cbor: row.compiledCode, hash: row.hash, address: scriptAddressFromHash(hash, network), language: "PlutusV3" };
+    return new Uint8Array(Buffer.from(row.hash, "hex"));
+  }
+  try {
+    const registry = apply("registry", [service, outputReference({ txHash: match[1]!, index: Number(match[2]) })]);
+    const ask = apply("ask", [service, registry]);
+    apply("bid", [service, ask, registry]);
+    const release = { id, network, seed, blueprintSha256: createHash("sha256").update(readFileSync(blueprint)).digest("hex"), serviceAddress: SERVICE_ADDRESS, scripts };
+    verifyContractRelease(release, network);
+    return release;
+  } finally { rmSync(work, { recursive: true, force: true }); }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const options = Object.fromEntries(args.map((value, index) => value.startsWith("--") ? [value.slice(2), args[index + 1]] : []).filter(pair => pair.length));
+  const network = options.network as NetworkId;
+  if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --output packages/contracts/releases/mainnet.json");
+  const release = compileRelease(network, options.seed, options.id);
+  const output = resolve(options.output);
+  if (existsSync(output)) {
+    const previous = JSON.parse(readFileSync(output, "utf8"));
+    if (previous !== null && JSON.stringify(previous) !== JSON.stringify(release)) throw new Error("An immutable release already exists at this path; choose a new versioned path.");
+  }
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, JSON.stringify(release, null, 2) + "\n");
+  console.info(`Verified Aiken release ${release.id}; review and version ${output} before installing it in GKE and building Vercel.`);
+}

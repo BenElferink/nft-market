@@ -6,7 +6,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import { mediaSrc } from "@/lib/art";
+import { mediaSrc, thumbnailSrc } from "@/lib/art";
 
 export function imageLoadState(img: HTMLImageElement | null): "pending" | "ready" | "failed" {
   if (!img?.complete) return "pending";
@@ -26,17 +26,20 @@ export function MediaSkeleton({ className = "" }: { className?: string }) {
 type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
   src: string;
   alt: string;
+  thumbnail?: boolean;
 };
 
 export function MediaImage({
   src: rawSrc,
   alt,
   className = "",
+  thumbnail = false,
   onLoad,
   onError,
   ...rest
 }: MediaImageProps) {
-  const src = mediaSrc(rawSrc, rawSrc);
+  const original = mediaSrc(rawSrc, rawSrc);
+  const src = thumbnail ? thumbnailSrc(original) : original;
   const imgRef = useRef<HTMLImageElement>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);

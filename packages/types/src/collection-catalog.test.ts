@@ -39,7 +39,7 @@ describe("collectionHasAssets", () => {
 describe("isCatalogNft", () => {
   it("accepts quantity-1 NFTs and rejects tokens and CIP-68 reference rows", () => {
     expect(isCatalogNft({ assetName: "deadbeef", quantity: "1" })).toBe(true);
-    expect(isCatalogNft({ assetName: "deadbeef" })).toBe(true);
+    expect(isCatalogNft({ assetName: "deadbeef" })).toBe(false);
     expect(isCatalogNft({ assetName: "deadbeef", quantity: "1000" })).toBe(false);
     expect(isCatalogNft({ assetName: `${CIP67_LABEL.referenceNft}beef`, quantity: "1" })).toBe(false);
   });

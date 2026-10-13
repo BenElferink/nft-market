@@ -65,7 +65,7 @@ describe("MediaImage", () => {
     );
     expect(screen.getByRole("img", { name: "Stock" })).toHaveAttribute(
       "src",
-      "/api/art/aggro-chain?kind=token",
+      "/art/token.svg",
     );
   });
 

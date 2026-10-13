@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
-import { loadCollectionsByPolicyIds, loadWalletListings } from "@aggro/indexer";
+import { loadCollectionsByPolicyIds, loadWalletListings } from "@/lib/catalog-loaders";
 import { chainFromAddress, walletPath } from "@aggro/types";
 import { WalletDesk } from "@/components/wallet-desk";
 import { onDesk, requireUrlChain } from "@/lib/chain-route";

@@ -23,7 +23,7 @@ const aggro: Listing = {
   id: "a",
   venue: "aggro",
   utxo: { txHash: "bb", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "p".repeat(56),
     assetName: "02",
     unit: `${"p".repeat(56)}02`,
@@ -42,13 +42,14 @@ describe("FeeBreakdown", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Aggro service fee");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Seller 1% tax");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Transaction breakdown");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳202");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳204");
     expect(screen.getByText("₳200")).toBeInTheDocument();
     expect(screen.getByText("Aggro service fee").closest("li")).toHaveClass("text-muted");
     expect(screen.getByText("Seller").closest("li")).toHaveClass("text-muted");
     expect(breakdownLines(intent).rows.map((row) => row.label)).toEqual([
       "Seller",
       "Aggro service fee",
+      "ADA with your NFT",
     ]);
     expect(screen.getByTestId("tx-breakdown-total")).not.toHaveClass("text-muted");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("sale service");
@@ -63,8 +64,8 @@ describe("FeeBreakdown", () => {
       </AdaUsdProvider>,
     );
     const total = screen.getByTestId("tx-breakdown-total");
-    expect(total).toHaveTextContent("₳202");
-    expect(within(total).getByTestId("usd-hint")).toHaveTextContent("($101.00)");
+    expect(total).toHaveTextContent("₳204");
+    expect(within(total).getByTestId("usd-hint")).toHaveTextContent("($102.00)");
     expect(screen.getByText("Seller").closest("li")?.querySelector("[data-testid=usd-hint]")).toBeNull();
   });
 
@@ -72,7 +73,7 @@ describe("FeeBreakdown", () => {
     for (const intent of [buyIntent([aggro]), buyIntent([aggro], 0n, "addr_royalty")]) {
       const preview = breakdownLines(intent);
       expect(preview.rows.map((row) => row.label)).not.toContain("Collection royalties");
-      expect(preview.total).toBe(202_000_000n);
+      expect(preview.total).toBe(204_000_000n);
     }
   });
 
@@ -90,6 +91,7 @@ describe("FeeBreakdown", () => {
       "Seller",
       "Collection royalties",
       "Aggro service fee",
+      "ADA with your NFT",
     ]);
   });
 
@@ -133,16 +135,6 @@ describe("breakdown conservation", () => {
         500n,
         "addr_royalty",
       ),
-      buyIntent(
-        [{ ...aggro, venue: "cnftio", priceLovelace: "100000000" }],
-        500n,
-        "addr_royalty",
-      ),
-      buyIntent(
-        [aggro, { ...aggro, id: "escrow", venue: "flipr", priceLovelace: "100000000" }],
-        500n,
-        "addr_royalty",
-      ),
     ];
     for (const intent of cases) {
       const preview = breakdownLines(intent);
@@ -159,8 +151,9 @@ describe("breakdown conservation", () => {
       "Seller",
       "Collection royalties",
       "Aggro service fee",
+      "ADA with your NFT",
     ]);
-    expect(breakdownLines(intent).total).toBe(202_000_000n);
+    expect(breakdownLines(intent).total).toBe(204_000_000n);
   });
 
   it("adds a known network fee on top of the listing settlement", () => {
@@ -178,15 +171,16 @@ describe("breakdown conservation", () => {
       { label: "Seller", value: "₳83.6", side: "debit" },
       { label: "Collection royalties", value: "₳4.4", side: "debit" },
       { label: "Aggro service fee", value: "₳2", side: "debit" },
+      { label: "ADA with your NFT", value: "₳2", side: "debit" },
     ]);
-    expect(preview.total).toBe(90_000_000n);
+    expect(preview.total).toBe(92_000_000n);
   });
 
   it("combines seller and royalty rows for a cart-style preview", () => {
     const intent = buyIntent(
       [
         { ...aggro, priceLovelace: "88000000" },
-        { ...aggro, id: "r", venue: "cnftio", priceLovelace: "55000000", collectionPolicyId: "b".repeat(56) },
+        { ...aggro, id: "r", venue: "aggro", priceLovelace: "55000000", collectionPolicyId: "b".repeat(56) },
       ],
       (item) =>
         item.collectionPolicyId === aggro.collectionPolicyId
@@ -195,12 +189,13 @@ describe("breakdown conservation", () => {
     );
     const preview = breakdownLines(intent, undefined, { combine: true });
     expect(preview.rows).toEqual([
-      { label: "Sellers", value: "₳138.6", side: "debit" },
-      { label: "Collections royalties", value: "₳4.4", side: "debit" },
+      { label: "Sellers", value: "₳137.5", side: "debit" },
+      { label: "Collections royalties", value: "₳5.5", side: "debit" },
       { label: "Aggro service fee", value: "₳10", side: "debit" },
+      { label: "ADA with your NFT", value: "₳4", side: "debit" },
     ]);
     expect(preview.total).toBe(payoutSum(intent.payouts));
-    expect(preview.total).toBe(153_000_000n);
+    expect(preview.total).toBe(157_000_000n);
   });
 
   it("charges 10 ADA once for two Aggro listings", () => {
@@ -212,7 +207,7 @@ describe("breakdown conservation", () => {
     const service = breakdownLines(intent).rows.filter((row) => row.label === "Aggro service fee");
     expect(service).toEqual([{ label: "Aggro service fee", value: "₳10", side: "debit" }]);
     expect(breakdownLines(intent).total).toBe(payoutSum(intent.payouts));
-    expect(payoutSum(intent.payouts)).toBe(300_000_000n + BULK_TX_SERVICE_FEE);
+    expect(payoutSum(intent.payouts)).toBe(304_000_000n + BULK_TX_SERVICE_FEE);
   });
 
   it("list intents show the ask as info and charge 2 ADA for one asset and 10 ADA for bulk", () => {
@@ -269,13 +264,11 @@ describe("breakdown conservation", () => {
     const update = breakdownLines(updatePriceIntent(aggro, "88000000"));
     expect(update.rows[0]).toEqual({ label: "New ask", value: "₳88", side: "info" });
     expect(update.total).toBe(TX_SERVICE_FEE);
-    const migrate = breakdownLines(migrateIntent({ ...aggro, venue: "cnftio" }));
-    expect(migrate.rows.map((row) => row.label)).toEqual(["Ask", "Aggro service fee"]);
-    expect(migrate.total).toBe(TX_SERVICE_FEE);
+    expect(() => migrateIntent({ ...aggro, venue: "cnftio" })).toThrow(/not available/);
   });
 
   it("does not show contract notes in the checkout breakdown", () => {
-    const foreign = { ...aggro, venue: "cnftio" as const };
+    const foreign = { ...aggro, venue: "aggro" as const };
     const intent = buyIntent(
       [
         { ...foreign, id: "1", seller: "s1" },
@@ -291,7 +284,7 @@ describe("breakdown conservation", () => {
 
   it("formats checkout amounts with the intent chain symbol", () => {
     const intent = buyIntent([{ ...aggro, chain: "midnight" }], 0n, "addr_royalty");
-    expect(breakdownLines(intent).rows.map((row) => row.value)).toEqual(["◆200", "◆2"]);
+    expect(breakdownLines(intent).rows.map((row) => row.value)).toEqual(["◆200", "◆2", "◆2"]);
     expect(breakdownLines(buyIntent([{ ...aggro, chain: "midnight" }])).rows[0]?.value).toBe("◆200");
   });
 });

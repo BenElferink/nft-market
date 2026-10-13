@@ -18,10 +18,7 @@ describe("AssetOwner", () => {
   it("shows the indexed seller stake, then replaces it with the live holder stake", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ address: live, stakeAddress: "stake1u9liveholder000000000000000000000000000000000000000000" }),
-      }),
+      vi.fn().mockImplementation(async () => new Response(JSON.stringify({ address: live, stakeAddress: "stake1u9liveholder000000000000000000000000000000000000000000" }), { headers: { "content-type": "application/json" } })),
     );
     render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
     expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", stakeAddressFrom(owner));
@@ -31,5 +28,17 @@ describe("AssetOwner", () => {
         "stake1u9liveholder000000000000000000000000000000000000000000",
       ),
     );
+  });
+
+  it("uses the new indexed fallback when switching assets and the new live lookup fails", async () => {
+    const fetcher = vi.fn()
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ address: live, stakeAddress: "stake1previous-holder" }), { headers: { "content-type": "application/json" } }))
+      .mockImplementationOnce(async () => new Response('{"error":"Holder lookup unavailable."}', { status: 503, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const { rerender } = render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
+    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", "stake1previous-holder"));
+    rerender(<AssetOwner chain="cardano" unit={`${"b".repeat(56)}02`} fallback={owner} />);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", stakeAddressFrom(owner)));
   });
 });

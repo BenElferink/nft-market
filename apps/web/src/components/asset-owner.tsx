@@ -1,5 +1,6 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useState } from "react";
 import type { ChainId } from "@aggro/types";
 import { TruncatedAddress } from "@/components/truncated-address";
@@ -19,18 +20,14 @@ export function AssetOwner({
   unit: string;
   fallback?: string;
 }) {
-  const [live, setLive] = useState<LiveHolder | null>(null);
+  const [live, setLive] = useState<{key: string; holder: LiveHolder} | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void fetch(`/api/asset/${chain}/${unit}/owner`)
-      .then(async (res) => (res.ok ? ((await res.json()) as Partial<LiveHolder>) : null))
+    void publicAPI.owner({ path: { chain, unit } })
       .then((body) => {
         if (cancelled || !body?.address) return;
-        setLive({
-          address: body.address,
-          stakeAddress: body.stakeAddress ?? null,
-        });
+        setLive({ key: `${chain}:${unit}`, holder: { address: body.address, stakeAddress: body.stakeAddress ?? null } });
       })
       .catch(() => {
         // Keep the indexed seller until a live holder is known.
@@ -40,8 +37,9 @@ export function AssetOwner({
     };
   }, [chain, unit]);
 
-  const address = live?.address ?? fallback;
-  const stake = live ? live.stakeAddress : address ? stakeAddressFrom(address) : null;
+  const current = live?.key === `${chain}:${unit}` ? live.holder : null;
+  const address = current?.address ?? fallback;
+  const stake = current ? current.stakeAddress : address ? stakeAddressFrom(address) : null;
   if (!stake) return null;
 
   return (

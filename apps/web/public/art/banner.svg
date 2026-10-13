@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 640" width="1600" height="640" role="img" aria-label="No image available">
+  <circle cx="800" cy="320" r="192" fill="#727984" opacity="0.06" />
+  <path d="M697.86 209.79H880.64L934.4 263.55V397.95Q934.4 430.21 902.14 430.21H697.86Q665.6 430.21 665.6 397.95V242.05Q665.6 209.79 697.86 209.79Z" fill="#727984" opacity="0.08" />
+  <path d="M880.64 209.79L934.4 263.55L880.64 263.55Z" fill="#727984" opacity="0.14" />
+  <path d="M700.54 386.12L748.93 320L786.56 350.86L837.63 297.96L899.46 386.12Z" fill="#727984" opacity="0.1" />
+  <g fill="none" stroke="#727984" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.8" opacity="0.62">
+    <path d="M697.86 209.79H880.64L934.4 263.55V397.95Q934.4 430.21 902.14 430.21H697.86Q665.6 430.21 665.6 397.95V242.05Q665.6 209.79 697.86 209.79Z" />
+    <path d="M880.64 209.79L934.4 263.55L880.64 263.55Z" />
+    <path d="M700.54 386.12L748.93 320L786.56 350.86L837.63 297.96L899.46 386.12Z" />
+    <circle cx="754.3" cy="284.73" r="18.82" />
+  </g>
+</svg>

@@ -21,7 +21,7 @@ export function collectionHasIndexedAssets(
 
 /** Catalog-visible NFT (quantity 1, not a CIP-68 reference row). */
 export function isCatalogNft(asset: Pick<AssetRef, "quantity" | "assetName">): boolean {
-  return assetKindFromQuantity(asset.quantity) === "nft" && cip67Label(asset.assetName) !== 100;
+  return assetKindFromQuantity(asset.quantity) === "nft" && ![100, 333].includes(cip67Label(asset.assetName) ?? -1);
 }
 
 /** A collection appears in the public catalog once it has indexed catalog NFTs. */

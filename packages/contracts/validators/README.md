@@ -1,5 +1,5 @@
-# cip68 validator
+# Compiled validator scope
 
-This script still compiles with the rest of the Aiken package so `plutus.json` stays complete.
+Only Ask, Bid, and registry are in production scope and compiled into `plutus.json`. Crafted handler contexts live in `validator_context.test.ak` and do not add a validator to the blueprint.
 
-**Out of product scope.** Aggro is buy/sell market only. There is no mint, burn, or CIP-68 metadata UI, env, or transaction builder for this validator.
+The historical CIP-68 validator is archived at `../archive/cip68.ak`; no mint, burn, or CIP-68 metadata transaction builder is supported.

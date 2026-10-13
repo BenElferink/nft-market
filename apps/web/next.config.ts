@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@aggro/types", "@aggro/tx", "@aggro/adapters", "@aggro/indexer"],
-  serverExternalPackages: ["@evolution-sdk/evolution", "pg"],
+  images: { remotePatterns: [{ protocol: "https", hostname: "gateway.pinata.cloud", pathname: "/ipfs/**" }], qualities: [75] },
+  transpilePackages: ["@aggro/types", "@aggro/tx", "@aggro/api"],
   allowedDevOrigins: ["127.0.0.1"],
   async headers() {
     return [

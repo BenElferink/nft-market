@@ -1,3 +1,5 @@
+import type { Validation } from "@aggro/api";
+import { publicAPI } from "./public-api";
 import { CHAIN_LABEL, CONNECTOR_FOR_CHAIN, resolveChain, type TxIntent } from "@aggro/types";
 import {
   cip30CanSignIntent,
@@ -19,6 +21,7 @@ export type Cip30SignApi = {
 };
 
 export type SubmitHooks = {
+  validateUnsigned?: (input: ValidationInput) => Promise<Validation>;
   buildUnsigned?: (input: {
     intent: TxIntent;
     changeAddress: string;
@@ -28,41 +31,36 @@ export type SubmitHooks = {
   submitSigned?: (input: {
     unsignedCbor: string;
     witnessCbor: string;
+    request: ValidationInput;
   }) => Promise<{ hash: string }>;
 };
 
-async function defaultBuild(input: {
-  intent: TxIntent;
-  changeAddress: string;
-  addresses: string[];
-  stakeAddress?: string | null;
-}): Promise<{ cbor: string; hash?: string }> {
-  const res = await fetch("/api/tx/build", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  const body = (await res.json().catch(() => ({}))) as { cbor?: string; hash?: string; error?: string };
-  if (!res.ok || !body.cbor) {
-    throw new Error(body.error || `Could not build the ${input.intent.kind} transaction.`);
-  }
-  return { cbor: body.cbor, hash: body.hash };
+type ValidationInput = { cbor: string; bodyHash: string; intent: TxIntent; wallet: { changeAddress: string; addresses: string[]; stakeAddress?: string | null } };
+
+async function defaultBuild(input: { intent: TxIntent; changeAddress: string; addresses: string[]; stakeAddress?: string | null }) {
+  return (await import("./browser-tx")).buildBrowserTransaction(input);
+}
+async function defaultSubmit(input: { unsignedCbor: string; witnessCbor: string; request: ValidationInput }) {
+  const row = await publicAPI.submitTransaction({ body: { ...input.request, witnesses: input.witnessCbor } });
+  if (row.txHash !== input.request.bodyHash) throw new Error("Submitted transaction body hash changed.");
+  return { hash: row.txHash };
 }
 
-async function defaultSubmit(input: {
-  unsignedCbor: string;
-  witnessCbor: string;
-}): Promise<{ hash: string; cbor?: string }> {
-  const res = await fetch("/api/tx/submit", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  const body = (await res.json().catch(() => ({}))) as { hash?: string; cbor?: string; error?: string };
-  if (!res.ok || !body.hash) {
-    throw new Error(body.error || "The network rejected the transaction.");
+/** Check the server's independently resolved amounts before opening CIP-30. */
+function assertConfirmation(intent: TxIntent, builtHash: string, result: Validation) {
+  if (!/^[a-f0-9]{64}$/.test(builtHash) || result.bodyHash !== builtHash) throw new Error("Validated transaction body hash differs from the browser transaction.");
+  if (!/^[0-9]+$/.test(result.expiresAtSlot) || !result.requiredKeys.length) throw new Error("Invalid transaction validation context.");
+  const shown = (...labels: string[]) => intent.payouts.reduce((sum, row) => sum + (row.label && labels.includes(row.label) ? BigInt(row.lovelace) : 0n), 0n);
+  const check = (field: keyof Validation["confirmation"], ...labels: string[]) => {
+    if (BigInt(result.confirmation[field]) !== shown(...labels)) throw new Error("Validated confirmation amounts changed. Refresh and confirm again.");
+  };
+  check("serviceLovelace", "Aggro service fee");
+  if (["buy", "accept-offer", "offer"].includes(intent.kind)) {
+    check("sellerLovelace", "Seller", "Sellers"); check("royaltyLovelace", "Collection royalties", "Collections royalties");
   }
-  return { hash: body.hash, cbor: body.cbor };
+  if (intent.kind === "buy") check("nftDepositLovelace", "ADA with your NFT");
+  if (["list", "unlist", "update-price"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
+  if (["cancel-offer", "reject-offer"].includes(intent.kind)) check("bidLovelace", "Returned to you", "Returned to offeror");
 }
 
 function shortHash(hash: string): string {
@@ -116,10 +114,17 @@ export async function evaluateSubmit(opts: {
         message: "The connected wallet cannot sign this transaction. Reconnect and try again.",
       };
     }
+    if (!built.hash) throw new Error("The browser builder did not return a transaction body hash.");
+    const request: ValidationInput = { cbor: built.cbor, bodyHash: built.hash, intent: opts.intent, wallet: {
+      changeAddress, addresses: opts.addresses?.length ? opts.addresses : [changeAddress], stakeAddress: opts.stakeAddress,
+    } };
+    const validation = await (opts.hooks?.validateUnsigned ?? (input => publicAPI.validateTransaction({ body: input })))(request);
+    assertConfirmation(opts.intent, built.hash, validation);
     const witness = await opts.walletApi.signTx(built.cbor, true);
     const submitted = await (opts.hooks?.submitSigned ?? defaultSubmit)({
       unsignedCbor: built.cbor,
       witnessCbor: witness,
+      request,
     });
     return {
       status: "ok",

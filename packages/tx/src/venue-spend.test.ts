@@ -16,7 +16,7 @@ import {
 } from "./plutus-data.ts";
 import {
   listingFieldsFrom,
-  scriptFromBlockfrostCbor,
+  scriptFromCbor,
   venueRedeemer,
   venueSpendConfig,
 } from "./venue-spend.ts";
@@ -87,7 +87,7 @@ describe("venue spend profiles", () => {
   });
 
   it("wraps Blockfrost script CBOR in the matching Plutus version", () => {
-    const v2 = scriptFromBlockfrostCbor("5910f30100003323");
+    const v2 = scriptFromCbor("5910f30100003323", "plutusV2");
     expect(v2._tag).toBe("PlutusV2");
   });
 });

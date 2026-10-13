@@ -1,0 +1,801 @@
+package indexer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/queue"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5"
+	"math/big"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
+	if err := e.DB.RefreshHome(ctx); err != nil {
+		return err
+	}
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		for _, v := range e.Watch() {
+			state := store.Document{"createdSlot": 1, "spentSlot": 1, "createdSpan": WindowSpan, "spentSpan": WindowSpan}
+			_, err := tx.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano',$1,$2::jsonb) ON CONFLICT DO NOTHING`, v.Address, store.JSON(state))
+			if err != nil {
+				return err
+			}
+		}
+		var active int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM discover_addresses WHERE chain='cardano' AND COALESCE((body->>'leaseUntil')::bigint,0)>$1`, time.Now().UnixMilli()).Scan(&active)
+		if err != nil {
+			return err
+		}
+		capacity := max(0, 2-active)
+		if capacity == 0 {
+			return nil
+		}
+		rows, err := tx.Query(ctx, `SELECT address,body FROM discover_addresses WHERE chain='cardano' AND COALESCE((body->>'leaseUntil')::bigint,0)<=$1 ORDER BY COALESCE((body->>'lastStepAt')::bigint,0),address LIMIT $2 FOR UPDATE SKIP LOCKED`, time.Now().UnixMilli(), capacity)
+		if err != nil {
+			return err
+		}
+		type candidate struct {
+			address string
+			body    store.Document
+		}
+		chosen := []candidate{}
+		for rows.Next() {
+			var c candidate
+			if err = rows.Scan(&c.address, &c.body); err != nil {
+				rows.Close()
+				return err
+			}
+			chosen = append(chosen, c)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, c := range chosen {
+			stream := "created"
+			if store.Number(c.body, "createdSlot") > store.Number(c.body, "spentSlot") {
+				stream = "spent"
+			}
+			venue := ""
+			for _, v := range e.Watch() {
+				if v.Address == c.address {
+					venue = v.Venue
+					break
+				}
+			}
+			if venue == "" {
+				continue
+			}
+			_, err = tx.Exec(ctx, `UPDATE discover_addresses SET body=body||jsonb_build_object('leaseUntil',$2::bigint,'lastStepAt',$3::bigint) WHERE chain='cardano' AND address=$1`, c.address, time.Now().Add(3*time.Minute).UnixMilli(), time.Now().UnixMilli())
+			if err != nil {
+				return err
+			}
+			_, err = queue.Enqueue(ctx, tx, "market-indexer", Work{Kind: "market-window", Address: c.address, Venue: venue, Stream: stream}, "market:"+c.address, 0)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+func (e *Engine) marketState(ctx context.Context, w Work) (store.Document, error) {
+	if w.Policy != "" {
+		return e.DB.Document(ctx, `SELECT body FROM market_resync_windows WHERE chain='cardano' AND address=$1 AND policy_id=$2`, w.Address, w.Policy)
+	}
+	return e.DB.Document(ctx, `SELECT body FROM discover_addresses WHERE chain='cardano' AND address=$1`, w.Address)
+}
+func (e *Engine) updateMarket(ctx context.Context, tx pgx.Tx, w Work, fields store.Document) error {
+	var err error
+	if w.Policy != "" {
+		_, err = tx.Exec(ctx, `UPDATE market_resync_windows SET body=body||$3::jsonb WHERE chain='cardano' AND address=$1 AND policy_id=$2`, w.Address, w.Policy, store.JSON(fields))
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE discover_addresses SET body=body||$2::jsonb WHERE chain='cardano' AND address=$1`, w.Address, store.JSON(fields))
+	}
+	return err
+}
+func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
+	if w.Stream != "created" && w.Stream != "spent" {
+		return errors.New("invalid market stream")
+	}
+	state, err := e.marketState(ctx, w)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		return errors.New("missing market state")
+	}
+	if existing := store.String(state, w.Stream+"Window"); existing != "" {
+		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
+	}
+	start := max(1, store.Number(state, w.Stream+"Slot"))
+	span := store.Number(state, w.Stream+"Span")
+	if span <= 0 {
+		span = WindowSpan
+	}
+	tip, err := e.Provider.Tip(ctx)
+	if err != nil {
+		return err
+	}
+	end := min(start+span, tip-StabilitySlots)
+	if end <= start {
+		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.updateMarket(ctx, tx, w, store.Document{"leaseUntil": 0}) })
+	}
+	q := url.Values{}
+	if w.Stream == "created" {
+		q.Set("created_after", strconv.FormatInt(start, 10))
+		q.Set("created_before", strconv.FormatInt(end, 10))
+	} else {
+		q.Set("spent", "")
+		q.Set("spent_after", strconv.FormatInt(start, 10))
+		q.Set("spent_before", strconv.FormatInt(end, 10))
+	}
+	rows, err := e.Provider.Matches(ctx, w.Address, q)
+	if err != nil {
+		return err
+	}
+	if w.Stream == "spent" {
+		for _, m := range rows {
+			if m.Spent == nil || m.Spent.Slot <= 0 || !cardano.Hash.MatchString(m.Spent.TxHash) {
+				return errors.New("spent probe lacks a confirmed transaction and slot")
+			}
+		}
+	}
+	items := []Work{}
+	seen := map[string]bool{}
+	for i := range rows {
+		m := rows[i]
+		if w.Policy != "" {
+			has := false
+			for unit := range m.Value.Assets {
+				if strings.HasPrefix(strings.ReplaceAll(unit, ".", ""), w.Policy) {
+					has = true
+				}
+			}
+			if !has {
+				continue
+			}
+		}
+		key := m.UTxO().Ref.String()
+		kind := "scan-output"
+		txHash := ""
+		if w.Stream == "spent" {
+			kind = "spend-tx"
+			txHash = m.Spent.TxHash
+			key = txHash
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		items = append(items, Work{Kind: kind, Address: w.Address, Venue: w.Venue, Policy: w.Policy, Stream: w.Stream, Match: &m, Item: key, TxHash: txHash, Slot: m.UTxO().CreatedSlot})
+	}
+	window := windowID("market-"+w.Stream, w.Address+":"+w.Policy, start, end, 0)
+	w.Window = window
+	w.Start = start
+	w.End = end
+	w.Slot = span
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,start_slot,end_slot,pending,body,completed_at) VALUES($1,'market',$2,$3,$4,$5,$6::jsonb,CASE WHEN $5=0 THEN now() ELSE NULL END) ON CONFLICT DO NOTHING`, window, w.Address, start, end, len(items), store.JSON(w))
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			w.Slot = min(span*2, MaximumMarketSpan)
+			return e.finishMarketWindow(ctx, tx, w)
+		}
+		if err = e.updateMarket(ctx, tx, w, store.Document{w.Stream + "Window": window, "leaseUntil": time.Now().Add(3 * time.Minute).UnixMilli()}); err != nil {
+			return err
+		}
+		for _, item := range items {
+			item.Window = window
+			_, err = queue.Enqueue(ctx, tx, "market-indexer-item", item, "market-item:"+window+":"+item.Item, 0)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+func (e *Engine) finishMarketWindow(ctx context.Context, tx pgx.Tx, w Work) error {
+	span := w.Slot
+	if span <= 0 {
+		span = WindowSpan
+	}
+	if err := e.updateMarket(ctx, tx, w, store.Document{w.Stream + "Slot": w.End, w.Stream + "Window": "", w.Stream + "Span": span, "leaseUntil": 0, "lastStepAt": time.Now().UnixMilli()}); err != nil {
+		return err
+	}
+	if w.Policy != "" {
+		next := w
+		next.Window = ""
+		next.Kind = "market-window"
+		if w.Stream == "created" {
+			next.Stream = "spent"
+		}
+		_, err := queue.Enqueue(ctx, tx, "market-indexer", next, "resync-next:"+w.Window, 0)
+		return err
+	}
+	return nil
+}
+func (e *Engine) completeMarket(ctx context.Context, tx pgx.Tx, w Work) error {
+	if w.Window == "" {
+		return nil
+	}
+	finished, err := queue.CompleteWindow(ctx, tx, w.Window, w.Item)
+	if err != nil {
+		return err
+	}
+	if !finished {
+		return nil
+	}
+	var raw []byte
+	if err = tx.QueryRow(ctx, `SELECT body FROM work_windows WHERE id=$1`, w.Window).Scan(&raw); err != nil {
+		return err
+	}
+	var parent Work
+	if err = json.Unmarshal(raw, &parent); err != nil {
+		return err
+	}
+	parent.Slot = WindowSpan
+	return e.finishMarketWindow(ctx, tx, parent)
+}
+func SlotTime(slot int64, network string) time.Time {
+	base, offset := int64(1596059091), int64(4492800)
+	if network == "preprod" {
+		base, offset = 1654041600, 0
+	} else if network == "preview" {
+		base, offset = 1666656000, 0
+	}
+	return time.Unix(base+slot-offset, 0).UTC()
+}
+func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (store.Document, store.Document, error) {
+	u := m.UTxO()
+	if u.Datum == nil && u.DatumHash != "" {
+		d, err := e.Provider.Datum(ctx, u.DatumHash)
+		if err != nil {
+			return nil, nil, err
+		}
+		u.Datum = d
+	}
+	listing, offer, err := cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network)
+	if err != nil {
+		return nil, nil, err
+	}
+	if listing != nil {
+		listing["listedAt"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).Format(time.RFC3339)
+		listing["listedAtMs"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).UnixMilli()
+		listing["sellerStake"] = cardano.Stake(store.String(listing, "seller"))
+		a := mapOf(listing["asset"])
+		meta, err := e.DB.Asset(ctx, store.String(a, "unit"))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, k := range []string{"name", "image", "files", "description", "traits"} {
+			if v := meta[k]; v != nil {
+				listing[k] = v
+			}
+		}
+	}
+	if offer != nil {
+		offer["createdAtSlot"] = u.CreatedSlot
+		offer["postedAt"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).Format(time.RFC3339)
+	}
+	return listing, offer, nil
+}
+func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
+	if w.Match == nil {
+		return errors.New("missing market output")
+	}
+	m := *w.Match
+	if r := e.Provider.Config.Public.Release; r != nil && w.Address == r.Scripts["registry"].Address {
+		return e.registryOutput(ctx, j, w)
+	}
+	listing, offer, err := e.decoded(ctx, m, w.Venue)
+	if err != nil {
+		return err
+	}
+	live, err := e.Provider.ByRef(ctx, []cardano.Ref{m.UTxO().Ref})
+	if err != nil {
+		return err
+	}
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if len(live) > 0 {
+			if listing != nil {
+				if err = store.EnsureCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
+					return err
+				}
+				if err = store.UpsertListing(ctx, tx, listing, w.Window); err != nil {
+					return err
+				}
+				if err = e.openEvent(ctx, tx, listing, "list"); err != nil {
+					return err
+				}
+				if err = store.RefreshCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
+					return err
+				}
+			}
+			if offer != nil {
+				if err = store.EnsureCollection(ctx, tx, store.String(offer, "policyId")); err != nil {
+					return err
+				}
+				if err = store.UpsertOffer(ctx, tx, offer, w.Window); err != nil {
+					return err
+				}
+				if err = e.openEvent(ctx, tx, offer, "bid"); err != nil {
+					return err
+				}
+				if err = store.RefreshCollection(ctx, tx, store.String(offer, "policyId")); err != nil {
+					return err
+				}
+			}
+		}
+		return e.completeMarket(ctx, tx, w)
+	})
+}
+func (e *Engine) openEvent(ctx context.Context, tx pgx.Tx, d store.Document, kind string) error {
+	var event store.Document
+	if kind == "bid" {
+		event = bidEvent(d, store.String(d, "postedAt"))
+	} else {
+		event = listingEvent(d, store.String(d, "listedAt"))
+	}
+	if event == nil {
+		return nil
+	}
+	return PersistEvent(ctx, tx, event)
+}
+func PersistEvent(ctx context.Context, q store.Querier, d store.Document) error {
+	if store.Number(d, "atMs") == 0 {
+		if at, err := time.Parse(time.RFC3339Nano, store.String(d, "at")); err == nil {
+			d["atMs"] = at.UnixMilli()
+		}
+	}
+	_, err := q.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body) VALUES('cardano',$1,$2,NULLIF($3,''),$4,$5,$6::jsonb) ON CONFLICT(chain,id) DO UPDATE SET at_ms=EXCLUDED.at_ms,body=EXCLUDED.body`, d["id"], d["policyId"], d["unit"], store.Number(d, "atMs"), d["kind"], store.JSON(d))
+	return err
+}
+func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error {
+	u := w.Match.UTxO()
+	release := e.Provider.Config.Public.Release
+	if release == nil {
+		return errors.New("registry release unavailable")
+	}
+	if u.Datum == nil && u.DatumHash != "" {
+		var err error
+		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
+		if err != nil {
+			return err
+		}
+	}
+	r, err := cardano.DecodeRegistry(u.Datum)
+	if err != nil {
+		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
+	}
+	if u.Quantity(release.Scripts["registry"].Hash+r.Policy).String() != "1" {
+		return errors.New("registry record lacks its authenticated policy token")
+	}
+	live, err := e.Provider.ByUnit(ctx, release.Scripts["registry"].Hash+r.Policy)
+	if err != nil {
+		return err
+	}
+	if len(live) != 1 || live[0].Address != release.Scripts["registry"].Address || live[0].Quantity(release.Scripts["registry"].Hash+r.Policy).String() != "1" {
+		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
+	}
+	u = live[0]
+	if u.Datum == nil && u.DatumHash != "" {
+		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
+		if err != nil {
+			return err
+		}
+	}
+	r, err = cardano.DecodeRegistry(u.Datum)
+	if err != nil {
+		return err
+	}
+	owner, err := cardano.FromKeys(r.Owner, r.Stake, release.Network)
+	if err != nil {
+		return err
+	}
+	stake := cardano.Stake(owner)
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if err = store.EnsureCollection(ctx, tx, r.Policy); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE collections SET owner_address=$2,owner_stake_key=$3,royalty_bps=$4,body=body||jsonb_build_object('ownerAddress',$2::text,'ownerStakeKey',$3::text,'royaltyBps',$4::bigint) WHERE chain='cardano' AND policy_id=$1`, r.Policy, owner, stake, r.RoyaltyBPS)
+		if err != nil {
+			return err
+		}
+		return e.completeMarket(ctx, tx, w)
+	})
+}
+
+type TxOutput struct {
+	Address  string
+	Lovelace *big.Int
+	Units    []string
+}
+
+func SameWallet(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	return cardano.Enterprise(a) != "" && cardano.Enterprise(a) == cardano.Enterprise(b)
+}
+func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
+	if !cardano.Hash.MatchString(w.TxHash) || w.Match == nil || w.Match.Spent == nil {
+		return errors.New("missing spend proof")
+	}
+	outputs := []TxOutput{}
+	createdListings, createdOffers := []store.Document{}, []store.Document{}
+	produced, err := e.Provider.Matches(ctx, "*@"+w.TxHash, url.Values{})
+	if err != nil {
+		return err
+	}
+	if len(produced) == 0 {
+		return errors.New("transaction outputs unavailable from Kupo")
+	}
+	for _, m := range produced {
+		if m.TxHash != w.TxHash {
+			return errors.New("mismatched transaction output proof")
+		}
+		u := m.UTxO()
+		coins, ok := new(big.Int).SetString(u.Lovelace, 10)
+		if !ok {
+			return errors.New("invalid output coins")
+		}
+		units := []string{}
+		for _, a := range u.Assets {
+			if positiveAmount(a.Quantity) {
+				units = append(units, a.Unit)
+			}
+		}
+		outputs = append(outputs, TxOutput{u.Address, coins, units})
+		for _, v := range e.Watch() {
+			if v.Address == u.Address {
+				l, o, err := e.decoded(ctx, m, v.Venue)
+				if err != nil {
+					return err
+				}
+				if l != nil {
+					createdListings = append(createdListings, l)
+				}
+				if o != nil {
+					createdOffers = append(createdOffers, o)
+				}
+			}
+		}
+	}
+	// Deduplication is per transaction, so hydrate every watched spent input from
+	// the bounded slot before reconciling. This works with an empty book database.
+	listings, offers := []store.Document{}, []store.Document{}
+	seen := map[string]bool{}
+	for _, venue := range e.Watch() {
+		rows, err := e.Provider.Matches(ctx, venue.Address, url.Values{"spent": {""}, "spent_after": {strconv.FormatInt(w.Match.Spent.Slot-1, 10)}, "spent_before": {strconv.FormatInt(w.Match.Spent.Slot, 10)}})
+		if err != nil {
+			return err
+		}
+		for _, m := range rows {
+			if m.Spent == nil || m.Spent.TxHash != w.TxHash || m.Spent.Slot != w.Match.Spent.Slot {
+				continue
+			}
+			id := fmt.Sprintf("%s#%d", m.TxHash, m.Index)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			l, o, err := e.decoded(ctx, m, venue.Venue)
+			if err != nil {
+				return err
+			}
+			if l != nil {
+				l["postedAt"] = l["listedAt"]
+				listings = append(listings, l)
+			}
+			if o != nil {
+				offers = append(offers, o)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return errors.New("spent inputs unavailable from Kupo")
+	}
+	at := SlotTime(w.Match.Spent.Slot, e.Provider.Config.Public.Network)
+	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch())
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		policies := map[string]bool{}
+		for _, d := range listings {
+			policies[store.String(d, "collectionPolicyId")] = true
+		}
+		for _, d := range offers {
+			policies[store.String(d, "policyId")] = true
+		}
+		for _, event := range events {
+			if err = PersistEvent(ctx, tx, event); err != nil {
+				return err
+			}
+			if event["kind"] == "sale" || event["kind"] == "accept" {
+				unit := store.String(event, "unit")
+				if unit == "" {
+					continue
+				}
+				sale := store.Document{"id": "sale:" + w.TxHash + ":" + unit, "venue": event["venue"], "chain": "cardano", "asset": store.Document{"policyId": unit[:56], "assetName": unit[56:], "unit": unit, "quantity": "1"}, "name": event["name"], "image": event["image"], "priceLovelace": event["amountLovelace"], "collectionPolicyId": unit[:56], "soldAt": at.Format(time.RFC3339), "soldAtMs": at.UnixMilli()}
+				_, err = tx.Exec(ctx, `INSERT INTO sales(chain,id,collection_policy_id,unit,sold_at_ms,price_lovelace,body) VALUES('cardano',$1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(chain,id) DO UPDATE SET price_lovelace=EXCLUDED.price_lovelace,body=EXCLUDED.body`, sale["id"], unit[:56], unit, at.UnixMilli(), sale["priceLovelace"], store.JSON(sale))
+				if err != nil {
+					return err
+				}
+				policies[unit[:56]] = true
+			}
+		}
+		for id := range seen {
+			if _, err = tx.Exec(ctx, `INSERT INTO spent_market_outputs(outref,spend_tx,spent_slot) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, id, w.TxHash, w.Match.Spent.Slot); err != nil {
+				return err
+			}
+		}
+		for _, d := range listings {
+			if _, err = tx.Exec(ctx, `DELETE FROM listings WHERE chain='cardano' AND id=$1`, d["id"]); err != nil {
+				return err
+			}
+		}
+		for _, d := range offers {
+			if _, err = tx.Exec(ctx, `DELETE FROM offers WHERE chain='cardano' AND id=$1`, d["id"]); err != nil {
+				return err
+			}
+		}
+		liveProduced := map[string]bool{}
+		for _, m := range produced {
+			if m.Spent == nil {
+				liveProduced[m.UTxO().Ref.String()] = true
+			}
+		}
+		for _, l := range createdListings {
+			ref := mapOf(l["utxo"])
+			id := fmt.Sprintf("%s#%d", store.String(ref, "txHash"), store.Number(ref, "index"))
+			if liveProduced[id] {
+				if err = store.UpsertListing(ctx, tx, l, w.Window); err != nil {
+					return err
+				}
+				policies[store.String(l, "collectionPolicyId")] = true
+			}
+		}
+		for _, o := range createdOffers {
+			ref := mapOf(o["utxo"])
+			id := fmt.Sprintf("%s#%d", store.String(ref, "txHash"), store.Number(ref, "index"))
+			if liveProduced[id] {
+				if err = store.UpsertOffer(ctx, tx, o, w.Window); err != nil {
+					return err
+				}
+				policies[store.String(o, "policyId")] = true
+			}
+		}
+		for policy := range policies {
+			if err = store.RefreshCollection(ctx, tx, policy); err != nil {
+				return err
+			}
+		}
+		return e.completeMarket(ctx, tx, w)
+	})
+}
+func listingEvent(d store.Document, at string) store.Document {
+	if at == "" || store.String(d, "seller") == "" || !positiveAmount(d["priceLovelace"]) {
+		return nil
+	}
+	return store.Document{"id": "list:" + store.String(d, "id"), "kind": "list", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["collectionPolicyId"], "unit": listingUnit(d), "name": d["name"], "image": d["image"], "amountLovelace": d["priceLovelace"], "listingId": d["id"], "txHash": mapOf(d["utxo"])["txHash"]}
+}
+func offerUnit(d store.Document) string {
+	if d["kind"] == "asset" && store.String(d, "assetName") != "" {
+		return store.String(d, "policyId") + store.String(d, "assetName")
+	}
+	return ""
+}
+func listingUnit(d store.Document) string { return store.String(mapOf(d["asset"]), "unit") }
+func positiveAmount(v any) bool {
+	n, ok := new(big.Int).SetString(JoinText(v), 10)
+	return ok && n.Sign() > 0
+}
+func bidEvent(d store.Document, at string) store.Document {
+	if at == "" || !positiveAmount(d["amountLovelace"]) {
+		return nil
+	}
+	out := store.Document{"id": "bid:" + store.String(d, "id"), "kind": "bid", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["policyId"], "offerKind": d["kind"], "amountLovelace": d["amountLovelace"], "txHash": mapOf(d["utxo"])["txHash"]}
+	if u := offerUnit(d); u != "" {
+		out["unit"] = u
+	}
+	return out
+}
+func EventsFromSpend(hash string, at time.Time, listings, offers, createdListings, createdOffers []store.Document, outputs []TxOutput, watch []Venue) []store.Document {
+	events := []store.Document{}
+	suppressed := map[string]bool{}
+	watching := map[string]bool{}
+	for _, v := range watch {
+		watching[v.Address] = true
+	}
+	stamp := at.Format(time.RFC3339Nano)
+	add := func(d store.Document) {
+		if d != nil {
+			events = append(events, d)
+		}
+	}
+	target := func(d store.Document, out TxOutput) string {
+		for _, u := range out.Units {
+			if exact := offerUnit(d); exact != "" {
+				if u == exact {
+					return u
+				}
+			} else if strings.HasPrefix(u, store.String(d, "policyId")) && len(u) > 56 {
+				return u
+			}
+		}
+		return ""
+	}
+	for _, offer := range offers {
+		add(bidEvent(offer, store.String(offer, "postedAt")))
+		moved := ""
+		refund, retained := false, false
+		for _, out := range outputs {
+			if SameWallet(out.Address, store.String(offer, "offeror")) {
+				if u := target(offer, out); u != "" {
+					moved = u
+				}
+				if out.Lovelace.Sign() > 0 {
+					refund = true
+				}
+			}
+			if target(offer, out) != "" {
+				retained = true
+			}
+		}
+		unit := moved
+		if unit == "" {
+			unit = offerUnit(offer)
+		}
+		event := store.Document{"venue": offer["venue"], "chain": "cardano", "at": stamp, "policyId": offer["policyId"], "offerKind": offer["kind"], "amountLovelace": offer["amountLovelace"], "txHash": hash}
+		if unit != "" {
+			event["unit"] = unit
+			event["name"] = unit[max(0, len(unit)-12):]
+		}
+		kind := "cancel"
+		samePrice := false
+		for _, old := range listings {
+			matches := listingUnit(old) == offerUnit(offer) || (offer["kind"] == "collection" && old["collectionPolicyId"] == offer["policyId"])
+			if matches {
+				for _, next := range createdListings {
+					if listingUnit(next) == listingUnit(old) && next["priceLovelace"] == old["priceLovelace"] {
+						samePrice = true
+					}
+				}
+			}
+		}
+		if moved != "" {
+			kind = "accept"
+		} else if refund && (retained || samePrice) {
+			kind = "reject"
+			ids := []string{}
+			for _, next := range createdListings {
+				for _, old := range listings {
+					if listingUnit(next) == listingUnit(old) && next["priceLovelace"] == old["priceLovelace"] {
+						id := store.String(next, "id")
+						ids = append(ids, id)
+						suppressed[id] = true
+						break
+					}
+				}
+			}
+			event["suppressListingIds"] = ids
+		}
+		event["kind"] = kind
+		event["id"] = kind + ":" + hash + ":" + store.String(offer, "id")
+		add(event)
+	}
+	for _, listing := range listings {
+		add(listingEvent(listing, store.String(listing, "postedAt")))
+		unit := listingUnit(listing)
+		var successor store.Document
+		for _, next := range createdListings {
+			if listingUnit(next) == unit {
+				successor = next
+				break
+			}
+		}
+		base := store.Document{"venue": listing["venue"], "chain": "cardano", "at": stamp, "policyId": listing["collectionPolicyId"], "unit": unit, "name": listing["name"], "image": listing["image"], "amountLovelace": listing["priceLovelace"], "txHash": hash}
+		if successor != nil && successor["priceLovelace"] != listing["priceLovelace"] && positiveAmount(successor["priceLovelace"]) {
+			id := store.String(successor, "id")
+			suppressed[id] = true
+			base["id"] = "price:" + hash + ":" + unit
+			base["kind"] = "update-price"
+			base["venue"] = successor["venue"]
+			if store.String(base, "name") == "" {
+				base["name"] = successor["name"]
+			}
+			if store.String(successor, "image") != "" {
+				base["image"] = successor["image"]
+			}
+			base["amountLovelace"] = successor["priceLovelace"]
+			base["previousAmountLovelace"] = listing["priceLovelace"]
+			base["suppressListingIds"] = []string{id}
+			add(base)
+			continue
+		}
+		if successor != nil && successor["priceLovelace"] == listing["priceLovelace"] {
+			if successor["venue"] == listing["venue"] {
+				suppressed[store.String(successor, "id")] = true
+			}
+			continue
+		}
+		for _, out := range outputs {
+			has := false
+			for _, u := range out.Units {
+				if u == unit {
+					has = true
+					break
+				}
+			}
+			if !has {
+				continue
+			}
+			if !watching[out.Address] {
+				kind := "sale"
+				if SameWallet(out.Address, store.String(listing, "seller")) {
+					kind = "unlist"
+				}
+				base["id"] = kind + ":" + hash + ":" + unit
+				base["kind"] = kind
+				add(base)
+			}
+			break
+		}
+	}
+	for _, listing := range createdListings {
+		if suppressed[store.String(listing, "id")] {
+			continue
+		}
+		old := false
+		for _, d := range listings {
+			if listingUnit(d) == listingUnit(listing) {
+				old = true
+			}
+		}
+		if !old {
+			add(listingEvent(listing, stamp))
+		}
+	}
+	for _, offer := range createdOffers {
+		old := false
+		for _, d := range offers {
+			if d["id"] == offer["id"] {
+				old = true
+			}
+		}
+		if !old {
+			add(bidEvent(offer, stamp))
+		}
+	}
+	return events
+}
+func (e *Engine) resyncMarket(ctx context.Context, j *queue.Job, w Work) error {
+	if !cardano.Policy.MatchString(w.Policy) {
+		return errors.New("invalid resync policy")
+	}
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		for _, v := range e.Watch() {
+			_, err := tx.Exec(ctx, `INSERT INTO market_resync_windows(chain,address,policy_id,body) VALUES('cardano',$1,$2,$3::jsonb) ON CONFLICT DO NOTHING`, v.Address, w.Policy, store.JSON(store.Document{"createdSlot": 1, "spentSlot": 1}))
+			if err != nil {
+				return err
+			}
+			_, err = queue.Enqueue(ctx, tx, "market-indexer", Work{Kind: "market-window", Policy: w.Policy, Address: v.Address, Venue: v.Venue, Stream: "created"}, "market-policy:"+w.Policy+":"+v.Address, 0)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

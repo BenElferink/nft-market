@@ -38,7 +38,7 @@ describe("VenueBadge", () => {
 describe("AssetKindBadge", () => {
   it("hides NFT and badges token and burned with a neutral chip", () => {
     const { rerender } = render(<AssetKindBadge />);
-    expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute("data-kind", "burned");
 
     rerender(<AssetKindBadge quantity="1" />);
     expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();

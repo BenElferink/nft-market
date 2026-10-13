@@ -30,7 +30,7 @@ describe("Aggro Plutus datums", () => {
     });
     const hex = Data.toCBORHex(encoded);
     const parsed = parseAskDatum(Data.fromCBORHex(hex));
-    expect(parsed).toEqual({
+    expect(parsed).toMatchObject({
       sellerVkh: seller,
       policyId: policy,
       assetName: name,

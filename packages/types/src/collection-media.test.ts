@@ -39,7 +39,7 @@ describe("collection media", () => {
 
   it("falls back to stock paths when owner media and mints are missing", () => {
     expect(collectionMediaRef("", "")).toBe("");
-    expect(aggroStockPath("token")).toBe("/api/art/aggro-chain?kind=token");
+    expect(aggroStockPath("token")).toBe("/art/token.svg");
     expect(resolveCollectionMedia({ logo: "", banner: "/api/art/x?kind=banner" }, "")).toEqual({
       logo: collectionStockPath("logo"),
       banner: collectionStockPath("banner"),
@@ -55,7 +55,7 @@ describe("collection media", () => {
     expect(storedCollectionMedia("https://ipfs.io/ipfs/QmFloor")).toBe(
       "https://gateway.pinata.cloud/ipfs/QmFloor",
     );
-    expect(storedCollectionMedia("/api/art/aggro-chain?kind=logo")).toBe("");
+    expect(storedCollectionMedia("/art/logo.svg")).toBe("");
     expect(collectionMediaRef("https://cdn.example/logo.png", "ipfs://other")).toBe(
       "https://cdn.example/logo.png",
     );

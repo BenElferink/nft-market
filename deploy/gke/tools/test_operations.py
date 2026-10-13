@@ -1,0 +1,500 @@
+"""Operator regression checks with every cloud/Kubernetes subprocess mocked."""
+import base64
+import copy
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import unquote, urlparse
+
+import operations
+from test_resources import arguments
+
+
+def result(stdout="", returncode=0, stderr=""):
+    return SimpleNamespace(stdout=stdout, returncode=returncode, stderr=stderr)
+
+
+class OperatorTests(unittest.TestCase):
+    def setUp(self):
+        # Fail closed if a newly added operation bypasses the mock boundary.
+        self.process = patch.object(operations.subprocess, "run", side_effect=AssertionError("unexpected real subprocess"))
+        self.process.start()
+        self.addCleanup(self.process.stop)
+        self.a = arguments()
+
+    def invoke(self, command, *args):
+        with patch.object(operations.sys, "argv", ["operations.py", command, "--version", "v0.1.0", *args]), contextlib.redirect_stdout(io.StringIO()):
+            return operations.main()
+
+    def test_private_failure_withholds_stdout_stderr_and_arguments(self):
+        secret = "password-very-secret-never-display"
+        with patch.object(operations.subprocess, "run", return_value=result(secret, 1, secret)) as process, contextlib.redirect_stderr(io.StringIO()) as error_output:
+            with self.assertRaises(RuntimeError) as failure:
+                operations.run(["kubectl", "apply", "-f", "-"], data=secret, private=True)
+        self.assertNotIn(secret, str(failure.exception) + error_output.getvalue())
+        self.assertEqual(process.call_args.kwargs["input"], secret)
+        self.assertTrue(process.call_args.kwargs["capture_output"])
+        self.assertNotIn("shell", process.call_args.kwargs)
+
+    def test_manifest_apply_uses_stdin_and_explicit_cluster(self):
+        with patch.object(operations, "run", return_value=result()) as execute:
+            operations.apply(self.a, [{"kind": "Secret", "stringData": {"password": "literal-secret"}}], private=True)
+        call = execute.call_args
+        self.assertEqual(call.args[0][:3], ["kubectl", "--context", self.a.context])
+        self.assertEqual(call.args[0][-2:], ["-f", "-"])
+        self.assertNotIn("literal-secret", " ".join(call.args[0]))
+        self.assertTrue(call.kwargs["private"])
+        self.assertEqual(json.loads(call.kwargs["data"])["items"][0]["stringData"]["password"], "literal-secret")
+
+    def context_values(self, endpoint="203.0.113.1", ca="trusted-ca", autopilot=True):
+        return [{"name": "aggro", "autopilot": {"enabled": autopilot}, "endpoint": "203.0.113.1", "privateClusterConfig": {"privateEndpoint": "10.1.2.3", "masterIpv4CidrBlock": "172.16.0.0/28"}, "masterAuth": {"clusterCaCertificate": "trusted-ca"}}, {"clusters": [{"cluster": {"server": "https://" + endpoint, "certificate-authority-data": ca}}]}, {"address": "34.1.2.3"}]
+
+    def test_context_verifies_current_endpoint_ca_and_autopilot(self):
+        with patch.object(operations, "run", return_value=result(self.a.context + "\n")), patch.object(operations, "value", side_effect=self.context_values()) as values:
+            operations.verify_context(self.a)
+        self.assertEqual(self.a.control_plane_cidr, "172.16.0.0/28")
+        self.assertEqual(self.a.gateway_ip, "34.1.2.3")
+        self.assertIn("--project", values.call_args_list[0].args[0])
+        self.assertIn(self.a.context, values.call_args_list[1].args[0])
+
+    def test_context_rejects_wrong_selection_before_cloud_read(self):
+        for selected, current in [("wrong", self.a.context), (self.a.context, "wrong")]:
+            with self.subTest(selected=selected, current=current), patch.object(operations, "run", return_value=result(current)), patch.object(operations, "value") as values:
+                with self.assertRaises(ValueError):
+                    operations.verify_context(arguments(context=selected))
+                values.assert_not_called()
+
+    def test_context_rejects_host_poisoning_bad_ca_and_standard_cluster(self):
+        for kwargs in [{"endpoint": "attacker.example"}, {"ca": "wrong-ca"}, {"autopilot": False}]:
+            with self.subTest(kwargs=kwargs), patch.object(operations, "run", return_value=result(self.a.context)), patch.object(operations, "value", side_effect=self.context_values(**kwargs)):
+                with self.assertRaises(ValueError):
+                    operations.verify_context(self.a)
+
+    def secret_env(self):
+        return {"KUPO_URL": "https://kupo.example", "KUPO_API_KEY": "$(never-execute)", "OGMIOS_URL": "https://ogmios.example", "OGMIOS_API_KEY": "`never-execute`", "DB_MIGRATOR_PASSWORD": "mig/@'$(secret)" * 3, "DB_INDEXER_PASSWORD": "index:/@?#&secret" * 3, "DB_API_PASSWORD": "api:/@?#'secret" * 3}
+
+    def test_secrets_are_namespace_scoped_url_encoded_and_never_in_argv(self):
+        env = self.secret_env()
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        self.assertTrue(apply.call_args_list[1].kwargs["private"])
+        self.assertEqual(len(secrets), 7)
+        for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc")]:
+            secret = next(v for v in secrets if v["metadata"]["name"] == "backend-" + command)
+            self.assertEqual(secret["metadata"]["namespace"], ns)
+            uri = urlparse(secret["stringData"]["DATABASE_URL"])
+            self.assertEqual(uri.hostname, host)
+            self.assertEqual(unquote(uri.password), env["DB_" + role.upper() + "_PASSWORD"])
+            if role == "migrator":
+                self.assertEqual(set(secret["stringData"]), {"DATABASE_URL"})
+        visible = output.getvalue() + str(execute.call_args_list)
+        for value in env.values():
+            self.assertNotIn(value, visible)
+
+    def test_password_rotation_rolls_workloads_with_opaque_hash_only(self):
+        env = self.secret_env()
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
+            operations.secret(self.a)
+        patches = [call.args[0] for call in execute.call_args_list if "patch" in call.args[0]]
+        self.assertEqual(len(patches), 3)
+        for argv in patches:
+            body = json.loads(argv[argv.index("-p") + 1])
+            revision = body["spec"]["template"]["metadata"]["annotations"]["aggro.pro/secret-revision"]
+            self.assertRegex(revision, r"^[a-f0-9]{64}$")
+            self.assertIn(self.a.context, argv)
+            for value in env.values():
+                self.assertNotIn(value, str(argv))
+
+    def test_bad_credentials_or_unknown_env_keys_fail_before_mutation(self):
+        variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}]
+        for env in variants:
+            with self.subTest(keys=set(env)), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply:
+                with self.assertRaises(ValueError):
+                    operations.secret(self.a)
+                apply.assert_not_called()
+
+    def test_ca_distribution_decodes_certificate_and_rejects_junk(self):
+        for text, valid in [("-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----", True), ("not-a-certificate", False)]:
+            with self.subTest(valid=valid), patch.object(operations, "value", return_value={"data": {"ca.crt": base64.b64encode(text.encode()).decode()}}), patch.object(operations, "apply") as apply:
+                if valid:
+                    operations.ca_config(self.a)
+                    self.assertEqual({v["metadata"]["namespace"] for v in apply.call_args.args[1]}, {"public", "cardano", "postgres"})
+                else:
+                    with self.assertRaises(ValueError):
+                        operations.ca_config(self.a)
+                    apply.assert_not_called()
+
+    def test_release_requires_explicit_version_and_digest_in_selected_repository(self):
+        for version in ["", "latest", "v1", "../escape", "v1.2.3;echo", "v1.2.3-RC1"]:
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                operations.release_file(arguments(version=version))
+        with tempfile.TemporaryDirectory() as temp:
+            filename = Path(temp) / "release.json"
+            record = {key: getattr(self.a, key) for key in ["project", "region", "cluster", "api_host", "storefront_host", "media_bucket", "backup_bucket"]}
+            for image in [self.a.registry + "/backend:v0.1.0", "other.example/backend@sha256:" + "a" * 64, self.a.image]:
+                filename.write_text(json.dumps(record | {"image": image, "contract_release": '{"network":"mainnet"}'}))
+                with self.subTest(image=image), patch.object(operations, "release_file", return_value=filename):
+                    if image == self.a.image:
+                        operations.image_reference(self.a)
+                        self.assertEqual(self.a.contract_release, '{"network":"mainnet"}')
+                    else:
+                        with self.assertRaises(ValueError):
+                            operations.image_reference(self.a)
+            filename.write_text(json.dumps(record | {"image": self.a.image, "cluster": "other"}))
+            with patch.object(operations, "release_file", return_value=filename), self.assertRaises(ValueError):
+                operations.image_reference(self.a)
+
+    def test_local_build_loads_one_supported_architecture(self):
+        for arch in ["linux/amd64", "linux/arm64"]:
+            with self.subTest(arch=arch), patch.object(operations, "run", return_value=result()) as execute:
+                self.invoke("image-build", "--platform", arch)
+            argv = execute.call_args.args[0]
+            self.assertEqual(argv[argv.index("--platform") + 1], arch)
+            self.assertIn("--load", argv)
+            self.assertNotIn("--push", argv)
+        with patch.object(operations, "run") as execute, self.assertRaises(ValueError):
+            self.invoke("image-build", "--platform", "linux/386")
+        execute.assert_not_called()
+
+    def test_publish_refuses_existing_version_or_missing_architecture(self):
+        with patch.object(operations, "run", return_value=result()) as execute, self.assertRaises(ValueError):
+            self.invoke("release")
+        self.assertEqual(execute.call_count, 1)
+        with patch.object(operations, "run") as execute, self.assertRaises(ValueError):
+            self.invoke("release", "--platforms", "linux/amd64")
+        execute.assert_not_called()
+
+    def test_publish_records_multiarch_digest_without_secret_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "backend/migrations").mkdir(parents=True)
+            (root / "backend/migrations/001_init.sql").write_text("SELECT 1;")
+            def execute(argv, **kwargs):
+                return result(returncode=1 if "describe" in argv else 0)
+            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}):
+                self.invoke("release")
+            build = next(call.args[0] for call in calls.call_args_list if call.args[0][0] == "docker")
+            self.assertEqual(build[build.index("--platform") + 1], "linux/amd64,linux/arm64")
+            self.assertIn("--push", build)
+            self.assertNotIn("--load", build)
+            record = json.loads((root / "deploy/releases/v0.1.0.json").read_text())
+            self.assertEqual(record["image"], self.a.registry + "/backend@sha256:" + "b" * 64)
+            self.assertIn("001_init.sql", record["migrations"])
+            self.assertNotIn("DATABASE_URL", json.dumps(record))
+
+    def test_publish_detects_changed_concurrent_sql_and_does_not_record_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sql = root / "backend/migrations/concurrent/offers.sql"
+            sql.parent.mkdir(parents=True)
+            sql.write_text("CREATE INDEX CONCURRENTLY old;")
+            def execute(argv, **kwargs):
+                if argv[0] == "docker":
+                    sql.write_text("CREATE INDEX CONCURRENTLY changed;")
+                return result(returncode=1 if "describe" in argv else 0)
+            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute), patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}), self.assertRaises(ValueError):
+                self.invoke("release")
+            self.assertFalse((root / "deploy/releases/v0.1.0.json").exists())
+
+    def test_publish_checks_embedded_sql_separately_from_transactional_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sql = root / "backend/migrations/concurrent/offers.sql"
+            sql.parent.mkdir(parents=True)
+            sql.write_text("CREATE INDEX CONCURRENTLY fixture;")
+            (sql.parent.parent / "001_init.sql").write_text("SELECT 1;")
+            with patch.object(operations, "ROOT", root):
+                self.assertEqual(set(operations.schema_checksums()), {"001_init.sql"})
+                self.assertEqual(set(operations.embedded_checksums()), {"001_init.sql", "concurrent/offers.sql"})
+
+    def test_publish_rejects_invalid_digest_without_recording_release(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(operations, "ROOT", Path(temp)), patch.object(operations, "run", return_value=result(returncode=1)), patch.object(operations, "value", return_value={"image_summary": {"digest": "latest"}}), self.assertRaises(ValueError):
+            self.invoke("release")
+        self.assertFalse((Path(temp) / "deploy/releases/v0.1.0.json").exists())
+
+    def test_schema_compatibility_requires_exact_ids_and_checksums(self):
+        for installed, accepted in [("001_init\tchecksum\n", True), ("001_init\tchanged\n", False), ("001_init\tchecksum\n002_breaking\tnew\n", False), ("", False)]:
+            with self.subTest(installed=installed), patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result(installed)):
+                if accepted:
+                    operations.schema_compatible(self.a, {"migrations": {"001_init.sql": "checksum"}})
+                else:
+                    with self.assertRaises(ValueError):
+                        operations.schema_compatible(self.a, {"migrations": {"001_init.sql": "checksum"}})
+
+    def test_restore_proof_must_match_current_database_uid(self):
+        for source, accepted in [("current", True), ("other", False), (None, False)]:
+            with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source}}, {"metadata": {"uid": "current"}}]):
+                if accepted:
+                    operations.require_restore(self.a)
+                else:
+                    with self.assertRaises(ValueError):
+                        operations.require_restore(self.a)
+
+    def test_backup_phase_completion_failure_and_timeout(self):
+        for phases, accepted in [(["running", "completed"], True), (["failed"], False)]:
+            with self.subTest(phases=phases), patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations, "value", side_effect=[{"status": {"phase": p}} for p in phases]), patch.object(operations.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+                if accepted:
+                    self.assertTrue(operations.backup_check(self.a).startswith("operator-backup-"))
+                else:
+                    with self.assertRaises(ValueError):
+                        operations.backup_check(self.a)
+        with patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations.time, "monotonic", side_effect=[0, 1201]), self.assertRaises(ValueError):
+            operations.backup_check(self.a)
+
+    def test_restore_binds_recovery_identity_before_creating_cluster_and_records_uid(self):
+        events = []
+        def execute(argv, **kwargs):
+            events.append(("run", argv))
+            return result("16|1|10|4" if "psql" in argv else "")
+        def apply(a, values, **kwargs):
+            events.append(("apply", values))
+        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
+            operations.restore_check(self.a)
+        binding = events[0][1]
+        self.assertIn("aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com", binding)
+        self.assertIn("serviceAccount:ben-gcloud.svc.id.goog[postgres/aggro-restore-123]", binding)
+        cluster = events[1][1][0]
+        self.assertEqual(cluster["metadata"]["name"], "aggro-restore-123")
+        proof = events[-1][1][0]
+        self.assertEqual(proof["data"]["sourceUID"], "primary-uid")
+        self.assertEqual(proof["data"]["backup"], "completed-backup")
+
+    def test_failed_restore_does_not_issue_verified_marker(self):
+        for response in ["15|1|10|4", "16|0|10|4", "malformed"]:
+            with self.subTest(response=response), patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations, "run", return_value=result(response)), patch.object(operations, "apply") as apply, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "recovery-1"}}]}), self.assertRaises(ValueError):
+                operations.restore_check(self.a)
+            self.assertFalse(any(value["kind"] == "ConfigMap" for call in apply.call_args_list for value in call.args[1]))
+
+    def test_migrate_waits_for_completion_and_dns_compatible_job_name(self):
+        with patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
+            operations.migrate(arguments(version="v0.1.0-rc1"))
+        name = apply.call_args.args[1][0]["metadata"]["name"]
+        self.assertRegex(name, r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+        self.assertEqual(wait.call_args.args[1], name)
+
+    def test_migrate_role_readiness_timeout_never_starts_sql_job(self):
+        with patch.object(operations, "ca_config"), patch.object(operations.time, "monotonic", side_effect=[0, 181]), patch.object(operations, "apply") as apply, self.assertRaises(ValueError):
+            operations.migrate(self.a)
+        apply.assert_not_called()
+
+    def deploy_mocks(self, events, reject=None, missing_proof=False):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        def event(name):
+            def call(*args, **kwargs):
+                events.append(name)
+                if reject == name:
+                    raise ValueError("rejected " + name)
+            return call
+        def image(a):
+            a.image = self.a.image
+            a.contract_release = '{"network":"mainnet","release":"v0.1.0"}'
+            return {"migrations": {"001_init.sql": "checksum"}}
+        def apply(a, objects, **kwargs):
+            events.append(("apply", objects))
+        stack.enter_context(patch.object(operations, "verify_context", side_effect=event("context")))
+        stack.enter_context(patch.object(operations, "image_reference", side_effect=image))
+        for name in ["secret", "migrate", "schema_compatible", "require_restore", "restore_check", "ca_config"]:
+            stack.enter_context(patch.object(operations, name, side_effect=event(name)))
+        stack.enter_context(patch.object(operations, "apply", side_effect=apply))
+        stack.enter_context(patch.object(operations, "run", return_value=result(returncode=1 if missing_proof else 0)))
+
+    def test_first_full_deploy_migrates_then_restores_before_starting_workers(self):
+        events = []
+        self.deploy_mocks(events, missing_proof=True)
+        self.invoke("deploy")
+        worker_index = next(i for i, value in enumerate(events) if isinstance(value, tuple) and any(obj["kind"] == "Deployment" for obj in value[1]))
+        self.assertLess(events.index("migrate"), events.index("restore_check"))
+        self.assertLess(events.index("restore_check"), events.index("require_restore"))
+        self.assertLess(events.index("require_restore"), worker_index)
+
+    def test_scoped_release_config_and_workloads_only_touch_requested_namespace(self):
+        for command, namespace in [("deploy-api", "public"), ("deploy-indexers", "cardano")]:
+            with self.subTest(command=command):
+                events = []
+                self.deploy_mocks(events)
+                self.invoke(command)
+                applied = [obj for event in events if isinstance(event, tuple) for obj in event[1]]
+                self.assertEqual({obj["metadata"]["namespace"] for obj in applied}, {namespace})
+                self.assertNotIn("migrate", events)
+                self.assertNotIn("secret", events)
+                self.assertTrue(any(obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "contract-release" for obj in applied))
+
+    def test_rejected_rollback_never_mutates_cluster_config_or_workloads(self):
+        for gate in ["schema_compatible", "require_restore"]:
+            with self.subTest(gate=gate):
+                events = []
+                self.deploy_mocks(events, reject=gate)
+                with self.assertRaises(ValueError):
+                    self.invoke("rollback")
+                self.assertFalse(any(isinstance(event, tuple) for event in events), "rollback mutated Kubernetes before compatibility/restore gates")
+                self.assertNotIn("ca_config", events)
+                self.assertNotIn("migrate", events)
+                self.assertNotIn("secret", events)
+
+    def test_private_network_nat_and_readonly_restore_bucket_iam_precede_install(self):
+        def execute(argv, **kwargs):
+            return result(returncode=1 if "describe" in argv else 0)
+        cluster, rules, _ = WebhookFirewallTests.legacy_fixture()
+        with patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations, "value", side_effect=[cluster, rules, {"dnsResourceRecord": {}}, {"address": "34.1.2.3"}]), contextlib.redirect_stdout(io.StringIO()):
+            operations.bootstrap(self.a)
+        argv = [call.args[0] for call in calls.call_args_list]
+        cluster_index = next(i for i, call in enumerate(argv) if "create-auto" in call)
+        nat_index = next(i for i, call in enumerate(argv) if "nats" in call and "create" in call)
+        self.assertLess(nat_index, cluster_index)
+        subnet = next(call for call in argv if "subnets" in call and "create" in call)
+        self.assertIn("--enable-private-ip-google-access", subnet)
+        self.assertIn("--enable-private-nodes", argv[cluster_index])
+        self.assertNotIn("--enable-ip-alias", argv[cluster_index], "unsupported create-auto flag")
+        self.assertNotIn("--gateway-api=standard", argv[cluster_index], "enable Gateway through clusters update")
+        updates = [call for call in argv if "clusters" in call and "update" in call]
+        self.assertTrue(any("--gateway-api=standard" in call for call in updates))
+        firewall = next(call for call in argv if "firewall-rules" in call and "create" in call)
+        self.assertIn("--allow=tcp:9443", firewall)
+        self.assertEqual(firewall[firewall.index("--source-ranges") + 1], "172.16.0.0/28")
+        self.assertEqual(firewall[firewall.index("--target-tags") + 1], "gke-aggro-01234567-node")
+        bucket = next(call for call in argv if "add-iam-policy-binding" in call and "serviceAccount:aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com" in call)
+        self.assertIn("roles/storage.objectViewer", bucket)
+        for call in argv:
+            self.assertIn("--project", call)
+        self.assertTrue(any("--immutable-tags" in call for call in argv))
+
+    def test_infrastructure_plan_never_invokes_cloud_or_reads_secrets(self):
+        with patch.object(operations, "read_env") as read, patch.object(operations.sys, "argv", ["operations.py", "infra-plan"]), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        read.assert_not_called()
+        plan = json.loads(output.getvalue())
+        self.assertEqual(plan["namespaces"], ["public", "cardano", "postgres"])
+        self.assertEqual(plan["operatorPins"], {"cnpg": "1.30.1", "barman": "0.15.1", "certManager": "1.21.2"})
+
+
+class WebhookFirewallTests(unittest.TestCase):
+    NETWORK = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/global/networks/aggro"
+    SUBNET = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/regions/us-central1/subnetworks/aggro"
+
+    def setUp(self):
+        self.a = arguments()
+        process = patch.object(operations.subprocess, "run", side_effect=AssertionError("unexpected real cloud subprocess"))
+        process.start()
+        self.addCleanup(process.stop)
+
+    @classmethod
+    def psc_fixture(cls):
+        cluster = {"name": "aggro", "autopilot": {"enabled": True}, "network": cls.NETWORK, "subnetwork": cls.SUBNET, "privateClusterConfig": {"privateEndpoint": "10.60.0.2"}}
+        rule = {"name": "gke-aggro-01234567-vms", "network": cls.NETWORK, "direction": "INGRESS", "sourceRanges": ["10.60.0.0/20"], "targetTags": ["gke-aggro-01234567-node"], "allowed": [{"IPProtocol": "tcp", "ports": ["1-65535"]}], "disabled": False}
+        subnet = {"selfLink": cls.SUBNET, "network": cls.NETWORK, "ipCidrRange": "10.60.0.0/20"}
+        return cluster, [rule], subnet
+
+    @classmethod
+    def legacy_fixture(cls):
+        cluster, rules, subnet = cls.psc_fixture()
+        cluster["privateClusterConfig"] = {"privateEndpoint": "172.16.0.2", "masterIpv4CidrBlock": "172.16.0.0/28"}
+        rules[0].update(name="gke-aggro-01234567-master", sourceRanges=["172.16.0.0/28"], allowed=[{"IPProtocol": "tcp", "ports": ["443", "10250"]}])
+        return cluster, rules, subnet
+
+    def configure(self, fixture, existing=None):
+        def execute(argv, **kwargs):
+            if "describe" in argv:
+                return result(json.dumps(existing) if existing is not None else "", returncode=0 if existing is not None else 1)
+            return result()
+        values = list(fixture) if not fixture[1] or not any(str(r.get("name", "")).endswith("-master") for r in fixture[1] if isinstance(r, dict)) else list(fixture[:2])
+        with patch.object(operations, "value", side_effect=values), patch.object(operations, "run", side_effect=execute) as calls:
+            operations.configure_webhook_firewall(self.a)
+        return [call.args[0] for call in calls.call_args_list]
+
+    def test_observed_psc_path_is_verified_without_firewall_mutation(self):
+        self.assertEqual(self.configure(self.psc_fixture()), [])
+
+    def test_psc_accepts_short_cluster_network_references(self):
+        fixture = self.psc_fixture()
+        fixture[0].update(network="aggro", subnetwork="aggro")
+        self.assertEqual(self.configure(fixture), [])
+
+    def test_psc_accepts_exact_tcp_port_and_unrestricted_tcp(self):
+        for permission in [{"IPProtocol": "tcp", "ports": ["9443"]}, {"IPProtocol": "tcp"}]:
+            fixture = self.psc_fixture()
+            fixture[1][0]["allowed"] = [permission]
+            with self.subTest(permission=permission):
+                self.assertEqual(self.configure(fixture), [])
+
+    def test_psc_rejects_foreign_subnet_network_or_rule_direction(self):
+        for variant in ["foreign cluster network", "foreign cluster subnet", "foreign subnet network", "foreign subnet selflink", "foreign rule network", "egress rule"]:
+            fixture = self.psc_fixture()
+            cluster, rules, subnet = fixture
+            if variant == "foreign cluster network": cluster["network"] = self.NETWORK.replace("/aggro", "/foreign")
+            elif variant == "foreign cluster subnet": cluster["subnetwork"] = self.SUBNET.replace("/aggro", "/foreign")
+            elif variant == "foreign subnet network": subnet["network"] = self.NETWORK.replace("/aggro", "/foreign")
+            elif variant == "foreign subnet selflink": subnet["selfLink"] = self.SUBNET.replace("/aggro", "/foreign")
+            elif variant == "foreign rule network": rules[0]["network"] = self.NETWORK.replace("/aggro", "/foreign")
+            else: rules[0]["direction"] = "EGRESS"
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                self.configure(fixture)
+
+    def test_psc_rejects_disabled_missing_tcp_port_or_ambiguous_rule(self):
+        for variant in ["disabled", "empty tags", "wrong source", "port443", "udp9443", "missing allowed", "duplicate"]:
+            fixture = self.psc_fixture()
+            rules = fixture[1]
+            if variant == "disabled": rules[0]["disabled"] = True
+            elif variant == "empty tags": rules[0]["targetTags"] = []
+            elif variant == "wrong source": rules[0]["sourceRanges"] = ["10.60.0.0/16"]
+            elif variant == "port443": rules[0]["allowed"] = [{"IPProtocol": "tcp", "ports": ["443"]}]
+            elif variant == "udp9443": rules[0]["allowed"] = [{"IPProtocol": "udp", "ports": ["9443"]}]
+            elif variant == "missing allowed": rules[0].pop("allowed")
+            else: rules.append(copy.deepcopy(rules[0]))
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                self.configure(fixture)
+
+    def test_psc_malformed_rule_fails_cleanly(self):
+        for malformed in [{}, {"name": None}, {"name": "gke-aggro-hash-vms", "allowed": None}, {"name": "gke-aggro-hash-vms", "allowed": [None]}, {"name": "gke-aggro-hash-vms", "allowed": [{"IPProtocol": "tcp", "ports": None}]}, {"name": "gke-aggro-hash-vms", "allowed": [{"IPProtocol": "tcp", "ports": ["invalid"]}]}, {"name": "gke-aggro-hash-vms", "allowed": [{"IPProtocol": "tcp", "ports": ["1-2-3"]}]}, {"name": "gke-aggro-hash-vms", "allowed": [{"IPProtocol": "tcp", "ports": [1]}]}]:
+            fixture = self.psc_fixture()
+            fixture[1][0].update(malformed)
+            if not malformed: fixture[1][0].clear()
+            with self.subTest(malformed=malformed), self.assertRaises(ValueError):
+                self.configure(fixture)
+
+    def test_psc_rejects_missing_or_foreign_endpoint_and_legacy_missing_rule(self):
+        for private in [{}, {"privateEndpoint": "10.99.0.2"}, {"privateEndpoint": "not-an-ip"}, {"privateEndpoint": "10.60.0.2", "masterIpv4CidrBlock": "172.16.0.0/28"}]:
+            fixture = self.psc_fixture()
+            fixture[0]["privateClusterConfig"] = private
+            with self.subTest(private=private), self.assertRaises(ValueError):
+                self.configure(fixture)
+
+    def test_legacy_creates_scoped_rule_and_updates_existing_rule_without_widening(self):
+        existing = {"name": "aggro-control-plane-webhooks", "network": self.NETWORK, "direction": "INGRESS", "sourceRanges": ["0.0.0.0/0"], "targetTags": ["old-tag"], "disabled": True}
+        for current, action in [(None, "create"), (existing, "update")]:
+            with self.subTest(action=action):
+                calls = self.configure(self.legacy_fixture(), current)
+                mutation = calls[-1]
+                self.assertIn(action, mutation)
+                self.assertEqual(mutation[mutation.index("--source-ranges") + 1], "172.16.0.0/28")
+                self.assertEqual(mutation[mutation.index("--target-tags") + 1], "gke-aggro-01234567-node")
+                self.assertIn("--allow=tcp:9443", mutation)
+                if current:
+                    self.assertIn("--no-disabled", mutation)
+
+    def test_legacy_rejects_disabled_foreign_broad_or_ambiguous_master_rule(self):
+        for variant in ["disabled", "foreign network", "egress", "broad source", "duplicate"]:
+            fixture = self.legacy_fixture()
+            rules = fixture[1]
+            if variant == "disabled": rules[0]["disabled"] = True
+            elif variant == "foreign network": rules[0]["network"] = self.NETWORK.replace("/aggro", "/foreign")
+            elif variant == "egress": rules[0]["direction"] = "EGRESS"
+            elif variant == "broad source": rules[0]["sourceRanges"] = ["0.0.0.0/0"]
+            else: rules.append(copy.deepcopy(rules[0]))
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                self.configure(fixture)
+
+    def test_legacy_rejects_existing_custom_firewall_foreign_identity(self):
+        for existing in [{"network": self.NETWORK.replace("/aggro", "/foreign"), "direction": "INGRESS"}, {"network": self.NETWORK, "direction": "EGRESS"}]:
+            with self.subTest(existing=existing), self.assertRaises(ValueError):
+                self.configure(self.legacy_fixture(), existing)
+
+
+if __name__ == "__main__":
+    unittest.main()

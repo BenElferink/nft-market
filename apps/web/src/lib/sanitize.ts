@@ -1,4 +1,4 @@
-import { collectionMediaLocked, storedCollectionMedia, xUsername } from "@aggro/types";
+import { collectionMediaLocked, isCollectionOwnerMedia, storedCollectionMedia, xUsername } from "@aggro/types";
 
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const TAGS = /<[^>]*>/g;
@@ -38,7 +38,7 @@ export function sanitizeMediaRef(input: unknown): string {
 /** New owner uploads only. Stored last-mint URLs are kept by `collectionMediaForSave`. */
 export function sanitizeCollectionMediaRef(input: unknown): string {
   const text = sanitizeMediaRef(input);
-  return text.startsWith("/media/") ? text : "";
+  return isCollectionOwnerMedia(text) ? text : "";
 }
 
 /**

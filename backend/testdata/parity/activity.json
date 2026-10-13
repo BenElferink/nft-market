@@ -1,0 +1,620 @@
+{
+  "source": "Captured from existing TypeScript implementation with Node 22 + tsx",
+  "cases": [
+    {
+      "id": "sale",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "spentOffers": [],
+        "createdListings": [],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "buyer",
+            "lovelace": "0",
+            "units": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "Bud",
+          "image": "https://example.com/art.png",
+          "amountLovelace": "10000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "sale:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "sale"
+        }
+      ]
+    },
+    {
+      "id": "unlist",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "spentOffers": [],
+        "createdListings": [],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "seller",
+            "lovelace": "2000000",
+            "units": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "Bud",
+          "image": "https://example.com/art.png",
+          "amountLovelace": "10000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "unlist:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "unlist"
+        }
+      ]
+    },
+    {
+      "id": "price-change",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "spentOffers": [],
+        "createdListings": [
+          {
+            "id": "next",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "11000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "createdOffers": [],
+        "outputs": []
+      },
+      "expected": [
+        {
+          "id": "price:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "update-price",
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "Bud",
+          "image": "https://example.com/art.png",
+          "amountLovelace": "11000000",
+          "previousAmountLovelace": "10000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "suppressListingIds": [
+            "next"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "same-price",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "spentOffers": [],
+        "createdListings": [
+          {
+            "id": "next",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "createdOffers": [],
+        "outputs": []
+      },
+      "expected": []
+    },
+    {
+      "id": "accept-collection",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [],
+        "spentOffers": [
+          {
+            "id": "bid",
+            "venue": "aggro",
+            "chain": "cardano",
+            "kind": "collection",
+            "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "amountLovelace": "9000000",
+            "offeror": "buyer",
+            "utxo": {
+              "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "index": 0
+            }
+          }
+        ],
+        "createdListings": [],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "buyer",
+            "lovelace": "2000000",
+            "units": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "654275643130",
+          "offerKind": "collection",
+          "amountLovelace": "9000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "accept:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "accept"
+        }
+      ]
+    },
+    {
+      "id": "reject-repost",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "spentOffers": [
+          {
+            "id": "bid",
+            "venue": "aggro",
+            "chain": "cardano",
+            "kind": "asset",
+            "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "assetName": "53706163654275643130",
+            "amountLovelace": "9000000",
+            "offeror": "buyer",
+            "utxo": {
+              "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "index": 0
+            }
+          }
+        ],
+        "createdListings": [
+          {
+            "id": "next",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            }
+          }
+        ],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "buyer",
+            "lovelace": "9000000",
+            "units": []
+          },
+          {
+            "address": "market",
+            "lovelace": "2000000",
+            "units": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "654275643130",
+          "offerKind": "asset",
+          "amountLovelace": "9000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "reject:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "reject",
+          "suppressListingIds": [
+            "next"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cancel",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [],
+        "spentOffers": [
+          {
+            "id": "bid",
+            "venue": "aggro",
+            "chain": "cardano",
+            "kind": "asset",
+            "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "assetName": "53706163654275643130",
+            "amountLovelace": "9000000",
+            "offeror": "buyer",
+            "utxo": {
+              "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "index": 0
+            }
+          }
+        ],
+        "createdListings": [],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "buyer",
+            "lovelace": "9000000",
+            "units": []
+          }
+        ]
+      },
+      "expected": [
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "654275643130",
+          "offerKind": "asset",
+          "amountLovelace": "9000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "cancel:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "cancel"
+        }
+      ]
+    },
+    {
+      "id": "new-collection-bid",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [],
+        "spentOffers": [],
+        "createdListings": [],
+        "createdOffers": [
+          {
+            "id": "bid",
+            "venue": "aggro",
+            "chain": "cardano",
+            "kind": "collection",
+            "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "amountLovelace": "9000000",
+            "offeror": "buyer",
+            "utxo": {
+              "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "index": 0
+            }
+          }
+        ],
+        "outputs": []
+      },
+      "expected": [
+        {
+          "id": "bid:bid",
+          "kind": "bid",
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "offerKind": "collection",
+          "amountLovelace": "9000000",
+          "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      ]
+    },
+    {
+      "id": "historical-opens",
+      "input": {
+        "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "spentAt": "2026-10-13T00:00:00.000Z",
+        "watch": [
+          "market"
+        ],
+        "spentListings": [
+          {
+            "id": "ask",
+            "venue": "aggro",
+            "chain": "cardano",
+            "asset": {
+              "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "assetName": "53706163654275643130",
+              "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+              "quantity": "1"
+            },
+            "collectionPolicyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Bud",
+            "image": "https://example.com/art.png",
+            "priceLovelace": "10000000",
+            "seller": "seller",
+            "utxo": {
+              "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "index": 0
+            },
+            "postedAt": "2026-10-12T00:00:00.000Z"
+          }
+        ],
+        "spentOffers": [
+          {
+            "id": "bid",
+            "venue": "aggro",
+            "chain": "cardano",
+            "kind": "asset",
+            "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "assetName": "53706163654275643130",
+            "amountLovelace": "9000000",
+            "offeror": "buyer",
+            "utxo": {
+              "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "index": 0
+            },
+            "postedAt": "2026-10-12T00:00:00.000Z"
+          }
+        ],
+        "createdListings": [],
+        "createdOffers": [],
+        "outputs": [
+          {
+            "address": "buyer",
+            "lovelace": "2000000",
+            "units": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130"
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "id": "bid:bid",
+          "kind": "bid",
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-12T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "offerKind": "asset",
+          "amountLovelace": "9000000",
+          "txHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "654275643130",
+          "offerKind": "asset",
+          "amountLovelace": "9000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "accept:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "accept"
+        },
+        {
+          "id": "list:ask",
+          "kind": "list",
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-12T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "Bud",
+          "image": "https://example.com/art.png",
+          "amountLovelace": "10000000",
+          "listingId": "ask",
+          "txHash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        {
+          "venue": "aggro",
+          "chain": "cardano",
+          "at": "2026-10-13T00:00:00.000Z",
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "name": "Bud",
+          "image": "https://example.com/art.png",
+          "amountLovelace": "10000000",
+          "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "id": "sale:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "sale"
+        }
+      ]
+    }
+  ]
+}

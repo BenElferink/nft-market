@@ -56,6 +56,7 @@ function ActivityThumb({ image }: { image?: string }) {
     >
       {image && !failed ? (
         <MediaImage
+          thumbnail
           src={image}
           alt=""
           className="h-full w-full object-cover"

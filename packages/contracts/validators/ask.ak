@@ -1,13 +1,12 @@
-use aiken/collection/list
-use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aggro/asks.{AskDatum}
 use aggro/assets as aggro_assets
 use aggro/fees
 use aggro/royalty
 use aggro/settlement
+use aiken/collection/list
+use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use cardano/address.{Script}
 use cardano/assets.{PolicyId}
-use cardano/assets
 use cardano/script_context.{ScriptContext}
 use cardano/transaction.{InlineDatum, Input, OutputReference, Transaction}
 
@@ -23,8 +22,10 @@ fn signed_by(self: Transaction, pkh: VerificationKeyHash) -> Bool {
 }
 
 fn own_input(self: Transaction, own_ref: OutputReference) -> Input {
-  expect Some(input) =
-    list.find(self.inputs, fn(input: Input) { input.output_reference == own_ref })
+  expect Some(input) = list.find(
+    self.inputs,
+    fn(input: Input) { input.output_reference == own_ref },
+  )
   input
 }
 
@@ -45,29 +46,30 @@ fn continuing_ask(
 ) -> Bool {
   let spent = own_input(self, own_ref)
   let script = own_script(self, own_ref)
-  let matches =
-    list.filter(
-      self.outputs,
-      fn(output) {
-        when output.address.payment_credential is {
-          Script(hash) ->
-            if hash != script {
-              False
-            } else {
-              when output.datum is {
-                InlineDatum(raw) ->
-                  if raw is next: AskDatum {
-                    output.value == spent.output.value && next.seller == seller && next.policy_id == policy_id && next.asset_name == asset_name && next.stake == stake && next.price == new_price
-                  } else {
-                    False
-                  }
-                _ -> False
-              }
+  let matches = list.filter(
+    self.outputs,
+    fn(output) {
+      when output.address.payment_credential is {
+        Script(hash) ->
+          if hash != script {
+            False
+          } else {
+            when output.datum is {
+              InlineDatum(raw) ->
+                if raw is next: AskDatum {
+                  output.value == spent.output.value && next.seller == seller && next.policy_id == policy_id && next.asset_name == asset_name && next.stake == stake && next.price == new_price && next.continuation == Some(
+                    own_ref,
+                  ) && output.address.stake_credential == spent.output.address.stake_credential
+                } else {
+                  False
+                }
+              _ -> False
             }
-          _ -> False
-        }
-      },
-    )
+          }
+        _ -> False
+      }
+    },
+  )
   list.length(matches) == 1
 }
 
@@ -78,19 +80,16 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
     own_ref: OutputReference,
     self: Transaction,
   ) {
-    expect Some(AskDatum { seller, policy_id, asset_name, price, stake }) =
-      datum
+    expect Some(AskDatum { seller, policy_id, asset_name, price, stake, .. }) = datum
     let spent = own_input(self, own_ref)
     let qty = assets.quantity_of(spent.output.value, policy_id, asset_name)
     let deposit = assets.lovelace_of(spent.output.value)
-    let service_ok = fees.service_paid(self.outputs, service)
+    let service_ok = fees.service_paid(self.outputs, service, own_ref)
 
     when redeemer is {
       Cancel -> signed_by(self, seller) && service_ok
       Update { new_price } ->
-        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(
-          qty,
-        ) && service_ok && continuing_ask(
+        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(qty) && service_ok && continuing_ask(
           self,
           own_ref,
           seller,
@@ -100,12 +99,27 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
           new_price,
         )
       Buy { buyer, buyer_stake } -> {
-        expect Some(record) =
-          royalty.registry_for(self, registry_hash, policy_id)
+        expect Some(record) = royalty.registry_for(
+          self,
+          registry_hash,
+          policy_id,
+        )
         let royalty = fees.royalty_amount(price, record.royalty_bps)
         let seller_gets = fees.seller_proceeds(price, record.royalty_bps)
         and {
           aggro_assets.ask_qty_ok(qty),
+          assets.quantity_of(self.mint, policy_id, asset_name) == 0,
+          list.foldl(
+            self.inputs,
+            0,
+            fn(input, total) {
+              total + assets.quantity_of(
+                input.output.value,
+                policy_id,
+                asset_name,
+              )
+            },
+          ) == qty,
           fees.sale_ok(price, record.royalty_bps),
           signed_by(self, buyer),
           settlement.paid_with_tag(
@@ -122,7 +136,7 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
               own_ref,
               settlement.Royalty,
               record.owner,
-              None,
+              record.owner_stake,
               royalty,
             )
           } else {
@@ -144,7 +158,7 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
             policy_id,
             asset_name,
           ),
-          fees.service_paid(self.outputs, service),
+          fees.service_paid(self.outputs, service, own_ref),
         }
       }
     }

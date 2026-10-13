@@ -38,6 +38,7 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
     policyId: "p".repeat(56),
     assetName: "01",
     unit: `${"p".repeat(56)}01`,
+    quantity: "1",
   },
   name: "Hero",
   image: "",
@@ -79,7 +80,7 @@ describe("fee primitives", () => {
     expect(BULK_TX_SERVICE_FEE).toBe(10n * ADA);
     expect(aggroServiceFee(1)).toBe(TX_SERVICE_FEE);
     expect(aggroServiceFee(2)).toBe(BULK_TX_SERVICE_FEE);
-    expect(aggroServiceFee(10)).toBe(BULK_TX_SERVICE_FEE);
+    expect(aggroServiceFee(10)).toBe(20n * ADA);
     expect(saleBuyerExtra()).toBe(TX_SERVICE_FEE);
     expect(saleBuyerExtra(3)).toBe(BULK_TX_SERVICE_FEE);
   });
@@ -146,7 +147,7 @@ describe("buy settlement conservation", () => {
     expect(sum(intent.payouts, "Seller")).toBe(83_600_000n);
     expect(sum(intent.payouts, "Collection royalties")).toBe(royalty);
     expect(sum(intent.payouts, "Aggro service fee")).toBe(TX_SERVICE_FEE);
-    expect(sum(intent.payouts)).toBe(88n * ADA + TX_SERVICE_FEE);
+    expect(sum(intent.payouts)).toBe(90n * ADA + TX_SERVICE_FEE);
     expect(
       intent.payouts.find((payout) => payout.label === "Aggro service fee")
         ?.address,
@@ -169,7 +170,7 @@ describe("buy settlement conservation", () => {
       intent.payouts.some((payout) => payout.label === "Collection royalties"),
     ).toBe(false);
     expect(sum(intent.payouts, "Seller")).toBe(200n * ADA);
-    expect(sum(intent.payouts)).toBe(200n * ADA + TX_SERVICE_FEE);
+    expect(sum(intent.payouts)).toBe(202n * ADA + TX_SERVICE_FEE);
   });
 
   it("treats missing royalties as none and still settles", () => {
@@ -182,7 +183,7 @@ describe("buy settlement conservation", () => {
     expect(
       omitted.payouts.some((payout) => payout.label === "Collection royalties"),
     ).toBe(false);
-    expect(sum(omitted.payouts)).toBe(200n * ADA + TX_SERVICE_FEE);
+    expect(sum(omitted.payouts)).toBe(202n * ADA + TX_SERVICE_FEE);
     expect(
       collectionRoyalty(listing(), [
         { policyId: "p".repeat(56), ownerAddress: "addr_owner" },
@@ -212,82 +213,13 @@ describe("buy settlement conservation", () => {
     ).toBe("addr_policy_owner");
   });
 
-  it("charges 10 ADA once on a mixed Aggro + foreign cart", () => {
-    const aggroItem = listing({
-      id: "a",
-      priceLovelace: String(88n * ADA),
-      seller: "addr_alpha",
-    });
-    const foreign = listing({
-      id: "b",
-      venue: "cnftio",
-      name: "Bravo",
-      collectionPolicyId: "d".repeat(56),
-      priceLovelace: String(100n * ADA),
-      seller: "addr_bravo",
-    });
-    const intent = buyIntent([aggroItem, foreign], (item) =>
-      collectionRoyalty(item, [
-        {
-          policyId: "p".repeat(56),
-          royaltyBps: 500,
-          ownerAddress: "addr_hero",
-        },
-        {
-          policyId: "d".repeat(56),
-          royaltyBps: 500,
-          ownerAddress: "addr_hero",
-        },
-      ]),
-    );
-    expect(sum(intent.payouts, "Seller")).toBe(83_600_000n + 100n * ADA);
-    expect(sum(intent.payouts, "Collection royalties")).toBe(4_400_000n);
-    expect(sum(intent.payouts, "Aggro service fee")).toBe(BULK_TX_SERVICE_FEE);
-    expect(
-      intent.payouts.filter((payout) => payout.label === "Aggro service fee"),
-    ).toHaveLength(1);
-    expect(sum(intent.payouts)).toBe(
-      prices([aggroItem, foreign]) + BULK_TX_SERVICE_FEE,
-    );
-    expect(
-      intent.notes.filter((note) => note.includes("third-party contract")),
-    ).toHaveLength(1);
+  it("refuses a mixed cart containing an unverified foreign script", () => {
+    expect(() => buyIntent([listing(), listing({ venue: "cnftio" })], 500n, "addr_royalty")).toThrow(/not available/);
   });
 
-  it("foreign-only single buy attaches 2 ADA service and never a seller tax", () => {
-    const settled: Venue[] = ["flipr", "cnftio"];
-    const blocked: Venue[] = [
-      "jpg-v2",
-      "jpg-v3",
-      "wayup",
-      "jamonbread",
-      "crashr",
-      "tokhun",
-      "genesishouse",
-      "tokenriot",
-    ];
-    for (const venue of blocked) {
-      expect(() =>
-        buyIntent([listing({ venue, priceLovelace: String(55n * ADA) })], 200n, "addr_relic"),
-      ).toThrow(/not available/);
-    }
-    for (const venue of settled) {
-      const intent = buyIntent(
-        [listing({ venue, priceLovelace: String(55n * ADA) })],
-        200n,
-        "addr_relic",
-      );
-      expect(sum(intent.payouts, "Aggro service fee")).toBe(TX_SERVICE_FEE);
-      expect(sum(intent.payouts, "Collection royalties")).toBe(0n);
-      expect(sum(intent.payouts, "Seller")).toBe(55n * ADA);
-      expect(sum(intent.payouts)).toBe(55n * ADA + TX_SERVICE_FEE);
-      expect(
-        intent.notes.some((note) => note.includes("third-party contract")),
-      ).toBe(true);
-      expect(
-        intent.payouts.some((payout) => /1%|tax/i.test(payout.label ?? "")),
-      ).toBe(false);
-    }
+  it("refuses every foreign buy until a script-hash spending vector is verified", () => {
+    const venues: Venue[] = ["flipr", "cnftio", "jpg-v2", "jpg-v3", "wayup", "jamonbread", "crashr", "tokhun", "genesishouse", "tokenriot"];
+    for (const venue of venues) expect(() => buyIntent([listing({ venue })], 200n, "addr_relic")).toThrow(/not available/);
   });
 
   it("unknown collection pays 0 royalty and does not invent an output", () => {
@@ -312,7 +244,7 @@ describe("buy settlement conservation", () => {
       intent.payouts.filter((payout) => payout.label === "Aggro service fee"),
     ).toHaveLength(1);
     expect(sum(intent.payouts, "Aggro service fee")).toBe(BULK_TX_SERVICE_FEE);
-    expect(sum(intent.payouts)).toBe(prices(items) + BULK_TX_SERVICE_FEE);
+    expect(sum(intent.payouts)).toBe(prices(items) + BULK_TX_SERVICE_FEE + 2n * ADA * BigInt(items.length));
     expect(sum(intent.payouts, "Seller")).toBe(83_600_000n + 119_700_000n);
   });
 
@@ -374,7 +306,7 @@ describe("buy settlement conservation", () => {
     expect(sellers.every((payout) => payout.address === "addr_same")).toBe(
       true,
     );
-    expect(sum(intent.payouts)).toBe(214n * ADA + BULK_TX_SERVICE_FEE);
+    expect(sum(intent.payouts)).toBe(218n * ADA + BULK_TX_SERVICE_FEE);
   });
 
   it("still emits a dust royalty output when 1 bps truncates above zero - the validator requires it", () => {
@@ -398,12 +330,12 @@ describe("other intents and service outputs", () => {
       { priceLovelace: item.priceLovelace, name: item.name },
     ]);
     const unlisted = unlistIntent([item]);
-    const migrated = migrateIntent(listing({ venue: "cnftio" }));
+    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/not available/);
     const offered = offerIntent(String(35n * ADA), {
       kind: "collection",
       policyId: item.collectionPolicyId,
     });
-    for (const intent of [listed, unlisted, migrated]) {
+    for (const intent of [listed, unlisted]) {
       expect(intent.aggroService).toBe(true);
       expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE);
       expect(
@@ -419,9 +351,6 @@ describe("other intents and service outputs", () => {
     });
     expect(
       unlisted.payouts.find((payout) => payout.label === "Ask")?.side,
-    ).toBe("info");
-    expect(
-      migrated.payouts.find((payout) => payout.label === "Ask")?.side,
     ).toBe("info");
     expect(offered.aggroService).toBe(true);
     expect(payoutSum(offered.payouts)).toBe(35n * ADA + TX_SERVICE_FEE);
@@ -443,13 +372,8 @@ describe("other intents and service outputs", () => {
     expect(payoutSum(unlistIntent(items).payouts)).toBe(BULK_TX_SERVICE_FEE);
   });
 
-  it("foreign unlist does not attach an Aggro service output", () => {
-    const intent = unlistIntent([listing({ venue: "cnftio" })]);
-    expect(intent.aggroService).toBe(false);
-    expect(payoutSum(intent.payouts)).toBe(0n);
-    expect(intent.payouts.find((payout) => payout.label === "Ask")?.side).toBe(
-      "info",
-    );
+  it("refuses foreign unlist until its script-hash spending vector is verified", () => {
+    expect(() => unlistIntent([listing({ venue: "cnftio" })])).toThrow(/not available/);
   });
 
   it("accept-offer credits the seller split and charges 2 ADA with no seller tax", () => {
@@ -744,7 +668,7 @@ describe("venue and quantity guards", () => {
       listIntent([{ name: "Dust", priceLovelace: "2000000", quantity: "0" }]),
     ).toThrow(/burned/);
     expect(() => migrateIntent({ ...burned, venue: "cnftio" })).toThrow(
-      /burned/,
+      /not available/,
     );
     expect(() =>
       offerIntent(String(10n * ADA), asset, { quantity: "50" }),
@@ -763,7 +687,7 @@ describe("venue and quantity guards", () => {
 
   it("migrates only from a third-party ask", () => {
     expect(() => migrateIntent(listing())).toThrow(/not available on Aggro/);
-    expect(migrateIntent(listing({ venue: "cnftio" })).notes[0]).toMatch(/CNFT\.io/);
+    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/not available/);
   });
 });
 

@@ -12,7 +12,7 @@ const listing: Listing = {
   venue: "jpg-v3",
   chain: "cardano",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "01",
     unit: `${"a".repeat(56)}01`,
@@ -46,7 +46,7 @@ describe("AssetMarketControls", () => {
         </MockWalletSession>
       </ToastProvider>,
     );
-    expect(screen.getByRole("button", { name: "List" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
     expect(screen.getByLabelText("List price")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();

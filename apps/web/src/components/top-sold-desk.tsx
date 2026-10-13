@@ -34,7 +34,7 @@ function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
           </Badge>
         </span>
         <span className="absolute right-2 top-2 z-10 max-w-[70%]">
-          <ListingBadges venue={sale.venue} chain={sale.chain} stacked />
+          <ListingBadges venue={sale.venue} chain={sale.chain} quantity={sale.asset.quantity} stacked />
         </span>
       </div>
       <div className="px-3 pt-2.5">

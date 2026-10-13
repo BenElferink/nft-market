@@ -8,7 +8,7 @@ import {
 } from "@evolution-sdk/evolution";
 import type { Listing, Venue } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
-import { blockfrostBaseUrl, blockfrostProjectId, type NetworkId } from "./network.ts";
+import type { NetworkId } from "./network.ts";
 import {
   cnftioRedeemer,
   marketRedeemer,
@@ -78,11 +78,10 @@ export function venueSpendConfig(venue: Venue): VenueSpendConfig {
 }
 
 function withListingAsset(fields: ListingFields, listing: Listing): ListingFields {
-  return {
-    ...fields,
-    policyId: fields.policyId || listing.asset.policyId,
-    assetName: fields.assetName || listing.asset.assetName,
-  };
+  if (!fields.assetName || !fields.policyId || fields.assetName !== listing.asset.assetName || fields.policyId !== listing.asset.policyId) {
+    fail("The listing asset does not match the live datum.");
+  }
+  return fields;
 }
 
 export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFields {
@@ -92,7 +91,7 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFie
     const ask = parseAskDatum(data);
     if (!ask) fail("Aggro ask datum could not be read.");
     if (ask.price !== BigInt(listing.priceLovelace)) {
-      fail("The ask changed. Review the new price before signing.");
+      fail(`Listing price changed. Live price: ${ask.price} lovelace.`);
     }
     return withListingAsset(
       {
@@ -114,7 +113,7 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFie
   const escrow = escrowFields(data);
   if (!escrow) fail("Escrow datum does not include the seller and price.");
   if (escrow.price !== BigInt(listing.priceLovelace)) {
-    fail("The ask changed. Review the new price before signing.");
+    fail(`Listing price changed. Live price: ${escrow.price} lovelace.`);
   }
   return withListingAsset(escrow, listing);
 }
@@ -145,44 +144,14 @@ export function paymentScriptHash(utxo: UTxO.UTxO): string {
   return ScriptHash.toHex(credential);
 }
 
-function scriptVersionByte(cbor: Uint8Array): number {
-  if (cbor[0] === 0x59) return cbor[3] ?? 1;
-  if (cbor[0] === 0x58) return cbor[2] ?? 1;
-  return cbor[0] ?? 1;
-}
-
-export function scriptFromBlockfrostCbor(hex: string): PlutusV2.PlutusV2 | PlutusV3.PlutusV3 {
+export function scriptFromCbor(hex: string, type: "plutusV2" | "plutusV3"): PlutusV2.PlutusV2 | PlutusV3.PlutusV3 {
   const bytes = Bytes.fromHex(hex.trim());
-  const version = scriptVersionByte(bytes);
-  if (version >= 2) {
-    return new PlutusV3.PlutusV3({ bytes });
-  }
-  return new PlutusV2.PlutusV2({ bytes });
+  if (type === "plutusV3") return new PlutusV3.PlutusV3({ bytes });
+  if (type === "plutusV2") return new PlutusV2.PlutusV2({ bytes });
+  fail("Unsupported marketplace script language.");
 }
 
 type ScriptCache = Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>;
-
-async function fetchScriptCbor(
-  network: NetworkId,
-  scriptHash: string,
-): Promise<string> {
-  const projectId = blockfrostProjectId(network)?.trim();
-  const baseUrl = blockfrostBaseUrl(network);
-  if (!projectId) {
-    fail("Cannot resolve marketplace script without Blockfrost access.");
-  }
-  const res = await fetch(`${baseUrl}/scripts/${scriptHash}/cbor`, {
-    headers: { project_id: projectId },
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    fail("Could not load the marketplace script for this listing.");
-  }
-  const body = (await res.json()) as { cbor?: string };
-  const cbor = body.cbor?.trim();
-  if (!cbor) fail("Could not load the marketplace script for this listing.");
-  return cbor;
-}
 
 function scriptFromRef(
   ref: PlutusV2.PlutusV2 | PlutusV3.PlutusV3,
@@ -194,19 +163,23 @@ function scriptFromRef(
 }
 
 export async function resolveVenueScript(
-  _client: ChainClient,
+  client: ChainClient,
   utxo: UTxO.UTxO,
   cache: ScriptCache,
-  network: NetworkId,
+  _network: NetworkId,
 ): Promise<PlutusV2.PlutusV2 | PlutusV3.PlutusV3> {
+  const hash = paymentScriptHash(utxo);
   const ref = utxo.scriptRef;
   if (ref && (ref._tag === "PlutusV2" || ref._tag === "PlutusV3")) {
+    if (ScriptHash.toHex(ScriptHash.fromScript(ref)) !== hash) fail("Reference script does not match the spent address.");
     return scriptFromRef(ref);
   }
-  const hash = paymentScriptHash(utxo);
   const hit = cache.get(hash);
   if (hit) return hit;
-  const script = scriptFromBlockfrostCbor(await fetchScriptCbor(network, hash));
+  const resolved = await client.scriptByHash(hash);
+  if (resolved.language !== "PlutusV2" && resolved.language !== "PlutusV3") fail("Unsupported marketplace script language.");
+  const script = scriptFromCbor(resolved.cbor, resolved.language === "PlutusV3" ? "plutusV3" : "plutusV2");
+  if (ScriptHash.toHex(ScriptHash.fromScript(script)) !== hash) fail("Marketplace script hash mismatch.");
   cache.set(hash, script);
   return script;
 }

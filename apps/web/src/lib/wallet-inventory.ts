@@ -6,22 +6,9 @@ import {
   type WalletIdentity,
 } from "@/lib/cardano-address";
 
-export type WalletHolding = {
-  unit: string;
-  policyId: string;
-  assetName: string;
-  name: string;
-  image?: string;
-  quantity?: string;
-};
-
-export type WalletHoldingsResponse = {
-  assets: WalletHolding[];
-  addresses: string[];
-  stakeAddress: string | null;
-  reason?: string;
-  error?: string;
-};
+import type { components } from "@aggro/api/schema";
+export type WalletHolding = components["schemas"]["WalletHolding"];
+export type WalletHoldingsResponse = components["schemas"]["WalletHoldings"];
 
 export type InventoryItem =
   | { status: "listed"; listing: Listing }

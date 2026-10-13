@@ -2,9 +2,11 @@
  * Cardano Evolution intents. Other UTXO chains must not reuse these builders;
  * they need PSBT constructors behind `signConnectorFor`.
  */
+import { paymentKeyHashHex, stakeKeyHex } from "./address.ts";
 import type { ChainId, CollectionRecord, Listing, Offer, Payout, TxIntent, Venue } from "@aggro/types";
 import {
   SERVICE_ADDRESS,
+  NFT_OUTPUT_LOVELACE,
   BULK_TX_ASSET_CAP,
   VENUE_LABEL,
   assetKindActionReason,
@@ -35,6 +37,9 @@ function requireVenue(venue: Venue, action: VenueAction): void {
 }
 
 function requireNotBurned(quantity: string | undefined, action: "buy" | "offer" | "list" | "migrate" | "updatePrice"): void {
+  // Preview-only callers may omit supply. The builder independently reads live
+  // quantities and never treats an unknown chain quantity as one NFT.
+  if (quantity === undefined) return;
   const reason = assetKindActionReason(assetKindFromQuantity(quantity), action);
   if (reason) throw new Error(reason);
 }
@@ -275,6 +280,8 @@ export function buyIntent(
   }
 
   payouts.push(servicePay(aggroServiceFee(listings.length)));
+  payouts.push(pay("", NFT_OUTPUT_LOVELACE * BigInt(listings.length), "ADA with your NFT"));
+  notes.push("You receive this ADA with your NFT. The seller also receives their existing listing deposit back.");
 
   return {
     kind: "buy",
@@ -297,7 +304,12 @@ export type OfferTarget =
 
 function sameAddr(a?: string, b?: string): boolean {
   if (!a || !b) return false;
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  try {
+    const leftStake = stakeKeyHex(a), rightStake = stakeKeyHex(b);
+    if (leftStake && rightStake) return leftStake === rightStake;
+    return paymentKeyHashHex(a) === paymentKeyHashHex(b);
+  } catch { return false; }
 }
 
 /** ADA payee for a fill. Never the Ask/venue script currently locking the NFT. */
@@ -409,7 +421,7 @@ export function rejectOfferIntent(
     aggroService: offer.venue === "aggro",
     payouts: [
       pay(offer.offeror, amount, "Returned to offeror", "info"),
-      ...(offer.venue === "aggro" ? [servicePay()] : []),
+      ...(offer.venue === "aggro" ? [servicePay(opts?.listing ? 2n * TX_SERVICE_FEE : TX_SERVICE_FEE)] : []),
     ],
     notes: [
       "Returned to the offeror",
@@ -441,7 +453,7 @@ export function acceptOfferIntent(
     aggroService: offer.venue === "aggro",
     payouts: [
       ...saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }),
-      ...(offer.venue === "aggro" ? [servicePay()] : []),
+      ...(offer.venue === "aggro" ? [servicePay(opts?.listing ? 2n * TX_SERVICE_FEE : TX_SERVICE_FEE)] : []),
     ],
     notes: [
       "NFT goes to the offeror",

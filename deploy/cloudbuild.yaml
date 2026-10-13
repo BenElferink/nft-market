@@ -1,0 +1,12 @@
+# Optional amd64 CI build only. Use make release for the required dual-architecture
+# immutable digest record and deployment workflow.
+# Produces an immutable published image. Render release manifests from its digest
+# before deployment; no kubectl or production rollout occurs in this build.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, backend/Dockerfile, -t, '${_IMAGE}:${BUILD_ID}', .]
+  - name: gcr.io/cloud-builders/docker
+    args: [push, '${_IMAGE}:${BUILD_ID}']
+images: ['${_IMAGE}:${BUILD_ID}']
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/ben-gcloud/nft-market/backend

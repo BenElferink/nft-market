@@ -1,24 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import type { ChainId } from "@aggro/types";
-import { DEFAULT_COLLECTION_TWITTER, SERVICE_STAKE_KEY, collectionApiPath, xUsername } from "@aggro/types";
-import { collectionSettingsMessage } from "@/lib/cip30-sign";
+import { DEFAULT_COLLECTION_TWITTER, xUsername } from "@aggro/types";
+import { collectionSettingsMessage, collectionUploadMessage } from "@/lib/collection-messages";
 import {
   collectionMediaForSave,
-  sanitizeAddress,
-  sanitizeBps,
   sanitizeMultiline,
   sanitizeSocial,
   sanitizeText,
   sanitizeUrl,
   sanitizeXUsername,
 } from "@/lib/sanitize";
+import { publicAPI } from "@/lib/public-api";
 import { OwnerGate } from "@/components/owner-gate";
 import { Drawer } from "@/components/drawer";
 import { useWalletSession } from "@/components/wallet-session";
 
 type SettingsState = {
+  revision?: number;
   title: string;
   description: string;
   ownerStakeKey: string;
@@ -60,6 +61,7 @@ export function CollectionSettingsButton({
         wide
       >
         <CollectionSettingsForm
+          key={`${chain ?? "cardano"}:${policyId}`}
           policyId={policyId}
           chain={chain}
           initial={{ ...initial, twitter: xUsername(initial.twitter) || DEFAULT_COLLECTION_TWITTER }}
@@ -69,7 +71,11 @@ export function CollectionSettingsButton({
   );
 }
 
-export function CollectionSettingsForm({
+export function CollectionSettingsForm(props: { policyId: string; chain?: ChainId; initial: SettingsState }) {
+  return <CollectionSettingsBody key={`${props.chain ?? "cardano"}:${props.policyId}`} {...props} />;
+}
+
+function CollectionSettingsBody({
   policyId,
   chain,
   initial,
@@ -84,24 +90,48 @@ export function CollectionSettingsForm({
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<"logo" | "banner" | null>(null);
 
+  const authorityKey = `${chain ?? "cardano"}:${policyId}`;
+  const [verifiedAuthority, setVerifiedAuthority] = useState<string | null>(null);
+  const authorityReady = verifiedAuthority === authorityKey;
+  const signing = useRef(false);
+  const authorityRequest = useRef<AbortController | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    authorityRequest.current = controller;
+    void publicAPI.collection({ path: { chain: chain ?? "cardano", policy: policyId }, query: { ownership: "live" }, signal: controller.signal })
+      .then(row => {
+        if (controller.signal.aborted) return;
+        setState({ ...row, ownerStakeKey: row.ownerStakeKey ?? "", royaltyBps: row.royaltyBps ?? 0, ...row.socials });
+        setVerifiedAuthority(authorityKey); setError(null);
+      }).catch(error => {
+        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Current collection ownership could not be verified.");
+      });
+    return () => controller.abort();
+  }, [chain, policyId, authorityKey, retry]);
+
   async function upload(kind: "logo" | "banner", file: File) {
     setError(null);
     setUploading(kind);
-    const body = new FormData();
-    body.append("file", file);
-    body.append("kind", kind);
-    const res = await fetch("/api/media/upload", { method: "POST", body });
-    setUploading(null);
-    if (!res.ok) {
-      setError((await res.json()).error ?? "Upload failed");
-      return;
+    try {
+      const bytes = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const timestamp = Date.now();
+      const proof = await session.signPayload(collectionUploadMessage(chain ?? "cardano", policyId, kind, hash, timestamp));
+      const body = new FormData();
+      body.append("file", file);
+      const json = await publicAPI.uploadMedia({ body, headers: {
+        "X-Upload-Chain": chain ?? "cardano", "X-Upload-Policy": policyId, "X-Upload-Kind": kind,
+        "X-Upload-Hash": hash, "X-Upload-Timestamp": String(timestamp), "X-Upload-Signature": proof.signature, "X-Upload-Key": proof.key,
+      } });
+      setState((cur) => ({ ...cur, [kind]: json.url! }));
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : "Upload failed.");
+    } finally {
+      setUploading(null);
     }
-    const json = (await res.json()) as { url?: string };
-    if (!json.url) {
-      setError("Upload failed");
-      return;
-    }
-    setState((cur) => ({ ...cur, [kind]: json.url as string }));
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -111,22 +141,19 @@ export function CollectionSettingsForm({
       setError("An X username is required so collectors can reach the owner.");
       return;
     }
-    const royaltyBps = sanitizeBps(state.royaltyBps);
-    if (royaltyBps == null) {
-      setError("Royalty must be 0–10000");
-      return;
-    }
-    const ownerStakeKey = sanitizeAddress(state.ownerStakeKey);
-    const ownerAddress = sanitizeAddress(state.ownerAddress);
+    if (!authorityReady || signing.current || uploading !== null) return;
+    const { ownerStakeKey, ownerAddress, royaltyBps } = state;
     const twitter = sanitizeXUsername(state.twitter);
     if (!twitter) {
       setError("An X username is required so collectors can reach the owner.");
       return;
     }
-    const media = collectionMediaForSave(state.logo, state.banner, initial);
+    const media = collectionMediaForSave(state.logo, state.banner, state);
     const discord = sanitizeSocial(state.discord) ?? "";
     const website = sanitizeUrl(state.website) ?? "";
-    const message = collectionSettingsMessage({
+    const timestamp = Date.now();
+    const payload = {
+      revision: state.revision ?? 0, timestamp,
       chain: chain ?? "cardano",
       policyId,
       title: sanitizeText(state.title, 120),
@@ -139,33 +166,29 @@ export function CollectionSettingsForm({
       twitter,
       discord,
       website,
-    });
-    let proof: { signature: string; key: string };
+    };
+    const message = collectionSettingsMessage(payload);
+    signing.current = true;
+    setSaving(true);
     try {
-      proof = await session.signPayload(message);
-    } catch (signError) {
-      setError(signError instanceof Error ? signError.message : "Wallet signature rejected.");
-      return;
-    }
-    const res = await fetch(collectionApiPath(policyId, chain), {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...state,
-        twitter,
-        signature: proof.signature,
-        key: proof.key,
-      }),
-    });
-    if (!res.ok) {
-      setError((await res.json()).error ?? "Save failed");
-      return;
-    }
-    setSaved(true);
+      const proof = await session.signPayload(message);
+      if (authorityRequest.current?.signal.aborted) return;
+      const row = await publicAPI.saveCollection({ signal: authorityRequest.current?.signal, path: { chain: chain ?? "cardano", policy: policyId }, body: {
+        revision: payload.revision, timestamp, title: payload.title, description: payload.description,
+        ownerStakeKey, ownerAddress, royaltyBps, logo: payload.logo, banner: payload.banner, twitter, discord, website, ...proof,
+      } });
+      setState(cur => ({ ...cur, revision: row.revision })); setSaved(true);
+    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : "Save failed."); }
+    finally { signing.current = false; setSaving(false); }
+
   }
 
+  if (!authorityReady) return <div className="space-y-3 p-4" aria-busy={!error}>
+    <p role={error ? "alert" : "status"} className="text-sm text-muted">{error ?? "Loading current collection ownership…"}</p>
+    {error ? <button className="btn-ghost px-3 py-2" type="button" onClick={() => { setError(null); setRetry(n => n + 1); }}>Try again</button> : null}
+  </div>;
   return (
-    <OwnerGate ownerStakeKey={state.ownerStakeKey || SERVICE_STAKE_KEY} twitter={state.twitter}>
+    <OwnerGate ownerStakeKey={state.ownerStakeKey || state.ownerAddress} twitter={state.twitter}>
       <form data-testid="collection-settings" className="space-y-4" onSubmit={onSubmit}>
         <Field label="Title" value={state.title} onChange={(title) => setState({ ...state, title })} />
         <label className="block text-sm">
@@ -181,18 +204,19 @@ export function CollectionSettingsForm({
         <Field
           label="Owner stake key"
           value={state.ownerStakeKey}
-          onChange={(ownerStakeKey) => setState({ ...state, ownerStakeKey })}
+          readOnly
         />
         <Field
           label="Royalty payment address"
           value={state.ownerAddress}
-          onChange={(ownerAddress) => setState({ ...state, ownerAddress })}
+          readOnly
         />
         <Field
           label="Royalty (bps)"
           value={state.royaltyBps ? String(state.royaltyBps) : ""}
-          onChange={(v) => setState({ ...state, royaltyBps: v.trim() === "" ? 0 : Number(v) || 0 })}
+          readOnly
         />
+        <p className="text-xs text-muted">Ownership and royalties are read from the on-chain registry. <Link className="underline" href={`/operator/registry?policy=${policyId}`}>Update the registry with your wallet</Link>.</p>
         <MediaField label="Logo" kind="logo" busy={uploading === "logo"} onFile={(file) => void upload("logo", file)} />
         <MediaField
           label="Banner"
@@ -222,7 +246,7 @@ export function CollectionSettingsForm({
         <Field label="Website" value={state.website ?? ""} onChange={(website) => setState({ ...state, website })} />
         {error ? <p className="text-sm text-danger">{error}</p> : null}
         {saved ? <p className="text-sm text-up">Saved.</p> : null}
-        <button type="submit" className="btn-primary px-4 py-2 text-sm">
+        <button type="submit" disabled={saving || uploading !== null} className="btn-primary px-4 py-2 text-sm">
           Save collection
         </button>
       </form>
@@ -247,7 +271,7 @@ function MediaField({
       <input
         className="mt-1 block w-full text-sm"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+        accept="image/png,image/jpeg,image/webp,image/gif"
         disabled={busy}
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -267,10 +291,12 @@ function Field({
   value,
   onChange,
   required,
+  readOnly,
 }: {
   label: string;
   value: string;
-  onChange: (v: string) => void;
+  onChange?: (v: string) => void;
+  readOnly?: boolean;
   required?: boolean;
 }) {
   return (
@@ -280,8 +306,9 @@ function Field({
         className="mt-1 w-full rounded-2xl border border-border bg-background/50 px-3 py-2"
         value={value}
         required={required}
+        readOnly={readOnly}
         maxLength={200}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={onChange ? (e) => onChange(e.target.value) : undefined}
       />
     </label>
   );

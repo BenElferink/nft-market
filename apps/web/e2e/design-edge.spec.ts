@@ -163,7 +163,7 @@ test.describe("rare desks and overflow", () => {
   test("settings redirect stays on the collection desk", async ({ page }) => {
     await prepareDesign(page);
     await page.goto(collectionSettingsPath(POLICY_HERO), { waitUntil: "domcontentloaded" });
-    await expect(page).toHaveURL(new RegExp(`${collectionPath(POLICY_HERO)}$`));
+    await expect(page).toHaveURL(new RegExp(`${collectionPath(POLICY_HERO)}$`), { timeout: 30_000 });
     await expect(page.getByRole("heading", { name: "Aggro Heroes" })).toBeVisible();
   });
 

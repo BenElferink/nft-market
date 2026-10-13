@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AGGRO_STOCK_SEED } from "@aggro/types";
-import { artPath, mediaSrc, renderArtSvg } from "./art";
+import { readFileSync } from "node:fs";
+import { artPath, mediaSrc } from "./art";
+
+const renderArtSvg = (_seed: string, kind: string) => readFileSync(`apps/web/public/art/${kind}.svg`, "utf8");
 
 describe("stock art", () => {
   it("uses one transparent neutral placeholder for every asset seed", () => {
@@ -11,19 +13,19 @@ describe("stock art", () => {
     expect(svg).not.toContain("<rect");
     expect(renderArtSvg("alpha-unit", "token")).toBe(svg);
     expect(renderArtSvg("bravo-unit", "token")).toBe(svg);
-    expect(artPath("alpha-unit")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=token`);
-    expect(artPath("other", "token")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=token`);
+    expect(artPath("alpha-unit")).toBe("/art/token.svg");
+    expect(artPath("other", "token")).toBe("/art/token.svg");
   });
 
   it("keeps real media urls and folds generated art into stock", () => {
-    expect(mediaSrc("/api/art/abc?kind=token", "abc")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=token`);
-    expect(mediaSrc("/api/art/abc?kind=banner", "abc")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=banner`);
-    expect(mediaSrc("/api/art/abc?kind=logo", "abc", "token")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=logo`);
+    expect(mediaSrc("/api/art/abc?kind=token", "abc")).toBe("/art/token.svg");
+    expect(mediaSrc("/api/art/abc?kind=banner", "abc")).toBe("/art/banner.svg");
+    expect(mediaSrc("/api/art/abc?kind=logo", "abc", "token")).toBe("/art/logo.svg");
     expect(mediaSrc("/demo/clip.webm", "abc")).toBe("/demo/clip.webm");
     expect(mediaSrc("ipfs://QmHash", "abc")).toBe("https://gateway.pinata.cloud/ipfs/QmHash");
-    expect(mediaSrc(undefined, "seed")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=token`);
-    expect(mediaSrc(undefined, "seed", "banner")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=banner`);
-    expect(mediaSrc(undefined, "seed", "logo")).toBe(`/api/art/${AGGRO_STOCK_SEED}?kind=logo`);
+    expect(mediaSrc(undefined, "seed")).toBe("/art/token.svg");
+    expect(mediaSrc(undefined, "seed", "banner")).toBe("/art/banner.svg");
+    expect(mediaSrc(undefined, "seed", "logo")).toBe("/art/logo.svg");
   });
 
   it("uses the same neutral stock placeholder for collection media", () => {

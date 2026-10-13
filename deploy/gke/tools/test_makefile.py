@@ -1,0 +1,40 @@
+"""Local Make argv regression checks; only the read-only infra-plan recipe runs."""
+import json
+import shlex
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+@unittest.skipUnless(shutil.which("make"), "make is unavailable")
+class MakefileTests(unittest.TestCase):
+    def test_quote_preserves_spaces_single_quotes_and_shell_punctuation_as_argv(self):
+        values = ["/tmp/operator's backend.env", "/tmp/a'; printf injected; #.env", "/tmp/`printf injected`.env", "/tmp/path with spaces.env"]
+        for filename in values:
+            with self.subTest(filename=filename):
+                result = subprocess.run(["make", "--no-print-directory", "--dry-run", "infra-plan", "ENV_FILE=" + filename], cwd=ROOT, text=True, capture_output=True, check=True)
+                argv = shlex.split(result.stdout.strip())
+                self.assertEqual(argv[argv.index("--env-file") + 1], filename)
+                self.assertEqual(argv[:3], ["python3", "deploy/gke/tools/operations.py", "infra-plan"])
+
+    def test_shell_punctuation_cannot_escape_read_only_plan_recipe(self):
+        result = subprocess.run(["make", "--no-print-directory", "infra-plan", "ENV_FILE=/tmp/a'; printf injected; #.env"], cwd=ROOT, text=True, capture_output=True, check=True)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan["apiHost"], "api.aggro.pro")
+        self.assertNotIn("injected", result.stdout)
+
+    def test_requested_version_and_architectures_are_independent_operator_args(self):
+        result = subprocess.run(["make", "--no-print-directory", "--dry-run", "release", "VERSION=v1.2.3", "PLATFORM=linux/amd64", "PLATFORMS=linux/arm64,linux/amd64"], cwd=ROOT, text=True, capture_output=True, check=True)
+        argv = shlex.split(result.stdout.strip())
+        self.assertEqual(argv[argv.index("--version") + 1], "v1.2.3")
+        self.assertEqual(argv[argv.index("--platform") + 1], "linux/amd64")
+        self.assertEqual(argv[argv.index("--platforms") + 1], "linux/arm64,linux/amd64")
+        self.assertEqual(argv[argv.index("--registry") + 1], "us-central1-docker.pkg.dev/ben-gcloud/nft-market")
+
+
+if __name__ == "__main__":
+    unittest.main()

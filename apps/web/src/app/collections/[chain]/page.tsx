@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { loadCollectionByPolicy } from "@aggro/indexer";
+import { loadCollectionByPolicy } from "@/lib/catalog-loaders";
 import { chainFromSegment, collectionPath } from "@aggro/types";
 
 export default async function CollectionChainOrLegacy({

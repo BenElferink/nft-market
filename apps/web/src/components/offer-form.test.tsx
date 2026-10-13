@@ -36,6 +36,7 @@ describe("OfferForm", () => {
     renderForm();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.getByTestId("offer-form").querySelector(".chip")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Collection offer");
@@ -59,6 +60,7 @@ describe("OfferForm", () => {
 
   it("splits a default asset offer into seller, royalties, and service", async () => {
     renderForm({ assetName: "416c706861" });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");

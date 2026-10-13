@@ -2,7 +2,6 @@ use aiken/collection/list
 use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use cardano/address
 use cardano/assets.{AssetName, PolicyId}
-use cardano/assets
 use cardano/transaction.{InlineDatum, Input, Output, Transaction}
 
 pub type RegistryDatum {
@@ -10,6 +9,10 @@ pub type RegistryDatum {
   owner: VerificationKeyHash,
   royalty_bps: Int,
   metadata_hash: ByteArray,
+  /// Base-address stake key paired with owner. None for an enterprise owner.
+  owner_stake: Option<VerificationKeyHash>,
+  /// Sorted registry link. Only service-authorized insertion may alter it.
+  next_policy: Option<PolicyId>,
 }
 
 pub fn bps_ok(royalty_bps: Int) -> Bool {
@@ -36,7 +39,11 @@ fn datum_for(output: Output, policy_id: PolicyId) -> Option<RegistryDatum> {
   }
 }
 
-fn holds_token(output: Output, registry: ScriptHash, collection: PolicyId) -> Bool {
+fn holds_token(
+  output: Output,
+  registry: ScriptHash,
+  collection: PolicyId,
+) -> Bool {
   assets.quantity_of(output.value, registry, collection_name(collection)) == 1
 }
 
@@ -63,13 +70,12 @@ pub fn registry_for(
   if assets.quantity_of(self.mint, registry, collection_name(collection)) != 0 {
     None
   } else {
-    let matched =
-      list.filter(
-        self.reference_inputs,
-        fn(input: Input) {
-          is_registry_output(input.output, registry, collection)
-        },
-      )
+    let matched = list.filter(
+      self.reference_inputs,
+      fn(input: Input) {
+        is_registry_output(input.output, registry, collection)
+      },
+    )
     when matched is {
       [input] -> datum_for(input.output, collection)
       _ -> None

@@ -2,7 +2,7 @@
 export type AssetKind = "nft" | "token" | "burned";
 
 export function parseAssetQuantity(quantity?: string | number | bigint | null): bigint {
-  if (quantity === undefined || quantity === null || quantity === "") return 1n;
+  if (quantity === undefined || quantity === null || quantity === "") return 0n;
   try {
     const n = BigInt(quantity);
     return n < 0n ? 0n : n;
@@ -11,7 +11,7 @@ export function parseAssetQuantity(quantity?: string | number | bigint | null): 
   }
 }
 
-/** Quantity 1 is an NFT, greater than 1 is a token, 0 is burned. Missing quantity is NFT. */
+/** Quantity 1 is an NFT, greater than 1 is a token; zero or unknown supply is unavailable. */
 export function assetKindFromQuantity(quantity?: string | number | bigint | null): AssetKind {
   const q = parseAssetQuantity(quantity);
   if (q === 0n) return "burned";

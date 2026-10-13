@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
-import { matchesVenue, SERVICE_STAKE_KEY } from "@aggro/types";
+import { matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import {
   acceptOfferIntent,
@@ -41,6 +41,7 @@ import { ChainBadge } from "@/components/venue-badge";
 import { VenueFilter } from "@/components/venue-filter";
 import { FilterButton, FilterDrawer } from "@/components/filter-drawer";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
+import { connectedNetworkError } from "@/lib/listing-access";
 import { offersForCollection } from "@/lib/offers";
 import { useWalletSession } from "@/components/wallet-session";
 import { stakeAddressFrom } from "@/lib/cardano-address";
@@ -75,6 +76,7 @@ export function CollectionDesk({
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
+  const networkError = connectedNetworkError(session);
   const royalty = policyRoyalty(collection);
   const ownAsks = useMemo(
     () =>
@@ -101,11 +103,6 @@ export function CollectionDesk({
     listingSeller: fillListing?.seller,
     holdsAsset: holdsPolicyNft,
   });
-  const fillPayout = offerFillPayoutAddress({
-    identity,
-    listingSeller: fillListing ? assetOwnerAddress(fillListing) : undefined,
-    holdsAsset: holdsPolicyNft && !fillListing,
-  });
   const [tab, setTab] = useState<Tab>("assets");
   const [activityOpen, setActivityOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -125,7 +122,7 @@ export function CollectionDesk({
       ? buyIntent([pending.listing], collectionRoyalty(pending.listing, [collection]))
       : pending.action === "accept"
       ? acceptOfferIntent(pending.offer, {
-          sellerAddress: fillPayout,
+          sellerAddress: offerFillPayoutAddress({ identity, listingSeller: pending.listing ? assetOwnerAddress(pending.listing) : undefined, holdsAsset: !pending.listing && Boolean(pending.assetUnit && session.heldUnits.has(pending.assetUnit)) }),
           royalty,
           listing: pending.listing,
           assetUnit: pending.assetUnit,
@@ -204,9 +201,10 @@ export function CollectionDesk({
               policyId={collection.policyId}
               chain={collection.chain}
               initial={{
+                revision: collection.revision,
                 title: collection.title,
                 description: collection.description,
-                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? SERVICE_STAKE_KEY,
+                ownerStakeKey: collection.ownerStakeKey ?? stakeAddressFrom(collection.ownerAddress) ?? "",
                 ownerAddress: collection.ownerAddress,
                 royaltyBps: collection.royaltyBps ?? 0,
                 logo: ownerCollectionMedia(collection.logo),
@@ -293,30 +291,25 @@ export function CollectionDesk({
         <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
-            {ownAsks.length > 1 || heldHere.length > 1 ? (
+            {ownAsks.length > 0 || heldHere.length > 0 ? (
               <label className="block text-sm">
                 NFT to sell
                 <select
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2"
-                  value={ownAsks.length > 1 ? chosenAskId : chosenUnit}
-                  onChange={(event) =>
-                    ownAsks.length > 1
-                      ? setChosenAskId(event.target.value)
-                      : setChosenUnit(event.target.value)
-                  }
+                  value={chosenAskId ? `ask:${chosenAskId}` : chosenUnit ? `unit:${chosenUnit}` : ""}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setChosenAskId(value.startsWith("ask:") ? value.slice(4) : "");
+                    setChosenUnit(value.startsWith("unit:") ? value.slice(5) : "");
+                  }}
                 >
                   <option value="">Choose an NFT</option>
-                  {ownAsks.length > 1
-                    ? ownAsks.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))
-                    : heldHere.map((unit) => (
-                        <option key={unit} value={unit}>
-                          {unit.slice(collection.policyId.length) || unit}
-                        </option>
-                      ))}
+                  {ownAsks.map((item) => (
+                    <option key={item.id} value={`ask:${item.id}`}>{item.name} (listed)</option>
+                  ))}
+                  {heldHere.map((unit) => (
+                    <option key={unit} value={`unit:${unit}`}>{unit.slice(collection.policyId.length) || unit} (wallet)</option>
+                  ))}
                 </select>
               </label>
             ) : null}
@@ -328,14 +321,9 @@ export function CollectionDesk({
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
                 const aggroBid = offer.venue === "aggro";
-                const canFill = aggroBid && canFillOffers && !isOfferor;
-                const chosen =
-                  ownAsks.length > 1
-                    ? ownAsks.find((item) => item.id === chosenAskId)
-                    : ownAsks.length === 1 && heldHere.length <= 1
-                      ? ownAsks[0]
-                      : undefined;
-                const unit = heldHere.length === 1 ? heldHere[0] : chosenUnit || undefined;
+                const canFill = aggroBid && canFillOffers && !isOfferor && !networkError;
+                const chosen = ownAsks.find((item) => item.id === chosenAskId);
+                const unit = heldHere.includes(chosenUnit) ? chosenUnit : undefined;
                 return (
                   <div
                     data-testid="offer-row"
@@ -361,7 +349,7 @@ export function CollectionDesk({
                           : undefined
                       }
                       onCancel={
-                        aggroBid && isOfferor
+                        aggroBid && isOfferor && !networkError
                           ? () => setPending({ kind: "offer", action: "cancel", offer })
                           : undefined
                       }

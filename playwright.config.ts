@@ -5,6 +5,7 @@ const port = Number(process.env.PLAYWRIGHT_PORT ?? 3000);
 export default defineConfig({
   testDir: "./apps/web/e2e",
   fullyParallel: true,
+  workers: 2,
   timeout: 60_000,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,

@@ -96,8 +96,8 @@ describe("third-party venues", () => {
     expect(venueCan("aggro", "collectionOffer")).toBe(true);
     expect(venueCan("aggro", "updatePrice")).toBe(true);
     expect(venueCan("aggro", "migrate")).toBe(false);
-    expect(venueCan("jpg-v2", "offer")).toBe(true);
-    expect(venueCan("jamonbread", "offer")).toBe(true);
+    expect(venueCan("jpg-v2", "offer")).toBe(false);
+    expect(venueCan("jamonbread", "offer")).toBe(false);
     expect(venueCan("jpg-v3", "offer")).toBe(false);
     expect(venueCan("crashr", "offer")).toBe(false);
     expect(venueCan("flipr", "offer")).toBe(false);
@@ -107,8 +107,8 @@ describe("third-party venues", () => {
     expect(venueCan("genesishouse", "buy")).toBe(false);
     expect(venueCan("tokenriot", "migrate")).toBe(false);
     expect(venueCan("cnftio", "list")).toBe(false);
-    expect(venueCan("cnftio", "buy")).toBe(true);
-    expect(venueCan("flipr", "unlist")).toBe(true);
+    expect(venueCan("cnftio", "buy")).toBe(false);
+    expect(venueCan("flipr", "unlist")).toBe(false);
     expect(venueCan("jpg-v3", "buy")).toBe(false);
     expect(venueCan("jpg-v3", "unlist")).toBe(false);
     expect(venueCan("jpg-v3", "migrate")).toBe(false);

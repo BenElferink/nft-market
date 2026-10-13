@@ -15,7 +15,8 @@ function listing(seller: string, chain: Listing["chain"] = "cardano"): Listing {
     venue: "aggro",
     chain,
     utxo: { txHash: "ab".repeat(32), index: 0 },
-    asset: { policyId: "d".repeat(56), assetName: "aa", unit },
+    asset: {
+      quantity: "1", policyId: "d".repeat(56), assetName: "aa", unit },
     name: "Spoopy",
     image: "",
     priceLovelace: "1200000000",
@@ -31,10 +32,7 @@ function renderDesk(address: string | null, seller: string, chain: Listing["chai
   }
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ listings: [listing(seller, chain)], collections: [] }),
-    })),
+    vi.fn(async () => new Response(JSON.stringify({ listings: [listing(seller, chain)], collections: [] }), { headers: { "content-type": "application/json" } })),
   );
   return render(
     <ToastProvider>

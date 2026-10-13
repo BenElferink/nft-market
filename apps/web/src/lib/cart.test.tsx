@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider } from "./cart";
 import { MockWalletSession } from "@/components/wallet-session";
@@ -7,13 +7,13 @@ import { ToastProvider } from "@/components/toast";
 import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const alpha: Listing = {
   id: "aggro:ask:1",
   venue: "aggro",
   utxo: { txHash: "bb", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "02",
     unit: `${"a".repeat(56)}02`,
@@ -27,9 +27,9 @@ const alpha: Listing = {
 
 const relic: Listing = {
   id: "wayup:ask:3",
-  venue: "cnftio",
+  venue: "aggro",
   utxo: { txHash: "cc", index: 1 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "b".repeat(56),
     assetName: "03",
     unit: `${"b".repeat(56)}03`,
@@ -102,44 +102,33 @@ describe("cart breakdown", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳4.4");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("addr_hero");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳90");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳92");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳83.6");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Seller 1% tax");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳2");
   });
 
-  it("applies each collection's royalty in a mixed Aggro + foreign cart", async () => {
+  it("applies each collection's royalty across two collections", async () => {
     await addToCart([alpha, relic]);
     const preview = screen.getByTestId("fee-breakdown");
     expect(preview).toHaveTextContent("Sellers");
-    expect(preview).toHaveTextContent("₳138.6");
+    expect(preview).toHaveTextContent("₳137.5");
     expect(preview).toHaveTextContent("Collections royalties");
-    expect(preview).toHaveTextContent("₳4.4");
+    expect(preview).toHaveTextContent("₳5.5");
     expect(preview).not.toHaveTextContent("₳83.6");
-    expect(preview).not.toHaveTextContent("₳5.5");
+    expect(preview).toHaveTextContent("₳5.5");
     expect(preview).not.toHaveTextContent("Seller 1% tax");
     expect(preview).toHaveTextContent("₳10");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳153");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳157");
   });
 
-  it("does not invent royalties when the policy is unknown", async () => {
-    render(
-      <ToastProvider>
-        <CartProvider collections={[]}>
-          <CartLink />
-          <AddToCart listing={alpha} />
-        </CartProvider>
-      </ToastProvider>,
-    );
-    fireEvent.click(screen.getByTestId("add-to-cart"));
-    await waitFor(() => expect(screen.getByTestId("toast")).toHaveTextContent(/added/i));
-    expect(screen.queryByTestId("cart-drawer")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
-    await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
-    expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Collections royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳90");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳88");
+  it("disables signing while a missing royalty loads, then reports a failed lookup", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response('{"error":"Collection lookup is unavailable."}', { status: 503, headers: { "content-type": "application/json" } })));
+    const unknown = { ...alpha, collectionPolicyId: "c".repeat(56) };
+    await addToCart([unknown], "addr_buyer");
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Collection lookup is unavailable."));
+    expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
   });
 
   it("does not invent royalties when the collection rate is 0 or omitted", async () => {
@@ -161,7 +150,7 @@ describe("cart breakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Collections royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳153");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳157");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳143");
   });
@@ -180,7 +169,7 @@ describe("cart breakdown", () => {
     expect(screen.queryByTestId("cart-drawer")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
-    expect(screen.getAllByTestId("tx-breakdown-total")[0]).toHaveTextContent("₳90");
+    expect(screen.getAllByTestId("tx-breakdown-total")[0]).toHaveTextContent("₳92");
     expect(screen.getAllByTestId("add-to-cart").every((button) => button.textContent?.includes("Remove from cart"))).toBe(
       true,
     );
@@ -222,10 +211,7 @@ describe("cart breakdown", () => {
   it("blocks signing when a connected seller put their own listing in the cart", async () => {
     await addToCart([alpha], "addr_seller");
     expect(screen.getByTestId("cart-sign")).toHaveTextContent("Remove your own listings");
-    fireEvent.click(screen.getByTestId("cart-sign"));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(/own listings/i),
-    );
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
   });
 
   it("clears listings after a successful checkout", async () => {
@@ -235,6 +221,17 @@ describe("cart breakdown", () => {
     expect(screen.getByRole("button", { name: "Cart" })).toBeInTheDocument();
     expect(localStorage.getItem(CART_STORAGE_KEY)).toBe("[]");
     expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
+  });
+
+  it("latches checkout before a reentrant wallet attempt can sign twice", async () => {
+    const submit = vi.fn(async () => {
+      if (submit.mock.calls.length === 1) screen.getByTestId("cart-sign").click();
+      return { status: "error", message: "Build refused" } as SubmitIntentResult;
+    });
+    await addToCart([alpha], "addr_buyer", submit);
+    fireEvent.click(screen.getByTestId("cart-sign"));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Build refused");
   });
 
   it("keeps listings when checkout fails", async () => {

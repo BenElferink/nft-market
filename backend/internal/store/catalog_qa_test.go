@@ -1,0 +1,204 @@
+package store
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func catalogDB(t *testing.T) *DB {
+	t.Helper()
+	db, _ := integrationDB(t)
+	if _, err := db.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+func catalogAsset(t *testing.T, db *DB, p, name, quantity, display, image string, slot int64) {
+	t.Helper()
+	if err := UpsertAsset(context.Background(), db.Pool, Document{"unit": p + name, "policyId": p, "assetName": name, "quantity": quantity, "name": display, "image": image, "createdAtSlot": slot, "fetchedAt": int64(1), "complete": true}); err != nil {
+		t.Fatal(err)
+	}
+}
+func refresh(t *testing.T, db *DB, p string) {
+	t.Helper()
+	if err := db.WithTx(context.Background(), func(tx pgx.Tx) error { return RefreshCollection(context.Background(), tx, p) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAssetStemMatchesAuditedTitleBoundaryFixtures(t *testing.T) {
+	cases := map[string]string{"Clay #12": "Clay", "Cardano Kidz 3D #0008": "Cardano Kidz 3D", "DeathQueensCardsS1#10": "DeathQueensCardsS1", "MedicUkraine2022 #004 NFT": "MedicUkraine2022", "MedicUkraine2022 #013 cNFT": "MedicUkraine2022", "Monster Corp. [#0009]": "Monster Corp.", "Dorian Nakamoto #10/32": "Dorian Nakamoto", "Attack on Vitalik 001.0850": "Attack on Vitalik", "BabyAlien08122": "BabyAlien", "TikiCabales_Scribble_0017": "TikiCabales_Scribble", "HypeVoodoo_5": "HypeVoodoo", "EK BADGE G-01": "EK BADGE G", "Golden bull rider variant1": "Golden bull rider", "#5 Brush World DANTE 6/10": "Brush World DANTE", "PAVIA -218 -178": "PAVIA", "PAVIA 6 17": "PAVIA", "Guns N Roses M249": "Guns N Roses M249", "Cardano Potion 3": "Cardano Potion 3", "D20": "D20", "Golden Season 1": "Golden Season 1", "": "", "Monster #\u00a0123 NFT": "Monster"}
+	for input, want := range cases {
+		if got := AssetStem(input); got != want {
+			t.Errorf("AssetStem(%q)=%q want=%q", input, got, want)
+		}
+	}
+}
+
+func TestCollectionAggregatesCIPIdentitiesNFTCountsMediaAndMintDates(t *testing.T) {
+	db := catalogDB(t)
+	p := strings.Repeat("a", 56)
+	for _, row := range []struct {
+		name, qty, display, image string
+		slot                      int64
+	}{{"000643b001", "1", "Reference should not rename", "ipfs://reference", 4492805}, {"000de14001", "1", "Clay #1", "ipfs://user", 4492800}, {"0014df1001", "7", "Clay #2", "ipfs://fungible", 4492801}, {"02", "1", "Clay #3", "ipfs://latest", 4492803}, {"03", "9", "Clay #4", "", 4492799}, {"04", "0", "Burned #1", "", 4492802}} {
+		catalogAsset(t, db, p, row.name, row.qty, row.display, row.image, row.slot)
+	}
+	refresh(t, db, p)
+	doc, err := db.Collection(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Number(doc, "assetCount") != 3 || Number(doc, "nftCount") != 2 || Number(doc, "onChainAssetCount") != 5 || String(doc, "metadataStandard") != "cip-68" || String(doc, "title") != "Clay" || String(doc, "logo") != "ipfs://latest" || String(doc, "banner") != "ipfs://latest" {
+		t.Fatalf("incorrect CIP catalog aggregate: %+v", doc)
+	}
+	if String(doc, "firstMintAt") != "2020-07-29T21:44:31.000Z" || String(doc, "lastMintAt") != "2020-07-29T21:44:56.000Z" {
+		t.Fatalf("wrong mainnet era date mapping: %+v", doc)
+	}
+	var first, last *string
+	var assets, nfts, raw int
+	if err = db.Pool.QueryRow(context.Background(), "SELECT first_mint_at,last_mint_at,asset_count,nft_count,on_chain_asset_count FROM collections WHERE policy_id=$1", p).Scan(&first, &last, &assets, &nfts, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if first == nil || last == nil || *first != String(doc, "firstMintAt") || *last != String(doc, "lastMintAt") || assets != 3 || nfts != 2 || raw != 5 {
+		t.Errorf("derived columns disagree with public body: first=%v last=%v counts=%d/%d/%d", first, last, assets, nfts, raw)
+	}
+	var stem string
+	if err = db.Pool.QueryRow(context.Background(), "SELECT collection_stem FROM assets WHERE unit=$1", p+"02").Scan(&stem); err != nil || stem != "Clay" {
+		t.Fatalf("asset display stem not stored: %q %v", stem, err)
+	}
+	catalogAsset(t, db, p, "02", "0", "Clay #3", "", 4492803)
+	refresh(t, db, p)
+	doc, err = db.Collection(context.Background(), p)
+	if err != nil || Number(doc, "assetCount") != 2 || Number(doc, "nftCount") != 1 || Number(doc, "onChainAssetCount") != 4 {
+		t.Fatalf("burn did not update live counts: %+v %v", doc, err)
+	}
+}
+
+func TestDerivedCollectionPreservesOwnerLocksAndHandlesMissingOrConflictingNames(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	catalogAsset(t, db, p, "01", "1", "Clay #1", "ipfs://first", 4492800)
+	catalogAsset(t, db, p, "02", "1", "", "", 4492801)
+	refresh(t, db, p)
+	doc, err := db.Collection(ctx, p)
+	if err != nil || String(doc, "title") != "Clay" {
+		t.Fatalf("blank display name blocked shared title: %v %v", doc, err)
+	}
+	catalogAsset(t, db, p, "02", "1", "Other #2", "ipfs://new", 4492801)
+	refresh(t, db, p)
+	doc, err = db.Collection(ctx, p)
+	if err != nil || String(doc, "title") != "Policy aaaaaaaa" {
+		t.Fatalf("conflicting stems not reset to policy title: %v %v", doc, err)
+	}
+	if _, err = db.Pool.Exec(ctx, "UPDATE collections SET title_owner_set=true,media_owner_set=true,title='Owner title',logo='https://api.aggro.pro/media/owner',banner='https://api.aggro.pro/media/banner',body=body||jsonb_build_object('title','Owner title','logo','https://api.aggro.pro/media/owner','banner','https://api.aggro.pro/media/banner') WHERE policy_id=$1", p); err != nil {
+		t.Fatal(err)
+	}
+	catalogAsset(t, db, p, "03", "1", "Newest #3", "ipfs://newest", 4492802)
+	refresh(t, db, p)
+	doc, err = db.Collection(ctx, p)
+	if err != nil || String(doc, "title") != "Owner title" || String(doc, "logo") != "https://api.aggro.pro/media/owner" || String(doc, "banner") != "https://api.aggro.pro/media/banner" {
+		t.Fatalf("derived refresh overwrote owner settings: %+v %v", doc, err)
+	}
+}
+
+func TestConcurrentDerivedRefreshesIncludeEveryCommittedAsset(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, name := range []string{"01", "02"} {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			err := db.WithTx(ctx, func(tx pgx.Tx) error {
+				if err := UpsertAsset(ctx, tx, Document{"unit": p + name, "quantity": "1", "name": "Clay #" + name, "image": "", "createdAtSlot": int64(4492800)}); err != nil {
+					return err
+				}
+				return RefreshCollection(ctx, tx, p)
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}(name)
+	}
+	wg.Wait()
+	doc, err := db.Collection(ctx, p)
+	if err != nil || Number(doc, "nftCount") != 2 || Number(doc, "assetCount") != 2 || String(doc, "title") != "Clay" {
+		t.Fatalf("concurrent refresh lost committed data: %+v %v", doc, err)
+	}
+}
+
+func TestTopSoldUsesHighestSalePerUnitWithinEachWindow(t *testing.T) {
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	catalogAsset(t, db, p, "01", "1", "Clay #1", "", 4492800)
+	refresh(t, db, p)
+	now := time.Now().UTC()
+	for _, sale := range []struct {
+		id, name, price string
+		age             time.Duration
+	}{{"recent-a", "01", "10", time.Hour}, {"high-a", "01", "9007199254740993", 3 * 24 * time.Hour}, {"older-a", "01", "9007199254740994", 40 * 24 * time.Hour}, {"recent-b", "02", "100", time.Hour}} {
+		at := now.Add(-sale.age)
+		body := Document{"id": sale.id, "chain": "cardano", "venue": "aggro", "asset": Document{"unit": p + sale.name, "policyId": p, "assetName": sale.name, "quantity": "1"}, "name": sale.name, "image": "", "collectionPolicyId": p, "priceLovelace": sale.price, "soldAt": at.Format(time.RFC3339Nano)}
+		if _, err := db.Pool.Exec(ctx, "INSERT INTO sales(chain,id,collection_policy_id,unit,price_lovelace,sold_at_ms,body) VALUES('cardano',$1,$2,$3,$4,$5,$6::jsonb)", sale.id, p, p+sale.name, sale.price, at.UnixMilli(), JSON(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.RefreshHome(ctx); err != nil {
+		t.Fatal(err)
+	}
+	home, err := db.Home(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(home)
+	var wire struct {
+		TopSold        map[string][]Document `json:"topSold"`
+		TopCollections map[string][]Document `json:"topCollections"`
+		Volume24       string                `json:"volume24hLovelace"`
+	}
+	if err = json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatal(err)
+	}
+	for days, want := range map[string][]string{"1": {"recent-b", "recent-a"}, "7": {"high-a", "recent-b"}, "30": {"high-a", "recent-b"}, "90": {"older-a", "recent-b"}} {
+		rows := wire.TopSold[days]
+		if len(rows) != len(want) {
+			t.Errorf("window %s rows=%v", days, rows)
+			continue
+		}
+		for i, id := range want {
+			if String(rows[i], "id") != id {
+				t.Errorf("window %s position %d got=%s want=%s", days, i, String(rows[i], "id"), id)
+			}
+		}
+	}
+	if wire.Volume24 != "110" || String(wire.TopSold["7"][0], "priceLovelace") != "9007199254740993" || Number(wire.TopCollections["7"][0], "salesCount") != 3 {
+		t.Fatalf("rollup amounts/counts changed: %s", encoded)
+	}
+}
+
+func TestCreationSlotIsPreservedWhenMetadataRefreshMovesUTxO(t *testing.T) {
+	db := catalogDB(t)
+	p := strings.Repeat("a", 56)
+	name := hex.EncodeToString([]byte("Clay"))
+	catalogAsset(t, db, p, name, "1", "Clay #1", "", 4492800)
+	catalogAsset(t, db, p, name, "1", "Clay #1", "", 4493800)
+	refresh(t, db, p)
+	doc, err := db.Collection(context.Background(), p)
+	if err != nil || String(doc, "firstMintAt") != "2020-07-29T21:44:51.000Z" || String(doc, "lastMintAt") != "2020-07-29T21:44:51.000Z" {
+		t.Fatalf("metadata refresh changed mint origin: %+v %v", doc, err)
+	}
+}

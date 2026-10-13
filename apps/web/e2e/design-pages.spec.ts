@@ -118,6 +118,7 @@ test.describe("page geometry", () => {
   test("JPG listings still let you offer on Aggro", async ({ page }) => {
     await openDesign(page, assetPath(UNIT_BRAVO));
     await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText("JPG Store");
+    await page.getByLabel("Amount", { exact: true }).fill("10");
     await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
     await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);
     await page.getByRole("button", { name: "Offer" }).click();

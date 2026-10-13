@@ -8,14 +8,11 @@
  * native connector when they go live.
  */
 
-import { useExtensions, useWallet } from "@ada-anvil/weld/react";
+import dynamic from "next/dynamic";
+import type { components } from "@aggro/api";
 import type { ChainId, TxIntent } from "@aggro/types";
 import {
-  CHAIN_LABEL,
-  CONNECTOR_FOR_CHAIN,
   DEFAULT_CHAIN,
-  connectDrawerMode,
-  isChainLive,
 } from "@aggro/types";
 import type { Cip30NetworkId } from "@aggro/tx";
 import {
@@ -32,19 +29,13 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { WalletGlyphMark } from "@/components/brand-marks";
 import { MediaImage } from "@/components/media-image";
-import { Drawer } from "@/components/drawer";
-import { ConnectChainPicker } from "@/components/chain-filter";
-import {
-  useDisplayedWallets,
-  type DisplayedWallet,
-} from "@/lib/use-displayed-wallets";
+import type { DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
-import { cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
-import { EMPTY_HELD_UNITS, nftUnitsFromBalance } from "@/lib/wallet-balance";
-import { useClientReady } from "@/lib/use-client-ready";
+import { stakeAddressFrom } from "@/lib/cardano-address";
+import { EMPTY_HELD_UNITS } from "@/lib/wallet-balance";
 
-type WalletSession = {
+export type WalletSession = {
   open: boolean;
   openConnect: (opts?: { chain?: ChainId }) => void;
   closeConnect: () => void;
@@ -61,13 +52,14 @@ type WalletSession = {
   displayName: string | null;
   disconnect: () => void;
   submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
+  submitRegistry: (request: components["schemas"]["RegistryRequest"]) => Promise<{ txHash: string }>;
   signPayload: (message: string) => Promise<{ signature: string; key: string }>;
   /** Chain the connect drawer is targeting. CIP-30 list only when this is live Cardano. */
   connectTarget: ChainId;
   setConnectTarget: (chain: ChainId) => void;
 };
 
-const WalletSessionContext = createContext<WalletSession | null>(null);
+export const WalletSessionContext = createContext<WalletSession | null>(null);
 
 const GUEST: WalletSession = {
   open: false,
@@ -85,6 +77,7 @@ const GUEST: WalletSession = {
   displayName: null,
   disconnect: () => {},
   submitIntent: async () => ({ status: "need-wallet" }),
+  submitRegistry: async () => { throw new Error("Connect the operator wallet."); },
   signPayload: async () => {
     throw new Error("Connect the collection owner wallet.");
   },
@@ -104,6 +97,7 @@ export function MockWalletSession({
   addresses,
   heldUnits,
   submitIntent,
+  submitRegistry,
   signPayload,
   children,
 }: {
@@ -114,6 +108,7 @@ export function MockWalletSession({
   addresses?: string[];
   heldUnits?: readonly string[];
   submitIntent?: WalletSession["submitIntent"];
+  submitRegistry?: WalletSession["submitRegistry"];
   signPayload?: WalletSession["signPayload"];
   children: ReactNode;
 }) {
@@ -156,13 +151,14 @@ export function MockWalletSession({
             addresses: payment,
             stakeAddress: stake,
           })),
+      submitRegistry: submitRegistry ?? GUEST.submitRegistry,
       signPayload:
         signPayload ??
         (async () => {
           throw new Error("Connect the collection owner wallet.");
         }),
     };
-  }, [address, addresses, chain, connectTarget, held, networkId, open, signPayload, stakeAddress, submitIntent]);
+  }, [address, addresses, chain, connectTarget, held, networkId, open, signPayload, stakeAddress, submitIntent, submitRegistry]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -170,175 +166,47 @@ export function MockWalletSession({
   );
 }
 
+const WalletRuntime = dynamic(() => import("@/components/wallet-runtime"), { ssr: false });
+
 export function WalletSessionProvider({ children }: { children: ReactNode }) {
-  const cardano = useWallet();
-  const clientReady = useClientReady();
-  const [open, setOpen] = useState(false);
-  const [connectTarget, setConnectTarget] = useState<ChainId>(DEFAULT_CHAIN);
-  const [cip30Addresses, setCip30Addresses] = useState<{ change: string; addresses: string[] } | null>(null);
-
-  const openConnect = useCallback((opts?: { chain?: ChainId }) => {
-    setConnectTarget(opts?.chain ?? DEFAULT_CHAIN);
-    setOpen(true);
+  const [request, setRequest] = useState<{ chain: ChainId; id: number } | null>(null);
+  const [runtime, setRuntime] = useState<WalletSession | null>(null);
+  const live = useRef<WalletSession | null>(null);
+  const onSession = useCallback((next: WalletSession) => {
+    live.current = next;
+    setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
   }, []);
-
-  const closeConnect = useCallback(() => setOpen(false), []);
-
-  const disconnect = useCallback(() => {
-    cardano.disconnect();
-  }, [cardano]);
-
-  const connectWallet = useCallback(
-    async (wallet: DisplayedWallet) => {
-      if (!isChainLive(wallet.chain) || wallet.connector !== "cip30") return;
-      await cardano.connect(wallet.key);
-      closeConnect();
-    },
-    [cardano, closeConnect],
-  );
-
-  useEffect(() => {
-    if (!cardano.isConnected) return;
-    const change = cardano.changeAddressBech32;
-    const api = cardano.handler?.enabledApi;
-    if (!change) return;
-    let cancelled = false;
-    void (async () => {
-      const found = new Set<string>([change]);
-      try {
-        if (api) {
-          const used = await api.getUsedAddresses();
-          let unused: string[] = [];
-          try {
-            unused = await api.getUnusedAddresses();
-          } catch {
-            unused = [];
-          }
-          for (const hex of [...used, ...unused].slice(0, 200)) {
-            const bech = cardanoHexToBech32(hex);
-            if (bech && !bech.startsWith("stake")) found.add(bech);
-          }
-        }
-      } catch {
-        // Keep the change address. Unused HD addresses are infinite; CIP-30 is the only safe set.
-      }
-      if (!cancelled) setCip30Addresses({ change, addresses: [...found] });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [cardano.isConnected, cardano.changeAddressBech32, cardano.handler]);
-
-  const sessionSlice = useMemo(() => {
-    if (clientReady && cardano.isConnected) {
-      const address = cardano.changeAddressBech32;
-      const stakeAddress = cardano.stakeAddressBech32 || stakeAddressFrom(address);
-      const extra =
-        address && cip30Addresses?.change === address ? cip30Addresses.addresses : [];
-      const addresses = [...new Set([address, ...extra].filter(Boolean) as string[])];
-      return {
-        isConnected: true,
-        connectedChain: DEFAULT_CHAIN,
-        networkId: (cardano.networkId ?? null) as Cip30NetworkId | null,
-        address,
-        stakeAddress,
-        addresses,
-        heldUnits: EMPTY_HELD_UNITS,
-        displayName: cardano.displayName,
-      };
-    }
-    return {
-      isConnected: false,
-      connectedChain: null,
-      networkId: null,
-      address: null,
-      stakeAddress: null,
-      addresses: [] as string[],
-      heldUnits: EMPTY_HELD_UNITS,
-      displayName: null,
-    };
-  }, [cardano, cip30Addresses, clientReady]);
-  const heldUnits = useMemo(
-    () => (sessionSlice.isConnected ? nftUnitsFromBalance(cardano.balanceDecoded) : EMPTY_HELD_UNITS),
-    [sessionSlice.isConnected, cardano.balanceDecoded],
-  );
-
-  const submitIntent = useCallback(
-    async (intent: TxIntent) => {
-      const api = cardano.handler?.enabledApi;
-      return evaluateSubmit({
-        intent,
-        connected: sessionSlice.isConnected,
-        address: sessionSlice.address,
-        networkId: sessionSlice.networkId,
-        addresses: sessionSlice.addresses,
-        stakeAddress: sessionSlice.stakeAddress,
-        walletApi: api
-          ? {
-              signTx: (tx, partial) => api.signTx(tx, partial ?? true),
-              submitTx: (tx) => api.submitTx(tx),
-            }
-          : null,
-      });
-    },
-    [cardano.handler, sessionSlice],
-  );
-
-  const signPayload = useCallback(
-    async (message: string) => {
-      const api = cardano.handler?.enabledApi as
-        | { signData?: (address: string, payload: string) => Promise<{ signature: string; key: string }> }
-        | undefined;
-      const address = sessionSlice.stakeAddress || sessionSlice.address;
-      if (!api?.signData || !address) {
-        throw new Error("Connect the collection owner wallet.");
-      }
-      const payload = [...new TextEncoder().encode(message)]
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-      return api.signData(address, payload);
-    },
-    [cardano.handler, sessionSlice.address, sessionSlice.stakeAddress],
-  );
-
-  const value = useMemo<WalletSession>(
-    () => ({
-      open,
-      openConnect,
-      closeConnect,
-      connectWallet,
-      isConnecting: clientReady && Boolean(cardano.isConnecting),
-      disconnect,
-      submitIntent,
-      signPayload,
-      connectTarget,
-      setConnectTarget,
-      ...sessionSlice,
-      heldUnits,
-    }),
-    [
-      open,
-      openConnect,
-      closeConnect,
-      connectWallet,
-      clientReady,
-      cardano.isConnecting,
-      disconnect,
-      submitIntent,
-      signPayload,
-      connectTarget,
-      setConnectTarget,
-      sessionSlice,
-      heldUnits,
-    ],
-  );
-
-  return (
-    <WalletSessionContext.Provider value={value}>
-      {children}
-      <WalletConnectDrawer />
-    </WalletSessionContext.Provider>
-  );
+  const submitAttempt = useRef(false);
+  const submitIntent = useCallback(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    if (submitAttempt.current) return { status: "error", message: "A transaction is already awaiting wallet confirmation." };
+    submitAttempt.current = true;
+    try { return await (live.current?.submitIntent(intent) ?? GUEST.submitIntent(intent)); }
+    finally { submitAttempt.current = false; }
+  }, []);
+  const submitRegistry = useCallback(async (request: components["schemas"]["RegistryRequest"]) => {
+    if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
+    submitAttempt.current = true;
+    try { return await (live.current?.submitRegistry(request) ?? GUEST.submitRegistry(request)); }
+    finally { submitAttempt.current = false; }
+  }, []);
+  const signPayload = useCallback(async (message: string) => {
+    if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
+    submitAttempt.current = true;
+    try { return await (live.current?.signPayload(message) ?? GUEST.signPayload(message)); }
+    finally { submitAttempt.current = false; }
+  }, []);
+  const openConnect = useCallback((opts?: { chain?: ChainId }) => {
+    setRequest((current) => ({ chain: opts?.chain ?? DEFAULT_CHAIN, id: (current?.id ?? 0) + 1 }));
+  }, []);
+  const closeConnect = useCallback(() => (live.current ?? GUEST).closeConnect(), []);
+  const connectWallet = useCallback((wallet: DisplayedWallet) => (live.current ?? GUEST).connectWallet(wallet), []);
+  const disconnect = useCallback(() => (live.current ?? GUEST).disconnect(), []);
+  const setConnectTarget = useCallback((chain: ChainId) => (live.current ?? GUEST).setConnectTarget(chain), []);
+  const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload]);
+  return <WalletSessionContext.Provider value={value}>
+    {children}
+    {request ? <WalletRuntime request={request} onSession={onSession} /> : null}
+  </WalletSessionContext.Provider>;
 }
 
 export function WalletIcon({ src }: { src?: string }) {
@@ -356,103 +224,6 @@ export function WalletIcon({ src }: { src?: string }) {
     <span data-testid="wallet-icon" className={box}>
       <MediaImage src={src} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} />
     </span>
-  );
-}
-
-function WalletConnectDrawer() {
-  const session = useWalletSession();
-  const extensions = useExtensions("supportedMap", "isLoading");
-  const isLoading = Boolean(extensions.isLoading);
-  const installed = useMemo(
-    () => new Set([...(extensions.supportedMap ?? new Map()).keys()]),
-    [extensions.supportedMap],
-  );
-  const wallets = useDisplayedWallets(installed);
-  const target = session.connectTarget;
-  const mode = connectDrawerMode(target);
-  const kicker = CHAIN_LABEL[target];
-
-  return (
-    <Drawer
-      open={session.open}
-      onClose={session.closeConnect}
-      title="Connect wallet"
-      kicker={kicker}
-      testId="wallet-modal"
-      elevated
-    >
-      <ConnectChainPicker target={target} onSelect={session.setConnectTarget} />
-      {mode !== "cip30" ? (
-        <p data-testid="wallet-native-needed" className="text-sm text-muted">
-          {mode === "chain-soon"
-            ? `${kicker} trading is coming soon.`
-            : `${kicker} needs a native ${CONNECTOR_FOR_CHAIN[target]} wallet. A Cardano CIP-30 wallet cannot sign that chain.`}
-        </p>
-      ) : (
-        <ul className="space-y-0.5">
-          {wallets.map((info) => {
-          const checking = isLoading;
-          const present = !checking && info.present;
-          const rowClass =
-            "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-background";
-          const glyph = <WalletIcon src={info.icon} />;
-          const status = checking ? (
-            <span className="text-xs text-muted">Checking</span>
-          ) : present ? (
-            <span
-              data-testid="wallet-detected"
-              className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-ink"
-            >
-              Detected
-            </span>
-          ) : (
-            <span data-testid="wallet-install" className="text-xs">
-              Install
-            </span>
-          );
-          if (present) {
-            return (
-              <li key={info.key}>
-                <button
-                  type="button"
-                  className={rowClass}
-                  onClick={() => {
-                    void session.connectWallet(info);
-                  }}
-                >
-                  {glyph}
-                  <span className="flex-1 font-medium">{info.displayName}</span>
-                  {status}
-                </button>
-              </li>
-            );
-          }
-          return (
-            <li key={info.key}>
-              {checking ? (
-                <div className={`${rowClass} text-muted`}>
-                  {glyph}
-                  <span className="flex-1">{info.displayName}</span>
-                  {status}
-                </div>
-              ) : (
-                <a
-                  className={`${rowClass} text-muted`}
-                  href={info.website}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {glyph}
-                  <span className="flex-1">{info.displayName}</span>
-                  {status}
-                </a>
-              )}
-            </li>
-          );
-        })}
-        </ul>
-      )}
-    </Drawer>
   );
 }
 

@@ -3,12 +3,14 @@ export const LOVELACE_PER_ADA = 1_000_000n;
 
 /**
  * Flat service fee on a single-asset Aggro spend (list, buy, offer, …).
- * On-chain the service fee is an untagged output of at least this amount, so a bulk tx that pays
- * `BULK_TX_SERVICE_FEE` still satisfies every spent validator.
+ * Each spent Aggro script requires its own outref-tagged output of this amount.
  */
 export const TX_SERVICE_FEE = 2_000_000n;
 
-/** Flat service fee when a transaction covers 2–10 assets (cart / bulk). */
+/** ADA carried by each delivered asset output, owned by its recipient. */
+export const NFT_OUTPUT_LOVELACE = 2_000_000n;
+
+/** Bulk policy minimum. Trades still pay at least TX_SERVICE_FEE per spent script. */
 export const BULK_TX_SERVICE_FEE = 10_000_000n;
 
 /** Compile-time payout and default registry owner. Not an env var - must match the Aiken `service` parameter. */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ListingCard } from "./listing-card";
 import { CartProvider } from "@/lib/cart";
@@ -7,12 +7,13 @@ import { ToastProvider } from "@/components/toast";
 import { assetPath, type Listing } from "@aggro/types";
 
 afterEach(cleanup);
+beforeEach(() => { listing.id = crypto.randomUUID(); });
 
 const listing: Listing = {
   id: "t1",
   venue: "jpg-v3",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "01",
     unit: `${"a".repeat(56)}01`,
@@ -52,7 +53,7 @@ describe("ListingCard", () => {
     expect(screen.queryByText("Migrate")).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Hero" })).toHaveAttribute(
       "src",
-      "/api/art/aggro-chain?kind=token",
+      "/art/token.svg",
     );
   });
 
@@ -120,7 +121,7 @@ describe("ListingCard", () => {
     expect(screen.getByText("₳42")).toHaveClass("tabular");
   });
 
-  it("shows unlist and migrate when the connected wallet owns the listing", () => {
+  it("hides unsupported third-party spend actions", () => {
     render(
       <ToastProvider>
         <MockWalletSession address="addr_test" chain="cardano">
@@ -130,8 +131,8 @@ describe("ListingCard", () => {
         </MockWalletSession>
       </ToastProvider>,
     );
-    expect(screen.getByText("Unlist")).toBeInTheDocument();
-    expect(screen.getByText("Migrate")).toBeInTheDocument();
+    expect(screen.queryByText("Unlist")).not.toBeInTheDocument();
+    expect(screen.queryByText("Migrate")).not.toBeInTheDocument();
     expect(screen.queryByText("Buy")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
   });
@@ -161,13 +162,13 @@ describe("ListingCard", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={{ ...listing, venue: "cnftio" }} onBuy={onBuy} />
+          <ListingCard listing={{ ...listing, venue: "aggro" }} onBuy={onBuy} />
         </CartProvider>
       </ToastProvider>,
     );
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
-    expect(onBuy).toHaveBeenCalledWith(expect.objectContaining({ venue: "cnftio", id: listing.id }));
+    expect(onBuy).toHaveBeenCalledWith(expect.objectContaining({ venue: "aggro", id: listing.id }));
     expect(screen.getByRole("button", { name: /add to cart/i })).toBeInTheDocument();
   });
 
@@ -188,7 +189,7 @@ describe("ListingCard", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <ListingCard listing={{ ...listing, venue: "cnftio", name: "   ", priceLovelace: "1" }} />
+          <ListingCard listing={{ ...listing, venue: "aggro", name: "   ", priceLovelace: "1" }} />
         </CartProvider>
       </ToastProvider>,
     );

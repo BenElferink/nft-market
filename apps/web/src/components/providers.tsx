@@ -5,7 +5,6 @@ import { ThemeProvider as NextThemes } from "next-themes";
 import type { CollectionRecord, Listing } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { THEME_STORAGE_KEY } from "@aggro/types";
-import { WeldGate } from "@/components/weld-provider";
 import { BrandOrbs } from "@/components/brand-orbs";
 import { WalletSessionProvider } from "@/components/wallet-session";
 import { CartProvider } from "@/lib/cart";
@@ -13,6 +12,7 @@ import { ToastProvider } from "@/components/toast";
 import { CatalogViewProvider } from "@/lib/catalog-view";
 import { ActivityDrawer } from "@/components/activity-drawer";
 import { AdaUsdProvider } from "@/components/ada-usd";
+import { TradingStatusProvider } from "@/components/trading-status";
 
 function ensureMatchMedia(): void {
   if (typeof window === "undefined") return;
@@ -51,8 +51,7 @@ export function Providers({
       storageKey={THEME_STORAGE_KEY}
       disableTransitionOnChange
     >
-      <WeldGate>
-        <WalletSessionProvider>
+        <TradingStatusProvider><WalletSessionProvider>
           <BrandOrbs />
           <ToastProvider>
             <AdaUsdProvider>
@@ -68,8 +67,7 @@ export function Providers({
               </CatalogViewProvider>
             </AdaUsdProvider>
           </ToastProvider>
-        </WalletSessionProvider>
-      </WeldGate>
+        </WalletSessionProvider></TradingStatusProvider>
     </NextThemes>
   );
 }

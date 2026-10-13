@@ -12,10 +12,16 @@
     "./scripts": "./src/scripts.ts",
     "./plutus-data": "./src/plutus-data.ts",
     "./venue-spend": "./src/venue-spend.ts",
-    "./witness": "./src/witness.ts"
+    "./witness": "./src/witness.ts",
+    "./registry-build": "./src/registry-build.ts",
+    "./address": "./src/address.ts",
+    "./approved-release": "./src/approved-release.ts",
+    "./public-provider": "./src/public-provider.ts"
   },
   "dependencies": {
     "@aggro/types": "workspace:*",
-    "@evolution-sdk/evolution": "^0.5.13"
-  }
+    "@evolution-sdk/evolution": "^0.5.13",
+    "@aggro/api": "workspace:*"
+  },
+  "devDependencies": {}
 }

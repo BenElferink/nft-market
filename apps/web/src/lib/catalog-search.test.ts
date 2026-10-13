@@ -21,7 +21,7 @@ const listings: Listing[] = [
     id: "1",
     venue: "aggro",
     utxo: { txHash: "aa", index: 0 },
-    asset: { policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
+    asset: { quantity: "1",  policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
     name: "Alpha",
     image: "",
     priceLovelace: "1",

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { WalletDesk } from "./wallet-desk";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
@@ -15,7 +15,7 @@ const listing: Listing = {
   id: "t1",
   venue: "aggro",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "416c706861",
     unit: `${"a".repeat(56)}416c706861`,
@@ -23,20 +23,18 @@ const listing: Listing = {
   name: "Alpha",
   image: "",
   priceLovelace: "88000000",
-  seller: "addr_test1mine",
+  seller: "addr1mine",
   collectionPolicyId: "a".repeat(56),
 };
 
 function mockHoldings(assets: unknown[] = []) {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue({
-      json: async () => ({
+    vi.fn().mockImplementation(async () => new Response(JSON.stringify({
         assets,
-        addresses: ["addr_test1mine"],
+        addresses: ["addr1mine"],
         stakeAddress: null,
-      }),
-    }),
+      }), { headers: { "content-type": "application/json" } })),
   );
 }
 
@@ -47,7 +45,7 @@ describe("WalletDesk", () => {
       <ToastProvider>
         <CartProvider>
           <MockWalletSession>
-            <WalletDesk address="addr_test1mine" listings={[listing]} />
+            <WalletDesk address="addr1mine" listings={[listing]} />
           </MockWalletSession>
         </CartProvider>
       </ToastProvider>,
@@ -70,18 +68,18 @@ describe("WalletDesk", () => {
         unit: `${"b".repeat(56)}01`,
         policyId: "b".repeat(56),
         assetName: "01",
-        name: "Held",
+        name: "Held", quantity: "1",
       },
     ]);
     render(
       <ToastProvider>
         <MockWalletSession
-          address="addr_test1mine"
+          address="addr1mine"
           chain="cardano"
-          networkId={0}
+          networkId={1}
           heldUnits={[`${"b".repeat(56)}01`]}
         >
-          <WalletDesk address="addr_test1mine" listings={[listing]} />
+          <WalletDesk address="addr1mine" listings={[listing]} />
         </MockWalletSession>
       </ToastProvider>,
     );
@@ -114,13 +112,13 @@ describe("WalletDesk", () => {
         unit: `${"b".repeat(56)}01`,
         policyId: "b".repeat(56),
         assetName: "01",
-        name: "Held",
+        name: "Held", quantity: "1",
       },
     ]);
     render(
       <ToastProvider>
-        <MockWalletSession address="addr_test1mine" chain="cardano" networkId={0}>
-          <WalletDesk address="addr_test1mine" listings={[]} />
+        <MockWalletSession address="addr1mine" chain="cardano" networkId={1}>
+          <WalletDesk address="addr1mine" listings={[]} />
         </MockWalletSession>
       </ToastProvider>,
     );
@@ -129,21 +127,18 @@ describe("WalletDesk", () => {
     expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });
 
-  it("lets the owner migrate a third-party listing onto Aggro", async () => {
+  it("keeps unsupported third-party migration disabled", async () => {
     mockHoldings();
     render(
       <ToastProvider>
-        <MockWalletSession address="addr_test1mine" chain="cardano" networkId={0}>
-          <WalletDesk address="addr_test1mine" listings={[{ ...listing, venue: "cnftio" }]} />
+        <MockWalletSession address="addr1mine" chain="cardano" networkId={1}>
+          <WalletDesk address="addr1mine" listings={[{ ...listing, venue: "cnftio" }]} />
         </MockWalletSession>
       </ToastProvider>,
     );
     expect(await screen.findByText("Alpha")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Migrate to Aggro" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Migrate to Aggro" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update price" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Migrate to Aggro" }));
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Ask");
-    expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm migrate");
   });
 
   it("lets a different connected wallet buy instead of unlist", async () => {
@@ -151,8 +146,8 @@ describe("WalletDesk", () => {
     render(
       <ToastProvider>
         <CartProvider>
-          <MockWalletSession address="addr_test1other" chain="cardano" networkId={0}>
-            <WalletDesk address="addr_test1mine" listings={[listing]} />
+          <MockWalletSession address="addr1other" chain="cardano" networkId={1}>
+            <WalletDesk address="addr1mine" listings={[listing]} />
           </MockWalletSession>
         </CartProvider>
       </ToastProvider>,
@@ -174,5 +169,26 @@ describe("WalletDesk", () => {
     );
     expect(await screen.findByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
+  });
+
+  it("names raw public-API asset references using their on-chain asset name", async () => {
+    const unit = `${"b".repeat(56)}48656c64`;
+    mockHoldings([{ unit, policyId: "b".repeat(56), assetName: "48656c64", quantity: "1" }]);
+    render(<ToastProvider><MockWalletSession address="addr1mine" chain="cardano" networkId={1} heldUnits={[unit]}><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
+    expect(await screen.findByText("Held")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute("href", `/asset/cardano/${unit}`);
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => new URL(String(url)).pathname.endsWith("/holdings"));
+    expect(call).toBeDefined();
+    expect(new URL(String(call![0])).pathname).toBe("/wallet/cardano/holdings");
+    expect(new URL(String(call![0])).searchParams.get("address")).toBe("addr1mine");
+  });
+
+  it("shows a lookup failure rather than a successful empty holdings state", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Holdings unavailable."}', { status: 503, headers: { "content-type": "application/json" } })));
+    render(<ToastProvider><MockWalletSession><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
+    fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
+    await waitFor(() => expect(screen.getByText("Wallet lookup failed.")).toBeInTheDocument());
+    expect(screen.queryByText("No unlisted NFTs found in this wallet.")).not.toBeInTheDocument();
   });
 });

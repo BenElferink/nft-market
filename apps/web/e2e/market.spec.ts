@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   LISTING_SELLER,
   POLICY_HERO,
@@ -15,6 +15,13 @@ import {
   waitForLiveListings,
   walletPath,
 } from "./design-lock";
+
+// DOM readiness avoids waiting on untrusted gallery media, while hydration
+// readiness prevents clicking server-rendered controls before their handlers exist.
+async function openMarket(page: Page, path: string) {
+  await page.goto(path, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
+}
 
 async function expectFeedFillsDrawer(host: Locator) {
   const feed = host.getByTestId("activity-feed");
@@ -39,7 +46,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("aggregated home lists venues", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await waitForHomeDesks(page);
   await waitForLiveListings(page);
   await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible();
@@ -135,7 +142,7 @@ test("aggregated home lists venues", async ({ page }) => {
 });
 
 test("listing opens on the asset route", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await waitForLiveListings(page);
   const alpha = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
   await expect(alpha.getByRole("link", { name: "Buy" })).toBeVisible();
@@ -166,7 +173,7 @@ test("listing opens on the asset route", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByTestId("asset-market")).toBeVisible();
   await expect(page.getByTestId("asset-media-gallery")).toBeVisible();
-  await page.goto(assetPath(UNIT_ALPHA));
+  await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(page.getByRole("heading", { name: "Alpha" })).toBeVisible();
   await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
   await expect(page.getByTestId("market-activity")).toBeVisible();
@@ -212,23 +219,24 @@ test("listing opens on the asset route", async ({ page }) => {
     breakdown.indexOf("Aggro service fee"),
   );
   await expect(page.getByTestId("tx-breakdown-total")).toBeVisible();
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳90");
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳92");
   await expect(
     page.getByTestId("tx-breakdown-total").getByTestId("usd-hint"),
-  ).toHaveText("($45.00)");
+  ).toHaveText("($46.00)");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳4.4");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳83.6");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳2");
   await expect(page.getByTestId("tx-confirm")).toBeVisible();
   await page.getByTestId("tx-confirm").click();
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
-  await page.goto(assetPath(UNIT_BRAVO));
+  await openMarket(page, assetPath(UNIT_BRAVO));
   await expect(page.getByRole("heading", { name: "Bravo" })).toBeVisible();
   const bravoVenue = page.getByTestId("asset-listing").getByTestId("venue-badge");
   await expect(bravoVenue).toHaveCount(1);
   await expect(bravoVenue).toHaveText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
   await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
+  await page.getByLabel("Amount", { exact: true }).fill("10");
   await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
   await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);
   await page.getByRole("button", { name: "Offer" }).click();
@@ -244,14 +252,14 @@ test("listing opens on the asset route", async ({ page }) => {
     .getByRole("button", { name: "Close" })
     .click();
   await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
-  await page.goto(assetPath(UNIT_DUST));
+  await openMarket(page, assetPath(UNIT_DUST));
   await expectNotFoundPage(page);
 });
 
 test("wallet drawer targets Cardano and disables Bitcoin and Dogecoin", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await page.getByRole("button", { name: /^connect$/i }).click();
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
   await expect(page.getByTestId("wallet-chain-cardano")).toBeVisible();
@@ -268,7 +276,7 @@ test("wallet drawer targets Cardano and disables Bitcoin and Dogecoin", async ({
 test("collection page shows assets first, offers on demand", async ({
   page,
 }) => {
-  await page.goto(collectionPath(POLICY_HERO));
+  await openMarket(page, collectionPath(POLICY_HERO));
   await expect(page.getByTestId("listing-card").first()).toBeVisible();
   await expect(page.getByTestId("chain-filter")).toHaveCount(0);
   await expect(
@@ -295,9 +303,10 @@ test("collection page shows assets first, offers on demand", async ({
   await expect(page.getByTestId("listing-card").first()).toContainText(
     "Foxtrot",
   );
+  await expect(page.getByTestId("listing-card").first().getByRole("button", { name: "Buy" })).toBeDisabled();
   await page
     .getByTestId("listing-card")
-    .first()
+    .filter({ hasText: "Alpha" })
     .getByRole("button", { name: "Buy" })
     .click();
   await expect(page).toHaveURL(/\/collections\//);
@@ -375,6 +384,7 @@ test("collection page shows assets first, offers on demand", async ({
     page.getByTestId("offer-row").getByText(/third-party/i),
   ).toHaveCount(0);
   await expect(page.getByTestId("offer-depth-chart")).toBeVisible();
+  await page.getByTestId("offer-form").getByLabel("Amount", { exact: true }).fill("35");
   await page
     .getByTestId("offer-form")
     .getByRole("button", { name: "Offer" })
@@ -418,10 +428,11 @@ test("collection page shows assets first, offers on demand", async ({
 test("asset page lets anyone except the holder place a per-asset offer", async ({
   page,
 }) => {
-  await page.goto(assetPath(UNIT_ALPHA));
+  await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(page.getByTestId("asset-owner")).toHaveText(SEED_SELLER_STAKE_SHORT);
   await expect(page.getByTestId("asset-offers")).toBeVisible();
   await expect(page.getByTestId("offer-form")).toBeVisible();
+  await page.getByTestId("offer-form").getByLabel("Amount", { exact: true }).fill("10");
   await expect(page.getByTestId("offer-form").locator(".chip")).toHaveCount(0);
   await expect(page.getByTestId("asset-offer")).toContainText("₳70");
   await expect(
@@ -458,18 +469,18 @@ test("asset page lets anyone except the holder place a per-asset offer", async (
 });
 
 test("lending is gone from the product", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await expect(
     page.locator("header").getByRole("link", { name: "Lend" }),
   ).toHaveCount(0);
-  await page.goto("/lend");
+  await openMarket(page, "/lend");
   await expectNotFoundPage(page);
 });
 
 test("collection settings open in a drawer and point non-owners at X", async ({
   page,
 }) => {
-  await page.goto(collectionPath(POLICY_HERO));
+  await openMarket(page, collectionPath(POLICY_HERO));
   await page.getByTestId("collection-settings-open").click();
   await expect(page.getByTestId("collection-settings-drawer")).toBeVisible();
   await expect(page.getByTestId("owner-gate")).toBeVisible();
@@ -480,7 +491,7 @@ test("collection settings open in a drawer and point non-owners at X", async ({
 });
 
 test("cart opens as a drawer from the header", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await page
     .locator("header")
     .getByRole("button", { name: /^cart$/i })
@@ -490,7 +501,7 @@ test("cart opens as a drawer from the header", async ({ page }) => {
 });
 
 test("cart listings survive a refresh", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await waitForLiveListings(page);
   const add = page
     .getByTestId("listing-card")
@@ -511,7 +522,7 @@ test("cart listings survive a refresh", async ({ page }) => {
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart"),
   ).toHaveText(/remove from cart/i);
-  await page.goto(assetPath(UNIT_ALPHA));
+  await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
@@ -521,7 +532,7 @@ test("cart listings survive a refresh", async ({ page }) => {
 });
 
 test("cart listings are shared across tabs", async ({ page, context }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await waitForLiveListings(page);
   const add = page
     .getByTestId("listing-card")
@@ -533,7 +544,7 @@ test("cart listings are shared across tabs", async ({ page, context }) => {
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
   const other = await context.newPage();
-  await other.goto("/");
+  await openMarket(other, "/");
   await expect(
     other.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
@@ -560,7 +571,7 @@ test("cart listings are shared across tabs", async ({ page, context }) => {
 test("activity opens as a drawer without leaving the page", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await page.locator("header").getByTestId("activity-toggle").click();
   await expect(page.getByTestId("activity-drawer")).toBeVisible();
   await expect(
@@ -573,25 +584,25 @@ test("activity opens as a drawer without leaving the page", async ({
     .getByRole("button", { name: "Close" })
     .click();
   await expect(page.getByTestId("activity-drawer")).toHaveCount(0);
-  await page.goto("/activity");
+  await openMarket(page, "/activity");
   await expectNotFoundPage(page);
 });
 
 test("inventory lives on the wallet menu, not the header nav", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await expect(
     page.locator("header").getByRole("link", { name: "Inventory" }),
   ).toHaveCount(0);
-  await page.goto("/inventory");
+  await openMarket(page, "/inventory");
   await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
   await page.locator("main").getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
 });
 
 test("truncated addresses open a public wallet page", async ({ page }) => {
-  await page.goto(assetPath(UNIT_ALPHA));
+  await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(page.getByTestId("asset-owner")).toHaveAttribute(
     "href",
     walletPath(SEED_SELLER_STAKE),
@@ -615,13 +626,13 @@ test("truncated addresses open a public wallet page", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Unlist", exact: true }),
   ).toHaveCount(0);
-  await page.goto(collectionPath(POLICY_HERO));
+  await openMarket(page, collectionPath(POLICY_HERO));
   await page.getByRole("tab", { name: /^offers$/i }).click();
   await expect(page.getByTestId("offer-address").first()).toHaveAttribute(
     "href",
     /\/wallet\//,
   );
-  await page.goto(assetPath(UNIT_ALPHA));
+  await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(page.getByTestId("offer-address")).toHaveAttribute(
     "href",
     /\/wallet\//,
@@ -629,7 +640,7 @@ test("truncated addresses open a public wallet page", async ({ page }) => {
 });
 
 test("cart breakdown includes collection royalties", async ({ page }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await waitForLiveListings(page);
   await page
     .getByTestId("listing-card")
@@ -664,14 +675,14 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
     "Collections royalties",
   );
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳4.4");
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳90");
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳92");
   await expect(
     page.getByTestId("tx-breakdown-total").getByTestId("usd-hint"),
-  ).toHaveText("($45.00)");
+  ).toHaveText("($46.00)");
 });
 
 test("desks keep venue badges and chain badges", async ({ page }) => {
-  await page.goto("/collections");
+  await openMarket(page, "/collections");
   await openFilterDrawer(page, "collection");
   await expect(page.getByTestId("chain-filter-all")).toHaveAttribute(
     "aria-checked",
@@ -738,7 +749,7 @@ test("desks keep venue badges and chain badges", async ({ page }) => {
 test("header search matches collections and assets without case", async ({
   page,
 }) => {
-  await page.goto("/");
+  await openMarket(page, "/");
   await page.getByTestId("global-search").fill("AlPhA");
   const results = page.getByTestId("global-search-results");
   await expect(results).toBeVisible();
@@ -752,14 +763,14 @@ test("header search matches collections and assets without case", async ({
 test("entity desks namespace by chain and redirect one-segment urls", async ({
   page,
 }) => {
-  await page.goto(`/asset/${UNIT_ALPHA}`);
+  await openMarket(page, `/asset/${UNIT_ALPHA}`);
   await expect(page).toHaveURL(new RegExp(`${assetPath(UNIT_ALPHA)}$`));
-  await page.goto(`/collections/${POLICY_HERO}`);
+  await openMarket(page, `/collections/${POLICY_HERO}`);
   await expect(page).toHaveURL(new RegExp(`${collectionPath(POLICY_HERO)}$`));
-  await page.goto(`/wallet/${LISTING_SELLER}`);
-  await expect(page).toHaveURL(new RegExp(`${walletPath(LISTING_SELLER)}$`));
-  await page.goto(`/collections/midnight/${POLICY_HERO}`);
+  await openMarket(page, `/wallet/${LISTING_SELLER}`);
+  await expect(page).toHaveURL(new RegExp(`${walletPath(SEED_SELLER_STAKE)}$`));
+  await openMarket(page, `/collections/midnight/${POLICY_HERO}`);
   await expectNotFoundPage(page);
-  await page.goto(`/wallet/midnight/${LISTING_SELLER}`);
+  await openMarket(page, `/wallet/midnight/${LISTING_SELLER}`);
   await expectNotFoundPage(page);
 });

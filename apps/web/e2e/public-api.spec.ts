@@ -1,0 +1,136 @@
+import { test, expect, type Page } from "@playwright/test";
+import { POLICY_HERO, UNIT_ALPHA, SEED_SELLER_STAKE } from "./design-lock";
+
+const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
+
+test.beforeEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+});
+test.afterEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+});
+async function open(page: Page, path: string) {
+  await page.goto(path, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
+}
+async function noOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+}
+
+for (const width of [320, 768, 1440]) {
+  test(`public API catalog, collection, asset, and wallet reads at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const exceptions: string[] = [];
+    page.on("pageerror", error => exceptions.push(error.message));
+    await open(page, "/");
+    await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible();
+    await expect(page.getByTestId("listing-card").first()).toBeVisible();
+    await expect(page.getByTestId("trading-status")).toContainText("contract release is being prepared");
+    await noOverflow(page);
+    await open(page, `/collections/cardano/${POLICY_HERO}`);
+    await expect(page.getByRole("heading", { name: "Aggro Heroes", exact: true })).toBeVisible();
+    await expect(page.getByTestId("collection-settings-open")).toBeVisible();
+    await noOverflow(page);
+    await open(page, `/asset/cardano/${UNIT_ALPHA}`);
+    await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
+    await expect(page.getByTestId("asset-owner")).toBeVisible();
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://aggro.pro/asset/cardano/${UNIT_ALPHA}`);
+    await noOverflow(page);
+    await page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true }).click();
+    await expect(page.getByTestId("tx-confirm-drawer")).toBeVisible();
+    await expect(page.getByTestId("tx-confirm-error")).toContainText("contract release is being prepared");
+    await expect(page.getByTestId("tx-confirm")).toBeDisabled();
+    await noOverflow(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("tx-confirm-drawer")).not.toBeVisible();
+    await open(page, `/wallet/cardano/${SEED_SELLER_STAKE}`);
+    await expect(page.getByTestId("wallet-asset").first()).toBeVisible();
+    await page.getByRole("button", { name: /unlisted/i }).click();
+    await expect(page.getByText("Held", { exact: true })).toBeVisible();
+    await noOverflow(page);
+    expect(exceptions).toEqual([]);
+  });
+
+  test(`disconnected registry operator fields and keyboard focus at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const exceptions: string[] = [], transactionRequests: string[] = [];
+    page.on("pageerror", error => exceptions.push(error.message));
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.origin === apiURL && /^\/(chain|registry|transactions)(\/|$)/.test(url.pathname)) transactionRequests.push(url.pathname);
+    });
+    await open(page, `/operator/registry?policy=${POLICY_HERO}`);
+    await expect(page.getByRole("heading", { name: "Registry operator", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Operation")).toHaveValue("update");
+    await expect(page.getByLabel("Collection policy")).toHaveValue(POLICY_HERO);
+    await expect(page.getByTestId("trading-status")).toContainText("contract release is being prepared");
+    await page.getByLabel("Royalty basis points").fill("500");
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Metadata hash (32 bytes)")).toBeFocused();
+    await page.keyboard.type("c".repeat(64));
+    await expect(page.getByLabel("Metadata hash (32 bytes)")).toHaveValue("c".repeat(64));
+    await page.getByLabel("Operation").selectOption("publish");
+    await page.getByLabel("Live predecessor outref").fill("d".repeat(64) + "#0");
+    await noOverflow(page);
+    await page.keyboard.press("Tab");
+    const build = page.getByRole("button", { name: "Build unsigned transaction" });
+    await expect(build).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("wallet-modal")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Connect wallet", exact: true })).toBeVisible();
+    await noOverflow(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("wallet-modal")).not.toBeVisible();
+    await page.getByLabel("Operation").selectOption("transfer");
+    await expect(page.getByLabel("New owner payment address")).toBeVisible();
+    await expect(page.getByLabel("Metadata hash (32 bytes)")).toHaveCount(0);
+    await page.getByLabel("New owner payment address").fill("addr1" + "q".repeat(100));
+    await noOverflow(page);
+    expect(transactionRequests).toEqual([]);
+    expect(exceptions).toEqual([]);
+  });
+
+  test(`public config outage preserves browsing and blocks checkout at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/config"] } });
+    await open(page, `/asset/cardano/${UNIT_ALPHA}`);
+    await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
+    await expect(page.getByTestId("trading-status")).toContainText("public API could not be reached");
+    await page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true }).click();
+    await expect(page.getByTestId("tx-confirm-error")).toContainText("public API could not be reached");
+    await expect(page.getByTestId("tx-confirm")).toBeDisabled();
+    await noOverflow(page);
+  });
+}
+
+test("keyboard search resolves an API-backed asset route", async ({ page }) => {
+  await open(page, "/");
+  const search = page.getByTestId("global-search");
+  await search.focus();
+  await search.fill("Alpha");
+  const result = page.getByTestId("global-search-results").getByRole("link", { name: /Alpha/ });
+  await expect(result).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(result).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/asset/cardano/${UNIT_ALPHA}$`));
+  await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
+});
+
+test("home and asset outages remain unavailable rather than empty or not found", async ({ page, request }) => {
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/home", "/assets"] } });
+  await open(page, "/");
+  await expect(page.getByRole("alert").filter({ hasText: "The market could not be loaded." })).toBeVisible();
+  await open(page, `/asset/cardano/${UNIT_ALPHA}`);
+  await expect(page.getByRole("alert").filter({ hasText: "Asset market is temporarily unavailable." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Not found", exact: true })).toHaveCount(0);
+  await expect(page).toHaveTitle(/temporarily unavailable/i);
+});
+
+test("a collection read failure exposes the retry boundary", async ({ page, request }) => {
+  const policy = "e".repeat(56);
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [`/collections/cardano/${policy}`] } });
+  await open(page, `/collections/cardano/${policy}`);
+  await expect(page.getByRole("alert").filter({ hasText: "Market temporarily unavailable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
