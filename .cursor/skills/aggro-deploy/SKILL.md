@@ -16,14 +16,15 @@ Canonical storefront origin is versioned in `apps/web/src/lib/site.ts`.
 Provider, database/TLS, media-bucket and optional Blockfrost credentials belong
 exclusively to GKE. Storefront reads/writes use the generated `@aggro/api` client.
 
-One `backend/Dockerfile` image contains the Go API, chain/market indexers,
-migrations, queue kicks and read-only chain/release checks. API runs in `public`,
+One `backend/Dockerfile` builds separate `public-api`, `cardano-chain-indexer`
+and `cardano-market-indexer` images from a shared Go module. The API image also
+provides migrations, queue kicks and read-only chain/release checks. API runs in `public`,
 indexers in `cardano`, PostgreSQL/pooler/migrations/backups in `postgres`.
 Private GCS media and backups use separate Workload Identities. Media bytes are
 served through `/media/{id}` with approved object generations in PostgreSQL.
 
 Use the Makefile interfaces. Buildx supports amd64 and arm64; publishing an
-explicit version resolves its immutable digest into an ignored, secret-free
+explicit version resolves all three immutable digests into an ignored, secret-free
 release record. Infrastructure provisioning is separate from application rollout.
 Every privileged cluster action verifies the selected GKE context, endpoint and
 CA. Parse `deploy/gke/.env.local` literally; never source it or print its values.

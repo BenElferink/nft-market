@@ -37,7 +37,7 @@ Offer **place** blocks `identitySameAccount` with the listing seller (cannot bid
 
 - `/wallet/[chain]/[address]` is the public wallet (listed + unlisted). Truncated addrs (`shortAddr`: `slice(0,8)…slice(-6)` when length ≥ 16) link here - including stake bech32. `walletPath(address)` infers `chain` from the address.
 - `/inventory` is a connect-gate stub; after connect, replace to `walletPath(changeAddress)`.
-- Holdings: `Go `/wallet/{chain}/holdings?address=``. Cardano uses bounded managed-provider queries behind the Go API so stake-address pages include the whole account. No stake → that address’s UTxOs only. Other desks return empty holdings until a native indexer exists. Any optional Blockfrost fallback key stays in the backend Secrets - [aggro-deploy](../aggro-deploy/SKILL.md).
+- Holdings: Go `/wallet/{chain}/holdings?address=...`. Cardano uses bounded managed-provider queries behind the Go API so stake-address pages include the whole account. No stake → that address’s UTxOs only. Other desks return empty holdings until a native indexer exists. Any optional Blockfrost fallback key stays in the backend Secrets - [aggro-deploy](../aggro-deploy/SKILL.md).
 - `splitWalletInventory` groups **listed** asks with `identitySameAccount` against `listing.seller` (datum wallet, never the venue script).
 
 `MockWalletSession` must pass `addresses` (and `stakeAddress` when needed) to test spend vs same-stake view. A single `address` is only the change key.
