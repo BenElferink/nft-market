@@ -138,7 +138,7 @@ def secret(a):
     apply(a,resources.namespaces())
     objects=[]
     for role in ['migrator','indexer','api']:
-        objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
+        objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
     provider={k:v for k,v in env.items() if not k.startswith('DB_') and v}
     revisions={}
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api')]:

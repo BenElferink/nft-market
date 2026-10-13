@@ -85,6 +85,12 @@ class OperatorTests(unittest.TestCase):
         secrets = apply.call_args_list[1].args[1]
         self.assertTrue(apply.call_args_list[1].kwargs["private"])
         self.assertEqual(len(secrets), 7)
+        for role in ['migrator', 'indexer', 'api']:
+            secret = next(v for v in secrets if v['metadata']['name'] == 'aggro-db-' + role)
+            self.assertEqual(secret['metadata']['namespace'], 'postgres')
+            self.assertEqual(secret['metadata']['labels']['cnpg.io/reload'], 'true')
+            self.assertEqual(secret['type'], 'kubernetes.io/basic-auth')
+            self.assertEqual(secret['stringData']['username'], 'aggro_' + role)
         for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc")]:
             secret = next(v for v in secrets if v["metadata"]["name"] == "backend-" + command)
             self.assertEqual(secret["metadata"]["namespace"], ns)

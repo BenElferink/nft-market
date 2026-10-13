@@ -34,6 +34,8 @@ API, indexer and migrator credentials are different. Migrator Secrets contain on
 
 Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
 
+Database role Secrets carry `cnpg.io/reload: "true"` so CloudNativePG reconciles password updates immediately. After rotation, verify the affected deployment finishes its rollout; readiness from older pods alone does not establish that the new credential works. See [CloudNativePG password management](https://cloudnative-pg.io/docs/1.30/declarative_role_management/#password-management).
+
 ## Images and immutable rollout
 
 ```bash
