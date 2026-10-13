@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -22,10 +23,15 @@ ROOT=Path(__file__).resolve().parents[3]
 CNPG='1.30.1'
 BARMAN='0.15.1'
 CERT_MANAGER='1.21.2'
+IMAGE_SERVICES=('public-api','cardano-chain-indexer','cardano-market-indexer')
+CONTEXT_IGNORE=shutil.ignore_patterns('.git','node_modules','.next','.env*','*.pem','*.key')
 
 
-def run(args, data=None, private=False, check=True):
-    result=subprocess.run(args,input=data,text=True,capture_output=True,cwd=ROOT)
+def run(args, data=None, private=False, check=True, timeout=None):
+    try:
+        result=subprocess.run(args,input=data,text=True,capture_output=True,cwd=ROOT,timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Command timed out: '+args[0]) from None
     if check and result.returncode:
         if not private:
             print(result.stderr.strip(),file=sys.stderr)
@@ -33,8 +39,8 @@ def run(args, data=None, private=False, check=True):
     return result
 
 
-def value(args):
-    return json.loads(run(args).stdout)
+def value(args,timeout=None):
+    return json.loads(run(args,timeout=timeout).stdout)
 
 
 def gc(a,*args): return ['gcloud',*args,'--project',a.project,'--quiet']
@@ -78,13 +84,39 @@ def schema_checksums():
     return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'backend/migrations').glob('*.sql'))}
 
 
+def backend_source_checksums(root= None):
+    root=ROOT if root is None else root
+    files={}
+    for directory,dirs,names in os.walk(root/'backend',followlinks=False):
+        ignored=CONTEXT_IGNORE(directory,dirs+names)
+        dirs[:]=[name for name in dirs if name not in ignored]
+        for name in dirs+names:
+            path=Path(directory)/name
+            if name not in ignored and path.is_symlink(): raise ValueError('Backend build context cannot contain symlinks')
+        for name in names:
+            path=Path(directory)/name
+            if name not in ignored and path.is_file(): files[str(path.relative_to(root))]=hashlib.sha256(path.read_bytes()).hexdigest()
+    if (root/'.dockerignore').exists(): files['.dockerignore']=hashlib.sha256((root/'.dockerignore').read_bytes()).hexdigest()
+    return files
+
+
 def image_reference(a):
     path=release_file(a)
     record=json.loads(path.read_text())
     if any(record.get(k)!=getattr(a,k) for k in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']): raise ValueError('Release deployment configuration differs; use the arguments recorded for this version')
-    image=record['image']
-    if not re.fullmatch(re.escape(a.registry+'/backend')+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Release image must be a digest in the selected repository')
-    a.image=image
+    if 'images' in record:
+        images=record['images']
+        if not isinstance(images,dict) or set(images)!=set(IMAGE_SERVICES): raise ValueError('Release must contain all three service image digests')
+        for service,image in images.items():
+            if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/'+service)+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Service image must be a digest in its selected repository')
+        a.images=images
+        a.image=images['public-api']
+    else:
+        # Older immutable records remain usable for a compatible rollback.
+        image=record['image']
+        if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/backend')+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Release image must be a digest in the selected repository')
+        a.image=image
+        a.images={service:image for service in IMAGE_SERVICES}
     a.contract_release=record.get('contract_release')
     return record
 
@@ -151,7 +183,7 @@ def true_condition(conditions,kind,generation=None):
 
 
 def public_ready(a):
-    objects=value(kc(a,'get','gateway,httproute,healthcheckpolicy','-n','public','-o','json'))['items']
+    objects=value(kc(a,'get','gateway,httproute,healthcheckpolicy','-n','public','-o','json','--request-timeout=10s'),timeout=15)['items']
     selected={o['kind']:o for o in objects if o['metadata']['name']=='api'}
     gateway,route,policy=(selected.get(kind,{}) for kind in ('Gateway','HTTPRoute','HealthCheckPolicy'))
     if not true_condition(gateway.get('status',{}).get('conditions',[]),'Programmed',gateway.get('metadata',{}).get('generation')): return False
@@ -386,18 +418,35 @@ def main():
     elif c in ['image-build','image-push','release']:
         release_file(a)
         if a.platform not in ['linux/amd64','linux/arm64'] or set(a.platforms.split(','))!={'linux/amd64','linux/arm64'}: raise ValueError('Use amd64/arm64; published releases must contain both')
-        ref=a.registry+'/backend:'+a.version
-        if c=='image-build': run(['docker','buildx','build','--platform',a.platform,'--file','backend/Dockerfile','--tag',ref,'--load','.']);print('Built '+ref);return
-        if run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False).returncode==0: raise ValueError('Published version exists; choose a new immutable VERSION')
+        refs={service:a.registry+'/'+service+':'+a.version for service in IMAGE_SERVICES}
+        if c=='image-build':
+            for service,ref in refs.items():
+                run(['docker','buildx','build','--platform',a.platform,'--file','backend/Dockerfile','--target',service,'--tag',ref,'--load','.'])
+                print('Built '+ref)
+            return
+        for ref in refs.values():
+            if run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False).returncode==0: raise ValueError('Published service version exists; choose a new immutable VERSION')
         run(gc(a,'auth','configure-docker',a.registry.split('/')[0]))
         before=embedded_checksums()
-        run(['docker','buildx','build','--platform',a.platforms,'--file','backend/Dockerfile','--tag',ref,'--push','.'])
-        published=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'))
-        immutable=published['image_summary']['digest']
-        if not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Registry did not return an immutable image digest')
+        source=backend_source_checksums()
+        images={}
+        # Each target uses the same private snapshot, so parallel editor work
+        # cannot create a mixed-source release across separate Docker builds.
+        with tempfile.TemporaryDirectory(prefix='aggro-service-build-') as temporary:
+            context=Path(temporary)
+            shutil.copytree(ROOT/'backend',context/'backend',ignore=CONTEXT_IGNORE)
+            if (ROOT/'.dockerignore').exists(): shutil.copy2(ROOT/'.dockerignore',context/'.dockerignore')
+            if backend_source_checksums(context)!=source: raise ValueError('Backend sources changed while preparing image context; publish again from a stable tree')
+            for service,ref in refs.items():
+                run(['docker','buildx','build','--platform',a.platforms,'--file',str(context/'backend/Dockerfile'),'--target',service,'--tag',ref,'--push',str(context)])
+                published=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'))
+                immutable=published['image_summary']['digest']
+                if not isinstance(immutable,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Registry did not return an immutable image digest')
+                images[service]=a.registry+'/'+service+'@'+immutable
         if embedded_checksums()!=before: raise ValueError('Migration sources changed during image build; publish a new version from a stable tree')
+        if backend_source_checksums()!=source: raise ValueError('Backend sources changed during image build; publish a new version from a stable tree')
         record={k:getattr(a,k) for k in ['version','project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
-        record.update(embeddedSQL=before,image=a.registry+'/backend@'+immutable,migrations=schema_checksums(),contract_release=a.contract_release)
+        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release)
         path=release_file(a);path.parent.mkdir(parents=True,exist_ok=True)
         if path.exists() and json.loads(path.read_text())!=record: raise ValueError('Immutable release record already exists')
         path.write_text(json.dumps(record,indent=2)+'\n');print('Published immutable release record '+str(path.relative_to(ROOT)))

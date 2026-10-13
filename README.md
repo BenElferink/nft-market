@@ -1,6 +1,6 @@
 # Aggro
 
-Cardano NFT storefront at `aggro.pro`. Next.js renders on Vercel; one Go backend image runs the public API, chain indexer, market indexer, migrations and queue kicks on GKE. Wallet transaction construction uses Evolution's public `makeTxBuilder` API in the browser, loaded when a transaction starts. CIP-30 signing stays in the wallet.
+Cardano NFT storefront at `aggro.pro`. Next.js renders on Vercel; three Go images run the public API, Cardano chain indexer and Cardano market indexer on GKE. They share one Go module; the public API image also provides migrations and operator commands. Wallet transaction construction uses Evolution's public `makeTxBuilder` API in the browser, loaded when a transaction starts. CIP-30 signing stays in the wallet.
 
 Vercel needs exactly two user-managed variables:
 

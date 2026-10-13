@@ -2,6 +2,8 @@ PROJECT ?= ben-gcloud
 REGION ?= us-central1
 CLUSTER ?= aggro
 REGISTRY ?= us-central1-docker.pkg.dev/$(PROJECT)/nft-market
+# Build/push all three repositories: public-api, cardano-chain-indexer,
+# cardano-market-indexer. Deploy targets select each service's recorded digest.
 CONTEXT ?= gke_$(PROJECT)_$(REGION)_$(CLUSTER)
 VERSION ?=
 PLATFORM ?= linux/arm64

@@ -1,12 +1,16 @@
-# Optional amd64 CI build only. Use make release for the required dual-architecture
-# immutable digest record and deployment workflow.
-# Produces an immutable published image. Render release manifests from its digest
-# before deployment; no kubectl or production rollout occurs in this build.
+# Optional amd64 CI builds. Use make release for required dual-architecture
+# images, the coherent immutable digest record and deployment workflow.
+# Cloud Build uses one uploaded source snapshot; no rollout occurs here.
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: [build, -f, backend/Dockerfile, -t, '${_IMAGE}:${BUILD_ID}', .]
+    args: [build, -f, backend/Dockerfile, --target, public-api, -t, '${_REGISTRY}/public-api:${BUILD_ID}', .]
   - name: gcr.io/cloud-builders/docker
-    args: [push, '${_IMAGE}:${BUILD_ID}']
-images: ['${_IMAGE}:${BUILD_ID}']
+    args: [build, -f, backend/Dockerfile, --target, cardano-chain-indexer, -t, '${_REGISTRY}/cardano-chain-indexer:${BUILD_ID}', .]
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, backend/Dockerfile, --target, cardano-market-indexer, -t, '${_REGISTRY}/cardano-market-indexer:${BUILD_ID}', .]
+images:
+  - '${_REGISTRY}/public-api:${BUILD_ID}'
+  - '${_REGISTRY}/cardano-chain-indexer:${BUILD_ID}'
+  - '${_REGISTRY}/cardano-market-indexer:${BUILD_ID}'
 substitutions:
-  _IMAGE: us-central1-docker.pkg.dev/ben-gcloud/nft-market/backend
+  _REGISTRY: us-central1-docker.pkg.dev/ben-gcloud/nft-market

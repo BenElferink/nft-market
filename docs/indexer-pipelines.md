@@ -6,6 +6,8 @@ Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and
 
 Both workers verify any installed release script hashes/addresses, Ogmios network magic and authenticate a bounded Kupo checkpoint against the current chain before enqueueing work. A pruned Kupo port may prove recent bounded matches from known JPG v3/v2 addresses; current v3 addresses receive priority. Wrong-network and unverifiable providers fail closed. An Aggro release is optional for external venues/catalog backfill; installing a valid release adds Ask/Bid/registry addresses to watched venues.
 
+When supplied, the paired `X-Most-Recent-Checkpoint`/`ETag` headers on a valid bounded match response provide a checkpoint candidate even if the result is empty. The candidate still requires an exact Ogmios slot/hash intersection. Malformed, ambiguous or unverifiable headers never establish provider identity. Diagnostics report only transport/error categories, without provider URLs or credentials.
+
 Each process kicks its pipeline on startup. Durable `chain-start` and `market-start` follow-ups keep work moving; `backend queue-kick chain|market` provides an explicit additional kick. There is no Vercel cron or request-side worker. Scaling a process to zero leaves queued work durable.
 
 | Queue | Concurrent workers per process | Claim visibility |

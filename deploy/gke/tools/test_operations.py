@@ -155,6 +155,8 @@ class OperatorTests(unittest.TestCase):
             with self.subTest(arch=arch), patch.object(operations, "run", return_value=result()) as execute:
                 self.invoke("image-build", "--platform", arch)
             argv = execute.call_args.args[0]
+            self.assertEqual(execute.call_count,3)
+            self.assertEqual({call.args[0][call.args[0].index('--target')+1] for call in execute.call_args_list},set(operations.IMAGE_SERVICES))
             self.assertEqual(argv[argv.index("--platform") + 1], arch)
             self.assertIn("--load", argv)
             self.assertNotIn("--push", argv)
@@ -184,9 +186,26 @@ class OperatorTests(unittest.TestCase):
             self.assertIn("--push", build)
             self.assertNotIn("--load", build)
             record = json.loads((root / "deploy/releases/v0.1.0.json").read_text())
-            self.assertEqual(record["image"], self.a.registry + "/backend@sha256:" + "b" * 64)
+            self.assertEqual(record["images"],{service:self.a.registry+'/'+service+'@sha256:'+'b'*64 for service in operations.IMAGE_SERVICES})
+            self.assertEqual(len([call for call in calls.call_args_list if call.args[0][0]=='docker']),3)
             self.assertIn("001_init.sql", record["migrations"])
             self.assertNotIn("DATABASE_URL", json.dumps(record))
+
+    def test_service_release_requires_all_images_in_their_exact_repositories(self):
+        record={key:getattr(self.a,key) for key in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
+        images={service:self.a.registry+'/'+service+'@sha256:'+'b'*64 for service in operations.IMAGE_SERVICES}
+        variants=[images,dict(list(images.items())[:2]),images|{'unknown':self.a.image},images|{'public-api':images['cardano-chain-indexer']},images|{'public-api':self.a.registry+'/public-api:v0.1.0'},images|{'public-api':None}]
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'release.json'
+            for variant in variants:
+                path.write_text(json.dumps(record|{'images':variant}))
+                with self.subTest(images=variant),patch.object(operations,'release_file',return_value=path):
+                    if variant==images:
+                        operations.image_reference(self.a)
+                        self.assertEqual(self.a.images,images)
+                        self.assertEqual(self.a.image,images['public-api'])
+                    else:
+                        with self.assertRaises(ValueError):operations.image_reference(self.a)
 
     def test_publish_detects_changed_concurrent_sql_and_does_not_record_release(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -215,8 +234,33 @@ class OperatorTests(unittest.TestCase):
 
     def test_publish_rejects_invalid_digest_without_recording_release(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(operations, "ROOT", Path(temp)), patch.object(operations, "run", return_value=result(returncode=1)), patch.object(operations, "value", return_value={"image_summary": {"digest": "latest"}}), self.assertRaises(ValueError):
+            (Path(temp)/'backend').mkdir()
             self.invoke("release")
         self.assertFalse((Path(temp) / "deploy/releases/v0.1.0.json").exists())
+
+    def test_all_service_builds_use_one_snapshot_and_source_changes_block_record(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'backend/migrations').mkdir(parents=True)
+            (root/'backend/migrations/001_init.sql').write_text('SELECT 1;')
+            source=root/'backend/main.go';source.write_text('version-A')
+            (root/'backend/.env.private').write_text('private credential')
+            (root/'backend/operator.key').write_text('private key')
+            contexts=[];versions=[]
+            def execute(argv,**kwargs):
+                if argv[0]=='docker':
+                    context=Path(argv[-1]);contexts.append(context)
+                    versions.append((context/'backend/main.go').read_text())
+                    self.assertFalse((context/'backend/.env.private').exists())
+                    self.assertFalse((context/'backend/operator.key').exists())
+                    source.write_text('version-B')
+                return result(returncode=1 if 'describe' in argv else 0)
+            with patch.object(operations,'ROOT',root),patch.object(operations,'run',side_effect=execute),patch.object(operations,'value',return_value={'image_summary':{'digest':'sha256:'+'b'*64}}),self.assertRaisesRegex(ValueError,'Backend sources changed'):
+                self.invoke('release')
+            self.assertEqual(versions,['version-A']*3)
+            self.assertEqual(len(set(contexts)),1)
+            self.assertFalse(contexts[0].exists())
+            self.assertFalse((root/'deploy/releases/v0.1.0.json').exists())
 
     def test_schema_compatibility_requires_exact_ids_and_checksums(self):
         for installed, accepted in [("001_init\tchecksum\n", True), ("001_init\tchanged\n", False), ("001_init\tchecksum\n002_breaking\tnew\n", False), ("", False)]:
@@ -553,6 +597,16 @@ class PublicReadinessTests(unittest.TestCase):
         with patch.object(operations.time,'monotonic',side_effect=[0,601]),patch.object(operations,'public_ready') as ready,contextlib.redirect_stdout(io.StringIO()),self.assertRaises(ValueError):
             operations.wait_public_api(self.a)
         ready.assert_not_called()
+
+    def test_control_plane_read_is_bounded_and_timeout_is_secret_safe(self):
+        import subprocess
+        with patch.object(operations,'subprocess') as process:
+            process.TimeoutExpired=subprocess.TimeoutExpired
+            process.run.side_effect=subprocess.TimeoutExpired(['kubectl','private-placeholder'],15,output='private output',stderr='private stderr')
+            with self.assertRaisesRegex(RuntimeError,'^Command timed out: kubectl$'):
+                operations.public_ready(self.a)
+        self.assertEqual(process.run.call_args.kwargs['timeout'],15)
+        self.assertIn('--request-timeout=10s',process.run.call_args.args[0])
 
     def test_json_http_checks_limit_status_mime_and_redirect_policy(self):
         from email.message import Message

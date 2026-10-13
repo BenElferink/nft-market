@@ -27,6 +27,15 @@ class ManifestTests(unittest.TestCase):
     def find(self, kind, name, namespace="postgres"):
         return next(v for v in self.infra if v["kind"] == kind and v["metadata"]["name"] == name and v["metadata"].get("namespace") == namespace)
 
+    def test_each_service_and_migration_uses_its_own_digest(self):
+        images={service:self.a.registry+'/'+service+'@sha256:'+str(i)*64 for i,service in enumerate(['public-api','cardano-chain-indexer','cardano-market-indexer'],1)}
+        a=arguments(images=images)
+        for command,namespace,service in [('api','public','public-api'),('chain-indexer','cardano','cardano-chain-indexer'),('market-indexer','cardano','cardano-market-indexer'),('migrate','postgres','public-api')]:
+            with self.subTest(command=command):
+                container=resources.pod(a,command,namespace)['containers'][0]
+                self.assertEqual(container['image'],images[service])
+                self.assertEqual(container['args'],[command])
+
     def test_namespace_scopes_and_no_secret_material(self):
         all_objects = self.infra + resources.applications(self.a)
         self.assertEqual({v["metadata"]["name"] for v in all_objects if v["kind"] == "Namespace"}, {"public", "cardano", "postgres"})

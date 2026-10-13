@@ -5,12 +5,15 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -32,6 +35,41 @@ type Client struct {
 }
 type HTTPError struct{ Status int }
 
+type transportError struct {
+	category string
+	cause    error
+}
+
+func (e transportError) Error() string { return "upstream connection failed (" + e.category + ")" }
+func (e transportError) Unwrap() error { return e.cause }
+
+func safeTransportError(ctx context.Context, err error) error {
+	category := "transport"
+	var dns *net.DNSError
+	var certificate *tls.CertificateVerificationError
+	var invalidCertificate x509.CertificateInvalidError
+	var authority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var tlsRecord tls.RecordHeaderError
+	var network net.Error
+	var operation *net.OpError
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled):
+		category = "canceled"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+		category = "timeout"
+	case errors.As(err, &dns):
+		category = "dns"
+	case errors.As(err, &certificate) || errors.As(err, &invalidCertificate) || errors.As(err, &authority) || errors.As(err, &hostname) || errors.As(err, &tlsRecord):
+		category = "tls"
+	case errors.As(err, &network) && network.Timeout():
+		category = "timeout"
+	case errors.As(err, &operation) && operation.Op == "dial":
+		category = "connect"
+	}
+	return transportError{category: category, cause: err}
+}
+
 var ErrResponseTooLarge = errors.New("upstream response exceeds bound")
 var ErrMatchOverflow = errors.New("Kupo matches exceed bound")
 var ErrDatumUnavailable = errors.New("datum is not available yet")
@@ -41,6 +79,10 @@ func New(c config.Config) *Client {
 	return &Client{Config: c, HTTP: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("upstream redirects are refused") }}}
 }
 func (c *Client) Request(ctx context.Context, method, endpoint, key string, body any, out any, max int64) error {
+	return c.request(ctx, method, endpoint, key, body, out, max, nil)
+}
+
+func (c *Client) request(ctx context.Context, method, endpoint, key string, body any, out any, max int64, headers *http.Header) error {
 	var input io.Reader
 	if body != nil {
 		input = bytes.NewReader(store.JSON(body))
@@ -69,7 +111,7 @@ func (c *Client) Request(ctx context.Context, method, endpoint, key string, body
 		}
 		resp, e := c.HTTP.Do(req)
 		if e != nil {
-			return errors.New("upstream connection failed")
+			return safeTransportError(ctx, e)
 		}
 		if resp.StatusCode == 429 && attempt < 4 {
 			resp.Body.Close()
@@ -99,6 +141,9 @@ func (c *Client) Request(ctx context.Context, method, endpoint, key string, body
 		}
 		if d.Decode(new(any)) != io.EOF {
 			return errors.New("trailing upstream JSON")
+		}
+		if headers != nil {
+			*headers = resp.Header.Clone()
 		}
 		return nil
 	}
@@ -225,16 +270,23 @@ func (m Match) UTxO() cardano.UTxO {
 	return u
 }
 func (c *Client) Matches(ctx context.Context, pattern string, query url.Values) ([]Match, error) {
+	return c.matches(ctx, pattern, query, nil)
+}
+
+func (c *Client) matches(ctx context.Context, pattern string, query url.Values, headers *http.Header) ([]Match, error) {
 	if c.Config.KupoURL == "" {
 		return nil, errors.New("Kupo is unavailable")
 	}
 	rows := []Match{}
-	e := c.Request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/matches/"+url.PathEscape(pattern)+"?"+query.Encode(), c.Config.KupoKey, nil, &rows, 8000000)
+	e := c.request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/matches/"+url.PathEscape(pattern)+"?"+query.Encode(), c.Config.KupoKey, nil, &rows, 8000000, headers)
 	if errors.Is(e, ErrResponseTooLarge) {
 		return nil, ErrMatchOverflow
 	}
 	if e != nil {
 		return nil, e
+	}
+	if rows == nil {
+		return nil, errors.New("Kupo matches must be an array")
 	}
 	if len(rows) > 20000 {
 		return nil, ErrMatchOverflow
@@ -277,10 +329,10 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 	}
 	points := []Point{}
 	e := c.Request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/checkpoints", c.Config.KupoKey, nil, &points, 128000)
-	if e != nil {
+	if e != nil || len(points) == 0 {
 		var he HTTPError
-		if !errors.As(e, &he) || he.Status != 404 {
-			return errors.New("Kupo identity proof unavailable")
+		if e != nil && (!errors.As(e, &he) || he.Status != 404) {
+			return fmt.Errorf("Kupo checkpoint identity proof unavailable: %w", e)
 		}
 		tip, e := c.Tip(ctx)
 		if e != nil {
@@ -290,10 +342,30 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 		if end <= 0 {
 			return errors.New("provider has no stable chain point")
 		}
+		failures := []string{}
 		for _, address := range proofAddresses[:min(3, len(proofAddresses))] {
-			rows, e := c.Matches(ctx, address, url.Values{"created_after": {strconv.FormatInt(max(1, end-10000), 10)}, "created_before": {strconv.FormatInt(end, 10)}})
+			var headers http.Header
+			rows, e := c.matches(ctx, address, url.Values{"created_after": {strconv.FormatInt(max(1, end-10000), 10)}, "created_before": {strconv.FormatInt(end, 10)}}, &headers)
 			if e != nil {
+				var transport transportError
+				var httpError HTTPError
+				reason := "invalid-response"
+				if errors.As(e, &transport) {
+					reason = transport.category
+				} else if errors.As(e, &httpError) {
+					reason = fmt.Sprintf("HTTP-%d", httpError.Status)
+				} else if errors.Is(e, ErrMatchOverflow) {
+					reason = "overflow"
+				}
+				failures = append(failures, reason)
 				continue
+			}
+			// Standard Kupo match responses identify their indexed checkpoint in
+			// paired slot/ETag headers, even when this venue had no recent output.
+			// This is only a candidate: the Ogmios intersection below authenticates it.
+			if point, ok := matchCheckpoint(headers); ok && point.Slot <= tip {
+				points = append(points, point)
+				break
 			}
 			for _, m := range rows {
 				if m.Created != nil {
@@ -304,6 +376,9 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 			if len(points) > 0 {
 				break
 			}
+		}
+		if len(points) == 0 {
+			return fmt.Errorf("Kupo bounded venue identity proof unavailable: %d/%d failed queries (%s)", len(failures), min(3, len(proofAddresses)), strings.Join(failures, ","))
 		}
 	}
 	if len(points) == 0 || points[0].Slot <= 0 || !cardano.Hash.MatchString(points[0].Hash) {

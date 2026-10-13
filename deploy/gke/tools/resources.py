@@ -80,7 +80,9 @@ def infrastructure(a):
 
 def pod(a, command, namespace):
     resources={'requests':{'cpu':'500m','memory':'1Gi'},'limits':{'cpu':'500m','memory':'1Gi'}}
-    container={'name':'backend','image':a.image,'args':[command], 'resources':resources,
+    service={'api':'public-api','chain-indexer':'cardano-chain-indexer','market-indexer':'cardano-market-indexer','migrate':'public-api'}[command]
+    image=getattr(a,'images',{}).get(service,a.image)
+    container={'name':'backend','image':image,'args':[command], 'resources':resources,
         'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'runAsNonRoot':True,'runAsUser':65532,'capabilities':{'drop':['ALL']},'seccompProfile':{'type':'RuntimeDefault'}},
         'envFrom':[{'configMapRef':{'name':'backend-config'}},{'secretRef':{'name':f'backend-{command if command!="migrate" else "migrator"}'}}],
         'volumeMounts':[{'name':'db-ca','mountPath':'/db-ca','readOnly':True}]}
