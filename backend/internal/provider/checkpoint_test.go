@@ -144,3 +144,88 @@ func TestCheckpointHeadersCannotAuthenticateInvalidMatchResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestQuietVenueUsesBoundedUnspentPoint(t *testing.T) {
+	for _, mode := range []string{"verified", "wrong-intersection", "future-point", "overflow"} {
+		t.Run(mode, func(t *testing.T) {
+			hash := strings.Repeat("ab", 32)
+			queries := 0
+			intersections := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/checkpoints" {
+					w.WriteHeader(404)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/matches/") {
+					queries++
+					q := r.URL.Query()
+					if q.Get("created_before") != "17840" || strings.Contains(r.URL.Path, "*") {
+						t.Error("unbounded or arbitrary proof query")
+					}
+					if !q.Has("unspent") {
+						if q.Get("created_after") != "7840" {
+							t.Error("recent window changed")
+						}
+						fmt.Fprint(w, "[]")
+						return
+					}
+					if q.Get("created_after") != "1" || q.Get("order") != "most_recent_first" {
+						t.Error("unspent bounds/order missing")
+					}
+					if mode == "overflow" {
+						fmt.Fprint(w, strings.Repeat(" ", 8000001))
+						return
+					}
+					slot := 1234
+					if mode == "future-point" {
+						slot = 19000
+					}
+					fmt.Fprintf(w, `[{"transaction_id":%q,"output_index":0,"value":{"coins":2000000,"assets":{}},"created_at":{"slot_no":%d,"header_hash":%q}}]`, strings.Repeat("cd", 32), slot, hash)
+					return
+				}
+				if r.Header.Get("Upgrade") == "websocket" {
+					socket, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						return
+					}
+					defer socket.CloseNow()
+					_, raw, err := socket.Read(r.Context())
+					if err != nil {
+						return
+					}
+					var request store.Document
+					json.Unmarshal(raw, &request)
+					intersections++
+					point := store.Document{"slot": 1234, "id": hash}
+					if mode == "wrong-intersection" {
+						point["id"] = strings.Repeat("ef", 32)
+					}
+					socket.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "id": request["id"], "result": store.Document{"intersection": point}}))
+					return
+				}
+				var rpc store.Document
+				json.NewDecoder(r.Body).Decode(&rpc)
+				answer := store.Document{"networkMagic": 764824073}
+				if rpc["method"] == "queryNetwork/tip" {
+					answer = store.Document{"slot": 20000, "id": hash}
+				}
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"backend","result":%s}`, store.JSON(answer))
+			}))
+			defer server.Close()
+			client := New(config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, KupoURL: server.URL, OgmiosURL: server.URL})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err := client.Verify(ctx, []string{"known-venue"})
+			expectedIntersections := 0
+			if mode == "verified" || mode == "wrong-intersection" {
+				expectedIntersections = 1
+			}
+			if (err == nil) != (mode == "verified") || queries != 2 || intersections != expectedIntersections {
+				t.Fatalf("quiet proof mode=%s err=%v queries=%d intersections=%d", mode, err, queries, intersections)
+			}
+			if mode != "verified" && !client.verifiedAt.IsZero() {
+				t.Fatal("invalid quiet proof cached")
+			}
+		})
+	}
+}

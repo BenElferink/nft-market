@@ -4,7 +4,7 @@ Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and
 
 ## Startup and scheduling
 
-Both workers verify any installed release script hashes/addresses, Ogmios network magic and authenticate a bounded Kupo checkpoint against the current chain before enqueueing work. A pruned Kupo port may prove recent bounded matches from known JPG v3/v2 addresses; current v3 addresses receive priority. Wrong-network and unverifiable providers fail closed. An Aggro release is optional for external venues/catalog backfill; installing a valid release adds Ask/Bid/registry addresses to watched venues.
+Both workers verify any installed release script hashes/addresses, Ogmios network magic and authenticate a bounded Kupo checkpoint against the current chain before enqueueing work. A pruned Kupo port may prove recent bounded matches from known JPG v3/v2 addresses; current v3 addresses receive priority. For quiet venues, it can use that same address's unspent outputs created through the stable tip. At most three known addresses and two queries per address are used, each bounded by 8 MB, 20,000 matches and the caller's deadline. Wrong-network and unverifiable providers fail closed. An Aggro release is optional for external venues/catalog backfill; installing a valid release adds Ask/Bid/registry addresses to watched venues.
 
 When supplied, the paired `X-Most-Recent-Checkpoint`/`ETag` headers on a valid bounded match response provide a checkpoint candidate even if the result is empty. The candidate still requires an exact Ogmios slot/hash intersection. Malformed, ambiguous or unverifiable headers never establish provider identity. Diagnostics report only transport/error categories, without provider URLs or credentials.
 

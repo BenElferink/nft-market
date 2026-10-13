@@ -343,33 +343,51 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 			return errors.New("provider has no stable chain point")
 		}
 		failures := []string{}
+		attempts := 0
 		for _, address := range proofAddresses[:min(3, len(proofAddresses))] {
-			var headers http.Header
-			rows, e := c.matches(ctx, address, url.Values{"created_after": {strconv.FormatInt(max(1, end-10000), 10)}, "created_before": {strconv.FormatInt(end, 10)}}, &headers)
-			if e != nil {
-				var transport transportError
-				var httpError HTTPError
-				reason := "invalid-response"
-				if errors.As(e, &transport) {
-					reason = transport.category
-				} else if errors.As(e, &httpError) {
-					reason = fmt.Sprintf("HTTP-%d", httpError.Status)
-				} else if errors.Is(e, ErrMatchOverflow) {
-					reason = "overflow"
+			probes := []url.Values{
+				{"created_after": {strconv.FormatInt(max(1, end-10000), 10)}, "created_before": {strconv.FormatInt(end, 10)}},
+				// Quiet venues can retain live outputs created before the recent
+				// window. Limit this fallback to the known address's unspent set,
+				// stable upper slot, 8MB/20k rows and the caller's deadline.
+				{"unspent": {""}, "created_after": {"1"}, "created_before": {strconv.FormatInt(end, 10)}, "order": {"most_recent_first"}},
+			}
+			for probe, query := range probes {
+				attempts++
+				var headers http.Header
+				rows, e := c.matches(ctx, address, query, &headers)
+				if e != nil {
+					var transport transportError
+					var httpError HTTPError
+					reason := "invalid-response"
+					if errors.As(e, &transport) {
+						reason = transport.category
+					} else if errors.As(e, &httpError) {
+						reason = fmt.Sprintf("HTTP-%d", httpError.Status)
+					} else if errors.Is(e, ErrMatchOverflow) {
+						reason = "overflow"
+					}
+					operation := "recent"
+					if probe == 1 {
+						operation = "unspent"
+					}
+					failures = append(failures, operation+":"+reason)
+					continue
 				}
-				failures = append(failures, reason)
-				continue
-			}
-			// Standard Kupo match responses identify their indexed checkpoint in
-			// paired slot/ETag headers, even when this venue had no recent output.
-			// This is only a candidate: the Ogmios intersection below authenticates it.
-			if point, ok := matchCheckpoint(headers); ok && point.Slot <= tip {
-				points = append(points, point)
-				break
-			}
-			for _, m := range rows {
-				if m.Created != nil {
-					points = append(points, *m.Created)
+				// Standard Kupo match responses identify their indexed checkpoint in
+				// paired slot/ETag headers, even when this venue had no recent output.
+				// This is only a candidate: the Ogmios intersection below authenticates it.
+				if point, ok := matchCheckpoint(headers); ok && point.Slot <= tip {
+					points = append(points, point)
+					break
+				}
+				for _, m := range rows {
+					if m.Created != nil && m.Created.Slot >= 1 && m.Created.Slot <= end && cardano.Hash.MatchString(m.Created.Hash) {
+						points = append(points, *m.Created)
+						break
+					}
+				}
+				if len(points) > 0 {
 					break
 				}
 			}
@@ -378,7 +396,7 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 			}
 		}
 		if len(points) == 0 {
-			return fmt.Errorf("Kupo bounded venue identity proof unavailable: %d/%d failed queries (%s)", len(failures), min(3, len(proofAddresses)), strings.Join(failures, ","))
+			return fmt.Errorf("Kupo bounded venue identity proof unavailable: %d/%d failed queries (%s)", len(failures), attempts, strings.Join(failures, ","))
 		}
 	}
 	if len(points) == 0 || points[0].Slot <= 0 || !cardano.Hash.MatchString(points[0].Hash) {
