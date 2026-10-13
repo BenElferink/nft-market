@@ -86,7 +86,7 @@ func TestOptionalBlockfrostReconcilesEverySpendFromColdCatalog(t *testing.T) {
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales),(SELECT count(*) FROM listings),(SELECT count(*) FROM work_windows WHERE pipeline='market' AND completed_at IS NOT NULL), (body->>'spentSlot')::bigint FROM discover_addresses WHERE address='market-fixture'`).Scan(&sales, &listings, &completed, &cursor); err != nil {
 		t.Fatal(err)
 	}
-	if sales != 2 || listings != 0 || completed != 1 || cursor != 30000-StabilitySlots {
+	if sales != 0 || listings != 0 || completed != 1 || cursor != 30000-StabilitySlots {
 		t.Fatalf("cold multi-spend state: sales=%d listings=%d windows=%d cursor=%d", sales, listings, completed, cursor)
 	}
 	events, err := e.DB.Activity(ctx, p, "")
@@ -95,12 +95,12 @@ func TestOptionalBlockfrostReconcilesEverySpendFromColdCatalog(t *testing.T) {
 	}
 	saleUnits := map[string]bool{}
 	for _, event := range events {
-		if event["kind"] == "sale" {
+		if event["kind"] == "unlist" {
 			saleUnits[store.String(event, "unit")] = true
 		}
 	}
 	if !saleUnits[p+"41"] || !saleUnits[p+"42"] {
-		t.Errorf("dedup by transaction lost a spent NFT: %s", store.JSON(events))
+		t.Errorf("unverified spend lost a spent NFT: %s", store.JSON(events))
 	}
 }
 

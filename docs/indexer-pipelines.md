@@ -4,7 +4,7 @@ Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and
 
 ## Startup and scheduling
 
-Both workers verify Ogmios network magic and authenticate a bounded Kupo checkpoint against the current chain before enqueueing work. A pruned Kupo port may prove recent bounded matches from known JPG v3/v2 addresses; current v3 addresses receive priority. Wrong-network and unverifiable providers fail closed. An Aggro release is optional for external venues/catalog backfill; installing a valid release adds Ask/Bid/registry addresses to watched venues.
+Both workers verify any installed release script hashes/addresses, Ogmios network magic and authenticate a bounded Kupo checkpoint against the current chain before enqueueing work. A pruned Kupo port may prove recent bounded matches from known JPG v3/v2 addresses; current v3 addresses receive priority. Wrong-network and unverifiable providers fail closed. An Aggro release is optional for external venues/catalog backfill; installing a valid release adds Ask/Bid/registry addresses to watched venues.
 
 Each process kicks its pipeline on startup. Durable `chain-start` and `market-start` follow-ups keep work moving; `backend queue-kick chain|market` provides an explicit additional kick. There is no Vercel cron or request-side worker. Scaling a process to zero leaves queued work durable.
 
@@ -16,7 +16,7 @@ Each process kicks its pipeline on startup. Durable `chain-start` and `market-st
 | `market-indexer` | 2 | 180 seconds |
 | `market-indexer-item` | 4 | 90 seconds |
 
-The stable boundary is `tip - 2160` slots. Policy/market windows begin with bounded ranges, narrow on overflow/failure to a minimum 16000-slot range and never advance merely because an upstream call failed. The base policy span is 1000000 slots; market spans are capped at 8000000. Four policy shards retain the existing concurrency/backpressure pattern. Retryable unresolved failures can pause discovery while repair work catches up.
+The stable boundary is `tip - 2160` slots. Policy windows narrow on upstream failures to the existing 16000-slot floor. Market windows distinguish response/row overflow from outages, subdivide dense history down to a one-slot span, and park irreducible coverage with an explicit retryable failure and 30-minute cooldown. Neither advances merely because an upstream call failed. The base policy span is 1000000 slots; market spans are capped at 8000000. Four policy shards retain the existing concurrency/backpressure pattern. Retryable unresolved failures can pause discovery while repair work catches up.
 
 ## Catalog chain discovery
 
@@ -30,7 +30,7 @@ Finalization waits for every durable item, prunes vanished live assets, derives 
 
 `market-start` claims bounded created/spent streams for each watched address. `market-window` persists window membership and queues `scan-output` or deduplicated `spend-tx` work. `scan-output` decodes supported Aggro and external venue datums with bounded CBOR and writes listings/offers/activity. Registry outputs authenticate the collection token and refresh on-chain owner/royalty fields.
 
-Spent windows reconcile every spent listing/bid and relevant new output. Sales, cancellations, price updates, reposts, listings and offer activity are classified from actual transaction outputs; optional Blockfrost history augments cold-catalog reconciliation. All affected book deletions/inserts, tombstones, activity/sales, per-item completion and window progress commit atomically. A historically spent successor cannot be resurrected by an older created-window delivery. Stable cursors only advance after all items finish.
+Spent windows reconcile every spent listing/bid and relevant new output. Book reconciliation uses bounded Kupo output/spent history without requiring Blockfrost. Dense spent-slot hydration subdivides creation ranges and retains only the target transaction, with bounded aggregate memory and explicit retryable gaps. Aggro sale/accept accounting requires the native confirmed `spent_at.redeemer`, exact installed script address, and per-input tagged payout/NFT/service evidence. Historical royalty changes do not alter a confirmed old split; validator payout minima permit overpayment and unused tags. Supported external Buy branches also require a pinned address, seller payment and NFT delivery. Unknown/shared redeemers and missing historical proof still reconcile the book as unlisting/cancellation, but do not contribute sale prices, volume or rankings. Kupo 2.10+ introduced optional spent redeemers; older migrated rows can remain null until the provider reindexes ([upstream changelog](https://github.com/CardanoSolutions/kupo/blob/master/CHANGELOG.md#2100---2025-01-03)). All affected book deletions/inserts, tombstones, activity/sales, per-item completion and window progress commit atomically. A historically spent successor cannot be resurrected by an older created-window delivery. Stable cursors only advance after all items finish.
 
 Rollups recompute home/rankings, floor/volume/sales and top-sold windows from committed data. Listing/offer joins preserve ownership, venue capabilities, stable pagination/order and empty states. Mainnet slot timestamps are chain-derived, rather than wall-clock indexing time.
 
@@ -38,11 +38,11 @@ Rollups recompute home/rankings, floor/volume/sales and top-sold windows from co
 
 `indexer_jobs` uses `FOR UPDATE SKIP LOCKED`, bounded attempts and active idempotency keys. Every claim increments a token. Workers renew every 30 seconds; renewal failure cancels their network work. `Queue.Commit` locks the job, checks token/expiry before work and checks expiry again before commit. A late or replaced worker cannot persist item writes or progress.
 
-`work_windows` and `work_items` provide durable per-item completion. Duplicate deliveries cannot decrement pending twice. Completing the final item and handing off the cursor/next window occur in the same transaction as that item's writes. Old resync epochs cannot close new windows or overwrite their data.
+`work_windows` and `window_completions` provide durable per-item completion. Duplicate deliveries cannot decrement pending twice. Completing the final item and handing off the cursor/next window occur in the same transaction as that item's writes. Old resync epochs cannot close new windows or overwrite their data.
 
 Failures retain bounded messages and retry state. Exhausted final claims become durable queue failures even when the process crashes without calling Fail. A bounded cooldown requeues them; gap repairs retain policy/address/window identity. A successful repair resolves its failure record. Failed/abandoned windows do not report completion.
 
-Owner-signed resync increments the policy epoch, clears obsolete windows/gaps, resolves old retry records and enqueues both catalog and market refresh atomically. The proof includes policy/revision/timestamp; current ownership and durable replay receipts prevent stale authority or duplicate accepted resyncs.
+Owner-signed resync increments the policy epoch, clears obsolete windows/gaps, resolves old retry records and enqueues both catalog and market refresh atomically. The proof includes the resync domain, chain, policy and timestamp; current ownership and durable replay receipts prevent stale authority or duplicate accepted resyncs.
 
 ## Operations and verification
 

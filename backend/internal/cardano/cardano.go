@@ -317,6 +317,29 @@ type Ask struct {
 	Continuation                *Ref
 }
 
+type PayTag struct {
+	Ref  Ref
+	Role int64
+}
+
+func DecodePayTag(raw any) (*PayTag, error) {
+	v, err := Datum(raw)
+	if err != nil {
+		return nil, err
+	}
+	i, f, ok := Constr(v)
+	if !ok || i != 0 || len(f) != 3 {
+		return nil, errors.New("invalid payment tag")
+	}
+	hash := hexField(f[0], 32)
+	index := integer(f[1])
+	role, fields, ok := Constr(f[2])
+	if hash == "" || index == nil || !index.IsUint64() || index.Uint64() > 65535 || !ok || len(fields) != 0 || role > 5 {
+		return nil, errors.New("invalid payment tag fields")
+	}
+	return &PayTag{Ref: Ref{hash, uint32(index.Uint64())}, Role: int64(role)}, nil
+}
+
 func DecodeAsk(raw any) (*Ask, error) {
 	v, e := Datum(raw)
 	if e != nil {

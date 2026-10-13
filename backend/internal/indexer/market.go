@@ -117,6 +117,7 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
 	}
 	start := max(1, store.Number(state, w.Stream+"Slot"))
+	w.GapID = store.String(state, w.Stream+"Gap")
 	span := store.Number(state, w.Stream+"Span")
 	if span <= 0 {
 		span = WindowSpan
@@ -129,16 +130,25 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 	if end <= start {
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.updateMarket(ctx, tx, w, store.Document{"leaseUntil": 0}) })
 	}
-	q := url.Values{}
-	if w.Stream == "created" {
-		q.Set("created_after", strconv.FormatInt(start, 10))
-		q.Set("created_before", strconv.FormatInt(end, 10))
-	} else {
-		q.Set("spent", "")
-		q.Set("spent_after", strconv.FormatInt(start, 10))
-		q.Set("spent_before", strconv.FormatInt(end, 10))
+	var rows []provider.Match
+	for {
+		q := url.Values{w.Stream + "_after": {strconv.FormatInt(start, 10)}, w.Stream + "_before": {strconv.FormatInt(end, 10)}}
+		if w.Stream == "spent" {
+			q.Set("spent", "")
+		}
+		rows, err = e.Provider.Matches(ctx, w.Address, q)
+		if !errors.Is(err, provider.ErrMatchOverflow) {
+			break
+		}
+		// Dense history can require smaller intervals than the normal 16k
+		// tuning floor. Inclusive boundaries intentionally overlap; outrefs
+		// and durable item receipts make that overlap idempotent.
+		if end-start <= 1 {
+			return e.parkMarketWindow(ctx, j, w, start, end)
+		}
+		end = start + (end-start)/2
+		span = end - start
 	}
-	rows, err := e.Provider.Matches(ctx, w.Address, q)
 	if err != nil {
 		return err
 	}
@@ -210,7 +220,12 @@ func (e *Engine) finishMarketWindow(ctx context.Context, tx pgx.Tx, w Work) erro
 	if span <= 0 {
 		span = WindowSpan
 	}
-	if err := e.updateMarket(ctx, tx, w, store.Document{w.Stream + "Slot": w.End, w.Stream + "Window": "", w.Stream + "Span": span, "leaseUntil": 0, "lastStepAt": time.Now().UnixMilli()}); err != nil {
+	if w.GapID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$2 WHERE id=$1 AND reason='market_window_parked'`, w.GapID, time.Now().UnixMilli()); err != nil {
+			return err
+		}
+	}
+	if err := e.updateMarket(ctx, tx, w, store.Document{w.Stream + "Slot": w.End, w.Stream + "Window": "", w.Stream + "Gap": "", w.Stream + "Span": span, "leaseUntil": 0, "lastStepAt": time.Now().UnixMilli()}); err != nil {
 		return err
 	}
 	if w.Policy != "" {
@@ -244,7 +259,7 @@ func (e *Engine) completeMarket(ctx context.Context, tx pgx.Tx, w Work) error {
 	if err = json.Unmarshal(raw, &parent); err != nil {
 		return err
 	}
-	parent.Slot = WindowSpan
+	parent.Slot = min(WindowSpan, parent.Slot)
 	return e.finishMarketWindow(ctx, tx, parent)
 }
 func SlotTime(slot int64, network string) time.Time {
@@ -261,13 +276,16 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 	if u.Datum == nil && u.DatumHash != "" {
 		d, err := e.Provider.Datum(ctx, u.DatumHash)
 		if err != nil {
+			if errors.Is(err, provider.ErrDatumUnavailable) {
+				return nil, nil, errMarketDatumUnavailable
+			}
 			return nil, nil, err
 		}
 		u.Datum = d
 	}
 	listing, offer, err := cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%w: %v", errUnsupportedMarketOutput, err)
 	}
 	if listing != nil {
 		listing["listedAt"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).Format(time.RFC3339)
@@ -300,6 +318,17 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 	}
 	listing, offer, err := e.decoded(ctx, m, w.Venue)
 	if err != nil {
+		if errors.Is(err, errMarketDatumUnavailable) {
+			return e.deferMarketDatum(ctx, j, w)
+		}
+		if errors.Is(err, errUnsupportedMarketOutput) {
+			return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+				if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
+					return err
+				}
+				return e.completeMarket(ctx, tx, w)
+			})
+		}
 		return err
 	}
 	live, err := e.Provider.ByRef(ctx, []cardano.Ref{m.UTxO().Ref})
@@ -307,6 +336,9 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 		return err
 	}
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$2 WHERE id=$1`, "market-datum:"+m.UTxO().Ref.String(), time.Now().UnixMilli()); err != nil {
+			return err
+		}
 		if len(live) > 0 {
 			if listing != nil {
 				if err = store.EnsureCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
@@ -367,6 +399,15 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 	if release == nil {
 		return errors.New("registry release unavailable")
 	}
+	authenticatedToken := false
+	for _, asset := range u.Assets {
+		if len(asset.Unit) == 112 && strings.HasPrefix(asset.Unit, release.Scripts["registry"].Hash) && asset.Quantity == "1" {
+			authenticatedToken = true
+		}
+	}
+	if !authenticatedToken {
+		return e.rejectRegistryOutput(ctx, j, w)
+	}
 	if u.Datum == nil && u.DatumHash != "" {
 		var err error
 		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
@@ -376,16 +417,18 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 	}
 	r, err := cardano.DecodeRegistry(u.Datum)
 	if err != nil {
-		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
+		return e.rejectRegistryOutput(ctx, j, w)
 	}
-	if u.Quantity(release.Scripts["registry"].Hash+r.Policy).String() != "1" {
-		return errors.New("registry record lacks its authenticated policy token")
+	policy := r.Policy
+	unit := release.Scripts["registry"].Hash + policy
+	if u.Quantity(unit).String() != "1" {
+		return e.rejectRegistryOutput(ctx, j, w)
 	}
-	live, err := e.Provider.ByUnit(ctx, release.Scripts["registry"].Hash+r.Policy)
+	live, err := e.Provider.ByUnit(ctx, unit)
 	if err != nil {
 		return err
 	}
-	if len(live) != 1 || live[0].Address != release.Scripts["registry"].Address || live[0].Quantity(release.Scripts["registry"].Hash+r.Policy).String() != "1" {
+	if len(live) != 1 || live[0].Address != release.Scripts["registry"].Address || live[0].Quantity(unit).String() != "1" {
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
 	}
 	u = live[0]
@@ -396,8 +439,8 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 		}
 	}
 	r, err = cardano.DecodeRegistry(u.Datum)
-	if err != nil {
-		return err
+	if err != nil || r.Policy != policy {
+		return e.rejectRegistryOutput(ctx, j, w)
 	}
 	owner, err := cardano.FromKeys(r.Owner, r.Stake, release.Network)
 	if err != nil {
@@ -436,6 +479,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		return errors.New("missing spend proof")
 	}
 	outputs := []TxOutput{}
+	rejected := []provider.Match{}
 	createdListings, createdOffers := []store.Document{}, []store.Document{}
 	produced, err := e.Provider.Matches(ctx, "*@"+w.TxHash, url.Values{})
 	if err != nil {
@@ -464,6 +508,10 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 			if v.Address == u.Address {
 				l, o, err := e.decoded(ctx, m, v.Venue)
 				if err != nil {
+					if errors.Is(err, errUnsupportedMarketOutput) {
+						rejected = append(rejected, m)
+						continue
+					}
 					return err
 				}
 				if l != nil {
@@ -478,9 +526,10 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	// Deduplication is per transaction, so hydrate every watched spent input from
 	// the bounded slot before reconciling. This works with an empty book database.
 	listings, offers := []store.Document{}, []store.Document{}
+	proofs := map[string]SpendEvidence{}
 	seen := map[string]bool{}
 	for _, venue := range e.Watch() {
-		rows, err := e.Provider.Matches(ctx, venue.Address, url.Values{"spent": {""}, "spent_after": {strconv.FormatInt(w.Match.Spent.Slot-1, 10)}, "spent_before": {strconv.FormatInt(w.Match.Spent.Slot, 10)}})
+		rows, err := e.spentMatches(ctx, venue.Address, w.Match.Spent.Slot, w.TxHash)
 		if err != nil {
 			return err
 		}
@@ -495,13 +544,27 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 			seen[id] = true
 			l, o, err := e.decoded(ctx, m, venue.Venue)
 			if err != nil {
+				if errors.Is(err, errUnsupportedMarketOutput) {
+					rejected = append(rejected, m)
+					continue
+				}
 				return err
 			}
 			if l != nil {
+				proof, err := e.spendEvidence(ctx, m, venue.Venue, produced)
+				if err != nil {
+					return err
+				}
+				proofs[store.String(l, "id")] = proof
 				l["postedAt"] = l["listedAt"]
 				listings = append(listings, l)
 			}
 			if o != nil {
+				proof, err := e.spendEvidence(ctx, m, venue.Venue, produced)
+				if err != nil {
+					return err
+				}
+				proofs[store.String(o, "id")] = proof
 				offers = append(offers, o)
 			}
 		}
@@ -510,8 +573,16 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		return errors.New("spent inputs unavailable from Kupo")
 	}
 	at := SlotTime(w.Match.Spent.Slot, e.Provider.Config.Public.Network)
-	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch())
+	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch(), proofs)
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		for _, m := range rejected {
+			if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$2 WHERE id=$1 AND reason='spent_hydration_parked'`, "market-spend-gap:"+w.TxHash, time.Now().UnixMilli()); err != nil {
+			return err
+		}
 		policies := map[string]bool{}
 		for _, d := range listings {
 			policies[store.String(d, "collectionPolicyId")] = true
@@ -612,8 +683,12 @@ func bidEvent(d store.Document, at string) store.Document {
 	}
 	return out
 }
-func EventsFromSpend(hash string, at time.Time, listings, offers, createdListings, createdOffers []store.Document, outputs []TxOutput, watch []Venue) []store.Document {
+func EventsFromSpend(hash string, at time.Time, listings, offers, createdListings, createdOffers []store.Document, outputs []TxOutput, watch []Venue, evidence ...map[string]SpendEvidence) []store.Document {
 	events := []store.Document{}
+	proofs := map[string]SpendEvidence{}
+	if len(evidence) == 1 {
+		proofs = evidence[0]
+	}
 	suppressed := map[string]bool{}
 	watching := map[string]bool{}
 	for _, v := range watch {
@@ -675,9 +750,10 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				}
 			}
 		}
-		if moved != "" {
+		proof := proofs[store.String(offer, "id")]
+		if moved != "" && proof.Action == "accept" && proof.Unit == moved {
 			kind = "accept"
-		} else if refund && (retained || samePrice) {
+		} else if moved == "" && refund && (retained || samePrice) {
 			kind = "reject"
 			ids := []string{}
 			for _, next := range createdListings {
@@ -743,9 +819,10 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				continue
 			}
 			if !watching[out.Address] {
-				kind := "sale"
-				if SameWallet(out.Address, store.String(listing, "seller")) {
-					kind = "unlist"
+				kind := "unlist"
+				proof := proofs[store.String(listing, "id")]
+				if proof.Action == "buy" && proof.Unit == unit && !SameWallet(out.Address, store.String(listing, "seller")) {
+					kind = "sale"
 				}
 				base["id"] = kind + ":" + hash + ":" + unit
 				base["kind"] = kind

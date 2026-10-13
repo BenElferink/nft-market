@@ -3,6 +3,8 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -10,14 +12,33 @@ import (
 )
 
 // Failure records gate catalog completeness independently of queue retries.
-func (e *Engine) recordFailure(ctx context.Context, j *queue.Job) {
+func (e *Engine) recordFailure(ctx context.Context, j *queue.Job, cause error) {
 	var w Work
-	if json.Unmarshal(j.Payload, &w) != nil || w.Kind != "sync-asset" {
+	if json.Unmarshal(j.Payload, &w) != nil {
+		return
+	}
+	if w.Kind == "spend-tx" && errors.Is(cause, provider.ErrMatchOverflow) {
+		e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+			var live bool
+			if err := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live); err != nil || !live {
+				return err
+			}
+			now := time.Now().UnixMilli()
+			_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','spend_tx',$2,$3,'spent_hydration_parked',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,retryable=true,resolved_at=NULL`, "market-spend-gap:"+w.TxHash, w.TxHash, w.Address, now, store.JSON(store.Document{"txHash": w.TxHash, "address": w.Address}))
+			return err
+		})
+		return
+	}
+	if w.Kind != "sync-asset" {
 		return
 	}
 	now := time.Now().UnixMilli()
 	id := "asset:" + w.Unit
 	e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		var live bool
+		if err := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live); err != nil || !live {
+			return err
+		}
 		var current int64
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(catalog_epoch,0) FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, w.Policy).Scan(&current); err != nil {
 			return err

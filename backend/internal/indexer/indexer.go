@@ -90,6 +90,9 @@ func (e *Engine) Kick(ctx context.Context, pipeline string) error {
 	return err
 }
 func (e *Engine) Run(ctx context.Context, pipeline string) error {
+	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
+		return err
+	}
 	if err := e.Provider.Verify(ctx, e.ProofAddresses()); err != nil {
 		return err
 	}
@@ -164,7 +167,7 @@ func (e *Engine) worker(ctx context.Context, name string) {
 		<-done
 		if err != nil {
 			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			e.recordFailure(failureCtx, j)
+			e.recordFailure(failureCtx, j, err)
 			failure := e.Queue.Fail(failureCtx, j, err)
 			stop()
 			slog.Error("indexer job failed", "queue", name, "job", j.ID, "error", err, "recordError", failure)

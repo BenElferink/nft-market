@@ -1,5 +1,5 @@
 {
-  "source": "Captured from existing TypeScript implementation with Node 22 + tsx",
+  "source": "Captured from existing TypeScript implementation with Node 22 + tsx; monetary movement expectations revised after audit: captured inputs have no confirmed redeemer/settlement proof",
   "cases": [
     {
       "id": "sale",
@@ -55,8 +55,8 @@
           "image": "https://example.com/art.png",
           "amountLovelace": "10000000",
           "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "id": "sale:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
-          "kind": "sale"
+          "id": "unlist:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "unlist"
         }
       ]
     },
@@ -300,8 +300,8 @@
           "offerKind": "collection",
           "amountLovelace": "9000000",
           "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "id": "accept:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
-          "kind": "accept"
+          "id": "cancel:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "cancel"
         }
       ]
     },
@@ -584,8 +584,8 @@
           "offerKind": "asset",
           "amountLovelace": "9000000",
           "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "id": "accept:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
-          "kind": "accept"
+          "id": "cancel:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:bid",
+          "kind": "cancel"
         },
         {
           "id": "list:ask",
@@ -611,8 +611,8 @@
           "image": "https://example.com/art.png",
           "amountLovelace": "10000000",
           "txHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "id": "sale:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
-          "kind": "sale"
+          "id": "unlist:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+          "kind": "unlist"
         }
       ]
     }

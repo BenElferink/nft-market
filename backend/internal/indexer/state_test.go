@@ -259,7 +259,7 @@ func TestSpendEventsPersistTheirActualTimestamps(t *testing.T) {
 	listedAt := time.Date(2026, 10, 12, 0, 0, 0, 0, time.UTC)
 	soldAt := listedAt.Add(24 * time.Hour)
 	listing := store.Document{"id": "ask-fixture", "venue": "aggro", "seller": "seller", "collectionPolicyId": p, "asset": store.Document{"unit": unit}, "priceLovelace": "10000000", "name": "NFT", "postedAt": listedAt.Format(time.RFC3339), "utxo": store.Document{"txHash": strings.Repeat("c", 64), "index": 0}}
-	events := EventsFromSpend(strings.Repeat("b", 64), soldAt, []store.Document{listing}, nil, nil, nil, []TxOutput{{Address: "buyer", Lovelace: big.NewInt(2000000), Units: []string{unit}}}, nil)
+	events := EventsFromSpend(strings.Repeat("b", 64), soldAt, []store.Document{listing}, nil, nil, nil, []TxOutput{{Address: "buyer", Lovelace: big.NewInt(2000000), Units: []string{unit}}}, nil, map[string]SpendEvidence{"ask-fixture": {Action: "buy", Unit: unit}})
 	if len(events) != 2 {
 		t.Fatalf("opening/sale events missing %s", store.JSON(events))
 	}

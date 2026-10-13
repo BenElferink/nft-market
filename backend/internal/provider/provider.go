@@ -32,6 +32,10 @@ type Client struct {
 }
 type HTTPError struct{ Status int }
 
+var ErrResponseTooLarge = errors.New("upstream response exceeds bound")
+var ErrMatchOverflow = errors.New("Kupo matches exceed bound")
+var ErrDatumUnavailable = errors.New("datum is not available yet")
+
 func (e HTTPError) Error() string { return fmt.Sprintf("upstream HTTP status %d", e.Status) }
 func New(c config.Config) *Client {
 	return &Client{Config: c, HTTP: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("upstream redirects are refused") }}}
@@ -82,8 +86,11 @@ func (c *Client) Request(ctx context.Context, method, endpoint, key string, body
 		}
 		b, e := io.ReadAll(io.LimitReader(resp.Body, max+1))
 		resp.Body.Close()
-		if e != nil || int64(len(b)) > max {
-			return errors.New("upstream response exceeds bound")
+		if e != nil {
+			return errors.New("upstream response read failed")
+		}
+		if int64(len(b)) > max {
+			return ErrResponseTooLarge
 		}
 		d := json.NewDecoder(bytes.NewReader(b))
 		d.UseNumber()
@@ -197,7 +204,9 @@ type Match struct {
 	Created    *Point `json:"created_at"`
 	Spent      *struct {
 		Point
-		TxHash string `json:"transaction_id"`
+		TxHash     string  `json:"transaction_id"`
+		InputIndex *uint32 `json:"input_index"`
+		Redeemer   string  `json:"redeemer"`
 	} `json:"spent_at"`
 }
 
@@ -221,11 +230,14 @@ func (c *Client) Matches(ctx context.Context, pattern string, query url.Values) 
 	}
 	rows := []Match{}
 	e := c.Request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/matches/"+url.PathEscape(pattern)+"?"+query.Encode(), c.Config.KupoKey, nil, &rows, 8000000)
+	if errors.Is(e, ErrResponseTooLarge) {
+		return nil, ErrMatchOverflow
+	}
 	if e != nil {
 		return nil, e
 	}
 	if len(rows) > 20000 {
-		return nil, errors.New("Kupo match count exceeds bound")
+		return nil, ErrMatchOverflow
 	}
 	for _, m := range rows {
 		if !cardano.Hash.MatchString(m.TxHash) || m.Index > 65535 || !cardano.Decimal.MatchString(string(m.Value.Coins)) {
@@ -384,10 +396,21 @@ func (c *Client) Datum(ctx context.Context, hash string) (string, error) {
 	if e == nil && cardano.Hex.MatchString(d.Datum) {
 		return d.Datum, nil
 	}
+	var status HTTPError
+	missing := e == nil || (errors.As(e, &status) && status.Status == http.StatusNotFound)
+	if c.Config.BlockfrostKey == "" {
+		if missing {
+			return "", ErrDatumUnavailable
+		}
+		return "", e
+	}
 	var bf struct {
 		CBOR string `json:"cbor"`
 	}
 	if e = c.Blockfrost(ctx, "/scripts/datum/"+hash+"/cbor", &bf); e != nil {
+		if missing && errors.As(e, &status) && status.Status == http.StatusNotFound {
+			return "", ErrDatumUnavailable
+		}
 		return "", e
 	}
 	if !cardano.Hex.MatchString(bf.CBOR) {
