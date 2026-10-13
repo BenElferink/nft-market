@@ -295,4 +295,3 @@ function WalletConnectDrawer() {
     </Drawer>
   );
 }
-

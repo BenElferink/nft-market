@@ -1,90 +1,52 @@
 ---
 name: aggro-deploy
 description: >-
-  Mainnet and production deploy for Aggro: private GitHub benelferink/nft-market,
-  Vercel Node storefront, GKE Autopilot Postgres plus chain-indexer and
-  market-indexer, Demeter Kupo, optional Ogmios (Kupmios) for txs, Evolution + CIP-30.
-  Use when changing deploy docs, .env.example, apps/web/vercel.json, CI, Blockfrost keys,
-  KUPO_URL, OGMIOS_URL, DATABASE_URL, or production/mainnet instructions.
+  Deploy the Next.js storefront on Vercel and the Go API/indexers on GKE.
+  Use for images, literal backend secrets, migrations, backups, verified
+  cluster context, rollback, contract releases and production launch gates.
 ---
 
-# Aggro production / mainnet
+# Aggro deployment
 
-Canonical steps: [docs/deploy.md](../../../docs/deploy.md). Cluster: [docs/gke.md](../../../docs/gke.md). Env names: [`.env.example`](../../../.env.example).
+Canonical runbooks: [GKE](../../../docs/gke.md), [launch](../../../docs/deploy.md).
 
-Repo will live at **`github.com/benelferink/nft-market`** (private), branch **`main`**. Only `apps/web` deploys to Vercel. Indexer workers deploy from [apps/indexer/Dockerfile](../../../apps/indexer/Dockerfile).
+Vercel hosts `apps/web`. Its only user-managed variables are
+`NEXT_PUBLIC_NETWORK=mainnet` and `NEXT_PUBLIC_API_URL=https://api.aggro.pro`.
+Canonical storefront origin is versioned in `apps/web/src/lib/site.ts`.
+Provider, database/TLS, media-bucket and optional Blockfrost credentials belong
+exclusively to GKE. Storefront reads/writes use the generated `@aggro/api` client.
 
-## Do not
+One `backend/Dockerfile` image contains the Go API, chain/market indexers,
+migrations, queue kicks and read-only chain/release checks. API runs in `public`,
+indexers in `cardano`, PostgreSQL/pooler/migrations/backups in `postgres`.
+Private GCS media and backups use separate Workload Identities. Media bytes are
+served through `/media/{id}` with approved object generations in PostgreSQL.
 
-- Do not run `cardano-node` on **Vercel** or as part of the indexer image. Kupo/Ogmios are Demeter HTTP/WebSocket ports.
-- Do not bulk-index with Blockfrost (429s). Indexer jobs call Demeter Kupo.
-- Do not put asset id arrays on the collection row. Assets are rows in `assets` with `policy_id`.
-- Do not let CMS writes overwrite chain fields (`floorLovelace`, `assetsComplete`, `catalogEtag`, …). `mergeCollectionCms` keeps them.
-- Do not set `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` on Vercel.
-- Do not read `SERVICE_ADDRESS` from env.
-- Do not put indexer crons or queues in `apps/web/vercel.json`.
-- Catalog, CMS, media, and the job queue are Postgres (`DATABASE_URL`). Do not add a second store.
+Use the Makefile interfaces. Buildx supports amd64 and arm64; publishing an
+explicit version resolves its immutable digest into an ignored, secret-free
+release record. Infrastructure provisioning is separate from application rollout.
+Every privileged cluster action verifies the selected GKE context, endpoint and
+CA. Parse `deploy/gke/.env.local` literally; never source it or print its values.
+Secret updates are namespace/service scoped and roll affected workloads.
 
-## Required production env
+Run migrations before workers, complete a backup and isolated restore before
+backfill, and retain compatible image rollback without reversing SQL or deleting
+collected data. The applied baseline is immutable; use additive migrations.
 
-Vercel (storefront) and the GKE indexer secret both need:
+The browser lazy-loads Evolution's public builder, verifies the approved release
+and live context, builds unsigned CBOR, obtains Go intent/body/payout validation,
+then requests CIP-30 signing. Go rechecks current inputs, merges key witnesses
+only and submits the unchanged body. Provider authentication stays in GKE.
 
-- `NEXT_PUBLIC_NETWORK=mainnet`
-- `KUPO_URL`, `KUPO_API_KEY` — Demeter Kupo Port (indexer + wallet holdings)
-- `DATABASE_URL`
-- `DATABASE_SSL_CA`
+The registry seed is a one-shot contract parameter retained in the immutable
+public release manifest, alongside applied script bytes/hashes/addresses.
+Normal deployment has no registry-seed env variables. Until an approved release
+and authenticated root exist, Aggro trading stays unavailable while external
+venue/catalog indexing proceeds. Foreign-venue spending remains disabled.
 
-Vercel only:
-
-- `PG_POOL_MAX=1`
-- Do not set `DATABASE_SSL_SERVERNAME` (the pooler IP is not on the certificate)
-
-Workers only:
-
-- `DATABASE_SSL_SERVERNAME=aggro-pg-rw.aggro.svc`
-- `OGMIOS_URL` — required for block discovery
-
-Optional: `OGMIOS_URL` + `OGMIOS_API_KEY` on Vercel (Demeter Ogmios → Evolution Kupmios for tx build/submit). If unset, Blockfrost is still used for txs. `BLOCKFROST_PROJECT_ID_MAINNET`, `ADA_USD_RATE`.
-
-## Vercel
-
-Root Directory is **`apps/web`**. `vercel.json` has no crons and no queue consumers. **Node runtime**, not Edge.
-
-## Sign
-
-`evaluateSubmit` → `POST /api/tx/build` (Evolution + Kupmios or Blockfrost) → CIP-30 `signTx` → `POST /api/tx/submit`. Kupo alone cannot submit or evaluate scripts.
-
-## Indexer
-
-Chain-indexer and market-indexer both run on GKE. CronJobs `chain-index` and `market-index` fire daily at 00:00 UTC. Fillers re-enqueue `chain-start` and `market-start`. One coordinator replica claims `chain-indexer-discover`. Item workers claim `chain-indexer-asset` and `market-indexer-item`.
-
-Each message is one address or one policy and one slot window. Cursors are per address and per policy, so a later cron does not start again at slot 1. Market scans do not wait for chain-indexer to finish. A missing `block_cursors` row means height `-1`.
-
-Storefront reads `home_rollups`, `collections`, `assets`, and listing/offer/sale queries through `DATABASE_URL`.
-
-## Cron flow (`cronFlow`) vs on-demand queue jobs
-
-Crons enqueue `{ type: "chain-start" | "market-start", cronFlow: true }`. **Every** follow-on job the pipeline enqueues must propagate `cronFlow` via `withCronFlow()` in `packages/indexer/src/jobs.ts`.
-
-**Only when `job.cronFlow`:** `persistRun`, `bumpRun`, `finishPolicyShard`, `idlePolicyShard`, mint-discover cursor (phase + offsets), market/discover cursors, global stale listing cleanup, home rollup.
-
-On-demand jobs (collection-desk resync) omit `cronFlow`. Gate new pipeline writes with `if (job.cronFlow)`.
-
-Full table: [docs/deploy.md §5 — Cron flow vs on-demand queue jobs](../../../docs/deploy.md).
-
-## Change verification and operational safety
-
-- Trace configuration changes across local examples, CI, Vercel, GKE
-  manifests/secrets, runtime consumers, and deployment/runbook documentation.
-  Verify which environment owns each variable; do not copy secrets into tracked
-  examples, command output, screenshots, or logs.
-- For build or runtime changes, run the relevant build/type/lint checks and
-  inspect the generated deployment configuration. For data or service changes,
-  verify both the storefront and worker side where applicable.
-- Review least privilege, secret exposure, network boundaries, TLS settings,
-  rollback/recovery steps, and whether a change alters production traffic.
-  Keep deploys, migrations, secret updates, and production mutations behind the
-  user's existing authorization; a code-change request alone is not permission
-  to perform a live operation.
-- Update operational docs and examples with changed behavior. Never claim a
-  deployment, smoke test, secret audit, or rollback check ran unless it did.
+Complete race/real PostgreSQL tests, browser-to-Go transaction checks, Aiken
+regressions, responsive/keyboard/outage QA, image/HTTPS/CORS/secret/restore/rollback
+checks and security review before the single storefront launch. Read-only
+mainnet checks and unsigned evaluation do not prove ledger settlement. Use the
+operator wallet for reviewed lifecycle signatures; never request signing keys.
+Remove obsolete linked Vercel variables only after cutover validation.

@@ -14,9 +14,9 @@ Collection / asset / wallet desks are `/collections/[chain]/[policy]`, `/asset/[
 
 CIP-30 (`window.cardano`, Weld) signs Cardano Ed25519 txs. Midnight and other layers need native connectors when live. Do not fall back to CIP-30 for those desks.
 
-Do not add a chain to `LIVE_CHAINS` until `UtxoChainPort`, a native connector, an indexer, and tx builders exist. See `docs/cross-chain.md`. Production Cardano index is Blockfrost, not a self-hosted node - [aggro-deploy](../aggro-deploy/SKILL.md).
+Do not add a chain to `LIVE_CHAINS` until `UtxoChainPort`, a native connector, an indexer, and tx builders exist. See `docs/cross-chain.md`. Production Cardano indexing uses Go in GKE with managed Kupo/Ogmios ports; optional Blockfrost fallback credentials remain backend-only - [aggro-deploy](../aggro-deploy/SKILL.md).
 
-`connectDrawerMode` → `cip30` | `chain-soon` | `native-soon`. `adaptersForChain` returns Cardano venue adapters or null. `cip30CanSignIntent` gates submit.
+`connectDrawerMode` → `cip30` | `chain-soon` | `native-soon`. Go Cardano decoding lives behind `backend/internal/cardano`; future layers need a separate boundary. `cip30CanSignIntent` gates submit.
 
 Cardano identity (stake / CIP-30 payment set) stays in [aggro-wallets](../aggro-wallets/SKILL.md). Other layers implement `controlsPayment` / `sameAccount` on their own port.
 

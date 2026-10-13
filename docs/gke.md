@@ -32,7 +32,7 @@ make secrets ENV_FILE=deploy/gke/.env.local
 
 API, indexer and migrator credentials are different. Migrator Secrets contain only the database connection; provider keys are sent only to the API/indexers. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API and indexers connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials.
 
-Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow DNS, identity metadata, managed HTTPS providers, explicit database and operator traffic, and Gateway health/API traffic. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
+Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
 
 ## Images and immutable rollout
 
@@ -47,7 +47,7 @@ make deploy-api VERSION=v0.1.0
 make status
 ```
 
-Choose a new version for every publish; tags cannot be overwritten. Buildx cross-compiles the Go image for amd64 and arm64. Publishing resolves the version to an immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing deployment configuration, embedded SQL checksums and the optional public contract release. Preserve that record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Hostnames, bucket names, registry and database size are configurable Make arguments and must agree with the version's record.
+Choose a new version for every publish; tags cannot be overwritten. Buildx cross-compiles the Go image for amd64 and arm64. Publishing resolves the version to an immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing deployment configuration, embedded SQL checksums and the optional public contract release. Preserve that record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
 `make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. Indexer rollout requires the restore proof to belong to the current primary database UID. A migration or restore failure blocks backfill.
 
@@ -63,7 +63,7 @@ make restore-check
 make rollback VERSION=v0.0.9
 ```
 
-`backup-check` waits for an actual completed Barman backup. `restore-check` creates an isolated recovery cluster using the read-only backup identity, waits for readiness and queries PostgreSQL version, migration records and catalog/book counts. It stores evidence linked to the source UID. The recovered cluster is retained for inspection and incurs storage/compute cost; after reviewing the recorded proof, remove only that named recovery cluster and its recovery-specific Workload Identity binding. Never delete the primary to perform a restore check.
+`backup-check` waits for an actual completed Barman backup. `restore-check` creates an isolated recovery cluster using the read-only backup identity, waits for readiness and queries PostgreSQL version, migration records and catalog/book counts. It stores evidence linked to the source UID. Ensure the regional SSD quota covers the primary, recovery volume and Autopilot node boot disks. The recovered cluster is retained for inspection and incurs storage/compute cost; after reviewing the recorded proof, remove only that named recovery cluster and its recovery-specific Workload Identity binding. Never delete the primary to perform a restore check.
 
 Rollback deploys a previously recorded digest only when the installed schema checksums exactly match the release's migrations. It does not reverse SQL or delete indexed data. After additive schema changes, older images require an explicitly established compatibility release; an unknown migration set fails closed.
 
