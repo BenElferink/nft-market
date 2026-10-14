@@ -1,7 +1,7 @@
 "use client";
 import { useExtensions, useWallet } from "@ada-anvil/weld/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, type ChainId, type TxIntent } from "@aggro/types";
+import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, MARKET_IS_LIVE, type ChainId, type TxIntent } from "@aggro/types";
 import type { Cip30NetworkId } from "@aggro/tx";
 import { WeldGate } from "@/components/weld-provider";
 import { WalletSessionContext, useWalletSession, WalletIcon, type WalletSession } from "@/components/wallet-session";
@@ -14,7 +14,19 @@ import { cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
 import { EMPTY_HELD_UNITS, nftUnitsFromBalance } from "@/lib/wallet-balance";
 import { useClientReady } from "@/lib/use-client-ready";
 
+/** Weld restores the last CIP-30 wallet from these cookies. */
+const WELD_WALLET_COOKIES = ["weld_connected-wallet", "weld_connected-change", "weld_connected-stake"] as const;
+
+function releasePersistedWallet(): void {
+  if (typeof document === "undefined") return;
+  const expired = "Thu, 01 Jan 1970 00:00:00 GMT";
+  for (const key of WELD_WALLET_COOKIES) {
+    document.cookie = `${key}=; expires=${expired}; path=/`;
+  }
+}
+
 export default function WalletRuntime(props: { request: { chain: ChainId; id: number }; onSession: (session: WalletSession) => void }) {
+  if (!MARKET_IS_LIVE) releasePersistedWallet();
   return <WeldGate><RuntimeSession {...props} /></WeldGate>;
 }
 
@@ -40,7 +52,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
 
   const connectWallet = useCallback(
     async (wallet: DisplayedWallet) => {
-      if (!isChainLive(wallet.chain) || wallet.connector !== "cip30") return;
+      if (!MARKET_IS_LIVE || !isChainLive(wallet.chain) || wallet.connector !== "cip30") return;
       await cardano.connect(wallet.key);
       closeConnect();
     },
@@ -48,7 +60,13 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
   );
 
   useEffect(() => {
-    if (!cardano.isConnected) return;
+    if (MARKET_IS_LIVE) return;
+    if (!cardano.isConnected && !cardano.isConnecting) return;
+    void cardano.disconnect();
+  }, [cardano]);
+
+  useEffect(() => {
+    if (!MARKET_IS_LIVE || !cardano.isConnected) return;
     const change = cardano.changeAddressBech32;
     const api = cardano.handler?.enabledApi;
     if (!change) return;
@@ -82,7 +100,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
   }, [cardano.isConnected, cardano.changeAddressBech32, cardano.handler]);
 
   const sessionSlice = useMemo(() => {
-    if (clientReady && cardano.isConnected) {
+    if (MARKET_IS_LIVE && clientReady && cardano.isConnected) {
       const address = cardano.changeAddressBech32;
       const stakeAddress = cardano.stakeAddressBech32 || stakeAddressFrom(address);
       const extra =
@@ -233,6 +251,7 @@ function WalletConnectDrawer() {
           {wallets.map((info) => {
           const checking = isLoading;
           const present = !checking && info.present;
+          const connectClosed = !MARKET_IS_LIVE;
           const rowClass =
             "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-background";
           const glyph = <WalletIcon src={info.icon} />;
@@ -255,8 +274,10 @@ function WalletConnectDrawer() {
               <li key={info.key}>
                 <button
                   type="button"
-                  className={rowClass}
+                  className={`${rowClass} disabled:cursor-not-allowed disabled:opacity-[0.42] disabled:hover:bg-transparent`}
+                  disabled={connectClosed}
                   onClick={() => {
+                    if (connectClosed) return;
                     void session.connectWallet(info);
                   }}
                 >
