@@ -35,6 +35,7 @@ type Server struct {
 	rateValue   float64
 	rateUpdated time.Time
 	searches    atomic.Int32
+	sitemaps    atomic.Int32
 
 	DB       *store.DB
 	Provider *provider.Client
@@ -78,6 +79,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/{chain}/{unit}/owner", s.wrap(s.owner, 60))
 	mux.HandleFunc("GET /activity", s.wrap(s.activity, 6000))
 	mux.HandleFunc("GET /search", s.wrap(s.search, 120))
+	mux.HandleFunc("GET /sitemap/ranges", s.wrap(s.sitemapRanges, 30))
+	mux.HandleFunc("GET /sitemap/page", s.wrap(s.sitemapPage, 120))
 	mux.HandleFunc("GET /wallet/{chain}/holdings", s.wrap(s.holdings, 30))
 	mux.HandleFunc("GET /wallet/{chain}/listings", s.wrap(s.walletListings, 60))
 	mux.HandleFunc("GET /rates/ada-usd", s.wrap(s.rate, 120))

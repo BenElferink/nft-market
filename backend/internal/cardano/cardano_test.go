@@ -146,6 +146,48 @@ func TestWitnessMergePreservesServerDatumsAndRejectsConflicts(t *testing.T) {
 	}
 }
 
+func TestWalletSetEncodingsAndBootstrapRejection(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, 32))
+	ttl := uint64(100)
+	unsigned := unsignedFixture(t, 10, key, true, &ttl)
+	parsed, err := ParseTransaction(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyHash, _ := hex.DecodeString(parsed.Hash)
+	rows := []any{[]any{key.Public().(ed25519.PublicKey), ed25519.Sign(key, bodyHash)}}
+	for _, set := range []any{rows, cbor.Tag{Number: 258, Content: rows}} {
+		_, merged, err := MergeWitnesses(unsigned, hex.EncodeToString(encoded(t, map[uint64]any{0: set})))
+		if err != nil || merged.Hash != parsed.Hash || !bytes.Equal(merged.Body, parsed.Body) {
+			t.Fatal("supported wallet set rejected or changed body", err)
+		}
+	}
+	bootstrap := []any{[]any{key.Public().(ed25519.PublicKey), ed25519.Sign(key, bodyHash), bytes.Repeat([]byte{0}, 32), []byte{0xa0}}}
+	for name, witness := range map[string]any{
+		"unsupported set tag":       map[uint64]any{0: cbor.Tag{Number: 259, Content: rows}},
+		"wallet bootstrap only":     map[uint64]any{2: bootstrap},
+		"wallet key plus bootstrap": map[uint64]any{0: rows, 2: bootstrap},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := MergeWitnesses(unsigned, hex.EncodeToString(encoded(t, witness))); err == nil {
+				t.Fatal("unsafe wallet witnesses accepted")
+			}
+		})
+	}
+	// Bootstrap witnesses already present in the original transaction must not
+	// bypass the restriction on the separate wallet witness payload.
+	wire, _ := hex.DecodeString(unsigned)
+	var envelope []cbor.RawMessage
+	if err := Decode(wire, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope[1] = encoded(t, map[uint64]any{2: bootstrap})
+	withBootstrap := hex.EncodeToString(encoded(t, envelope))
+	if _, _, err := MergeWitnesses(withBootstrap, hex.EncodeToString(encoded(t, map[uint64]any{0: rows}))); err == nil {
+		t.Fatal("original bootstrap witnesses accepted")
+	}
+}
+
 func TestCollectionCOSESignatureOwnerBinding(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x33}, 32))
 	pub := key.Public().(ed25519.PublicKey)

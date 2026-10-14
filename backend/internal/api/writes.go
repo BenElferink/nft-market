@@ -62,6 +62,12 @@ func settingsMessage(p string, b settingsRequest) string {
 	}
 	return out.String()
 }
+func resyncMessage(p string, timestamp int64) string {
+	return strings.Join([]string{"aggro.resync.v2", "cardano", p, strconv.FormatInt(timestamp, 10)}, "\n")
+}
+func uploadMessage(p, kind, hash string, timestamp int64) string {
+	return strings.Join([]string{"aggro.upload.v1", "cardano", p, kind, hash, strconv.FormatInt(timestamp, 10)}, "\n")
+}
 func (s *Server) liveOwner(ctx context.Context, p string) (string, string, int64, error) {
 	release := s.Config.Public.Release
 	if release == nil {
@@ -212,7 +218,7 @@ func (s *Server) resync(r *http.Request) (any, error) {
 	if err = readJSON(r, &b, 16000); err != nil {
 		return nil, err
 	}
-	message := strings.Join([]string{"aggro.resync.v2", "cardano", p, strconv.FormatInt(b.Timestamp, 10)}, "\n")
+	message := resyncMessage(p, b.Timestamp)
 	if _, _, _, err = s.authorize(r.Context(), p, message, b); err != nil {
 		return nil, err
 	}
@@ -265,7 +271,7 @@ func (s *Server) upload(r *http.Request) (any, error) {
 		return nil, invalid("A current signed collection upload is required.")
 	}
 	b := proof{r.Header.Get("X-Upload-Signature"), r.Header.Get("X-Upload-Key"), stamp}
-	message := strings.Join([]string{"aggro.upload.v1", "cardano", p, kind, hash, strconv.FormatInt(stamp, 10)}, "\n")
+	message := uploadMessage(p, kind, hash, stamp)
 	if _, _, _, err = s.authorize(r.Context(), p, message, b); err != nil {
 		return nil, err
 	}

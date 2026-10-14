@@ -37,5 +37,7 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  submitRegistry(input: RequestOptions & { body: operations["submitRegistry"]["requestBody"]["content"]["application/json"] }) { return transport<operations["submitRegistry"]["responses"][200]["content"]["application/json"]>("POST", "/registry/submit", input); },
  chainContext(input: RequestOptions & {  } = {}) { return transport<operations["chainContext"]["responses"][200]["content"]["application/json"]>("GET", "/chain/context", input); },
  recoverTransaction(input: RequestOptions & { path: operations["recoverTransaction"]["parameters"]["path"]; body: operations["recoverTransaction"]["requestBody"]["content"]["application/json"] }) { return transport<operations["recoverTransaction"]["responses"][200]["content"]["application/json"]>("POST", "/chain/transactions/{hash}/recovery", input); },
+ sitemapRanges(input: RequestOptions & {  } = {}) { return transport<operations["sitemapRanges"]["responses"][200]["content"]["application/json"]>("GET", "/sitemap/ranges", input); },
+ sitemapPage(input: RequestOptions & { query: operations["sitemapPage"]["parameters"]["query"] }) { return transport<operations["sitemapPage"]["responses"][200]["content"]["application/json"]>("GET", "/sitemap/page", input); },
  };
 }

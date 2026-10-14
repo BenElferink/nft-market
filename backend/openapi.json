@@ -3521,6 +3521,124 @@
           }
         }
       }
+    },
+    "/sitemap/ranges": {
+      "get": {
+        "operationId": "sitemapRanges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Bounded canonical catalog sitemap data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ranges"
+                  ],
+                  "properties": {
+                    "ranges": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "after",
+                          "through"
+                        ],
+                        "properties": {
+                          "after": {
+                            "type": "string",
+                            "maxLength": 131
+                          },
+                          "through": {
+                            "type": "string",
+                            "maxLength": 131
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 10000
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid key range"
+          },
+          "503": {
+            "description": "Catalog unavailable or safe bounds exceeded"
+          }
+        }
+      }
+    },
+    "/sitemap/page": {
+      "get": {
+        "operationId": "sitemapPage",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 131
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 131
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded canonical catalog sitemap data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries"
+                  ],
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "key"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "maxLength": 131
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 50000
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid key range"
+          },
+          "503": {
+            "description": "Catalog unavailable or safe bounds exceeded"
+          }
+        }
+      }
     }
   },
   "components": {

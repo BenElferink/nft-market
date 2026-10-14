@@ -55,6 +55,12 @@ const server = createServer(async (req, res) => {
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
     if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: null });
     if (path === "/home") return send(res, 200, catalog);
+    const sitemapKeys = [...new Set([...catalog.collections.map(row => `collection:${row.policyId}`), ...catalog.listings.filter(nft).map(row => `asset:${row.asset.unit}`)])].sort();
+    if (path === "/sitemap/ranges") return send(res, 200, { ranges: ["asset:", "collection:"].flatMap(prefix => {
+      const keys = sitemapKeys.filter(key => key.startsWith(prefix));
+      return keys.length ? [{ after: "", through: keys.at(-1) }] : [];
+    }) });
+    if (path === "/sitemap/page") return send(res, 200, { entries: sitemapKeys.filter(key => key.split(":")[0] === url.searchParams.get("through")?.split(":")[0] && key > (url.searchParams.get("after") ?? "") && key <= url.searchParams.get("through")).map(key => ({ key })) });
     if (path === "/listings") return send(res, 200, catalog.listings.filter(listed).filter(nft));
     if (path === "/offers") return send(res, 200, catalog.offers);
     if (path === "/rates/ada-usd") return send(res, 200, { usdPerAda: 0.5 });

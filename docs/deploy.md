@@ -9,6 +9,15 @@ NEXT_PUBLIC_API_URL=https://api.aggro.pro
 
 SSR/SEO use the canonical origin versioned in `apps/web/src/lib/site.ts`. Backend fetches execute at request time, with deadlines and explicit collection caching. Builds succeed with the API unavailable; runtime outages display unavailable states rather than a fabricated catalog. Static stock artwork is served from `apps/web/public/art`.
 
+`/sitemap.xml` is a request-time sitemap index backed by Go's `/sitemap/ranges`
+and `/sitemap/page`. It includes eligible catalog NFTs, uncataloged active NFTs
+and nonempty collections, beyond the recent market feed. Pages use ordered key
+ranges (5,000 entries when the index is generated), so deleting a boundary row
+does not skip the next page. Each page permits growth up to 50,000 URLs, then
+returns a retryable failure; backend failures also return 503 rather than a
+successful truncated sitemap. URLs use the versioned canonical origin. No API
+request is required during the production build.
+
 ## Release order
 
 1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and exact-origin CORS.
