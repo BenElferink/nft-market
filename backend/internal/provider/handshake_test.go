@@ -64,3 +64,44 @@ func TestOgmios429CooldownIsSharedBoundedAndCancelable(t *testing.T) {
 		t.Fatal("expired cooldown did not retry", err, requests.Load())
 	}
 }
+
+func TestPublicHandshakeCooldownStillReservesEightOperationLimit(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(429) }))
+	defer server.Close()
+	c := New(config.Config{OgmiosURL: server.URL})
+	c.handshakeAfter = time.Now().Add(time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() { _, err := c.Connect(WithPublicBudget(ctx)); done <- err }()
+	}
+	deadline := time.Now().Add(time.Second)
+	for c.publicBudget.active.Load() != 8 {
+		if time.Now().After(deadline) {
+			t.Fatal("cooldown did not reserve eight public slots", c.publicBudget.active.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ninth, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	if _, err := c.Connect(WithPublicBudget(ninth)); !errors.Is(err, ErrPublicBudget) {
+		t.Fatal("ninth waiting public operation accepted", err)
+	}
+	cancel()
+	for i := 0; i < 8; i++ {
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if c.publicBudget.active.Load() != 0 || requests.Load() != 0 {
+		t.Fatal("cancel leaked admission or dialed", c.publicBudget.active.Load(), requests.Load())
+	}
+	c.publicBudget.mu.Lock()
+	calls := c.publicBudget.calls
+	c.publicBudget.mu.Unlock()
+	if calls != 0 {
+		t.Fatal("canceled cooldown spent upstream quota", calls)
+	}
+}

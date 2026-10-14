@@ -48,7 +48,9 @@ discarded, and shutdown closes the session. Discovery uses its own chain-sync
 connection. Rejected WebSocket handshakes report only the HTTP status code,
 without upstream response bodies, URLs or credentials.
 An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
-client; waiting work can cancel. Recurring kicks reuse any active discovery
+client; waiting work can cancel. Public operations retain their eight-operation
+admission bound while waiting, and canceled waits spend no upstream call quota.
+Recurring kicks reuse any active discovery
 job. Cursor commits and successor scheduling share the same advisory lock,
 so previously duplicated discovery chains drain through fenced processing
 instead of creating another successor for every root.

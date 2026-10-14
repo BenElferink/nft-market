@@ -201,6 +201,14 @@ type Session struct {
 }
 
 func (c *Client) Connect(ctx context.Context) (*Session, error) {
+	release := func() {}
+	if ctx.Value(publicWorkKey{}) != nil {
+		if c.publicBudget.active.Add(1) > 8 {
+			c.publicBudget.active.Add(-1)
+			return nil, ErrPublicBudget
+		}
+		release = func() { c.publicBudget.active.Add(-1) }
+	}
 	// A rejected upgrade affects every queued operation using this client.
 	// Wait once for its bounded shared cooldown before spending another attempt.
 	c.handshakeMu.Lock()
@@ -211,17 +219,10 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
+			release()
 			return nil, safeTransportError(ctx, ctx.Err())
 		case <-timer.C:
 		}
-	}
-	release := func() {}
-	if ctx.Value(publicWorkKey{}) != nil {
-		if c.publicBudget.active.Add(1) > 8 {
-			c.publicBudget.active.Add(-1)
-			return nil, ErrPublicBudget
-		}
-		release = func() { c.publicBudget.active.Add(-1) }
 	}
 	if err := c.publicBudget.take(ctx, false); err != nil {
 		release()
