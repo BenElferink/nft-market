@@ -22,9 +22,11 @@ import (
 // intersections are never cached. The gate is cancellation-aware for workers
 // waiting behind another proof.
 type historyProof struct {
-	once    sync.Once
-	gate    chan struct{}
-	session *provider.Session
+	once       sync.Once
+	gate       chan struct{}
+	session    *provider.Session
+	idle       *time.Timer
+	generation uint64
 }
 
 func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
@@ -42,13 +44,40 @@ func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
 func (e *Engine) Close() {
 	unlock, _ := e.lockHistoryProof(context.Background())
 	defer unlock()
+	e.historyProof.generation++
 	e.discardHistoryProof()
 }
 func (e *Engine) discardHistoryProof() {
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+		e.historyProof.idle = nil
+	}
 	if e.historyProof.session != nil {
 		e.historyProof.session.Close()
 		e.historyProof.session = nil
 	}
+}
+
+// Busy queries reuse one socket, while idle proof sockets release scarce
+// managed-provider capacity for fresh network verification and public work.
+// A callback already waiting for the gate cannot close a newer proof session.
+func (e *Engine) armHistoryProofIdle(delay time.Duration) {
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+		e.historyProof.idle = nil
+	}
+	if e.historyProof.session == nil {
+		return
+	}
+	e.historyProof.generation++
+	generation := e.historyProof.generation
+	e.historyProof.idle = time.AfterFunc(delay, func() {
+		unlock, _ := e.lockHistoryProof(context.Background())
+		defer unlock()
+		if e.historyProof.generation == generation {
+			e.discardHistoryProof()
+		}
+	})
 }
 func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, error) {
 	if !e.historyEnabled() || name == "chain-indexer-discover" {
@@ -75,7 +104,14 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	if err != nil {
 		return p, err
 	}
-	defer unlock()
+	e.historyProof.generation++
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+	}
+	defer func() {
+		e.armHistoryProofIdle(5 * time.Second)
+		unlock()
+	}()
 	var watch string
 	err = e.DB.Pool.QueryRow(ctx, `SELECT slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&p.Slot, &p.Hash, &watch)
 	if err != nil {

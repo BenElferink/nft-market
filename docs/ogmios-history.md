@@ -44,7 +44,9 @@ jobs, preserving their bounded retry attempts during initial startup. Each
 indexer process reuses one serialized, dedicated intersection connection; every
 query still reads and authenticates its exact current slot, hash and watch set.
 No successful intersection is cached. A failed connection or intersection is
-discarded, and shutdown closes the session. Discovery uses its own chain-sync
+discarded; five seconds of idle time releases the proof socket, and shutdown
+closes it. A later query opens a fresh socket and proves its exact point again.
+Discovery uses its own chain-sync
 connection. Rejected WebSocket handshakes report only the HTTP status code,
 without upstream response bodies, URLs or credentials.
 An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
