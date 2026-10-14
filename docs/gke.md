@@ -82,6 +82,14 @@ make rollback VERSION=v0.0.9
 
 Rollback deploys a previously recorded digest only when the installed schema checksums exactly match the release's migrations. It does not reverse SQL or delete indexed data. After additive schema changes, older images require an explicitly established compatibility release; an unknown migration set fails closed.
 
+Matching SQL checksums establishes the schema boundary, not support for every
+ledger representation the current provider returns. Before reverting indexers,
+verify the target against representative blocks from that provider. An indexer
+that rejects Ogmios 7's omitted empty `outputs` cannot resume those transactions,
+even with identical SQL. The captured regression fixture is exercised by
+`go test ./internal/indexer -run TestHistoryRealMainnetOmittedOutputs` from
+`backend`; run it against the target source before selecting its image.
+
 For a confirmed deep rollback, use [isolated replay recovery](indexer-recovery.md).
 Its separate start/verify/cutover commands enter maintenance, preserve the original
 database and require fresh restore proof before resuming. They are not routine
