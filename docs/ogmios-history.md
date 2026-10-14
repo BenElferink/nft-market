@@ -86,7 +86,7 @@ Existing failure records stay visible until their specific work is actually
 repaired; the source change is not permission to clear errors in bulk. No mainnet
 seed, registry initialization or wallet signature is needed for external indexing.
 
-Old market windows parked on provider timeout, connection or response-read
+Old market windows parked on provider timeout, generic transport or response-read
 failures receive one bounded durable handoff to the verified local source, as do
 old checkpoint failures. Only jobs created before history initialization qualify;
 new-source failures retain ordinary retry and recovery limits. The original
