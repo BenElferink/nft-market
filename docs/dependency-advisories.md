@@ -14,8 +14,12 @@ trusted ESLint `settings.next.rootDir`; this repository does not configure that
 setting. There is no public request or NFT metadata path into this lint process.
 See the [advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm).
 
-CI first runs `pnpm audit --prod` with no exception, then the full audit ignoring
-only that exact CVE. Other advisories, registry errors and any production use of
+There is no workspace-wide `auditConfig.ignoreCves` setting. CI first runs
+`pnpm audit --prod` with no exception, then `node scripts/audit-tooling.mjs`
+evaluates the unmodified full audit JSON. Only the exact advisory, unpatched
+version and known Next lint dependency path are accepted; a new path or an
+available fix fails. `pnpm audit --ignore` is not used because pnpm 10 writes that
+exception into the global workspace manifest. Other advisories, registry errors and any production use of
 the affected dependency still fail. This exception is a documented limitation,
 not a claim that the library is fixed. Recheck its published fix and dependency
 path on dependency updates; remove the exception when a compatible fix exists.

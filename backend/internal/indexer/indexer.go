@@ -398,6 +398,9 @@ func MintUnits(b Block) (map[string]*big.Int, error) {
 	}
 	return out, nil
 }
+
+const HistoryPullBytes = 8000000
+
 func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	var height, slot int64
 	var hash string
@@ -474,8 +477,10 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	sawForward := false
 	atTip := false
 	var stableThrough int64
+	bufferedBytes := 0
 	for responses := 0; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
-		r, err = s.Call(ctx, "nextBlock", map[string]any{})
+		var responseBytes int
+		r, responseBytes, err = s.CallSized(ctx, "nextBlock", map[string]any{})
 		if err != nil {
 			return err
 		}
@@ -511,6 +516,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 			// its header is consumed again next time; never invent an EBB slot.
 			continue
 		}
+		// Keep the retained pull below one transport response budget. If the
+		// next block would cross it, commit this prefix and resume from its
+		// exact last point; the next response is fetched again after restart.
+		if bufferedBytes+responseBytes > HistoryPullBytes && len(blocks) > 0 {
+			break
+		}
+		bufferedBytes += responseBytes
 		units, err := MintUnits(b)
 		if err != nil {
 			return err

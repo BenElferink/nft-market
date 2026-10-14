@@ -278,6 +278,16 @@ class OperatorTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         operations.schema_compatible(self.a, {"migrations": {"001_init.sql": "checksum"}})
 
+    def test_history_schema_rejects_pre_history_release_records(self):
+        current = operations.schema_checksums()
+        self.assertIn('005_ogmios_history.sql', current)
+        installed = ''.join(f"{name.removesuffix('.sql')}\t{checksum}\n" for name, checksum in sorted(current.items()))
+        old = {name: checksum for name, checksum in current.items() if name != '005_ogmios_history.sql'}
+        with patch.object(operations, 'value', return_value={'items': [{'metadata': {'name': 'aggro-pg-1'}}]}), patch.object(operations, 'run', return_value=result(installed)):
+            operations.schema_compatible(self.a, {'migrations': current})
+            with self.assertRaisesRegex(ValueError, 'Installed schema differs'):
+                operations.schema_compatible(self.a, {'migrations': old})
+
     def test_restore_proof_must_match_current_database_uid(self):
         for source, accepted in [("current", True), ("other", False), (None, False)]:
             with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source}}, {"metadata": {"uid": "current"}}]):

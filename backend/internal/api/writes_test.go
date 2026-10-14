@@ -219,6 +219,10 @@ func newOwnershipFixture(t *testing.T, db *store.DB, enterprise bool) *ownership
 				respond(w, 200, store.Document{"jsonrpc": "2.0", "result": rows})
 				return
 			}
+			if q["method"] == "queryNetwork/tip" {
+				respond(w, 200, store.Document{"jsonrpc": "2.0", "result": store.Document{"slot": 1000 + 2160}})
+				return
+			}
 			if q["method"] != "queryNetwork/genesisConfiguration" {
 				t.Errorf("unexpected mock RPC method %v", q["method"])
 				http.Error(w, "no public arbitrary RPC", 400)

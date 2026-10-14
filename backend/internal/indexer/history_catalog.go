@@ -25,6 +25,7 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 	if err != nil {
 		return err
 	}
+	lock := e.nativePolicyLock(ctx, w.Policy, tip)
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var covered int64
 		if err := tx.QueryRow(ctx, `SELECT covered_slot FROM chain_history_cursor WHERE chain='cardano' FOR SHARE`).Scan(&covered); err != nil {
@@ -87,7 +88,16 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 		if err = store.RefreshCollection(ctx, tx, w.Policy); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE collections SET catalog_cursor_slot=$2,assets_complete=$3 AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$5 AND completed_at IS NULL),catalog_window=NULL,last_synced_at=$4,sync_status=CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN 'processing' ELSE NULL END,body=(body-ARRAY['catalogWindow','syncStatus'])||CASE WHEN body->>'marketSyncStatus' IN ('queued','processing') THEN '{"syncStatus":"processing"}'::jsonb ELSE '{}'::jsonb END||jsonb_build_object('catalogCursorSlot',$2::bigint,'assetsComplete',$3 AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$5 AND completed_at IS NULL),'lastSyncedAt',$4::text) WHERE chain='cardano' AND policy_id=$1`, w.Policy, covered, caughtUp, time.Now().UTC().Format(time.RFC3339), epoch)
+		var complete bool
+		if err = tx.QueryRow(ctx, `SELECT $2::boolean AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$3 AND completed_at IS NULL)`, w.Policy, caughtUp, epoch).Scan(&complete); err != nil {
+			return err
+		}
+		if lock != nil {
+			if _, err = tx.Exec(ctx, `UPDATE collections SET policy_locked=$2,body=body||jsonb_build_object('policyLocked',$2::boolean) WHERE chain='cardano' AND policy_id=$1`, w.Policy, *lock); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(ctx, `UPDATE collections SET catalog_cursor_slot=$2,assets_complete=$3,catalog_window=NULL,last_synced_at=$4,sync_status=CASE WHEN (NOT $3 AND sync_status IN ('queued','processing')) OR body->>'marketSyncStatus' IN ('queued','processing') THEN 'processing' ELSE NULL END,body=(body-ARRAY['catalogWindow','syncStatus'])||CASE WHEN (NOT $3 AND sync_status IN ('queued','processing')) OR body->>'marketSyncStatus' IN ('queued','processing') THEN '{"syncStatus":"processing"}'::jsonb ELSE '{}'::jsonb END||jsonb_build_object('catalogCursorSlot',$2::bigint,'assetsComplete',$3::boolean,'lastSyncedAt',$4::text) WHERE chain='cardano' AND policy_id=$1`, w.Policy, covered, complete, time.Now().UTC().Format(time.RFC3339))
 		if err != nil {
 			return err
 		}
@@ -138,6 +148,11 @@ func (e *Engine) syncHistoryAsset(ctx context.Context, j *queue.Job, w Work) err
 					}
 				}
 			}
+		}
+		// Completing obsolete receipts does not authorize mutation of the current
+		// catalog generation or its policy shard lease.
+		if epoch != w.Epoch {
+			return nil
 		}
 		if err := store.RefreshCollection(ctx, tx, w.Policy); err != nil {
 			return err

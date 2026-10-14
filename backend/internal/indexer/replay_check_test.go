@@ -68,67 +68,89 @@ func TestReplayCoverageRejectsIncompleteAndInconsistentState(t *testing.T) {
 }
 
 func TestReplayCheckAuthenticatesFrozenCheckpoint(t *testing.T) {
-	e := integrationEngine(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	hash := strings.Repeat("b", 64)
-	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO block_cursors(chain,height,slot,block_hash,updated_at) VALUES('cardano',1,5100,$1,1)`, hash); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano','replay-venue','{"createdSlot":5100,"spentSlot":5100}')`); err != nil {
-		t.Fatal(err)
-	}
-	e.Venues = []Venue{{Venue: "jpg-v3", Address: "replay-venue"}}
-	for _, scenario := range []string{"valid", "wrong magic", "forked cursor", "future coverage"} {
-		t.Run(scenario, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/checkpoints" {
-					fmt.Fprintf(w, `[{"slot_no":100,"header_hash":%q}]`, strings.Repeat("e", 64))
-					return
-				}
-				if r.Header.Get("Upgrade") == "websocket" {
-					conn, err := websocket.Accept(w, r, nil)
-					if err != nil {
-						return
-					}
-					defer conn.CloseNow()
-					_, raw, err := conn.Read(r.Context())
-					if err != nil {
-						return
-					}
-					var q store.Document
-					if json.Unmarshal(raw, &q) != nil {
-						return
-					}
-					params := mapOf(q["params"])
-					points, _ := params["points"].([]any)
-					point := mapOf(points[0])
-					result := store.Document{"intersection": point}
-					if scenario == "forked cursor" && store.Number(point, "slot") == 5100 {
-						result = store.Document{"intersection": store.Document{"slot": 5099, "id": strings.Repeat("c", 64)}}
-					}
-					conn.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "id": q["id"], "result": result}))
-					return
-				}
-				magic := 764824073
-				if scenario == "wrong magic" {
-					magic = 1
-				}
-				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"backend","result":{"networkMagic":%d}}`, magic)
-			}))
-			defer server.Close()
-			e.Provider = provider.New(config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, KupoURL: server.URL, OgmiosURL: server.URL})
-			floor := int64(5000)
-			if scenario == "future coverage" {
-				floor = 5101
+	for _, source := range []string{"kupo", "ogmios"} {
+		t.Run(source, func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			hash := strings.Repeat("b", 64)
+			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO block_cursors(chain,height,slot,block_hash,updated_at) VALUES('cardano',1,5100,$1,1)`, hash); err != nil {
+				t.Fatal(err)
 			}
-			result, err := e.ReplayCheck(ctx, floor)
-			if scenario == "valid" {
-				if err != nil || store.Number(result, "chainSlot") != 5100 {
-					t.Fatalf("valid replay: %v %v", result, err)
-				}
-			} else if err == nil {
-				t.Fatalf("accepted %s", scenario)
+			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano','replay-venue','{"createdSlot":5100,"spentSlot":5100}')`); err != nil {
+				t.Fatal(err)
+			}
+			e.Venues = []Venue{{Venue: "jpg-v3", Address: "replay-venue"}}
+			for _, scenario := range []string{"valid", "wrong magic", "forked cursor", "future coverage", "changed watch"} {
+				t.Run(scenario, func(t *testing.T) {
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == "/checkpoints" {
+							fmt.Fprintf(w, `[{"slot_no":100,"header_hash":%q}]`, strings.Repeat("e", 64))
+							return
+						}
+						if r.Header.Get("Upgrade") == "websocket" {
+							conn, err := websocket.Accept(w, r, nil)
+							if err != nil {
+								return
+							}
+							defer conn.CloseNow()
+							_, raw, err := conn.Read(r.Context())
+							if err != nil {
+								return
+							}
+							var q store.Document
+							if json.Unmarshal(raw, &q) != nil {
+								return
+							}
+							params := mapOf(q["params"])
+							points, _ := params["points"].([]any)
+							point := mapOf(points[0])
+							result := store.Document{"intersection": point}
+							if scenario == "forked cursor" && store.Number(point, "slot") >= 5090 {
+								result = store.Document{"intersection": store.Document{"slot": 5099, "id": strings.Repeat("c", 64)}}
+							}
+							conn.Write(r.Context(), websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "id": q["id"], "result": result}))
+							return
+						}
+						magic := 764824073
+						if scenario == "wrong magic" {
+							magic = 1
+						}
+						fmt.Fprintf(w, `{"jsonrpc":"2.0","id":"backend","result":{"networkMagic":%d}}`, magic)
+					}))
+					defer server.Close()
+					e.Provider = provider.New(config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, KupoURL: server.URL, OgmiosURL: server.URL})
+					e.Provider.Config.HistorySource = source
+					if source == "ogmios" {
+						if _, err := e.DB.Pool.Exec(ctx, `DELETE FROM chain_history_cursor`); err != nil {
+							t.Fatal(err)
+						}
+						seedHistoryCursor(t, e, 5090)
+						if scenario == "changed watch" {
+							if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_cursor SET watch_hash=$1`, strings.Repeat("a", 64)); err != nil {
+								t.Fatal(err)
+							}
+						}
+					} else if scenario == "changed watch" {
+						return
+					}
+					floor := int64(5000)
+					if scenario == "future coverage" {
+						floor = 5101
+					}
+					result, err := e.ReplayCheck(ctx, floor)
+					if scenario == "valid" {
+						wantSlot, wantHash := int64(5100), hash
+						if source == "ogmios" {
+							wantSlot, wantHash = 5090, strings.Repeat("e", 64)
+						}
+						if err != nil || store.Number(result, "chainSlot") != wantSlot || store.String(result, "chainHash") != wantHash {
+							t.Fatalf("valid replay: %v %v", result, err)
+						}
+					} else if err == nil {
+						t.Fatalf("accepted %s", scenario)
+					}
+				})
 			}
 		})
 	}

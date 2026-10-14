@@ -34,6 +34,9 @@ func JoinText(v any) string {
 }
 func MediaURL(v any) string {
 	raw := strings.TrimSpace(JoinText(v))
+	if strings.ContainsRune(raw, 0) {
+		return ""
+	}
 	lower := strings.ToLower(raw)
 	content := ""
 	switch {
@@ -83,30 +86,37 @@ func first(d store.Document, keys ...string) any {
 	}
 	return nil
 }
+
+// PostgreSQL cannot store U+0000 in text/JSONB. Only display fields are
+// normalized; ledger identities, quantities and retained CBOR remain exact.
+func displayText(v any) string {
+	return strings.ReplaceAll(JoinText(v), "\x00", "\uFFFD")
+}
+
 func Metadata(v any) store.Document {
 	d := mapOf(v)
 	out := store.Document{}
 	if d == nil {
 		return out
 	}
-	name := JoinText(first(d, "name", "Name", "assetName"))
+	name := displayText(first(d, "name", "Name", "assetName"))
 	if name != "" {
 		out["name"] = name
 	}
-	description := JoinText(first(d, "description", "Description", "assetDescription"))
+	description := displayText(first(d, "description", "Description", "assetDescription"))
 	if description != "" {
 		out["description"] = description
 	}
 	image := MediaURL(first(d, "image", "Image", "src", "logo"))
 	if image == "" {
-		if ar := JoinText(first(d, "ArweaveID", "arweaveId")); ar != "" {
+		if ar := displayText(first(d, "ArweaveID", "arweaveId")); ar != "" {
 			image = MediaURL("ar://" + ar)
 		}
 	}
 	files := []store.Document{}
 	if image != "" {
 		f := store.Document{"src": image}
-		if mime := JoinText(d["mediaType"]); mime != "" {
+		if mime := displayText(d["mediaType"]); mime != "" {
 			f["mime"] = mime
 		}
 		files = append(files, f)
@@ -132,10 +142,10 @@ func Metadata(v any) store.Document {
 			}
 			f := store.Document{"src": src}
 			if m != nil {
-				if mime := JoinText(first(m, "mediaType", "mime")); mime != "" {
+				if mime := displayText(first(m, "mediaType", "mime")); mime != "" {
 					f["mime"] = mime
 				}
-				if name := JoinText(m["name"]); name != "" {
+				if name := displayText(m["name"]); name != "" {
 					f["name"] = name
 				}
 			}
@@ -156,22 +166,22 @@ func Metadata(v any) store.Document {
 	case []any:
 		for _, row := range rows {
 			m := mapOf(row)
-			trait, value := JoinText(first(m, "trait_type", "trait", "key")), JoinText(m["value"])
+			trait, value := displayText(first(m, "trait_type", "trait", "key")), displayText(m["value"])
 			if trait != "" && value != "" {
-				traits = append(traits, store.Document{"trait": trait, "value": value})
+				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
 			}
 		}
 	case map[string]any:
 		for trait, v := range rows {
-			if value := JoinText(v); value != "" {
-				traits = append(traits, store.Document{"trait": trait, "value": value})
+			if value := displayText(v); value != "" {
+				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
 			}
 		}
 	}
 	if len(traits) > 0 {
 		out["traits"] = traits
 	}
-	if raw := JoinText(d["decimals"]); raw != "" {
+	if raw := displayText(d["decimals"]); raw != "" {
 		n, e := strconv.Atoi(raw)
 		if e == nil && n >= 0 && n <= 255 {
 			out["decimals"] = n

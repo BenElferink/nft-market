@@ -18,13 +18,14 @@ import (
 )
 
 type historyTransaction struct {
-	ID        string
-	Inputs    []cardano.Ref
-	Outputs   []provider.Match
-	Mints     map[string]*big.Int
-	Metadata  store.Document
-	Datums    map[string]string
-	Redeemers map[int]string
+	ID                  string
+	Inputs              []cardano.Ref
+	Outputs             []provider.Match
+	Mints               map[string]*big.Int
+	Metadata            store.Document
+	MetadataUnsupported bool
+	Datums              map[string]string
+	Redeemers           map[int]string
 }
 
 // Ogmios returns ledger-applied transactions, including phase-2 failures.
@@ -104,10 +105,7 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			if !ok || !cardano.Hash.MatchString(hash) {
 				return t, errors.New("invalid witness datum")
 			}
-			if _, err := cardano.Datum(datum); err != nil {
-				return t, err
-			}
-			bytes, err := hex.DecodeString(datum)
+			bytes, err := cardano.Bytes(datum)
 			if err != nil {
 				return t, err
 			}
@@ -134,7 +132,7 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			if !valid || n < 0 || n >= int64(len(t.Inputs)) || t.Redeemers[int(n)] != "" {
 				return t, errors.New("invalid spending redeemer index")
 			}
-			if _, err := cardano.Datum(datum); err != nil {
+			if _, err := cardano.Bytes(datum); err != nil {
 				return t, err
 			}
 			t.Redeemers[int(n)] = datum
@@ -147,19 +145,24 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			continue
 		}
 		if v, ok := label["json"]; ok {
-			t.Metadata[key] = v
+			if historyMetadataShape(v, 0) {
+				t.Metadata[key] = v
+			} else {
+				t.MetadataUnsupported = true
+			}
 			continue
 		}
 		if cbor := store.String(label, "cbor"); cbor != "" {
-			// Metadata CBOR is not Plutus Data: use the same strict bounded codec but
-			// decode its ordinary map without interpreting constructor tags.
-			bytes, e := hex.DecodeString(cbor)
+			// Retain byte limits independently from application interpretation.
+			// Unsupported display metadata cannot reject an authenticated block.
+			bytes, e := cardano.Bytes(cbor)
 			if e != nil {
 				return t, e
 			}
 			var value any
 			if e = cardano.Decode(bytes, &value); e != nil {
-				return t, e
+				t.MetadataUnsupported = true
+				continue
 			}
 			t.Metadata[key] = historyMetadataCBOR(value)
 		}
@@ -204,7 +207,7 @@ func historyOutput(d store.Document, hash string, index uint32, b Block, network
 		}
 	}
 	if datum := store.String(d, "datum"); datum != "" {
-		if _, err := cardano.Datum(datum); err != nil {
+		if _, err := cardano.Bytes(datum); err != nil {
 			return m, err
 		}
 		m.Datum = datum
@@ -246,4 +249,30 @@ func historyMetadataCBOR(v any) any {
 	default:
 		return plutusJSON(v)
 	}
+}
+
+// Ogmios can supply the same label as decoded JSON or CBOR. Keep NFT shape
+// admission independent of that wire choice, without rejecting ledger history.
+func historyMetadataShape(value any, depth int) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		if depth >= 32 || len(v) > 4096 {
+			return false
+		}
+		for _, child := range v {
+			if !historyMetadataShape(child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		if depth >= 32 || len(v) > 4096 {
+			return false
+		}
+		for _, child := range v {
+			if !historyMetadataShape(child, depth+1) {
+				return false
+			}
+		}
+	}
+	return true
 }

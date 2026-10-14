@@ -254,7 +254,7 @@ def require_restore(a):
 
 
 def schema_compatible(a,record):
-    # No SQL reversal. An older binary may run only if its migration checksums remain present.
+    # No SQL reversal. Require the exact migration set and checksums recorded for this image.
     pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
     if len(pods)!=1: raise ValueError('Database primary unavailable')
     result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))

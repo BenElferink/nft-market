@@ -151,6 +151,13 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 				return err
 			}
 			metadata := CIP25(t.Metadata, unit)
+			if t.MetadataUnsupported {
+				metadata["complete"] = false
+			} else if len(metadata) > 0 {
+				// A later mint without replacement display evidence cannot repair
+				// a previously unsupported CIP-25 interpretation.
+				metadata["complete"] = true
+			}
 			result, updateErr := tx.Exec(ctx, `UPDATE chain_history_assets SET quantity=quantity+$2::numeric,updated_slot=$3,metadata=CASE WHEN $2::numeric>0 THEN metadata||$4::jsonb ELSE metadata END WHERE unit=$1`, unit, t.Mints[unit].String(), b.Slot, store.JSON(metadata))
 			if updateErr != nil {
 				return updateErr
@@ -254,8 +261,12 @@ func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit 
 					return err
 				}
 			}
-			if datum != nil {
-				metadata = MergeMetadata(CIP68(datum), metadata)
+			decoded, decodeErr := cardano.Datum(datum)
+			interpreted := mapOf(plutusJSON(decoded))
+			if datum != nil && decodeErr == nil && interpreted != nil {
+				// A valid reference update can repair earlier unsupported metadata.
+				delete(metadata, "complete")
+				metadata = MergeMetadata(Metadata(interpreted), metadata)
 			} else {
 				metadata["complete"] = false
 			}

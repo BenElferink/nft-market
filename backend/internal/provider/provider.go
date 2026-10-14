@@ -236,24 +236,36 @@ func (s *Session) Call(ctx context.Context, method string, params any) (store.Do
 	err := s.CallInto(ctx, method, params, &result)
 	return result, err
 }
+
+// CallSized reports the authenticated response's encoded size for callers
+// that retain several results. Transport limits still apply to each response.
+func (s *Session) CallSized(ctx context.Context, method string, params any) (store.Document, int, error) {
+	var result store.Document
+	size, err := s.callInto(ctx, method, params, &result)
+	return result, size, err
+}
 func (s *Session) CallInto(ctx context.Context, method string, params any, out any) error {
+	_, err := s.callInto(ctx, method, params, out)
+	return err
+}
+func (s *Session) callInto(ctx context.Context, method string, params any, out any) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.client != nil {
 		if err := s.client.publicBudget.take(ctx, false); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	s.id++
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if e := s.Socket.Write(ctx, websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "method": method, "params": params, "id": s.id})); e != nil {
-		return errors.New("Ogmios send failed")
+		return 0, errors.New("Ogmios send failed")
 	}
 	for {
 		_, b, e := s.Socket.Read(ctx)
 		if e != nil {
-			return fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
+			return 0, fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
 		}
 		var envelope struct {
 			ID     int             `json:"id"`
@@ -261,23 +273,23 @@ func (s *Session) CallInto(ctx context.Context, method string, params any, out a
 			Result json.RawMessage `json:"result"`
 		}
 		if e = json.Unmarshal(b, &envelope); e != nil {
-			return errors.New("invalid Ogmios response")
+			return 0, errors.New("invalid Ogmios response")
 		}
 		if envelope.ID != s.id {
 			continue
 		}
 		if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
-			return errors.New("Ogmios protocol rejected")
+			return 0, errors.New("Ogmios protocol rejected")
 		}
 		if len(envelope.Result) == 0 || string(envelope.Result) == "null" {
-			return errors.New("invalid Ogmios result")
+			return 0, errors.New("invalid Ogmios result")
 		}
 		d := json.NewDecoder(bytes.NewReader(envelope.Result))
 		d.UseNumber()
 		if e = d.Decode(out); e != nil {
-			return errors.New("invalid Ogmios result")
+			return 0, errors.New("invalid Ogmios result")
 		}
-		return nil
+		return len(envelope.Result), nil
 	}
 }
 

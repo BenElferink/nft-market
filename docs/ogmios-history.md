@@ -18,7 +18,15 @@ spent CIP-68 reference outputs, watched venue outputs, datum witnesses and compl
 produced outputs for transactions touching those retained outputs. It then advances
 the history cursor in that same transaction. Ordinary wallet outputs outside the
 watched transactions/reference NFTs are not retained as a second general-purpose
-UTxO index. Quantities remain decimal strings at the API boundary. Failed phase-2
+UTxO index. Quantities remain decimal strings at the API boundary. Retained
+datum/redeemer
+CBOR has strict hex/byte bounds and witness hash checks; NFT shape limits apply
+when interpreting individual assets and venue outputs, rather than when ingesting
+unrelated ledger transactions. Unsupported CIP-25 or CIP-68 interpretation keeps
+the affected assets incomplete and cannot fabricate market evidence. Display
+text replaces PostgreSQL-incompatible U+0000 with U+FFFD; media URLs containing
+U+0000 are omitted. Exact asset identity, quantities and raw CBOR stay unchanged.
+Failed phase-2
 transactions consume collateral only and cannot produce ordinary listings or mint
 supply; collateral-return indices retain their actual ledger positions.
 
@@ -34,7 +42,12 @@ response nor its `/health` response can advance this watermark.
 Catalog supply and metadata come from the same ledger prefix. Resync batches use
 unit keys, including dense single-slot mints, and do not consult current Koios or
 Blockfrost supply. CIP-68 reference moves/updates refresh the associated user NFTs
-even when no mint occurs. Missing or nonunique reference data remains incomplete.
+even when no mint occurs. Missing, nonunique or unsupported reference data remains
+incomplete. An active
+signed resync stays busy until both catalog and market work complete; ordinary
+incomplete discovery does not prevent the first signed resync. Optional bounded
+native-policy script evidence refreshes the public lock flag without supplying
+catalog quantities or history coverage.
 Only a caught-up prefix can prune retained older provider assets or mark a catalog
 complete. Signed market resync still targets the stable node tip and waits until
 the local history covers that target.
@@ -44,6 +57,11 @@ proof. It requires a reviewed isolated replay, including the operator cutover an
 restore gates in [the recovery runbook](indexer-recovery.md). Unexpected rollbacks
 or missing intersections stop progress; they do not rewind one cursor against old
 sales/books. Contract release installation remains separately operator controlled.
+
+A discovery pull retains at most 8 MB of encoded Ogmios responses, alongside
+existing block, unit and time limits. When the next response would exceed that
+budget, the verified prefix commits and the next pull resumes its exact last
+block. The 8 MB per-response transport bound still applies independently.
 
 ## Rollout and verification
 
