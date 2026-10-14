@@ -44,6 +44,7 @@ export const LIGHT = {
   up: hexRgb("#0f9f6e"),
   down: hexRgb("#c45d82"),
   danger: hexRgb("#e11d48"),
+  warning: hexRgb("#b45309"),
   midnightBlob: hexRgb("#000000"),
 } as const;
 
@@ -57,6 +58,7 @@ export const DARK = {
   up: hexRgb("#34d399"),
   down: hexRgb("#f0a8c0"),
   danger: hexRgb("#fb7185"),
+  warning: hexRgb("#fbbf24"),
   midnightBlob: hexRgb("#ffffff"),
 } as const;
 
