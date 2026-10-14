@@ -47,6 +47,11 @@ No successful intersection is cached. A failed connection or intersection is
 discarded, and shutdown closes the session. Discovery uses its own chain-sync
 connection. Rejected WebSocket handshakes report only the HTTP status code,
 without upstream response bodies, URLs or credentials.
+An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
+client; waiting work can cancel. Recurring kicks reuse any active discovery
+job. Cursor commits and successor scheduling share the same advisory lock,
+so previously duplicated discovery chains drain through fenced processing
+instead of creating another successor for every root.
 
 Catalog supply and metadata come from the same ledger prefix. Resync batches use
 unit keys, including dense single-slot mints, and do not consult current Koios or

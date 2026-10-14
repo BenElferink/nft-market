@@ -28,12 +28,14 @@ import (
 )
 
 type Client struct {
-	Config       config.Config
-	HTTP         *http.Client
-	mu           sync.Mutex
-	verifiedAt   time.Time
-	publicBudget publicBudget
-	lookupCache  lookupCache
+	Config         config.Config
+	HTTP           *http.Client
+	mu             sync.Mutex
+	verifiedAt     time.Time
+	publicBudget   publicBudget
+	lookupCache    lookupCache
+	handshakeMu    sync.Mutex
+	handshakeAfter time.Time
 }
 type HTTPError struct{ Status int }
 
@@ -199,6 +201,20 @@ type Session struct {
 }
 
 func (c *Client) Connect(ctx context.Context) (*Session, error) {
+	// A rejected upgrade affects every queued operation using this client.
+	// Wait once for its bounded shared cooldown before spending another attempt.
+	c.handshakeMu.Lock()
+	wait := min(time.Until(c.handshakeAfter), 30*time.Second)
+	c.handshakeMu.Unlock()
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return nil, safeTransportError(ctx, ctx.Err())
+		case <-timer.C:
+		}
+	}
 	release := func() {}
 	if ctx.Value(publicWorkKey{}) != nil {
 		if c.publicBudget.active.Add(1) > 8 {
@@ -219,6 +235,11 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	if e != nil {
 		release()
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
+			if response.StatusCode == http.StatusTooManyRequests {
+				c.handshakeMu.Lock()
+				c.handshakeAfter = time.Now().Add(30 * time.Second)
+				c.handshakeMu.Unlock()
+			}
 			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
 		}
 		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))

@@ -251,6 +251,11 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 }
 func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		// Acquire before gap/failure locks to keep the same order as discovery's
+		// cursor commit and asset-failure repair.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+			return err
+		}
 		if e.historyEnabled() {
 			if err := e.retryHistoryFailures(ctx, tx, "chain"); err != nil {
 				return err
@@ -261,12 +266,11 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 		}
 		// Entity gaps remain visible/incomplete without starving unrelated chain
 		// discovery. A missing CIP-68 reference may become available later.
-		_, err := queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "chain-discover", 0)
-		if err != nil {
+		if err := e.enqueueDiscover(ctx, tx, "chain-discover", ""); err != nil {
 			return err
 		}
 		for shard := 0; shard < 4; shard++ {
-			_, err = tx.Exec(ctx, `INSERT INTO policy_shards(chain,shard) VALUES('cardano',$1) ON CONFLICT DO NOTHING`, shard)
+			_, err := tx.Exec(ctx, `INSERT INTO policy_shards(chain,shard) VALUES('cardano',$1) ON CONFLICT DO NOTHING`, shard)
 			if err != nil {
 				return err
 			}
@@ -628,11 +632,28 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		if !atTip && len(blocks) > 0 {
 			// The current active key still exists until Commit finishes. Give the
 			// successor its own key so bounded backfill does not wait a minute.
-			_, err = queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "discover-next:"+j.ID, 0)
-			return err
+			return e.enqueueDiscover(ctx, tx, "discover-next:"+j.ID, j.ID)
 		}
 		return nil
 	})
+}
+
+// Cursor commits and kicks share this lock, so a recurring root cannot create
+// another perpetual discovery chain alongside a continuation. Existing fanout
+// drains normally: only the last live discovery job schedules a successor.
+func (e *Engine) enqueueDiscover(ctx context.Context, tx pgx.Tx, key, current string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+		return err
+	}
+	var active bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-discover' AND finished_at IS NULL AND id::text<>$1)`, current).Scan(&active); err != nil {
+		return err
+	}
+	if active {
+		return nil
+	}
+	_, err := queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, key, 0)
+	return err
 }
 func windowID(kind, key string, start, end, epoch int64) string {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d:%d", kind, key, start, end, epoch)))

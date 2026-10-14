@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestOgmiosHandshakeStatusIsUsefulAndSecretSafe(t *testing.T) {
@@ -29,5 +31,36 @@ func TestOgmiosHandshakeStatusIsUsefulAndSecretSafe(t *testing.T) {
 				t.Fatal("unsafe handshake diagnostic or leaked admission", err)
 			}
 		})
+	}
+}
+
+func TestOgmios429CooldownIsSharedBoundedAndCancelable(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(429) }))
+	defer server.Close()
+	c := New(config.Config{OgmiosURL: server.URL})
+	if _, err := c.Connect(context.Background()); err == nil {
+		t.Fatal("rejected handshake accepted")
+	}
+	c.handshakeMu.Lock()
+	remaining := time.Until(c.handshakeAfter)
+	c.handshakeMu.Unlock()
+	if remaining <= 0 || remaining > 30*time.Second {
+		t.Fatal("cooldown not bounded", remaining)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := c.Connect(WithPublicBudget(ctx)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if requests.Load() != 1 || c.publicBudget.active.Load() != 0 {
+		t.Fatal("cooldown dialed or leaked admission", requests.Load())
+	}
+	// Test expiry with a short gate, without sleeping through the production delay.
+	c.handshakeMu.Lock()
+	c.handshakeAfter = time.Now().Add(30 * time.Millisecond)
+	c.handshakeMu.Unlock()
+	if _, err := c.Connect(context.Background()); err == nil || requests.Load() != 2 {
+		t.Fatal("expired cooldown did not retry", err, requests.Load())
 	}
 }
