@@ -14,5 +14,7 @@ pub type AskDatum {
     stake: Option<VerificationKeyHash>,
     /// Previous spent Ask outref. None for a new listing; Some for an update.
     continuation: Option<OutputReference>,
+    /// Seller-authorized royalty ceiling, fixed for the lifetime of this Ask.
+    max_royalty_bps: Int,
   }
 }

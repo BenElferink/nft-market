@@ -145,7 +145,7 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 		}
 		if action == "publish" {
 			bps, err := amount(op.Royalty)
-			if err != nil || !bps.IsInt64() || bps.Int64() > 10000 || !cardano.Hash.MatchString(op.Metadata) || op.NewOwner != "" {
+			if err != nil || !bps.IsInt64() || bps.Int64() > 2500 || !cardano.Hash.MatchString(op.Metadata) || op.NewOwner != "" {
 				return errors.New("invalid published royalty or metadata")
 			}
 			next := ""
@@ -194,7 +194,7 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 			signer := current.Owner
 			if action == "update" {
 				bps, err := amount(op.Royalty)
-				if err != nil || !bps.IsInt64() || bps.Int64() > 10000 || !cardano.Hash.MatchString(op.Metadata) || op.NewOwner != "" {
+				if err != nil || !bps.IsInt64() || bps.Int64() > 2500 || !cardano.Hash.MatchString(op.Metadata) || op.NewOwner != "" {
 					return errors.New("invalid updated royalty or metadata")
 				}
 				next.RoyaltyBPS = bps.Int64()

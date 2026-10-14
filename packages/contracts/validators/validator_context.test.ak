@@ -2,7 +2,9 @@ use aggro/asks.{AskDatum}
 use aggro/bids.{Asset, BidDatum}
 use aggro/royalty.{RegistryDatum}
 use aggro/settlement.{PayRole, PayTag}
+use aiken/builtin
 use aiken/collection/list
+use aiken/primitive/bytearray
 use ask
 use bid
 use cardano/address
@@ -50,6 +52,7 @@ fn ask_datum() -> AskDatum {
     price: 100_000_000,
     stake: Some(seller_stake),
     continuation: None,
+    max_royalty_bps: 500,
   }
 }
 
@@ -100,13 +103,7 @@ fn payment(
   Output {
     address: settlement.expected_address(key, stake),
     value: assets.from_lovelace(lovelace),
-    datum: InlineDatum(
-      PayTag {
-        tx_hash: ref.transaction_id,
-        output_index: ref.output_index,
-        role,
-      },
-    ),
+    datum: InlineDatum(PayTag { spent: ref, role }),
     reference_script: None,
   }
 }
@@ -160,6 +157,45 @@ fn spend_ask(tx: Transaction) -> Bool {
 
 test ask_buy_pays_five_percent_to_stored_base_address() {
   spend_ask(buy_tx())
+}
+
+test ask_buy_cannot_raise_the_seller_authorized_royalty() {
+  let record = RegistryDatum { ..registry_record(), royalty_bps: 1000 }
+  let reference = registry_ref()
+  let tx = buy_tx()
+  !spend_ask(
+    Transaction {
+      ..tx,
+      reference_inputs: [
+        Input {
+          ..reference,
+          output: Output { ..reference.output, datum: InlineDatum(record) },
+        },
+      ],
+      outputs: [
+        payment(
+          outref(0),
+          settlement.Seller,
+          seller,
+          Some(seller_stake),
+          92_000_000,
+        ),
+        payment(
+          outref(0),
+          settlement.Royalty,
+          owner,
+          Some(owner_stake),
+          10_000_000,
+        ),
+        buyer_output(outref(0)),
+        service_output(outref(0)),
+      ],
+    },
+  )
+}
+
+test registry_royalty_has_a_twenty_five_percent_cap() {
+  royalty.bps_ok(2500) && !royalty.bps_ok(2501) && !royalty.bps_ok(-1)
 }
 
 test ask_buy_missing_royalty_is_rejected() {
@@ -267,6 +303,27 @@ fn update_ask(ref: OutputReference, tx: Transaction) -> Bool {
 
 test ask_update_preserves_value_stake_and_binds_own_ref() {
   update_ask(outref(0), update_tx())
+}
+
+test ask_update_cannot_change_royalty_ceiling() {
+  let tx = update_tx()
+  let spent = ask_input()
+  let next = AskDatum {
+    ..ask_datum(),
+    price: 110_000_000,
+    continuation: Some(outref(0)),
+    max_royalty_bps: 1000,
+  }
+  !update_ask(
+    outref(0),
+    Transaction {
+      ..tx,
+      outputs: [
+        Output { ..spent.output, datum: InlineDatum(next) },
+        service_output(outref(0)),
+      ],
+    },
+  )
 }
 
 test identical_ask_updates_cannot_share_a_continuation() {
@@ -405,6 +462,144 @@ fn accept_bid(tx: Transaction) -> Bool {
 
 test bid_accept_pays_signing_holder_and_stored_royalty_stake() {
   accept_bid(accept_tx())
+}
+
+fn collection_accepts_name(asset_name: ByteArray) -> Bool {
+  let datum = BidDatum {
+    ..bid_datum(),
+    kind: bids.Collection { policy_id: policy },
+  }
+  let original = bid_input()
+  let holder = holder_input()
+  let nft = buyer_output(outref(1))
+  let tx = Transaction {
+    ..accept_tx(),
+    inputs: [
+      Input {
+        ..original,
+        output: Output { ..original.output, datum: InlineDatum(datum) },
+      },
+      Input {
+        ..holder,
+        output: Output {
+          ..holder.output,
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(policy, asset_name, 1),
+        },
+      },
+    ],
+    outputs: [
+      payment(
+        outref(1),
+        settlement.Owner,
+        seller,
+        Some(seller_stake),
+        95_000_000,
+      ),
+      payment(
+        outref(1),
+        settlement.Royalty,
+        owner,
+        Some(owner_stake),
+        5_000_000,
+      ),
+      Output {
+        ..nft,
+        value: assets.from_lovelace(2_000_000)
+          |> assets.add(policy, asset_name, 1),
+      },
+      service_output(outref(1)),
+    ],
+  }
+  bid.bid.spend(
+    service,
+    ask_hash,
+    registry_hash,
+    Some(datum),
+    bids.Accept,
+    outref(1),
+    tx,
+  )
+}
+
+test collection_bid_rejects_reference_and_fungible_labels_directly() {
+  collection_accepts_name(#"000de14001") && collection_accepts_name(name) && !collection_accepts_name(
+    #"000643b001",
+  ) && !collection_accepts_name(#"0014df1001") && !collection_accepts_name(
+    #"001bc28001",
+  )
+}
+
+/// A typed-context profiling probe, including fixture construction.
+/// This is not a substitute for compiled transaction ledger evaluation.
+fn cart_execution(count: Int) -> Bool {
+  let indices = list.range(0, count - 1)
+  let base = ask_input()
+  let inputs = list.map(
+    indices,
+    fn(i) {
+      let datum = AskDatum {
+        ..ask_datum(),
+        asset_name: bytearray.from_int_big_endian(i, 1),
+      }
+      Input {
+        output_reference: outref(i),
+        output: Output {
+          ..base.output,
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(policy, datum.asset_name, 1),
+          datum: InlineDatum(datum),
+        },
+      }
+    },
+  )
+  let outputs = list.flat_map(
+    indices,
+    fn(i) {
+      let nft = buyer_output(outref(i))
+      [
+        payment(
+          outref(i),
+          settlement.Seller,
+          seller,
+          Some(seller_stake),
+          97_000_000,
+        ),
+        payment(
+          outref(i),
+          settlement.Royalty,
+          owner,
+          Some(owner_stake),
+          5_000_000,
+        ),
+        Output {
+          ..nft,
+          value: assets.from_lovelace(2_000_000)
+            |> assets.add(policy, bytearray.from_int_big_endian(i, 1), 1),
+        },
+        service_output(outref(i)),
+      ]
+    },
+  )
+  let tx = Transaction { ..buy_tx(), inputs, outputs }
+  list.all(
+    indices,
+    fn(i) {
+      ask.ask.spend(
+        service,
+        registry_hash,
+        Some(
+          AskDatum {
+            ..ask_datum(),
+            asset_name: bytearray.from_int_big_endian(i, 1),
+          },
+        ),
+        ask.Buy { buyer, buyer_stake: None },
+        outref(i),
+        tx,
+      )
+    },
+  )
 }
 
 test bid_accept_wrong_holder_signer_is_rejected() {
@@ -1095,4 +1290,61 @@ test registry_noncanonical_script_address_cannot_be_published() {
     },
   )
   !publish(Transaction { ..tx, outputs })
+}
+
+// The ten-item diagnostic intentionally records the unsupported cost.
+test ten_item_cart_execution_budget() {
+  cart_execution(10)
+}
+
+test ask_buy_rejects_each_duplicated_required_payment_role() {
+  let tx = buy_tx()
+  list.all(
+    tx.outputs,
+    fn(output) {
+      !spend_ask(Transaction { ..tx, outputs: [output, ..tx.outputs] })
+    },
+  )
+}
+
+fn buy_with_seller_datum(raw: Data) -> Bool {
+  let tx = buy_tx()
+  expect [paid, ..rest] = tx.outputs
+  spend_ask(
+    Transaction {
+      ..tx,
+      outputs: [Output { ..paid, datum: InlineDatum(raw) }, ..rest],
+    },
+  )
+}
+
+test ask_buy_malformed_tags_cannot_replace_a_payment() {
+  let reference: Data = outref(0)
+  let seller_role: Data = settlement.Seller
+  let zero: Data = 0
+  let invalid: List<Data> = [
+    zero,
+    builtin.b_data(#"00"),
+    builtin.list_data([]),
+    builtin.constr_data(0, []),
+    builtin.constr_data(0, [reference]),
+    builtin.constr_data(0, [reference, seller_role, zero]),
+    builtin.constr_data(1, [reference, seller_role]),
+    builtin.constr_data(0, [zero, seller_role]),
+    builtin.constr_data(0, [reference, zero]),
+    builtin.constr_data(0, [reference, builtin.constr_data(0, [zero])]),
+    builtin.constr_data(0, [reference, builtin.constr_data(6, [])]),
+  ]
+  list.all(invalid, fn(raw) { !buy_with_seller_datum(raw) })
+}
+
+test ask_buy_ignores_unrelated_malformed_datum() {
+  let tx = buy_tx()
+  let unrelated = Output {
+    address: address.from_verification_key(buyer),
+    value: assets.from_lovelace(2_000_000),
+    datum: InlineDatum(builtin.constr_data(0, [builtin.i_data(0)])),
+    reference_script: None,
+  }
+  spend_ask(Transaction { ..tx, outputs: [unrelated, ..tx.outputs] })
 }

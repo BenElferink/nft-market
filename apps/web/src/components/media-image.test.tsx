@@ -23,20 +23,17 @@ describe("imageLoadState", () => {
 });
 
 describe("MediaImage", () => {
-  it("uses an allowed thumbnail width and retries the original once, resetting on a new source", () => {
+  it("loads media directly, hides failures, and resets for a new source", () => {
     const error = vi.fn();
     const one = "https://gateway.pinata.cloud/ipfs/one";
     const two = "https://gateway.pinata.cloud/ipfs/two";
-    const { rerender } = render(<MediaImage src={one} alt="NFT" thumbnail onError={error} />);
-    expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining("&w=384&"));
-    fireEvent.error(screen.getByRole("img"));
+    const { rerender } = render(<MediaImage src={one} alt="NFT" onError={error} />);
     expect(screen.getByRole("img")).toHaveAttribute("src", one);
-    expect(error).not.toHaveBeenCalled();
     fireEvent.error(screen.getByRole("img"));
     expect(screen.queryByRole("img")).toBeNull();
     expect(error).toHaveBeenCalledOnce();
-    rerender(<MediaImage src={two} alt="NFT" thumbnail onError={error} />);
-    expect(screen.getByRole("img")).toHaveAttribute("src", expect.stringContaining(encodeURIComponent(two)));
+    rerender(<MediaImage src={two} alt="NFT" onError={error} />);
+    expect(screen.getByRole("img")).toHaveAttribute("src", two);
     fireEvent.load(screen.getByRole("img"));
     expect(screen.queryByTestId("media-skeleton")).toBeNull();
   });

@@ -14,11 +14,19 @@ func (s *Server) protocol(r *http.Request) (any, error) {
 	}
 	return s.Provider.Protocol(r.Context())
 }
+
+func (s *Server) chainContext(r *http.Request) (any, error) {
+	if err := s.verify(r.Context()); err != nil {
+		return nil, err
+	}
+	return s.Provider.ChainContext(r.Context())
+}
 func (s *Server) utxos(r *http.Request) (any, error) {
 	var q struct {
-		Address string        `json:"address,omitempty"`
-		Unit    string        `json:"unit,omitempty"`
-		Refs    []cardano.Ref `json:"refs,omitempty"`
+		Address   string        `json:"address,omitempty"`
+		Addresses []string      `json:"addresses,omitempty"`
+		Unit      string        `json:"unit,omitempty"`
+		Refs      []cardano.Ref `json:"refs,omitempty"`
 	}
 	if err := readJSON(r, &q, 40000); err != nil {
 		return nil, err
@@ -33,8 +41,23 @@ func (s *Server) utxos(r *http.Request) (any, error) {
 	if q.Refs != nil {
 		count++
 	}
+	if q.Addresses != nil {
+		count++
+	}
 	if count != 1 {
 		return nil, invalid("Specify exactly one UTxO query.")
+	}
+	if q.Addresses != nil {
+		if len(q.Addresses) < 1 || len(q.Addresses) > 200 {
+			return nil, invalid("Invalid wallet address count.")
+		}
+		seen := map[string]bool{}
+		for _, address := range q.Addresses {
+			if _, err := cardano.Address(address, s.Config.Public.Network, false); err != nil || seen[address] {
+				return nil, invalid("Invalid or duplicate wallet address.")
+			}
+			seen[address] = true
+		}
 	}
 	if q.Refs != nil {
 		if len(q.Refs) > 200 {
@@ -62,6 +85,9 @@ func (s *Server) utxos(r *http.Request) (any, error) {
 	}
 	if err := s.verify(r.Context()); err != nil {
 		return nil, err
+	}
+	if q.Addresses != nil {
+		return s.Provider.ResolveAddresses(r.Context(), q.Addresses)
 	}
 	if q.Refs != nil {
 		if len(q.Refs) > 200 {
@@ -171,4 +197,29 @@ func (s *Server) registryInitialized(ctx context.Context) (bool, error) {
 		return false, unavailable("Registry chain context is stale.")
 	}
 	return true, nil
+}
+
+func (s *Server) recoverTransaction(r *http.Request) (any, error) {
+	var body struct {
+		CBOR string `json:"cbor"`
+	}
+	if err := readJSON(r, &body, 40000); err != nil {
+		return nil, err
+	}
+	hash := strings.ToLower(r.PathValue("hash"))
+	if !cardano.Hash.MatchString(hash) || len(body.CBOR) > 32768 {
+		return nil, invalid("Invalid recovery transaction.")
+	}
+	tx, err := cardano.ParseTransaction(body.CBOR)
+	if err != nil || tx.Hash != hash {
+		return nil, invalid("Recovery body hash differs from the signed transaction.")
+	}
+	if err = s.verify(r.Context()); err != nil {
+		return nil, err
+	}
+	expired, err := s.Provider.ExpiredUnspent(r.Context(), tx)
+	if err != nil {
+		return nil, err
+	}
+	return store.Document{"txHash": hash, "expiredUnspent": expired}, nil
 }

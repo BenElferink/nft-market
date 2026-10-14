@@ -1,11 +1,23 @@
 package api
 
 import (
+	"errors"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
 	"net/http"
 	"regexp"
 )
+
+func submissionResponse(hash string, err error) (any, error) {
+	var pending *transactions.PendingSubmissionError
+	if errors.As(err, &pending) {
+		return store.Document{"txHash": pending.Hash, "pending": true}, nil
+	}
+	if err != nil {
+		return nil, transactionError(err)
+	}
+	return store.Document{"txHash": hash}, nil
+}
 
 func transactionError(err error) error {
 	message := err.Error()
@@ -56,10 +68,7 @@ func (s *Server) submitTransaction(r *http.Request) (any, error) {
 	}
 	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
 	hash, err := service.Submit(r.Context(), body)
-	if err != nil {
-		return nil, transactionError(err)
-	}
-	return store.Document{"txHash": hash}, nil
+	return submissionResponse(hash, err)
 }
 
 func (s *Server) validateRegistry(r *http.Request) (any, error) {
@@ -90,8 +99,5 @@ func (s *Server) submitRegistry(r *http.Request) (any, error) {
 	}
 	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
 	hash, err := service.SubmitRegistry(r.Context(), body)
-	if err != nil {
-		return nil, transactionError(err)
-	}
-	return store.Document{"txHash": hash}, nil
+	return submissionResponse(hash, err)
 }

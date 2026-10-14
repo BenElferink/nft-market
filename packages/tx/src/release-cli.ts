@@ -4,10 +4,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { Data, KeyHash, PlutusV3, ScriptHash } from "@evolution-sdk/evolution";
 import { SERVICE_ADDRESS } from "@aggro/types";
 import type { ContractRelease } from "@aggro/api";
-import { paymentKeyHash, scriptAddressFromHash, verifyContractRelease } from "./scripts.ts";
+import { paymentKeyHash, scriptAddressFromHash, verifyContractRelease, serviceAddressForNetwork } from "./scripts.ts";
 import { outputReference } from "./plutus-data.ts";
 import type { NetworkId } from "./network.ts";
 
@@ -39,15 +40,27 @@ export function compileRelease(network: NetworkId, seed: string, id: string): Co
     const registry = apply("registry", [service, outputReference({ txHash: match[1]!, index: Number(match[2]) })]);
     const ask = apply("ask", [service, registry]);
     apply("bid", [service, ask, registry]);
-    const release = { id, network, seed, blueprintSha256: createHash("sha256").update(readFileSync(blueprint)).digest("hex"), serviceAddress: SERVICE_ADDRESS, scripts };
+    const release = { id, network, seed, blueprintSha256: createHash("sha256").update(readFileSync(blueprint)).digest("hex"), serviceAddress: serviceAddressForNetwork(network), scripts };
     verifyContractRelease(release, network);
     return release;
   } finally { rmSync(work, { recursive: true, force: true }); }
 }
 
+/** Hash/address consistency is insufficient: derive the complete reviewed
+ * release again using Aiken, including its blueprint, seed and service key. */
+export function verifyDerivedRelease(release: ContractRelease): void {
+  if (!release || !["mainnet","preprod","preview"].includes(release.network)) throw new Error("Invalid contract release network.");
+  const derived = compileRelease(release.network as NetworkId,release.seed,release.id);
+  if (!isDeepStrictEqual(derived,release)) throw new Error("Contract release differs from the Aiken-derived reviewed blueprint and parameters.");
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const options = Object.fromEntries(args.map((value, index) => value.startsWith("--") ? [value.slice(2), args[index + 1]] : []).filter(pair => pair.length));
+  if (options["verify-file"]) {
+    verifyDerivedRelease(JSON.parse(readFileSync(resolve(options["verify-file"]),"utf8")));
+    console.info("Contract release rederived with Aiken.");
+  } else {
   const network = options.network as NetworkId;
   if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --output packages/contracts/releases/mainnet.json");
   const release = compileRelease(network, options.seed, options.id);
@@ -60,4 +73,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, JSON.stringify(release, null, 2) + "\n");
   console.info(`Verified Aiken release ${release.id}; review and version ${output} before installing it in GKE and building Vercel.`);
+  }
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/registry"
 	"net/netip"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -104,6 +106,13 @@ func Load() (Config, error) {
 			if s.Language != "PlutusV3" || !regexp.MustCompile(`^[a-f0-9]{56}$`).MatchString(s.Hash) || !regexp.MustCompile(`^(?:[a-f0-9]{2})+$`).MatchString(s.CBOR) || s.Address == "" {
 				return c, errors.New("incomplete contract release")
 			}
+		}
+		var approved map[string]*Release
+		if err := json.Unmarshal(registry.ApprovedReleases, &approved); err != nil {
+			return c, errors.New("embedded contract releases are invalid")
+		}
+		if approved[network] == nil || !reflect.DeepEqual(approved[network], &r) {
+			return c, errors.New("contract release is not pinned in this reviewed backend image")
 		}
 		c.Public.Release = &r
 	}

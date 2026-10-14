@@ -1,4 +1,5 @@
 use aggro/asks.{AskDatum}
+use aggro/assets as aggro_assets
 use aggro/bids.{
   Accept, Asset, BidDatum, BidKind, BidRedeemer, Cancel, Collection, Reject,
   accept_ok, cancel_ok, reject_ok, value_holds_kind,
@@ -110,7 +111,12 @@ fn authorized_nft(
               } else {
                 None
               }
-            Collection { .. } -> Some(owner_parts(input, ask_hash, name))
+            Collection { .. } ->
+              if aggro_assets.nft_name_ok(name) {
+                Some(owner_parts(input, ask_hash, name))
+              } else {
+                None
+              }
           }
       }
     }

@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
+	"regexp"
 	"strings"
 	"time"
 )
 
-const nftSQL = `quantity='1' AND left(lower(asset_name),8) NOT IN ('000643b0','0014df10')`
+const nftSQL = `quantity='1' AND left(lower(asset_name),8) NOT IN ('000643b0','0014df10','001bc280')`
 
 func (db *DB) Collection(ctx context.Context, policy string) (Document, error) {
 	return db.Document(ctx, `SELECT body FROM collections WHERE chain='cardano' AND policy_id=$1`, policy)
@@ -21,10 +22,10 @@ func (db *DB) CollectionBatch(ctx context.Context, ids []string) ([]Document, er
 	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) ORDER BY policy_id`, ids)
 }
 func (db *DB) RecentListings(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits','asset',(l.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,l.body->'asset'->>'quantity')))) FROM listings l LEFT JOIN assets a ON a.chain=l.chain AND a.unit=l.unit WHERE l.chain='cardano' AND COALESCE(a.quantity,l.body->'asset'->>'quantity')='1' AND left(lower(COALESCE(a.asset_name,l.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10') ORDER BY listed_at_ms DESC,l.id LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits','asset',(l.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,l.body->'asset'->>'quantity')))) FROM listings l LEFT JOIN assets a ON a.chain=l.chain AND a.unit=l.unit WHERE l.chain='cardano' AND COALESCE(a.quantity,l.body->'asset'->>'quantity')='1' AND left(lower(COALESCE(a.asset_name,l.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280') ORDER BY listed_at_ms DESC,l.id LIMIT $1`, limit)
 }
 func (db *DB) RecentOffers(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' ORDER BY COALESCE((body->>'createdAtSlot')::bigint,0) DESC,id DESC LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' ORDER BY (body->>'createdAtSlot')::bigint DESC NULLS LAST,id DESC LIMIT $1`, limit)
 }
 func Stub(asset Document) Document {
 	unit := String(asset, "unit")
@@ -116,7 +117,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if collection == nil {
 		return Document{"collection": nil, "listings": []Document{}, "offers": []Document{}, "sales": []Document{}, "latestMintImage": "", "hasMore": false}, nil
 	}
-	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT unit FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND body->'asset'->>'quantity'='1' AND left(lower(body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10')) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT unit FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND body->'asset'->>'quantity'='1' AND left(lower(body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -200,14 +201,22 @@ func (db *DB) Home(ctx context.Context) (Document, error) {
 	return home, nil
 }
 func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
-	q := strings.TrimSpace(query)
-	if len(q) > 200 {
-		q = q[:200]
+	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	runes := []rune(strings.TrimSpace(query))
+	if len(runes) > 200 {
+		runes = runes[:200]
 	}
-	if q == "" {
+	// Trigrams cannot bound a one/two-character substring scan. Do not query
+	// PostgreSQL until the user has supplied a searchable term.
+	if len(runes) < 3 {
 		return []Document{}, nil
 	}
+	q := string(runes)
 	id := strings.ToLower(strings.Join(strings.Fields(strings.TrimPrefix(strings.ToLower(q), "0x")), ""))
+	if !regexp.MustCompile(`^[a-f0-9]{8,120}$`).MatchString(id) {
+		id = "!invalid-identifier!"
+	}
 	like := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(q) + "%"
 	collections, e := db.Documents(ctx, `SELECT body FROM collections WHERE chain='cardano' AND COALESCE(nft_count,0)>0 AND (policy_id=$1 OR policy_id LIKE $2 OR title ILIKE $3 ESCAPE '\') ORDER BY (policy_id=$1) DESC,title,policy_id LIMIT 12`, id, id+"%", like)
 	if e != nil {
@@ -302,9 +311,9 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
 	}
 	_, e = tx.Exec(ctx, `WITH stats AS(
       SELECT count(*) AS total,
-       count(DISTINCT CASE WHEN left(lower(asset_name),8) IN ('000643b0','000de140','0014df10') THEN substr(lower(asset_name),9) ELSE lower(asset_name) END) AS identities,
+       count(DISTINCT CASE WHEN left(lower(asset_name),8) IN ('000643b0','000de140','0014df10','001bc280') THEN substr(lower(asset_name),9) ELSE lower(asset_name) END) AS identities,
        count(*) FILTER(WHERE `+nftSQL+`) AS nfts,
-       CASE WHEN bool_or(left(lower(asset_name),8) IN ('000643b0','000de140','0014df10')) THEN 'cip-68' ELSE 'cip-25' END AS standard,
+       CASE WHEN bool_or(left(lower(asset_name),8) IN ('000643b0','000de140','0014df10','001bc280')) THEN 'cip-68' ELSE 'cip-25' END AS standard,
        count(DISTINCT NULLIF(collection_stem,'')) FILTER(WHERE left(lower(asset_name),8)<>'000643b0') AS stems,
        max(collection_stem) FILTER(WHERE left(lower(asset_name),8)<>'000643b0') AS stem,
        min(created_at_slot) AS first_slot,max(created_at_slot) AS last_slot

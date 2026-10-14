@@ -52,7 +52,7 @@ export type WalletSession = {
   displayName: string | null;
   disconnect: () => void;
   submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
-  submitRegistry: (request: components["schemas"]["RegistryRequest"]) => Promise<{ txHash: string }>;
+  submitRegistry: (request: components["schemas"]["RegistryRequest"]) => Promise<{ txHash: string; pending?: boolean }>;
   signPayload: (message: string) => Promise<{ signature: string; key: string }>;
   /** Chain the connect drawer is targeting. CIP-30 list only when this is live Cardano. */
   connectTarget: ChainId;

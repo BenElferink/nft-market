@@ -43,6 +43,7 @@ fn continuing_ask(
   asset_name: ByteArray,
   stake: Option<VerificationKeyHash>,
   new_price: Int,
+  max_royalty_bps: Int,
 ) -> Bool {
   let spent = own_input(self, own_ref)
   let script = own_script(self, own_ref)
@@ -57,7 +58,7 @@ fn continuing_ask(
             when output.datum is {
               InlineDatum(raw) ->
                 if raw is next: AskDatum {
-                  output.value == spent.output.value && next.seller == seller && next.policy_id == policy_id && next.asset_name == asset_name && next.stake == stake && next.price == new_price && next.continuation == Some(
+                  output.value == spent.output.value && next.max_royalty_bps == max_royalty_bps && next.seller == seller && next.policy_id == policy_id && next.asset_name == asset_name && next.stake == stake && next.price == new_price && next.continuation == Some(
                     own_ref,
                   ) && output.address.stake_credential == spent.output.address.stake_credential
                 } else {
@@ -80,16 +81,33 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
     own_ref: OutputReference,
     self: Transaction,
   ) {
-    expect Some(AskDatum { seller, policy_id, asset_name, price, stake, .. }) = datum
+    expect Some(datum) = datum
+    let AskDatum {
+      seller,
+      policy_id,
+      asset_name,
+      price,
+      stake,
+      max_royalty_bps,
+      ..
+    } = datum
     let spent = own_input(self, own_ref)
     let qty = assets.quantity_of(spent.output.value, policy_id, asset_name)
     let deposit = assets.lovelace_of(spent.output.value)
-    let service_ok = fees.service_paid(self.outputs, service, own_ref)
 
     when redeemer is {
-      Cancel -> signed_by(self, seller) && service_ok
+      Cancel ->
+        signed_by(self, seller) && fees.service_paid(
+          self.outputs,
+          service,
+          own_ref,
+        )
       Update { new_price } ->
-        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(qty) && service_ok && continuing_ask(
+        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(qty) && fees.service_paid(
+          self.outputs,
+          service,
+          own_ref,
+        ) && continuing_ask(
           self,
           own_ref,
           seller,
@@ -97,6 +115,7 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
           asset_name,
           stake,
           new_price,
+          max_royalty_bps,
         )
       Buy { buyer, buyer_stake } -> {
         expect Some(record) = royalty.registry_for(
@@ -105,8 +124,10 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
           policy_id,
         )
         let royalty = fees.royalty_amount(price, record.royalty_bps)
-        let seller_gets = fees.seller_proceeds(price, record.royalty_bps)
+        let seller_gets = price - royalty
         and {
+          royalty.bps_ok(max_royalty_bps),
+          record.royalty_bps <= max_royalty_bps,
           aggro_assets.ask_qty_ok(qty),
           assets.quantity_of(self.mint, policy_id, asset_name) == 0,
           list.foldl(
@@ -120,45 +141,26 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
               )
             },
           ) == qty,
-          fees.sale_ok(price, record.royalty_bps),
+          price > 0 && seller_gets > 0,
           signed_by(self, buyer),
-          settlement.paid_with_tag(
+          settlement.sale_with_tags(
             self.outputs,
             own_ref,
-            settlement.Seller,
             seller,
             stake,
             seller_gets + deposit,
-          ),
-          if royalty > 0 {
-            settlement.paid_with_tag(
-              self.outputs,
-              own_ref,
-              settlement.Royalty,
-              record.owner,
-              record.owner_stake,
-              royalty,
-            )
-          } else {
-            True
-          },
-          settlement.nft_with_tag(
-            self.outputs,
-            own_ref,
+            record.owner,
+            record.owner_stake,
+            royalty,
             buyer,
             buyer_stake,
             policy_id,
             asset_name,
             qty,
-          ),
-          settlement.extras_on_seller(
-            self.outputs,
-            own_ref,
             spent.output.value,
-            policy_id,
-            asset_name,
+            service,
+            fees.tx_service_fee,
           ),
-          fees.service_paid(self.outputs, service, own_ref),
         }
       }
     }

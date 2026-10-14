@@ -1,5 +1,20 @@
+use aiken/primitive/bytearray
 use cardano/assets.{PolicyId}
-use cardano/assets
+
+/// CIP-68 reference and fungible labels cannot satisfy NFT offers even when
+/// their current output happens to contain a single token.
+pub fn nft_name_ok(name: ByteArray) -> Bool {
+  !bytearray.starts_with(name, #"000643b0") && !bytearray.starts_with(
+    name,
+    #"0014df10",
+  ) && !bytearray.starts_with(name, #"001bc280")
+}
+
+test nft_names_exclude_reference_and_fungible_labels() {
+  nft_name_ok(#"000de14001") && nft_name_ok(#"416c706861") && !nft_name_ok(
+    #"000643b001",
+  ) && !nft_name_ok(#"0014df1001") && !nft_name_ok(#"001bc28001")
+}
 
 /// Cardano native-asset kinds from quantity: 1 NFT, >1 token, 0 burned.
 pub fn is_nft(quantity: Int) -> Bool {
@@ -47,16 +62,16 @@ test bid_fill_requires_an_nft() {
 }
 
 test value_quantity_matches_kind() {
-  let nft =
-    assets.from_lovelace(2_000_000)
-      |> assets.add(sample_policy(), alpha_name(), 1)
-  let token =
-    assets.from_lovelace(2_000_000)
-      |> assets.add(sample_policy(), alpha_name(), 50)
+  let nft = assets.from_lovelace(2_000_000)
+    |> assets.add(sample_policy(), alpha_name(), 1)
+  let token = assets.from_lovelace(2_000_000)
+    |> assets.add(sample_policy(), alpha_name(), 50)
   let burned = assets.from_lovelace(2_000_000)
-  ask_qty_ok(assets.quantity_of(nft, sample_policy(), alpha_name()))
-    && ask_qty_ok(assets.quantity_of(token, sample_policy(), alpha_name()))
-    && !ask_qty_ok(assets.quantity_of(burned, sample_policy(), alpha_name()))
-    && bid_fill_qty_ok(assets.quantity_of(nft, sample_policy(), alpha_name()))
-    && !bid_fill_qty_ok(assets.quantity_of(token, sample_policy(), alpha_name()))
+  ask_qty_ok(assets.quantity_of(nft, sample_policy(), alpha_name())) && ask_qty_ok(
+    assets.quantity_of(token, sample_policy(), alpha_name()),
+  ) && !ask_qty_ok(assets.quantity_of(burned, sample_policy(), alpha_name())) && bid_fill_qty_ok(
+    assets.quantity_of(nft, sample_policy(), alpha_name()),
+  ) && !bid_fill_qty_ok(
+    assets.quantity_of(token, sample_policy(), alpha_name()),
+  )
 }

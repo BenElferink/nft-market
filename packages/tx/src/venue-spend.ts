@@ -25,6 +25,7 @@ export type ListingFields = {
   price: bigint;
   sellerAddress?: string;
   stakeHex?: string | null;
+  maxRoyaltyBps?: bigint;
 };
 
 export type VenueSpendProfile = "escrow" | "payout" | "tokhun";
@@ -100,6 +101,7 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing): ListingFie
         assetName: ask.assetName,
         price: ask.price,
         stakeHex: ask.stakeHex,
+        maxRoyaltyBps: ask.maxRoyaltyBps,
       },
       listing,
     );

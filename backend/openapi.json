@@ -2586,6 +2586,15 @@
                     "items": {
                       "$ref": "#/components/schemas/UtxoRef"
                     }
+                  },
+                  "addresses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "description": "One batched authoritative ledger lookup for all wallet payment addresses. Mutually exclusive with address, unit and refs."
                   }
                 },
                 "required": [],
@@ -2821,6 +2830,10 @@
                   "properties": {
                     "txHash": {
                       "type": "string"
+                    },
+                    "pending": {
+                      "type": "boolean",
+                      "description": "Signed body may have reached the node; recover by this exact hash without requesting a replacement signature."
                     }
                   },
                   "required": [
@@ -3241,6 +3254,10 @@
                   "properties": {
                     "txHash": {
                       "type": "string"
+                    },
+                    "pending": {
+                      "type": "boolean",
+                      "description": "Signed body may have reached the node; recover by this exact hash without requesting a replacement signature."
                     }
                   },
                   "required": [
@@ -3328,6 +3345,177 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RegistryRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chain/context": {
+      "get": {
+        "operationId": "chainContext",
+        "summary": "Verified network clock and bounded live block tip",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "network": {
+                      "type": "string"
+                    },
+                    "slot": {
+                      "type": "string"
+                    },
+                    "blockSlot": {
+                      "type": "string"
+                    },
+                    "unixTimeMs": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "network",
+                    "slot",
+                    "blockSlot",
+                    "unixTimeMs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chain/transactions/{hash}/recovery": {
+      "post": {
+        "operationId": "recoverTransaction",
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cbor": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "cbor"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the signed body expired with all spending inputs still unspent at one acquired ledger snapshot. False or errors do not prove non-settlement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "expiredUnspent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "txHash",
+                    "expiredUnspent"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           }

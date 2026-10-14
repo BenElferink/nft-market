@@ -186,7 +186,7 @@ export function CartProvider({
         if (!listingHasAsk(listing)) return;
         if (cur.some((item) => item.id === listing.id)) return;
         if (cur.length >= BULK_TX_ASSET_CAP) {
-          toast.error("Cart is full");
+          toast.error(`Cart is full (${BULK_TX_ASSET_CAP} assets per transaction)`);
           return;
         }
         commitCart([...cur, listing]);

@@ -95,7 +95,7 @@ describe("FeeBreakdown", () => {
     ]);
   });
 
-  it("shows the sale split you receive and the 2 ADA you pay on accept-offer", () => {
+  it("shows the sale split, service fee and NFT deposit on accept-offer", () => {
     const offer: Offer = {
       id: "o",
       venue: "aggro",
@@ -115,13 +115,14 @@ describe("FeeBreakdown", () => {
     expect(preview.rows.map((row) => row.label)).toEqual([
       "Seller",
       "Collection royalties",
+      "ADA with the offeror's NFT",
       "Aggro service fee",
     ]);
-    expect(preview.total).toBe(TX_SERVICE_FEE);
+    expect(preview.total).toBe(TX_SERVICE_FEE+2_000_000n);
     expect(preview.received).toBe(47_500_000n);
     render(<FeeBreakdown intent={intent} collapsible={false} />);
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳47.5");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳4");
   });
 });
 

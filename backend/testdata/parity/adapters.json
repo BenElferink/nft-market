@@ -12,7 +12,7 @@
           "quantity": "1"
         }
       ],
-      "datum": "d8799f581c6d3747fb67c30667720a376059cbb098777328424bdeb18222d5db05581caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4200031a053ec600d8799f581cde9c3acc9bf0d228533dfeef313565600a8151b5e55144ae5b13f1d3ffd87a80ff"
+      "datum": "d8799f581c6d3747fb67c30667720a376059cbb098777328424bdeb18222d5db05581caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4200031a053ec600d8799f581cde9c3acc9bf0d228533dfeef313565600a8151b5e55144ae5b13f1d3ffd87a8000ff"
     },
     "venue": "aggro",
     "listing": {
@@ -139,7 +139,7 @@
         "assetName": "c9a1",
         "quantity": "1"
       },
-      "name": "ɡ",
+      "name": "\u0261",
       "image": "",
       "priceLovelace": "91000000",
       "seller": "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9",
@@ -490,6 +490,24 @@
       "seller": "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9",
       "collectionPolicyId": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     },
+    "offer": null
+  },
+  {
+    "name": "aggroAskLegacyUnreleased",
+    "raw": {
+      "address": "addr1w9aggroaskplaceholder00000000000000000000000000000000000",
+      "txHash": "2222222222222222222222222222222222222222222222222222222222222222",
+      "index": 0,
+      "lovelace": "2000000",
+      "assets": [
+        {
+          "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0003",
+          "quantity": "1"
+        }
+      ],
+      "datum": "d8799f581c6d3747fb67c30667720a376059cbb098777328424bdeb18222d5db05581caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4200031a053ec600d8799f581cde9c3acc9bf0d228533dfeef313565600a8151b5e55144ae5b13f1d3ffd87a80ff"
+    },
+    "venue": "aggro",
     "offer": null
   }
 ]

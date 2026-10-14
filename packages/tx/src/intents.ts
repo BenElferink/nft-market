@@ -453,6 +453,7 @@ export function acceptOfferIntent(
     aggroService: offer.venue === "aggro",
     payouts: [
       ...saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }),
+      ...(offer.venue === "aggro" ? [pay(offer.offeror, 2_000_000n, "ADA with the offeror's NFT", "debit")] : []),
       ...(offer.venue === "aggro" ? [servicePay(opts?.listing ? 2n * TX_SERVICE_FEE : TX_SERVICE_FEE)] : []),
     ],
     notes: [

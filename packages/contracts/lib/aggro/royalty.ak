@@ -16,7 +16,7 @@ pub type RegistryDatum {
 }
 
 pub fn bps_ok(royalty_bps: Int) -> Bool {
-  royalty_bps >= 0 && royalty_bps <= 10_000
+  royalty_bps >= 0 && royalty_bps <= 2_500
 }
 
 pub fn collection_name(collection: PolicyId) -> AssetName {

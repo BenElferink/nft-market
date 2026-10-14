@@ -1,5 +1,6 @@
 import type { Validation } from "@aggro/api";
 import { publicAPI } from "./public-api";
+import { pendingTransaction, rememberPending, forgetPending, pendingConfirmed, definitiveRejection, pendingMessage, type RecoveryLookup } from "./pending-transaction";
 import { CHAIN_LABEL, CONNECTOR_FOR_CHAIN, resolveChain, type TxIntent } from "@aggro/types";
 import {
   cip30CanSignIntent,
@@ -13,6 +14,7 @@ import {
 export type SubmitIntentResult =
   | { status: "need-wallet" }
   | { status: "error"; message: string }
+  | { status: "pending"; hash: string; message: string }
   | { status: "ok"; message: string };
 
 export type Cip30SignApi = {
@@ -32,7 +34,9 @@ export type SubmitHooks = {
     unsignedCbor: string;
     witnessCbor: string;
     request: ValidationInput;
-  }) => Promise<{ hash: string }>;
+  }) => Promise<{ hash: string; pending?: boolean }>;
+  transactionStatus?: (hash: string) => Promise<{ confirmed: boolean }>;
+  recoverPending?: RecoveryLookup;
 };
 
 type ValidationInput = { cbor: string; bodyHash: string; intent: TxIntent; wallet: { changeAddress: string; addresses: string[]; stakeAddress?: string | null } };
@@ -41,9 +45,9 @@ async function defaultBuild(input: { intent: TxIntent; changeAddress: string; ad
   return (await import("./browser-tx")).buildBrowserTransaction(input);
 }
 async function defaultSubmit(input: { unsignedCbor: string; witnessCbor: string; request: ValidationInput }) {
-  const row = await publicAPI.submitTransaction({ body: { ...input.request, witnesses: input.witnessCbor } });
+  const row = await publicAPI.submitTransaction({ body: { ...input.request, witnesses: input.witnessCbor }, deadlineMs: 35_000 });
   if (row.txHash !== input.request.bodyHash) throw new Error("Submitted transaction body hash changed.");
-  return { hash: row.txHash };
+  return { hash: row.txHash, ...(row.pending ? { pending: true } : {}) };
 }
 
 /** Check the server's independently resolved amounts before opening CIP-30. */
@@ -59,6 +63,7 @@ function assertConfirmation(intent: TxIntent, builtHash: string, result: Validat
     check("sellerLovelace", "Seller", "Sellers"); check("royaltyLovelace", "Collection royalties", "Collections royalties");
   }
   if (intent.kind === "buy") check("nftDepositLovelace", "ADA with your NFT");
+  if (intent.kind === "accept-offer") check("nftDepositLovelace", "ADA with the offeror's NFT");
   if (["list", "unlist", "update-price"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
   if (["cancel-offer", "reject-offer"].includes(intent.kind)) check("bidLovelace", "Returned to you", "Returned to offeror");
 }
@@ -102,6 +107,15 @@ export async function evaluateSubmit(opts: {
     };
   }
   try {
+    const pending = pendingTransaction(changeAddress);
+    if (pending) {
+      if (await pendingConfirmed(pending, opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) {
+        const request = pending.request as { intent?: TxIntent };
+        if (pending.kind==="market" && JSON.stringify(request.intent)===JSON.stringify(opts.intent)) return { status: "ok", message: `${opts.intent.description} confirmed (${shortHash(pending.hash)}).` };
+        return {status:"error",message:"The previous transaction is confirmed. Review this action again."};
+      }
+      return {status:"pending",hash:pending.hash,message:pendingMessage(pending.hash)};
+    }
     const built = await (opts.hooks?.buildUnsigned ?? defaultBuild)({
       intent: opts.intent,
       changeAddress,
@@ -121,11 +135,24 @@ export async function evaluateSubmit(opts: {
     const validation = await (opts.hooks?.validateUnsigned ?? (input => publicAPI.validateTransaction({ body: input })))(request);
     assertConfirmation(opts.intent, built.hash, validation);
     const witness = await opts.walletApi.signTx(built.cbor, true);
-    const submitted = await (opts.hooks?.submitSigned ?? defaultSubmit)({
+    const entry = { kind: "market" as const, hash: built.hash, wallet: changeAddress, request: { ...request, witnesses: witness } };
+    rememberPending(entry);
+    let submitted: { hash: string; pending?: boolean };
+    try { submitted = await (opts.hooks?.submitSigned ?? defaultSubmit)({
       unsignedCbor: built.cbor,
       witnessCbor: witness,
       request,
-    });
+    }); } catch (error) {
+      if (definitiveRejection(error)) { forgetPending(changeAddress,entry.hash); throw error; }
+      if (error instanceof Error && /body hash changed/.test(error.message)) throw error;
+      if (await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) return {status:"ok",message:`${opts.intent.description} confirmed (${shortHash(built.hash)}).`};
+      return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
+    }
+    if (submitted.hash!==built.hash) throw new Error("Submitted transaction body hash changed.");
+    if (submitted.pending) {
+      if (!await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
+    }
+    forgetPending(changeAddress,entry.hash);
     return {
       status: "ok",
       message: `${opts.intent.description} submitted (${shortHash(submitted.hash || built.hash || "")}).`,

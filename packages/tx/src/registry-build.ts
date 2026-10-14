@@ -53,7 +53,7 @@ function hash(value: string, bytes: number, label: string): string {
 }
 
 function validateRoyalty(bps: bigint, metadata: string) {
-  if (bps < 0n || bps > 10_000n) throw new Error("Royalty must be between 0 and 10000 basis points.");
+  if (bps < 0n || bps > 2_500n) throw new Error("Royalty must be between 0 and 2500 basis points.");
   return hash(metadata, 32, "Metadata hash");
 }
 

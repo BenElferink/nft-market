@@ -102,7 +102,7 @@ describe("Ask quantity classification stays locked to Aiken", () => {
     expect(assetsAk).toMatch(/ask_qty_ok/);
     expect(assetsAk).toMatch(/bid_fill_qty_ok/);
     expect(askAk).toMatch(/royalty.registry_for/);
-    expect(askAk).toMatch(/settlement.paid_with_tag/);
+    expect(askAk).toMatch(/settlement.sale_with_tags/);
     expect(askAk).toMatch(/seller_gets \+ deposit/);
     expect(askAk).toMatch(/fees.service_paid/);
     expect(askAk).toMatch(/aggro_assets.ask_qty_ok\(qty\)/);

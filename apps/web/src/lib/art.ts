@@ -42,13 +42,3 @@ export function mediaSrc(
   }
   return artPath(seed, kind);
 }
-
-export function thumbnailSrc(src: string, width = 384): string {
-  try {
-    const url = new URL(src);
-    if (url.protocol === "https:" && url.hostname === "gateway.pinata.cloud" && url.pathname.startsWith("/ipfs/")) {
-      return `/_next/image?url=${encodeURIComponent(src)}&w=${width}&q=75`;
-    }
-  } catch { /* Local stock art is already small. */ }
-  return src;
-}

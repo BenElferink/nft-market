@@ -1,6 +1,5 @@
 use aiken/crypto.{VerificationKeyHash}
 use cardano/assets.{PolicyId, Value}
-use cardano/assets
 
 /// Per-asset bids lock ADA against one NFT. Collection bids lock ADA against
 /// any NFT under the policy. The current owner must authorize acceptance;
@@ -97,64 +96,82 @@ test amount_ok_requires_a_positive_lock() {
 }
 
 test cancel_requires_offeror_signature_service_and_refund() {
-  cancel_ok(True, True, True)
-    && !cancel_ok(False, True, True)
-    && !cancel_ok(True, False, True)
-    && !cancel_ok(True, True, False)
+  cancel_ok(True, True, True) && !cancel_ok(False, True, True) && !cancel_ok(
+    True,
+    False,
+    True,
+  ) && !cancel_ok(True, True, False)
 }
 
 test reject_requires_asset_owner_service_and_refund() {
   let asset = Asset { policy_id: sample_policy(), asset_name: alpha_name() }
   let collection = Collection { policy_id: sample_policy() }
-  reject_ok(asset, True, True, True)
-    && !reject_ok(asset, False, True, True)
-    && !reject_ok(asset, True, False, True)
-    && !reject_ok(asset, True, True, False)
-    && !reject_ok(collection, True, True, True)
+  reject_ok(asset, True, True, True) && !reject_ok(asset, False, True, True) && !reject_ok(
+    asset,
+    True,
+    False,
+    True,
+  ) && !reject_ok(asset, True, True, False) && !reject_ok(
+    collection,
+    True,
+    True,
+    True,
+  )
 }
 
 test accept_requires_the_locked_amount_and_the_holder_payment() {
-  accept_ok(70_000_000, 70_000_000, True, True, True, True)
-    && !accept_ok(0, 0, True, True, True, True)
-    && !accept_ok(70_000_000, 1_000_000, True, True, True, True)
-    && !accept_ok(70_000_000, 70_000_000, False, True, True, True)
-    && !accept_ok(70_000_000, 70_000_000, True, False, True, True)
-    && !accept_ok(70_000_000, 70_000_000, True, True, False, True)
-    && !accept_ok(70_000_000, 70_000_000, True, True, True, False)
+  accept_ok(70_000_000, 70_000_000, True, True, True, True) && !accept_ok(
+    0,
+    0,
+    True,
+    True,
+    True,
+    True,
+  ) && !accept_ok(70_000_000, 1_000_000, True, True, True, True) && !accept_ok(
+    70_000_000,
+    70_000_000,
+    False,
+    True,
+    True,
+    True,
+  ) && !accept_ok(70_000_000, 70_000_000, True, False, True, True) && !accept_ok(
+    70_000_000,
+    70_000_000,
+    True,
+    True,
+    False,
+    True,
+  ) && !accept_ok(70_000_000, 70_000_000, True, True, True, False)
 }
 
 test asset_kind_is_not_a_collection_kind() {
-  is_asset_kind(Asset { policy_id: sample_policy(), asset_name: alpha_name() })
-    && !is_asset_kind(Collection { policy_id: sample_policy() })
+  is_asset_kind(Asset { policy_id: sample_policy(), asset_name: alpha_name() }) && !is_asset_kind(
+    Collection { policy_id: sample_policy() },
+  )
 }
 
 test asset_kind_matches_only_that_nft() {
-  let kind =
-    Asset { policy_id: sample_policy(), asset_name: alpha_name() }
-  value_holds_kind(alpha_value(), kind)
-    && !value_holds_kind(
-         alpha_value(),
-         Asset { policy_id: sample_policy(), asset_name: #"00" },
-       )
-    && !value_holds_kind(
-         alpha_value(),
-         Asset { policy_id: other_policy(), asset_name: alpha_name() },
-       )
+  let kind = Asset { policy_id: sample_policy(), asset_name: alpha_name() }
+  value_holds_kind(alpha_value(), kind) && !value_holds_kind(
+    alpha_value(),
+    Asset { policy_id: sample_policy(), asset_name: #"00" },
+  ) && !value_holds_kind(
+    alpha_value(),
+    Asset { policy_id: other_policy(), asset_name: alpha_name() },
+  )
 }
 
 test collection_kind_matches_any_nft_of_the_policy() {
   let kind = Collection { policy_id: sample_policy() }
-  value_holds_kind(alpha_value(), kind)
-    && value_holds_kind(
-         assets.from_lovelace(2_000_000)
-           |> assets.add(sample_policy(), #"01", 1),
-         kind,
-       )
-    && !value_holds_kind(
-         assets.from_lovelace(2_000_000)
-           |> assets.add(other_policy(), alpha_name(), 1),
-         kind,
-       )
+  value_holds_kind(alpha_value(), kind) && value_holds_kind(
+    assets.from_lovelace(2_000_000)
+      |> assets.add(sample_policy(), #"01", 1),
+    kind,
+  ) && !value_holds_kind(
+    assets.from_lovelace(2_000_000)
+      |> assets.add(other_policy(), alpha_name(), 1),
+    kind,
+  )
 }
 
 test ada_only_value_fills_neither_kind() {
@@ -162,19 +179,16 @@ test ada_only_value_fills_neither_kind() {
   !value_holds_kind(
     ada,
     Asset { policy_id: sample_policy(), asset_name: alpha_name() },
-  )
-    && !value_holds_kind(ada, Collection { policy_id: sample_policy() })
+  ) && !value_holds_kind(ada, Collection { policy_id: sample_policy() })
 }
 
 test token_quantity_does_not_fill_an_nft_bid() {
-  let token =
-    assets.from_lovelace(2_000_000)
-      |> assets.add(sample_policy(), alpha_name(), 50)
+  let token = assets.from_lovelace(2_000_000)
+    |> assets.add(sample_policy(), alpha_name(), 50)
   !value_holds_kind(
     token,
     Asset { policy_id: sample_policy(), asset_name: alpha_name() },
-  )
-    && !value_holds_kind(token, Collection { policy_id: sample_policy() })
+  ) && !value_holds_kind(token, Collection { policy_id: sample_policy() })
 }
 
 test one_lovelace_asset_offer_is_a_valid_lock() {

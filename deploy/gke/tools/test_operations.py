@@ -145,10 +145,11 @@ class OperatorTests(unittest.TestCase):
             record = {key: getattr(self.a, key) for key in ["project", "region", "cluster", "api_host", "storefront_host", "media_bucket", "backup_bucket"]}
             for image in [self.a.registry + "/backend:v0.1.0", "other.example/backend@sha256:" + "a" * 64, self.a.image]:
                 filename.write_text(json.dumps(record | {"image": image, "contract_release": '{"network":"mainnet"}'}))
-                with self.subTest(image=image), patch.object(operations, "release_file", return_value=filename):
+                with self.subTest(image=image), patch.object(operations, "release_file", return_value=filename), patch.object(operations,"verify_contract_release") as verify:
                     if image == self.a.image:
                         operations.image_reference(self.a)
                         self.assertEqual(self.a.contract_release, '{"network":"mainnet"}')
+                        verify.assert_called_once_with({'network':'mainnet'})
                     else:
                         with self.assertRaises(ValueError):
                             operations.image_reference(self.a)

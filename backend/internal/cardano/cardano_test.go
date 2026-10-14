@@ -208,6 +208,12 @@ func TestCapturedAdapterParity(t *testing.T) {
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
 			listing, offer, e := DecodeMarket(f.Venue, f.Raw, "mainnet")
+			if f.Name == "aggroAskLegacyUnreleased" {
+				if e == nil || listing != nil || offer != nil {
+					t.Fatal("accepted unreleased legacy Ask without seller royalty bound")
+				}
+				return
+			}
 			if f.Name == "tokhunListingFixture" {
 				if listing != nil || offer != nil {
 					t.Fatal("accepted historical invalid hex unit containing 70kh")
@@ -237,5 +243,40 @@ func TestDisplayAssetNameParity(t *testing.T) {
 	}
 	if got := DisplayName("", "fallback"); got != "fallback" {
 		t.Errorf("empty name=%q", got)
+	}
+}
+
+func TestPaymentTagNestedReferenceAndStrictRoles(t *testing.T) {
+	constructor := func(index uint64, fields ...any) cbor.Tag {
+		if fields == nil {
+			fields = []any{}
+		}
+		return cbor.Tag{Number: 121 + index, Content: fields}
+	}
+	hash := bytes.Repeat([]byte{0xac}, 32)
+	reference := constructor(0, hash, uint64(65535))
+	for role := uint64(0); role <= 5; role++ {
+		value, err := DecodePayTag(hex.EncodeToString(encoded(t, constructor(0, reference, constructor(role)))))
+		if err != nil || value.Ref.TxHash != strings.Repeat("ac", 32) || value.Ref.Index != 65535 || value.Role != int64(role) {
+			t.Fatalf("valid role %d: %#v %v", role, value, err)
+		}
+	}
+	invalid := []any{
+		constructor(0, hash, uint64(0), constructor(0)), // old unreleased layout
+		constructor(0, reference),
+		constructor(0, reference, constructor(0), uint64(0)),
+		constructor(1, reference, constructor(0)),
+		constructor(0, constructor(1, hash, uint64(0)), constructor(0)),
+		constructor(0, constructor(0, hash, int64(-1)), constructor(0)),
+		constructor(0, constructor(0, hash, uint64(65536)), constructor(0)),
+		constructor(0, constructor(0, hash[:31], uint64(0)), constructor(0)),
+		constructor(0, reference, constructor(6)),
+		constructor(0, reference, constructor(0, uint64(0))),
+		constructor(0, reference, uint64(0)),
+	}
+	for i, raw := range invalid {
+		if _, err := DecodePayTag(hex.EncodeToString(encoded(t, raw))); err == nil {
+			t.Fatalf("accepted invalid tag %d", i)
+		}
 	}
 }

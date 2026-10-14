@@ -509,6 +509,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chain/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verified network clock and bounded live block tip */
+        get: operations["chainContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chain/transactions/{hash}/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recoverTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2966,6 +2999,8 @@ export interface operations {
                     address?: string;
                     unit?: string;
                     refs?: components["schemas"]["UtxoRef"][];
+                    /** @description One batched authoritative ledger lookup for all wallet payment addresses. Mutually exclusive with address, unit and refs. */
+                    addresses?: string[];
                 };
             };
         };
@@ -3241,6 +3276,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         txHash: string;
+                        /** @description Signed body may have reached the node; recover by this exact hash without requesting a replacement signature. */
+                        pending?: boolean;
                     };
                 };
             };
@@ -3554,6 +3591,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         txHash: string;
+                        /** @description Signed body may have reached the node; recover by this exact hash without requesting a replacement signature. */
+                        pending?: boolean;
                     };
                 };
             };
@@ -3618,6 +3657,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    chainContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        network: string;
+                        slot: string;
+                        blockSlot: string;
+                        unixTimeMs: string;
+                    };
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    recoverTransaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    cbor: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Whether the signed body expired with all spending inputs still unspent at one acquired ledger snapshot. False or errors do not prove non-settlement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        txHash: string;
+                        expiredUnspent: boolean;
+                    };
                 };
             };
         };

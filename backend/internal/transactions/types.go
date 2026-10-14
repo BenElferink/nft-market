@@ -131,6 +131,15 @@ type Service struct {
 	Release  *config.Release
 	Network  string
 }
+
+// A provider call may have reached the node even if its response is lost. The
+// original body hash remains the only safe status/retry identity after signing.
+type PendingSubmissionError struct{ Hash string }
+
+func (e *PendingSubmissionError) Error() string {
+	return "signed transaction submission outcome is pending"
+}
+
 type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid *big.Int }
 
 func newAmounts() amounts {

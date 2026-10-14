@@ -49,7 +49,7 @@ func taggedMatch(t *testing.T, spent provider.Match, index uint32, role uint64, 
 	out := spent
 	out.TxHash, out.Index, out.Address, out.Spent = spent.Spent.TxHash, index, address, nil
 	out.Value.Coins, out.Value.Assets = json.Number(coins), assets
-	out.Datum = cborHex(t, cbor.Tag{Number: 121, Content: []any{hash, uint64(spent.Index), cbor.Tag{Number: 121 + role, Content: []any{}}}})
+	out.Datum = cborHex(t, cbor.Tag{Number: 121, Content: []any{cbor.Tag{Number: 121, Content: []any{hash, uint64(spent.Index)}}, cbor.Tag{Number: 121 + role, Content: []any{}}}})
 	out.DatumType = "inline"
 	out.Created = &provider.Point{Slot: spent.Spent.Slot, Hash: spent.Spent.Hash}
 	return out

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { loadGlobalActivity, loadShellCatalog } from "@/lib/catalog-loaders";
 import {
@@ -81,6 +82,7 @@ function websiteJsonLd(origin: string): string {
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   const [catalog, events] = await Promise.all([
     loadShellCatalog(),
     loadGlobalActivity(),
@@ -95,11 +97,13 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: themeBlockingScript(THEME_STORAGE_KEY),
           }}
         />
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: websiteJsonLd(origin) }}
         />

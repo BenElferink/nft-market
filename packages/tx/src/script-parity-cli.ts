@@ -1,12 +1,9 @@
-import { compileRelease } from "./release-cli.ts";
+import { verifyDerivedRelease } from "./release-cli.ts";
 import fixtures from "../test-fixtures/releases.json";
+import { approvedReleases } from "./approved-release.ts";
+import type { ContractRelease } from "@aggro/api";
 
 // Explicit private fixture: no public environment seed or production release.
-const expected = fixtures.preview;
-const actual = compileRelease("preview", expected.seed, expected.id);
-if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-  for (const name of ["ask", "bid", "registry"] as const) {
-    if (actual.scripts[name].cbor !== expected.scripts[name].cbor || actual.scripts[name].hash !== expected.scripts[name].hash || actual.scripts[name].address !== expected.scripts[name].address) throw new Error(`${name} release differs from independently applied Aiken fixture`);
-  }
-}
-console.info("[contracts:parity] Aiken-applied release bytes, hashes and addresses match browser fixtures.");
+for (const release of Object.values(fixtures)) verifyDerivedRelease(release as ContractRelease);
+for (const release of Object.values(approvedReleases)) if (release) verifyDerivedRelease(release);
+console.info("[contracts:parity] All private fixtures and non-null installed releases match Aiken derivation.");

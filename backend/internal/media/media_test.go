@@ -201,10 +201,10 @@ func TestSniffRejectsUnsafeMismatchedAndOversizedContents(t *testing.T) {
 func TestSaveRequiresSignedHashAndConfiguredStorageBeforeWriting(t *testing.T) {
 	b := image("image/png", 32)
 	objects := &fakeObjects{generation: 123}
-	if result, err := (Service{Objects: objects}).Save(context.Background(), "policy", "logo", strings.Repeat("0", 64), "image/png", b); err == nil || result != "" || objects.writes != 0 {
+	if result, err := (&Service{Objects: objects}).Save(context.Background(), "policy", "logo", strings.Repeat("0", 64), "image/png", b); err == nil || result != "" || objects.writes != 0 {
 		t.Fatalf("hash mismatch wrote storage: url=%q error=%v writes=%d", result, err, objects.writes)
 	}
-	if result, err := (Service{}).Save(context.Background(), "policy", "logo", hash(b), "image/png", b); err == nil || result != "" {
+	if result, err := (&Service{}).Save(context.Background(), "policy", "logo", hash(b), "image/png", b); err == nil || result != "" {
 		t.Fatalf("missing storage reported success: %q %v", result, err)
 	}
 }
@@ -253,7 +253,7 @@ func TestSaveNeverPublishesMetadataWhenStorageFails(t *testing.T) {
 				objects.generation = 0
 			}
 			b := image("image/png", 32)
-			result, err := (Service{DB: db, Objects: objects}).Save(context.Background(), "policy", "logo", hash(b), "image/png", b)
+			result, err := (&Service{DB: db, Objects: objects}).Save(context.Background(), "policy", "logo", hash(b), "image/png", b)
 			if err == nil || result != "" || mediaCount(t, db) != 0 {
 				t.Fatalf("storage failure published metadata: url=%q error=%v", result, err)
 			}
@@ -282,7 +282,7 @@ func TestSaveCleansExactGenerationAfterDatabaseFailure(t *testing.T) {
 				objects.deleteErr = errors.New("private cleanup details")
 			}
 			b := image("image/png", 32)
-			result, err := (Service{DB: db, Objects: objects}).Save(ctx, "policy", "logo", hash(b), "image/png", b)
+			result, err := (&Service{DB: db, Objects: objects}).Save(ctx, "policy", "logo", hash(b), "image/png", b)
 			if err == nil || result != "" || mediaCount(t, db) != 0 {
 				t.Fatalf("failed metadata reported success: %q %v", result, err)
 			}
@@ -340,15 +340,31 @@ func TestServeResolvesOnlyApprovedIDsAndPinsStoredGeneration(t *testing.T) {
 	}
 }
 
-func TestServeHEADClosesReaderAndReturnsMetadataWithoutBody(t *testing.T) {
+func TestServeHEADReturnsMetadataWithoutOpeningObject(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
 	approvedMedia(t, db, id, 7823, 32)
 	objects := &fakeObjects{readBytes: image("image/png", 32)}
 	w := httptest.NewRecorder()
-	(Service{DB: db, Objects: objects}).Serve(w, httptest.NewRequest("HEAD", "https://api.aggro.pro/media/"+id, nil), id)
-	if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") != "32" || objects.reader == nil || !objects.reader.closed {
+	s := Service{DB: db, Objects: objects}
+	s.Serve(w, httptest.NewRequest("HEAD", "https://api.aggro.pro/media/"+id, nil), id)
+	if w.Code != 200 || w.Body.Len() != 0 || w.Header().Get("Content-Length") != "32" || objects.reader != nil || len(objects.reads) != 0 {
 		t.Fatalf("HEAD response invalid: status=%d body=%d reader=%v", w.Code, w.Body.Len(), objects.reader)
+	}
+}
+
+func TestMediaAdmissionRejectsBeforeDatabaseAndReleasesSlots(t *testing.T) {
+	s := Service{}
+	s.deliveries.Store(16)
+	w := httptest.NewRecorder()
+	s.Serve(w, httptest.NewRequest("GET", "/media/"+strings.Repeat("a", 32), nil), strings.Repeat("a", 32))
+	if w.Code != 429 || s.deliveries.Load() != 16 {
+		t.Fatalf("unbounded delivery admission: %d %d", w.Code, s.deliveries.Load())
+	}
+	w = httptest.NewRecorder()
+	s.Serve(w, httptest.NewRequest("GET", "/media/invalid", nil), strings.Repeat("z", 32))
+	if w.Code != 404 || s.deliveries.Load() != 16 {
+		t.Fatal("invalid ID reached storage")
 	}
 }
 

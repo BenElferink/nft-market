@@ -236,7 +236,7 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 		metadata := store.Document{}
 		if len(rows) > 0 {
 			ref := w.Unit
-			if strings.HasPrefix(w.Unit[56:], "000de140") {
+			if strings.HasPrefix(w.Unit[56:], "000de140") || strings.HasPrefix(w.Unit[56:], "0014df10") || strings.HasPrefix(w.Unit[56:], "001bc280") {
 				ref = w.Unit[:56] + "000643b0" + w.Unit[64:]
 			}
 			if ref != w.Unit || strings.HasPrefix(w.Unit[56:], "000643b0") {

@@ -141,6 +141,21 @@ function assertShownBuy(intent: TxIntent | undefined, seller: bigint, royalty: b
 
 type RegistryHit = { utxo: UTxO.UTxO; bps: bigint; ownerVkh: string; ownerStake: string | null };
 
+async function requireFillable(client: QueryClient, scripts: AggroScripts, registry: RegistryHit, price: bigint, holder: string | null, deposit: bigint, role: number) {
+  const protocol = await client.getProtocolParameters();
+  const seller = sellerProceeds(price,registry.bps), royalty = royaltyAmount(price,registry.bps);
+  const recipients = [
+    { address: holder ?? addressFromPaymentStake("00".repeat(28),"00".repeat(28),scripts.network), amount: seller+deposit, role },
+    { address: addressFromPaymentStake(registry.ownerVkh,registry.ownerStake,scripts.network), amount: royalty, role: PayRole.Royalty },
+  ];
+  for (const item of recipients) {
+    if (item.amount===0n) continue;
+    const output = new TxOut.TransactionOutput({ address: addr(item.address),assets: Assets.fromLovelace(item.amount),datumOption: inlineDatum(payTag("00".repeat(32),65535,item.role)) });
+    const minimum = protocol.coinsPerUtxoByte*(160n+BigInt(TxOut.toCBORBytes(output).length));
+    if (item.amount<minimum) fail(`Price or royalty is below the minimum UTxO for settlement (${minimum} lovelace).`);
+  }
+}
+
 async function loadRegistry(
   client: QueryClient,
   scripts: AggroScripts,
@@ -148,7 +163,7 @@ async function loadRegistry(
 ): Promise<RegistryHit> {
   const policy = ScriptHash.toHex(ScriptHash.fromScript(scripts.registry));
   const unit = `${policy}${policyId}`;
-  const rows = await client.getUtxos(addr(scripts.registryAddress));
+  const rows = client.getUtxosWithUnit ? await client.getUtxosWithUnit(addr(scripts.registryAddress),unit) : await client.getUtxos(addr(scripts.registryAddress));
   const hits = rows.filter((row) => {
     try {
       return Assets.getByUnit(row.assets, unit) === 1n;
@@ -239,6 +254,17 @@ export async function loadWalletUtxos(
     ...new Set([wallet.changeAddress, ...(wallet.addresses ?? [])]),
   ].filter(Boolean);
   if (listed.length > WALLET_ADDRESS_SCAN) fail("Too many wallet addresses.");
+  for (const address of listed) if (addr(address).networkId !== addr(wallet.changeAddress).networkId) fail("Wallet addresses do not share the change address network.");
+  if (client.getUtxosForAddresses) {
+    const batch = await client.getUtxosForAddresses(listed);
+    if (batch.length === 0) fail("No wallet UTxOs on these addresses. Fund the wallet with ADA and try again.");
+    if (batch.length>5000) fail("Wallet lookup exceeds its safe limit.");
+    const seen = new Set<string>();
+    return batch.filter(row => {
+      if (!listed.includes(Address.toBech32(row.address))) fail("Wallet query returned an unrelated address.");
+      const key = utxoId(row); if (seen.has(key)) return false; seen.add(key); return true;
+    });
+  }
   const out: UTxO.UTxO[] = [];
   const seen = new Set<string>();
   const failures: string[] = [];
@@ -301,7 +327,8 @@ export async function finishTransaction(
   available: UTxO.UTxO[],
   check?: (tx: Transaction.Transaction) => void,
 ): Promise<BuiltTx> {
-  const built = await builder.setValidity({ from: BigInt(Date.now() - 60_000), to: BigInt(Date.now() + 300_000) }).build({
+  const now = client.getCurrentTime ? await client.getCurrentTime() : BigInt(Date.now());
+  const built = await builder.setValidity({ from: now - 60_000n, to: now + 300_000n }).build({
     changeAddress: addr(wallet.changeAddress),
     availableUtxos: available,
     autoMinUtxo: false,
@@ -357,7 +384,7 @@ function serviceTotal(tx: Transaction.Transaction): bigint {
     const data = output.datumOption.data;
     if (!(data instanceof Data.Constr)) return false;
     if (data.index === 1n && data.fields.length === 0) return true;
-    const role = data.fields[2];
+    const role = data.fields[1];
     return data.index === 0n && role instanceof Data.Constr && role.index === BigInt(PayRole.Service);
   })
     .reduce((total, output) => total + Assets.lovelaceOf(output.assets), 0n);
@@ -396,8 +423,9 @@ async function buildList(
   wallet: BuildWallet,
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
-  if (!items.length || items.length > BULK_TX_ASSET_CAP) fail("List needs 1–10 assets.");
+  if (!items.length || items.length > BULK_TX_ASSET_CAP) fail(`List needs 1–${BULK_TX_ASSET_CAP} assets.`);
   let builder = client.newTx();
+  const registries = new Map<string,RegistryHit>();
   for (const item of items) {
     const { policyId, assetName } = splitUnit(item.unit);
     const quantity = BigInt(item.quantity ?? "0");
@@ -406,6 +434,9 @@ async function buildList(
     const nft = findUnit(available, item.unit, quantity);
     const holder = Address.toBech32(nft.address);
     const seller = paymentKeyHashHex(holder);
+    const registry = registries.get(policyId) ?? await loadRegistry(client,scripts,policyId);
+    registries.set(policyId,registry);
+    await requireFillable(client,scripts,registry,BigInt(item.priceLovelace),holder,NFT_OUTPUT_LOVELACE,PayRole.Seller);
     builder = builder.collectFrom({ inputs: [nft] }).payToAddress({
       address: addr(scripts.askAddress),
       assets: nftAssets(policyId, assetName, quantity),
@@ -416,6 +447,7 @@ async function buildList(
           assetName,
           price: BigInt(item.priceLovelace),
           stakeHex: stakeKeyHex(holder),
+          maxRoyaltyBps: registry.bps,
         }),
       ),
       autoMinUtxo: true,
@@ -435,7 +467,7 @@ async function buildBuy(
   available: UTxO.UTxO[],
   intent?: TxIntent,
 ): Promise<BuiltTx> {
-  if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail("Buy needs 1–10 listings.");
+  if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Buy needs 1–${BULK_TX_ASSET_CAP} listings.`);
   if (new Set(listings.map((listing) => `${listing.asset.policyId}${listing.asset.assetName}`)).size !== listings.length) fail("Each purchased unit must be unique. Split purchases of the same unit into separate transactions.");
   const feeInputs: UTxO.UTxO[] = [];
   const exact: Array<{ datum: Data.Data; lovelace: bigint }> = [];
@@ -464,6 +496,7 @@ async function buildBuy(
     if (listing.venue === "aggro") {
       feeInputs.push(utxo);
       const registry = await loadRegistry(client, scripts, fields.policyId);
+      if (registry.bps > (fields.maxRoyaltyBps ?? 0n)) fail("Royalty exceeds the seller-authorized ceiling.");
       const sellerGets = sellerProceeds(fields.price, registry.bps);
       const deposit = Assets.lovelaceOf(utxo.assets);
       const royalty = royaltyAmount(fields.price, registry.bps);
@@ -542,7 +575,7 @@ async function buildUnlist(
   wallet: BuildWallet,
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
-  if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail("Unlist needs 1–10 listings.");
+  if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Unlist needs 1–${BULK_TX_ASSET_CAP} listings.`);
   let builder = client.newTx();
   const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
   const feeInputs: UTxO.UTxO[] = [];
@@ -598,6 +631,9 @@ async function buildUpdatePrice(
   if (newPrice <= 0n) fail("price must be positive");
   const utxo = await fetchUtxo(client, listing.utxo);
   const fields = askFieldsFrom(utxo, listing);
+  const registry = await loadRegistry(client, scripts, fields.policyId);
+  if (registry.bps > (fields.maxRoyaltyBps ?? 0n)) fail("Royalty exceeds the seller-authorized ceiling. Cancel and relist with a newly reviewed ceiling.");
+  await requireFillable(client, scripts, registry, newPrice, addressFromPaymentStake(fields.sellerVkh,fields.stakeHex,scripts.network), Assets.lovelaceOf(utxo.assets), PayRole.Seller);
   const builder = payService(
     client
       .newTx()
@@ -618,6 +654,7 @@ async function buildUpdatePrice(
             policyId: fields.policyId,
             assetName: fields.assetName,
             price: newPrice,
+            maxRoyaltyBps: fields.maxRoyaltyBps,
             stakeHex: fields.stakeHex ?? null,
             continuation: spentRef(utxo),
           }),
@@ -639,9 +676,13 @@ async function buildOffer(
 ): Promise<BuiltTx> {
   const amount = BigInt(spec.amountLovelace);
   if (amount <= 0n) fail("offer amount must be positive");
+  const registry = await loadRegistry(client,scripts,spec.target.policyId);
+  await requireFillable(client,scripts,registry,amount,null,0n,PayRole.Owner);
   if (spec.target.kind === "asset") {
     const held = await client.getUtxoByUnit(`${spec.target.policyId}${spec.target.assetName}`);
-    requireSolePolicyNft(held, spec.target.policyId, spec.target.assetName);
+    // The offeror does not control the holder's sibling assets. Only spending
+    // an authorizing NFT input (accept/reject) needs the sole-policy rule.
+    if (Assets.getByUnit(held.assets, `${spec.target.policyId}${spec.target.assetName}`) !== 1n) fail("Offer target is not a unique NFT.");
   }
   const offeror = wallet.changeAddress;
   const kind =
@@ -880,6 +921,7 @@ async function buildMigrate(
             policyId: fields.policyId,
             assetName: fields.assetName,
             price: fields.price,
+            maxRoyaltyBps: fields.maxRoyaltyBps,
             stakeHex: matchingSellerStake(wallet, fields),
           }),
         ),
@@ -932,6 +974,7 @@ async function buildRejectOffer(
             policyId: ask.policyId,
             assetName: ask.assetName,
             price: ask.price,
+            maxRoyaltyBps: ask.maxRoyaltyBps,
             stakeHex: ask.stakeHex ?? null,
             continuation: spentRef(askUtxo),
           }),

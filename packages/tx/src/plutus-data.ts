@@ -8,6 +8,7 @@ export type AskDatumFields = {
   price: bigint;
   stakeHex: string | null;
   continuation?: { txHash: string; index: number } | null;
+  maxRoyaltyBps?: bigint;
 };
 
 export type BidKindFields =
@@ -91,6 +92,7 @@ export function askDatum(fields: AskDatumFields): Data.Constr {
     fields.price,
     optionHex(fields.stakeHex),
     fields.continuation ? constr(0, [outputReference(fields.continuation)]) : constr(1, []),
+    fields.maxRoyaltyBps ?? 0n,
   ]);
 }
 
@@ -137,7 +139,10 @@ export const cnftioRedeemer = {
 
 /** Binds a payment to the spent outref so another script input cannot reuse it. */
 export function payTag(txHash: string, outputIndex: number, role: number): Data.Constr {
-  return constr(0, [hexToBytes(txHash), BigInt(outputIndex), constr(role, [])]);
+  if (!/^[a-fA-F0-9]{64}$/.test(txHash) || !Number.isInteger(outputIndex) || outputIndex < 0 || outputIndex > 65535 || !Number.isInteger(role) || role < 0 || role > 5) {
+    throw new Error("Invalid settlement payment reference or role.");
+  }
+  return constr(0, [outputReference({ txHash, index: outputIndex }), constr(role, [])]);
 }
 
 export function registryDatum(fields: RegistryDatumFields): Data.Constr {
@@ -183,23 +188,25 @@ export function decodeEscrowListingDatum(raw: unknown): EscrowListingDatumFields
 
 export function parseAskDatum(data: Data.Data): AskDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length !== 6) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 7) return null;
   const sellerVkh = hexField(body.fields[0]!);
   const policyId = hexField(body.fields[1]!);
   const assetName = hexField(body.fields[2]!);
   const price = asInt(body.fields[3]!);
   const stakeHex = parseOptionHex(body.fields[4]!);
+  const maxRoyaltyBps = asInt(body.fields[6]!);
+  if (maxRoyaltyBps == null || maxRoyaltyBps < 0n || maxRoyaltyBps > 2500n) return null;
   if (sellerVkh?.length !== 56 || policyId?.length !== 56 || !assetName || assetName.length > 64 || price == null || price <= 0n) return null;
   if (!validOption(body.fields[4]!, 28)) return null;
   const option = asConstr(body.fields[5]!);
   if (!option) return null;
-  if (option.index === 1n && option.fields.length === 0) return { sellerVkh, policyId, assetName, price, stakeHex, continuation: null };
+  if (option.index === 1n && option.fields.length === 0) return { sellerVkh, policyId, assetName, price, stakeHex, continuation: null, maxRoyaltyBps };
   const ref = option.index === 0n && option.fields.length === 1 ? asConstr(option.fields[0]!) : null;
   if (!ref || ref.index !== 0n || ref.fields.length !== 2) return null;
   const txHash = hexField(ref.fields[0]!);
   const index = asInt(ref.fields[1]!);
   if (txHash?.length !== 64 || index == null || index < 0n || index > 65535n) return null;
-  return { sellerVkh, policyId, assetName, price, stakeHex, continuation: { txHash, index: Number(index) } };
+  return { sellerVkh, policyId, assetName, price, stakeHex, continuation: { txHash, index: Number(index) }, maxRoyaltyBps };
 }
 
 export function parseBidKind(data: Data.Data): BidKindFields | null {
@@ -234,7 +241,7 @@ export function parseRegistryDatum(data: Data.Data): RegistryDatumFields | null 
   const royaltyBps = asInt(body.fields[2]!);
   const metadataHash = hexField(body.fields[3]!);
   if (policyId?.length !== 56 || ownerVkh?.length !== 56 || royaltyBps == null || metadataHash?.length !== 64) return null;
-  if (royaltyBps < 0n || royaltyBps > 10_000n) return null;
+  if (royaltyBps < 0n || royaltyBps > 2_500n) return null;
   if (!validOption(body.fields[4]!, 28) || !validOption(body.fields[5]!, 28)) return null;
   return { policyId, ownerVkh, royaltyBps, metadataHash, ownerStake: parseOptionHex(body.fields[4]!), nextPolicy: parseOptionHex(body.fields[5]!) };
 }

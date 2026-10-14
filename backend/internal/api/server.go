@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
@@ -33,6 +34,7 @@ type Server struct {
 	rateMu      sync.Mutex
 	rateValue   float64
 	rateUpdated time.Time
+	searches    atomic.Int32
 
 	DB       *store.DB
 	Provider *provider.Client
@@ -86,10 +88,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /media/upload", s.wrap(s.upload, 10))
 	mux.HandleFunc("GET /media/{id}", func(w http.ResponseWriter, r *http.Request) { s.Media.Serve(w, r, r.PathValue("id")) })
 	mux.HandleFunc("GET /chain/protocol", s.wrap(s.protocol, 60))
+	mux.HandleFunc("GET /chain/context", s.wrap(s.chainContext, 60))
 	mux.HandleFunc("POST /chain/utxos", s.wrap(s.utxos, 60))
 	mux.HandleFunc("GET /chain/datum/{hash}", s.wrap(s.datum, 120))
 	mux.HandleFunc("GET /chain/script/{hash}", s.wrap(s.script, 120))
 	mux.HandleFunc("POST /chain/evaluate", s.wrap(s.evaluate, 20))
+	mux.HandleFunc("POST /chain/transactions/{hash}/recovery", s.wrap(s.recoverTransaction, 30))
 	mux.HandleFunc("GET /chain/transactions/{hash}", s.wrap(s.transactionStatus, 60))
 	return s.middleware(mux)
 }
@@ -156,7 +160,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(provider.WithPublicBudget(ctx)))
 	})
 }
 func (s *Server) allow(r *http.Request, limit int) (bool, error) {

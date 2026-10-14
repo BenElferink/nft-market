@@ -100,6 +100,19 @@ def backend_source_checksums(root= None):
     return files
 
 
+def verify_contract_release(release):
+    if release is None: return
+    if not isinstance(release,dict) or release.get('network')!='mainnet': raise ValueError('Deployment supports mainnet releases only')
+    with tempfile.TemporaryDirectory(prefix='aggro-release-verify-') as directory:
+        path=Path(directory)/'release.json'
+        path.write_text(json.dumps(release))
+        run(['pnpm','--filter','@aggro/tx','exec','tsx','src/release-cli.ts','--verify-file',str(path)])
+    # The compiler invocation above rejects substituted bytes; require the same
+    # versioned input that codegen embeds in the Go image and browser as well.
+    pinned=json.loads((ROOT/'packages/contracts/releases/mainnet.json').read_text())
+    if pinned!=release: raise ValueError('Release must be versioned in Go/browser manifests before image publication')
+
+
 def image_reference(a):
     path=release_file(a)
     record=json.loads(path.read_text())
@@ -118,6 +131,8 @@ def image_reference(a):
         a.image=image
         a.images={service:image for service in IMAGE_SERVICES}
     a.contract_release=record.get('contract_release')
+    if a.contract_release:
+        verify_contract_release(json.loads(a.contract_release))
     return record
 
 
@@ -394,7 +409,7 @@ def main():
     if a.release_path:
         release=json.loads(Path(a.release_path).read_text())
         if release is not None:
-            if release.get('network')!='mainnet': raise ValueError('Deployment supports mainnet releases only')
+            verify_contract_release(release)
             a.contract_release=json.dumps(release,separators=(',',':'))
     c=a.command
     if c=='doctor':

@@ -145,6 +145,9 @@ func (e *Engine) worker(ctx context.Context, name string) {
 				}
 				continue
 			}
+			if err := e.Queue.PruneHistory(ctx, name); err != nil {
+				slog.Error("queue history retention failed", "queue", name, "error", err)
+			}
 		}
 		j, err := e.Queue.Claim(ctx, name)
 		if err != nil {

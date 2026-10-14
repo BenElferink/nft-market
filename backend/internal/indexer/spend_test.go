@@ -29,7 +29,7 @@ func marketMatch(t *testing.T, name string, index int, spentHash string) provide
 	policy, _ := hex.DecodeString(p)
 	seller := bytes.Repeat([]byte{0x11}, 28)
 	asset, _ := hex.DecodeString(name)
-	datum, err := cardano.Encode(cbor.Tag{Number: 121, Content: []any{seller, policy, asset, uint64(10000000), cbor.Tag{Number: 122, Content: []any{}}, cbor.Tag{Number: 122, Content: []any{}}}})
+	datum, err := cardano.Encode(cbor.Tag{Number: 121, Content: []any{seller, policy, asset, uint64(10000000), cbor.Tag{Number: 122, Content: []any{}}, cbor.Tag{Number: 122, Content: []any{}}, uint64(2500)}})
 	if err != nil {
 		t.Fatal(err)
 	}

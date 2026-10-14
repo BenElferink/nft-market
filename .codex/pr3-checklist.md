@@ -1,0 +1,58 @@
+# PR #3 follow-through
+
+Source: [merged PR #3](https://github.com/BenElferink/nft-market/pull/3), main `f8d432a` (2026-10-14). The exact imported description is in `pr3-checklist-source.md`.
+
+## Operating boundary
+
+Keep `MARKET_IS_LIVE = false`. Keep mainnet contract manifests null. Do not choose/fund/freeze a seed, initialize contracts, sign or submit wallet transactions. Local synthetic release fixtures and unsigned evaluation are allowed. Preserve the applied 001 baseline and indexed data; only additive SQL.
+
+## Evidence and tracking rules
+
+Check an item only after implementation and its relevant verification pass. Record commit/commands/live evidence here. Imported audit candidates require confirmation; a corrected claim is not automatically a fixed defect. Mainnet settlement and owner-authorized writes stay operator-deferred.
+
+## Coverage map / implementation work
+
+- [x] Sync main and preserve PR source. Main is `f8d432a`; clean starting tree. User confirms merged CI green and two Vercel app variables configured.
+- [ ] Backend API/provider/media hardening: API-4 provider weighted miss/fanout quotas and batching; API-5 Unicode/search bounds and indexed query; API-6 bounded media delivery/private storage; API-7 set-based batch resolution; API-8 offer-order index; API-9 HTTP drain. Verify API/store/provider/media race+real PostgreSQL tests and provider-failure/budget controls.
+- [ ] Contracts/release: SC-1 seller royalty bound/on-chain cap; SC-2 CIP68 collection-bid eligibility including444; SC-3 creation fillability; SC-4 non-mainnet service address; SC-5 installed release rederivation; SC-6 measured cart execution. Trace Aiken/TS/Go datums and frozen blueprint together; verify Aiken, applied parity, browser-Go integrations. Mainnet seed excluded.
+- [ ] Browser transactions: TX-1 multi-address funding budgets; TX-2 authoritative validity; TX-3 collateral; TX-4 datum resolution; TX-5 NFT deposit disclosure; WEB-4 pending submit recovery; WEB-6 offer eligibility; PR-8 signed-message vectors; PR-9 witness encodings. Verify mock-wallet build→Go validation→sign→submit and rejection paths.
+- [ ] Storefront: WEB-8 signal compatibility; WEB-10 persisted wallet restoration (without bypassing market latch); PR-5 sitemap pagination; WEB-11 image cost controls; WEB-12 CSP. Verify sibling surfaces, keyboard, 320/768/1440, outage states, lint/types/build with two variables.
+- [ ] Indexer operations: IDX-13 coherent deep-reorg recovery; IDX-11 bounded historical receipts retention; IDX-9 safe discovery tuning; IDX-8 per-policy volume scaling. Verify crash/retry/concurrency and no cursor-only recovery.
+- [ ] Run focused/regression suites, deliberate bug hunt and independent security candidate review; correct confirmed issues and rerun affected verification.
+- [ ] Final exact-revision Codex Security repository audit (PR-2), resolve in-scope findings; do not substitute old zero-finding follow-up diff.
+
+## Backend rollout (no contract seed)
+
+- [ ] Publish fresh immutable three-image dual-architecture release; record source and SQL digests. Recover Go/GKE paths; doctor currently lacks helm in PATH. Existing API2/2, indexers1/1, primary+old restore healthy at initial read.
+- [ ] Backup/isolated restore proof; run additive002+concurrent indexes before rolling new images; never edit001. Verify identity, Gateway/HTTPS/CORS, schema, freshness and reconciliation.
+- [ ] Verify queue/parked failure metrics, representative mainnet catalog/history/count/order/metadata and continuing backfill. Backfill completion is not assumed.
+- [ ] Verify schema-compatible rollback using explicit new compatibility evidence; no SQL reversal/data deletion.
+- [ ] Review obsolete restore-test resources and remove only named recovery-test resources after replacement evidence; retain primary/backups.
+- [ ] Recheck effective private GCS permissions; bounded synthetic media tests. Actual owner-authorized live upload/settings/resync remains deferred until contract release/ownership exists.
+- [ ] Verify deployed Vercel configuration/read-only storefront; retain market lock. Remove obsolete user-managed envs after validation, retaining only two app variables.
+
+## Explicit operator-deferred gates (excluded from this run)
+
+- [ ] Choose/fund a fresh mainnet seed outref, freeze/rederive/install identical Go/browser manifest.
+- [ ] Review and sign initialization/lifecycle wallet transactions; confirm actual ledger outputs and indexed reconciliation. Evaluation alone is not settlement.
+- [ ] Live owner-authorized settings/resync/upload and tamper/stale-ownership checks.
+- [ ] Enable market/wallet connection and final trading storefront launch only after the above gates and audit pass.
+
+## Execution log
+
+- Initial remote sync: PR3 merged to main; current-context `gke_ben-gcloud_us-central1_aggro`. Existing Go and auth plugin were outside PATH; located under `/private/tmp/nft-market-go-toolchain/go/bin` and `/opt/homebrew/share/google-cloud-sdk/bin`. No secrets printed. No workloads changed yet.
+
+- Progress PR: [draft #5](https://github.com/BenElferink/nft-market/pull/5), branch `codex/pr3-followthrough`. First pushed checkpoint `5c99115`: API transport cancellation compatibility; 18 focused tests and API type check passed. Pre-push lint and production build also passed against the current working tree (Node 26 was inadvertently used by that hook; final verification must use pinned Node 22).
+- In-progress changes beyond that commit are not yet a verified release. Backend/provider/media hardening, contract royalty/eligibility/fillability/release checks, transaction recovery and bounded queue retention are under implementation. Required integration/regression checks and independent review remain open.
+- Cart target stays ten. A typed Aiken context test includes fixture construction and does not prove ledger limits; removed the proposed three-item cap/check. Current work adds actual browser CBOR evaluation against applied validators and a captured mainnet cost-model snapshot. No live initialization, wallet signing or submission performed.
+
+### Second checkpoint verification (2026-10-14)
+
+Implemented candidate: API/provider weighted quotas, coalesced bounded lookups and address batching; indexed bounded Unicode search; set-based asset resolution and offer order; media delivery admission/deadlines; Gateway drain intervals; royalty ceilings/cap, NFT labels, creation and price-update fillability, release derivation/pinning; authoritative transaction time, token collateral, funding datums and deposit disclosure; signed pending recovery/retry; nonce CSP and direct catalog media; bounded queue history retention. These are checkpoint changes, not a completed launch checklist.
+
+- Go full race suite passed with isolated PostgreSQL (`nft-market-followthrough-go7.log`), including transactional/concurrent migrations, all indexers, provider snapshot recovery, queues and media. Queue retention tests specifically protect active/parked work and tombstones and verify 500-record passes.
+- Node 22: 742 unit tests passed; all 21 cross-language integration cases passed. Type checks and zero-warning ESLint passed. Aiken: 85 checks passed; fresh blueprint and all private/non-null installed release parity passed.
+- Production build passed with dotenv files temporarily preserved/restored and only the two app variables; API deliberately unavailable at 127.0.0.1:9.
+- Actual compiled ten-item unsigned carts: same-policy 12,798,310 memory; ten-policy 14,988,100 memory against captured mainnet 16,500,000; CPU under 5.4B/10B; largest body 11,508/16,384 bytes. 32-byte names, ten sellers, royalties, collateral, final-body reevaluation and independent Go validation/test-only witnesses covered. Five-percent fixture memory reserve; live parameters/evaluation remain mandatory. No mainnet signing/submission.
+- Independent read-only candidate review completed. Confirmed three issues and corrected them: nested PayTag size (added shared actual SDK serialization vectors and exact boundary checks); price-update fillability (browser+Go regressions); undelivered signed submission recovery (single acquired ledger snapshot after TTL with all spending inputs unspent, plus exact-body retry). Focused review-fix checks passed; no second review cycle claimed.
+- Chromium responsive/full-flow suite is running. Production CSP-specific browser checks, final exact-revision repository security audit, remaining indexer scaling/reorg work, sitemap pagination, wallet restoration, shared signed-message/witness coverage and live rollout/restore/rollback verification remain open. No GKE workloads, secrets or installed manifests changed in this run.

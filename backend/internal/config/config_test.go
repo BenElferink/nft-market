@@ -77,8 +77,8 @@ func TestReleaseLoadingDoesNotEnableTradingAndRejectsMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, err := Load()
-	if err != nil || c.Public.Release == nil || c.Public.TradingAvailable {
-		t.Fatalf("release enabled trading before verification: %+v %v", c.Public, err)
+	if err == nil || c.Public.Release != nil || !strings.Contains(err.Error(), "not pinned") {
+		t.Fatalf("unreviewed release was accepted: %+v %v", c.Public, err)
 	}
 	r.Network = "preview"
 	data, _ = json.Marshal(r)

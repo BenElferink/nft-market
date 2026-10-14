@@ -8,6 +8,7 @@ on:
       - packages/types/**
       - packages/tx/**
       - packages/contracts/plutus.json
+      - packages/contracts/releases/**
       - backend/openapi.json
       - scripts/**
       - package.json
@@ -28,6 +29,7 @@ on:
       - packages/types/**
       - packages/tx/**
       - packages/contracts/plutus.json
+      - packages/contracts/releases/**
       - backend/openapi.json
       - scripts/**
       - package.json
@@ -66,7 +68,7 @@ jobs:
       - name: Generated API client matches backend/openapi.json
         run: |
           pnpm api:generate
-          git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts
+          git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts backend/registry/releases.json
       - name: No Mesh WASM in the lockfile
         run: node scripts/check-no-mesh.mjs
       - run: pnpm lint

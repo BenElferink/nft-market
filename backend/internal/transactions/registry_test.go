@@ -40,6 +40,7 @@ func mintOne(t *testing.T, policy, name string, quantity int64) map[cbor.ByteStr
 
 func newRegistryFixture(t *testing.T, action string) *registryFixture {
 	f := newFixture(t)
+	f.provider.rows = f.provider.rows[:1]
 	f.service.Release.ServiceAddress = f.wallet
 	f.provider.rows[0].Assets = nil
 	funding := f.provider.rows[0]

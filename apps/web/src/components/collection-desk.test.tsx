@@ -227,7 +227,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳33.25");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳4");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳6");
   });
 
   it("lets a wallet that holds an unlisted policy NFT fill a collection bid after a buy", async () => {

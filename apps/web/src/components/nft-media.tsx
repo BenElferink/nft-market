@@ -225,7 +225,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage thumbnail={variant === "thumb" && !controls} src={src} alt={name} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={src} alt={name} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

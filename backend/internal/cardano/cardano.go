@@ -215,12 +215,16 @@ func (u UTxO) Quantity(unit string) *big.Int {
 	return new(big.Int)
 }
 func IsNFT(unit, quantity string) bool {
-	return Unit.MatchString(unit) && quantity == "1" && !strings.HasPrefix(strings.ToLower(unit[56:]), "000643b0")
+	if !Unit.MatchString(unit) || quantity != "1" {
+		return false
+	}
+	name := strings.ToLower(unit[56:])
+	return !strings.HasPrefix(name, "000643b0") && !strings.HasPrefix(name, "0014df10") && !strings.HasPrefix(name, "001bc280")
 }
 func DisplayName(name, fallback string) string {
 	payload := strings.ToLower(strings.TrimSpace(name))
 	if len(payload) >= 8 {
-		for _, label := range []string{"000643b0", "000de140", "0014df10"} {
+		for _, label := range []string{"000643b0", "000de140", "0014df10", "001bc280"} {
 			if strings.HasPrefix(payload, label) {
 				payload = payload[8:]
 				break
@@ -314,6 +318,7 @@ func option(v any) (string, bool) {
 type Ask struct {
 	Seller, Stake, Policy, Name string
 	Price                       *big.Int
+	MaxRoyaltyBPS               *big.Int
 	Continuation                *Ref
 }
 
@@ -328,12 +333,16 @@ func DecodePayTag(raw any) (*PayTag, error) {
 		return nil, err
 	}
 	i, f, ok := Constr(v)
-	if !ok || i != 0 || len(f) != 3 {
+	if !ok || i != 0 || len(f) != 2 {
 		return nil, errors.New("invalid payment tag")
 	}
-	hash := hexField(f[0], 32)
-	index := integer(f[1])
-	role, fields, ok := Constr(f[2])
+	reference, parts, ok := Constr(f[0])
+	if !ok || reference != 0 || len(parts) != 2 {
+		return nil, errors.New("invalid payment reference")
+	}
+	hash := hexField(parts[0], 32)
+	index := integer(parts[1])
+	role, fields, ok := Constr(f[1])
 	if hash == "" || index == nil || !index.IsUint64() || index.Uint64() > 65535 || !ok || len(fields) != 0 || role > 5 {
 		return nil, errors.New("invalid payment tag fields")
 	}
@@ -346,10 +355,14 @@ func DecodeAsk(raw any) (*Ask, error) {
 		return nil, e
 	}
 	i, f, ok := Constr(v)
-	if !ok || i != 0 || len(f) != 6 {
+	if !ok || i != 0 || len(f) != 7 {
 		return nil, errors.New("invalid Ask datum")
 	}
 	a := &Ask{Seller: hexField(f[0], 28), Policy: hexField(f[1], 28), Name: hexField(f[2], -1), Price: integer(f[3])}
+	a.MaxRoyaltyBPS = integer(f[6])
+	if a.MaxRoyaltyBPS == nil || a.MaxRoyaltyBPS.Sign() < 0 || a.MaxRoyaltyBPS.Cmp(big.NewInt(2500)) > 0 {
+		return nil, errors.New("invalid seller royalty ceiling")
+	}
 	a.Stake, ok = option(f[4])
 	if !ok || a.Seller == "" || a.Policy == "" || a.Name == "" || len(a.Name) > 64 || a.Price == nil || a.Price.Sign() <= 0 {
 		return nil, errors.New("invalid Ask fields")
@@ -448,7 +461,7 @@ func DecodeRegistry(raw any) (*Registry, error) {
 	}
 	r := &Registry{Policy: hexField(f[0], 28), Owner: hexField(f[1], 28), MetadataHash: hexField(f[3], 32)}
 	n := integer(f[2])
-	if n == nil || !n.IsInt64() || n.Sign() < 0 || n.Int64() > 10000 || r.Policy == "" || r.Owner == "" || r.MetadataHash == "" {
+	if n == nil || !n.IsInt64() || n.Sign() < 0 || n.Int64() > 2500 || r.Policy == "" || r.Owner == "" || r.MetadataHash == "" {
 		return nil, errors.New("invalid Registry fields")
 	}
 	r.RoyaltyBPS = n.Int64()
