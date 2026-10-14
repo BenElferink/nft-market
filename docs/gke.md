@@ -86,6 +86,22 @@ Rollback deploys a previously recorded digest only when the installed schema che
 
 Leave `CONTRACT_RELEASE` unset while collecting external venue and catalog data. Kupo's bounded checkpoints or matches at known current JPG addresses must intersect verified Ogmios mainnet points before workers start. Missing or wrong-network proof blocks workers. The absence of an Aggro release does not block this external backfill, but `/config` reports trading unavailable.
 
+Mainnet native-asset discovery authenticates the last Allegra point (height
+5,406,746 / slot 23,068,793) before starting Mary, the first era with native
+tokens. An existing pre-Mary cursor may advance across this empty prefix in
+the same fenced transaction as normal discovery. Later saved points resume
+normally; preview/preprod retain origin discovery. This is a public historical
+chain checkpoint, independent of the marketplace contract seed. Mint/burn and
+CIP-68 refreshes, worker counts, 48-unit pull budget, stability lag and immediate
+continuation remain unchanged. A failed intersection or unexpected rollback
+commits nothing; this optimization is never used to rewind or repair a fork.
+
+The optional test `TestReadOnlyMainnetNativeAssetStart` requires
+`NFT_MARKET_MAINNET_PROVIDER_QA=true` plus private backend `OGMIOS_URL` and
+`OGMIOS_API_KEY`. It checks genesis identity, the intersection and the first Mary
+successor without changing a database or submitting a transaction. Parse local
+env files as literal data when supplying these values; never shell-source them.
+
 After the operator freezes the real seed and Aiken release, publish a new image/record with:
 
 ```bash

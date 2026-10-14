@@ -31,10 +31,11 @@ type Venue struct {
 	Address string `json:"address"`
 }
 type Engine struct {
-	DB       *store.DB
-	Provider *provider.Client
-	Queue    queue.Queue
-	Venues   []Venue
+	mintStart *Block
+	DB        *store.DB
+	Provider  *provider.Client
+	Queue     queue.Queue
+	Venues    []Venue
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -98,6 +99,9 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	}
 	if err := e.Provider.Verify(ctx, e.ProofAddresses()); err != nil {
 		return err
+	}
+	if pipeline == "chain" {
+		e.mintStart = nativeAssetStart(e.Provider.Config.Public.Network)
 	}
 	if err := e.Kick(ctx, pipeline); err != nil {
 		return err
@@ -406,6 +410,14 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	if height >= 0 && !cardano.Hash.MatchString(hash) {
 		return errors.New("saved chain checkpoint is unreadable")
 	}
+	// A saved pre-Mary cursor has not crossed any native-asset history. Move
+	// forward only through that provably empty prefix. Later saved points,
+	// rollbacks and every non-mainnet network use the normal resume path.
+	var bootstrap *Block
+	if e.mintStart != nil && height < e.mintStart.Height && slot <= e.mintStart.Slot {
+		bootstrap = e.mintStart
+		height, slot, hash = bootstrap.Height, bootstrap.Slot, bootstrap.Hash
+	}
 	s, err := e.Provider.Connect(ctx)
 	if err != nil {
 		return err
@@ -423,6 +435,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		return errors.New("saved chain intersection is unavailable")
 	}
 	blocks := []Block{}
+	if bootstrap != nil {
+		intersection := mapOf(r["intersection"])
+		if store.Number(intersection, "slot") != bootstrap.Slot || store.String(intersection, "id") != bootstrap.Hash {
+			return errors.New("native-asset start checkpoint was not authenticated")
+		}
+		blocks = append(blocks, *bootstrap)
+	}
 	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
 	queuedUnits := map[string]bool{}
 	deadline := time.Now().Add(90 * time.Second)
