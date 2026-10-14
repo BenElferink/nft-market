@@ -35,6 +35,12 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--platforms") + 1], "linux/arm64,linux/amd64")
         self.assertEqual(argv[argv.index("--registry") + 1], "us-central1-docker.pkg.dev/ben-gcloud/nft-market")
 
+    def test_replay_id_and_coverage_slot_are_literal_independent_arguments(self):
+        result = subprocess.run(["make", "--no-print-directory", "--dry-run", "replay-verify", "VERSION=v1.2.3", "REPLAY_ID=oct14recovery", "REPLAY_SLOT=180000000"], cwd=ROOT, text=True, capture_output=True, check=True)
+        argv=shlex.split(result.stdout.strip())
+        self.assertEqual(argv[argv.index('--replay-id')+1],'oct14recovery')
+        self.assertEqual(argv[argv.index('--replay-slot')+1],'180000000')
+
 
 if __name__ == "__main__":
     unittest.main()

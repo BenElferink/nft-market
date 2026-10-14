@@ -69,10 +69,10 @@ Go tests include real PostgreSQL claim races, expired/duplicate workers, crash/r
 The retained 2160-slot delay is not a promise of immunity to Cardano rollbacks.
 Unexpected rollbacks discard the entire uncommitted pull and fail for operator
 review. Pause indexers, preserve cursor/window/failure evidence and verify provider
-chain points before resuming. If the saved point no longer intersects, recover into
-an isolated database from a verified backup or run a reviewed fresh replay, then
-validate books, sales, activity, tombstones and collection aggregates before a
-service cutover. Rewinding only `block_cursors` leaves derived history inconsistent.
+chain points before resuming. If the saved point no longer intersects, use the
+[verified isolated replay and operator cutover](indexer-recovery.md) workflow to
+rebuild books, sales, activity, tombstones and collection aggregates together.
+Rewinding only `block_cursors` leaves derived history inconsistent.
 Never erase production progress to make a worker green.
 
 Inspect unresolved `queue_failures` (including `parked_at`) and
@@ -81,5 +81,6 @@ before an explicit signed resync or reviewed queue retry. Automatic caps do not
 mean successful completion. Completed operational jobs and receipts retain
 14 days of history. Maintenance removes at most 500 jobs/receipts and examines
 eight closed windows per pass, preserving active/parked work, chain data and
-consumption tombstones. Automatic coherent deep-reorg recovery remains a separate
-gate; the authenticated Mary bootstrap is never used to rewind a fork.
+consumption tombstones. Deep-reorg recovery requires a verified isolated replay
+and explicit operator cutover; it never performs automatic undo in production.
+The authenticated Mary bootstrap is never used to rewind a fork.

@@ -401,7 +401,9 @@ def bootstrap(a):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('--replay-id',default='')
+    parser.add_argument('--replay-slot',default='')
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
@@ -461,13 +463,21 @@ def main():
         if embedded_checksums()!=before: raise ValueError('Migration sources changed during image build; publish a new version from a stable tree')
         if backend_source_checksums()!=source: raise ValueError('Backend sources changed during image build; publish a new version from a stable tree')
         record={k:getattr(a,k) for k in ['version','project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
-        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release)
+        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release,operatorCommands=['replay-check'])
         path=release_file(a);path.parent.mkdir(parents=True,exist_ok=True)
         if path.exists() and json.loads(path.read_text())!=record: raise ValueError('Immutable release record already exists')
         path.write_text(json.dumps(record,indent=2)+'\n');print('Published immutable release record '+str(path.relative_to(ROOT)))
-    elif c=='secrets': secret(a)
-    elif c in ['deploy','deploy-api','deploy-indexers','rollback']:
+    elif c.startswith('replay-'):
+        import replay
         verify_context(a);record=image_reference(a)
+        replay.execute(sys.modules[__name__],a,record)
+    elif c=='secrets':
+        import replay
+        verify_context(a);replay.guard(sys.modules[__name__],a);secret(a)
+    elif c in ['deploy','deploy-api','deploy-indexers','rollback']:
+        import replay
+        verify_context(a);record=image_reference(a)
+        replay.guard(sys.modules[__name__],a)
         if c=='deploy':
             secret(a)
             apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap'])

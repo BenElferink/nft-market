@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -31,7 +32,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check")
+		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -91,6 +92,21 @@ func run() error {
 		return err
 	}
 	switch command {
+	case "replay-check":
+		if len(os.Args) != 3 {
+			return errors.New("replay-check requires a minimum coverage slot")
+		}
+		floor, err := strconv.ParseInt(os.Args[2], 10, 64)
+		if err != nil || floor < 1 {
+			return errors.New("invalid replay coverage slot")
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		result, err := engine.ReplayCheck(checkCtx, floor)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	case "chain-indexer":
 		return engine.Run(ctx, "chain")
 	case "market-indexer":

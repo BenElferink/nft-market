@@ -82,6 +82,11 @@ make rollback VERSION=v0.0.9
 
 Rollback deploys a previously recorded digest only when the installed schema checksums exactly match the release's migrations. It does not reverse SQL or delete indexed data. After additive schema changes, older images require an explicitly established compatibility release; an unknown migration set fails closed.
 
+For a confirmed deep rollback, use [isolated replay recovery](indexer-recovery.md).
+Its separate start/verify/cutover commands enter maintenance, preserve the original
+database and require fresh restore proof before resuming. They are not routine
+health checks or replacements for normal image rollback.
+
 ## Contract release and early backfill
 
 Leave `CONTRACT_RELEASE` unset while collecting external venue and catalog data. Kupo's bounded checkpoints or matches at known current JPG addresses must intersect verified Ogmios mainnet points before workers start. Missing or wrong-network proof blocks workers. The absence of an Aggro release does not block this external backfill, but `/config` reports trading unavailable.
