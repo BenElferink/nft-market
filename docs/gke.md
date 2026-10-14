@@ -88,7 +88,10 @@ verify the target against representative blocks from that provider. An indexer
 that rejects Ogmios 7's omitted empty `outputs` cannot resume those transactions,
 even with identical SQL. The captured regression fixture is exercised by
 `go test ./internal/indexer -run TestHistoryRealMainnetOmittedOutputs` from
-`backend`; run it against the target source before selecting its image.
+`backend`. Include the current test and its
+`backend/testdata/parity/mainnet-mary-empty-outputs.json` fixture in an isolated
+checkout of the target source before running it. A missing test or Go's
+`[no tests to run]` result does not establish compatibility.
 
 For a confirmed deep rollback, use [isolated replay recovery](indexer-recovery.md).
 Its separate start/verify/cutover commands enter maintenance, preserve the original
