@@ -247,18 +247,39 @@ def migrate(a):
     print('Migrations completed: '+name)
 
 
+def migration_checksums(a,cluster='aggro-pg'):
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+cluster+',cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Database primary unavailable')
+    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))
+    rows=[line.split('\t',1) for line in result.stdout.splitlines()]
+    if not rows or any(len(row)!=2 or not all(row) for row in rows): raise ValueError('Database migration ledger unavailable')
+    installed=dict(rows)
+    if len(installed)!=len(rows): raise ValueError('Database migration ledger has duplicate IDs')
+    return installed
+
+
+def schema_fingerprint(installed):
+    return digest(json.dumps(installed,sort_keys=True,separators=(',',':')))
+
+
+def restored_schema_fingerprint(a,cluster):
+    restored=migration_checksums(a,cluster)
+    current=migration_checksums(a)
+    if restored!=current: raise ValueError('Restored migration schema differs from the current primary; run a fresh restore-check')
+    return schema_fingerprint(current)
+
+
 def require_restore(a):
     proof=value(kc(a,'get','configmap','verified-restore','-n','postgres','-o','json'))['data']
     current=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
     if proof.get('sourceUID')!=current: raise ValueError('Restore verification belongs to another database; run make restore-check before backfill')
+    expected=schema_fingerprint(migration_checksums(a))
+    if proof.get('schemaSHA256')!=expected: raise ValueError('Restore verification does not cover the current migration schema; run make restore-check before backfill')
 
 
 def schema_compatible(a,record):
     # No SQL reversal. Require the exact migration set and checksums recorded for this image.
-    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
-    if len(pods)!=1: raise ValueError('Database primary unavailable')
-    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))
-    installed=dict(line.split('\t',1) for line in result.stdout.splitlines())
+    installed=migration_checksums(a)
     if set(installed)!=set(filename.removesuffix('.sql') for filename in record['migrations']): raise ValueError('Installed schema differs from this release; compatibility must be established before rollback')
     for filename,checksum in record['migrations'].items():
         migration=filename.removesuffix('.sql')
@@ -292,8 +313,9 @@ def restore_check(a):
     result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
     fields=result.split('|')
     if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed; recovery cluster retained')
+    fingerprint=restored_schema_fingerprint(a,name)
     source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
-    apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
+    apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'schemaSHA256':fingerprint,'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
     print('Restore verified; isolated recovery cluster retained for inspection: '+name)
 
 

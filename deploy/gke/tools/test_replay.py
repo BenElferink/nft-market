@@ -6,7 +6,7 @@ import subprocess
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit, urlunsplit
 
 import replay
@@ -59,6 +59,16 @@ class ReplayBoundaryTests(unittest.TestCase):
             with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, 'fenced'): replay.guard(self.op, self.a)
         self.op.run.return_value = SimpleNamespace(stdout='')
         replay.guard(self.op, self.a)
+
+    def test_replay_start_requires_restore_proof_before_fencing_or_start(self):
+        self.a.command='replay-start'
+        self.op.schema_compatible=Mock()
+        self.op.require_restore=Mock(side_effect=ValueError('stale schema proof'))
+        with patch.object(replay.Replay,'start') as start, self.assertRaisesRegex(ValueError,'stale schema proof'):
+            replay.execute(self.op,self.a,{'operatorCommands':['replay-check']})
+        start.assert_not_called()
+        self.op.run.assert_not_called()
+        self.op.value.assert_not_called()
 
     def test_resume_and_cutover_names_keep_archive_and_original_out_of_drop_operations(self):
         sql = replay.swap_sql('aggro_replay_qa123', 'aggro_archive_qa123', 123, 456)

@@ -290,12 +290,35 @@ class OperatorTests(unittest.TestCase):
 
     def test_restore_proof_must_match_current_database_uid(self):
         for source, accepted in [("current", True), ("other", False), (None, False)]:
-            with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source}}, {"metadata": {"uid": "current"}}]):
+            with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source,"schemaSHA256":operations.schema_fingerprint({'001_init':'checksum'})}}, {"metadata": {"uid": "current"}}]), patch.object(operations,'migration_checksums',return_value={'001_init':'checksum'}):
                 if accepted:
                     operations.require_restore(self.a)
                 else:
                     with self.assertRaises(ValueError):
                         operations.require_restore(self.a)
+
+    def test_same_database_restore_requires_current_schema_fingerprint(self):
+        original={'001_init':'old'}
+        changed={'001_init':'changed'}
+        for recorded, current, accepted in [(operations.schema_fingerprint(original),original,True),(None,original,False),('malformed',original,False),(operations.schema_fingerprint(original),changed,False),(operations.schema_fingerprint(original),{**original,'005_ogmios_history':'new'},False)]:
+            with self.subTest(recorded=recorded,current=current), patch.object(operations,'value',side_effect=[{'data':{'sourceUID':'current','schemaSHA256':recorded}},{'metadata':{'uid':'current'}}]), patch.object(operations,'migration_checksums',return_value=current):
+                if accepted: operations.require_restore(self.a)
+                else:
+                    with self.assertRaisesRegex(ValueError,'current migration schema'): operations.require_restore(self.a)
+
+    def test_restored_schema_requires_exact_ids_and_checksums(self):
+        current={'001_init':'first','005_ogmios_history':'second'}
+        for restored,accepted in [(current,True),({'001_init':'first','004_other':'second'},False),({'001_init':'changed','005_ogmios_history':'second'},False),({'001_init':'first'},False)]:
+            with self.subTest(restored=restored), patch.object(operations,'migration_checksums',side_effect=[restored,current]) as checks:
+                if accepted: self.assertEqual(operations.restored_schema_fingerprint(self.a,'recovery'),operations.schema_fingerprint(current))
+                else:
+                    with self.assertRaisesRegex(ValueError,'Restored migration schema differs'): operations.restored_schema_fingerprint(self.a,'recovery')
+                self.assertEqual([call.args for call in checks.call_args_list],[(self.a,'recovery'),(self.a,)])
+
+    def test_restore_schema_mismatch_never_publishes_verified_marker(self):
+        with patch.object(operations,'verify_context'), patch.object(operations,'backup_check',return_value='completed-backup'), patch.object(operations,'run',return_value=result('16|5|10|4')), patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'recovery-1'}}]}), patch.object(operations,'restored_schema_fingerprint',side_effect=ValueError('Restored migration schema differs')), patch.object(operations,'apply') as apply, self.assertRaisesRegex(ValueError,'Restored migration schema differs'):
+            operations.restore_check(self.a)
+        self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
     def test_backup_phase_completion_failure_and_timeout(self):
         for phases, accepted in [(["running", "completed"], True), (["failed"], False)]:
@@ -315,7 +338,7 @@ class OperatorTests(unittest.TestCase):
             return result("16|1|10|4" if "psql" in argv else "")
         def apply(a, values, **kwargs):
             events.append(("apply", values))
-        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations,'restored_schema_fingerprint',return_value='schema-proof'), patch.object(operations.time, "time", return_value=123), patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
             operations.restore_check(self.a)
         binding = events[0][1]
         self.assertIn("aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com", binding)
@@ -325,6 +348,7 @@ class OperatorTests(unittest.TestCase):
         proof = events[-1][1][0]
         self.assertEqual(proof["data"]["sourceUID"], "primary-uid")
         self.assertEqual(proof["data"]["backup"], "completed-backup")
+        self.assertEqual(proof['data']['schemaSHA256'],'schema-proof')
 
     def test_failed_restore_does_not_issue_verified_marker(self):
         for response in ["15|1|10|4", "16|0|10|4", "malformed"]:
@@ -387,17 +411,18 @@ class OperatorTests(unittest.TestCase):
                 self.assertNotIn("secret", events)
                 self.assertTrue(any(obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "contract-release" for obj in applied))
 
-    def test_rejected_rollback_never_mutates_cluster_config_or_workloads(self):
-        for gate in ["schema_compatible", "require_restore"]:
-            with self.subTest(gate=gate):
-                events = []
-                self.deploy_mocks(events, reject=gate)
-                with self.assertRaises(ValueError):
-                    self.invoke("rollback")
-                self.assertFalse(any(isinstance(event, tuple) for event in events), "rollback mutated Kubernetes before compatibility/restore gates")
-                self.assertNotIn("ca_config", events)
-                self.assertNotIn("migrate", events)
-                self.assertNotIn("secret", events)
+    def test_rejected_release_never_mutates_cluster_config_or_workloads(self):
+        for command in ['rollback','deploy-indexers']:
+            for gate in ["schema_compatible", "require_restore"]:
+                with self.subTest(gate=gate):
+                    events = []
+                    self.deploy_mocks(events, reject=gate)
+                    with self.assertRaises(ValueError):
+                        self.invoke(command)
+                    self.assertFalse(any(isinstance(event, tuple) for event in events), "release mutated Kubernetes before compatibility/restore gates")
+                    self.assertNotIn("ca_config", events)
+                    self.assertNotIn("migrate", events)
+                    self.assertNotIn("secret", events)
 
     def test_private_network_nat_and_readonly_restore_bucket_iam_precede_install(self):
         def execute(argv, **kwargs):
