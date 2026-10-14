@@ -32,6 +32,7 @@ test("production CSP permits hydration/theme/navigation and rejects untrusted sc
   // Rewrite only this test document to model parser-inserted, nonce-less HTML.
   // DevTools-evaluated JavaScript is privileged and is not that attack surface.
   await page.route(url => url.pathname === "/", async route => {
+    if (route.request().resourceType() !== "document") return route.continue();
     const original = await route.fetch();
     const html = await original.text();
     await route.fulfill({ response: original, body: html.replace("<head>", "<head><script>window.untrustedScriptRan = true</script>") });
@@ -39,6 +40,7 @@ test("production CSP permits hydration/theme/navigation and rejects untrusted sc
   await page.goto("/", { waitUntil: "domcontentloaded" });
   expect(await page.evaluate(() => Boolean((window as unknown as { untrustedScriptRan?: boolean }).untrustedScriptRan))).toBe(false);
   await expect.poll(() => page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations)).toContain("script-src-elem");
+  await page.unrouteAll({ behavior: "wait" });
   const fresh = await request.get("/");
   expect(fresh.headers()["content-security-policy"]).not.toContain(`'nonce-${nonce}'`);
 });

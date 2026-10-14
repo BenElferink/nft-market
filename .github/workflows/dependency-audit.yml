@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   pnpm-audit:
-    name: pnpm audit --prod
+    name: pnpm audit (production + tools)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,3 +44,8 @@ jobs:
         with:
           node-version: 22
       - run: pnpm audit --prod
+      # No patched braces version exists. Its only remaining path is the Next
+      # lint plugin's trusted rootDir settings, outside the application runtime.
+      # Production remains unexcepted above; all other tooling advisories fail.
+      # Rationale/recheck instructions: docs/dependency-advisories.md.
+      - run: pnpm audit --ignore CVE-2026-93687

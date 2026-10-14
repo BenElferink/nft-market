@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { FocusScope } from "@radix-ui/react-focus-scope";
 import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
 import type { SortDir } from "@/lib/catalog-sort";
 
@@ -198,36 +199,39 @@ export function ToolSelect({
       </button>
       {open && place
         ? createPortal(
-            <ul
-              ref={menuRef}
-              id={menuId}
-              role="listbox"
-              aria-label={label}
-              data-testid={testId ? `${testId}-menu` : undefined}
-              className="glass-strong animate-pop tool-select-menu"
-              style={{
-                top: place.top,
-                bottom: place.bottom,
-                left: place.left,
-                minWidth: place.minWidth,
-                maxHeight: place.maxHeight,
-              }}
-              onKeyDown={onMenuKeyDown}
-            >
-              {options.map((option) => (
-                <li key={`${option.label}:${option.value}`} role="none">
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={option.value === value}
-                    className="tool-select-option"
-                    onClick={() => choose(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                </li>
-              ))}
-            </ul>,
+            <FocusScope asChild trapped loop>
+              <ul
+                ref={menuRef}
+                id={menuId}
+                role="listbox"
+                aria-label={label}
+                data-testid={testId ? `${testId}-menu` : undefined}
+                className="glass-strong animate-pop tool-select-menu"
+                style={{
+                  pointerEvents: "auto",
+                  top: place.top,
+                  bottom: place.bottom,
+                  left: place.left,
+                  minWidth: place.minWidth,
+                  maxHeight: place.maxHeight,
+                }}
+                onKeyDown={onMenuKeyDown}
+              >
+                {options.map((option) => (
+                  <li key={`${option.label}:${option.value}`} role="none">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={option.value === value}
+                      className="tool-select-option"
+                      onClick={() => choose(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </FocusScope>,
             document.body,
           )
         : null}

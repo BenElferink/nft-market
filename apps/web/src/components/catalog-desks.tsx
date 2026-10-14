@@ -291,9 +291,8 @@ export function AssetExplorer({
 
   function setTrait(trait: string, value: string) {
     setTraits((current) => {
-      const next = { ...current };
+      const next = { ...current, [trait]: value };
       if (!value) delete next[trait];
-      else next[trait] = value;
       return next;
     });
   }
@@ -347,7 +346,7 @@ export function AssetExplorer({
                   key={facet.trait}
                   label={facet.trait}
                   stacked
-                  value={traits[facet.trait] ?? ""}
+                  value={Object.hasOwn(traits, facet.trait) ? traits[facet.trait] : ""}
                   onChange={(value) => setTrait(facet.trait, value)}
                   options={[{ value: "", label: "All" }, ...facet.values.map((value) => ({ value, label: value }))]}
                   testId={`asset-trait-${facet.trait}`}

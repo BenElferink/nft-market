@@ -26,6 +26,15 @@ let failures = [];
 const nft = row => row.asset.quantity === "1" && !row.asset.assetName.startsWith("000643b0");
 const listed = row => row.priceLovelace !== "0" && Boolean(row.seller);
 const missing = { catalog: { listings: [], offers: [], collections: [], sales: [] }, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
+// Isolated read-only fixture: hostile metadata keys must remain ordinary labels.
+const traitPolicy = "f".repeat(54) + "42";
+const traitCollection = { ...catalog.collections[0], policyId: traitPolicy, title: "Metadata traits", nftCount: 2, assetCount: 2 };
+const traitListings = catalog.listings.slice(0, 2).map((row, index) => ({
+  ...row, id: `trait-fixture-${index}`, collectionPolicyId: traitPolicy,
+  name: index ? "Trait Scout" : "Trait Captain",
+  asset: { ...row.asset, policyId: traitPolicy, unit: traitPolicy + row.asset.assetName },
+  traits: ["__proto__", "constructor", "toString"].map(trait => ({ trait, value: index ? "Scout" : "Captain" })),
+}));
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -75,11 +84,11 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { collections: catalog.collections.filter(row => input.policyIds?.includes(row.policyId)) });
     }
     if (parts[0] === "collections" && parts[1] === "cardano" && req.method === "GET") {
-      const collection = catalog.collections.find(row => row.policyId === parts[2]);
+      const collection = parts[2] === traitPolicy ? traitCollection : catalog.collections.find(row => row.policyId === parts[2]);
       if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
-        const rows = catalog.listings.filter(row => row.collectionPolicyId === parts[2]).filter(nft);
+        const rows = (parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
         const offers = catalog.offers.filter(row => row.policyId === parts[2]);
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);

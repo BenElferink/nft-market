@@ -29,7 +29,7 @@ Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is 
 
 ## Development and verification
 
-Use Node 22, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
+Use Node 22.22.1 or a later Node 22 release, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -60,7 +60,7 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 | `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build with the two variables, `test:e2e` |
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
-| `dependency-audit.yml` | `pnpm audit --prod` on dependency changes and daily |
+| `dependency-audit.yml` | Production and tooling audits on dependency changes and daily; [one unfixed lint-only advisory](docs/dependency-advisories.md) is tracked explicitly |
 
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 
