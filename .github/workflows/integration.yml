@@ -11,6 +11,9 @@ on:
       - packages/**
       - package.json
       - pnpm-lock.yaml
+      - scripts/**
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.go-api.config.ts
@@ -24,6 +27,9 @@ on:
       - packages/**
       - package.json
       - pnpm-lock.yaml
+      - scripts/**
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.go-api.config.ts

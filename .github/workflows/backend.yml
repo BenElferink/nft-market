@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - backend/**
+      - packages/tx/test-fixtures/**
       - .github/workflows/backend.yml
   push:
     branches: [main]
     paths:
       - backend/**
+      - packages/tx/test-fixtures/**
       - .github/workflows/backend.yml
   workflow_dispatch:
 

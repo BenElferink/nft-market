@@ -19,9 +19,11 @@
     "./public-provider": "./src/public-provider.ts"
   },
   "dependencies": {
+    "@aggro/api": "workspace:*",
     "@aggro/types": "workspace:*",
-    "@evolution-sdk/evolution": "^0.5.13",
-    "@aggro/api": "workspace:*"
+    "@evolution-sdk/evolution": "^0.5.13"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "tsx": "4.23.15"
+  }
 }

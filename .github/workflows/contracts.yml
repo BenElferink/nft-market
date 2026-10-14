@@ -4,9 +4,11 @@ on:
   pull_request:
     paths:
       - packages/contracts/**
-      - packages/tx/src/release-cli.ts
-      - packages/tx/src/script-parity-cli.ts
-      - packages/tx/test-fixtures/**
+      - packages/tx/**
+      - packages/types/**
+      - package.json
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - pnpm-lock.yaml
       - .github/actions/setup-pnpm/**
       - .github/workflows/contracts.yml
@@ -14,9 +16,11 @@ on:
     branches: [main]
     paths:
       - packages/contracts/**
-      - packages/tx/src/release-cli.ts
-      - packages/tx/src/script-parity-cli.ts
-      - packages/tx/test-fixtures/**
+      - packages/tx/**
+      - packages/types/**
+      - package.json
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - pnpm-lock.yaml
       - .github/actions/setup-pnpm/**
       - .github/workflows/contracts.yml
