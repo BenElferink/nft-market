@@ -51,7 +51,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const network = options.network as NetworkId;
   if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --output packages/contracts/releases/mainnet.json");
   const release = compileRelease(network, options.seed, options.id);
-  const output = resolve(options.output);
+  // pnpm's filtered exec runs from packages/tx; documented outputs are repo-relative.
+  const output = resolve(dirname(fileURLToPath(import.meta.url)), "../../..", options.output);
   if (existsSync(output)) {
     const previous = JSON.parse(readFileSync(output, "utf8"));
     if (previous !== null && JSON.stringify(previous) !== JSON.stringify(release)) throw new Error("An immutable release already exists at this path; choose a new versioned path.");
