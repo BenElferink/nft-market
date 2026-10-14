@@ -227,8 +227,8 @@ test("listing opens on the asset route", async ({ page }) => {
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳83.6");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳2");
   await expect(page.getByTestId("tx-confirm")).toBeVisible();
-  await page.getByTestId("tx-confirm").click();
-  await expect(page.getByTestId("wallet-modal")).toBeVisible();
+  await expect(page.getByTestId("tx-confirm")).toBeDisabled();
+  await expect(page.getByTestId("tx-confirm-error")).toContainText("contract release is being prepared");
   await openMarket(page, assetPath(UNIT_BRAVO));
   await expect(page.getByRole("heading", { name: "Bravo" })).toBeVisible();
   const bravoVenue = page.getByTestId("asset-listing").getByTestId("venue-badge");

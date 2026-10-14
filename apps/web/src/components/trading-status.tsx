@@ -35,5 +35,5 @@ export function TradingStatusProvider({ children }: { children: ReactNode }) {
 
 export function TradingStatus() {
   const message = useTradingUnavailable();
-  return message ? <p role="status" data-testid="trading-status" className="mb-5 rounded-2xl border border-border bg-surface p-3 text-sm text-muted">{message}</p> : null;
+  return message ? <p role="status" data-testid="trading-status" className="mb-5 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning">{message}</p> : null;
 }

@@ -54,6 +54,7 @@ describe("painted design tokens", () => {
     expect(root["up-ink"]).toBe("#ffffff");
     expect(root["down-ink"]).toBe("#ffffff");
     expect(root.danger).toBe("#e11d48");
+    expect(root.warning).toBe("#b45309");
     expect(root["midnight-blob"]).toBe("#000000");
     expect(root["midnight-blob"]).not.toBe(BRAND_CARDANO);
   });
@@ -69,6 +70,7 @@ describe("painted design tokens", () => {
     expect(dark["midnight-blob"]).toBe("#ffffff");
     expect(dark["midnight-ink"]).toBe("#07060b");
     expect(dark.danger).toBe("#fb7185");
+    expect(dark.warning).toBe("#fbbf24");
     expect(dark.up).toBe("#34d399");
     expect(dark["up-ink"]).toBe("#062418");
     expect(dark.down).toBe("#f0a8c0");

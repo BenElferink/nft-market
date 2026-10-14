@@ -36,20 +36,29 @@ func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) err
 		return errMarketDatumUnavailable
 	}
 	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
-		outref := w.Match.UTxO().Ref.String()
-		now := time.Now().UnixMilli()
-		_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_datum',$2,$3,'market_datum_unavailable',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET retryable=true,resolved_at=NULL,last_failed_at=EXCLUDED.last_failed_at`, "market-datum:"+outref, outref, w.Address, now, store.JSON(store.Document{"outref": outref, "datumHash": w.Match.DatumHash}))
-		if err != nil {
-			return err
-		}
-		retry := w
-		retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
-		retry.Epoch = 0
-		if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, 1800); err != nil {
+		if err := e.enqueueMarketDatum(ctx, tx, w); err != nil {
 			return err
 		}
 		return e.completeMarket(ctx, tx, w)
 	})
+}
+
+// enqueueMarketDatum does not complete the caller: a spend may detach many
+// produced outputs and complete its one parent item atomically.
+func (e *Engine) enqueueMarketDatum(ctx context.Context, tx pgx.Tx, w Work) error {
+	outref := w.Match.UTxO().Ref.String()
+	now := time.Now().UnixMilli()
+	_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_datum',$2,$3,'market_datum_unavailable',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET retryable=true,resolved_at=NULL,last_failed_at=EXCLUDED.last_failed_at`, "market-datum:"+outref, outref, w.Address, now, store.JSON(store.Document{"outref": outref, "datumHash": w.Match.DatumHash}))
+	if err != nil {
+		return err
+	}
+	retry := w
+	retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
+	retry.Epoch = 0
+	if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, 1800); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (e *Engine) rejectRegistryOutput(ctx context.Context, j *queue.Job, w Work) error {

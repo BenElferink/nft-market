@@ -1,3 +1,9 @@
+/**
+ * Flip to true when the marketplace is actually live.
+ * Wallet buttons in the connect drawer stay disabled until then.
+ */
+export const MARKET_IS_LIVE = false;
+
 /** 1 ADA in lovelace. */
 export const LOVELACE_PER_ADA = 1_000_000n;
 

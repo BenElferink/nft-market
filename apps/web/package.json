@@ -8,7 +8,7 @@
     "build": "node -e \"require('fs').rmSync('.next/dev',{recursive:true,force:true})\" && next build",
     "start": "next start",
     "lint": "eslint --max-warnings=0",
-    "test:e2e": "playwright test"
+    "test:e2e": "pnpm -w test:e2e"
   },
   "dependencies": {
     "@ada-anvil/weld": "^0.7.0",

@@ -34,7 +34,8 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 	if mapOf(collection["catalogWindow"]) != nil {
 		return e.Queue.Commit(ctx, j, func(pgx.Tx) error { return nil })
 	}
-	start := max(1, store.Number(collection, "catalogCursorSlot"))
+	snapshotCursor := store.Number(collection, "catalogCursorSlot")
+	start := max(1, snapshotCursor)
 	if w.Start > 0 {
 		start = w.Start
 	}
@@ -42,12 +43,20 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 	if err != nil {
 		return err
 	}
-	end := min(start+WindowSpan, tip-StabilitySlots)
+	point, err := e.Provider.IndexedPoint(ctx, []string{w.Policy + ".*"})
+	if err != nil {
+		return err
+	}
+	indexed := point.Slot
+	end := min(start+WindowSpan, tip-StabilitySlots, indexed)
 	if w.End > start {
 		end = min(end, w.End)
 	}
 	if end <= start {
-		live, err := e.livePolicyUnits(ctx, w.Policy, tip)
+		if indexed < tip-StabilitySlots {
+			return provider.ErrIndexBehind
+		}
+		live, err := e.livePolicyUnits(ctx, w.Policy, point)
 		if err != nil {
 			return err
 		}
@@ -64,11 +73,11 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 			}
 		}
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
-			var current int64
-			if err := tx.QueryRow(ctx, `SELECT COALESCE(catalog_epoch,0) FROM collections WHERE policy_id=$1 AND chain='cardano' FOR UPDATE`, w.Policy).Scan(&current); err != nil {
+			current, err := policySnapshotCurrent(ctx, tx, w.Policy, epoch, snapshotCursor)
+			if err != nil {
 				return err
 			}
-			if current != epoch {
+			if !current {
 				return nil
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND policy_id=$1 AND NOT(unit=ANY($2::text[]))`, w.Policy, live); err != nil {
@@ -94,16 +103,23 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 	}
 	var rows []provider.Match
 	for {
-		rows, err = e.Provider.Matches(ctx, w.Policy+".*", url.Values{"created_after": {strconv.FormatInt(start, 10)}, "created_before": {strconv.FormatInt(end, 10)}})
+		rows, err = e.Provider.MatchesThrough(ctx, w.Policy+".*", url.Values{"created_after": {strconv.FormatInt(start, 10)}, "created_before": {strconv.FormatInt(end, 10)}}, end)
 		if err == nil {
 			break
+		}
+		if !errors.Is(err, provider.ErrMatchOverflow) {
+			return err
 		}
 		narrow, ok := Narrow(start, end)
 		if !ok {
 			return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+				current, err := policySnapshotCurrent(ctx, tx, w.Policy, epoch, snapshotCursor)
+				if err != nil || !current {
+					return err
+				}
 				id := windowID("gap", w.Policy, start, end, epoch)
 				body := store.Document{"policyId": w.Policy, "pipeline": "chain", "entityType": "policy_window", "reason": "policy_window_parked", "retryable": true, "window": store.Document{"createdAfter": start, "createdBefore": end}, "epoch": epoch}
-				_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,policy_id,retryable,reason,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','chain','policy_window',$1,$2,true,'policy_window_parked',1,$3,$3,$4::jsonb) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,body=EXCLUDED.body`, id, w.Policy, time.Now().UnixMilli(), store.JSON(body))
+				_, err = tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,policy_id,retryable,reason,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','chain','policy_window',$1,$2,true,'policy_window_parked',1,$3,$3,$4::jsonb) ON CONFLICT(id) DO UPDATE SET attempts=index_sync_failures.attempts+1,last_failed_at=EXCLUDED.last_failed_at,body=EXCLUDED.body`, id, w.Policy, time.Now().UnixMilli(), store.JSON(body))
 				if err != nil {
 					return err
 				}
@@ -133,12 +149,11 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 	}
 	window := windowID("policy", w.Policy, start, end, epoch)
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
-		var current int64
-		err := tx.QueryRow(ctx, `SELECT COALESCE(catalog_epoch,0) FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, w.Policy).Scan(&current)
+		current, err := policySnapshotCurrent(ctx, tx, w.Policy, epoch, snapshotCursor)
 		if err != nil {
 			return err
 		}
-		if current != epoch {
+		if !current {
 			return nil
 		}
 		body := Work{Kind: "policy-window", Policy: w.Policy, Epoch: epoch, Start: start, End: end, Window: window, GapID: w.GapID}
@@ -161,6 +176,14 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 		}
 		return nil
 	})
+}
+
+// Provider I/O is optimistic. Both window creation and tip pruning must still
+// own the exact cursor snapshot after acquiring the collection lock.
+func policySnapshotCurrent(ctx context.Context, tx pgx.Tx, policy string, epoch, cursor int64) (bool, error) {
+	var current bool
+	err := tx.QueryRow(ctx, `SELECT COALESCE(catalog_epoch,0)=$2 AND COALESCE(catalog_cursor_slot,0)=$3 AND catalog_window IS NULL FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy, epoch, cursor).Scan(&current)
+	return current, err
 }
 func (e *Engine) releasePolicy(ctx context.Context, tx pgx.Tx, policy string) error {
 	_, err := tx.Exec(ctx, `UPDATE policy_shards SET current_policy=NULL,lease_until=0,idle_until=$2 WHERE chain='cardano' AND current_policy=$1`, policy, time.Now().Add(time.Minute).UnixMilli())
@@ -289,8 +312,10 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 			if err = store.UpsertAsset(ctx, tx, asset); err != nil {
 				return err
 			}
-			if err = store.RefreshCollection(ctx, tx, w.Policy); err != nil {
-				return err
+			if w.Window == "" {
+				if err = store.RefreshCollection(ctx, tx, w.Policy); err != nil {
+					return err
+				}
 			}
 			_, err = tx.Exec(ctx, `UPDATE index_sync_failures SET resolved_at=$2,retryable=false WHERE chain='cardano' AND pipeline='chain' AND entity_key=$1`, w.Unit, time.Now().UnixMilli())
 			if err != nil {
@@ -312,6 +337,9 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 					return err
 				}
 				if current == w.Epoch {
+					if err = store.RefreshCollection(ctx, tx, w.Policy); err != nil {
+						return err
+					}
 					if parent.Kind == "policy-window" {
 						if err = e.finishPolicyWindow(ctx, tx, parent); err != nil {
 							return err
@@ -331,16 +359,17 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 
 // Partition large live sets by created slot if an upstream response exceeds the
 // bound. No partial set is ever used to prune the catalog.
-func (e *Engine) livePolicyUnits(ctx context.Context, policy string, tip int64) ([]string, error) {
+func (e *Engine) livePolicyUnits(ctx context.Context, policy string, point provider.Point) ([]string, error) {
+	tip := point.Slot
 	seen := map[string]bool{}
 	var fetch func(int64, int64) error
 	fetch = func(start, end int64) error {
-		rows, err := e.Provider.Matches(ctx, policy+".*", url.Values{"unspent": {""}, "created_after": {strconv.FormatInt(start, 10)}, "created_before": {strconv.FormatInt(end, 10)}})
+		rows, err := e.Provider.MatchesAt(ctx, policy+".*", url.Values{"unspent": {""}, "created_after": {strconv.FormatInt(start, 10)}, "created_before": {strconv.FormatInt(end, 10)}}, point)
 		if err != nil {
-			mid, ok := Narrow(start, end)
-			if !ok {
+			if !errors.Is(err, provider.ErrMatchOverflow) || end-start <= 1 {
 				return err
 			}
+			mid := start + (end-start)/2
 			if err = fetch(start, mid); err != nil {
 				return err
 			}

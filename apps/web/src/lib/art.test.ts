@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { artPath, mediaSrc } from "./art";
+import { artPath, mediaSrc, thumbnailSrc } from "./art";
+import { imageConfigDefault } from "next/dist/shared/lib/image-config";
+import nextConfig from "../../next.config";
 
 const renderArtSvg = (_seed: string, kind: string) => readFileSync(`apps/web/public/art/${kind}.svg`, "utf8");
 
 describe("stock art", () => {
+  it("requests only configured Next optimizer widths and qualities", () => {
+    const url = new URL(thumbnailSrc("https://gateway.pinata.cloud/ipfs/test"), "https://aggro.pro");
+    const images = { ...imageConfigDefault, ...nextConfig.images };
+    expect([...images.deviceSizes, ...images.imageSizes]).toContain(Number(url.searchParams.get("w")));
+    expect(images.qualities).toContain(Number(url.searchParams.get("q")));
+  });
   it("uses one transparent neutral placeholder for every asset seed", () => {
     const svg = renderArtSvg("alpha-unit", "token");
     expect(svg).toContain("<svg");

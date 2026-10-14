@@ -25,13 +25,13 @@ func TestSpentHydrationPartitionsWithoutPartialProgress(t *testing.T) {
 			m := marketMatch(t, "41", 0, hash)
 			j := claimWork(t, e, Work{Kind: "spend-tx", TxHash: hash, Address: m.Address, Match: &m})
 			calls := 0
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 				calls++
 				if recoverable && r.URL.Query().Has("created_before") {
 					return upstreamJSON([]provider.Match{m}), nil
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(strings.Repeat(" ", 8000001)))}, nil
-			})}
+			}))}
 			rows, err := e.spentMatches(ctx, m.Address, m.Spent.Slot, hash)
 			if recoverable {
 				if err != nil || len(rows) != 1 || calls != 3 {
@@ -79,13 +79,13 @@ func TestDenseUnrelatedSpentRowsDoNotConsumeTargetBudget(t *testing.T) {
 	}
 	rows[len(rows)-1] = m
 	calls := 0
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if !r.URL.Query().Has("created_before") {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(strings.Repeat(" ", 8000001)))}, nil
 		}
 		return upstreamJSON(rows), nil
-	})}
+	}))}
 	got, err := e.spentMatches(context.Background(), m.Address, m.Spent.Slot, hash)
 	if err != nil || len(got) != 1 || calls != 3 {
 		t.Fatalf("unrelated density stalled small target: rows=%d calls=%d error=%v", len(got), calls, err)

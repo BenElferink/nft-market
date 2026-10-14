@@ -63,7 +63,7 @@ func (e *Engine) recordFailure(ctx context.Context, j *queue.Job, cause error) {
 }
 
 func (e *Engine) retryGaps(ctx context.Context, tx pgx.Tx) error {
-	rows, err := store.Documents(ctx, tx, `SELECT body||jsonb_build_object('failureId',id,'entityType',entity_type) FROM index_sync_failures WHERE chain='cardano' AND pipeline='chain' AND retryable AND resolved_at IS NULL AND last_failed_at<$1 ORDER BY last_failed_at LIMIT 8 FOR UPDATE SKIP LOCKED`, time.Now().Add(-30*time.Minute).UnixMilli())
+	rows, err := store.Documents(ctx, tx, `SELECT body||jsonb_build_object('failureId',id,'entityType',entity_type) FROM index_sync_failures WHERE chain='cardano' AND pipeline='chain' AND retryable AND resolved_at IS NULL AND attempts<24 AND last_failed_at<$1 ORDER BY last_failed_at LIMIT 8 FOR UPDATE SKIP LOCKED`, time.Now().Add(-30*time.Minute).UnixMilli())
 	if err != nil {
 		return err
 	}

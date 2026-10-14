@@ -54,7 +54,7 @@ func TestOptionalBlockfrostReconcilesEverySpendFromColdCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputs := []store.Document{{"transaction_id": hash, "output_index": 0, "address": buyer, "value": store.Document{"coins": "2000000", "assets": store.Document{p + ".41": "1", p + ".42": "1"}}, "created_at": store.Document{"slot_no": 200, "header_hash": strings.Repeat("e", 64)}}}
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "ogmios.fixture" {
 			return upstreamJSON(store.Document{"result": store.Document{"slot": 30000}}), nil
 		}
@@ -66,7 +66,7 @@ func TestOptionalBlockfrostReconcilesEverySpendFromColdCatalog(t *testing.T) {
 			return upstreamJSON(outputs), nil
 		}
 		return upstreamJSON(spent), nil
-	})}
+	}))}
 	if _, err = e.DB.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano','market-fixture','{"createdSlot":1,"spentSlot":1}')`); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestStableTipCompletionPrunesVanishedAssetsAndWaitsForPendingItems(t *testi
 			e.Provider.Config.KupoURL = "https://kupo.fixture"
 			e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
 			e.Provider.Config.KoiosURL = "https://koios.fixture"
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Host {
 				case "ogmios.fixture":
 					return upstreamJSON(store.Document{"result": store.Document{"slot": 10000}}), nil
@@ -144,7 +144,7 @@ func TestStableTipCompletionPrunesVanishedAssetsAndWaitsForPendingItems(t *testi
 				}
 				t.Errorf("unexpected upstream %s", r.URL)
 				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
-			})}
+			}))}
 			if err := e.Process(ctx, claimWork(t, e, Work{Kind: "policy-window", Policy: p, Epoch: 1})); err != nil {
 				t.Fatal(err)
 			}
@@ -212,12 +212,12 @@ func checkSpendRepost(t *testing.T, successorSpent bool) {
 	if err = store.UpsertListing(ctx, e.DB.Pool, listing, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.Contains(r.URL.Path, hash) {
 			return upstreamJSON([]provider.Match{next}), nil
 		}
 		return upstreamJSON([]provider.Match{old}), nil
-	})}
+	}))}
 	if err = e.Process(ctx, claimWork(t, e, Work{Kind: "spend-tx", TxHash: hash, Match: &old, Venue: "aggro", Address: "market-fixture"})); err != nil {
 		t.Fatal(err)
 	}

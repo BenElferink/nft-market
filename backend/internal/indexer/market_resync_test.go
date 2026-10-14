@@ -29,12 +29,12 @@ func TestRepeatedMarketResyncCoversBothStreamsAndUsesOwnGeneration(t *testing.T)
 	seedMarketAddress(t, e)
 	seedResyncGeneration(t, e, p, 1)
 	target := int64(2500000)
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "ogmios.fixture" {
 			return upstreamJSON(store.Document{"result": store.Document{"slot": target + StabilitySlots}}), nil
 		}
 		return upstreamJSON([]provider.Match{}), nil
-	})}
+	}))}
 	for generation := int64(1); generation <= 2; generation++ {
 		if generation == 2 {
 			seedResyncGeneration(t, e, p, generation)
@@ -95,7 +95,7 @@ func TestSupersededMarketClaimsCannotWriteAfterProviderReads(t *testing.T) {
 			m := marketMatch(t, "41", 0, strings.Repeat("b", 64))
 			w := Work{Kind: kind, Policy: p, Epoch: 1, Address: m.Address, Venue: "aggro", Stream: "created", Match: &m, TxHash: m.Spent.TxHash}
 			changed := false
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 				if !changed {
 					changed = true
 					if _, err := e.DB.Pool.Exec(ctx, `UPDATE collections SET body=body||'{"marketResyncEpoch":2}' WHERE policy_id=$1`, p); err != nil {
@@ -115,7 +115,7 @@ func TestSupersededMarketClaimsCannotWriteAfterProviderReads(t *testing.T) {
 					return upstreamJSON([]provider.Match{next}), nil
 				}
 				return upstreamJSON([]provider.Match{m}), nil
-			})}
+			}))}
 			if err := e.Process(ctx, claimWork(t, e, w)); err != nil {
 				t.Fatal(err)
 			}
@@ -148,9 +148,9 @@ func TestDetachedDatumRetrySurvivesResyncSupersession(t *testing.T) {
 	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO market_resync_windows(chain,address,policy_id,body) VALUES('cardano',$1,$2,'{"epoch":1,"createdSlot":1,"spentSlot":1,"targetSlot":100,"createdWindow":"resync-window"}')`, m.Address, p); err != nil {
 		t.Fatal(err)
 	}
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(*http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
-	})}
+	}))}
 	w := Work{Kind: "scan-output", Policy: p, Epoch: 1, Address: m.Address, Venue: "aggro", Stream: "created", Window: "resync-window", Item: m.UTxO().Ref.String(), Match: &m}
 	if err := e.Process(ctx, claimWork(t, e, w)); err != nil {
 		t.Fatal(err)
@@ -169,12 +169,12 @@ func TestDetachedDatumRetrySurvivesResyncSupersession(t *testing.T) {
 	seedResyncGeneration(t, e, p, 2)
 	valid := marketMatch(t, "41", 0, "")
 	valid.Spent = nil
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/datums/") {
 			return upstreamJSON(store.Document{"datum": valid.Datum}), nil
 		}
 		return upstreamJSON([]provider.Match{valid}), nil
-	})}
+	}))}
 	if err := e.Process(ctx, claimWork(t, e, retry)); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestConcurrentMarketQueriesCannotReinstallCompletedWindow(t *testing.T) {
 				}
 				entered, release := make(chan struct{}), make(chan struct{})
 				var queries atomic.Int32
-				e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+				e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 					if r.URL.Host == "ogmios.fixture" {
 						return upstreamJSON(store.Document{"result": store.Document{"slot": 30000 + StabilitySlots}}), nil
 					}
@@ -237,7 +237,7 @@ func TestConcurrentMarketQueriesCannotReinstallCompletedWindow(t *testing.T) {
 						}
 					}
 					return upstreamJSON(rows), nil
-				})}
+				}))}
 				late, first := claimWork(t, e, w), claimWork(t, e, w)
 				done := make(chan error, 1)
 				go func() { done <- e.Process(ctx, late) }()
@@ -291,7 +291,7 @@ func TestParkedGapCannotBeClearedByOlderSuccessfulQuery(t *testing.T) {
 	w := Work{Kind: "market-window", Policy: p, Epoch: 1, Address: "market-fixture", Venue: "aggro", Stream: "created"}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var queries atomic.Int32
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "ogmios.fixture" {
 			return upstreamJSON(store.Document{"result": store.Document{"slot": 30000 + StabilitySlots}}), nil
 		}
@@ -301,7 +301,7 @@ func TestParkedGapCannotBeClearedByOlderSuccessfulQuery(t *testing.T) {
 			return upstreamJSON([]provider.Match{}), nil
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(strings.Repeat(" ", 8000001)))}, nil
-	})}
+	}))}
 	late, park := claimWork(t, e, w), claimWork(t, e, w)
 	done := make(chan error, 1)
 	go func() { done <- e.Process(ctx, late) }()
@@ -324,12 +324,12 @@ func TestParkedGapCannotBeClearedByOlderSuccessfulQuery(t *testing.T) {
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM index_sync_failures WHERE id=$1 AND retryable AND resolved_at IS NULL`, gap).Scan(&unresolved); err != nil || unresolved != 1 {
 		t.Fatalf("lost gap diagnosis %d %v", unresolved, err)
 	}
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "ogmios.fixture" {
 			return upstreamJSON(store.Document{"result": store.Document{"slot": 30000 + StabilitySlots}}), nil
 		}
 		return upstreamJSON([]provider.Match{}), nil
-	})}
+	}))}
 	if err = e.Process(ctx, claimWork(t, e, w)); err != nil {
 		t.Fatal(err)
 	}

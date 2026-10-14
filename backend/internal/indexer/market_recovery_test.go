@@ -40,7 +40,7 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 	unknown := valid
 	unknown.Index, unknown.Datum, unknown.DatumHash = 4, nil, strings.Repeat("d", 64)
 	rows = append(rows, unknown)
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/datums/") {
 			return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
 		}
@@ -51,7 +51,7 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 			return upstreamJSON([]provider.Match{valid}), nil
 		}
 		return upstreamJSON(rows), nil
-	})}
+	}))}
 	if err := e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: "market-fixture", Venue: "aggro", Stream: "created"})); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 	}
 	var listings, rejects, completions, pending, retries int
 	var cursor int64
-	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM listings),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output' AND NOT retryable),(SELECT count(*) FROM window_completions),(SELECT sum(pending) FROM work_windows),(body->>'createdSlot')::bigint,(SELECT count(*) FROM indexer_jobs WHERE payload->>'window' IS NULL AND finished_at IS NULL) FROM discover_addresses WHERE address='market-fixture'`).Scan(&listings, &rejects, &completions, &pending, &cursor, &retries); err != nil {
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM listings),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output' AND NOT retryable),(SELECT count(*) FROM window_completions),(SELECT sum(pending) FROM work_windows),(body->>'createdSlot')::bigint,(SELECT count(*) FROM indexer_jobs WHERE payload->>'window' IS NULL AND payload->>'kind'='scan-output' AND finished_at IS NULL) FROM discover_addresses WHERE address='market-fixture'`).Scan(&listings, &rejects, &completions, &pending, &cursor, &retries); err != nil {
 		t.Fatal(err)
 	}
 	if listings != 1 || rejects != 3 || completions != 5 || pending != 0 || cursor != 30000-StabilitySlots || retries != 1 {
@@ -82,12 +82,12 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 	if _, err := e.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET run_at=now() WHERE finished_at IS NULL`); err != nil {
 		t.Fatal(err)
 	}
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/datums/") {
 			return upstreamJSON(store.Document{"datum": valid.Datum}), nil
 		}
 		return upstreamJSON([]provider.Match{unknown}), nil
-	})}
+	}))}
 	j, err := e.Queue.Claim(ctx, "market-indexer-item")
 	if err != nil || j == nil {
 		t.Fatalf("deferred datum lost: %v", err)
@@ -106,9 +106,9 @@ func TestMissingProviderDatumRemainsRetryable(t *testing.T) {
 	ctx := context.Background()
 	m := marketMatch(t, "41", 0, "")
 	m.Datum, m.DatumHash = nil, strings.Repeat("d", 64)
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(*http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
-	})}
+	}))}
 	j := claimWork(t, e, Work{Kind: "scan-output", Venue: "aggro", Match: &m})
 	if err := e.Process(ctx, j); err == nil {
 		t.Fatal("provider failure terminally accepted")
@@ -128,7 +128,7 @@ func TestMarketOverflowSubdividesAndParkDoesNotAdvance(t *testing.T) {
 				seedMarketAddress(t, e)
 				ctx := context.Background()
 				calls, end := 0, int64(0)
-				e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+				e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 					if r.URL.Host == "ogmios.fixture" {
 						return upstreamJSON(store.Document{"result": store.Document{"slot": 1000000}}), nil
 					}
@@ -139,7 +139,7 @@ func TestMarketOverflowSubdividesAndParkDoesNotAdvance(t *testing.T) {
 						return upstreamJSON([]provider.Match{}), nil
 					}
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(strings.Repeat(" ", 8000001)))}, nil
-				})}
+				}))}
 				if err := e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: "market-fixture", Venue: "aggro", Stream: stream})); err != nil {
 					t.Fatal(err)
 				}
@@ -159,12 +159,12 @@ func TestMarketOverflowSubdividesAndParkDoesNotAdvance(t *testing.T) {
 					if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM index_sync_failures WHERE retryable AND reason='market_window_parked'),(SELECT count(*) FROM work_windows)`).Scan(&gaps, &windows); err != nil || gaps != 1 || windows != 0 || store.Number(state, stream+"Slot") != 1 || store.String(state, stream+"Gap") == "" {
 						t.Fatalf("park skipped history %s gaps=%d windows=%d error=%v", store.JSON(state), gaps, windows, err)
 					}
-					e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+					e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 						if r.URL.Host == "ogmios.fixture" {
 							return upstreamJSON(store.Document{"result": store.Document{"slot": 1000000}}), nil
 						}
 						return upstreamJSON([]provider.Match{}), nil
-					})}
+					}))}
 					if err = e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: "market-fixture", Venue: "aggro", Stream: stream})); err != nil {
 						t.Fatal(err)
 					}

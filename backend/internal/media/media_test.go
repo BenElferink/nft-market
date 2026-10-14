@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -41,14 +42,29 @@ func integrationDB(t *testing.T) *store.DB {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", integrationLock); err != nil {
-		conn.Release()
-		db.Close()
-		t.Fatal(err)
+	// Do not hold a PostgreSQL statement snapshot while waiting: that can
+	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
+	for {
+		var locked bool
+		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
+			conn.Release()
+			db.Close()
+			t.Fatal(err)
+		}
+		if locked {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
-	var name, host string
-	if err = conn.QueryRow(ctx, "SELECT current_database(),host(inet_server_addr())").Scan(&name, &host); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
+	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
+	// reports its private container address from inet_server_addr().
+	host, _, peerErr := net.SplitHostPort(conn.Conn().PgConn().Conn().RemoteAddr().String())
+	if peerErr != nil || !config.Loopback(host) {
+		t.Fatalf("unsafe integration peer %q: %v", host, peerErr)
+	}
+	var name string
+	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
 		t.Fatalf("unsafe connection: database=%q host=%q error=%v", name, host, err)
 	}
 	if _, err = conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {

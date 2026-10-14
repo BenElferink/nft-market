@@ -29,11 +29,14 @@ for (const width of [320, 768, 1440]) {
     await noOverflow(page);
     await open(page, `/collections/cardano/${POLICY_HERO}`);
     await expect(page.getByRole("heading", { name: "Aggro Heroes", exact: true })).toBeVisible();
-    await expect(page.getByTestId("collection-settings-open")).toBeVisible();
+    await expect(page.getByTestId("collection-settings-open").filter({ visible: true })).toBeVisible();
     await noOverflow(page);
     await open(page, `/asset/cardano/${UNIT_ALPHA}`);
     await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
-    await expect(page.getByTestId("asset-owner")).toBeVisible();
+    // Next can retain inactive route trees; assert the active page owner.
+    const owner = page.getByTestId("asset-owner").filter({ visible: true });
+    await expect(owner).toHaveCount(1);
+    await expect(owner).toBeVisible();
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://aggro.pro/asset/cardano/${UNIT_ALPHA}`);
     await noOverflow(page);
     await page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true }).click();
@@ -119,8 +122,12 @@ test("keyboard search resolves an API-backed asset route", async ({ page }) => {
 
 test("home and asset outages remain unavailable rather than empty or not found", async ({ page, request }) => {
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/home", "/assets"] } });
-  await open(page, "/");
-  await expect(page.getByRole("alert").filter({ hasText: "The market could not be loaded." })).toBeVisible();
+  // The public shell has a hard five-second cache. It must expire rather than
+  // retaining stale successful data indefinitely when the backend is down.
+  await expect(async () => {
+    await open(page, "/");
+    await expect(page.getByRole("alert").filter({ hasText: "The market could not be loaded." })).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000, intervals: [1000] });
   await open(page, `/asset/cardano/${UNIT_ALPHA}`);
   await expect(page.getByRole("alert").filter({ hasText: "Asset market is temporarily unavailable." })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Not found", exact: true })).toHaveCount(0);

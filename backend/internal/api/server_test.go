@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,14 +44,29 @@ func integrationDB(t *testing.T) *store.DB {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", integrationLock); err != nil {
-		conn.Release()
-		db.Close()
-		t.Fatal(err)
+	// Do not hold a PostgreSQL statement snapshot while waiting: that can
+	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
+	for {
+		var locked bool
+		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
+			conn.Release()
+			db.Close()
+			t.Fatal(err)
+		}
+		if locked {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
-	var name, host string
-	if err = conn.QueryRow(ctx, "SELECT current_database(),host(inet_server_addr())").Scan(&name, &host); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
+	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
+	// reports its private container address from inet_server_addr().
+	host, _, peerErr := net.SplitHostPort(conn.Conn().PgConn().Conn().RemoteAddr().String())
+	if peerErr != nil || !config.Loopback(host) {
+		t.Fatalf("unsafe integration peer %q: %v", host, peerErr)
+	}
+	var name string
+	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
 		t.Fatalf("unsafe connection database=%q host=%q error=%v", name, host, err)
 	}
 	if _, err = conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
@@ -297,9 +313,7 @@ func TestLimiterSharesPortsRejectsSpoofedForwardingAndResetsWindows(t *testing.T
 	if ok, err := s.allow(request("192.0.2.1:1000", "GET /other"), 1); err != nil || !ok {
 		t.Fatalf("independent operation denied: %v %v", ok, err)
 	}
-	if _, err := db.Pool.Exec(context.Background(), "UPDATE request_rate_limits SET window_start=0,hits=9999"); err != nil {
-		t.Fatal(err)
-	}
+	s.admission.now = func() time.Time { return time.Now().Add(time.Minute) }
 	if ok, err := s.allow(r, 1); err != nil || !ok {
 		t.Fatalf("new rate window not reset: %v %v", ok, err)
 	}

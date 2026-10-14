@@ -91,7 +91,7 @@ describe("CollectionCard", () => {
     );
     await waitFor(() => {
       const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-      expect(srcs).toContain("/_next/image?url=https%3A%2F%2Fgateway.pinata.cloud%2Fipfs%2Fmint&w=512&q=75");
+      expect(srcs).toContain("/_next/image?url=https%3A%2F%2Fgateway.pinata.cloud%2Fipfs%2Fmint&w=384&q=75");
     });
   });
 

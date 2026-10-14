@@ -23,6 +23,7 @@ describe("public trading availability", () => {
   it("announces checking before enabling a verified release", async () => {
     status();
     expect(screen.getByRole("status")).toHaveTextContent("Checking Aggro trading availability");
+    expect(screen.getByTestId("trading-status")).toHaveClass("border-warning/30", "bg-warning/10", "text-warning");
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
     expect(screen.getByText("Catalog remains readable")).toBeInTheDocument();
     expect(mocks.config).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });

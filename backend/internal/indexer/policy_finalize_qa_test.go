@@ -55,7 +55,7 @@ func TestStableTipFinalizationUpdatesOnlyKnownPolicyLock(t *testing.T) {
 			e.Provider.Config.KupoURL = "https://kupo.fixture"
 			e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
 			e.Provider.Config.KoiosURL = "https://koios.fixture"
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Host {
 				case "ogmios.fixture":
 					return upstreamJSON(store.Document{"result": store.Document{"slot": 10000}}), nil
@@ -70,7 +70,7 @@ func TestStableTipFinalizationUpdatesOnlyKnownPolicyLock(t *testing.T) {
 					}
 				}
 				return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
-			})}
+			}))}
 			if err := e.Process(ctx, claimWork(t, e, Work{Kind: "policy-window", Policy: p, Epoch: 1})); err != nil {
 				t.Fatal(err)
 			}

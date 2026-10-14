@@ -29,6 +29,7 @@ import (
 )
 
 type Server struct {
+	admission   admission
 	rateMu      sync.Mutex
 	rateValue   float64
 	rateUpdated time.Time
@@ -60,20 +61,20 @@ func (s *Server) Handler() http.Handler {
 		return store.Document{"ok": true}, nil
 	}, 0))
 	mux.HandleFunc("GET /config", s.wrap(s.publicConfig, 120))
-	mux.HandleFunc("GET /home", s.wrap(func(r *http.Request) (any, error) { return s.DB.Home(r.Context()) }, 300))
-	mux.HandleFunc("GET /listings", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentListings(r.Context(), 500) }, 300))
-	mux.HandleFunc("GET /offers", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentOffers(r.Context(), 500) }, 300))
-	mux.HandleFunc("GET /collections", s.wrap(s.collections, 300))
+	mux.HandleFunc("GET /home", s.wrap(func(r *http.Request) (any, error) { return s.DB.Home(r.Context()) }, 6000))
+	mux.HandleFunc("GET /listings", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentListings(r.Context(), 500) }, 6000))
+	mux.HandleFunc("GET /offers", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentOffers(r.Context(), 500) }, 6000))
+	mux.HandleFunc("GET /collections", s.wrap(s.collections, 6000))
 	mux.HandleFunc("POST /collections/batch", s.wrap(s.collectionBatch, 120))
 	mux.HandleFunc("POST /assets/batch", s.wrap(s.assetBatch, 120))
-	mux.HandleFunc("GET /collections/{chain}/{policy}", s.wrap(s.collection, 300))
-	mux.HandleFunc("GET /collections/{chain}/{policy}/desk", s.wrap(s.desk, 300))
+	mux.HandleFunc("GET /collections/{chain}/{policy}", s.wrap(s.collection, 6000))
+	mux.HandleFunc("GET /collections/{chain}/{policy}/desk", s.wrap(s.desk, 6000))
 	mux.HandleFunc("GET /collections/{chain}/{policy}/mint-image", s.wrap(s.mintImage, 120))
 	mux.HandleFunc("PUT /collections/{chain}/{policy}", s.wrap(s.settings, 10))
 	mux.HandleFunc("POST /collections/{chain}/{policy}/resync", s.wrap(s.resync, 10))
-	mux.HandleFunc("GET /assets/{chain}/{unit}", s.wrap(s.asset, 300))
+	mux.HandleFunc("GET /assets/{chain}/{unit}", s.wrap(s.asset, 6000))
 	mux.HandleFunc("GET /assets/{chain}/{unit}/owner", s.wrap(s.owner, 60))
-	mux.HandleFunc("GET /activity", s.wrap(s.activity, 300))
+	mux.HandleFunc("GET /activity", s.wrap(s.activity, 6000))
 	mux.HandleFunc("GET /search", s.wrap(s.search, 120))
 	mux.HandleFunc("GET /wallet/{chain}/holdings", s.wrap(s.holdings, 30))
 	mux.HandleFunc("GET /wallet/{chain}/listings", s.wrap(s.walletListings, 60))
@@ -159,10 +160,28 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 	})
 }
 func (s *Server) allow(r *http.Request, limit int) (bool, error) {
+	if err := r.Context().Err(); err != nil {
+		return false, err
+	}
 	host := s.clientIP(r)
 	var err error
 	sum := sha256.Sum256([]byte(host + "|" + r.Pattern))
 	key := hex.EncodeToString(sum[:])
+	if !s.admission.allow(key, limit, durableLimit(r)) {
+		return false, nil
+	}
+	// Durable budgets protect writes across replicas; reads are already bounded
+	// per replica and public SSR feeds use a short, hard-expiry cache.
+	if !durableLimit(r) {
+		return true, nil
+	}
+	if s.admission.cleanupDue() {
+		// A bounded indexed sweep prevents rotating public identities from
+		// retaining limiter rows forever; it never runs on rejected requests.
+		if _, cleanupErr := s.DB.Pool.Exec(r.Context(), `DELETE FROM request_rate_limits WHERE key IN(SELECT key FROM request_rate_limits WHERE window_start<$1 LIMIT 1000)`, time.Now().Add(-time.Hour).UnixMilli()); cleanupErr != nil {
+			return false, cleanupErr
+		}
+	}
 	now := time.Now().UnixMilli()
 	window := now / 60000 * 60000
 	var hits int

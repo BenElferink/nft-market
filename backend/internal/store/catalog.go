@@ -236,7 +236,21 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	return out, nil
 }
 func (db *DB) Activity(ctx context.Context, policy, unit string) ([]Document, error) {
-	rows, e := db.Documents(ctx, `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,'')) FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id WHERE a.chain='cardano' AND ($1='' OR a.policy_id=$1) AND ($2='' OR a.unit=$2) ORDER BY at_ms DESC,a.id LIMIT 200`, policy, unit)
+	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,'')) FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id WHERE a.chain='cardano'`
+	args := []any{}
+	if unit != "" {
+		args = append(args, unit)
+		query += " AND a.unit=$1"
+	}
+	if policy != "" {
+		args = append(args, policy)
+		if unit == "" {
+			query += " AND a.policy_id=$1"
+		} else {
+			query += " AND a.policy_id=$2"
+		}
+	}
+	rows, e := db.Documents(ctx, query+` ORDER BY a.at_ms DESC,a.id LIMIT 200`, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -315,6 +329,21 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
     FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy)
 	return e
 }
+
+// Market writes do not change asset metadata, NFT identities, mint bounds or
+// owner-selected artwork. Keep their atomic book/volume rollups independent of
+// the expensive catalog aggregation, which runs on completed catalog windows.
+func RefreshMarketCollection(ctx context.Context, tx pgx.Tx, policy string) error {
+	if err := EnsureCollection(ctx, tx, policy); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$'),volume AS(SELECT COALESCE(sum(price_lovelace::numeric),0)::text AS total FROM sales WHERE chain='cardano' AND collection_policy_id=$1) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
+	return err
+}
+
 func (db *DB) RefreshHome(ctx context.Context) error {
 	return db.WithTx(ctx, func(tx pgx.Tx) error {
 		stats := Document{}

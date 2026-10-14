@@ -1,0 +1,106 @@
+name: Storefront
+
+on:
+  pull_request:
+    paths:
+      - apps/web/**
+      - packages/api/**
+      - packages/types/**
+      - packages/tx/**
+      - packages/contracts/plutus.json
+      - backend/openapi.json
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - vitest.config.ts
+      - vitest.setup.ts
+      - playwright.public-api.config.ts
+      - playwright.config.ts
+      - .github/actions/setup-pnpm/**
+      - .github/workflows/storefront.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/web/**
+      - packages/api/**
+      - packages/types/**
+      - packages/tx/**
+      - packages/contracts/plutus.json
+      - backend/openapi.json
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - vitest.config.ts
+      - vitest.setup.ts
+      - playwright.public-api.config.ts
+      - playwright.config.ts
+      - .github/actions/setup-pnpm/**
+      - .github/workflows/storefront.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The storefront must build and run with exactly these two variables. The API
+# origin is deliberately unreachable: request-time reads render unavailable states.
+env:
+  NEXT_PUBLIC_NETWORK: mainnet
+  NEXT_PUBLIC_API_URL: http://127.0.0.1:9
+
+jobs:
+  checks:
+    name: Codegen, lint, typecheck, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-pnpm
+      - name: Generated API client matches backend/openapi.json
+        run: |
+          pnpm api:generate
+          git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts
+      - name: No Mesh WASM in the lockfile
+        run: node scripts/check-no-mesh.mjs
+      - run: pnpm lint
+      - run: pnpm typecheck
+      # Go/Aiken-backed *.integration.test.ts files run in the Integration workflow.
+      - run: pnpm test:unit
+
+  build:
+    name: Production build (API unavailable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-pnpm
+      - run: pnpm build
+
+  e2e:
+    name: Playwright against fixture API
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-pnpm
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+        env:
+          CI: true
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-fixture-api
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

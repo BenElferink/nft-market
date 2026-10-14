@@ -126,11 +126,11 @@ test.describe("page geometry", () => {
     await expect(page.getByTestId("tx-confirm-notes")).toContainText("Only this NFT can fill the bid");
   });
 
-  test("token assets badge Token on listings and 404 on asset pages", async ({ page }) => {
+  test("fungible assets stay excluded from listings and 404 on asset pages", async ({ page }) => {
     await openDesign(page, "/");
     await waitForLiveListings(page);
     const dust = page.getByTestId("listing-card").filter({ hasText: "Ion Dust" });
-    await expect(dust.getByTestId("asset-kind-badge")).toContainText("Token");
+    await expect(dust).toHaveCount(0);
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);
   });
