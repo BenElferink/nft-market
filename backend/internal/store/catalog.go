@@ -320,7 +320,7 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
       FROM assets WHERE chain='cardano' AND policy_id=$1
     ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),
     bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1),
-    volume AS(SELECT COALESCE(sum(price_lovelace::numeric),0)::text AS total FROM sales WHERE chain='cardano' AND collection_policy_id=$1),
+    volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total),
     mint AS(SELECT image FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1),
     derived AS(SELECT
       CASE WHEN stats.first_slot IS NULL THEN NULL ELSE to_char(to_timestamp(CASE WHEN stats.first_slot<4492800 THEN 1506203091+stats.first_slot*20 ELSE 1596059091+stats.first_slot-4492800 END) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS first_mint_at,
@@ -349,7 +349,7 @@ func RefreshMarketCollection(ctx context.Context, tx pgx.Tx, policy string) erro
 	if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$'),volume AS(SELECT COALESCE(sum(price_lovelace::numeric),0)::text AS total FROM sales WHERE chain='cardano' AND collection_policy_id=$1) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
+	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$'),volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
 	return err
 }
 

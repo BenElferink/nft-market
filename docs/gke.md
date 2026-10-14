@@ -57,7 +57,16 @@ API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute 
 
 All three published images use one private source snapshot. The release record includes its `backendSourceSHA256`; any backend or Dockerfile change during publication prevents recording a deployable release. Local env files and key files are excluded from the snapshot.
 
-The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema. The audit follow-up adds `002_queue_recovery.sql` and concurrent access-path indexes; run the migration Job before rolling these images. Queue recovery metadata is internal and additive. Existing version records remain immutable: after the schema changes, prove any older-image compatibility in a new record before rollback.
+The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema. The audit follow-up adds `002_queue_recovery.sql`, `003_search.sql`, `004_market_volume.sql` and concurrent access-path indexes; run the migration Job before rolling these images. Queue recovery metadata is internal and additive. Existing version records remain immutable: after the schema changes, prove any older-image compatibility in a new record before rollback.
+
+Migration 004 briefly blocks sales writes while seeding exact per-policy volume
+totals and installing transactionally maintained insert/update/delete triggers.
+It waits at most 30 seconds for its table lock; retry the migration Job if that
+lock cannot be acquired. Book/catalog refreshes subsequently read one indexed
+total instead of summing all historical sales per item. Duplicate deliveries,
+corrected prices/policies, deletes and transaction rollbacks update that total
+atomically. Old application images still write through the same trigger; this
+does not replace the required explicit rollback compatibility record.
 
 ## Backups, restore and rollback
 
