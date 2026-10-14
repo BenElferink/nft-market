@@ -1,0 +1,62 @@
+name: Docker images
+
+on:
+  pull_request:
+    paths:
+      - backend/**
+      - .dockerignore
+      - .github/workflows/docker.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - .dockerignore
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Compile-only: nothing is pushed. Publication stays in `make image-push`, which
+# records immutable digests for deployment. The three targets share one Go build
+# stage, so the second and third builds reuse the first one's layers.
+jobs:
+  build:
+    name: Build service images (linux/amd64 + linux/arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: public-api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: public-api
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=backend-images
+          cache-to: type=gha,mode=max,scope=backend-images
+      - name: cardano-chain-indexer
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: cardano-chain-indexer
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=backend-images
+      - name: cardano-market-indexer
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: cardano-market-indexer
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=backend-images

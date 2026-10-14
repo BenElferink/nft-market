@@ -1,0 +1,17 @@
+name: Set up Node and pnpm workspace
+description: Installs the pnpm version pinned by package.json "packageManager", Node 22 with the pnpm store cache, and the frozen workspace dependencies.
+runs:
+  using: composite
+  steps:
+    # No `version:` input: pnpm/action-setup reads package.json "packageManager",
+    # so CI can never drift from (or conflict with) the pinned pnpm version.
+    - uses: pnpm/action-setup@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+    - name: Install workspace dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+      env:
+        HUSKY: "0"

@@ -1,0 +1,61 @@
+name: Go backend
+
+on:
+  pull_request:
+    paths:
+      - backend/**
+      - .github/workflows/backend.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - .github/workflows/backend.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: go test -race (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.13
+        env:
+          POSTGRES_USER: aggro_ci
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: aggro_go_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aggro_ci -d aggro_go_ci"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      # Isolated loopback database; the integration helpers refuse any other target.
+      TEST_DATABASE_URL: postgresql://aggro_ci:ci-only@127.0.0.1:5432/aggro_go_ci
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Module checksums
+        run: go mod verify
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt needed on:"; echo "$unformatted"; exit 1
+          fi
+      - name: Build all commands
+        run: go build ./...
+      - name: Race tests with real PostgreSQL migrations
+        run: go test -race -count=1 ./...

@@ -1,0 +1,34 @@
+name: Deploy tooling
+
+on:
+  pull_request:
+    paths:
+      - deploy/**
+      - Makefile
+      - .github/workflows/deploy-tools.yml
+  push:
+    branches: [main]
+    paths:
+      - deploy/**
+      - Makefile
+      - .github/workflows/deploy-tools.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unittest:
+    name: GKE operations, resources and Makefile tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s deploy/gke/tools -p 'test_*.py'
