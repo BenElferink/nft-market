@@ -116,15 +116,26 @@ func TestVolumeLookupUsesOneIndexedAggregateWithLargeHistory(t *testing.T) {
 }
 
 func TestVolumeAdditiveMigrationBackfillsExistingSales(t *testing.T) {
-	db:=catalogDB(t);ctx:=context.Background();p:=strings.Repeat("a",56)
+	db := catalogDB(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
 	// Recreate an already-indexed pre-004 installation in this isolated test DB.
-	if _,err:=db.Pool.Exec(ctx,`DROP TRIGGER sales_volume_row ON sales; DROP TRIGGER sales_volume_truncate ON sales;
+	if _, err := db.Pool.Exec(ctx, `DROP TRIGGER sales_volume_row ON sales; DROP TRIGGER sales_volume_truncate ON sales;
  DROP FUNCTION maintain_market_volume(); DROP TABLE market_volume_totals;
  DELETE FROM schema_migrations WHERE id='004_market_volume';
  INSERT INTO sales(chain,id,collection_policy_id,unit,price_lovelace,body)
- VALUES('cardano','before-migration','`+p+`','`+p+`01','12345678901234567890','{}')`);err!=nil{t.Fatal(err)}
-	applied,err:=db.Migrate(ctx);if err!=nil||len(applied)!=1||applied[0]!="004_market_volume"{t.Fatalf("additive migration: %v %v",applied,err)}
-	if _,err=db.Pool.Exec(ctx,`UPDATE sales SET price_lovelace='12345678901234567891' WHERE id='before-migration'`);err!=nil{t.Fatal(err)}
+ VALUES('cardano','before-migration','`+p+`','`+p+`01','12345678901234567890','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := db.Migrate(ctx)
+	if err != nil || len(applied) != 1 || applied[0] != "004_market_volume" {
+		t.Fatalf("additive migration: %v %v", applied, err)
+	}
+	if _, err = db.Pool.Exec(ctx, `UPDATE sales SET price_lovelace='12345678901234567891' WHERE id='before-migration'`); err != nil {
+		t.Fatal(err)
+	}
 	var total string
-	if err=db.Pool.QueryRow(ctx,`SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1`,p).Scan(&total);err!=nil||total!="12345678901234567891"{t.Fatalf("backfill/trigger mismatch: %s %v",total,err)}
+	if err = db.Pool.QueryRow(ctx, `SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1`, p).Scan(&total); err != nil || total != "12345678901234567891" {
+		t.Fatalf("backfill/trigger mismatch: %s %v", total, err)
+	}
 }

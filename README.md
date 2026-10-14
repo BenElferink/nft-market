@@ -13,7 +13,7 @@ The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`. Requ
 
 Aggro list, unlist, buy, offer, update-price, cancel, accept and reject use the frozen Ask/Bid/registry release. Go checks the actual unsigned transaction, current chain inputs and exact confirmation amounts before wallet signing, then verifies key witnesses and rechecks availability before submitting. Foreign venue spending and migration remain disabled. External listings and catalog indexing can run before an Aggro release exists; trading remains unavailable until a valid release is initialized.
 
-Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. The catalog excludes CIP-68 reference label 100 and fungible label 333; complete collection-bid label enforcement remains a contract release gate. Collection and asset offers remain supported. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
+Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. NFT eligibility excludes CIP-68 labels 100, 333 and 444 in the catalog, builders, Go and contracts. Collection and asset offers remain supported. Indexed Aggro offers require the approved Bid script, an inline datum and exact ADA-only escrow; invalid outputs are rejected rather than counted as liquidity. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
 
 ## Workspace
 

@@ -194,6 +194,13 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 					has = true
 				}
 			}
+			if r := e.Provider.Config.Public.Release; w.Venue == "aggro" && r != nil && w.Address == r.Scripts["bid"].Address {
+				// Bids escrow ADA; their target policy is in the datum, not value.
+				// Unknown datums still get bounded child hydration/rejection. A
+				// revealed valid target is checked again before any book write.
+				bid, err := cardano.DecodeBid(m.Datum)
+				has = err != nil || bid.Policy == w.Policy
+			}
 			if !has {
 				continue
 			}
@@ -296,6 +303,9 @@ func SlotTime(slot int64, network string) time.Time {
 }
 func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (store.Document, store.Document, error) {
 	u := m.UTxO()
+	if r := e.Provider.Config.Public.Release; venue == "aggro" && r != nil && u.Address == r.Scripts["bid"].Address && u.DatumType != "inline" {
+		return nil, nil, fmt.Errorf("%w: Bid output requires an inline datum", errUnsupportedMarketOutput)
+	}
 	if u.Datum == nil && u.DatumHash != "" {
 		d, err := e.Provider.Datum(ctx, u.DatumHash)
 		if err != nil {
@@ -306,7 +316,7 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 		}
 		u.Datum = d
 	}
-	listing, offer, err := cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network)
+	listing, offer, err := cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errUnsupportedMarketOutput, err)
 	}
@@ -353,6 +363,9 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 			})
 		}
 		return err
+	}
+	if w.Policy != "" && ((listing != nil && store.String(listing, "collectionPolicyId") != w.Policy) || (offer != nil && store.String(offer, "policyId") != w.Policy)) {
+		return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
 	}
 	live, err := e.Provider.ByRef(ctx, []cardano.Ref{m.UTxO().Ref})
 	if err != nil {
@@ -502,7 +515,11 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		return errors.New("missing spend proof")
 	}
 	outputs := []TxOutput{}
-	rejected := []provider.Match{}
+	type rejection struct {
+		match provider.Match
+		venue string
+	}
+	rejected := []rejection{}
 	deferred := []Work{}
 	createdListings, createdOffers := []store.Document{}, []store.Document{}
 	produced, err := e.Provider.Matches(ctx, "*@"+w.TxHash, url.Values{})
@@ -537,7 +554,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 						continue
 					}
 					if errors.Is(err, errUnsupportedMarketOutput) {
-						rejected = append(rejected, m)
+						rejected = append(rejected, rejection{m, v.Venue})
 						continue
 					}
 					return err
@@ -573,7 +590,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 			l, o, err := e.decoded(ctx, m, venue.Venue)
 			if err != nil {
 				if errors.Is(err, errUnsupportedMarketOutput) {
-					rejected = append(rejected, m)
+					rejected = append(rejected, rejection{m, venue.Venue})
 					continue
 				}
 				return err
@@ -608,8 +625,8 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				return err
 			}
 		}
-		for _, m := range rejected {
-			if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
+		for _, row := range rejected {
+			if err := e.rejectMarketOutput(ctx, tx, row.match, row.venue, "unsupported_market_output"); err != nil {
 				return err
 			}
 		}

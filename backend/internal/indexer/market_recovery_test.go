@@ -16,6 +16,7 @@ import (
 
 func seedMarketAddress(t *testing.T, e *Engine) {
 	t.Helper()
+	installFixtureMarketRelease(e)
 	e.Venues = []Venue{{Venue: "aggro", Address: "market-fixture"}}
 	e.Provider.Config.KupoURL = "https://kupo.fixture"
 	e.Provider.Config.OgmiosURL = "https://ogmios.fixture"

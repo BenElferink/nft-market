@@ -204,7 +204,7 @@ func (s *Server) owner(r *http.Request) (any, error) {
 							return nil, err
 						}
 					}
-					l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network)
+					l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network, s.Config.Public.Release)
 					if e == nil {
 						holder = store.String(l, "seller")
 					}

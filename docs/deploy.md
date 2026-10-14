@@ -40,15 +40,18 @@ Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accep
 
 ## Audit follow-up before enabling trading
 
-PR #4 fixes CI/coverage and the selected live-indexer/API blockers. It does not
-approve a contract release. Keep releases null until the deferred findings from
-[the audit follow-up](https://github.com/BenElferink/nft-market/pull/4) are resolved:
-royalty bounds and collection-bid eligibility; release derivation/parity and cart
-budgets; multi-address funding, validity, collateral and datum resolution; seller
-NFT-deposit confirmation; submission timeout/status recovery; and signed-message
-and witness regression gaps. Review provider quota amplification, media delivery
-resource limits, search/batch/offer query scaling, image gateway/CSP policy,
-sitemap pagination and persisted-wallet restoration before storefront cutover.
-Repeat the repository security audit on the final reviewed revision and retain
-its exact snapshot/range, coverage and unresolved findings. A zero-finding
-follow-up diff cannot stand in for that final release assessment.
+The local follow-through in [PR #5](https://github.com/BenElferink/nft-market/pull/5)
+tracks the imported PR #3/#4 checklist in `.codex/pr3-checklist.md`. Its contract,
+transaction, API and storefront fixes have focused regression evidence; this is
+separate from deployed verification or approval of a mainnet contract release.
+Keep releases null and the market disabled until the operator-deferred gates pass.
+
+The complete repository security scan of `e762c49` reviewed 568 tracked files and
+reported one conditional offer-admission finding. Its remediation binds indexed
+Aggro bids to exact ADA-only escrow and the approved Bid script, including repairs
+and policy resync. Retain that immutable scan and the subsequent fix/test evidence;
+do not describe the older snapshot as a zero-finding assessment of later source.
+Live rollout, coherent deep-reorg recovery, backup/restore and compatible rollback
+verification remain tracked separately. Signed lifecycle and owner-authorized live
+writes remain operator-deferred. A follow-up diff alone cannot replace the full
+repository assessment.

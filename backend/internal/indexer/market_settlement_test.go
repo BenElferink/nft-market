@@ -177,7 +177,11 @@ func TestConfirmedMarketSettlementGatesSalesAndRollups(t *testing.T) {
 				t.Fatalf("cancellation fabricated volume %s", store.JSON(row))
 			}
 			var tombstones, rejects int
-			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM spent_market_outputs),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output')`).Scan(&tombstones, &rejects); err != nil || tombstones != 2 || rejects != 1 {
+			wantRejects := 1
+			if scenario == "wrong-script" {
+				wantRejects = 2 // Both the otherwise valid Ask and poison are unsupported here.
+			}
+			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM spent_market_outputs),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output')`).Scan(&tombstones, &rejects); err != nil || tombstones != 2 || rejects != wantRejects {
 				t.Fatalf("bad sibling stalled reconciliation: %d %d %v", tombstones, rejects, err)
 			}
 		})

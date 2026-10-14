@@ -42,6 +42,7 @@ func marketMatch(t *testing.T, name string, index int, spentHash string) provide
 }
 func TestOptionalBlockfrostReconcilesEverySpendFromColdCatalog(t *testing.T) {
 	e := integrationEngine(t)
+	installFixtureMarketRelease(e)
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	hash := strings.Repeat("b", 64)
@@ -175,6 +176,7 @@ func TestStableTipCompletionPrunesVanishedAssetsAndWaitsForPendingItems(t *testi
 func checkSpendRepost(t *testing.T, successorSpent bool) {
 	t.Helper()
 	e := integrationEngine(t)
+	installFixtureMarketRelease(e)
 	ctx := context.Background()
 	p := strings.Repeat("a", 56)
 	hash := strings.Repeat("b", 64)

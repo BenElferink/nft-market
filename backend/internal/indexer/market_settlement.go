@@ -177,7 +177,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 	if !pinned {
 		return SpendEvidence{}
 	}
-	listing, _, err := cardano.DecodeMarket(venue, input, e.Provider.Config.Public.Network)
+	listing, _, err := cardano.DecodeMarket(venue, input, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
 	if err != nil || listing == nil {
 		return SpendEvidence{}
 	}

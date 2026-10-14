@@ -475,16 +475,28 @@ func DecodeRegistry(raw any) (*Registry, error) {
 	}
 	return r, nil
 }
-func DecodeMarket(venue string, u UTxO, network string) (store.Document, store.Document, error) {
+func DecodeMarket(venue string, u UTxO, network string, release *config.Release) (store.Document, store.Document, error) {
 	var seller, policy, name string
 	var price *big.Int
 	if venue == "aggro" {
+		if release == nil || release.Network != network {
+			return nil, nil, errors.New("Aggro market output requires the configured release")
+		}
 		if a, e := DecodeAsk(u.Datum); e == nil {
+			if u.Address == "" || u.Address != release.Scripts["ask"].Address {
+				return nil, nil, errors.New("Ask datum is not at the configured Ask script")
+			}
 			seller, _ = FromKeys(a.Seller, a.Stake, network)
 			policy = a.Policy
 			name = a.Name
 			price = a.Price
 		} else if b, e := DecodeBid(u.Datum); e == nil {
+			// Anyone can create a script output without executing its validator.
+			// Advertise only escrow that the supported acceptance flow can spend.
+			locked, ok := new(big.Int).SetString(u.Lovelace, 10)
+			if u.Address == "" || u.Address != release.Scripts["bid"].Address || u.DatumType != "inline" || !Decimal.MatchString(u.Lovelace) || !ok || locked.Cmp(b.Amount) != 0 || len(u.Assets) != 0 {
+				return nil, nil, errors.New("Bid output does not match supported escrow")
+			}
 			address, _ := FromKeys(b.Offeror, b.Stake, network)
 			d := store.Document{"id": "aggro-offer:" + u.Ref.String(), "venue": "aggro", "chain": "cardano", "utxo": u.Ref, "kind": b.Kind, "policyId": b.Policy, "amountLovelace": b.Amount.String(), "offeror": address}
 			if b.Kind == "asset" {

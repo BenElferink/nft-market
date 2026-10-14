@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
@@ -249,7 +250,18 @@ func TestCapturedAdapterParity(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			listing, offer, e := DecodeMarket(f.Venue, f.Raw, "mainnet")
+			var release *config.Release
+			if f.Venue == "aggro" {
+				// Captures used placeholder addresses and omitted the datum form.
+				// Preserve datum parity at the explicitly trusted fixture role.
+				release = &config.Release{Network: "mainnet", Scripts: map[string]config.Script{"ask": {Address: "fixture-ask"}, "bid": {Address: "fixture-bid"}}}
+				f.Raw.Address = release.Scripts["ask"].Address
+				if f.Offer != nil {
+					f.Raw.Address = release.Scripts["bid"].Address
+				}
+				f.Raw.DatumType = "inline"
+			}
+			listing, offer, e := DecodeMarket(f.Venue, f.Raw, "mainnet", release)
 			if f.Name == "aggroAskLegacyUnreleased" {
 				if e == nil || listing != nil || offer != nil {
 					t.Fatal("accepted unreleased legacy Ask without seller royalty bound")

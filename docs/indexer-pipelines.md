@@ -22,7 +22,7 @@ The stable boundary remains `Ogmios tip - 2160` slots; durable market/catalog wi
 
 ## Catalog chain discovery
 
-`chain-start` selects shard work and queues `chain-discover`. A fresh `block_cursors` row starts at height -1; discovery intersects origin and walks contiguous blocks rather than jumping to tip. Forward blocks must match height/slot ordering. An unexpected rollback fails for operator review instead of silently rewriting collected history.
+`chain-start` selects shard work and queues `chain-discover`. A fresh `block_cursors` row starts at height -1. Mainnet verifies the last Allegra checkpoint and starts native-asset discovery at Mary; existing pre-Mary cursors can skip only the empty native-asset prefix. Later mainnet cursors resume normally, while preview/preprod intersect origin. Discovery walks contiguous blocks rather than jumping to tip. Forward blocks must match height/slot ordering. An unexpected rollback fails for operator review instead of silently rewriting collected history.
 
 Byron epoch-boundary headers omit slots and transactions in Ogmios and repeat the previous block's consensus difficulty. Discovery verifies their height and ancestor linkage, but persists only ordinary block points. It never invents a boundary slot; a pull ending at a boundary resumes from the preceding ordinary block and consumes that header again.
 
@@ -33,6 +33,16 @@ Finalization waits for every durable item and checks the original epoch, cursor 
 ## Market discovery and reconciliation
 
 `market-start` claims bounded created/spent streams for each watched address. `market-window` persists window membership and queues `scan-output` or deduplicated `spend-tx` work. `scan-output` decodes supported Aggro and external venue datums with bounded CBOR and writes listings/offers/activity. Registry outputs authenticate the collection token and refresh on-chain owner/royalty fields.
+
+Aggro Ask and Bid datums must match their configured release script roles.
+Advertised bids additionally require an inline datum and exact ADA-only escrow.
+Unsupported outputs complete with diagnostics; reprocessing removes a previously
+admitted invalid book row and refreshes its collection quotes atomically.
+Policy resync identifies ADA-only bids by their datum target, with bounded child
+hydration when that datum is unavailable. A revealed target outside the requested
+policy completes without writing another collection. Confirmed consumption still
+removes an output even when its datum is unsupported; structural refund parsing
+remains independent so malformed owned outputs can be cancelled.
 
 Spent windows reconcile every spent listing/bid and relevant new output. An unpublished datum on a produced output becomes an independent durable repair; it cannot block confirmed input consumption. Book removal uses the confirmed outref and canonical venue/offer IDs, even for unsupported outputs. Provider transport failures and incomplete settlement evidence remain retryable. Book reconciliation uses bounded Kupo output/spent history without requiring Blockfrost. Dense spent-slot hydration subdivides creation ranges and retains only the target transaction, with bounded aggregate memory and explicit retryable gaps. Aggro sale/accept accounting requires the native confirmed `spent_at.redeemer`, exact installed script address, and per-input tagged payout/NFT/service evidence. Historical royalty changes do not alter a confirmed old split; validator payout minima permit overpayment and unused tags. Supported external Buy branches also require a pinned address, seller payment and NFT delivery. Unknown/shared redeemers and missing historical proof still reconcile the book as unlisting/cancellation, but do not contribute sale prices, volume or rankings. Kupo 2.10+ introduced optional spent redeemers; older migrated rows can remain null until the provider reindexes ([upstream changelog](https://github.com/CardanoSolutions/kupo/blob/master/CHANGELOG.md#2100---2025-01-03)). All affected book deletions/inserts, tombstones, activity/sales, per-item completion and window progress commit atomically. A historically spent successor cannot be resurrected by an older created-window delivery. Stable cursors only advance after all items finish.
 
@@ -68,7 +78,8 @@ Never erase production progress to make a worker green.
 Inspect unresolved `queue_failures` (including `parked_at`) and
 `index_sync_failures` regularly. Diagnose provider availability or malformed work
 before an explicit signed resync or reviewed queue retry. Automatic caps do not
-mean successful completion. Finished queue/window receipts are retained; a bounded
-retention policy that preserves all live job/window references remains operational
-follow-up. Mainnet Mary-start shortcuts and automatic deep-reorg rewind remain
-separate tuning/recovery work; this release retains multi-network cursor defaults.
+mean successful completion. Completed operational jobs and receipts retain
+14 days of history. Maintenance removes at most 500 jobs/receipts and examines
+eight closed windows per pass, preserving active/parked work, chain data and
+consumption tombstones. Automatic coherent deep-reorg recovery remains a separate
+gate; the authenticated Mary bootstrap is never used to rewind a fork.
