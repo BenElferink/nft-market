@@ -122,7 +122,7 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 			counts[id]++
 		}
 	}
-	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || len(counts) != 4 {
+	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || len(counts) != 5 {
 		t.Fatalf("concurrent migrations must each apply once: %v", counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {

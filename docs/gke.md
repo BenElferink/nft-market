@@ -89,7 +89,7 @@ health checks or replacements for normal image rollback.
 
 ## Contract release and early backfill
 
-Leave `CONTRACT_RELEASE` unset while collecting external venue and catalog data. Kupo's bounded checkpoints or matches at known current JPG addresses must intersect verified Ogmios mainnet points before workers start. Missing or wrong-network proof blocks workers. The absence of an Aggro release does not block this external backfill, but `/config` reports trading unavailable.
+Leave `CONTRACT_RELEASE` unset while collecting external venue and catalog data. The managed MiniKupo port is used for live queries; Go derives historical state from Ogmios with `HISTORY_SOURCE=ogmios`. Its separate history cursor must authenticate from the native-asset boundary and cover each market/catalog range before that range can advance. Full-history `kupo` mode retains strict Kupo checkpoint requirements. See [historical indexing](ogmios-history.md). Missing or wrong-network proof blocks workers. `/config` continues to report trading unavailable until a reviewed Aggro release is installed and initialized.
 
 Mainnet native-asset discovery authenticates the last Allegra point (height
 5,406,746 / slot 23,068,793) before starting Mary, the first era with native

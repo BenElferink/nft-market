@@ -15,7 +15,7 @@ import (
 )
 
 func TestMainnetNativeAssetStartAuthenticatesAndPreservesEveryMintRefresh(t *testing.T) {
-	for _, mode := range []string{"authenticated", "wrong intersection", "rollback", "already native"} {
+	for _, mode := range []string{"authenticated", "wrong intersection", "rollback", "already native", "gap above stability"} {
 		t.Run(mode, func(t *testing.T) {
 			e := integrationEngine(t)
 			e.mintStart = nativeAssetStart("mainnet")
@@ -67,7 +67,14 @@ func TestMainnetNativeAssetStartAuthenticatesAndPreservesEveryMintRefresh(t *tes
 					} else {
 						pull++
 						if mode == "already native" || pull == 4 {
-							result = store.Document{"direction": "forward", "tip": tip, "block": store.Document{"height": start.Height + 3, "slot": start.Slot + 100000, "id": strings.Repeat("4", 64), "transactions": []any{}}}
+							height, ancestor := start.Height+3, strings.Repeat("3", 64)
+							if mode == "already native" {
+								height, ancestor = saved.Height+1, saved.Hash
+							}
+							if mode == "gap above stability" {
+								ancestor = strings.Repeat("f", 64)
+							}
+							result = store.Document{"direction": "forward", "tip": tip, "block": store.Document{"height": height, "slot": start.Slot + 100000, "id": strings.Repeat("4", 64), "ancestor": ancestor, "transactions": []any{}}}
 						} else if pull == 1 {
 							result = store.Document{"direction": "backward", "point": store.Document{"slot": start.Slot, "id": start.Hash}, "tip": tip}
 						} else if mode == "rollback" && pull == 3 {
@@ -90,7 +97,7 @@ func TestMainnetNativeAssetStartAuthenticatesAndPreservesEveryMintRefresh(t *tes
 			defer server.Close()
 			e.Provider.Config.OgmiosURL = server.URL
 			err := e.Process(ctx, claimWork(t, e, Work{Kind: "chain-discover"}))
-			wantErr := mode == "wrong intersection" || mode == "rollback"
+			wantErr := mode == "wrong intersection" || mode == "rollback" || mode == "gap above stability"
 			if (err != nil) != wantErr {
 				t.Fatalf("%s: %v", mode, err)
 			}

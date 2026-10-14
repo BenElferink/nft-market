@@ -17,6 +17,9 @@ import (
 )
 
 func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
+	if e.historyEnabled() {
+		return e.historyPolicyWindow(ctx, j, w)
+	}
 	if !cardano.Policy.MatchString(w.Policy) {
 		return errors.New("invalid policy work")
 	}
@@ -212,6 +215,9 @@ func (e *Engine) finishPolicyWindow(ctx context.Context, tx pgx.Tx, w Work) erro
 	return err
 }
 func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
+	if e.historyEnabled() {
+		return e.syncHistoryAsset(ctx, j, w)
+	}
 	if !cardano.Unit.MatchString(w.Unit) || w.Policy != w.Unit[:56] {
 		return errors.New("invalid asset work")
 	}

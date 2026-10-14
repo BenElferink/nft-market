@@ -28,6 +28,11 @@ func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
 // every historical address window. The periodic market-start retains that job.
 func (e *Engine) marketDispatch(ctx context.Context, j *queue.Job) error {
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if e.historyEnabled() {
+			if err := e.retryHistoryFailures(ctx, tx, "market"); err != nil {
+				return err
+			}
+		}
 		for _, v := range e.Watch() {
 			state := store.Document{"createdSlot": 1, "spentSlot": 1, "createdSpan": WindowSpan, "spentSpan": WindowSpan}
 			_, err := tx.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano',$1,$2::jsonb) ON CONFLICT DO NOTHING`, v.Address, store.JSON(state))
@@ -138,7 +143,7 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 	if err != nil {
 		return err
 	}
-	indexed, err := e.Provider.IndexedTip(ctx, []string{w.Address})
+	indexed, err := e.indexedTip(ctx, []string{w.Address})
 	if err != nil {
 		return err
 	}
@@ -160,7 +165,7 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 		if w.Stream == "spent" {
 			q.Set("spent", "")
 		}
-		rows, err = e.Provider.MatchesThrough(ctx, w.Address, q, end)
+		rows, err = e.matchesThrough(ctx, w.Address, q, end)
 		if !errors.Is(err, provider.ErrMatchOverflow) {
 			break
 		}
@@ -307,7 +312,7 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 		return nil, nil, fmt.Errorf("%w: Bid output requires an inline datum", errUnsupportedMarketOutput)
 	}
 	if u.Datum == nil && u.DatumHash != "" {
-		d, err := e.Provider.Datum(ctx, u.DatumHash)
+		d, err := e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
 			if errors.Is(err, provider.ErrDatumUnavailable) {
 				return nil, nil, errMarketDatumUnavailable
@@ -367,7 +372,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 	if w.Policy != "" && ((listing != nil && store.String(listing, "collectionPolicyId") != w.Policy) || (offer != nil && store.String(offer, "policyId") != w.Policy)) {
 		return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
 	}
-	live, err := e.Provider.ByRef(ctx, []cardano.Ref{m.UTxO().Ref})
+	live, err := e.marketLiveRef(ctx, m.UTxO().Ref)
 	if err != nil {
 		return err
 	}
@@ -446,7 +451,7 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 	}
 	if u.Datum == nil && u.DatumHash != "" {
 		var err error
-		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
+		u.Datum, err = e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
 			return err
 		}
@@ -469,7 +474,7 @@ func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error
 	}
 	u = live[0]
 	if u.Datum == nil && u.DatumHash != "" {
-		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
+		u.Datum, err = e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
 			return err
 		}
@@ -511,6 +516,11 @@ func SameWallet(a, b string) bool {
 	return cardano.Enterprise(a) != "" && cardano.Enterprise(a) == cardano.Enterprise(b)
 }
 func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
+	if e.historyEnabled() {
+		if _, err := e.historyPoint(ctx); err != nil {
+			return err
+		}
+	}
 	if !cardano.Hash.MatchString(w.TxHash) || w.Match == nil || w.Match.Spent == nil {
 		return errors.New("missing spend proof")
 	}
@@ -522,12 +532,12 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	rejected := []rejection{}
 	deferred := []Work{}
 	createdListings, createdOffers := []store.Document{}, []store.Document{}
-	produced, err := e.Provider.Matches(ctx, "*@"+w.TxHash, url.Values{})
+	produced, err := e.matches(ctx, "*@"+w.TxHash, url.Values{})
 	if err != nil {
 		return err
 	}
 	if len(produced) == 0 {
-		return errors.New("transaction outputs unavailable from Kupo")
+		return errors.New("transaction outputs unavailable from history source")
 	}
 	for _, m := range produced {
 		if m.TxHash != w.TxHash {
@@ -615,7 +625,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		}
 	}
 	if len(seen) == 0 {
-		return errors.New("spent inputs unavailable from Kupo")
+		return errors.New("spent inputs unavailable from history source")
 	}
 	at := SlotTime(w.Match.Spent.Slot, e.Provider.Config.Public.Network)
 	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch(), proofs)

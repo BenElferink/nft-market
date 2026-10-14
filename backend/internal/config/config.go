@@ -42,6 +42,7 @@ type Config struct {
 	TrustedProxyCIDRs []netip.Prefix
 	TrustedFrontendIP netip.Addr
 
+	HistorySource                                                   string
 	Public                                                          Public
 	DatabaseURL, DatabaseCA, DatabaseServerName                     string
 	KupoURL, KupoKey, OgmiosURL, OgmiosKey, BlockfrostKey, KoiosURL string
@@ -59,10 +60,13 @@ func Load() (Config, error) {
 	if !ok {
 		return Config{}, errors.New("invalid NETWORK")
 	}
-	c := Config{Public: Public{Network: network, NetworkMagic: magic, StorefrontOrigin: env("STOREFRONT_ORIGIN", "https://aggro.pro"), APIOrigin: env("API_ORIGIN", "https://api.aggro.pro")},
+	c := Config{HistorySource: env("HISTORY_SOURCE", "ogmios"), Public: Public{Network: network, NetworkMagic: magic, StorefrontOrigin: env("STOREFRONT_ORIGIN", "https://aggro.pro"), APIOrigin: env("API_ORIGIN", "https://api.aggro.pro")},
 		DatabaseURL: os.Getenv("DATABASE_URL"), DatabaseCA: os.Getenv("DATABASE_SSL_CA_FILE"), DatabaseServerName: os.Getenv("DATABASE_SSL_SERVERNAME"),
 		KupoURL: os.Getenv("KUPO_URL"), KupoKey: os.Getenv("KUPO_API_KEY"), OgmiosURL: os.Getenv("OGMIOS_URL"), OgmiosKey: os.Getenv("OGMIOS_API_KEY"),
 		BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
+	if c.HistorySource != "ogmios" && c.HistorySource != "kupo" {
+		return c, errors.New("invalid HISTORY_SOURCE")
+	}
 	for _, origin := range []string{c.Public.StorefrontOrigin, c.Public.APIOrigin} {
 		u, e := url.Parse(origin)
 		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Hostname()))) {

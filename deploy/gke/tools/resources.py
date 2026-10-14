@@ -62,7 +62,7 @@ def infrastructure(a):
     for ns in ['public','cardano']:
         resources.append(obj('NetworkPolicy','database-egress',ns,api='networking.k8s.io/v1',spec={'podSelector':{},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'postgres'}}}],'ports':[{'protocol':'TCP','port':5432}]}]}))
     resources.append(obj('NetworkPolicy','gateway-ingress','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'ipBlock':{'cidr':cidr}} for cidr in ['35.191.0.0/16','130.211.0.0/22']],'ports':[{'protocol':'TCP','port':8080}]}]}))
-    config={'GOOGLE_CLOUD_PROJECT':project,'NETWORK':'mainnet','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
+    config={'GOOGLE_CLOUD_PROJECT':project,'NETWORK':'mainnet','HISTORY_SOURCE':'ogmios','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
     if getattr(a,'gateway_ip',''):
         config.update(TRUSTED_PROXY_CIDRS='35.191.0.0/16,130.211.0.0/22',TRUSTED_FRONTEND_IP=a.gateway_ip)
     for ns in ['public','cardano','postgres']:

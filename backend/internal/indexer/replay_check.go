@@ -32,7 +32,14 @@ func (e *Engine) ReplayCheck(ctx context.Context, floor int64) (store.Document, 
 	}
 	var slot int64
 	var hash string
-	if err = tx.QueryRow(ctx, "SELECT slot,block_hash FROM block_cursors WHERE chain='cardano'").Scan(&slot, &hash); err != nil || slot < floor || !cardano.Hash.MatchString(hash) {
+	if e.historyEnabled() {
+		var covered int64
+		var watch string
+		err = tx.QueryRow(ctx, `SELECT slot,block_hash,covered_slot,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&slot, &hash, &covered, &watch)
+		if err != nil || covered < floor || watch != e.historyWatchHash() || !cardano.Hash.MatchString(hash) {
+			return nil, errors.New("replay authenticated history coverage is incomplete")
+		}
+	} else if err = tx.QueryRow(ctx, "SELECT slot,block_hash FROM block_cursors WHERE chain='cardano'").Scan(&slot, &hash); err != nil || slot < floor || !cardano.Hash.MatchString(hash) {
 		return nil, errors.New("replay chain coverage is incomplete")
 	}
 	session, err := e.Provider.Connect(ctx)

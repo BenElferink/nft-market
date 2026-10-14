@@ -1,0 +1,64 @@
+# Historical indexing with the retained managed ports
+
+The deployment uses `HISTORY_SOURCE=ogmios` (Go configuration default). Kupo
+remains a live-query provider; its pruned MiniKupo responses never establish
+historical creation/spending coverage or catalog completeness. `HISTORY_SOURCE=kupo`
+retains the existing full-history Kupo implementation and its strict response-bound
+checkpoint checks for installations with a compatible full-history service.
+
+The chain indexer authenticates the last Allegra mainnet point, then follows every
+successive block through the existing stability delay. An independent
+`chain_history_cursor` records the height, slot, block hash and configured venue
+fingerprint. An older `block_cursors` discovery point cannot initialize it. SQL005
+is additive: existing discovery data and owner/media records are retained, with
+catalog completeness cleared until independently verified.
+
+Each lease-fenced commit records exact mint/burn totals, CIP-25 metadata, live and
+spent CIP-68 reference outputs, watched venue outputs, datum witnesses and complete
+produced outputs for transactions touching those retained outputs. It then advances
+the history cursor in that same transaction. Ordinary wallet outputs outside the
+watched transactions/reference NFTs are not retained as a second general-purpose
+UTxO index. Quantities remain decimal strings at the API boundary. Failed phase-2
+transactions consume collateral only and cannot produce ordinary listings or mint
+supply; collateral-return indices retain their actual ledger positions.
+
+The market indexer keeps its existing concurrency, leases, bounded created/spent
+windows, durable child completion, venue decoders, settlement checks and atomic
+sales/book reconciliation. Its historical queries read local committed output and
+transaction evidence. Before selecting a window or reconciling a spend, it checks
+that the saved history block still intersects Ogmios. A verified next block above
+the stability ceiling also proves empty slots through that ceiling; this coverage
+is recorded separately from the last actual block slot. Neither an empty MiniKupo
+response nor its `/health` response can advance this watermark.
+
+Catalog supply and metadata come from the same ledger prefix. Resync batches use
+unit keys, including dense single-slot mints, and do not consult current Koios or
+Blockfrost supply. CIP-68 reference moves/updates refresh the associated user NFTs
+even when no mint occurs. Missing or nonunique reference data remains incomplete.
+Only a caught-up prefix can prune retained older provider assets or mark a catalog
+complete. Signed market resync still targets the stable node tip and waits until
+the local history covers that target.
+
+A changed watched-address/release set cannot silently reuse the old coverage
+proof. It requires a reviewed isolated replay, including the operator cutover and
+restore gates in [the recovery runbook](indexer-recovery.md). Unexpected rollbacks
+or missing intersections stop progress; they do not rewind one cursor against old
+sales/books. Contract release installation remains separately operator controlled.
+
+## Rollout and verification
+
+Publish a new immutable release containing SQL005, migrate before starting its
+indexers, and verify a new backup restore after migration. An older four-migration
+image is not a compatible rollback target after SQL005. Do not reverse SQL or
+remove indexed data to make an old image pass compatibility checks.
+
+The history prefix begins again at the verified native-asset boundary; this does
+not mean it is caught up. Check `chain_history_cursor` against the node stable tip,
+venue created/spent cursors, catalog completeness and unresolved/parked failures.
+Existing failure records stay visible until their specific work is actually
+repaired; the source change is not permission to clear errors in bulk. No mainnet
+seed, registry initialization or wallet signature is needed for external indexing.
+
+Implementation and isolated PostgreSQL verification are in progress in PR #5.
+The new path has not yet been audited, published or deployed; live catalog/market
+backfill must not be reported complete from earlier discovery progress.

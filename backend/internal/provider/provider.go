@@ -293,17 +293,19 @@ type Match struct {
 		Coins  json.Number            `json:"coins"`
 		Assets map[string]json.Number `json:"assets"`
 	} `json:"value"`
-	DatumHash  string `json:"datum_hash"`
-	Datum      any    `json:"datum"`
-	DatumType  string `json:"datum_type"`
-	ScriptHash string `json:"script_hash"`
-	Created    *Point `json:"created_at"`
-	Spent      *struct {
-		Point
-		TxHash     string  `json:"transaction_id"`
-		InputIndex *uint32 `json:"input_index"`
-		Redeemer   string  `json:"redeemer"`
-	} `json:"spent_at"`
+	DatumHash  string      `json:"datum_hash"`
+	Datum      any         `json:"datum"`
+	DatumType  string      `json:"datum_type"`
+	ScriptHash string      `json:"script_hash"`
+	Created    *Point      `json:"created_at"`
+	Spent      *MatchSpend `json:"spent_at"`
+}
+
+type MatchSpend struct {
+	Point
+	TxHash     string  `json:"transaction_id"`
+	InputIndex *uint32 `json:"input_index"`
+	Redeemer   string  `json:"redeemer"`
 }
 
 func (m Match) UTxO() cardano.UTxO {

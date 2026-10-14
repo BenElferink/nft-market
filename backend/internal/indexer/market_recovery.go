@@ -129,7 +129,7 @@ func (e *Engine) spentMatches(ctx context.Context, address string, slot int64, t
 			q.Set("created_after", strconv.FormatInt(start, 10))
 			q.Set("created_before", strconv.FormatInt(end, 10))
 		}
-		rows, err := e.Provider.Matches(ctx, address, q)
+		rows, err := e.matches(ctx, address, q)
 		if errors.Is(err, provider.ErrMatchOverflow) {
 			if end-start <= 1 {
 				return err

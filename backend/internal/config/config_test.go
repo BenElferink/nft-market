@@ -10,7 +10,7 @@ import (
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"NETWORK", "STOREFRONT_ORIGIN", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+	for _, key := range []string{"HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
 		t.Setenv(key, "")
 	}
 }
@@ -145,5 +145,22 @@ func TestTrustedProxyConfigurationRequiresBoundedRangesAndExactFrontend(t *testi
 				t.Fatalf("proxy configuration not retained: %+v", cfg.TrustedProxyCIDRs)
 			}
 		})
+	}
+}
+
+func TestHistorySourceIsPrivateAndExplicit(t *testing.T) {
+	cleanEnv(t)
+	c, err := Load()
+	if err != nil || c.HistorySource != "ogmios" {
+		t.Fatal(c.HistorySource, err)
+	}
+	t.Setenv("HISTORY_SOURCE", "kupo")
+	c, err = Load()
+	if err != nil || c.HistorySource != "kupo" {
+		t.Fatal(c.HistorySource, err)
+	}
+	t.Setenv("HISTORY_SOURCE", "health-header")
+	if _, err = Load(); err == nil {
+		t.Fatal("unknown history source accepted")
 	}
 }
