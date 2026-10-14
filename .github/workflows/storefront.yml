@@ -17,6 +17,7 @@ on:
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
+      - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
       - .github/actions/setup-pnpm/**
@@ -38,6 +39,7 @@ on:
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
+      - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
       - .github/actions/setup-pnpm/**
@@ -95,6 +97,9 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+        env:
+          CI: true
+      - run: pnpm test:e2e:production
         env:
           CI: true
       - name: Upload Playwright report

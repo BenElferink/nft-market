@@ -33,7 +33,7 @@ export default function WalletRuntime(props: { request: { chain: ChainId; id: nu
 function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id: number }; onSession: (session: WalletSession) => void }) {
   const cardano = useWallet();
   const clientReady = useClientReady();
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(request.id > 0);
   const [connectTarget, setConnectTarget] = useState<ChainId>(request.chain);
   const [cip30Addresses, setCip30Addresses] = useState<{ change: string; addresses: string[]; error?: string } | null>(null);
   const [requestId, setRequestId] = useState(request.id);

@@ -13,6 +13,7 @@ import type { components } from "@aggro/api";
 import type { ChainId, TxIntent } from "@aggro/types";
 import {
   DEFAULT_CHAIN,
+  MARKET_IS_LIVE,
 } from "@aggro/types";
 import type { Cip30NetworkId } from "@aggro/tx";
 import {
@@ -168,8 +169,8 @@ export function MockWalletSession({
 
 const WalletRuntime = dynamic(() => import("@/components/wallet-runtime"), { ssr: false });
 
-export function WalletSessionProvider({ children }: { children: ReactNode }) {
-  const [request, setRequest] = useState<{ chain: ChainId; id: number } | null>(null);
+export function WalletSessionProvider({ children, restoreWallet = false }: { children: ReactNode; restoreWallet?: boolean }) {
+  const [request, setRequest] = useState<{ chain: ChainId; id: number } | null>(() => MARKET_IS_LIVE && restoreWallet ? { chain: DEFAULT_CHAIN, id: 0 } : null);
   const [runtime, setRuntime] = useState<WalletSession | null>(null);
   const live = useRef<WalletSession | null>(null);
   const onSession = useCallback((next: WalletSession) => {

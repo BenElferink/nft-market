@@ -109,3 +109,14 @@ describe("wallet connect while the market is offline", () => {
     await waitFor(() => expect(view.session()?.isConnected).toBe(true));
   });
 });
+
+it("restores without opening the wallet drawer and opens only on a later request",async()=>{
+ market.live=true;weld.isConnected=true;weld.changeAddressBech32="addr1eternl";weld.stakeAddressBech32="stake1eternl";
+ const sessions:WalletSession[]=[];
+ const onSession=(session:WalletSession)=>{sessions.push(session);};
+ const {rerender}=render(<WalletRuntime request={{chain:"cardano",id:0}} onSession={onSession}/>);
+ expect(screen.queryByTestId("wallet-modal")).not.toBeInTheDocument();
+ await waitFor(()=>expect(sessions.at(-1)?.isConnected).toBe(true));
+ rerender(<WalletRuntime request={{chain:"cardano",id:1}} onSession={onSession}/>);
+ expect(screen.getByTestId("wallet-modal")).toBeInTheDocument();
+});

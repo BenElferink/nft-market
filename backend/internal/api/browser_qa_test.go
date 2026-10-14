@@ -137,7 +137,23 @@ func TestPublicCatalogBrowserQA(t *testing.T) {
 			json.NewEncoder(w).Encode(body)
 			return
 		}
-		fmt.Fprint(w, `{"jsonrpc":"2.0","id":"backend","result":{"networkMagic":764824073}}`)
+		var request struct {
+			Method string `json:"method"`
+		}
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&request) != nil {
+			http.Error(w, "unexpected private provider request", http.StatusBadRequest)
+			return
+		}
+		switch request.Method {
+		case "queryNetwork/genesisConfiguration":
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":"backend","result":{"networkMagic":764824073}}`)
+		case "queryLedgerState/utxo":
+			// The stake match already includes Held; this fixture has no extra
+			// enterprise-address outputs. Batched queries return an array.
+			fmt.Fprint(w, `{"jsonrpc":"2.0","id":"backend","result":[]}`)
+		default:
+			http.Error(w, "unsupported private provider method", http.StatusBadRequest)
+		}
 	}))
 	defer upstream.Close()
 	port, err := strconv.Atoi(os.Getenv("PLAYWRIGHT_API_PORT"))

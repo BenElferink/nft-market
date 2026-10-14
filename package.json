@@ -25,7 +25,8 @@
     "api:generate": "node scripts/generate-api.mjs",
     "indexer:market": "go -C backend run ./cmd/backend market-indexer",
     "test:go": "go -C backend test -race ./...",
-    "contracts:release": "pnpm --filter @aggro/tx exec tsx src/release-cli.ts"
+    "contracts:release": "pnpm --filter @aggro/tx exec tsx src/release-cli.ts",
+    "test:e2e:production": "playwright test --config playwright.production.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.1",
