@@ -8,6 +8,7 @@ import { ListingDesk } from "@/components/listing-desk";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { useWalletSession } from "@/components/wallet-session";
 import { listingAccessForSession } from "@/lib/listing-access";
+import { useListingSpent } from "@/lib/spent-listings";
 import { parseAdaAmount } from "@/lib/sanitize";
 
 function ListForm({ listing }: { listing: Listing }) {
@@ -81,6 +82,8 @@ export function AssetMarketControls({
 }) {
   const session = useWalletSession();
   const access = listingAccessForSession(listing, session);
+  const spent = useListingSpent(listing.id);
+  if (spent) return <p role="status" className="text-sm text-muted">Transaction submitted. Waiting for the market to update.</p>;
   if (access.canList) return <ListForm listing={listing} />;
   if (listed && buy && unlist) {
     return (

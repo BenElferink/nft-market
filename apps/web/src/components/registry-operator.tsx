@@ -1,0 +1,100 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { components, Validation } from "@aggro/api";
+import { publicAPI } from "@/lib/public-api";
+import { useWalletSession } from "@/components/wallet-session";
+import { connectedNetworkError } from "@/lib/listing-access";
+
+type Operation = components["schemas"]["RegistryOperation"];
+type Request = components["schemas"]["RegistryRequest"];
+type Prepared = { request: Request; validation: Validation };
+
+export function RegistryOperator({ policy = "" }: { policy?: string }) {
+  return <RegistryDraft key={policy} policy={policy} />;
+}
+
+function RegistryDraft({ policy }: { policy: string }) {
+  const session = useWalletSession();
+  const [action, setAction] = useState<Operation["action"]>(policy ? "update" : "initialize");
+  const [policyId, setPolicy] = useState(policy);
+  const [royaltyBps, setRoyalty] = useState("0");
+  const [metadataHash, setMetadata] = useState("");
+  const [predecessor, setPredecessor] = useState("");
+  const [owner, setOwner] = useState("");
+  const [prepared, setPrepared] = useState<Prepared | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const pending = useRef(false);
+  const networkError = connectedNetworkError(session);
+
+  function operation(): Operation {
+    if (action === "initialize") return { action };
+    const p = policyId.trim().toLowerCase();
+    if (!/^[a-f0-9]{56}$/.test(p)) throw new Error("Enter a 28-byte collection policy in hexadecimal.");
+    if (action === "transfer" || action === "claim") return { action, policyId: p, newOwnerAddress: owner.trim() };
+    if (!/^[0-9]{1,5}$/.test(royaltyBps) || Number(royaltyBps) > 10000 || !/^[a-fA-F0-9]{64}$/.test(metadataHash)) throw new Error("Enter 0–10000 royalty basis points and a 32-byte metadata hash.");
+    const values = { policyId: p, royaltyBps: BigInt(royaltyBps).toString(), metadataHash: metadataHash.toLowerCase() };
+    if (action === "update") return { action, ...values };
+    const ref = /^([a-fA-F0-9]{64})#([0-9]+)$/.exec(predecessor.trim());
+    if (!ref || Number(ref[2]) > 65535) throw new Error("Enter the live sorted predecessor as transactionHash#outputIndex.");
+    return { action, ...values, predecessor: { txHash: ref[1]!.toLowerCase(), index: Number(ref[2]) } };
+  }
+  async function prepare(event: React.FormEvent) {
+    event.preventDefault();
+    if (pending.current || networkError) return;
+    if (!session.isConnected || !session.address) { session.openConnect({ chain: "cardano" }); return; }
+    pending.current = true; setBusy(true); setError(null); setPrepared(null); setSubmitted(null);
+    try {
+      const op = operation();
+      const wallet = { changeAddress: session.address, addresses: session.addresses, stakeAddress: session.stakeAddress };
+      const built = await (await import("@/lib/browser-tx")).buildBrowserRegistryTransaction({ operation: op, ...wallet });
+      const request: Request = { operation: op, wallet, cbor: built.cbor, bodyHash: built.hash };
+      const validation = await publicAPI.validateRegistry({ body: request });
+      if (validation.bodyHash !== built.hash || !validation.requiredKeys.length || validation.confirmation.serviceLovelace !== (op.action === "initialize" ? "0" : "2000000")) throw new Error("Registry validation differs from the reviewed browser transaction.");
+      setPrepared({ request, validation });
+    } catch (error) { setError(error instanceof Error ? error.message : "Registry transaction could not be built."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  async function sign() {
+    if (!prepared || pending.current || networkError) return;
+    if (session.address !== prepared.request.wallet.changeAddress) { setPrepared(null); setError("The wallet changed. Rebuild before signing."); return; }
+    pending.current = true; setBusy(true); setError(null);
+    try {
+      // Revalidate freshly immediately before CIP-30; stale predecessors expire.
+      const validation = await publicAPI.validateRegistry({ body: prepared.request });
+      if (validation.bodyHash !== prepared.validation.bodyHash || JSON.stringify(validation.confirmation) !== JSON.stringify(prepared.validation.confirmation)) throw new Error("Registry inputs changed. Rebuild and review again.");
+      // signPayload is for CMS proofs; registry spends use the wallet transaction API.
+      const result = await session.submitRegistry(prepared.request);
+      if (result.txHash !== prepared.validation.bodyHash) throw new Error("Submitted registry transaction hash changed.");
+      setSubmitted(result.txHash); setPrepared(null);
+    } catch (error) { setError(error instanceof Error ? error.message : "Registry transaction was rejected."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+  return <section className="mx-auto max-w-3xl space-y-5">
+    <div><h1 className="text-2xl font-semibold">Registry operator</h1><p className="mt-2 text-sm text-muted">Initialize the frozen release, publish a collection, or update its on-chain ownership and royalties. Your wallet reviews and signs each transaction.</p></div>
+    <form onSubmit={prepare} className="space-y-4 rounded-3xl border border-border p-5">
+      <label className="block text-sm">Operation<select value={action} disabled={busy} onChange={e => { setAction(e.target.value as Operation["action"]); setPrepared(null); }} className="mt-1 w-full rounded-xl border border-border bg-background p-2">{["initialize", "publish", "update", "transfer", "claim"].map(name => <option key={name} value={name}>{name}</option>)}</select></label>
+      {action !== "initialize" ? <RegistryField label="Collection policy" value={policyId} onChange={value => { setPolicy(value); setPrepared(null); }} busy={busy} /> : null}
+      {action === "publish" || action === "update" ? <><RegistryField label="Royalty basis points" value={royaltyBps} onChange={value => { setRoyalty(value); setPrepared(null); }} busy={busy} /><RegistryField label="Metadata hash (32 bytes)" value={metadataHash} onChange={value => { setMetadata(value); setPrepared(null); }} busy={busy} /></> : null}
+      {action === "publish" ? <RegistryField label="Live predecessor outref" value={predecessor} onChange={value => { setPredecessor(value); setPrepared(null); }} busy={busy} /> : null}
+      {action === "transfer" || action === "claim" ? <RegistryField label="New owner payment address" value={owner} onChange={value => { setOwner(value); setPrepared(null); }} busy={busy} /> : null}
+      <button disabled={busy || Boolean(networkError)} className="btn-primary rounded-full px-4 py-2" type="submit">{busy ? "Working…" : "Build unsigned transaction"}</button>
+    </form>
+    {networkError || error ? <p className="text-sm text-danger" role="alert">{networkError ?? error}</p> : null}
+    {prepared ? <div className="space-y-3 rounded-3xl border border-border p-5">
+      <h2 className="font-semibold">Review {prepared.request.operation.action}</h2>
+      <pre className="overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(prepared.request.operation, null, 2)}</pre>
+      <p className="break-all text-sm">Body hash: {prepared.validation.bodyHash}</p>
+      <p className="text-sm">Service fee: {prepared.validation.confirmation.serviceLovelace === "0" ? "0" : "2"} ADA. Ledger deposits and network fees are also paid by your wallet.</p>
+      <details><summary className="cursor-pointer text-sm">Unsigned CBOR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{prepared.request.cbor}</pre></details>
+      <button disabled={busy || Boolean(networkError)} onClick={() => void sign()} type="button" className="btn-primary rounded-full px-4 py-2">Review in wallet and submit</button>
+    </div> : null}
+    {submitted ? <p role="status" className="break-all text-sm text-up">Submitted: {submitted}. Wait for ledger confirmation before continuing.</p> : null}
+  </section>;
+}
+
+function RegistryField({ label, value, onChange, busy }: { label: string; value: string; onChange: (value: string) => void; busy: boolean }) {
+  return <label className="block text-sm">{label}<input required value={value} disabled={busy} onChange={e => onChange(e.target.value)} className="mt-1 w-full rounded-xl border border-border bg-background p-2 font-mono text-sm" /></label>;
+}

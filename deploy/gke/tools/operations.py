@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""GKE operations with explicit cluster identity and secret-safe subprocess boundaries."""
+import argparse
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import tempfile
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.error import URLError
+from env_file import read_env
+import resources
+
+ROOT=Path(__file__).resolve().parents[3]
+CNPG='1.30.1'
+BARMAN='0.15.1'
+CERT_MANAGER='1.21.2'
+IMAGE_SERVICES=('public-api','cardano-chain-indexer','cardano-market-indexer')
+CONTEXT_IGNORE=shutil.ignore_patterns('.git','node_modules','.next','.env*','*.pem','*.key')
+
+
+def run(args, data=None, private=False, check=True, timeout=None):
+    try:
+        result=subprocess.run(args,input=data,text=True,capture_output=True,cwd=ROOT,timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Command timed out: '+args[0]) from None
+    if check and result.returncode:
+        if not private:
+            print(result.stderr.strip(),file=sys.stderr)
+        raise RuntimeError('Command failed: '+args[0]+(' (secret operation; output withheld)' if private else ' '+args[1]))
+    return result
+
+
+def value(args,timeout=None):
+    return json.loads(run(args,timeout=timeout).stdout)
+
+
+def gc(a,*args): return ['gcloud',*args,'--project',a.project,'--quiet']
+def kc(a,*args): return ['kubectl','--context',a.context,*args]
+def digest(text): return hashlib.sha256(text.encode()).hexdigest()
+
+
+def verify_context(a):
+    expected=f'gke_{a.project}_{a.region}_{a.cluster}'
+    if a.context != expected: raise ValueError('CONTEXT must explicitly match '+expected)
+    current=run(['kubectl','config','current-context']).stdout.strip()
+    if current != expected: raise ValueError('Current kubectl context is not the explicitly selected cluster; run make gke-credentials')
+    cluster=value(gc(a,'container','clusters','describe',a.cluster,'--region',a.region,'--format=json'))
+    config=value(kc(a,'config','view','--minify','--raw','-o','json'))
+    selected=config['clusters'][0]['cluster']
+    if not cluster.get('autopilot',{}).get('enabled') or cluster['name']!=a.cluster: raise ValueError('Expected GKE Autopilot cluster')
+    endpoints={cluster.get('endpoint'),cluster.get('privateClusterConfig',{}).get('privateEndpoint'),cluster.get('privateClusterConfig',{}).get('publicEndpoint')}
+    if selected.get('server') not in {f'https://{e}' for e in endpoints if e} or selected.get('certificate-authority-data')!=cluster['masterAuth']['clusterCaCertificate']:
+        raise ValueError('Kubernetes endpoint or certificate does not match the verified GKE cluster')
+    private=cluster.get('privateClusterConfig',{})
+    a.control_plane_cidr=private.get('masterIpv4CidrBlock') or (private.get('privateEndpoint') or cluster['endpoint'])+'/32'
+    a.gateway_ip=value(gc(a,'compute','addresses','describe','aggro-api','--global','--format=json'))['address']
+    return cluster
+
+
+def apply(a,objects,private=False):
+    body=json.dumps({'apiVersion':'v1','kind':'List','items':objects})
+    run(kc(a,'apply','--server-side','--field-manager=aggro-operator','-f','-'),data=body,private=private)
+
+
+def release_file(a):
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?',a.version): raise ValueError('VERSION must be an explicit version such as v0.1.0')
+    return ROOT/'deploy/releases'/f'{a.version}.json'
+
+
+def embedded_checksums():
+    return {str(p.relative_to(ROOT/'backend/migrations')):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'backend/migrations').rglob('*.sql'))}
+
+
+def schema_checksums():
+    return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((ROOT/'backend/migrations').glob('*.sql'))}
+
+
+def backend_source_checksums(root= None):
+    root=ROOT if root is None else root
+    files={}
+    for directory,dirs,names in os.walk(root/'backend',followlinks=False):
+        ignored=CONTEXT_IGNORE(directory,dirs+names)
+        dirs[:]=[name for name in dirs if name not in ignored]
+        for name in dirs+names:
+            path=Path(directory)/name
+            if name not in ignored and path.is_symlink(): raise ValueError('Backend build context cannot contain symlinks')
+        for name in names:
+            path=Path(directory)/name
+            if name not in ignored and path.is_file(): files[str(path.relative_to(root))]=hashlib.sha256(path.read_bytes()).hexdigest()
+    if (root/'.dockerignore').exists(): files['.dockerignore']=hashlib.sha256((root/'.dockerignore').read_bytes()).hexdigest()
+    return files
+
+
+def image_reference(a):
+    path=release_file(a)
+    record=json.loads(path.read_text())
+    if any(record.get(k)!=getattr(a,k) for k in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']): raise ValueError('Release deployment configuration differs; use the arguments recorded for this version')
+    if 'images' in record:
+        images=record['images']
+        if not isinstance(images,dict) or set(images)!=set(IMAGE_SERVICES): raise ValueError('Release must contain all three service image digests')
+        for service,image in images.items():
+            if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/'+service)+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Service image must be a digest in its selected repository')
+        a.images=images
+        a.image=images['public-api']
+    else:
+        # Older immutable records remain usable for a compatible rollback.
+        image=record['image']
+        if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/backend')+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Release image must be a digest in the selected repository')
+        a.image=image
+        a.images={service:image for service in IMAGE_SERVICES}
+    a.contract_release=record.get('contract_release')
+    return record
+
+
+def ca_config(a,namespaces=('public','cardano','postgres')):
+    secret=value(kc(a,'get','secret','aggro-pg-ca','-n','postgres','-o','json'))
+    ca=base64.b64decode(secret['data']['ca.crt']).decode()
+    if 'BEGIN CERTIFICATE' not in ca: raise ValueError('Database CA unavailable')
+    apply(a,[resources.obj('ConfigMap','database-ca',n,data={'ca.crt':ca}) for n in namespaces])
+
+
+def secret(a):
+    verify_context(a)
+    env=read_env(a.env_file)
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD'}
+    if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
+    if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
+    if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']})!=3 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
+    apply(a,resources.namespaces())
+    objects=[]
+    for role in ['migrator','indexer','api']:
+        objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
+    provider={k:v for k,v in env.items() if not k.startswith('DB_') and v}
+    revisions={}
+    for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api')]:
+        host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
+        data={**(provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
+        objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
+        revisions[command]=digest(json.dumps(data,sort_keys=True))
+    apply(a,objects,private=True)
+    # The annotation is only an opaque hash; actual secret values never appear in args/logs.
+    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
+        exists=run(kc(a,'get','deployment',command,'-n',ns,'-o','name'),check=False)
+        if exists.returncode==0:
+            patch=json.dumps({'spec':{'template':{'metadata':{'annotations':{'aggro.pro/secret-revision':revisions[command]}}}}})
+            run(kc(a,'patch','deployment',command,'-n',ns,'--type=merge','-p',patch))
+    print('Namespace-specific credentials applied; affected existing workloads will roll.')
+
+
+def wait_job(a,name):
+    run(kc(a,'wait','--for=condition=complete','job/'+name,'-n','postgres','--timeout=600s'))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def public_json(url):
+    # The default HTTPS handler verifies the certificate and hostname. Refuse
+    # redirects and bound both time and bytes; never accept a Gateway HTML page.
+    with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'application/json'}),timeout=5) as response:
+        if response.status != 200 or response.headers.get_content_type() != 'application/json':
+            raise ValueError('Public API response is not successful JSON')
+        raw=response.read(1048577)
+        if len(raw)>1048576: raise ValueError('Public API response exceeds readiness bound')
+        body=json.loads(raw)
+        if not isinstance(body,dict): raise ValueError('Public API response must be an object')
+        return body
+
+
+def true_condition(conditions,kind,generation=None):
+    return any(c.get('type')==kind and c.get('status')=='True' and (generation is None or c.get('observedGeneration')==generation) for c in conditions)
+
+
+def public_ready(a):
+    objects=value(kc(a,'get','gateway,httproute,healthcheckpolicy','-n','public','-o','json','--request-timeout=10s'),timeout=15)['items']
+    selected={o['kind']:o for o in objects if o['metadata']['name']=='api'}
+    gateway,route,policy=(selected.get(kind,{}) for kind in ('Gateway','HTTPRoute','HealthCheckPolicy'))
+    if not true_condition(gateway.get('status',{}).get('conditions',[]),'Programmed',gateway.get('metadata',{}).get('generation')): return False
+    if not true_condition(policy.get('status',{}).get('conditions',[]),'Attached'): return False
+    parents=route.get('status',{}).get('parents',[])
+    generation=route.get('metadata',{}).get('generation')
+    if not any(p.get('controllerName')=='networking.gke.io/gateway' and p.get('parentRef',{}).get('name')=='api' and p.get('parentRef',{}).get('sectionName')=='https' and all(true_condition(p.get('conditions',[]),k,generation) for k in ('Accepted','ResolvedRefs','Reconciled')) for p in parents): return False
+    origin='https://'+a.api_host
+    if public_json(origin+'/health/ready').get('ok') is not True: return False
+    config=public_json(origin+'/config')
+    release=json.loads(a.contract_release) if a.contract_release else None
+    expected={'network':'mainnet','networkMagic':764824073,'apiOrigin':origin,'storefrontOrigin':'https://'+a.storefront_host,'release':release}
+    available=config.get('tradingAvailable')
+    # Installing scripts precedes the operator's registry initialization. A
+    # healthy deployment may correctly report trading unavailable until then.
+    return isinstance(available,bool) and (release is not None or available is False) and all(config.get(k)==v for k,v in expected.items())
+
+
+def wait_public_api(a,timeout=600):
+    deadline=time.monotonic()+timeout
+    print('Waiting for Gateway reconciliation and verified public HTTPS API readiness...')
+    while time.monotonic()<deadline:
+        try:
+            if public_ready(a):
+                print('Public HTTPS health and mainnet release configuration verified.')
+                return
+        except (ValueError,RuntimeError,OSError,KeyError,URLError):
+            pass
+        time.sleep(5)
+    raise ValueError('Public HTTPS API did not become ready; inspect Gateway, HTTPRoute and backend health before cutover')
+
+
+def migrate(a):
+    ca_config(a)
+    deadline=time.monotonic()+180
+    while time.monotonic()<deadline:
+        pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
+        if len(pods)==1:
+            check=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',"SELECT count(*) FROM pg_roles WHERE rolname IN ('aggro_api','aggro_indexer') AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole"),check=False)
+            if check.returncode==0 and check.stdout.strip()=='2': break
+        time.sleep(3)
+    else: raise ValueError('Scoped managed database roles are not ready for baseline grants')
+    name='migrate-'+a.version.replace('.','-')+'-'+str(int(time.time()))
+    apply(a,[resources.migration(a,name)])
+    wait_job(a,name)
+    print('Migrations completed: '+name)
+
+
+def require_restore(a):
+    proof=value(kc(a,'get','configmap','verified-restore','-n','postgres','-o','json'))['data']
+    current=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
+    if proof.get('sourceUID')!=current: raise ValueError('Restore verification belongs to another database; run make restore-check before backfill')
+
+
+def schema_compatible(a,record):
+    # No SQL reversal. An older binary may run only if its migration checksums remain present.
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Database primary unavailable')
+    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))
+    installed=dict(line.split('\t',1) for line in result.stdout.splitlines())
+    if set(installed)!=set(filename.removesuffix('.sql') for filename in record['migrations']): raise ValueError('Installed schema differs from this release; compatibility must be established before rollback')
+    for filename,checksum in record['migrations'].items():
+        migration=filename.removesuffix('.sql')
+        if installed.get(migration)!=checksum: raise ValueError('Image schema compatibility not established for '+migration)
+
+
+def backup_check(a):
+    verify_context(a)
+    name='operator-backup-'+str(int(time.time()))
+    apply(a,[resources.obj('Backup',name,'postgres',api='postgresql.cnpg.io/v1',spec={'cluster':{'name':'aggro-pg'},'method':'plugin','pluginConfiguration':{'name':'barman-cloud.cloudnative-pg.io'}})])
+    # The Backup API reports a phase, not a complete condition.
+    deadline=time.monotonic()+1200
+    while time.monotonic()<deadline:
+        phase=value(kc(a,'get','backup',name,'-n','postgres','-o','json')).get('status',{}).get('phase')
+        if phase=='completed': print('Backup verified: '+name); return name
+        if phase=='failed': raise ValueError('Backup failed; inspect the Backup and plugin events')
+        time.sleep(5)
+    raise ValueError('Backup did not finish before the operator deadline')
+
+
+def restore_check(a):
+    verify_context(a)
+    backup=backup_check(a)
+    name='aggro-restore-'+str(int(time.time()))
+    run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]','--role','roles/iam.workloadIdentityUser'))
+    apply(a,[resources.restore(a,name)])
+    run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Restore primary missing; the recovery cluster is retained for investigation')
+    query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
+    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
+    fields=result.split('|')
+    if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed; recovery cluster retained')
+    source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
+    apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
+    print('Restore verified; isolated recovery cluster retained for inspection: '+name)
+
+
+def configure_webhook_firewall(a):
+    cluster=value(gc(a,'container','clusters','describe',a.cluster,'--region',a.region,'--format=json'))
+    rules=value(gc(a,'compute','firewall-rules','list','--filter',f'network:aggro AND name~^gke-{a.cluster}-','--format=json'))
+    network=f'projects/{a.project}/global/networks/aggro'
+    subnet_id=f'projects/{a.project}/regions/{a.region}/subnetworks/aggro'
+    def identity(raw, expected):
+        return raw in {expected, 'https://www.googleapis.com/compute/v1/'+expected, 'aggro'}
+    if not identity(cluster.get('network'),network) or not identity(cluster.get('subnetwork'),subnet_id): raise ValueError('Cluster network differs')
+    if any(not isinstance(r.get('name'),str) for r in rules): raise ValueError('Invalid firewall rule identity')
+    def matches_network(r):
+        return identity(r.get('network'),network) and r.get('direction')=='INGRESS'
+    def permits_webhook(r):
+        try:
+            for protocol in r.get('allowed',[]):
+                if protocol.get('IPProtocol')!='tcp': continue
+                ports=protocol.get('ports',['0-65535'])
+                if not isinstance(ports,list): return False
+                for port in ports:
+                    if not isinstance(port,str) or not re.fullmatch(r'[0-9]+(?:-[0-9]+)?',port): return False
+                    bounds=list(map(int,port.split('-')))
+                    lo,hi=(bounds[0],bounds[-1])
+                    if not 0<=lo<=hi<=65535: return False
+                    if lo<=9443<=hi: return True
+        except (TypeError,ValueError,AttributeError): return False
+        return False
+    masters=[r for r in rules if r['name'].endswith('-master')]
+    if not masters:
+        # PSC clusters have no peered master CIDR or -master firewall rule.
+        # Their in-cluster proxy path is already covered by the node subnet
+        # rule. Verify that exact private subnet/tag/port boundary rather than
+        # opening an invented control-plane range.
+        private=cluster.get('privateClusterConfig',{})
+        endpoint=private.get('privateEndpoint')
+        subnet=value(gc(a,'compute','networks','subnets','describe','aggro','--region',a.region,'--format=json'))
+        if not identity(subnet.get('network'),network) or not identity(subnet.get('selfLink'),subnet_id) or private.get('masterIpv4CidrBlock') or not endpoint or ipaddress.ip_address(endpoint) not in ipaddress.ip_network(subnet['ipCidrRange']):
+            raise ValueError('Cannot verify the PSC control-plane network')
+        vms=[r for r in rules if r['name'].endswith('-vms') and r.get('sourceRanges')==[subnet['ipCidrRange']] and r.get('targetTags') and not r.get('disabled') and matches_network(r)]
+        if len(vms)!=1 or not permits_webhook(vms[0]):
+            raise ValueError('PSC node subnet firewall does not permit the operator webhook')
+        return
+    if len(masters)!=1 or not masters[0].get('targetTags') or not masters[0].get('sourceRanges') or masters[0].get('disabled') or not matches_network(masters[0]) or masters[0]['sourceRanges'] != [cluster.get('privateClusterConfig',{}).get('masterIpv4CidrBlock')]:
+        raise ValueError('Cannot establish scoped private-cluster webhook firewall identity')
+    rule='aggro-control-plane-webhooks'
+    existing=run(gc(a,'compute','firewall-rules','describe',rule,'--format=json'),check=False)
+    if not existing.returncode:
+        current=json.loads(existing.stdout)
+        if not matches_network(current):
+            raise ValueError('Existing webhook firewall identity differs')
+    action='create' if existing.returncode else 'update'
+    flags=['--network=aggro','--direction=INGRESS'] if action=='create' else []
+    run(gc(a,'compute','firewall-rules',action,rule,*flags,'--no-disabled','--allow=tcp:9443','--source-ranges',','.join(masters[0]['sourceRanges']),'--target-tags',','.join(masters[0]['targetTags'])))
+
+
+def bootstrap(a):
+    for service in ['container.googleapis.com','artifactregistry.googleapis.com','iamcredentials.googleapis.com','storage.googleapis.com','certificatemanager.googleapis.com']:
+        run(gc(a,'services','enable',service))
+    # Private nodes need explicit outbound NAT to reach managed chain providers.
+    if run(gc(a,'compute','networks','describe','aggro','--format=json'),check=False).returncode:
+        run(gc(a,'compute','networks','create','aggro','--subnet-mode=custom'))
+    if run(gc(a,'compute','networks','subnets','describe','aggro','--region',a.region,'--format=json'),check=False).returncode:
+        run(gc(a,'compute','networks','subnets','create','aggro','--network=aggro','--region',a.region,'--range=10.60.0.0/20','--secondary-range=pods=10.64.0.0/14,services=10.68.0.0/20','--enable-private-ip-google-access'))
+    if run(gc(a,'compute','routers','describe','aggro','--region',a.region,'--format=json'),check=False).returncode:
+        run(gc(a,'compute','routers','create','aggro','--network=aggro','--region',a.region))
+    if run(gc(a,'compute','routers','nats','describe','aggro','--router=aggro','--region',a.region,'--format=json'),check=False).returncode:
+        run(gc(a,'compute','routers','nats','create','aggro','--router=aggro','--region',a.region,'--nat-all-subnet-ip-ranges','--auto-allocate-nat-external-ips'))
+    existing=run(gc(a,'container','clusters','describe',a.cluster,'--region',a.region,'--format=json'),check=False)
+    if existing.returncode:
+        run(gc(a,'container','clusters','create-auto',a.cluster,'--region',a.region,'--release-channel=regular','--enable-private-nodes','--network=aggro','--subnetwork=aggro','--cluster-secondary-range-name=pods','--services-secondary-range-name=services'))
+    run(gc(a,'container','clusters','update',a.cluster,'--region',a.region,'--gateway-api=standard'))
+    configure_webhook_firewall(a)
+    for name in ['aggro-media','aggro-pg-backup','aggro-pg-restore']:
+        email=f'{name}@{a.project}.iam.gserviceaccount.com'
+        if run(gc(a,'iam','service-accounts','describe',email),check=False).returncode: run(gc(a,'iam','service-accounts','create',name))
+    for bucket,account,ksa,role in [(a.media_bucket,'aggro-media','public/api','roles/storage.objectUser'),(a.backup_bucket,'aggro-pg-backup','postgres/aggro-pg','roles/storage.objectAdmin')]:
+        uri='gs://'+bucket
+        if run(gc(a,'storage','buckets','describe',uri,'--format=json'),check=False).returncode:
+            run(gc(a,'storage','buckets','create',uri,'--location',a.region,'--uniform-bucket-level-access','--public-access-prevention'))
+        run(gc(a,'storage','buckets','update',uri,'--uniform-bucket-level-access','--public-access-prevention'))
+        run(gc(a,'storage','buckets','add-iam-policy-binding',uri,'--member',f'serviceAccount:{account}@{a.project}.iam.gserviceaccount.com','--role',role))
+        run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'{account}@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[{ksa}]','--role','roles/iam.workloadIdentityUser'))
+    run(gc(a,'storage','buckets','add-iam-policy-binding','gs://'+a.backup_bucket,'--member',f'serviceAccount:aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--role','roles/storage.objectViewer'))
+    # Barman checks bucket existence before object I/O. Object roles omit
+    # storage.buckets.get, so grant metadata read only on this backup bucket.
+    for account in ['aggro-pg-backup','aggro-pg-restore']:
+        run(gc(a,'storage','buckets','add-iam-policy-binding','gs://'+a.backup_bucket,'--member',f'serviceAccount:{account}@{a.project}.iam.gserviceaccount.com','--role','roles/storage.legacyBucketReader'))
+    run(gc(a,'artifacts','repositories','update',a.registry.rsplit('/',1)[1],'--location',a.region,'--immutable-tags'))
+    if run(gc(a,'compute','addresses','describe','aggro-api','--global','--format=json'),check=False).returncode: run(gc(a,'compute','addresses','create','aggro-api','--global'))
+    # DNS authorization can be created before the API certificate becomes active.
+    if run(gc(a,'certificate-manager','dns-authorizations','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','dns-authorizations','create','aggro-api','--domain',a.api_host,'--location=global'))
+    if run(gc(a,'certificate-manager','certificates','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','certificates','create','aggro-api','--domains',a.api_host,'--dns-authorizations=aggro-api','--location=global'))
+    if run(gc(a,'certificate-manager','maps','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','maps','create','aggro-api','--location=global'))
+    if run(gc(a,'certificate-manager','maps','entries','describe','aggro-api','--map=aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','maps','entries','create','aggro-api','--map=aggro-api','--hostname',a.api_host,'--certificates=aggro-api','--location=global'))
+    print('Infrastructure provisioned. DNS records needed:')
+    dns=value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-api','--location=global','--format=json'))['dnsResourceRecord']
+    address=value(gc(a,'compute','addresses','describe','aggro-api','--global','--format=json'))['address']
+    print(json.dumps({'apiARecord':{'name':a.api_host,'address':address},'certificateAuthorization':dns},indent=2))
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render'])
+    for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
+    a=parser.parse_args();a.image='';a.contract_release=None
+    for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
+        if not re.fullmatch(r'[a-z0-9][a-z0-9.-]*',getattr(a,name)): raise ValueError('Invalid deployment identifier '+name)
+    if a.release_path:
+        release=json.loads(Path(a.release_path).read_text())
+        if release is not None:
+            if release.get('network')!='mainnet': raise ValueError('Deployment supports mainnet releases only')
+            a.contract_release=json.dumps(release,separators=(',',':'))
+    c=a.command
+    if c=='doctor':
+        missing=[name for name in ['go','docker','gcloud','kubectl','helm','python3','gke-gcloud-auth-plugin'] if not shutil.which(name)]
+        print('Missing tools: '+', '.join(missing) if missing else 'Operator tools found')
+        if shutil.which('docker'): run(['docker','info','--format','{{.ServerVersion}}'])
+        if missing: raise ValueError('Install listed tooling before deployment')
+    elif c=='infra-plan':
+        print(json.dumps({'project':a.project,'cluster':a.cluster,'region':a.region,'autopilot':True,'namespaces':['public','cardano','postgres'],'privateBuckets':[a.media_bucket,a.backup_bucket],'postgres':{'instances':1,'version':16,'storage':a.db_size,'recoveryRetention':'14d'},'apiHost':a.api_host,'operatorPins':{'cnpg':CNPG,'barman':BARMAN,'certManager':CERT_MANAGER},'provisionsBillableResources':True},indent=2))
+    elif c=='infra-bootstrap': bootstrap(a)
+    elif c=='gke-credentials': run(gc(a,'container','clusters','get-credentials',a.cluster,'--region',a.region));verify_context(a);print('Verified '+a.context)
+    elif c=='deploy-infra':
+        verify_context(a)
+        run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--wait','--timeout','10m'])
+        run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
+        run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
+        run(kc(a,'apply','--server-side','-f',f'https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v{BARMAN}/manifest.yaml'))
+        run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
+        secret(a);apply(a,resources.infrastructure(a))
+        run(kc(a,'wait','--for=condition=Ready','cluster/aggro-pg','-n','postgres','--timeout=1200s'));ca_config(a)
+    elif c in ['image-build','image-push','release']:
+        release_file(a)
+        if a.platform not in ['linux/amd64','linux/arm64'] or set(a.platforms.split(','))!={'linux/amd64','linux/arm64'}: raise ValueError('Use amd64/arm64; published releases must contain both')
+        refs={service:a.registry+'/'+service+':'+a.version for service in IMAGE_SERVICES}
+        if c=='image-build':
+            for service,ref in refs.items():
+                run(['docker','buildx','build','--platform',a.platform,'--file','backend/Dockerfile','--target',service,'--tag',ref,'--load','.'])
+                print('Built '+ref)
+            return
+        for ref in refs.values():
+            if run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False).returncode==0: raise ValueError('Published service version exists; choose a new immutable VERSION')
+        run(gc(a,'auth','configure-docker',a.registry.split('/')[0]))
+        before=embedded_checksums()
+        source=backend_source_checksums()
+        images={}
+        # Each target uses the same private snapshot, so parallel editor work
+        # cannot create a mixed-source release across separate Docker builds.
+        with tempfile.TemporaryDirectory(prefix='aggro-service-build-') as temporary:
+            context=Path(temporary)
+            shutil.copytree(ROOT/'backend',context/'backend',ignore=CONTEXT_IGNORE)
+            if (ROOT/'.dockerignore').exists(): shutil.copy2(ROOT/'.dockerignore',context/'.dockerignore')
+            if backend_source_checksums(context)!=source: raise ValueError('Backend sources changed while preparing image context; publish again from a stable tree')
+            for service,ref in refs.items():
+                run(['docker','buildx','build','--platform',a.platforms,'--file',str(context/'backend/Dockerfile'),'--target',service,'--tag',ref,'--push',str(context)])
+                published=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'))
+                immutable=published['image_summary']['digest']
+                if not isinstance(immutable,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Registry did not return an immutable image digest')
+                images[service]=a.registry+'/'+service+'@'+immutable
+        if embedded_checksums()!=before: raise ValueError('Migration sources changed during image build; publish a new version from a stable tree')
+        if backend_source_checksums()!=source: raise ValueError('Backend sources changed during image build; publish a new version from a stable tree')
+        record={k:getattr(a,k) for k in ['version','project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
+        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release)
+        path=release_file(a);path.parent.mkdir(parents=True,exist_ok=True)
+        if path.exists() and json.loads(path.read_text())!=record: raise ValueError('Immutable release record already exists')
+        path.write_text(json.dumps(record,indent=2)+'\n');print('Published immutable release record '+str(path.relative_to(ROOT)))
+    elif c=='secrets': secret(a)
+    elif c in ['deploy','deploy-api','deploy-indexers','rollback']:
+        verify_context(a);record=image_reference(a)
+        if c=='deploy':
+            secret(a)
+            apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap'])
+            migrate(a)
+            proof=run(kc(a,'get','configmap','verified-restore','-n','postgres','-o','name'),check=False)
+            if proof.returncode: restore_check(a)
+        schema_compatible(a,record)
+        if c!='deploy-api': require_restore(a)
+        scope='api' if c=='deploy-api' else 'indexers' if c=='deploy-indexers' else 'all'
+        namespaces={'public'} if scope=='api' else {'cardano'} if scope=='indexers' else {'public','cardano','postgres'}
+        apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap' and v['metadata'].get('namespace') in namespaces])
+        ca_config(a,namespaces)
+        apply(a,resources.applications(a,scope))
+        for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
+            if scope=='api' and command!='api' or scope=='indexers' and command=='api': continue
+            run(kc(a,'rollout','status','deployment/'+command,'-n',ns,'--timeout=600s'))
+        if scope!='indexers': wait_public_api(a)
+        print('Applied compatible immutable '+a.version+'; no SQL or data was reversed')
+    elif c=='backup-check': backup_check(a)
+    elif c=='restore-check': restore_check(a)
+    elif c=='status':
+        verify_context(a)
+        for ns in ['public','cardano','postgres']: print(run(kc(a,'get','pods,deployments,services','-n',ns)).stdout)
+        print(run(kc(a,'get','clusters,poolers,backups,scheduledbackups','-n','postgres')).stdout)
+        print(run(kc(a,'get','gateway','api','-n','public')).stdout)
+    elif c=='render':
+        record=image_reference(a)
+        print(json.dumps({'apiVersion':'v1','kind':'List','items':resources.infrastructure(a)+resources.applications(a)},indent=2))
+
+if __name__=='__main__':
+    try: main()
+    except (ValueError,RuntimeError,OSError,KeyError) as error:
+        print(str(error),file=sys.stderr);sys.exit(1)

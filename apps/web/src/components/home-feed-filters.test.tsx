@@ -15,7 +15,8 @@ function sale(name: string, unit: string, price: string, hoursAgo: number): Sale
     id: unit,
     venue: "aggro",
     chain: "cardano",
-    asset: { policyId: "aa", assetName: unit, unit },
+    asset: {
+      quantity: "1", policyId: "aa", assetName: unit, unit },
     name,
     image: "",
     priceLovelace: price,

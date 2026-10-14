@@ -7,6 +7,7 @@ export type AskDatumFields = {
   assetName: string;
   price: bigint;
   stakeHex: string | null;
+  continuation?: { txHash: string; index: number } | null;
 };
 
 export type BidKindFields =
@@ -24,6 +25,8 @@ export type RegistryDatumFields = {
   ownerVkh: string;
   royaltyBps: bigint;
   metadataHash: string;
+  ownerStake?: string | null;
+  nextPolicy?: string | null;
 };
 
 export const PayRole = {
@@ -32,7 +35,10 @@ export const PayRole = {
   Refund: 2,
   Nft: 3,
   Owner: 4,
+  Service: 5,
 } as const;
+
+export const REGISTRY_THREAD_NAME = "414747524f5f5245474953545259";
 
 function optionHex(hex: string | null): Data.Data {
   if (!hex) return constr(1, []);
@@ -44,6 +50,16 @@ function parseOptionHex(data: Data.Data): string | null {
   if (!body || body.index === 1n) return null;
   if (body.index !== 0n || body.fields.length < 1) return null;
   return hexField(body.fields[0]!);
+}
+
+function validOption(data: Data.Data, bytes: number): boolean {
+  const body = asConstr(data);
+  return Boolean(body && ((body.index === 1n && body.fields.length === 0) ||
+    (body.index === 0n && body.fields.length === 1 && asBytes(body.fields[0]!)?.length === bytes)));
+}
+
+export function outputReference(ref: { txHash: string; index: number }): Data.Constr {
+  return constr(0, [hexToBytes(ref.txHash), BigInt(ref.index)]);
 }
 
 function constr(index: number, fields: Data.Data[]): Data.Constr {
@@ -74,6 +90,7 @@ export function askDatum(fields: AskDatumFields): Data.Constr {
     hexToBytes(fields.assetName),
     fields.price,
     optionHex(fields.stakeHex),
+    fields.continuation ? constr(0, [outputReference(fields.continuation)]) : constr(1, []),
   ]);
 }
 
@@ -129,6 +146,8 @@ export function registryDatum(fields: RegistryDatumFields): Data.Constr {
     hexToBytes(fields.ownerVkh),
     fields.royaltyBps,
     hexToBytes(fields.metadataHash),
+    optionHex(fields.ownerStake ?? null),
+    optionHex(fields.nextPolicy ?? null),
   ]);
 }
 /** Tokhun buy uses an empty redeemer; cancel uses Constr 0 plus seller signature. */
@@ -152,7 +171,7 @@ export function parseEscrowListingDatum(data: Data.Data): EscrowListingDatumFiel
   const price = asInt(body.fields[1]!);
   const policyId = hexField(body.fields[2]!);
   const assetName = hexField(body.fields[3]!);
-  if (!sellerVkh || price == null || price <= 0n || !policyId || assetName == null) return null;
+  if (sellerVkh?.length !== 56 || price == null || price <= 0n || policyId?.length !== 56 || !assetName || assetName.length > 64) return null;
   return { sellerVkh, price, policyId, assetName };
 }
 
@@ -164,26 +183,34 @@ export function decodeEscrowListingDatum(raw: unknown): EscrowListingDatumFields
 
 export function parseAskDatum(data: Data.Data): AskDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length !== 5) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 6) return null;
   const sellerVkh = hexField(body.fields[0]!);
   const policyId = hexField(body.fields[1]!);
   const assetName = hexField(body.fields[2]!);
   const price = asInt(body.fields[3]!);
   const stakeHex = parseOptionHex(body.fields[4]!);
-  if (!sellerVkh || !policyId || assetName == null || price == null || price <= 0n) return null;
-  if (body.fields[4] && asConstr(body.fields[4])?.index === 0n && !stakeHex) return null;
-  return { sellerVkh, policyId, assetName, price, stakeHex };
+  if (sellerVkh?.length !== 56 || policyId?.length !== 56 || !assetName || assetName.length > 64 || price == null || price <= 0n) return null;
+  if (!validOption(body.fields[4]!, 28)) return null;
+  const option = asConstr(body.fields[5]!);
+  if (!option) return null;
+  if (option.index === 1n && option.fields.length === 0) return { sellerVkh, policyId, assetName, price, stakeHex, continuation: null };
+  const ref = option.index === 0n && option.fields.length === 1 ? asConstr(option.fields[0]!) : null;
+  if (!ref || ref.index !== 0n || ref.fields.length !== 2) return null;
+  const txHash = hexField(ref.fields[0]!);
+  const index = asInt(ref.fields[1]!);
+  if (txHash?.length !== 64 || index == null || index < 0n || index > 65535n) return null;
+  return { sellerVkh, policyId, assetName, price, stakeHex, continuation: { txHash, index: Number(index) } };
 }
 
 export function parseBidKind(data: Data.Data): BidKindFields | null {
   const body = asConstr(data);
   if (!body) return null;
   const policyId = hexField(body.fields[0]!);
-  if (!policyId) return null;
-  if (body.index === 1n) return { kind: "collection", policyId };
+  if (policyId?.length !== 56) return null;
+  if (body.index === 1n && body.fields.length === 1) return { kind: "collection", policyId };
   if (body.index !== 0n) return null;
   const assetName = hexField(body.fields[1]!);
-  if (assetName == null) return null;
+  if (!assetName || assetName.length > 64 || body.fields.length !== 2) return null;
   return { kind: "asset", policyId, assetName };
 }
 
@@ -194,21 +221,22 @@ export function parseBidDatum(data: Data.Data): BidDatumFields | null {
   const amount = asInt(body.fields[1]!);
   const kind = parseBidKind(body.fields[2]!);
   const stakeHex = parseOptionHex(body.fields[3]!);
-  if (!offerorVkh || amount == null || amount <= 0n || !kind) return null;
-  if (asConstr(body.fields[3]!)?.index === 0n && !stakeHex) return null;
+  if (offerorVkh?.length !== 56 || amount == null || amount <= 0n || !kind) return null;
+  if (!validOption(body.fields[3]!, 28)) return null;
   return { offerorVkh, amount, stakeHex, ...kind };
 }
 
 export function parseRegistryDatum(data: Data.Data): RegistryDatumFields | null {
   const body = asConstr(data);
-  if (!body || body.index !== 0n || body.fields.length !== 4) return null;
+  if (!body || body.index !== 0n || body.fields.length !== 6) return null;
   const policyId = hexField(body.fields[0]!);
   const ownerVkh = hexField(body.fields[1]!);
   const royaltyBps = asInt(body.fields[2]!);
   const metadataHash = hexField(body.fields[3]!);
-  if (!policyId || !ownerVkh || royaltyBps == null || metadataHash == null) return null;
+  if (policyId?.length !== 56 || ownerVkh?.length !== 56 || royaltyBps == null || metadataHash?.length !== 64) return null;
   if (royaltyBps < 0n || royaltyBps > 10_000n) return null;
-  return { policyId, ownerVkh, royaltyBps, metadataHash };
+  if (!validOption(body.fields[4]!, 28) || !validOption(body.fields[5]!, 28)) return null;
+  return { policyId, ownerVkh, royaltyBps, metadataHash, ownerStake: parseOptionHex(body.fields[4]!), nextPolicy: parseOptionHex(body.fields[5]!) };
 }
 
 export function datumFromCborHex(hex: string): Data.Data | null {

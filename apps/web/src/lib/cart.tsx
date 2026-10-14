@@ -1,11 +1,13 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import {
   createContext,
   useContext,
   useEffect,
   useMemo,
   useState,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -279,6 +281,8 @@ function CartDrawer({
   const toast = useToast();
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const attempt = useRef(false);
+  const [royaltyError, setRoyaltyError] = useState<string | null>(null);
   const [extra, setExtra] = useState<
     readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[]
   >([]);
@@ -298,28 +302,29 @@ function CartDrawer({
   useEffect(() => {
     if (missingPolicies.length === 0) return;
     let cancelled = false;
-    void fetch("/api/collections", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ policyIds: missingPolicies }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { collections?: CollectionRecord[] } | null) => {
-        if (cancelled || !body?.collections?.length) return;
+    void publicAPI.collectionBatch({ body: { policyIds: missingPolicies } })
+      .then((body: { collections?: CollectionRecord[] }) => {
+        if (cancelled) return;
+        if (!Array.isArray(body.collections) || missingPolicies.some((policy) => !body.collections!.some((row) => row.policyId.toLowerCase() === policy))) {
+          throw new Error("Could not resolve every cart royalty. Try again shortly.");
+        }
+        setRoyaltyError(null);
         setExtra((current) => {
           const map = new Map(current.map((row) => [row.policyId, row]));
           for (const row of body.collections!) map.set(row.policyId, row);
           return [...map.values()];
         });
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!cancelled) setRoyaltyError(error instanceof Error ? error.message : "Could not load cart royalties.");
+      });
     return () => {
       cancelled = true;
     };
   }, [missingPolicies]);
   let intent: ReturnType<typeof buyIntent> | null = null;
   let intentError: string | null = null;
-  if (cart.items.length > 0) {
+  if (cart.items.length > 0 && missingPolicies.length === 0) {
     try {
       intent = buyIntent(cart.items, (listing) =>
         collectionRoyalty(listing, royaltyCollections),
@@ -333,12 +338,13 @@ function CartDrawer({
     identitySameAccount(identity, item.seller),
   );
   const networkError = connectedNetworkError(session);
+  const activeRoyaltyError = missingPolicies.length > 0 ? royaltyError : null;
   const canSign =
     session.isConnected &&
     !networkError &&
     session.connectedChain === "cardano" &&
     !ownItem &&
-    !intentError &&
+    !intentError && !activeRoyaltyError && missingPolicies.length === 0 &&
     cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
 
   return (
@@ -364,18 +370,20 @@ function CartDrawer({
           {intent ? (
           <FeeBreakdown intent={intent} collapsible={false} combine />
           ) : null}
-          {networkError || intentError || submitError ? (
+          {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
+          {networkError || activeRoyaltyError || intentError || submitError ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-              {networkError ?? intentError ?? submitError}
+              {networkError ?? activeRoyaltyError ?? intentError ?? submitError}
             </p>
           ) : null}
           <button
             type="button"
             data-testid="cart-sign"
             className="btn-primary w-full rounded-full px-4 py-2 text-sm"
-            disabled={submitting || Boolean(intentError) || Boolean(networkError)}
+            disabled={submitting || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem}
             onClick={() => {
-              if (submitting) return;
+              if (attempt.current || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
+              attempt.current = true;
               void (async () => {
                 setSubmitting(true);
                 setSubmitError(null);
@@ -399,6 +407,7 @@ function CartDrawer({
                   cart.clear();
                   cart.setOpen(false);
                 } finally {
+                  attempt.current = false;
                   setSubmitting(false);
                 }
               })();

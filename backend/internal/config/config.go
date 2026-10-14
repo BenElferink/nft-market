@@ -1,0 +1,134 @@
+// Package config owns backend-only configuration. No credentials are public DTOs.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Script struct {
+	CBOR     string `json:"cbor"`
+	Hash     string `json:"hash"`
+	Address  string `json:"address"`
+	Language string `json:"language"`
+}
+type Release struct {
+	ID              string            `json:"id"`
+	Network         string            `json:"network"`
+	Seed            string            `json:"seed"`
+	BlueprintSHA256 string            `json:"blueprintSha256"`
+	ServiceAddress  string            `json:"serviceAddress"`
+	Scripts         map[string]Script `json:"scripts"`
+}
+type Public struct {
+	Network          string   `json:"network"`
+	NetworkMagic     uint32   `json:"networkMagic"`
+	StorefrontOrigin string   `json:"storefrontOrigin"`
+	APIOrigin        string   `json:"apiOrigin"`
+	Release          *Release `json:"release"`
+	TradingAvailable bool     `json:"tradingAvailable"`
+}
+type Config struct {
+	TrustedProxyCIDRs []netip.Prefix
+	TrustedFrontendIP netip.Addr
+
+	Public                                                          Public
+	DatabaseURL, DatabaseCA, DatabaseServerName                     string
+	KupoURL, KupoKey, OgmiosURL, OgmiosKey, BlockfrostKey, KoiosURL string
+	MediaBucket, Listen, ADAUSDOverride                             string
+	RequestTimeout                                                  time.Duration
+	AllowedOrigins                                                  map[string]bool
+}
+
+func Load() (Config, error) {
+	network := strings.TrimSpace(os.Getenv("NETWORK"))
+	if network == "" {
+		network = "mainnet"
+	}
+	magic, ok := map[string]uint32{"mainnet": 764824073, "preprod": 1, "preview": 2}[network]
+	if !ok {
+		return Config{}, errors.New("invalid NETWORK")
+	}
+	c := Config{Public: Public{Network: network, NetworkMagic: magic, StorefrontOrigin: env("STOREFRONT_ORIGIN", "https://aggro.pro"), APIOrigin: env("API_ORIGIN", "https://api.aggro.pro")},
+		DatabaseURL: os.Getenv("DATABASE_URL"), DatabaseCA: os.Getenv("DATABASE_SSL_CA_FILE"), DatabaseServerName: os.Getenv("DATABASE_SSL_SERVERNAME"),
+		KupoURL: os.Getenv("KUPO_URL"), KupoKey: os.Getenv("KUPO_API_KEY"), OgmiosURL: os.Getenv("OGMIOS_URL"), OgmiosKey: os.Getenv("OGMIOS_API_KEY"),
+		BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
+	for _, origin := range []string{c.Public.StorefrontOrigin, c.Public.APIOrigin} {
+		u, e := url.Parse(origin)
+		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Hostname()))) {
+			return c, fmt.Errorf("invalid public origin")
+		}
+	}
+	c.AllowedOrigins[c.Public.StorefrontOrigin] = true
+	if os.Getenv("ALLOW_LOCALHOST") == "true" {
+		c.AllowedOrigins["http://localhost:3000"] = true
+		c.AllowedOrigins["http://127.0.0.1:3000"] = true
+	}
+	for _, raw := range []string{c.KupoURL, c.OgmiosURL, c.KoiosURL} {
+		if raw == "" {
+			continue
+		}
+		u, e := url.Parse(raw)
+		if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || ((u.Scheme != "https" && u.Scheme != "wss") && !((u.Scheme == "http" || u.Scheme == "ws") && Loopback(u.Hostname()))) {
+			return c, errors.New("invalid configured provider URL")
+		}
+	}
+	if path := os.Getenv("CONTRACT_RELEASE_FILE"); path != "" {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			return c, e
+		}
+		var r Release
+		d := json.NewDecoder(strings.NewReader(string(b)))
+		d.DisallowUnknownFields()
+		if e = d.Decode(&r); e != nil {
+			return c, e
+		}
+		if r.Network != network || r.ID == "" || !regexp.MustCompile(`^[a-f0-9]{64}#[0-9]{1,5}$`).MatchString(r.Seed) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(r.BlueprintSHA256) {
+			return c, errors.New("invalid contract release identity")
+		}
+		seedIndex, err := strconv.ParseUint(strings.Split(r.Seed, "#")[1], 10, 16)
+		if err != nil || seedIndex > 65535 {
+			return c, errors.New("invalid contract seed index")
+		}
+		for _, name := range []string{"ask", "bid", "registry"} {
+			s := r.Scripts[name]
+			if s.Language != "PlutusV3" || !regexp.MustCompile(`^[a-f0-9]{56}$`).MatchString(s.Hash) || !regexp.MustCompile(`^(?:[a-f0-9]{2})+$`).MatchString(s.CBOR) || s.Address == "" {
+				return c, errors.New("incomplete contract release")
+			}
+		}
+		c.Public.Release = &r
+	}
+	if raw := os.Getenv("TRUSTED_PROXY_CIDRS"); raw != "" {
+		for _, cidr := range strings.Split(raw, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+			if err != nil || prefix.Bits() == 0 {
+				return c, errors.New("invalid trusted proxy CIDR")
+			}
+			c.TrustedProxyCIDRs = append(c.TrustedProxyCIDRs, prefix.Masked())
+		}
+		ip, err := netip.ParseAddr(os.Getenv("TRUSTED_FRONTEND_IP"))
+		if err != nil || !ip.IsGlobalUnicast() {
+			return c, errors.New("trusted proxy configuration requires the exact Gateway frontend IP")
+		}
+		c.TrustedFrontendIP = ip.Unmap()
+	}
+	// The API verifies release bytes, provider identity and registry initialization
+	// before advertising trading. Merely supplying a file never enables it.
+	return c, nil
+}
+func env(k, fallback string) string {
+	if s := strings.TrimSpace(os.Getenv(k)); s != "" {
+		return s
+	}
+	return fallback
+}
+func Loopback(host string) bool { return host == "localhost" || host == "127.0.0.1" || host == "::1" }

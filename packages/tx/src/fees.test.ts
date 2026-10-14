@@ -33,6 +33,7 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
     policyId: "p".repeat(56),
     assetName: "01",
     unit: `${"p".repeat(56)}01`,
+    quantity: "1",
   },
   name: "Hero",
   image: "",
@@ -117,10 +118,8 @@ describe("intents", () => {
     ).toBe(false);
   });
 
-  it("does not rewrite a foreign buy beyond attaching the service fee", () => {
-    const intent = buyIntent([listing({ venue: "cnftio" })], 500n, "addr_royalty");
-    expect(intent.notes.some((n) => n.includes("third-party contract"))).toBe(true);
-    expect(intent.payouts.find((p) => p.label === "Seller")?.lovelace).toBe("190000000");
+  it("refuses a foreign buy without a verified script-hash spending profile", () => {
+    expect(() => buyIntent([listing({ venue: "cnftio" })], 0n, "")).toThrow(/not available/);
   });
 
   it("gives the seller the full listing minus royalties and adds 2 ADA for the buyer", () => {

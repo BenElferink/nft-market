@@ -29,7 +29,7 @@ function listing(overrides: Partial<Listing> & Pick<Listing, "id" | "name" | "pr
   return {
     venue: "aggro",
     utxo: { txHash: "aa", index: 0 },
-    asset: { policyId: "p", assetName: overrides.id, unit: `p${overrides.id}` },
+    asset: { quantity: "1",  policyId: "p", assetName: overrides.id, unit: `p${overrides.id}` },
     image: "",
     seller: "addr",
     collectionPolicyId: "p",

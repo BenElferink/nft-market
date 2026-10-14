@@ -1,7 +1,6 @@
 import { SERVICE_ADDRESS } from "@aggro/types";
 import { describe, expect, it } from "vitest";
 import {
-  blockfrostProjectId,
   inferWalletNetwork,
   readAppNetwork,
   walletMatchesApp,
@@ -9,11 +8,11 @@ import {
 } from "./network.ts";
 
 describe("app network", () => {
-  it("defaults to preview", () => {
+  it("refuses an unset or invalid network", () => {
     const previous = process.env.NEXT_PUBLIC_NETWORK;
     delete process.env.NEXT_PUBLIC_NETWORK;
-    expect(readAppNetwork()).toBe("preview");
-    expect(readAppNetwork("nope")).toBe("preview");
+    expect(() => readAppNetwork()).toThrow(/Set NEXT_PUBLIC_NETWORK/);
+    expect(() => readAppNetwork("nope")).toThrow(/Set NEXT_PUBLIC_NETWORK/);
     expect(readAppNetwork("mainnet")).toBe("mainnet");
     if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
     else process.env.NEXT_PUBLIC_NETWORK = previous;
@@ -25,35 +24,6 @@ describe("app network", () => {
     expect(readAppNetwork()).toBe("mainnet");
     if (previous === undefined) delete process.env.NEXT_PUBLIC_NETWORK;
     else process.env.NEXT_PUBLIC_NETWORK = previous;
-  });
-});
-
-describe("blockfrost project id", () => {
-  const env = {
-    BLOCKFROST_PROJECT_ID_PREVIEW: "preview-key",
-    BLOCKFROST_PROJECT_ID_MAINNET: "mainnet-key",
-    BLOCKFROST_PROJECT_ID_PREPROD: "preprod-key",
-    BLOCKFROST_PROJECT_ID: "generic-key",
-    NEXT_PUBLIC_BLOCKFROST_PROJECT_ID: "public-key",
-  };
-
-  it("picks the key that matches the app network, not whichever is listed first", () => {
-    expect(blockfrostProjectId("mainnet", env)).toBe("mainnet-key");
-    expect(blockfrostProjectId("preview", env)).toBe("preview-key");
-    expect(blockfrostProjectId("preprod", env)).toBe("preprod-key");
-  });
-
-  it("falls back to generic then public ids", () => {
-    expect(blockfrostProjectId("mainnet", { NEXT_PUBLIC_BLOCKFROST_PROJECT_ID: "public-key" })).toBe(
-      "public-key",
-    );
-    expect(
-      blockfrostProjectId("mainnet", {
-        BLOCKFROST_PROJECT_ID: "generic-key",
-        NEXT_PUBLIC_BLOCKFROST_PROJECT_ID: "public-key",
-      }),
-    ).toBe("generic-key");
-    expect(blockfrostProjectId("mainnet", {})).toBeUndefined();
   });
 });
 

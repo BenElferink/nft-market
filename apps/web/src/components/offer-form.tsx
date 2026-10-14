@@ -5,6 +5,7 @@ import type { ChainId } from "@aggro/types";
 import { chainCurrencySymbol } from "@aggro/types";
 import { offerIntent, type SaleRoyalty } from "@aggro/tx";
 import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
+import { connectedNetworkError } from "@/lib/listing-access";
 import { parseAdaAmount } from "@/lib/sanitize";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { useWalletSession } from "@/components/wallet-session";
@@ -33,6 +34,7 @@ export function OfferForm({
   disabledReason?: string;
 }) {
   const session = useWalletSession();
+  const networkError = connectedNetworkError(session);
   const isAsset = Boolean(assetName);
   const isOwner = Boolean(ownerAddress && identitySameAccount(sessionIdentity(session), ownerAddress));
   const [ada, setAda] = useState("");
@@ -74,7 +76,7 @@ export function OfferForm({
     chain,
     quantity,
   ]);
-  const canReview = !disabled && "lovelace" in parsed && intent !== null;
+  const canReview = !disabled && !networkError && "lovelace" in parsed && intent !== null;
 
   if (isOwner) {
     return null;
@@ -110,11 +112,12 @@ export function OfferForm({
             type="submit"
             className="btn-primary shrink-0 px-4 py-2 text-sm"
             disabled={!canReview}
-            title={disabled ? disabledReason : undefined}
+            title={networkError ?? (disabled ? disabledReason : undefined)}
           >
             Offer
           </button>
         </div>
+        {networkError ? <p role="alert" className="mt-1 text-sm text-danger">{networkError}</p> : null}
         {disabled && disabledReason ? (
           <p className="mt-1 text-sm text-muted" data-testid="offer-disabled-reason">
             {disabledReason}

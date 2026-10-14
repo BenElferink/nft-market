@@ -1,9 +1,10 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Search } from "lucide-react";
-import { isHexIdQuery, mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
+import { mergeSearchHits, searchCatalog, type SearchHit } from "@/lib/catalog-search";
 import { useCatalogView } from "@/lib/catalog-view";
 
 export function GlobalSearch({
@@ -25,7 +26,7 @@ export function GlobalSearch({
   );
   const hits = mergeSearchHits(remoteQuery === query.trim() ? remote : [], local);
   const show = open && query.trim().length > 0;
-  const waiting = pending && isHexIdQuery(query) && hits.length === 0;
+  const waiting = pending || remoteQuery !== query.trim();
 
   useEffect(() => {
     const onDoc = (event: MouseEvent) => {
@@ -42,12 +43,9 @@ export function GlobalSearch({
     const timer = window.setTimeout(() => {
       setPending(true);
       setFailed(false);
-      void fetch(`/api/search?q=${encodeURIComponent(needle)}`, { signal: ac.signal })
-        .then((res) => {
-          if (!res.ok) throw new Error("search");
-          return res.json();
-        })
+      void publicAPI.search({ query: { q: needle }, signal: ac.signal })
         .then((body: SearchHit[]) => {
+          if (ac.signal.aborted) return;
           if (!Array.isArray(body)) throw new Error("search");
           setRemote(body);
           setRemoteQuery(needle);
@@ -72,7 +70,11 @@ export function GlobalSearch({
   return (
     <div ref={rootRef} className={className}>
       <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+        <Search
+          className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground"
+          aria-hidden="true"
+        />
+
         <input
           type="search"
           data-testid="global-search"
@@ -101,12 +103,12 @@ export function GlobalSearch({
         >
           {waiting ? (
             <li className="px-4 py-3 text-sm text-muted">Searching…</li>
-          ) : hits.length === 0 && failed ? (
+          ) : null}
+          {failed && !waiting ? (
             <li className="px-4 py-3 text-sm text-danger">Search failed.</li>
-          ) : hits.length === 0 ? (
-            <li className="px-4 py-3 text-sm text-muted">No matches.</li>
-          ) : (
-            hits.map((hit) => (
+          ) : null}
+          {!waiting && !failed && hits.length === 0 ? <li className="px-4 py-3 text-sm text-muted">No matches.</li> : null}
+          {hits.map((hit) => (
               <li key={`${hit.kind}:${hit.href}`}>
                 <Link
                   href={hit.href}
@@ -122,8 +124,7 @@ export function GlobalSearch({
                   </span>
                 </Link>
               </li>
-            ))
-          )}
+            ))}
         </ul>
       ) : null}
     </div>

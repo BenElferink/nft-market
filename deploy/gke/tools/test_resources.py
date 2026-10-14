@@ -1,0 +1,190 @@
+"""Secret-free manifest regression checks; no Kubernetes or cloud requests."""
+import copy
+import json
+import unittest
+from types import SimpleNamespace
+
+import resources
+
+
+def arguments(**overrides):
+    values = dict(project="ben-gcloud", region="us-central1", cluster="aggro",
+                  context="gke_ben-gcloud_us-central1_aggro", version="v0.1.0",
+                  registry="us-central1-docker.pkg.dev/ben-gcloud/nft-market",
+                  api_host="api.aggro.pro", storefront_host="aggro.pro",
+                  media_bucket="ben-gcloud-nft-market-media", backup_bucket="ben-gcloud-nft-market-pg-backups",
+                  db_size="200Gi", image="us-central1-docker.pkg.dev/ben-gcloud/nft-market/backend@sha256:" + "a" * 64,
+                  gateway_ip="34.1.2.3", control_plane_cidr="172.16.0.0/28", contract_release=None,
+                  env_file="unused.env", platform="linux/arm64", platforms="linux/amd64,linux/arm64")
+    return SimpleNamespace(**(values | overrides))
+
+
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.a = arguments()
+        self.infra = resources.infrastructure(self.a)
+
+    def find(self, kind, name, namespace="postgres"):
+        return next(v for v in self.infra if v["kind"] == kind and v["metadata"]["name"] == name and v["metadata"].get("namespace") == namespace)
+
+    def test_each_service_and_migration_uses_its_own_digest(self):
+        images={service:self.a.registry+'/'+service+'@sha256:'+str(i)*64 for i,service in enumerate(['public-api','cardano-chain-indexer','cardano-market-indexer'],1)}
+        a=arguments(images=images)
+        for command,namespace,service in [('api','public','public-api'),('chain-indexer','cardano','cardano-chain-indexer'),('market-indexer','cardano','cardano-market-indexer'),('migrate','postgres','public-api')]:
+            with self.subTest(command=command):
+                container=resources.pod(a,command,namespace)['containers'][0]
+                self.assertEqual(container['image'],images[service])
+                self.assertEqual(container['args'],[command])
+
+    def test_namespace_scopes_and_no_secret_material(self):
+        all_objects = self.infra + resources.applications(self.a)
+        self.assertEqual({v["metadata"]["name"] for v in all_objects if v["kind"] == "Namespace"}, {"public", "cardano", "postgres"})
+        for value in all_objects:
+            with self.subTest(kind=value["kind"], name=value["metadata"]["name"]):
+                self.assertNotEqual(value["kind"], "Secret")
+                if value["kind"] != "Namespace":
+                    self.assertIn(value["metadata"]["namespace"], {"public", "cardano", "postgres"})
+        for namespace in resources.namespaces():
+            self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
+        self.assertNotIn("DATABASE_URL", json.dumps(all_objects))
+
+    def test_database_private_single_instance_and_roles(self):
+        pg = self.find("Cluster", "aggro-pg")["spec"]
+        self.assertEqual(pg["instances"], 1)
+        self.assertEqual(pg["imageName"], "ghcr.io/cloudnative-pg/postgresql:16.13")
+        self.assertFalse(pg["enableSuperuserAccess"])
+        self.assertEqual(pg["storage"], {"size": "200Gi", "storageClass": "premium-rwo"})
+        self.assertEqual(pg["bootstrap"]["initdb"]["owner"], "aggro_migrator")
+        for role in pg["managed"]["roles"]:
+            self.assertIn(role["name"], {"aggro_api", "aggro_indexer"})
+            for field in ["superuser", "createdb", "createrole"]:
+                self.assertFalse(role[field])
+        pooler = self.find("Pooler", "aggro-pooler")["spec"]
+        self.assertEqual(pooler["pgbouncer"]["poolMode"], "transaction")
+        self.assertEqual(pooler["serviceTemplate"]["spec"]["type"], "ClusterIP")
+        self.assertEqual(pooler["instances"], 2)
+
+    def test_tls_ca_mounts_and_plain_database_connections_rejected(self):
+        pg = self.find("Cluster", "aggro-pg")["spec"]
+        self.assertEqual(pg["postgresql"]["pg_hba"], ["hostnossl all all 0.0.0.0/0 reject", "hostnossl all all ::/0 reject"])
+        self.assertIn("aggro-pooler.postgres.svc", pg["certificates"]["serverAltDNSNames"])
+        for ns in ["public", "cardano", "postgres"]:
+            config = self.find("ConfigMap", "backend-config", ns)["data"]
+            self.assertEqual(config["DATABASE_SSL_CA_FILE"], "/db-ca/ca.crt")
+            self.assertEqual(config["DATABASE_SSL_SERVERNAME"], "aggro-pg-rw.postgres.svc")
+        for command, ns in [("api", "public"), ("chain-indexer", "cardano"), ("market-indexer", "cardano"), ("migrate", "postgres")]:
+            spec = resources.pod(self.a, command, ns)
+            self.assertIn({"name": "db-ca", "configMap": {"name": "database-ca"}}, spec["volumes"])
+            self.assertIn({"name": "db-ca", "mountPath": "/db-ca", "readOnly": True}, spec["containers"][0]["volumeMounts"])
+
+    def test_workload_identity_has_no_service_account_keys(self):
+        api = self.find("ServiceAccount", "api", "public")
+        self.assertEqual(api["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], "aggro-media@ben-gcloud.iam.gserviceaccount.com")
+        store = self.find("ObjectStore", "aggro-backups")["spec"]
+        self.assertEqual(store["configuration"]["googleCredentials"], {"gkeEnvironment": True})
+        self.assertEqual(store["retentionPolicy"], "14d")
+        self.assertEqual(self.find("ScheduledBackup", "aggro-daily")["spec"]["method"], "plugin")
+        self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", json.dumps(self.infra))
+
+    def test_network_denies_then_allows_only_explicit_ports(self):
+        for ns in ["public", "cardano", "postgres"]:
+            deny = self.find("NetworkPolicy", "default-deny", ns)["spec"]
+            self.assertEqual(deny, {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
+            dns = self.find("NetworkPolicy", "dns", ns)["spec"]["egress"]
+            self.assertEqual({p["protocol"] for rule in dns for p in rule["ports"]}, {"TCP", "UDP"})
+            self.assertEqual({p["port"] for rule in dns for p in rule["ports"]}, {53})
+            outbound = self.find("NetworkPolicy", "https-and-identity", ns)["spec"]["egress"]
+            self.assertEqual({p["port"] for rule in outbound for p in rule["ports"]}, {80, 443, 8080})
+            internet = next(rule for rule in outbound if rule["ports"][0]["port"] == 443)
+            self.assertEqual(set(internet["to"][0]["ipBlock"]["except"]), {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"})
+        gateway = self.find("NetworkPolicy", "gateway-ingress", "public")["spec"]
+        self.assertEqual(gateway["podSelector"], {"matchLabels": {"app": "api"}})
+        self.assertEqual({p["port"] for rule in gateway["ingress"] for p in rule["ports"]}, {8080})
+        self.assertEqual({peer["ipBlock"]["cidr"] for rule in gateway["ingress"] for peer in rule["from"]}, {"35.191.0.0/16", "130.211.0.0/22"})
+
+    def test_local_dns_and_workload_identity_ports_have_exact_link_local_targets(self):
+        for ns in ["public", "cardano", "postgres"]:
+            with self.subTest(namespace=ns):
+                dns = self.find("NetworkPolicy", "dns", ns)["spec"]
+                self.assertEqual(dns["policyTypes"], ["Egress"])
+                self.assertEqual(dns["podSelector"], {})
+                self.assertEqual(dns["egress"], [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}, {"ipBlock": {"cidr": "169.254.20.10/32"}}, {"ipBlock": {"cidr": "169.254.169.254/32"}}], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]}])
+                identity = self.find("NetworkPolicy", "https-and-identity", ns)["spec"]
+                self.assertEqual(identity["policyTypes"], ["Egress"])
+                self.assertEqual(identity["egress"][1:], [{"to": [{"ipBlock": {"cidr": "169.254.169.254/32"}}], "ports": [{"protocol": "TCP", "port": 80}, {"protocol": "TCP", "port": 8080}]}])
+                self.assertEqual(identity["egress"][0], {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]}}], "ports": [{"protocol": "TCP", "port": 443}]})
+                self.assertNotIn("ingress", dns)
+                self.assertNotIn("ingress", identity)
+
+    def test_barman_project_is_literal_explicit_and_uses_workload_identity(self):
+        for project in ["ben-gcloud", "other-fixture-project"]:
+            infra = resources.infrastructure(arguments(project=project))
+            store = next(value for value in infra if value["kind"] == "ObjectStore")["spec"]
+            self.assertEqual(store["instanceSidecarConfiguration"]["env"], [{"name": "GOOGLE_CLOUD_PROJECT", "value": project}])
+            self.assertEqual(store["configuration"]["googleCredentials"], {"gkeEnvironment": True})
+            for config in [value for value in infra if value["kind"] == "ConfigMap" and value["metadata"]["name"] == "backend-config"]:
+                self.assertEqual(config["data"]["GOOGLE_CLOUD_PROJECT"], project)
+            self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", json.dumps(infra))
+
+    def test_narrow_dns_identity_repair_selection_contains_only_six_policies_and_objectstore(self):
+        selected = [value for value in self.infra if value["kind"] == "NetworkPolicy" and value["metadata"]["name"] in {"dns", "https-and-identity"} or value["kind"] == "ObjectStore" and value["metadata"]["name"] == "aggro-backups"]
+        self.assertEqual(len(selected), 7)
+        self.assertEqual({(value["metadata"]["namespace"], value["metadata"]["name"]) for value in selected if value["kind"] == "NetworkPolicy"}, {(ns, name) for ns in ["public", "cardano", "postgres"] for name in ["dns", "https-and-identity"]})
+        self.assertEqual({value["kind"] for value in selected}, {"NetworkPolicy", "ObjectStore"})
+
+    def test_gateway_https_exact_host_and_private_backend(self):
+        gateway = self.find("Gateway", "api", "public")
+        self.assertEqual(gateway["metadata"]["annotations"]["networking.gke.io/certmap"], "aggro-api")
+        self.assertEqual(gateway["spec"]["listeners"], [{"name": "https", "protocol": "HTTPS", "port": 443, "hostname": "api.aggro.pro", "allowedRoutes": {"namespaces": {"from": "Same"}}}])
+        route = self.find("HTTPRoute", "api", "public")["spec"]
+        self.assertEqual(route["hostnames"], ["api.aggro.pro"])
+        app = resources.applications(self.a)
+        self.assertEqual(next(v for v in app if v["kind"] == "Service")["spec"]["type"], "ClusterIP")
+        self.assertEqual(next(v for v in app if v["kind"] == "HealthCheckPolicy")["spec"]["default"]["config"]["httpHealthCheck"]["requestPath"], "/health/ready")
+
+    def test_processes_use_immutable_image_and_hardened_security(self):
+        for deployment in (v for v in resources.applications(self.a) if v["kind"] == "Deployment"):
+            spec = deployment["spec"]["template"]["spec"]
+            backend = spec["containers"][0]
+            self.assertEqual(backend["image"], self.a.image)
+            self.assertEqual(backend["securityContext"]["capabilities"], {"drop": ["ALL"]})
+            self.assertTrue(backend["securityContext"]["readOnlyRootFilesystem"])
+            self.assertFalse(backend["securityContext"]["allowPrivilegeEscalation"])
+            self.assertEqual(backend["securityContext"]["runAsUser"], 65532)
+            self.assertFalse(spec["automountServiceAccountToken"])
+
+    def test_scoped_applications_and_config_restart_hash(self):
+        api = resources.applications(self.a, "api")
+        indexers = resources.applications(self.a, "indexers")
+        self.assertEqual({v["metadata"]["namespace"] for v in api}, {"public"})
+        self.assertEqual({v["metadata"]["namespace"] for v in indexers}, {"cardano"})
+        before = api[0]["spec"]["template"]["metadata"]["annotations"]
+        after = resources.applications(arguments(contract_release='{"network":"mainnet","version":"v2"}'), "api")[0]["spec"]["template"]["metadata"]["annotations"]
+        self.assertNotEqual(before, after)
+
+    def test_migration_job_uses_dedicated_role_and_direct_secret(self):
+        job = resources.migration(self.a, "migrate-v0-1-0-123")
+        self.assertEqual(job["metadata"]["namespace"], "postgres")
+        self.assertEqual(job["spec"]["backoffLimit"], 0)
+        self.assertEqual(job["spec"]["activeDeadlineSeconds"], 600)
+        pod = job["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "migrator")
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["containers"][0]["args"], ["migrate"])
+        self.assertIn({"secretRef": {"name": "backend-migrator"}}, pod["containers"][0]["envFrom"])
+
+    def test_recovery_reads_primary_archive_with_isolated_identity(self):
+        original = copy.deepcopy(self.infra)
+        recovered = resources.restore(self.a, "aggro-restore-123")
+        spec = recovered["spec"]
+        self.assertEqual(spec["bootstrap"], {"recovery": {"source": "primary-backup"}})
+        self.assertEqual(spec["externalClusters"][0]["plugin"]["parameters"], {"barmanObjectName": "aggro-backups", "serverName": "aggro-pg"})
+        self.assertNotIn("plugins", spec)
+        self.assertNotIn("managed", spec)
+        self.assertFalse(spec["enableSuperuserAccess"])
+        self.assertEqual(spec["serviceAccountTemplate"]["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], "aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com")
+        self.assertEqual(resources.infrastructure(self.a), original, "recovery must not mutate the primary definition")
+
+
+if __name__ == "__main__":
+    unittest.main()

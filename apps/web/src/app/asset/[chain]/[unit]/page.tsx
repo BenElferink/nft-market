@@ -1,8 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { assetMarketStory, loadAssetActivity, loadAssetPage } from "@aggro/indexer";
-import { adapters } from "@aggro/adapters";
-import { collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
+import { loadAssetPage } from "@/lib/catalog-loaders";
+import { buyIntent, collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
 import { assetPath, collectionPath, isCatalogNft, SITE_DESCRIPTION, venueCan } from "@aggro/types";
 import { AssetOffers } from "@/components/asset-offers";
 import { AssetMarketControls } from "@/components/asset-market-controls";
@@ -25,7 +24,8 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { chain: chainSegment, unit } = await params;
   const chain = requireUrlChain(chainSegment);
-  const { resolved } = await loadAssetPage(unit, chain);
+  const { resolved, catalog } = await loadAssetPage(unit, chain);
+ if (catalog.loadError) return pageMetadata({ title: "Market temporarily unavailable" });
   if (!resolved || !isCatalogNft(resolved.listing.asset)) return pageMetadata({ title: "Not found" });
   return await pageMetadata({
     title: resolved.listing.name,
@@ -45,7 +45,8 @@ export default async function AssetPage({
   const { chain: chainSegment, unit } = await params;
   const chain = requireUrlChain(chainSegment);
   const { migrate } = await searchParams;
-  const { catalog, resolved } = await loadAssetPage(unit, chain);
+  const { catalog, resolved, story } = await loadAssetPage(unit, chain);
+  if (catalog.loadError) return <p role="alert" className="p-6 text-danger">Asset market is temporarily unavailable. Refresh and try again.</p>;
   if (!resolved || !isCatalogNft(resolved.listing.asset)) notFound();
   const { listing, listed } = resolved;
   const collection = catalog.collections.find(
@@ -54,14 +55,12 @@ export default async function AssetPage({
   const royalty = collectionRoyalty(listing, catalog.collections);
   const buy =
     listed && venueCan(listing.venue, "buy")
-      ? adapters[listing.venue].buildBuy(listing, royalty.bps, royalty.address)
+      ? buyIntent([listing], royalty.bps, royalty.address)
       : undefined;
   const unlist = listed && venueCan(listing.venue, "unlist") ? unlistIntent([listing]) : undefined;
   const migrateTx =
     listed && venueCan(listing.venue, "migrate") ? migrateIntent(listing) : undefined;
 
-  const events = await loadAssetActivity(unit, chain);
-  const story = assetMarketStory(events, catalog, unit);
   const owner = assetOwnerAddress(listing);
 
   return (

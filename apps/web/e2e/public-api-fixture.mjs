@@ -1,0 +1,111 @@
+/** Loopback-only public API fixture for storefront reads and outage QA.
+ * It contains captured public catalog data, never calls chain providers, and
+ * deliberately rejects transaction and signed-write requests. */
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+
+const port = Number(process.env.PLAYWRIGHT_API_PORT ?? 43110);
+const origin = `http://127.0.0.1:${port}`;
+const captured = JSON.parse(await readFile(new URL("./fixtures/public-catalog.json", import.meta.url), "utf8"));
+const delta = Date.now() - Date.parse(captured.capturedAt);
+function rebase(value, key) {
+  if (Array.isArray(value)) return value.map(item => rebase(item));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, rebase(item, name)]));
+  if (key === "at" && typeof value === "number") return value + delta;
+  if (["listedAt", "soldAt"].includes(key) && typeof value === "string") return new Date(Date.parse(value) + delta).toISOString();
+  return value;
+}
+const fixture = rebase(captured);
+const { catalog, activity, assets } = fixture;
+const seller = catalog.collections[0].ownerAddress;
+const stake = catalog.collections[0].ownerStakeKey;
+// A raw holding exercises the API boundary's name derivation independently of
+// the captured asks. Every asset in the captured market is currently listed.
+const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
+let failures = [];
+const nft = row => row.asset.quantity === "1" && !row.asset.assetName.startsWith("000643b0");
+const listed = row => row.priceLovelace !== "0" && Boolean(row.seller);
+const missing = { catalog: { listings: [], offers: [], collections: [], sales: [] }, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
+
+function send(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+async function body(req) {
+  let value = "";
+  for await (const chunk of req) { value += chunk; if (value.length > 1_000_000) throw new Error("Fixture request exceeds its limit."); }
+  return value ? JSON.parse(value) : {};
+}
+
+const server = createServer(async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", req.headers.origin ?? "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
+  if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
+  try {
+    const url = new URL(req.url, origin);
+    const path = decodeURIComponent(url.pathname);
+    const parts = path.split("/").filter(Boolean);
+    if (path === "/healthz") return send(res, 200, { ok: true, fixture: true });
+    if (path === "/__fixture/failures" && req.method === "POST") {
+      const input = await body(req);
+      failures = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === "string" && item.startsWith("/")).slice(0, 20) : [];
+      return send(res, 200, { paths: failures });
+    }
+    if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
+    if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: null });
+    if (path === "/home") return send(res, 200, catalog);
+    if (path === "/listings") return send(res, 200, catalog.listings.filter(listed).filter(nft));
+    if (path === "/offers") return send(res, 200, catalog.offers);
+    if (path === "/rates/ada-usd") return send(res, 200, { usdPerAda: 0.5 });
+    if (path === "/activity") return send(res, 200, activity.filter(row => (!url.searchParams.get("unit") || row.unit === url.searchParams.get("unit")) && (!url.searchParams.get("policy") || row.policyId === url.searchParams.get("policy"))));
+    if (path === "/collections" && req.method === "GET") {
+      const after = url.searchParams.get("after") ?? "";
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+      return send(res, 200, catalog.collections.filter(row => row.policyId > after).sort((a, b) => a.policyId.localeCompare(b.policyId)).slice(0, limit));
+    }
+    if (path === "/collections/batch" && req.method === "POST") {
+      const input = await body(req);
+      return send(res, 200, { collections: catalog.collections.filter(row => input.policyIds?.includes(row.policyId)) });
+    }
+    if (parts[0] === "collections" && parts[1] === "cardano" && req.method === "GET") {
+      const collection = catalog.collections.find(row => row.policyId === parts[2]);
+      if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
+      if (parts[3] === "mint-image") return send(res, 200, { image: "" });
+      if (parts[3] === "desk") {
+        const rows = catalog.listings.filter(row => row.collectionPolicyId === parts[2]).filter(nft);
+        const offers = catalog.offers.filter(row => row.policyId === parts[2]);
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 50);
+        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit });
+      }
+      return send(res, 200, collection);
+    }
+    if (path === "/assets/batch" && req.method === "POST") {
+      const input = await body(req);
+      const rows = (input.assets ?? []).flatMap(ref => ref.chain === "cardano" && assets[ref.unit]?.resolved ? [assets[ref.unit].resolved.listing] : []);
+      const policies = new Set(rows.map(row => row.collectionPolicyId));
+      return send(res, 200, { listings: rows, collections: catalog.collections.filter(row => policies.has(row.policyId)) });
+    }
+    if (parts[0] === "assets" && parts[1] === "cardano") {
+      if (parts[3] === "owner") return send(res, 200, assets[parts[2]]?.resolved ? { address: seller, stakeAddress: stake } : { address: null, stakeAddress: null });
+      return send(res, 200, assets[parts[2]] ?? missing);
+    }
+    if (parts[0] === "wallet" && parts[1] === "cardano") {
+      if (parts[2] === "listings") return send(res, 200, catalog.listings.filter(listed).filter(nft).filter(row => row.seller === seller));
+      if (parts[2] === "holdings") return send(res, 200, { assets: [holding], addresses: [seller], stakeAddress: stake });
+    }
+    if (path === "/search") {
+      const needle = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const collections = catalog.collections.filter(row => row.title.toLowerCase().includes(needle) || row.policyId.includes(needle)).map(row => ({ kind: "collection", title: row.title, hint: row.policyId.slice(0, 8), href: `/collections/cardano/${row.policyId}` }));
+      const listings = catalog.listings.filter(nft).filter(row => row.name.toLowerCase().includes(needle) || row.asset.unit.includes(needle)).map(row => ({ kind: "asset", title: row.name, hint: row.asset.unit.slice(-8), href: `/asset/cardano/${row.asset.unit}` }));
+      return send(res, 200, [...collections, ...listings].slice(0, 12));
+    }
+    if (parts[0] === "transactions" || parts[0] === "chain") return send(res, 503, { error: "Transaction tests require the real Go API." });
+    return send(res, 404, { error: "Fixture route is unavailable." });
+  } catch {
+    send(res, 400, { error: "Invalid fixture request." });
+  }
+});
+server.listen(port, "127.0.0.1", () => console.log(`Public API fixture listening at ${origin}`));
+for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => server.close(() => process.exit(0)));

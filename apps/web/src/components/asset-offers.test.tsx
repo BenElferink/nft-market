@@ -15,7 +15,7 @@ const listing: Listing = {
   id: "t1",
   venue: "aggro",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "416c706861",
     unit: `${"a".repeat(56)}416c706861`,
@@ -68,6 +68,7 @@ describe("AssetOffers", () => {
 
   it("opens a confirm drawer from Make an offer", async () => {
     renderOffers();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm offer");
@@ -91,7 +92,7 @@ describe("AssetOffers", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳66.5");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳4");
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     await waitFor(() => expect(screen.queryByTestId("tx-confirm-drawer")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
@@ -136,6 +137,8 @@ describe("AssetOffers", () => {
       </ToastProvider>,
     );
     const offerBtn = screen.getByRole("button", { name: "Offer" });
+    expect(offerBtn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     expect(offerBtn).toBeEnabled();
     expect(screen.queryByTestId("offer-disabled-reason")).not.toBeInTheDocument();
     fireEvent.click(offerBtn);

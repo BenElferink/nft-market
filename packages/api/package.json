@@ -1,0 +1,8 @@
+{
+  "name": "@aggro/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./schema": "./src/schema.ts" },
+  "scripts": { "generate": "node ../../scripts/generate-api.mjs" }
+}

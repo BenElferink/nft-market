@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16.13
     environment:
       POSTGRES_USER: aggro
       POSTGRES_PASSWORD: aggro
       POSTGRES_DB: aggro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - aggro-pg:/var/lib/postgresql/data
 

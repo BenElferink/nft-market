@@ -1,0 +1,555 @@
+// Package indexer owns independent catalog and market pipelines.
+package indexer
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/queue"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5"
+	"log/slog"
+	"math/big"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const StabilitySlots int64 = 2160
+const WindowSpan int64 = 1000000
+const MinimumWindowSpan int64 = 16000
+const MaximumMarketSpan int64 = 8000000
+
+type Venue struct {
+	Venue   string `json:"venue"`
+	Address string `json:"address"`
+}
+type Engine struct {
+	DB       *store.DB
+	Provider *provider.Client
+	Queue    queue.Queue
+	Venues   []Venue
+}
+type Work struct {
+	Kind      string          `json:"kind"`
+	Continue  bool            `json:"continue,omitempty"`
+	Policy    string          `json:"policy,omitempty"`
+	Unit      string          `json:"unit,omitempty"`
+	Address   string          `json:"address,omitempty"`
+	Venue     string          `json:"venue,omitempty"`
+	Stream    string          `json:"stream,omitempty"`
+	Window    string          `json:"window,omitempty"`
+	Item      string          `json:"item,omitempty"`
+	Epoch     int64           `json:"epoch,omitempty"`
+	Start     int64           `json:"start,omitempty"`
+	End       int64           `json:"end,omitempty"`
+	Slot      int64           `json:"slot,omitempty"`
+	Match     *provider.Match `json:"match,omitempty"`
+	Metadata  store.Document  `json:"metadata,omitempty"`
+	GapID     string          `json:"gapId,omitempty"`
+	TxHash    string          `json:"txHash,omitempty"`
+	querySpan int64
+	queryGap  string
+}
+
+func (e *Engine) ProofAddresses() []string {
+	out := []string{}
+	// Recent JPG v3 addresses precede historical v2 deployments. The provider
+	// probes at most three bounded windows, so obsolete addresses must not
+	// consume that entire proof budget before current external venues.
+	for _, name := range []string{"jpg-v3", "jpg-v2"} {
+		for _, v := range e.Venues {
+			if v.Venue == name {
+				out = append(out, v.Address)
+			}
+		}
+	}
+	return out
+}
+func (e *Engine) Watch() []Venue {
+	out := append([]Venue{}, e.Venues...)
+	if r := e.Provider.Config.Public.Release; r != nil {
+		for _, name := range []string{"ask", "bid", "registry"} {
+			out = append(out, Venue{"aggro", r.Scripts[name].Address})
+		}
+	}
+	return out
+}
+func (e *Engine) Kick(ctx context.Context, pipeline string) error {
+	if pipeline != "chain" && pipeline != "market" {
+		return errors.New("pipeline must be chain or market")
+	}
+	name := "chain-indexer-discover"
+	if pipeline == "market" {
+		name = "market-indexer"
+	}
+	_, err := queue.Enqueue(ctx, e.DB.Pool, name, Work{Kind: pipeline + "-start"}, pipeline+"-start", 0)
+	return err
+}
+func (e *Engine) Run(ctx context.Context, pipeline string) error {
+	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
+		return err
+	}
+	if err := e.Provider.Verify(ctx, e.ProofAddresses()); err != nil {
+		return err
+	}
+	if err := e.Kick(ctx, pipeline); err != nil {
+		return err
+	}
+	counts := map[string]int{}
+	if pipeline == "chain" {
+		counts = map[string]int{"chain-indexer-discover": 1, "chain-indexer-policy": 2, "chain-indexer-asset": 4}
+	} else if pipeline == "market" {
+		counts = map[string]int{"market-indexer": 2, "market-indexer-item": 4}
+	} else {
+		return errors.New("unknown pipeline")
+	}
+	var wg sync.WaitGroup
+	for name, n := range counts {
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); e.worker(ctx, name) }()
+		}
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return nil
+		case <-ticker.C:
+			if err := e.Kick(ctx, pipeline); err != nil {
+				slog.Error("indexer kick failed", "pipeline", pipeline, "error", err)
+			}
+		}
+	}
+}
+func (e *Engine) worker(ctx context.Context, name string) {
+	nextRecovery := time.Time{}
+	for ctx.Err() == nil {
+		// Maintenance is independent of idle polling, bounded to once per worker
+		// every 30 seconds. Recovery keeps final-claim crashes durable.
+		if time.Now().After(nextRecovery) {
+			nextRecovery = time.Now().Add(30 * time.Second)
+			if err := e.Queue.Recover(ctx, name); err != nil {
+				slog.Error("queue recovery failed", "queue", name, "error", err)
+				if !pause(ctx, time.Second) {
+					return
+				}
+				continue
+			}
+		}
+		j, err := e.Queue.Claim(ctx, name)
+		if err != nil {
+			slog.Error("queue claim failed", "queue", name, "error", err)
+			if !pause(ctx, time.Second) {
+				return
+			}
+			continue
+		}
+		if j == nil {
+			if !pause(ctx, 250*time.Millisecond) {
+				return
+			}
+			continue
+		}
+		jobCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-jobCtx.Done():
+					return
+				case <-ticker.C:
+					if e.Queue.Renew(jobCtx, j) != nil {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		err = e.Process(jobCtx, j)
+		cancel()
+		<-done
+		if err != nil {
+			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			e.recordFailure(failureCtx, j, err)
+			failure := e.Queue.Fail(failureCtx, j, err)
+			stop()
+			slog.Error("indexer job failed", "queue", name, "job", j.ID, "error", err, "recordError", failure)
+		}
+	}
+}
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
+	var w Work
+	if err := json.Unmarshal(j.Payload, &w); err != nil {
+		return errors.New("invalid queue payload")
+	}
+	switch w.Kind {
+	case "chain-start":
+		return e.chainStart(ctx, j)
+	case "chain-discover":
+		return e.discover(ctx, j)
+	case "policy-window":
+		return e.policyWindow(ctx, j, w)
+	case "sync-asset":
+		return e.syncAsset(ctx, j, w)
+	case "market-start":
+		if w.Continue {
+			return e.marketDispatch(ctx, j)
+		}
+		return e.marketStart(ctx, j)
+	case "market-window":
+		return e.marketWindow(ctx, j, w)
+	case "scan-output":
+		return e.scanOutput(ctx, j, w)
+	case "spend-tx":
+		return e.spendTx(ctx, j, w)
+	case "sync-market-policy":
+		return e.resyncMarket(ctx, j, w)
+	default:
+		return errors.New("unsupported indexer job")
+	}
+}
+func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		if err := e.retryGaps(ctx, tx); err != nil {
+			return err
+		}
+		// Entity gaps remain visible/incomplete without starving unrelated chain
+		// discovery. A missing CIP-68 reference may become available later.
+		_, err := queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "chain-discover", 0)
+		if err != nil {
+			return err
+		}
+		for shard := 0; shard < 4; shard++ {
+			_, err = tx.Exec(ctx, `INSERT INTO policy_shards(chain,shard) VALUES('cardano',$1) ON CONFLICT DO NOTHING`, shard)
+			if err != nil {
+				return err
+			}
+			var policy *string
+			var lease int64
+			err = tx.QueryRow(ctx, `SELECT current_policy,lease_until FROM policy_shards WHERE chain='cardano' AND shard=$1 FOR UPDATE`, shard).Scan(&policy, &lease)
+			if err != nil {
+				return err
+			}
+			if policy != nil && lease > time.Now().UnixMilli() {
+				continue
+			}
+			var next string
+			err = tx.QueryRow(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND (('x'||left(policy_id,2))::bit(8)::int % 4)=$1 AND (assets_complete IS DISTINCT FROM true OR (policy_locked IS DISTINCT FROM true AND COALESCE(catalog_cursor_slot,0)+200000 < COALESCE((SELECT slot FROM block_cursors WHERE chain='cardano'),0))) AND COALESCE(catalog_gap_parked,false)=false ORDER BY COALESCE(last_synced_at,''),policy_id LIMIT 1`, shard).Scan(&next)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE policy_shards SET current_policy=$2,lease_until=$3 WHERE chain='cardano' AND shard=$1`, shard, next, time.Now().Add(3*time.Minute).UnixMilli())
+			if err != nil {
+				return err
+			}
+			_, err = queue.Enqueue(ctx, tx, "chain-indexer-policy", Work{Kind: "policy-window", Policy: next}, "policy:"+next, 0)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+type Block struct {
+	Height, Slot  int64
+	Hash          string
+	Ancestor      string
+	EpochBoundary bool
+	Transactions  []store.Document
+}
+
+func strictInteger(v any) (int64, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil
+	case float64:
+		if n < 0 || n > 9007199254740991 || n != float64(int64(n)) {
+			return 0, false
+		}
+		return int64(n), true
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	}
+	return 0, false
+}
+func ParseBlock(d store.Document) (Block, error) {
+	height, hOK := strictInteger(d["height"])
+	slot, sOK := strictInteger(d["slot"])
+	hash := store.String(d, "id")
+	if hash == "" {
+		hash = store.String(d, "hash")
+	}
+	b := Block{Height: height, Slot: slot, Hash: strings.ToLower(hash), Ancestor: store.String(d, "ancestor")}
+	if !hOK || !cardano.Hash.MatchString(hash) || height < 0 {
+		return b, errors.New("invalid chain block")
+	}
+	if store.String(d, "type") == "ebb" {
+		// Ogmios Byron boundary headers omit slot and transactions. Their
+		// difficulty is the previous ordinary block's height, not a new height.
+		if store.String(d, "era") != "byron" || !cardano.Hash.MatchString(b.Ancestor) || d["slot"] != nil || d["transactions"] != nil || d["transactionCount"] != nil || d["txCount"] != nil {
+			return b, errors.New("invalid Byron epoch boundary")
+		}
+		b.EpochBoundary, b.Slot = true, -1
+		return b, nil
+	}
+	if !sOK || slot < 0 || (b.Ancestor != "" && !cardano.Hash.MatchString(b.Ancestor)) {
+		return b, errors.New("invalid chain block")
+	}
+	rows, ok := d["transactions"].([]any)
+	if !ok && d["transactions"] != nil {
+		return b, errors.New("invalid transaction list")
+	}
+	for _, key := range []string{"transactionCount", "txCount"} {
+		if d[key] != nil {
+			count, valid := strictInteger(d[key])
+			if !valid || count != int64(len(rows)) {
+				return b, errors.New("short transaction list")
+			}
+		}
+	}
+	for _, r := range rows {
+		tx := mapOf(r)
+		if store.String(tx, "id") == "" {
+			return b, errors.New("invalid chain transaction")
+		}
+		b.Transactions = append(b.Transactions, tx)
+	}
+	if _, err := MintUnits(b); err != nil {
+		return b, err
+	}
+	return b, nil
+}
+
+func MintUnits(b Block) (map[string]*big.Int, error) {
+	out := map[string]*big.Int{}
+	for _, tx := range b.Transactions {
+		mint := mapOf(tx["mint"])
+		if mint == nil {
+			mint = mapOf(mapOf(tx["body"])["mint"])
+		}
+		for policy, v := range mint {
+			if !cardano.Policy.MatchString(policy) {
+				return nil, errors.New("invalid mint policy")
+			}
+			assets := mapOf(v)
+			if assets == nil {
+				return nil, errors.New("invalid mint assets")
+			}
+			for name, value := range assets {
+				unit := strings.ToLower(policy + name)
+				if !cardano.Unit.MatchString(unit) {
+					return nil, errors.New("invalid mint asset")
+				}
+				raw := JoinText(value)
+				n, ok := new(big.Int).SetString(raw, 10)
+				if !ok {
+					return nil, errors.New("invalid mint quantity")
+				}
+				if out[unit] == nil {
+					out[unit] = new(big.Int)
+				}
+				out[unit].Add(out[unit], n)
+			}
+		}
+	}
+	return out, nil
+}
+func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
+	var height, slot int64
+	var hash string
+	height = -1
+	err := e.DB.Pool.QueryRow(ctx, `SELECT height,slot,block_hash FROM block_cursors WHERE chain='cardano'`).Scan(&height, &slot, &hash)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	databaseHeight := height
+	mirror, err := e.DB.Document(ctx, `SELECT body FROM pipeline_runs WHERE chain='cardano' AND pipeline='chain'`)
+	if err != nil {
+		return err
+	}
+	if mirror != nil && store.Number(mirror, "blockHeight") > height {
+		height = store.Number(mirror, "blockHeight")
+		slot = store.Number(mirror, "blockSlot")
+		hash = store.String(mirror, "blockHash")
+	}
+	if height >= 0 && !cardano.Hash.MatchString(hash) {
+		return errors.New("saved chain checkpoint is unreadable")
+	}
+	s, err := e.Provider.Connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	var point any = "origin"
+	if height >= 0 {
+		point = map[string]any{"slot": slot, "id": hash}
+	}
+	r, err := s.Call(ctx, "findIntersection", map[string]any{"points": []any{point}})
+	if err != nil {
+		return err
+	}
+	if r["intersection"] == nil {
+		return errors.New("saved chain intersection is unavailable")
+	}
+	blocks := []Block{}
+	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
+	queuedUnits := map[string]bool{}
+	deadline := time.Now().Add(90 * time.Second)
+	sawForward := false
+	atTip := false
+	for responses := 0; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
+		r, err = s.Call(ctx, "nextBlock", map[string]any{})
+		if err != nil {
+			return err
+		}
+		tip := store.Number(mapOf(r["tip"]), "slot")
+		if tip <= 0 {
+			return errors.New("missing chain tip")
+		}
+		if store.String(r, "direction") == "backward" {
+			p := mapOf(r["point"])
+			if !sawForward && ((r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0)) {
+				continue
+			}
+			return errors.New("unexpected chain rollback; operator review required")
+		}
+		if store.String(r, "direction") != "forward" {
+			return errors.New("invalid chain direction")
+		}
+		sawForward = true
+		b, err := ParseBlock(mapOf(r["block"]))
+		if err != nil {
+			return err
+		}
+		if !b.EpochBoundary && b.Slot > tip-StabilitySlots {
+			atTip = true
+			break
+		}
+		if err = progress.accept(b); err != nil {
+			return err
+		}
+		if b.EpochBoundary {
+			// Resume from the last ordinary point. If the pull ends at a boundary,
+			// its header is consumed again next time; never invent an EBB slot.
+			continue
+		}
+		units, err := MintUnits(b)
+		if err != nil {
+			return err
+		}
+		blocks = append(blocks, b)
+		for unit := range units {
+			queuedUnits[unit] = true
+		}
+		if len(queuedUnits) >= 48 {
+			break
+		}
+	}
+	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		var current int64
+		err := tx.QueryRow(ctx, `SELECT height FROM block_cursors WHERE chain='cardano' FOR UPDATE`).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			current = -1
+		} else if err != nil {
+			return err
+		}
+		if current != databaseHeight && len(blocks) > 0 {
+			return errors.New("chain checkpoint changed during pull")
+		}
+		for _, b := range blocks {
+			units, err := MintUnits(b)
+			if err != nil {
+				return err
+			}
+			policies := map[string][]string{}
+			for unit := range units {
+				policies[unit[:56]] = append(policies[unit[:56]], unit)
+			}
+			ids := []string{}
+			for p := range policies {
+				ids = append(ids, p)
+			}
+			sort.Strings(ids)
+			for _, policy := range ids {
+				if err = store.EnsureCollection(ctx, tx, policy); err != nil {
+					return err
+				}
+				var epoch int64
+				err = tx.QueryRow(ctx, `UPDATE collections SET catalog_epoch=COALESCE(catalog_epoch,0)+1,catalog_window=NULL,assets_complete=false,body=(body-'catalogWindow')||jsonb_build_object('catalogEpoch',COALESCE(catalog_epoch,0)+1,'assetsComplete',false) WHERE chain='cardano' AND policy_id=$1 RETURNING catalog_epoch`, policy).Scan(&epoch)
+				if err != nil {
+					return err
+				}
+				window := windowID("mint", policy, b.Slot, b.Slot, epoch)
+				items := policies[policy]
+				_, err = tx.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body) VALUES($1,'chain',$2,$3,$4,$4,$5,$6::jsonb) ON CONFLICT DO NOTHING`, window, policy, epoch, b.Slot, len(items), store.JSON(Work{Kind: "mint", Policy: policy, Epoch: epoch, Slot: b.Slot}))
+				if err != nil {
+					return err
+				}
+				for _, unit := range items {
+					_, err = queue.Enqueue(ctx, tx, "chain-indexer-asset", Work{Kind: "sync-asset", Unit: unit, Policy: policy, Epoch: epoch, Slot: b.Slot, Window: window, Item: unit}, "mint:"+unit+":"+fmt.Sprint(b.Slot), 0)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO block_cursors(chain,height,slot,block_hash,updated_at) VALUES('cardano',$1,$2,$3,$4) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,updated_at=EXCLUDED.updated_at`, b.Height, b.Slot, b.Hash, time.Now().UnixMilli())
+			if err != nil {
+				return err
+			}
+			mirror := store.Document{"blockHeight": b.Height, "blockSlot": b.Slot, "blockHash": b.Hash}
+			_, err = tx.Exec(ctx, `INSERT INTO pipeline_runs(chain,pipeline,body) VALUES('cardano','chain',$1::jsonb) ON CONFLICT(chain,pipeline) DO UPDATE SET body=pipeline_runs.body||EXCLUDED.body`, store.JSON(mirror))
+			if err != nil {
+				return err
+			}
+		}
+		if !atTip && len(blocks) > 0 {
+			// The current active key still exists until Commit finishes. Give the
+			// successor its own key so bounded backfill does not wait a minute.
+			_, err = queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "discover-next:"+j.ID, 0)
+			return err
+		}
+		return nil
+	})
+}
+func windowID(kind, key string, start, end, epoch int64) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d:%d", kind, key, start, end, epoch)))
+	return hex.EncodeToString(h[:])
+}
+func Narrow(start, end int64) (int64, bool) {
+	span := end - start
+	if span <= MinimumWindowSpan {
+		return end, false
+	}
+	if span > 250000 {
+		return start + 250000, true
+	}
+	return start + span/2, true
+}

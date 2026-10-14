@@ -1,0 +1,131 @@
+package main
+
+import (
+	"cloud.google.com/go/storage"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/api"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/indexer"
+	"github.com/benelferink/nft-market/backend/internal/media"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/queue"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/registry"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("backend stopped", "error", err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	if len(os.Args) < 2 {
+		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if c.Public.Release != nil {
+		if err = cardano.VerifyRelease(c.Public.Release); err != nil {
+			return err
+		}
+	}
+	command := os.Args[1]
+	if command == "verify-release" {
+		if c.Public.Release == nil {
+			return errors.New("CONTRACT_RELEASE_FILE is required")
+		}
+		fmt.Println(c.Public.Release.ID)
+		return nil
+	}
+	if command == "chain-check" {
+		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		p := provider.New(c)
+		engine := indexer.Engine{Provider: p}
+		if err := json.Unmarshal(registry.Venues, &engine.Venues); err != nil {
+			return err
+		}
+		if err := p.Verify(checkCtx, engine.ProofAddresses()); err != nil {
+			return fmt.Errorf("chain-check identity verification: %w", err)
+		}
+		protocol, err := p.Protocol(checkCtx)
+		if err != nil {
+			return fmt.Errorf("chain-check protocol parameters: %w", err)
+		}
+		tip, err := p.Tip(checkCtx)
+		if err != nil {
+			return fmt.Errorf("chain-check tip query: %w", err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(store.Document{"network": c.Public.Network, "networkMagic": c.Public.NetworkMagic, "verifiedTipSlot": tip, "maxTxSize": protocol.MaxTxSize, "coinsPerUtxoByte": protocol.CoinsPerUtxoByte, "plutusV3": len(protocol.CostModels["PlutusV3"]) > 0})
+	}
+	db, err := store.Open(ctx, c)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if command == "migrate" {
+		applied, err := db.Migrate(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(store.Document{"applied": applied})
+	}
+	p := provider.New(c)
+	engine := &indexer.Engine{DB: db, Provider: p, Queue: queue.Queue{DB: db}}
+	if err = json.Unmarshal(registry.Venues, &engine.Venues); err != nil {
+		return err
+	}
+	switch command {
+	case "chain-indexer":
+		return engine.Run(ctx, "chain")
+	case "market-indexer":
+		return engine.Run(ctx, "market")
+	case "queue-kick":
+		if len(os.Args) != 3 {
+			return errors.New("queue-kick requires chain or market")
+		}
+		return engine.Kick(ctx, os.Args[2])
+	case "api":
+		mediaService := media.Service{DB: db, Origin: c.Public.APIOrigin}
+		if c.MediaBucket != "" {
+			client, err := storage.NewClient(ctx)
+			if err != nil {
+				return errors.New("GCS identity is unavailable")
+			}
+			defer client.Close()
+			mediaService.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
+		}
+		service := &api.Server{DB: db, Provider: p, Config: c, Media: mediaService, Engine: engine}
+		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
+		done := make(chan error, 1)
+		go func() { done <- server.ListenAndServe() }()
+		select {
+		case err = <-done:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		}
+	default:
+		return errors.New("unknown backend command")
+	}
+}

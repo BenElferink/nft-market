@@ -1,0 +1,225 @@
+{
+  "source": "Captured from existing TypeScript implementation with Node 22 + tsx",
+  "cases": {
+    "blocks": [
+      {
+        "id": "empty",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 10,
+          "slot": 100,
+          "transactions": [],
+          "transactionCount": 0
+        },
+        "expected": {
+          "ok": true,
+          "block": {
+            "height": 10,
+            "slot": 100,
+            "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "transactions": []
+          }
+        }
+      },
+      {
+        "id": "mint-burn",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 10,
+          "slot": 100,
+          "transactions": [
+            {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "mint": {
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                  "53706163654275643130": "9007199254740993"
+                }
+              }
+            },
+            {
+              "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "body": {
+                "mint": {
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                    "53706163654275643130": "-2"
+                  }
+                }
+              }
+            }
+          ],
+          "transactionCount": 2
+        },
+        "expected": {
+          "ok": true,
+          "block": {
+            "height": 10,
+            "slot": 100,
+            "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "transactions": [
+              {
+                "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "mints": [
+                  {
+                    "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "assetName": "53706163654275643130",
+                    "quantity": "9007199254740993"
+                  }
+                ]
+              },
+              {
+                "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                "mints": [
+                  {
+                    "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "assetName": "53706163654275643130",
+                    "quantity": "-2"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "uppercase-hash",
+        "input": {
+          "id": "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+          "height": 10,
+          "slot": 100,
+          "transactions": []
+        },
+        "expected": {
+          "ok": true,
+          "block": {
+            "height": 10,
+            "slot": 100,
+            "hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "transactions": []
+          }
+        }
+      },
+      {
+        "id": "short",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 10,
+          "slot": 100,
+          "transactions": [],
+          "txCount": 1
+        },
+        "expected": {
+          "ok": false,
+          "reason": "short tx list"
+        }
+      },
+      {
+        "id": "fractional-height",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 1.25,
+          "slot": 100,
+          "transactions": []
+        },
+        "expected": {
+          "ok": false,
+          "reason": "parse error"
+        }
+      },
+      {
+        "id": "missing-height",
+        "input": {
+          "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "slot": 100,
+          "transactions": []
+        },
+        "expected": {
+          "ok": false,
+          "reason": "parse error"
+        }
+      },
+      {
+        "id": "bad-quantity",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 10,
+          "slot": 100,
+          "transactions": [
+            {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "mint": {
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                  "53706163654275643130": "1.5"
+                }
+              }
+            }
+          ]
+        },
+        "expected": {
+          "ok": false,
+          "reason": "parse error"
+        }
+      },
+      {
+        "id": "bad-policy",
+        "input": {
+          "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "height": 10,
+          "slot": 100,
+          "transactions": [
+            {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "mint": {
+                "bad": {
+                  "53706163654275643130": "1"
+                }
+              }
+            }
+          ]
+        },
+        "expected": {
+          "ok": false,
+          "reason": "parse error"
+        }
+      }
+    ],
+    "narrow": [
+      {
+        "start": 0,
+        "end": 1000000,
+        "expected": [
+          0,
+          250000
+        ]
+      },
+      {
+        "start": 10,
+        "end": 200010,
+        "expected": [
+          10,
+          100010
+        ]
+      },
+      {
+        "start": 100,
+        "end": 32100,
+        "expected": [
+          100,
+          16100
+        ]
+      },
+      {
+        "start": 100,
+        "end": 17100,
+        "expected": [
+          100,
+          8600
+        ]
+      },
+      {
+        "start": 100,
+        "end": 16100,
+        "expected": null
+      }
+    ]
+  }
+}

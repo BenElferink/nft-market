@@ -1,5 +1,6 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type {
@@ -17,7 +18,6 @@ import {
   collectionPath,
   defaultCollectionTitle,
   listingHasAsk,
-  walletHoldingsApiPath,
 } from "@aggro/types";
 import {
   collectionRoyalty,
@@ -47,10 +47,10 @@ import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { AddToCart } from "@/lib/cart";
 import { parseAdaAmount } from "@/lib/sanitize";
 import {
+  holdingFromUnit,
   splitWalletInventory,
   type InventoryItem,
   type WalletHolding,
-  type WalletHoldingsResponse,
 } from "@/lib/wallet-inventory";
 
 const EMPTY_COLLECTIONS: readonly Pick<
@@ -107,13 +107,10 @@ export function WalletDesk({
 
   useEffect(() => {
     let cancelled = false;
-    void fetch(walletHoldingsApiPath(address, deskChain))
-      .then(async (res) => {
-        const json = (await res.json()) as WalletHoldingsResponse & {
-          error?: string;
-        };
+    void publicAPI.holdings({ path: { chain: deskChain }, query: { address } })
+      .then((json) => {
         if (cancelled) return;
-        setHoldings(json.assets ?? []);
+        setHoldings((json.assets ?? []).map(row => ({ ...row, name: row.name || holdingFromUnit(row.unit).name })));
         setPageAddresses(
           json.addresses?.length
             ? json.addresses
@@ -148,12 +145,7 @@ export function WalletDesk({
     ].slice(0, 240);
     if (needed.length === 0) return;
     let cancelled = false;
-    void fetch("/api/collections", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ policyIds: needed }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    void publicAPI.collectionBatch({ body: { policyIds: needed } })
       .then((body: { collections?: CollectionRecord[] } | null) => {
         if (cancelled || !body?.collections?.length) return;
         setRoyaltyCollections((current) => {
@@ -218,7 +210,7 @@ export function WalletDesk({
         }
         estimateRowHeight={380}
         columns={{ min: 1, mid: 2, max: 3 }}
-        empty={
+        empty={lookup && lookup !== "loading" ? null :
           <p className="text-sm text-muted">
             {lookup === "loading"
               ? "Loading wallet…"

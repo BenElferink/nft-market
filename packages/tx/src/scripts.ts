@@ -1,32 +1,14 @@
 import {
   Address,
-  Bytes,
   KeyHash,
   PlutusV3,
   ScriptHash,
-  UPLC,
 } from "@evolution-sdk/evolution";
 import { SERVICE_ADDRESS } from "@aggro/types";
-import blueprint from "../../contracts/plutus.json";
+import type { ContractRelease } from "@aggro/api";
+import { approvedReleases } from "./approved-release.ts";
 import { bytesToHex } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
-
-type BlueprintValidator = {
-  title: string;
-  compiledCode?: string;
-  hash?: string;
-};
-
-const validators = (blueprint as { validators: BlueprintValidator[] }).validators;
-
-function compiled(title: string): string {
-  const row = validators.find((item) => item.title === title);
-  if (!row?.compiledCode) {
-    throw new Error(`plutus.json is missing ${title}`);
-  }
-  return row.compiledCode;
-}
-
 function networkNum(network: NetworkId): number {
   return network === "mainnet" ? 1 : 0;
 }
@@ -103,11 +85,6 @@ export function scriptAddressFromHash(hash: ScriptHash.ScriptHash, network: Netw
   );
 }
 
-function apply(compiledCode: string, params: Uint8Array[]): PlutusV3.PlutusV3 {
-  const applied = UPLC.applyParamsToScript(compiledCode, params);
-  return new PlutusV3.PlutusV3({ bytes: Bytes.fromHex(applied) });
-}
-
 export type AggroScripts = {
   network: NetworkId;
   ask: PlutusV3.PlutusV3;
@@ -119,57 +96,52 @@ export type AggroScripts = {
   serviceKey: KeyHash.KeyHash;
 };
 
-const appliedCache: {
-  ask?: PlutusV3.PlutusV3;
-  bid?: PlutusV3.PlutusV3;
-  registry?: PlutusV3.PlutusV3;
-  serviceKey?: KeyHash.KeyHash;
-} = {};
-
-function appliedScripts() {
-  if (appliedCache.ask && appliedCache.bid && appliedCache.registry) return appliedCache;
-  const serviceKey = paymentKeyHash(SERVICE_ADDRESS);
-  const serviceBytes = KeyHash.toBytes(serviceKey);
-  appliedCache.serviceKey = serviceKey;
-  appliedCache.registry = apply(compiled("registry.registry.spend"), [serviceBytes]);
-  const registryHash = ScriptHash.fromScript(appliedCache.registry);
-  appliedCache.ask = apply(compiled("ask.ask.spend"), [
-    serviceBytes,
-    ScriptHash.toBytes(registryHash),
-  ]);
-  const askHash = ScriptHash.fromScript(appliedCache.ask);
-  appliedCache.bid = apply(compiled("bid.bid.spend"), [
-    serviceBytes,
-    ScriptHash.toBytes(askHash),
-    ScriptHash.toBytes(registryHash),
-  ]);
-  return appliedCache;
+/** Only versioned operator releases are used by normal browser construction. */
+export function contractRelease(network: NetworkId): ContractRelease {
+  const release = approvedReleases[network];
+  if (!release) throw new Error("Aggro trading is unavailable until an approved contract release is installed.");
+  return release;
 }
 
-const addressCache = new Map<NetworkId, AggroScripts>();
-
-export function aggroScripts(network: NetworkId): AggroScripts {
-  const hit = addressCache.get(network);
-  if (hit) return hit;
-  const applied = appliedScripts();
-  const ask = applied.ask!;
-  const bid = applied.bid!;
-  const registry = applied.registry!;
-  const scripts: AggroScripts = {
-    network,
-    ask,
-    bid,
-    registry,
-    askAddress: scriptAddressFromHash(ScriptHash.fromScript(ask), network),
-    bidAddress: scriptAddressFromHash(ScriptHash.fromScript(bid), network),
-    registryAddress: scriptAddressFromHash(ScriptHash.fromScript(registry), network),
-    serviceKey: applied.serviceKey!,
-  };
-  addressCache.set(network, scripts);
-  return scripts;
+export function registrySeed(network: NetworkId, release = contractRelease(network)): { txHash: string; index: number } {
+  const match = /^([a-f0-9]{64})#([0-9]+)$/.exec(release.seed);
+  if (release.network !== network || !match || Number(match[2]) > 65535) throw new Error("Invalid contract release seed.");
+  return { txHash: match[1]!, index: Number(match[2]) };
 }
 
-/** Ask + Bid + registry enterprise addresses for this network. */
+export function verifyContractRelease(release: ContractRelease, network: NetworkId): AggroScripts {
+  registrySeed(network, release);
+  if (release.serviceAddress !== SERVICE_ADDRESS) throw new Error("Contract release service identity does not match this storefront.");
+  const decoded = Object.fromEntries((["ask", "bid", "registry"] as const).map(name => {
+    const record = release.scripts[name]!;
+    if (!record || record.language !== "PlutusV3" || !/^(?:[a-f0-9]{2})+$/.test(record.cbor)) throw new Error("Invalid contract release script.");
+    const bytes = new Uint8Array(record.cbor.match(/../g)!.map(byte => Number.parseInt(byte, 16)));
+    const script = new PlutusV3.PlutusV3({ bytes });
+    const hash = ScriptHash.fromScript(script);
+    if (ScriptHash.toHex(hash) !== record.hash || scriptAddressFromHash(hash, network) !== record.address) throw new Error("Contract release script hash or address mismatch.");
+    return [name, script];
+  })) as Record<"ask" | "bid" | "registry", PlutusV3.PlutusV3>;
+  return { network, ...decoded, askAddress: release.scripts.ask!.address!, bidAddress: release.scripts.bid!.address!, registryAddress: release.scripts.registry!.address!, serviceKey: paymentKeyHash(SERVICE_ADDRESS) };
+}
+
+export function aggroScripts(network: NetworkId, release = contractRelease(network)): AggroScripts {
+  return verifyContractRelease(release, network);
+}
+
+/** Compare every immutable field with the storefront's approved release. */
+export function assertApprovedRelease(release: ContractRelease, network: NetworkId): AggroScripts {
+  const approved = contractRelease(network);
+  for (const key of ["id", "network", "seed", "blueprintSha256", "serviceAddress"] as const) {
+    if (release[key] !== approved[key]) throw new Error("The API contract release does not match this storefront release.");
+  }
+  for (const name of ["ask", "bid", "registry"] as const) {
+    for (const key of ["cbor", "hash", "address", "language"] as const) {
+      if (release.scripts[name]?.[key] !== approved.scripts[name]?.[key]) throw new Error("The API contract release does not match this storefront release.");
+    }
+  }
+  return verifyContractRelease(release, network);
+}
+
 export function aggroWatchAddresses(network: NetworkId): string[] {
   const scripts = aggroScripts(network);
   return [scripts.askAddress, scripts.bidAddress, scripts.registryAddress];

@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { loadAssetPage } from "@aggro/indexer";
+import { loadAssetPage } from "@/lib/catalog-loaders";
 import { assetPath, chainFromSegment } from "@aggro/types";
 
 export default async function AssetChainOrLegacy({

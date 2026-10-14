@@ -135,7 +135,7 @@ function CollectionListRow({
         </span>
       </span>
       <span className="flex shrink-0 items-stretch gap-1.5">
-        <span className="w-24 shrink-0 sm:w-28 lg:w-32">
+        <span className="w-32 shrink-0 sm:w-40 lg:w-44">
           <CollectionQuotes
             collection={collection}
             size="market"

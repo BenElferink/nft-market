@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { loadGlobalActivity, loadShellCatalog } from "@aggro/indexer";
+import { loadGlobalActivity, loadShellCatalog } from "@/lib/catalog-loaders";
 import {
   SITE_DESCRIPTION,
   SITE_HEADLINE,

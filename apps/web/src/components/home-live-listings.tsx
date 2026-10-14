@@ -1,5 +1,6 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useState } from "react";
 import type { Listing } from "@aggro/types";
 import { ListingExplorer } from "@/components/catalog-desks";
@@ -10,11 +11,7 @@ export function HomeLiveListings() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/listings")
-      .then((res) => {
-        if (!res.ok) throw new Error("listings fetch failed");
-        return res.json() as Promise<Listing[]>;
-      })
+    publicAPI.listings()
       .then((rows) => {
         if (!cancelled) setListings(rows);
       })

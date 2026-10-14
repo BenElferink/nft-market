@@ -48,15 +48,19 @@ describe("CollectionSyncStatus", () => {
     expect(screen.getByTestId("collection-sync")).toHaveTextContent("Complete");
     expect(screen.getByText("Complete")).toHaveClass("text-up");
     expect(screen.getByText("Complete").title).toContain("Chain indexer: catalog complete");
-    expect(screen.getByText("Complete").title).toContain("chain policy sync");
+    expect(screen.getByText("Complete").title).toContain("catalog plus listing/offer history");
     expect(screen.queryByText(/ago/)).toBeNull();
   });
 
+  it("remains busy while market refresh follows a complete catalog", () => {
+    render(<CollectionSyncStatus policyId="aa" chain="cardano" assetsComplete={true} syncStatus="processing" />);
+    expect(screen.getByTestId("collection-sync")).toHaveTextContent("Syncing");
+    expect(screen.getByTestId("collection-resync")).toBeDisabled();
+    expect(screen.getByText("Syncing").title).toContain("catalog and market history");
+  });
+
   it("posts to the resync API when clicked", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ queued: true }),
-    } as Response);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response('{"queued":true}', { headers: { "content-type": "application/json" } }));
     render(
       <MockWalletSession
         address="addr1test"
@@ -67,11 +71,12 @@ describe("CollectionSyncStatus", () => {
     );
     fireEvent.click(screen.getByTestId("collection-resync"));
     await vi.waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith("/api/collections/cardano/aa/resync", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ signature: "aa", key: "bb" }),
-      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const [raw, request] = fetchMock.mock.calls[0];
+      expect(new URL(String(raw)).pathname).toBe("/collections/cardano/aa/resync");
+      expect(request?.method).toBe("POST");
+      expect(new Headers(request?.headers).get("content-type")).toBe("application/json");
+      expect(JSON.parse(String(request?.body))).toMatchObject({ signature: "aa", key: "bb", timestamp: expect.any(Number) });
     });
     expect(refresh).toHaveBeenCalled();
   });

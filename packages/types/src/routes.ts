@@ -8,14 +8,6 @@ export function collectionSettingsPath(policyId: string, chain?: ChainId): strin
   return `${collectionPath(policyId, chain)}/settings`;
 }
 
-export function collectionApiPath(policyId: string, chain?: ChainId): string {
-  return `/api/collections/${resolveChain(chain)}/${policyId}`;
-}
-
-export function collectionMintImageApiPath(policyId: string, chain?: ChainId): string {
-  return `${collectionApiPath(policyId, chain)}/mint-image`;
-}
-
 export function assetPath(
   unit: string,
   chain?: ChainId,
@@ -32,11 +24,6 @@ export function walletPath(address: string, chain?: ChainId): string {
   const desk = resolveChain(chain ?? chainFromAddress(address));
   if (!address) return `/wallet/${desk}`;
   return `/wallet/${desk}/${encodeURIComponent(address)}`;
-}
-
-export function walletHoldingsApiPath(address: string, chain?: ChainId): string {
-  const desk = resolveChain(chain ?? chainFromAddress(address));
-  return `/api/wallet/${desk}/holdings?address=${encodeURIComponent(address)}`;
 }
 
 /** Path segment → ChainId. Unknown values are not a desk. */

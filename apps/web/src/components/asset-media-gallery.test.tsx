@@ -9,7 +9,7 @@ const listing: Listing = {
   id: "t1",
   venue: "aggro",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "01",
     unit: `${"a".repeat(56)}01`,

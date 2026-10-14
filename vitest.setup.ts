@@ -1,5 +1,12 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
+
+// Private immutable scripts only; the production manifests remain uninstalled.
+process.env.NEXT_PUBLIC_NETWORK = "mainnet";
+vi.mock("./packages/tx/src/approved-release.ts", async () => {
+  const { default: approvedReleases } = await import("./packages/tx/test-fixtures/releases.json");
+  return { approvedReleases };
+});
 
 class MemoryStorage implements Storage {
   #map = new Map<string, string>();
@@ -33,7 +40,7 @@ if (typeof window !== "undefined") {
   window.scrollTo = () => {};
 }
 
-Object.defineProperty(window, "matchMedia", {
+if (typeof window !== "undefined") Object.defineProperty(window, "matchMedia", {
   writable: true,
   configurable: true,
   value: (query: string) => ({

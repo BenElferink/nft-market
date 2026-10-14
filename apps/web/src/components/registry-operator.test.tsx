@@ -1,0 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Validation } from "@aggro/api";
+import { SERVICE_ADDRESS } from "@aggro/types";
+
+const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn() }));
+vi.mock("@/lib/browser-tx", () => ({ buildBrowserRegistryTransaction: mocks.build }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate } }));
+vi.mock("@/lib/site", () => ({ pageMetadata: vi.fn(async () => ({ title: "Registry operator" })) }));
+
+import { RegistryOperator } from "./registry-operator";
+import { MockWalletSession } from "./wallet-session";
+import RegistryPage from "@/app/operator/registry/page";
+
+const policy = "a".repeat(56), secondPolicy = "b".repeat(56), hash = "1".repeat(64), metadata = "c".repeat(64);
+function validation(serviceLovelace = "0"): Validation {
+  return { bodyHash: hash, expiresAtSlot: "400", requiredKeys: ["a".repeat(56)], confirmation: { serviceLovelace, sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } };
+}
+function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />) {
+  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry}>{content}</MockWalletSession>;
+}
+function choose(action: string) { fireEvent.change(screen.getByLabelText("Operation"), { target: { value: action } }); }
+function fill(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
+function build() { fireEvent.click(screen.getByRole("button", { name: "Build unsigned transaction" })); }
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.build.mockResolvedValue({ cbor: "aabb", hash });
+  mocks.validate.mockImplementation(async ({ body }) => validation(body.operation.action === "initialize" ? "0" : "2000000"));
+});
+afterEach(cleanup);
+
+describe("registry operator fields and reviewed wallet actions", () => {
+  it("uses labeled operation-specific fields and normalized exact wire values", async () => {
+    render(view());
+    expect(screen.queryByLabelText("Collection policy")).not.toBeInTheDocument();
+    choose("publish");
+    fill("Collection policy", policy.toUpperCase());
+    fill("Royalty basis points", "00500");
+    fill("Metadata hash (32 bytes)", metadata.toUpperCase());
+    fill("Live predecessor outref", "D".repeat(64) + "#0002");
+    build();
+    await screen.findByRole("heading", { name: "Review publish" });
+    expect(mocks.build).toHaveBeenCalledWith(expect.objectContaining({ operation: { action: "publish", policyId: policy, royaltyBps: "500", metadataHash: metadata, predecessor: { txHash: "d".repeat(64), index: 2 } }, changeAddress: SERVICE_ADDRESS }));
+    expect(mocks.validate).toHaveBeenCalledWith({ body: expect.objectContaining({ cbor: "aabb", bodyHash: hash, wallet: expect.objectContaining({ changeAddress: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS] }) }) });
+    choose("transfer");
+    expect(screen.getByLabelText("New owner payment address")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Royalty basis points")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Review publish" })).not.toBeInTheDocument();
+  });
+
+  for (const variant of ["policy", "royalty overflow", "royalty decimal", "metadata", "predecessor", "output index overflow"] as const) {
+    it(`rejects malformed ${variant} before loading transaction construction`, async () => {
+      render(view());
+      choose("publish");
+      fill("Collection policy", variant === "policy" ? "invalid" : policy);
+      fill("Royalty basis points", variant === "royalty overflow" ? "10001" : variant === "royalty decimal" ? "1.5" : "500");
+      fill("Metadata hash (32 bytes)", variant === "metadata" ? "invalid" : metadata);
+      fill("Live predecessor outref", variant === "predecessor" ? "invalid" : "d".repeat(64) + (variant === "output index overflow" ? "#65536" : "#0"));
+      build();
+      await screen.findByRole("alert");
+      expect(mocks.build).not.toHaveBeenCalled();
+      expect(mocks.validate).not.toHaveBeenCalled();
+    });
+  }
+
+  it("blocks repeated unsigned build requests while one is pending", async () => {
+    let resolve!: (value: { cbor: string; hash: string }) => void;
+    mocks.build.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    render(view());
+    const form = screen.getByRole("button", { name: "Build unsigned transaction" }).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(mocks.build).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    await act(async () => resolve({ cbor: "aabb", hash }));
+    await screen.findByRole("heading", { name: "Review initialize" });
+  });
+
+  it("revalidates before submitting and blocks repeated wallet prompts", async () => {
+    let resolve!: (value: { txHash: string }) => void;
+    const submit = vi.fn(() => new Promise<{ txHash: string }>(done => { resolve = done; }));
+    render(view(SERVICE_ADDRESS, submit));
+    build();
+    const button = await screen.findByRole("button", { name: "Review in wallet and submit" });
+    fireEvent.click(button); fireEvent.click(button);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(mocks.validate).toHaveBeenCalledTimes(2);
+    await act(async () => resolve({ txHash: hash }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Submitted: " + hash);
+    expect(screen.queryByRole("button", { name: "Review in wallet and submit" })).not.toBeInTheDocument();
+  });
+
+  it("does not sign stale registry inputs or a changed wallet", async () => {
+    const submit = vi.fn(async () => ({ txHash: hash }));
+    const { rerender } = render(view(SERVICE_ADDRESS, submit));
+    build();
+    await screen.findByRole("heading", { name: "Review initialize" });
+    mocks.validate.mockResolvedValueOnce(validation("2000000"));
+    fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Registry inputs changed");
+    expect(submit).not.toHaveBeenCalled();
+    rerender(view(null, submit));
+    fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The wallet changed");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("shows validation outages and wallet rejection without claiming success", async () => {
+    const submit = vi.fn(async () => { throw new Error("Wallet rejected."); });
+    render(view(SERVICE_ADDRESS, submit));
+    mocks.validate.mockRejectedValueOnce(new Error("Registry API unavailable."));
+    build();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Registry API unavailable.");
+    expect(screen.queryByRole("heading", { name: "Review initialize" })).not.toBeInTheDocument();
+    build();
+    fireEvent.click(await screen.findByRole("button", { name: "Review in wallet and submit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wallet rejected.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("resets the draft when navigation selects another collection policy", async () => {
+    const first = await RegistryPage({ searchParams: Promise.resolve({ policy }) });
+    const { rerender } = render(view(SERVICE_ADDRESS, undefined, first));
+    expect(screen.getByLabelText("Collection policy")).toHaveValue(policy);
+    fill("Royalty basis points", "999");
+    const second = await RegistryPage({ searchParams: Promise.resolve({ policy: secondPolicy }) });
+    rerender(view(SERVICE_ADDRESS, undefined, second));
+    expect(screen.getByLabelText("Collection policy")).toHaveValue(secondPolicy);
+    expect(screen.getByLabelText("Royalty basis points")).toHaveValue("0");
+  });
+});

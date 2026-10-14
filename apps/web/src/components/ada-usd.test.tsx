@@ -1,52 +1,33 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
-import { AdaUsdProvider, UsdHint } from "./ada-usd";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { AdaUsdProvider, useAdaUsdRate } from "./ada-usd";
 
-afterEach(cleanup);
+function CurrentRate() {
+  const rate = useAdaUsdRate();
+  return <output aria-label="ADA USD rate">{rate ?? "Unavailable"}</output>;
+}
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-describe("UsdHint", () => {
-  it("renders a muted dollar hint when a rate is available", () => {
-    render(
-      <AdaUsdProvider initialUsdPerAda={0.5}>
-        <UsdHint lovelace="42000000" />
-      </AdaUsdProvider>,
-    );
-    const hint = screen.getByTestId("usd-hint");
-    expect(hint).toHaveTextContent("($21.00)");
-    expect(hint).toHaveClass("text-muted");
+describe("public API exchange-rate reads", () => {
+  it("fetches the rate through the public API and displays a valid quote", async () => {
+    const fetcher = vi.fn(async () => new Response('{"usdPerAda":0.42}', { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<AdaUsdProvider><CurrentRate /></AdaUsdProvider>);
+    expect(await screen.findByText("0.42")).toBeInTheDocument();
+    expect(new URL(String(fetcher.mock.calls[0][0])).pathname).toBe("/rates/ada-usd");
   });
 
-  it("hides when there is no rate or no amount", () => {
-    const { rerender } = render(<UsdHint lovelace="42000000" />);
-    expect(screen.queryByTestId("usd-hint")).not.toBeInTheDocument();
-    rerender(
-      <AdaUsdProvider initialUsdPerAda={0.5}>
-        <UsdHint lovelace="0" />
-      </AdaUsdProvider>,
-    );
-    expect(screen.queryByTestId("usd-hint")).not.toBeInTheDocument();
+  it.each([null, 0, -1, "invalid"])("keeps the last valid quote for an unusable rate %s", async (value) => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ usdPerAda: value }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<AdaUsdProvider initialUsdPerAda={0.5}><CurrentRate /></AdaUsdProvider>);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    expect(screen.getByLabelText("ADA USD rate")).toHaveTextContent("0.5");
   });
 
-  it("sizes the hint and formats dust as <$0.01", () => {
-    render(
-      <AdaUsdProvider initialUsdPerAda={0.5}>
-        <UsdHint lovelace="1" size="lg" />
-        <UsdHint lovelace="42000000" size="sm" />
-      </AdaUsdProvider>,
-    );
-    const hints = screen.getAllByTestId("usd-hint");
-    expect(hints[0]).toHaveTextContent("(<$0.01)");
-    expect(hints[0]).toHaveClass("text-sm", "whitespace-nowrap", "tabular");
-    expect(hints[1]).toHaveTextContent("($21.00)");
-    expect(hints[1]).toHaveClass("text-[10px]");
-  });
-
-  it("hides junk lovelace instead of throwing", () => {
-    render(
-      <AdaUsdProvider initialUsdPerAda={0.5}>
-        <UsdHint lovelace="nope" />
-      </AdaUsdProvider>,
-    );
-    expect(screen.queryByTestId("usd-hint")).not.toBeInTheDocument();
+  it("keeps an unavailable quote when the API is offline", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("API offline"); }));
+    render(<AdaUsdProvider><CurrentRate /></AdaUsdProvider>);
+    expect(screen.getByLabelText("ADA USD rate")).toHaveTextContent("Unavailable");
   });
 });

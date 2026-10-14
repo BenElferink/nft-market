@@ -1,18 +1,18 @@
 import { SERVICE_ADDRESS, type ChainId, type Listing, type TxIntent } from "@aggro/types";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ListingActions } from "./listing-actions";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import { CartProvider } from "@/lib/cart";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 const listing: Listing = {
   id: "t1",
   venue: "aggro",
   utxo: { txHash: "aa", index: 0 },
-  asset: {
+  asset: { quantity: "1",
     policyId: "a".repeat(56),
     assetName: "01",
     unit: `${"a".repeat(56)}01`,
@@ -71,6 +71,7 @@ describe("ListingActions", () => {
   });
 
   it("explains a mainnet wallet on the preview market instead of opening confirm", () => {
+    vi.stubEnv("NEXT_PUBLIC_NETWORK", "preview");
     renderActions(SERVICE_ADDRESS, "cardano", 1);
     const buy = screen.getByRole("button", { name: "Buy" });
     expect(buy).toBeDisabled();
@@ -86,7 +87,7 @@ describe("ListingActions", () => {
     expect(screen.queryByRole("button", { name: "Migrate to Aggro" })).not.toBeInTheDocument();
   });
 
-  it("lets the seller migrate a third-party listing onto Aggro", () => {
+  it("keeps unsupported third-party spends unavailable", () => {
     render(
       <ToastProvider>
         <CartProvider>
@@ -101,8 +102,8 @@ describe("ListingActions", () => {
         </CartProvider>
       </ToastProvider>,
     );
-    expect(screen.getByRole("button", { name: "Migrate to Aggro" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Unlist" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Migrate to Aggro" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
   });
 

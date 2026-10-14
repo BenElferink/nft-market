@@ -3,7 +3,7 @@ name: aggro-venues
 description: >-
   Routes Aggro list/unlist/buy/offer/migrate intents to the correct Cardano
   scripts, gates third-party venue capabilities, classifies NFT vs token vs
-  burned by quantity, and migrates foreign listings onto Aggro. Use when
+  burned by quantity, and keeps foreign-venue spending disabled. Use when
   changing listing or offer buttons, TX intents, adapters, Ask/Bid validators,
   venue badges, wallet migrate, native-asset quantity, or listingAccess spend
   vs same-stake view.
@@ -14,18 +14,18 @@ description: >-
 ## Intents
 
 - **List** and **in-place update-price** are Aggro Ask only (`venue: "aggro"`).
-- **Buy**, **unlist**, **migrate** use `listing.venue`. `migrateIntent` unlists the source script and relists on Aggro. Do not call migrate on an Aggro ask.
+- **Buy/unlist/update-price** require supported Aggro capabilities. Foreign buy/unlist/migrate remain disabled in both browser and Go validation.
 - **New offers**: always Aggro Bid (`offerIntent` ignores `parties.venue`). Asset and collection bids both lock on Aggro, even if the NFT is listed on a third-party ask.
-- **Accept / reject / cancel** keep `offer.venue` so existing foreign bids still settle on that contract.
-- `VENUE_CAPABILITIES.offer` / `collectionOffer` on a third party means we watch, decode, and settle that venue’s bid scripts - not that the UI places there.
+- **Accept / reject / cancel** retain `offer.venue`; foreign spending remains disabled.
+- Venue labels and indexing support do not grant transaction-spending capability.
 
-`VENUE_CAPABILITIES` in `packages/types/src/venues.ts` is the source of truth for watched scripts. `venueCan` / `venueActionUnavailable` still gate buy/unlist/migrate/update-price. Place-offer is gated on Aggro Bid + NFT quantity, not `listing.venue`.
+`VENUE_CAPABILITIES` in `packages/types/src/venues.ts` gates supported storefront actions; Go watched addresses are in `backend/registry/venues.json`. `venueCan` / `venueActionUnavailable` still gate buy/unlist/migrate/update-price. Place-offer is gated on Aggro Bid + NFT quantity, not `listing.venue`.
 
 ## UI
 
 - `listingAccess` sets `canOffer` / `showOffer` / `offerDisabledReason`, `canMigrate`, `canUpdatePrice`.
 - Asset and collection `OfferForm` place on Aggro. Rows badge `offer.venue` for live third-party bids.
-- Wallet owner of a third-party listing: **Migrate to Aggro** via `migrateIntent`. No Update price on foreign asks.
+- Foreign listings remain visible with unavailable spending/migration states.
 - Spend buttons (unlist / migrate / update-price / cancel own bid) require `controlsPayment` (CIP-30 payment set). Same-stake sibling (`identitySameAccount` only) hides self-buy but must not spend. See [aggro-wallets](../aggro-wallets/SKILL.md).
 
 ## Quantity
@@ -39,9 +39,9 @@ Cardano native assets: **1 = NFT**, **>1 = token**, **0 = burned** (`assetKindFr
 
 Never mention competitor brand names except as `VenueBadge` labels (JPG Store, etc.).
 
-These adapters and validators are **Cardano**. Other UTXO desks get a separate `UtxoChainPort` - see [aggro-utxo](../aggro-utxo/SKILL.md). Mainnet watch addresses are in `VENUE_ADDRESSES`; Aggro Ask/Bid/registry are derived from `plutus.json` - [aggro-deploy](../aggro-deploy/SKILL.md).
+These adapters and validators are **Cardano**. Other UTXO desks get a separate `UtxoChainPort` - see [aggro-utxo](../aggro-utxo/SKILL.md). Mainnet watch addresses are in `backend/registry/venues.json`; Aggro Ask/Bid/registry come from the approved public release manifest - [aggro-deploy](../aggro-deploy/SKILL.md).
 
-Sign: Aggro list/unlist/buy/offer/update-price/cancel/accept/reject via Evolution (`POST /api/tx/build`) then CIP-30. Third-party buy/unlist/migrate resolve the venue script from chain, read price from the UTxO datum at spend time (`listingFieldsFrom` → `parseEscrowListingDatum` or payout decode), and attach the venue redeemer. Foreign bid accept/reject/cancel still require Aggro Ask/Bid.
+Sign: lazy-load the public Evolution builder in the browser, construct unsigned CBOR from current Go chain queries, obtain Go `/transactions/validate`, match body hash and confirmation amounts, then CIP-30 sign. Submit unsigned CBOR plus key witnesses to Go `/transactions/submit`; it rechecks availability/expiry and exact settlement before submitting. Foreign-venue spending remains disabled.
 
 ## Change verification
 
@@ -57,4 +57,5 @@ Sign: Aggro list/unlist/buy/offer/update-price/cancel/accept/reject via Evolutio
   contract checks and compatibility tests. Review untrusted datum decoding,
   spend-time price derivation, and authorization at the transaction boundary.
 - Update UI explanations and venue/contract docs with behavior changes. Use
-  mocked wallets and test networks for QA; do not submit production transactions.
+  mocked wallets and private synthetic fixtures for automated QA; operator-reviewed
+  mainnet lifecycle checks remain a separate launch gate.

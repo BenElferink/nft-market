@@ -54,8 +54,8 @@ describe("CollectionCard", () => {
   it("uses the locked Aggro stock art when the owner has no media", () => {
     render(<CollectionCard collection={collection()} />);
     const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-    expect(srcs).toContain("/api/art/aggro-chain?kind=banner");
-    expect(srcs).toContain("/api/art/aggro-chain?kind=logo");
+    expect(srcs).toContain("/art/banner.svg");
+    expect(srcs).toContain("/art/logo.svg");
   });
 
   it("uses a stored last-mint image and does not fetch assets", () => {
@@ -63,7 +63,7 @@ describe("CollectionCard", () => {
     render(<CollectionCard collection={collection({ logo: image, banner: image })} />);
     const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
     expect(srcs).toContain(image);
-    expect(srcs).not.toContain("/api/art/aggro-chain?kind=banner");
+    expect(srcs).not.toContain("/art/banner.svg");
   });
 
   it("loads a mint thumbnail once the card is in view", async () => {
@@ -81,10 +81,7 @@ describe("CollectionCard", () => {
     );
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ image: "ipfs://mint" }),
-      }),
+      vi.fn().mockImplementation(async () => new Response('{"image":"ipfs://mint"}', { headers: { "content-type": "application/json" } })),
     );
     render(<CollectionCard collection={collection()} />);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
@@ -94,7 +91,7 @@ describe("CollectionCard", () => {
     );
     await waitFor(() => {
       const srcs = [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-      expect(srcs).toContain("https://gateway.pinata.cloud/ipfs/mint");
+      expect(srcs).toContain("/_next/image?url=https%3A%2F%2Fgateway.pinata.cloud%2Fipfs%2Fmint&w=384&q=75");
     });
   });
 
@@ -105,5 +102,30 @@ describe("CollectionCard", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveClass("min-w-0", "truncate");
     rerender(<CollectionCard collection={collection({ title: "" })} />);
     expect(screen.getByRole("link")).toHaveClass("overflow-hidden");
+  });
+
+  it("ignores an old policy thumbnail that completes after the card switches policies", async () => {
+    const observers: IntersectionObserverCallback[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback) { observers.push(callback); }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    });
+    let finishOld!: (response: Response) => void;
+    const fetcher = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(async () => new Response('{"image":"https://images.example/current.png"}', { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const { rerender } = render(<CollectionCard collection={collection()} />);
+    observers[0]([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    rerender(<CollectionCard collection={collection({ policyId: "b".repeat(56), title: "Current policy" })} />);
+    observers[1]([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+    await waitFor(() => expect([...document.querySelectorAll("img")].map(img => img.src)).toContain("https://images.example/current.png"));
+    finishOld(new Response('{"image":"https://images.example/old.png"}', { headers: { "content-type": "application/json" } }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect([...document.querySelectorAll("img")].map(img => img.src)).toContain("https://images.example/current.png");
+    expect([...document.querySelectorAll("img")].map(img => img.src)).not.toContain("https://images.example/old.png");
   });
 });

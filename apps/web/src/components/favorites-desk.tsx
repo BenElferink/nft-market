@@ -1,10 +1,10 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useState } from "react";
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { resolveChain } from "@aggro/types";
-import { adapters } from "@aggro/adapters";
-import { collectionRoyalty } from "@aggro/tx";
+import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { ListingCard } from "@/components/listing-card";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
@@ -36,17 +36,7 @@ export function FavoritesDesk() {
   useEffect(() => {
     if (!session.isConnected || !items.length) return;
     let cancelled = false;
-    void fetch("/api/favorites", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        assets: items.map((item) => ({ chain: item.chain, unit: item.unit })),
-      }),
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error("favorites");
-        return (await res.json()) as FavoritesResponse;
-      })
+    void publicAPI.assetBatch({ body: { assets: items.map(item => ({chain:item.chain, unit:item.unit})) } })
       .then((body) => {
         if (cancelled) return;
         setPayload(body);
@@ -76,7 +66,7 @@ export function FavoritesDesk() {
   let intent: TxIntent | null = null;
   if (pending) {
     const royalty = collectionRoyalty(pending, collections);
-    intent = adapters[pending.venue].buildBuy(pending, royalty.bps, royalty.address);
+    intent = buyIntent([pending], royalty.bps, royalty.address);
   }
 
   return (
@@ -90,6 +80,7 @@ export function FavoritesDesk() {
         </button>
       )}
       {session.isConnected && error ? <p className="text-sm text-danger">{error}</p> : null}
+      {ready && !error && cards.length > 0 && cards.length < items.length ? <p role="status" className="text-sm text-muted">Some saved favorites could not be resolved. Try again shortly.</p> : null}
       {session.isConnected && !error ? (
         cards.length === 0 ? (
           <p className="text-sm text-muted">
@@ -97,7 +88,7 @@ export function FavoritesDesk() {
               ? "No favorites yet. Open an asset and tap the heart."
               : listings == null
                 ? "Loading favorites…"
-                : "No favorites yet. Open an asset and tap the heart."}
+                : "Saved favorites could not be resolved. Try again shortly."}
           </p>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="favorites-grid">

@@ -136,7 +136,7 @@ export function NftMedia({
   className = "",
   fit = "cover",
   controls = false,
-  variant = "full",
+  variant = "thumb",
 }: {
   seed: string;
   name: string;
@@ -154,7 +154,7 @@ export function NftMedia({
   const object = fit === "contain" ? "object-contain" : "object-cover";
   const fill = `absolute inset-0 h-full w-full ${object}`;
 
-  if (variant === "thumb" && mediaKind !== "image") {
+  if (variant === "thumb" && !controls && mediaKind !== "image") {
     return (
       <div className={`absolute inset-0 ${className}`}>
         <Poster src={poster} />
@@ -225,7 +225,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={src} alt={name} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage thumbnail={variant === "thumb" && !controls} src={src} alt={name} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

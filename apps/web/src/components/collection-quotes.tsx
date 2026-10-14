@@ -26,14 +26,16 @@ function QuoteLine({
   title,
   className,
   children,
+  allowWrap = false,
 }: {
   title: string;
   className: string;
   children: ReactNode;
+  allowWrap?: boolean;
 }) {
   return (
     <p
-      className={`${className} min-w-0 overflow-hidden whitespace-nowrap`}
+      className={`${className} min-w-0 ${allowWrap ? "whitespace-normal break-words" : "overflow-hidden whitespace-nowrap"}`}
       title={title}
     >
       {children}
@@ -128,8 +130,8 @@ export function CollectionQuotes({
   const floorQuote = showFloor ? (
     <div className={market ? "market-quote" : box} data-quote="floor">
       <p className={label}>Floor</p>
-      <QuoteLine title={floor} className={valueRow}>
-        <span className="min-w-0 truncate">{floor}</span>
+      <QuoteLine allowWrap title={floor} className={valueRow}>
+        <span className="min-w-0">{floor}</span>
         {header && positiveLovelace(collection.floorLovelace) ? (
           <UsdHint lovelace={collection.floorLovelace} size="sm" />
         ) : null}
@@ -139,8 +141,8 @@ export function CollectionQuotes({
   const volumeQuote = (
     <div className={market ? "market-quote" : box} data-quote="volume">
       <p className={label}>Volume</p>
-      <QuoteLine title={volumeText} className={valueRow}>
-        <span className="min-w-0 truncate">{volumeText}</span>
+      <QuoteLine allowWrap title={volumeText} className={valueRow}>
+        <span className="min-w-0">{volumeText}</span>
         {header && volumeLive && volume ? (
           <UsdHint lovelace={volume} size="sm" />
         ) : null}

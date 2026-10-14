@@ -14,9 +14,11 @@ export {
   SERVICE_ADDRESS,
 };
 
-/** 2 ADA for one asset, 10 ADA for 2–10. */
+/** Bulk policy minimum, with at least 2 ADA for each spent Aggro script. */
 export function aggroServiceFee(assetCount: number): bigint {
-  return assetCount > 1 ? BULK_TX_SERVICE_FEE : TX_SERVICE_FEE;
+  const policy = assetCount > 1 ? BULK_TX_SERVICE_FEE : TX_SERVICE_FEE;
+  const perScript = BigInt(assetCount) * TX_SERVICE_FEE;
+  return policy > perScript ? policy : perScript;
 }
 
 /** Extra the buyer pays on a sale: the Aggro service fee for this tx size. */

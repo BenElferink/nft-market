@@ -1,0 +1,410 @@
+package indexer
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/fxamacker/cbor/v2"
+	"math"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+func JoinText(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []any:
+		var s strings.Builder
+		for _, p := range x {
+			s.WriteString(JoinText(p))
+		}
+		return s.String()
+	case json.Number:
+		return string(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	}
+	return ""
+}
+func MediaURL(v any) string {
+	raw := strings.TrimSpace(JoinText(v))
+	lower := strings.ToLower(raw)
+	content := ""
+	switch {
+	case strings.HasPrefix(lower, "ipfs://ipfs/"):
+		content = raw[len("ipfs://ipfs/"):]
+	case strings.HasPrefix(lower, "ipfs://"):
+		content = raw[len("ipfs://"):]
+	case strings.HasPrefix(lower, "ipfs/"):
+		content = raw[len("ipfs/"):]
+	case strings.HasPrefix(lower, "ar://"):
+		return "https://arweave.net/" + raw[len("ar://"):]
+	case regexp.MustCompile(`(?i)^(Qm[1-9A-HJ-NP-Za-km-z]{44,}|bafy[a-z0-9]{50,}|bafk[a-z0-9]{50,})`).MatchString(raw):
+		content = raw
+	}
+	if content != "" {
+		return "https://gateway.pinata.cloud/ipfs/" + strings.TrimLeft(content, "/")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Host == "" || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") {
+		return ""
+	}
+	known := map[string]bool{"ipfs.io": true, "dweb.link": true, "nftstorage.link": true, "cloudflare-ipfs.com": true, "w3s.link": true, "gateway.pinata.cloud": true}
+	if known[strings.ToLower(u.Hostname())] {
+		if i := strings.Index(strings.ToLower(u.Path), "/ipfs/"); i >= 0 {
+			content = u.Path[i+6:]
+			if u.RawQuery != "" {
+				content += "?" + u.RawQuery
+			}
+			return "https://gateway.pinata.cloud/ipfs/" + strings.TrimLeft(content, "/")
+		}
+	}
+	return raw
+}
+
+func mapOf(v any) store.Document {
+	if r, ok := v.(cardano.Ref); ok {
+		return store.Document{"txHash": r.TxHash, "index": int64(r.Index)}
+	}
+	d, _ := v.(map[string]any)
+	return d
+}
+func first(d store.Document, keys ...string) any {
+	for _, k := range keys {
+		if v := d[k]; v != nil {
+			return v
+		}
+	}
+	return nil
+}
+func Metadata(v any) store.Document {
+	d := mapOf(v)
+	out := store.Document{}
+	if d == nil {
+		return out
+	}
+	name := JoinText(first(d, "name", "Name", "assetName"))
+	if name != "" {
+		out["name"] = name
+	}
+	description := JoinText(first(d, "description", "Description", "assetDescription"))
+	if description != "" {
+		out["description"] = description
+	}
+	image := MediaURL(first(d, "image", "Image", "src", "logo"))
+	if image == "" {
+		if ar := JoinText(first(d, "ArweaveID", "arweaveId")); ar != "" {
+			image = MediaURL("ar://" + ar)
+		}
+	}
+	files := []store.Document{}
+	if image != "" {
+		f := store.Document{"src": image}
+		if mime := JoinText(d["mediaType"]); mime != "" {
+			f["mime"] = mime
+		}
+		files = append(files, f)
+	}
+	if rows, ok := d["files"].([]any); ok {
+		for _, row := range rows {
+			m := mapOf(row)
+			src := MediaURL(row)
+			if m != nil {
+				src = MediaURL(first(m, "src", "image"))
+			}
+			if src == "" {
+				continue
+			}
+			exists := false
+			for _, f := range files {
+				if store.String(f, "src") == src {
+					exists = true
+				}
+			}
+			if exists {
+				continue
+			}
+			f := store.Document{"src": src}
+			if m != nil {
+				if mime := JoinText(first(m, "mediaType", "mime")); mime != "" {
+					f["mime"] = mime
+				}
+				if name := JoinText(m["name"]); name != "" {
+					f["name"] = name
+				}
+			}
+			files = append(files, f)
+		}
+	}
+	if image == "" && len(files) > 0 {
+		image = store.String(files[0], "src")
+	}
+	if image != "" {
+		out["image"] = image
+	}
+	if len(files) > 0 {
+		out["files"] = files
+	}
+	traits := []store.Document{}
+	switch rows := first(d, "attributes", "traits").(type) {
+	case []any:
+		for _, row := range rows {
+			m := mapOf(row)
+			trait, value := JoinText(first(m, "trait_type", "trait", "key")), JoinText(m["value"])
+			if trait != "" && value != "" {
+				traits = append(traits, store.Document{"trait": trait, "value": value})
+			}
+		}
+	case map[string]any:
+		for trait, v := range rows {
+			if value := JoinText(v); value != "" {
+				traits = append(traits, store.Document{"trait": trait, "value": value})
+			}
+		}
+	}
+	if len(traits) > 0 {
+		out["traits"] = traits
+	}
+	if raw := JoinText(d["decimals"]); raw != "" {
+		n, e := strconv.Atoi(raw)
+		if e == nil && n >= 0 && n <= 255 {
+			out["decimals"] = n
+		}
+	}
+	return out
+}
+func lookupAsset(assets store.Document, name string) any {
+	wanted := []string{cardano.DisplayName(name, ""), name, strings.ToLower(name)}
+	for _, key := range wanted {
+		if v := assets[key]; v != nil {
+			return v
+		}
+	}
+	compact := strings.ToLower(strings.ReplaceAll(wanted[0], "#", ""))
+	count := 0
+	var only any
+	for k, v := range assets {
+		if strings.EqualFold(k, "version") {
+			continue
+		}
+		count++
+		only = v
+		if strings.ToLower(strings.ReplaceAll(k, "#", "")) == compact {
+			return v
+		}
+	}
+	if count == 1 {
+		return only
+	}
+	return nil
+}
+func cnftSource(d store.Document) string {
+	if src := JoinText(first(d, "image", "src")); src != "" {
+		return src
+	}
+	if ipfs := JoinText(d["ipfs"]); ipfs != "" {
+		return "ipfs://" + strings.TrimLeft(ipfs, "/")
+	}
+	if ar := JoinText(first(d, "ArweaveID", "arweaveId")); ar != "" {
+		return "ar://" + ar
+	}
+	return ""
+}
+func fromLabel(label store.Document, unit string) store.Document {
+	if label == nil {
+		return store.Document{}
+	}
+	nested := Metadata(lookupAsset(mapOf(label[unit[:56]]), unit[56:]))
+	if store.String(nested, "image") != "" {
+		return nested
+	}
+	declared := strings.ToLower(JoinText(label["policyId"]))
+	if declared != "" && declared != unit[:56] {
+		return nested
+	}
+	asset := mapOf(label["asset"])
+	if asset == nil {
+		return nested
+	}
+	tokenName := JoinText(lookupAsset(mapOf(label["tokens"]), unit[56:]))
+	if declared == "" && tokenName == "" {
+		return nested
+	}
+	name := tokenName
+	if name == "" {
+		name = JoinText(first(asset, "assetName", "name"))
+	}
+	files := []any{}
+	if gallery, ok := asset["gallery"].([]any); ok {
+		for _, entry := range gallery {
+			row := mapOf(entry)
+			if row == nil {
+				files = append(files, JoinText(entry))
+				continue
+			}
+			src := cnftSource(row)
+			if src != "" {
+				f := store.Document{"src": src}
+				if mime := JoinText(first(row, "mimeType", "mediaType")); mime != "" {
+					f["mediaType"] = mime
+				}
+				if n := JoinText(row["name"]); n != "" {
+					f["name"] = n
+				}
+				files = append(files, f)
+			}
+		}
+	}
+	incoming := Metadata(store.Document{"name": name, "image": cnftSource(asset), "mediaType": first(asset, "mimeType", "mediaType"), "description": first(asset, "longDescription", "assetDescription", "description"), "files": files, "attributes": asset["attributes"]})
+	return MergeMetadata(nested, incoming)
+}
+func CIP25(root any, unit string) store.Document {
+	if len(unit) < 56 {
+		return store.Document{}
+	}
+	d := mapOf(root)
+	current := fromLabel(mapOf(d["721"]), unit)
+	if store.String(current, "image") != "" {
+		return current
+	}
+	return MergeMetadata(current, fromLabel(mapOf(d["0"]), unit))
+}
+
+func plutusJSON(v any) any {
+	if _, f, ok := cardano.Constr(v); ok {
+		if len(f) > 0 {
+			return plutusJSON(f[0])
+		}
+		return nil
+	}
+	switch n := v.(type) {
+	case []byte:
+		if utf8.Valid(n) {
+			text := string(n)
+			valid := true
+			for _, r := range text {
+				if r < 32 && r != '\n' && r != '\r' && r != '\t' {
+					valid = false
+				}
+			}
+			if valid {
+				return text
+			}
+		}
+		return hex.EncodeToString(n)
+	case cbor.ByteString:
+		return string(n)
+	case map[any]any:
+		d := store.Document{}
+		for k, v := range n {
+			key := fmt.Sprint(plutusJSON(k))
+			if key != "" {
+				d[key] = plutusJSON(v)
+			}
+		}
+		return d
+	case []any:
+		out := []any{}
+		for _, x := range n {
+			out = append(out, plutusJSON(x))
+		}
+		return out
+	case uint64:
+		return strconv.FormatUint(n, 10)
+	case int64:
+		return strconv.FormatInt(n, 10)
+	}
+	return v
+}
+func CIP68(raw any) store.Document {
+	d, e := cardano.Datum(raw)
+	if e != nil {
+		return store.Document{}
+	}
+	return Metadata(plutusJSON(d))
+}
+func MergeMetadata(current, incoming store.Document) store.Document {
+	out := store.Document{}
+	for k, v := range incoming {
+		out[k] = v
+	}
+	for k, v := range current {
+		if v != nil && v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+func PolicyCanMint(v any, slot int64) *bool {
+	d := mapOf(v)
+	var result bool
+	switch store.String(d, "type") {
+	case "sig":
+		result = true
+	case "before":
+		n, ok := nativeSlot(d["slot"])
+		if !ok {
+			return nil
+		}
+		result = slot < n
+	case "after":
+		n, ok := nativeSlot(d["slot"])
+		if !ok {
+			return nil
+		}
+		result = slot >= n
+	case "all", "any", "atLeast":
+		rows, ok := d["scripts"].([]any)
+		if !ok || len(rows) == 0 {
+			return nil
+		}
+		count := 0
+		for _, v := range rows {
+			r := PolicyCanMint(v, slot)
+			if r == nil {
+				return nil
+			}
+			if *r {
+				count++
+			}
+		}
+		switch store.String(d, "type") {
+		case "all":
+			result = count == len(rows)
+		case "any":
+			result = count > 0
+		case "atLeast":
+			required, valid := nativeSlot(d["required"])
+			if !valid || required > int64(len(rows)) {
+				return nil
+			}
+			result = int64(count) >= required
+		}
+	default:
+		return nil
+	}
+	return &result
+}
+
+func nativeSlot(value any) (int64, bool) {
+	switch n := value.(type) {
+	case int:
+		return int64(n), n >= 0
+	case int64:
+		return n, n >= 0
+	case float64:
+		if n >= 0 && n <= 9007199254740991 && n == math.Trunc(n) {
+			return int64(n), true
+		}
+	case json.Number:
+		i, err := n.Int64()
+		return i, err == nil && i >= 0
+	}
+	return 0, false
+}

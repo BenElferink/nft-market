@@ -1,11 +1,9 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MARKET_IS_LIVE } from "@aggro/types";
 import { Badge } from "@/components/badge";
 import { SiteActions } from "@/components/wordmark";
-
-// Flip to true when the marketplace is actually live.
-export const MARKET_IS_LIVE = false;
 
 const CYCLE = 80;
 const BASELINE = 12;
@@ -69,7 +67,11 @@ function LiveHeartbeatWave({
         preserveAspectRatio="none"
         aria-hidden="true"
       >
-        <path className="hero-live-wave-path" d={path} vectorEffect="non-scaling-stroke" />
+        <path
+          className="hero-live-wave-path"
+          d={path}
+          vectorEffect="non-scaling-stroke"
+        />
         {!active || reducedMotion ? null : (
           <ellipse className="hero-live-wave-dot" rx={dotRx} ry={dotRy}>
             <animateMotion

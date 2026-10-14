@@ -1,16 +1,15 @@
-use aiken/collection/list
-use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use aggro/asks.{AskDatum}
 use aggro/bids.{
-  Accept, Asset, BidDatum, BidKind, BidRedeemer, Cancel, Collection, Reject, accept_ok,
-  cancel_ok, reject_ok, value_holds_kind,
+  Accept, Asset, BidDatum, BidKind, BidRedeemer, Cancel, Collection, Reject,
+  accept_ok, cancel_ok, reject_ok, value_holds_kind,
 }
 use aggro/fees
 use aggro/royalty
 use aggro/settlement
+use aiken/collection/list
+use aiken/crypto.{ScriptHash, VerificationKeyHash}
 use cardano/address
 use cardano/assets.{PolicyId}
-use cardano/assets
 use cardano/script_context.{ScriptContext}
 use cardano/transaction.{InlineDatum, Input, OutputReference, Transaction}
 
@@ -19,8 +18,10 @@ fn signed_by(self: Transaction, pkh: VerificationKeyHash) -> Bool {
 }
 
 fn own_input(self: Transaction, own_ref: OutputReference) -> Input {
-  expect Some(input) =
-    list.find(self.inputs, fn(input: Input) { input.output_reference == own_ref })
+  expect Some(input) = list.find(
+    self.inputs,
+    fn(input: Input) { input.output_reference == own_ref },
+  )
   input
 }
 
@@ -38,7 +39,12 @@ fn stake_key(input: Input) -> Option<VerificationKeyHash> {
   }
 }
 
-fn authorizes(input: Input, kind: BidKind, ask_hash: ScriptHash, self: Transaction) -> Bool {
+fn authorizes(
+  input: Input,
+  kind: BidKind,
+  ask_hash: ScriptHash,
+  self: Transaction,
+) -> Bool {
   if !value_holds_kind(input.output.value, kind) {
     False
   } else {
@@ -63,20 +69,19 @@ fn authorizes(input: Input, kind: BidKind, ask_hash: ScriptHash, self: Transacti
 }
 
 fn sole_name(input: Input, policy: PolicyId) -> Option<ByteArray> {
-  let names =
-    list.filter_map(
-      assets.flatten(assets.without_lovelace(input.output.value)),
-      fn(row) {
-        let (row_policy, row_name, qty) = row
-        if row_policy == policy && qty == 1 {
-          Some(row_name)
-        } else {
-          None
-        }
-      },
-    )
+  let names = list.filter_map(
+    assets.flatten(assets.without_lovelace(input.output.value)),
+    fn(row) {
+      let (row_policy, row_name, qty) = row
+      if row_policy == policy {
+        Some((row_name, qty))
+      } else {
+        None
+      }
+    },
+  )
   when names is {
-    [name] -> Some(name)
+    [(name, 1)] -> Some(name)
     _ -> None
   }
 }
@@ -88,11 +93,10 @@ fn authorized_nft(
   kind: BidKind,
   ask_hash: ScriptHash,
 ) -> Option<(VerificationKeyHash, ByteArray, Option<VerificationKeyHash>)> {
-  let matched =
-    list.filter(
-      self.inputs,
-      fn(input: Input) { authorizes(input, kind, ask_hash, self) },
-    )
+  let matched = list.filter(
+    self.inputs,
+    fn(input: Input) { authorizes(input, kind, ask_hash, self) },
+  )
   when matched is {
     [input] -> {
       let policy = policy_of(kind)
@@ -158,15 +162,14 @@ validator bid(
     expect Some(BidDatum { offeror, amount, kind, stake }) = datum
     let spent = own_input(self, own_ref)
     let locked = assets.lovelace_of(spent.output.value)
-    let service_ok = fees.service_paid(self.outputs, service)
-    let refunded =
-      settlement.refunded_in_full(
-        self.outputs,
-        own_ref,
-        offeror,
-        stake,
-        spent.output.value,
-      )
+    let service_ok = fees.service_paid(self.outputs, service, own_ref)
+    let refunded = settlement.refunded_in_full(
+      self.outputs,
+      own_ref,
+      offeror,
+      stake,
+      spent.output.value,
+    )
 
     when redeemer is {
       Cancel -> cancel_ok(signed_by(self, offeror), service_ok, refunded)
@@ -184,14 +187,17 @@ validator bid(
         when authorized_nft(self, kind, ask_hash) is {
           None -> False
           Some((owner, asset_name, owner_stake)) -> {
-            expect Some(record) =
-              royalty.registry_for(self, registry_hash, policy_of(kind))
+            expect Some(record) = royalty.registry_for(
+              self,
+              registry_hash,
+              policy_of(kind),
+            )
             let holder_gets = fees.seller_proceeds(amount, record.royalty_bps)
             let royalty = fees.royalty_amount(amount, record.royalty_bps)
             accept_ok(
               amount,
               locked,
-              fees.service_paid(self.outputs, service),
+              fees.service_paid(self.outputs, service, own_ref),
               settlement.nft_with_tag(
                 self.outputs,
                 own_ref,
@@ -214,14 +220,24 @@ validator bid(
                   own_ref,
                   settlement.Royalty,
                   record.owner,
-                  None,
+                  record.owner_stake,
                   royalty,
                 )
               } else {
                 True
               },
               True,
-            ) && fees.sale_ok(amount, record.royalty_bps) && list.is_empty(
+            ) && assets.quantity_of(self.mint, policy_of(kind), asset_name) == 0 && list.foldl(
+              self.inputs,
+              0,
+              fn(input, total) {
+                total + assets.quantity_of(
+                  input.output.value,
+                  policy_of(kind),
+                  asset_name,
+                )
+              },
+            ) == 1 && fees.sale_ok(amount, record.royalty_bps) && list.is_empty(
               assets.flatten(assets.without_lovelace(spent.output.value)),
             )
           }

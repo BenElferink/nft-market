@@ -5,46 +5,17 @@ export type Cip30NetworkId = 0 | 1;
 
 export type WalletNetwork = NetworkId | "testnet" | "unknown";
 
-export function blockfrostBaseUrl(network: NetworkId): string {
-  if (network === "mainnet") return "https://cardano-mainnet.blockfrost.io/api/v0";
-  if (network === "preprod") return "https://cardano-preprod.blockfrost.io/api/v0";
-  return "https://cardano-preview.blockfrost.io/api/v0";
-}
-
 export function readAppNetwork(value?: string | null): NetworkId {
   const raw = value ?? process.env.NEXT_PUBLIC_NETWORK;
-  if (raw === "mainnet" || raw === "preprod" || raw === "preview") return raw;
-  // `next build` sets NODE_ENV=production for local and CI builds. Only a
-  // Vercel production deploy must refuse an unset network. Indexer pods
-  // check the same variable in assertIndexerNetwork.
-  if (process.env.VERCEL_ENV === "production") {
-    throw new Error("Set NEXT_PUBLIC_NETWORK to mainnet, preprod, or preview before boot.");
+  if (raw === "mainnet" || raw === "preprod" || raw === "preview") {
+    if (process.env.VERCEL_ENV === "production" && raw !== "mainnet") {
+      throw new Error("Production must use Cardano mainnet.");
+    }
+    return raw;
   }
-  return "preview";
-}
-
-type EnvLike = { readonly [key: string]: string | undefined };
-
-/**
- * Blockfrost project id for `network`. Prefers the matching
- * `BLOCKFROST_PROJECT_ID_{MAINNET|PREPROD|PREVIEW}` so a machine that holds
- * both preview and mainnet keys cannot accidentally index the wrong chain.
- * `BLOCKFROST_PROJECT_ID` and `NEXT_PUBLIC_BLOCKFROST_PROJECT_ID` are last-resort
- * fallbacks (the public one belongs in local `.env` only).
- */
-export function blockfrostProjectId(network: NetworkId, env: EnvLike = process.env): string | undefined {
-  const keyed =
-    network === "mainnet"
-      ? env.BLOCKFROST_PROJECT_ID_MAINNET
-      : network === "preprod"
-        ? env.BLOCKFROST_PROJECT_ID_PREPROD
-        : env.BLOCKFROST_PROJECT_ID_PREVIEW;
-  const named = keyed?.trim();
-  if (named) return named;
-  const generic = env.BLOCKFROST_PROJECT_ID?.trim();
-  if (generic) return generic;
-  const pub = env.NEXT_PUBLIC_BLOCKFROST_PROJECT_ID?.trim();
-  return pub || undefined;
+  // Every environment must select its chain explicitly. Indexer pods also
+  // enforce their deployment policy in assertIndexerNetwork.
+  throw new Error("Set NEXT_PUBLIC_NETWORK to mainnet, preprod, or preview before boot.");
 }
 
 export function networkLabel(network: WalletNetwork): string {

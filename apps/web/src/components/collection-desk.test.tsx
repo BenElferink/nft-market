@@ -61,7 +61,7 @@ function listing(overrides: Partial<Listing> = {}): Listing {
     id: "t1",
     venue: "aggro",
     utxo: { txHash: "aa", index: 0 },
-    asset: {
+    asset: { quantity: "1",
       policyId: policy,
       assetName: "416c706861",
       unit: `${policy}416c706861`,
@@ -214,6 +214,8 @@ describe("CollectionDesk", () => {
       </ToastProvider>,
     );
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:t1" } });
     expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
     expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
     expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
@@ -225,7 +227,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳33.25");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳4");
   });
 
   it("lets a wallet that holds an unlisted policy NFT fill a collection bid after a buy", async () => {
@@ -244,6 +246,8 @@ describe("CollectionDesk", () => {
       </ToastProvider>,
     );
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: `unit:${policy}416c706861` } });
     expect(await screen.findByRole("button", { name: "Accept" })).toHaveClass("btn-up");
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));

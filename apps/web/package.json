@@ -2,30 +2,28 @@
   "name": "web",
   "version": "0.1.0",
   "private": true,
-  "description": "Aggro storefront - One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
+  "description": "Aggro storefront - One feed. Buy \u2022 Sell \u2022 Offer \u2022 only on Aggro From every venue on Cardano - and Midnight coming soon.",
   "scripts": {
     "dev": "next dev",
     "build": "node -e \"require('fs').rmSync('.next/dev',{recursive:true,force:true})\" && next build",
     "start": "next start",
     "lint": "eslint --max-warnings=0",
-    "test:e2e": "playwright test"
+    "test:e2e": "pnpm -w test:e2e"
   },
   "dependencies": {
     "@ada-anvil/weld": "^0.7.0",
-    "@aggro/adapters": "workspace:*",
-    "@aggro/indexer": "workspace:*",
     "@aggro/tx": "workspace:*",
     "@aggro/types": "workspace:*",
-    "@evolution-sdk/evolution": "^0.5.13",
     "@radix-ui/react-dialog": "^1.2.0",
     "@tanstack/react-virtual": "^3.14.13",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
     "lucide-react": "^1.55.0",
-    "next": "16.3.5",
+    "next": "16.3.8",
     "next-themes": "^0.4.6",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "@aggro/api": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -33,7 +31,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.5",
+    "eslint-config-next": "16.3.8",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

@@ -7,16 +7,18 @@ export const AGGRO_STOCK_SEED = "aggro-chain";
 export type StockArtKind = "token" | "banner" | "logo";
 
 export function aggroStockPath(kind: StockArtKind = "token"): string {
-  return `/api/art/${AGGRO_STOCK_SEED}?kind=${kind}`;
+  return `/art/${kind}.svg`;
 }
 
 export function collectionStockPath(kind: "logo" | "banner"): string {
   return aggroStockPath(kind);
 }
 
-/** Owner CMS uploads live under `/media/`. Anything else is not an owner upload. */
+/** Approved owner upload URLs point to the API media route; the API verifies policy ownership. */
 export function isCollectionOwnerMedia(ref: string | undefined): boolean {
-  return Boolean(ref?.startsWith("/media/"));
+  if (!ref) return false;
+  if (ref.startsWith("/media/")) return true;
+  try { const url = new URL(ref); const origin = new URL(process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro").origin; return url.origin === origin && /^\/media\/[a-f0-9]{32}$/.test(url.pathname) && !url.search && !url.hash && !url.username && !url.password; } catch { return false; }
 }
 
 export function ownerCollectionMedia(ref: string | undefined): string {
@@ -26,7 +28,7 @@ export function ownerCollectionMedia(ref: string | undefined): string {
 /** Neutral placeholder art. Display-only. Never written on a collection row. */
 export function isStockCollectionArt(ref: string | undefined): boolean {
   if (!ref) return false;
-  return ref.includes("/api/art/") || ref.includes(AGGRO_STOCK_SEED);
+  return ref.includes("/api/art/") || /^\/art\/(?:token|logo|banner)\.svg$/.test(ref) || ref.includes(AGGRO_STOCK_SEED);
 }
 
 /**

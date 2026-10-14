@@ -6,7 +6,7 @@ import {
   useState,
   type ComponentProps,
 } from "react";
-import { mediaSrc } from "@/lib/art";
+import { mediaSrc, thumbnailSrc } from "@/lib/art";
 
 export function imageLoadState(img: HTMLImageElement | null): "pending" | "ready" | "failed" {
   if (!img?.complete) return "pending";
@@ -26,17 +26,24 @@ export function MediaSkeleton({ className = "" }: { className?: string }) {
 type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
   src: string;
   alt: string;
+  thumbnail?: boolean;
 };
 
 export function MediaImage({
   src: rawSrc,
   alt,
   className = "",
+  thumbnail = false,
   onLoad,
   onError,
   ...rest
 }: MediaImageProps) {
-  const src = mediaSrc(rawSrc, rawSrc);
+  const original = mediaSrc(rawSrc, rawSrc);
+  const optimized = thumbnail ? thumbnailSrc(original) : original;
+  const [input, setInput] = useState(optimized);
+  const [fallback, setFallback] = useState(false);
+  if (input !== optimized) { setInput(optimized); setFallback(false); }
+  const src = fallback ? original : optimized;
   const imgRef = useRef<HTMLImageElement>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -50,8 +57,11 @@ export function MediaImage({
   useLayoutEffect(() => {
     const state = imageLoadState(imgRef.current);
     if (state === "ready") setReady(true);
-    else if (state === "failed") setFailed(true);
-  }, [src]);
+    else if (state === "failed") {
+      if (src !== original) setFallback(imgRef.current?.complete === true);
+      else setFailed(true);
+    }
+  }, [src, original]);
 
   return (
     <>
@@ -70,6 +80,7 @@ export function MediaImage({
             onLoad?.(event);
           }}
           onError={(event) => {
+            if (src !== original) { setFallback(true); return; }
             setFailed(true);
             onError?.(event);
           }}

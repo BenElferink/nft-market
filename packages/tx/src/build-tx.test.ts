@@ -1,0 +1,145 @@
+import { Address, Assets, Data, InlineDatum, KeyHash, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet, TxOut, UTxO, ScriptHash } from "@evolution-sdk/evolution";
+import { describe, expect, it, vi } from "vitest";
+import { SERVICE_ADDRESS } from "@aggro/types";
+import type { Listing } from "@aggro/types";
+import { buildUnsignedTx, type BuildWallet } from "./build-tx.ts";
+import type { ChainClient } from "./evolution.ts";
+import { buyIntent, offerIntent, acceptOfferIntent, listIntent, unlistIntent } from "./intents.ts";
+import { aggroScripts, addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
+import { askDatum, bidDatum, registryDatum, PayRole } from "./plutus-data.ts";
+
+const policy = "ab".repeat(28), name = "01", unit = `${policy}${name}`;
+const seller = addressFromPaymentStake("11".repeat(28), "22".repeat(28), "mainnet");
+const buyer = addressFromPaymentStake("33".repeat(28), "44".repeat(28), "mainnet");
+const owner = addressFromPaymentStake("55".repeat(28), "66".repeat(28), "mainnet");
+const wallet: BuildWallet = { changeAddress: buyer, addresses: [buyer] };
+const row: Listing = { id: "ask", chain: "cardano", venue: "aggro", utxo: { txHash: "01".repeat(32), index: 0 }, asset: { policyId: policy, assetName: name, unit, quantity: "1" }, name: "One", image: "", seller, priceLovelace: "100000000", collectionPolicyId: policy };
+
+function utxo(hash: string, address: string, assets: Assets.Assets, datum?: Data.Data) {
+  return new UTxO.UTxO({ transactionId: TransactionHash.fromHex(hash.repeat(32)), index: 0n, address: Address.fromBech32(address), assets, ...(datum ? { datumOption: new InlineDatum.InlineDatum({ data: datum }) } : {}) });
+}
+
+// Provider boundary fake. Outputs are serialized/decoded using the real SDK;
+// validator execution has separate crafted Aiken-context regression coverage.
+function fixture(price = 100_000_000n, bps = 500n) {
+  const scripts = aggroScripts("mainnet");
+  const ask = utxo("01", scripts.askAddress, Assets.fromHexStrings(policy, name, 1n, 2_000_000n), askDatum({ sellerVkh: paymentKeyHashHex(seller), policyId: policy, assetName: name, price, stakeHex: "22".repeat(28) }));
+  const registryPolicy = scripts.registryAddress;
+  const registryHash = Address.fromBech32(registryPolicy).paymentCredential;
+  const hashHex = registryHash._tag === "ScriptHash" ? ScriptHash.toHex(registryHash) : "";
+  const registry = utxo("02", scripts.registryAddress, Assets.fromHexStrings(hashHex, policy, 1n, 3_000_000n), registryDatum({ policyId: policy, ownerVkh: paymentKeyHashHex(owner), royaltyBps: bps, metadataHash: "99".repeat(32), ownerStake: "66".repeat(28), nextPolicy: null }));
+  const cash = utxo("03", buyer, Assets.fromLovelace(500_000_000n));
+  const refs = [ask, registry];
+  let availableAfterBuild: UTxO.UTxO[] = [];
+  const builders: Array<{ outputs: TxOut.TransactionOutput[] }> = [];
+  const client = {
+    getUtxos: vi.fn(async (address: Address.Address) => Address.toBech32(address) === scripts.registryAddress ? [registry] : [cash]),
+    getUtxosByOutRef: vi.fn(async (inputs: TransactionInput.TransactionInput[]) => refs.filter((item) => inputs.some((ref) => TransactionHash.toHex(ref.transactionId) === TransactionHash.toHex(item.transactionId) && ref.index === item.index))),
+    getUtxoByUnit: vi.fn(async () => ask),
+    getProtocolParameters: vi.fn(async () => ({ coinsPerUtxoByte: 4310n })),
+    newTx: () => {
+      const outputs: TxOut.TransactionOutput[] = [], inputs: UTxO.UTxO[] = [], signers: KeyHash.KeyHash[] = [];
+      let ttl: bigint | undefined;
+      const builder = {
+        outputs,
+        attachScript: () => builder, readFrom: () => builder,
+        collectFrom: ({ inputs: added }: { inputs: UTxO.UTxO[] }) => { inputs.push(...added); return builder; },
+        addSigner: ({ keyHash }: { keyHash: KeyHash.KeyHash }) => { signers.push(keyHash); return builder; },
+        payToAddress: (params: { address: Address.Address; assets: Assets.Assets; datum?: InlineDatum.InlineDatum }) => { outputs.push(new TxOut.TransactionOutput({ address: params.address, assets: params.assets, datumOption: params.datum })); return builder; },
+        setValidity: ({ to }: { to: bigint }) => { ttl = to / 1000n; return builder; },
+        build: async ({ availableUtxos }: { availableUtxos: UTxO.UTxO[] }) => {
+          availableAfterBuild = availableUtxos;
+          return { toTransaction: async () => new Transaction.Transaction({ body: new TransactionBody.TransactionBody({ inputs: inputs.map((input) => new TransactionInput.TransactionInput({ transactionId: input.transactionId, index: input.index })), outputs, fee: 200_000n, ttl, requiredSigners: signers.length ? signers as [KeyHash.KeyHash, ...KeyHash.KeyHash[]] : undefined }), witnessSet: new TransactionWitnessSet.TransactionWitnessSet({}), isValid: true, auxiliaryData: null }) };
+        },
+      };
+      builders.push(builder);
+      return builder;
+    },
+  };
+  return { client: client as unknown as ChainClient, cash, ask, refs, builders, availableAfterBuild: () => availableAfterBuild };
+}
+
+function tagged(tx: Transaction.Transaction, role: number) {
+  return tx.body.outputs.filter((output) => { const data = output.datumOption?._tag === "InlineDatum" ? output.datumOption.data : null; return data instanceof Data.Constr && data.fields[2] instanceof Data.Constr && data.fields[2].index === BigInt(role); });
+}
+
+describe("finished market transaction settlement", () => {
+  it("decodes a 500bps buy: seller receives 95 ADA plus its 2 ADA deposit, royalty receives 5 ADA at the stored base address", async () => {
+    const f = fixture();
+    const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: buyIntent([row], { bps: 500n, address: owner }) });
+    const tx = Transaction.fromCBORHex(built.cbor);
+    expect(Assets.lovelaceOf(tagged(tx, PayRole.Seller)[0]!.assets)).toBe(97_000_000n);
+    expect(Assets.lovelaceOf(tagged(tx, PayRole.Royalty)[0]!.assets)).toBe(5_000_000n);
+    expect(Address.toBech32(tagged(tx, PayRole.Royalty)[0]!.address)).toBe(owner);
+    expect(tagged(tx, PayRole.Service)).toHaveLength(1);
+    expect(Assets.lovelaceOf(tagged(tx, PayRole.Nft)[0]!.assets)).toBe(2_000_000n);
+    expect(buyIntent([row], { bps: 500n, address: owner }).payouts.reduce((sum, row) => sum + BigInt(row.lovelace), 0n)).toBe(104_000_000n);
+    expect(tx.body.ttl).toBeDefined();
+  }, 20_000);
+
+  it("refuses a royalty below minimum instead of silently increasing it", async () => {
+    const f = fixture(2_000_000n);
+    await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: buyIntent([{ ...row, priceLovelace: "2000000" }], { bps: 500n, address: owner }) })).rejects.toThrow(/below the minimum UTxO/);
+  });
+
+  it("refuses a bid below minimum instead of locking more than its datum", async () => {
+    const f = fixture();
+    await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: offerIntent("1", { kind: "asset", policyId: policy, assetName: name }, { quantity: "1" }) })).rejects.toThrow(/below the minimum UTxO/);
+  });
+
+  it("rejects stale prices before returning unsigned CBOR", async () => {
+    const f = fixture(120_000_000n);
+    await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: buyIntent([row], 500n, owner) })).rejects.toThrow("Listing price changed. Live price: 120000000 lovelace.");
+  });
+
+  it("refuses a partial wallet scan even when another address succeeds", async () => {
+    const f = fixture();
+    const get = vi.spyOn(f.client, "getUtxos");
+    get.mockRejectedValueOnce(new Error("upstream"));
+    await expect(buildUnsignedTx({ client: f.client, wallet: { ...wallet, addresses: [seller] }, network: "mainnet", intent: buyIntent([row], 500n, owner) })).rejects.toThrow(/every wallet address/);
+  });
+
+  it("creates a list with an explicit 2 ADA service output", async () => {
+    const f = fixture();
+    const nft = utxo("04", buyer, Assets.fromHexStrings(policy, name, 1n, 2_000_000n));
+    vi.spyOn(f.client, "getUtxos").mockResolvedValue([f.cash, nft]);
+    const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: listIntent([{ name: "One", unit, priceLovelace: "100000000", quantity: "1" }]) });
+    const tx = Transaction.fromCBORHex(built.cbor);
+    expect(tx.body.outputs.some((output) => Assets.lovelaceOf(output.assets) === 2_000_000n && output.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(output.address.paymentCredential) === paymentKeyHashHex(SERVICE_ADDRESS))).toBe(true);
+  });
+
+  it("decodes a collection accept and excludes sibling NFTs from balancing", async () => {
+    const f = fixture();
+    const nft = utxo("04", buyer, Assets.fromHexStrings(policy, name, 1n, 2_000_000n));
+    const sibling = utxo("05", buyer, Assets.fromHexStrings(policy, "02", 1n, 20_000_000n));
+    const bid = utxo("06", aggroScripts("mainnet").bidAddress, Assets.fromLovelace(70_000_000n), bidDatum({ offerorVkh: paymentKeyHashHex(seller), amount: 70_000_000n, stakeHex: "22".repeat(28), kind: "collection", policyId: policy }));
+    f.refs.push(bid);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async (address) => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash, nft, sibling]);
+    const offer = { id: "bid", chain: "cardano" as const, venue: "aggro" as const, utxo: { txHash: "06".repeat(32), index: 0 }, kind: "collection" as const, policyId: policy, amountLovelace: "70000000", offeror: seller };
+    const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: acceptOfferIntent(offer, { assetUnit: unit, sellerAddress: buyer, royalty: { bps: 500n, address: owner } }) });
+    const tx = Transaction.fromCBORHex(built.cbor);
+    expect(Assets.lovelaceOf(tagged(tx, PayRole.Owner)[0]!.assets)).toBe(66_500_000n);
+    expect(Assets.lovelaceOf(tagged(tx, PayRole.Royalty)[0]!.assets)).toBe(3_500_000n);
+    expect(f.availableAfterBuild()).not.toContain(sibling);
+  });
+
+  it("refuses accepting from a UTxO containing a second same-policy asset", async () => {
+    const f = fixture();
+    const mixed = utxo("04", buyer, Assets.merge(Assets.fromHexStrings(policy, name, 1n, 2_000_000n), Assets.fromHexStrings(policy, "02", 2n, 0n)));
+    const bid = utxo("06", aggroScripts("mainnet").bidAddress, Assets.fromLovelace(70_000_000n), bidDatum({ offerorVkh: paymentKeyHashHex(seller), amount: 70_000_000n, stakeHex: "22".repeat(28), kind: "asset", policyId: policy, assetName: name }));
+    f.refs.push(bid);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async (address) => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash, mixed]);
+    const offer = { id: "bid", chain: "cardano" as const, venue: "aggro" as const, utxo: { txHash: "06".repeat(32), index: 0 }, kind: "asset" as const, policyId: policy, assetName: name, amountLovelace: "70000000", offeror: seller };
+    await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: acceptOfferIntent(offer, { sellerAddress: buyer, royalty: { bps: 500n, address: owner } }) })).rejects.toThrow(/exactly one/);
+  });
+
+  it("cancels a burned Ask and returns its complete ADA value without inventing an NFT", async () => {
+    const f = fixture();
+    f.refs[0] = new UTxO.UTxO({ ...f.ask, assets: Assets.fromLovelace(2_000_000n) });
+    const intent = unlistIntent([{ ...row, asset: { ...row.asset, quantity: "0" } }]);
+    const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
+    const returned = tx.body.outputs.find((output) => Address.toBech32(output.address) === buyer)!;
+    expect(Assets.lovelaceOf(returned.assets)).toBe(2_000_000n);
+    expect(Assets.getUnits(returned.assets)).toEqual(["lovelace"]);
+  });
+});

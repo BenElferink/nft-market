@@ -1,32 +1,19 @@
-# Pause and resume the indexer
+# Pause and resume indexing
 
-Both pipelines run on GKE. The storefront stays on Vercel and keeps reading Postgres while the workers are scaled down.
-
-## Pause
+The Go API remains running in `public` and reads the committed catalog while the two `cardano` workers pause. Select and verify the intended cluster before these commands:
 
 ```bash
-kubectl -n aggro scale deploy/indexer-coordinator --replicas=0
-kubectl -n aggro scale deploy/indexer-items --replicas=0
+make gke-credentials
+kubectl --context gke_ben-gcloud_us-central1_aggro -n cardano scale deploy/chain-indexer deploy/market-indexer --replicas=0
 ```
 
-Scaling the Deployments to 0 stops claim loops. The daily CronJobs can still insert `chain-start` and `market-start`; those rows wait in `indexer_jobs` until a worker is running again. To stop new kicks as well, suspend the CronJobs:
+Queued jobs, durable window membership and cursors remain in PostgreSQL. In-flight claims expire; fencing prevents a late worker from committing after replacement. Do not delete cursor, window, item or queue tables to pause. There are no storefront worker crons.
+
+Resume using the same verified context:
 
 ```bash
-kubectl -n aggro patch cronjob chain-index -p '{"spec":{"suspend":true}}'
-kubectl -n aggro patch cronjob market-index -p '{"spec":{"suspend":true}}'
+kubectl --context gke_ben-gcloud_us-central1_aggro -n cardano scale deploy/chain-indexer deploy/market-indexer --replicas=1
+make status
 ```
 
-Cursors in `block_cursors`, `policy_shards`, and `discover_addresses` stay where they are. Do not delete those rows to pause.
-
-## Resume
-
-```bash
-kubectl -n aggro patch cronjob chain-index -p '{"spec":{"suspend":false}}'
-kubectl -n aggro patch cronjob market-index -p '{"spec":{"suspend":false}}'
-kubectl -n aggro scale deploy/indexer-coordinator --replicas=1
-kubectl -n aggro scale deploy/indexer-items --replicas=2
-kubectl -n aggro create job --from=cronjob/chain-index chain-index-now
-kubectl -n aggro create job --from=cronjob/market-index market-index-now
-```
-
-Both indexers start. Chain discovery continues from `block_cursors` (a missing row is height `-1`). Market venues continue from `discover_addresses`. Setup for a new cluster is [gke.md](./gke.md).
+Each process verifies the provider network/checkpoint and kicks its own pipeline at startup. Claim recovery continues from recorded progress and repairs durable failed deliveries. Restore verification must already exist before initial backfill; see [GKE operations](gke.md).

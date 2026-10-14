@@ -12,6 +12,7 @@ pub type PayRole {
   Refund
   Nft
   Owner
+  Service
 }
 
 /// Binds an output to the spent outref. A second script input has a different
@@ -66,6 +67,23 @@ pub fn paid_with_tag(
   when role_outputs(outputs, own_ref, role) is {
     [output] ->
       output.address == expected_address(pkh, stake) && assets.lovelace_of(
+        output.value,
+      ) >= min_lovelace
+    _ -> False
+  }
+}
+
+/// The service parameter fixes its payment key; its base-address stake is
+/// deployment configuration. Either stake form is controlled by that key.
+pub fn service_with_tag(
+  outputs: List<Output>,
+  own_ref: OutputReference,
+  pkh: VerificationKeyHash,
+  min_lovelace: Int,
+) -> Bool {
+  when role_outputs(outputs, own_ref, Service) is {
+    [output] ->
+      output.address.payment_credential == address.VerificationKey(pkh) && assets.lovelace_of(
         output.value,
       ) >= min_lovelace
     _ -> False
@@ -155,21 +173,18 @@ fn seller_key() -> VerificationKeyHash {
 
 test tag_rejects_a_different_outref() {
   let own = sample_ref()
-  let other =
-    OutputReference { transaction_id: own.transaction_id, output_index: 1 }
-  let output =
-    Output {
-      address: expected_address(seller_key(), None),
-      value: assets.from_lovelace(50_000_000),
-      datum: InlineDatum(
-        PayTag {
-          tx_hash: own.transaction_id,
-          output_index: 0,
-          role: Seller,
-        },
-      ),
-      reference_script: None,
-    }
+  let other = OutputReference {
+    transaction_id: own.transaction_id,
+    output_index: 1,
+  }
+  let output = Output {
+    address: expected_address(seller_key(), None),
+    value: assets.from_lovelace(50_000_000),
+    datum: InlineDatum(
+      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
+    ),
+    reference_script: None,
+  }
   paid_with_tag([output], own, Seller, seller_key(), None, 50_000_000) && !paid_with_tag(
     [output],
     other,
@@ -182,19 +197,14 @@ test tag_rejects_a_different_outref() {
 
 test seller_tag_is_not_a_royalty_tag() {
   let own = sample_ref()
-  let output =
-    Output {
-      address: expected_address(seller_key(), None),
-      value: assets.from_lovelace(100_000_000),
-      datum: InlineDatum(
-        PayTag {
-          tx_hash: own.transaction_id,
-          output_index: 0,
-          role: Seller,
-        },
-      ),
-      reference_script: None,
-    }
+  let output = Output {
+    address: expected_address(seller_key(), None),
+    value: assets.from_lovelace(100_000_000),
+    datum: InlineDatum(
+      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
+    ),
+    reference_script: None,
+  }
   paid_with_tag([output], own, Seller, seller_key(), None, 80_000_000) && !paid_with_tag(
     [output],
     own,
@@ -207,19 +217,14 @@ test seller_tag_is_not_a_royalty_tag() {
 
 test a_second_seller_tag_cannot_split_the_payment() {
   let own = sample_ref()
-  let output =
-    Output {
-      address: expected_address(seller_key(), None),
-      value: assets.from_lovelace(50_000_000),
-      datum: InlineDatum(
-        PayTag {
-          tx_hash: own.transaction_id,
-          output_index: 0,
-          role: Seller,
-        },
-      ),
-      reference_script: None,
-    }
+  let output = Output {
+    address: expected_address(seller_key(), None),
+    value: assets.from_lovelace(50_000_000),
+    datum: InlineDatum(
+      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
+    ),
+    reference_script: None,
+  }
   paid_with_tag([output], own, Seller, seller_key(), None, 50_000_000) && !paid_with_tag(
     [output, output],
     own,

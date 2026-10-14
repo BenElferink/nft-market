@@ -9,10 +9,10 @@ import {
 } from "./asset-kind.ts";
 
 describe("asset quantity kind", () => {
-  it("treats missing quantity as an NFT", () => {
-    expect(assetKindFromQuantity(undefined)).toBe("nft");
-    expect(assetKindFromQuantity("")).toBe("nft");
-    expect(parseAssetQuantity(undefined)).toBe(1n);
+  it("treats missing quantity as unavailable", () => {
+    expect(assetKindFromQuantity(undefined)).toBe("burned");
+    expect(assetKindFromQuantity("")).toBe("burned");
+    expect(parseAssetQuantity(undefined)).toBe(0n);
   });
 
   it("classifies 1 / n / 0", () => {

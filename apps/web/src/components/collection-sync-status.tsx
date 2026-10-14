@@ -1,12 +1,13 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { ChainId, CollectionRecord } from "@aggro/types";
 import { formatAgo } from "@aggro/tx";
 import { ResyncGlyph } from "@/components/brand-marks";
 import { useWalletSession } from "@/components/wallet-session";
-import { collectionResyncMessage } from "@/lib/cip30-sign";
+import { collectionResyncMessage } from "@/lib/collection-messages";
 
 function syncBusy(collection: Pick<CollectionRecord, "syncStatus">): boolean {
   return (
@@ -32,7 +33,7 @@ function syncStatusTooltip(input: {
   const lines: string[] = [];
   if (input.syncStatus === "queued" || input.syncStatus === "processing") {
     lines.push(
-      "Manual re-sync in progress: chain catalog refresh for this policy.",
+      "Manual re-sync in progress: catalog and market history refresh for this policy.",
     );
   } else if (input.assetsComplete === true) {
     lines.push(
@@ -46,13 +47,13 @@ function syncStatusTooltip(input: {
       "Chain indexer: catalog still indexing assets under this policy.",
     );
   }
-  lines.push("Re-sync marks the catalog incomplete and reruns chain policy sync for this policy only.");
+  lines.push("Re-sync marks the catalog incomplete and refreshes catalog plus listing/offer history for this policy.");
   return lines.join(" ");
 }
 
 function resyncButtonTooltip(canResync: boolean, syncStatus?: CollectionRecord["syncStatus"]): string {
   if (canResync) {
-    return "Re-sync this collection (chain catalog only — marks incomplete and reruns policy sync)";
+    return "Re-sync this collection (refresh catalog and market history)";
   }
   if (syncStatus === "queued" || syncStatus === "processing") {
     return "Re-sync already in progress for this collection";
@@ -89,26 +90,9 @@ export function CollectionSyncStatus({
     setPending(true);
     setError(null);
     try {
-      const proof = await session.signPayload(collectionResyncMessage(chain, policyId));
-      const response = await fetch(
-        `/api/collections/${chain}/${policyId}/resync`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(proof),
-        },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        console.warn(
-          "collection resync failed",
-          body?.error ?? response.status,
-        );
-        setError(body?.error ?? "Re-sync failed");
-        return;
-      }
+      const timestamp = Date.now();
+      const proof = await session.signPayload(collectionResyncMessage(chain, policyId, timestamp));
+      await publicAPI.resync({ path: { chain, policy: policyId }, body: { ...proof, timestamp } });
       router.refresh();
     } catch (signError) {
       setError(signError instanceof Error ? signError.message : "Re-sync failed");

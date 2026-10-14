@@ -1,0 +1,141 @@
+// Package transactions checks actual ledger inputs and outputs independently of
+// the browser builder. Its test providers are private dependencies, never API
+// parameters or synthetic evaluation inputs.
+package transactions
+
+import (
+	"context"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"math/big"
+)
+
+type Payout struct {
+	Address  string `json:"address"`
+	Lovelace string `json:"lovelace"`
+	Label    string `json:"label,omitempty"`
+	Side     string `json:"side,omitempty"`
+}
+type Asset struct {
+	PolicyID string `json:"policyId"`
+	Name     string `json:"assetName"`
+	Unit     string `json:"unit"`
+	Quantity string `json:"quantity,omitempty"`
+	Decimals *int   `json:"decimals,omitempty"`
+}
+type Listing struct {
+	ID          string      `json:"id"`
+	Venue       string      `json:"venue"`
+	Chain       string      `json:"chain,omitempty"`
+	UTxO        cardano.Ref `json:"utxo"`
+	Asset       Asset       `json:"asset"`
+	Name        string      `json:"name"`
+	Image       string      `json:"image"`
+	Price       string      `json:"priceLovelace"`
+	Seller      string      `json:"seller"`
+	PolicyID    string      `json:"collectionPolicyId"`
+	ListedAt    string      `json:"listedAt,omitempty"`
+	Description string      `json:"description,omitempty"`
+	Files       []struct {
+		Src  string `json:"src"`
+		Mime string `json:"mime,omitempty"`
+		Name string `json:"name,omitempty"`
+	} `json:"files,omitempty"`
+	Traits []struct {
+		Trait string `json:"trait"`
+		Value string `json:"value"`
+	} `json:"traits,omitempty"`
+}
+type Offer struct {
+	ID       string      `json:"id"`
+	Venue    string      `json:"venue"`
+	Chain    string      `json:"chain,omitempty"`
+	UTxO     cardano.Ref `json:"utxo"`
+	Kind     string      `json:"kind"`
+	PolicyID string      `json:"policyId"`
+	Name     string      `json:"assetName,omitempty"`
+	Amount   string      `json:"amountLovelace"`
+	Offeror  string      `json:"offeror"`
+}
+type Item struct {
+	Unit     string `json:"unit"`
+	Price    string `json:"priceLovelace"`
+	Quantity string `json:"quantity,omitempty"`
+	Name     string `json:"name,omitempty"`
+}
+type Target struct {
+	Kind     string `json:"kind"`
+	PolicyID string `json:"policyId"`
+	Name     string `json:"assetName,omitempty"`
+}
+type Build struct {
+	Action    string    `json:"action"`
+	Items     []Item    `json:"items,omitempty"`
+	Listings  []Listing `json:"listings,omitempty"`
+	Listing   *Listing  `json:"listing,omitempty"`
+	Offer     *Offer    `json:"offer,omitempty"`
+	AssetUnit string    `json:"assetUnit,omitempty"`
+	NewPrice  string    `json:"newPriceLovelace,omitempty"`
+	Amount    string    `json:"amountLovelace,omitempty"`
+	Target    *Target   `json:"target,omitempty"`
+	Offeror   string    `json:"offeror,omitempty"`
+}
+type Intent struct {
+	Kind         string   `json:"kind"`
+	Venue        string   `json:"venue"`
+	Description  string   `json:"description"`
+	Chain        string   `json:"chain,omitempty"`
+	AggroService bool     `json:"aggroService"`
+	Payouts      []Payout `json:"payouts"`
+	Notes        []string `json:"notes"`
+	Build        *Build   `json:"build"`
+}
+type Wallet struct {
+	ChangeAddress string   `json:"changeAddress"`
+	Addresses     []string `json:"addresses,omitempty"`
+	StakeAddress  *string  `json:"stakeAddress,omitempty"`
+}
+type Request struct {
+	CBOR      string `json:"cbor"`
+	Intent    Intent `json:"intent"`
+	Wallet    Wallet `json:"wallet"`
+	BodyHash  string `json:"bodyHash,omitempty"`
+	Witnesses string `json:"witnesses,omitempty"`
+}
+type Confirmation struct {
+	Service    string `json:"serviceLovelace"`
+	Seller     string `json:"sellerLovelace"`
+	Royalty    string `json:"royaltyLovelace"`
+	NFTDeposit string `json:"nftDepositLovelace"`
+	Ask        string `json:"askLovelace"`
+	Bid        string `json:"bidLovelace"`
+}
+type Validation struct {
+	BodyHash      string       `json:"bodyHash"`
+	Confirmation  Confirmation `json:"confirmation"`
+	ExpiresAtSlot string       `json:"expiresAtSlot"`
+	RequiredKeys  []string     `json:"requiredKeys"`
+}
+type Provider interface {
+	Resolve(context.Context, []cardano.Ref) ([]cardano.UTxO, error)
+	ByUnit(context.Context, string) ([]cardano.UTxO, error)
+	Datum(context.Context, string) (string, error)
+	Protocol(context.Context) (provider.Protocol, error)
+	Tip(context.Context) (int64, error)
+	Evaluate(context.Context, string) ([]provider.Evaluation, error)
+	Submit(context.Context, string) (string, error)
+}
+type Service struct {
+	Provider Provider
+	Release  *config.Release
+	Network  string
+}
+type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid *big.Int }
+
+func newAmounts() amounts {
+	return amounts{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
+}
+func (a amounts) confirmation() Confirmation {
+	return Confirmation{a.Service.String(), a.Seller.String(), a.Royalty.String(), a.NFTDeposit.String(), a.Ask.String(), a.Bid.String()}
+}

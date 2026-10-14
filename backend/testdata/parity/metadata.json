@@ -1,0 +1,330 @@
+{
+  "source": "Captured from existing TypeScript implementation with Node 22 + tsx",
+  "cases": [
+    {
+      "id": "chunks-files-traits",
+      "kind": "metadata",
+      "input": {
+        "name": "SpaceBud #10",
+        "image": [
+          "ipfs://",
+          "QmHash"
+        ],
+        "mediaType": "image/png",
+        "description": [
+          "A ",
+          "bud"
+        ],
+        "files": [
+          {
+            "src": "ipfs://QmClip",
+            "mediaType": "video/mp4",
+            "name": "clip"
+          },
+          {
+            "src": "ipfs://QmClip"
+          }
+        ],
+        "attributes": {
+          "Background": "Violet",
+          "Class": "Scout"
+        }
+      },
+      "expected": {
+        "name": "SpaceBud #10",
+        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmHash",
+            "mime": "image/png"
+          },
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmClip",
+            "mime": "video/mp4",
+            "name": "clip"
+          }
+        ],
+        "description": "A bud",
+        "traits": [
+          {
+            "trait": "Background",
+            "value": "Violet"
+          },
+          {
+            "trait": "Class",
+            "value": "Scout"
+          }
+        ]
+      }
+    },
+    {
+      "id": "file-only",
+      "kind": "metadata",
+      "input": {
+        "files": [
+          {
+            "src": "ar://archive",
+            "mediaType": "video/mp4",
+            "name": "film"
+          }
+        ],
+        "traits": [
+          {
+            "trait_type": "Rarity",
+            "value": 10
+          },
+          {
+            "key": "Color",
+            "value": [
+              "Dark",
+              " blue"
+            ]
+          }
+        ],
+        "decimals": "0"
+      },
+      "expected": {
+        "image": "https://arweave.net/archive",
+        "files": [
+          {
+            "src": "https://arweave.net/archive"
+          }
+        ],
+        "traits": [
+          {
+            "trait": "Rarity",
+            "value": "10"
+          },
+          {
+            "trait": "Color",
+            "value": "Dark blue"
+          }
+        ],
+        "decimals": 0
+      }
+    },
+    {
+      "id": "retired-ipfs-gateway",
+      "kind": "metadata",
+      "input": {
+        "image": "https://ipfs.io/ipfs/QmHash?filename=art.png"
+      },
+      "expected": {
+        "image": "https://gateway.pinata.cloud/ipfs/QmHash?filename=art.png",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmHash?filename=art.png"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uppercase-ipfs",
+      "kind": "metadata",
+      "input": {
+        "image": "IPFS://ipfs/QmHash"
+      },
+      "expected": {
+        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmHash"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bare-cid",
+      "kind": "metadata",
+      "input": {
+        "image": "Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expected": {
+        "image": "https://gateway.pinata.cloud/ipfs/Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/Qmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ipfs-path",
+      "kind": "metadata",
+      "input": {
+        "image": "ipfs/QmHash"
+      },
+      "expected": {
+        "image": "https://gateway.pinata.cloud/ipfs/QmHash",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmHash"
+          }
+        ]
+      }
+    },
+    {
+      "id": "invalid-shape",
+      "kind": "metadata",
+      "input": [],
+      "expected": {}
+    },
+    {
+      "id": "cip25-compact",
+      "kind": "cip25",
+      "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+      "input": {
+        "721": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "SpaceBud#10": {
+              "Name": "Bud",
+              "Image": "ipfs://QmBud"
+            },
+            "Other": {
+              "name": "Wrong"
+            }
+          }
+        }
+      },
+      "expected": {
+        "name": "Bud",
+        "image": "https://gateway.pinata.cloud/ipfs/QmBud",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmBud"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cip25-single",
+      "kind": "cip25",
+      "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+      "input": {
+        "721": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "version": "1.0",
+            "Other": {
+              "name": "Only",
+              "image": "ipfs://QmOnly"
+            }
+          }
+        }
+      },
+      "expected": {
+        "name": "Only",
+        "image": "https://gateway.pinata.cloud/ipfs/QmOnly",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmOnly"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cip25-label-fallback",
+      "kind": "cip25",
+      "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+      "input": {
+        "0": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "SpaceBud10": {
+              "image": "ipfs://QmFallback"
+            }
+          }
+        },
+        "721": {
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+            "SpaceBud10": {
+              "name": "Bud"
+            }
+          }
+        }
+      },
+      "expected": {
+        "name": "Bud",
+        "image": "https://gateway.pinata.cloud/ipfs/QmFallback",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmFallback"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cnft-001",
+      "kind": "cip25",
+      "unit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa53706163654275643130",
+      "input": {
+        "0": {
+          "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "tokens": {
+            "SpaceBud10": "Bud"
+          },
+          "asset": {
+            "ipfs": "QmCNFT",
+            "url": "https://gateway.pinata.cloud/ipfs",
+            "longDescription": "A CNFT",
+            "gallery": [
+              {
+                "ipfs": "QmMovie",
+                "url": "https://gateway.pinata.cloud/ipfs",
+                "mimeType": "video/mp4"
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "name": "Bud",
+        "image": "https://gateway.pinata.cloud/ipfs/QmCNFT",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmCNFT"
+          },
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmMovie",
+            "mime": "video/mp4"
+          }
+        ],
+        "description": "A CNFT"
+      }
+    },
+    {
+      "id": "cip68-reference",
+      "kind": "cip68",
+      "input": "d8799fbf446e616d6547526566204e465445696d6167654c697066733a2f2f516d526566ff01ff",
+      "expected": {
+        "name": "Ref NFT",
+        "image": "https://gateway.pinata.cloud/ipfs/QmRef",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmRef"
+          }
+        ]
+      }
+    },
+    {
+      "id": "merge-fill-media",
+      "kind": "merge",
+      "current": {
+        "name": "Bud",
+        "description": "Original"
+      },
+      "input": {
+        "name": "Incoming",
+        "image": "ipfs://QmMerge"
+      },
+      "expected": {
+        "name": "Bud",
+        "image": "https://gateway.pinata.cloud/ipfs/QmMerge",
+        "files": [
+          {
+            "src": "https://gateway.pinata.cloud/ipfs/QmMerge"
+          }
+        ],
+        "description": "Original"
+      }
+    }
+  ]
+}

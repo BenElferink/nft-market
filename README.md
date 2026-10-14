@@ -1,73 +1,67 @@
 # Aggro
 
-Cardano NFT market. Repo folder is `nft-market`. Brand is **Aggro** (`aggro.pro`). Source of truth is the private GitHub repo **[benelferink/nft-market](https://github.com/benelferink/nft-market)** (`main`).
+Cardano NFT storefront at `aggro.pro`. Next.js renders on Vercel; three Go images run the public API, Cardano chain indexer and Cardano market indexer on GKE. They share one Go module; the public API image also provides migrations and operator commands. Wallet transaction construction uses Evolution's public `makeTxBuilder` API in the browser, loaded when a transaction starts. CIP-30 signing stays in the wallet.
 
-One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon. Collection and per-asset offers stay. Canonical URLs use the request origin (`window.location.origin` in the browser).
+Vercel needs exactly two user-managed variables:
 
-List, unlist, buy, offer, accept/reject/cancel, and price-update on **Aggro** always target Aggro Ask/Bid. New asset and collection **offers always lock on Aggro Bid**. If the asset is listed on a third-party venue, buy/unlist/migrate (and **settle** of existing bids, when that venue has an offer script) go to **that** contract. Connected wallets migrate third-party asks onto Aggro.
-
-Cardano quantity: **1** NFT, **>1** token, **0** burned. Burned assets cannot buy/list/offer. Offers are NFT-only. Tokens still list/buy as a whole UTxO bag.
-
-Signing is wired for **Aggro** list / unlist / buy / offer / update-price / cancel / accept / reject: `evaluateSubmit` builds an unsigned tx with Evolution + Kupmios or Blockfrost (`POST /api/tx/build`), CIP-30 `signTx`, then `POST /api/tx/submit`. Third-party venue spends and migrate still error until those redeemers are written. See [docs/deploy.md](docs/deploy.md).
-
-## Stack
-
-- **On-chain:** Aiken Plutus V3 (`packages/contracts`) - Ask, Bid, registry. A CIP-68 validator is compiled but **out of product scope**. Lending and floor pools are abandoned.
-- **Off-chain txs:** [Evolution SDK](https://github.com/IntersectMBO/evolution-sdk) (`@evolution-sdk/evolution`) - TypeScript, no WASM, no Mesh. Server builds; the wallet signs.
-- **Wallets:** Weld CIP-30 for Cardano (`@ada-anvil/weld`). Midnight and other Cardano layers will use **native** connectors when live. See [docs/cross-chain.md](docs/cross-chain.md).
-- **App:** Next.js App Router on Vercel (Node runtime, not Edge)
-- **Index:** Postgres on GKE. Chain discovery reads Demeter Ogmios; listings, sales, and wallet holdings read Demeter Kupo. Blockfrost is only a fallback for transactions and historic sales. No Cardano node in this repo.
-
-Do not add Mesh. CI fails if `@meshsdk` appears in the lockfile.
-
-## Fees (validators, not just UI)
-
-- Every spend of **our** validators: at least **2 ADA** to the service address (on top of the listing or offer), in an output with no datum. A bulk tx that pays **10 ADA** still satisfies each spent script. A royalty or seller output to the same key does not.
-- Single-asset list, buy, offer, unlist, migrate, update, accept/reject/cancel: **2 ADA** Aggro service fee.
-- Cart and bulk (2–10 assets): **10 ADA** Aggro service fee. Cap is **10** assets per signed transaction.
-- Royalties: **Collection royalties** to the collection registry owner. `0` or missing is none.
-- Third-party buys: honor **their** payouts. Attach the Aggro service fee only if their validator allows extra outputs.
-
-## Develop
-
-```bash
-pnpm install
-pnpm contracts:check   # requires aiken on PATH
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm dev               # http://localhost:3000
+```dotenv
+NEXT_PUBLIC_NETWORK=mainnet
+NEXT_PUBLIC_API_URL=https://api.aggro.pro
 ```
 
-`pnpm install` installs Git hooks. Commits lint staged storefront files; pushes run `pnpm lint`. ESLint warnings fail the hook (`--max-warnings=0`), same as CI.
+The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`. Request-time API outages render unavailable states; the production build can run without a reachable API. Public SSR feeds share a five-second hard cache; expiry propagates API failures instead of retaining stale success indefinitely. Collection reads retain their explicit cache, while wallet/transaction-sensitive reads stay live. Provider credentials, PostgreSQL/TLS settings and private media storage belong in GKE. REST wire contracts are generated from `backend/openapi.json` with `pnpm api:generate`.
 
-Copy `.env.example` to `.env.local`. Preview Kupo is enough for local chain reads. Production: [docs/deploy.md](docs/deploy.md) and [docs/gke.md](docs/gke.md).
+Aggro list, unlist, buy, offer, update-price, cancel, accept and reject use the frozen Ask/Bid/registry release. Go checks the actual unsigned transaction, current chain inputs and exact confirmation amounts before wallet signing, then verifies key witnesses and rechecks availability before submitting. Foreign venue spending and migration remain disabled. External listings and catalog indexing can run before an Aggro release exists; trading remains unavailable until a valid release is initialized.
 
-### Env (live indexing)
-
-- `NEXT_PUBLIC_NETWORK` - `preview` locally, `mainnet` in Vercel Production and on the GKE workers
-- `KUPO_URL` / `KUPO_API_KEY` - Demeter Kupo (catalog, listings, sales, wallet holdings)
-- `OGMIOS_URL` / `OGMIOS_API_KEY` - Demeter Ogmios (block discovery; also tx build when set)
-- `DATABASE_URL` - Postgres. Unset locally uses the seed catalog on preview. See [docs/gke.md](docs/gke.md)
-- `BLOCKFROST_PROJECT_ID_PREVIEW` / `_MAINNET` / `_PREPROD` - tx fallback when Ogmios is unset
-`SERVICE_ADDRESS` is a compile-time constant (service payout and default registry owner), not env.
-
-## Theme
-
-Class-based (`next-themes` + Tailwind `dark:`). Blocking script in the root layout. Default is **system**; if `matchMedia` is missing, **dark**. Manual choice stored in `localStorage` key `aggro_theme`.
+Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. The catalog excludes CIP-68 reference label 100 and fungible label 333; complete collection-bid label enforcement remains a contract release gate. Collection and asset offers remain supported. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
 
 ## Workspace
 
-```
-apps/web          Vercel storefront
-apps/indexer      GKE worker (chain indexer and market indexer)
-packages/contracts
-packages/tx
-packages/adapters
-packages/types
-packages/indexer
+| Path | Responsibility |
+| --- | --- |
+| `apps/web` | Next.js SSR/SEO, catalog UI, wallet connection and signing |
+| `backend` | Go REST API, indexing, persistence, queues, media and transaction validation |
+| `packages/api` | Generated OpenAPI TypeScript contracts/client |
+| `packages/types` | Shared presentation/domain helpers and generated wire aliases |
+| `packages/tx` | Browser Evolution provider, builders and immutable release verification |
+| `packages/contracts` | Aiken Ask, Bid and registry validators and release manifests |
+| `deploy/gke` | Literal backend secret parsing, infrastructure and immutable image rollout tooling |
+
+## Development and verification
+
+Use Node 22, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm api:generate
+pnpm lint
+pnpm typecheck
+pnpm test             # test:unit + test:integration (the latter needs Go and Aiken)
+pnpm contracts:check
+pnpm contracts:parity
+go -C backend test -race ./...
+pnpm build
+pnpm dev
 ```
 
-Production hosting and env: [docs/deploy.md](docs/deploy.md). Cluster: [docs/gke.md](docs/gke.md).
+Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` runs the complete design, theme, market and public-API Chromium suite against captured API fixtures, including narrow, medium and wide widths; it is separate from live GKE verification.
 
-Cardano layer scale-out: [docs/cross-chain.md](docs/cross-chain.md).
+With that same isolated database and Go available, `pnpm test:e2e:go` runs the storefront against the real Go public handlers and PostgreSQL persistence/projections at those three widths. It covers catalog, collection, asset and wallet reads, disabled trading, keyboard interaction and controlled API outages. The opt-in Go test harness binds only loopback and mocks chain queries; its fixture/control routes are absent from the production executable. These tests do not sign transactions or establish mainnet settlement.
+
+`pnpm typecheck` generates Next route types (`next typegen`) before checking the storefront, so it works on a fresh clone. `pnpm test:unit` runs every Vitest suite except `*.integration.test.ts`; `pnpm test:integration` runs only those, which shell out to `go test` and the Aiken CLI.
+
+CI is split by concern under `.github/workflows`, each triggered only by the paths it covers:
+
+| Workflow | Runs |
+| --- | --- |
+| `contracts.yml` | `aiken check`, blueprint drift against a fresh `aiken build`, `pnpm contracts:parity` |
+| `backend.yml` | `go mod verify`, gofmt, `go build`, `go test -race` against PostgreSQL 16 |
+| `docker.yml` | Compile-only multi-arch builds of the three service images |
+| `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build with the two variables, `test:e2e` |
+| `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
+| `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
+| `dependency-audit.yml` | `pnpm audit --prod` on dependency changes and daily |
+
+For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
+
+See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md). The pre-refactor audit record is retained in [production-launch-reaudit.md](docs/production-launch-reaudit.md); a new repository scan and operator-reviewed mainnet lifecycle remain release gates.

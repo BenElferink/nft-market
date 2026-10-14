@@ -21,6 +21,7 @@ test.describe("painted tokens", () => {
     expect(await cssVar(page, "--up")).toBe("#34d399");
     expect(await cssVar(page, "--down")).toBe("#f0a8c0");
     expect(await cssVar(page, "--danger")).toBe("#fb7185");
+    expect(await cssVar(page, "--warning")).toBe("#fbbf24");
     await expect(page.locator("body")).toHaveCSS("background-color", DARK.background);
     await expect(page.locator("body")).toHaveCSS("color", DARK.foreground);
   });
@@ -34,6 +35,8 @@ test.describe("painted tokens", () => {
     expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#000000");
     expect(await cssVar(page, "--up")).toBe("#0f9f6e");
     expect(await cssVar(page, "--down")).toBe("#c45d82");
+    expect(await cssVar(page, "--danger")).toBe("#e11d48");
+    expect(await cssVar(page, "--warning")).toBe("#b45309");
     await expect(page.locator("body")).toHaveCSS("background-color", LIGHT.background);
     await expect(page.locator("body")).toHaveCSS("color", LIGHT.foreground);
   });

@@ -14,6 +14,7 @@
   --midnight-blob: #000000;
   --midnight-ink: #ffffff;
   --danger: #e11d48;
+  --warning: #b45309;
   --up: #0f9f6e;
   --up-ink: #ffffff;
   --down: #c45d82;
@@ -45,6 +46,7 @@ html.dark {
   --midnight-blob: #ffffff;
   --midnight-ink: #07060b;
   --danger: #fb7185;
+  --warning: #fbbf24;
   --up: #34d399;
   --up-ink: #062418;
   --down: #f0a8c0;
@@ -74,6 +76,7 @@ html.dark {
   --color-midnight-blob: var(--midnight-blob);
   --color-midnight-ink: var(--midnight-ink);
   --color-danger: var(--danger);
+  --color-warning: var(--warning);
   --color-up: var(--up);
   --color-up-ink: var(--up-ink);
   --color-down: var(--down);

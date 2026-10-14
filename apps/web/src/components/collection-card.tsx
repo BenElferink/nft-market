@@ -1,12 +1,12 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { CollectionRecord } from "@aggro/types";
 import {
   collectionMediaLocked,
   collectionMediaRef,
-  collectionMintImageApiPath,
   collectionNeedsMintImage,
   collectionPath,
 } from "@aggro/types";
@@ -24,35 +24,35 @@ export function CollectionCard({
   index?: number;
   showChain?: boolean;
 }) {
-  const [fetchedMint, setFetchedMint] = useState("");
+  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string} | null>(null);
   const nodeRef = useRef<HTMLDivElement>(null);
-  const mintImage = latestMintImage?.trim() || fetchedMint;
+  const key = `${collection.chain ?? "cardano"}:${collection.policyId}`;
+  const mintImage = latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
   const needsMint = !mintImage && collectionNeedsMintImage(collection);
 
   useEffect(() => {
     if (!needsMint) return;
     const node = nodeRef.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
+    let cancelled = false;
+    const controller = new AbortController();
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         io.disconnect();
-        void fetch(
-          collectionMintImageApiPath(collection.policyId, collection.chain),
-        )
-          .then((res) => (res.ok ? res.json() : null))
+        void publicAPI.mintImage({ path: { chain: collection.chain ?? "cardano", policy: collection.policyId }, signal: controller.signal })
           .then((body: { image?: string } | null) => {
             const image =
               typeof body?.image === "string" ? body.image.trim() : "";
-            if (image) setFetchedMint(image);
+            if (image && !cancelled) setFetchedMint({key,image});
           })
           .catch(() => {});
       },
       { rootMargin: "240px" },
     );
     io.observe(node);
-    return () => io.disconnect();
-  }, [needsMint, collection.policyId, collection.chain]);
+    return () => { cancelled = true; controller.abort(); io.disconnect(); };
+  }, [needsMint, collection.policyId, collection.chain, key]);
 
   const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
   const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);

@@ -1,5 +1,6 @@
 "use client";
 
+import { publicAPI } from "@/lib/public-api";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { formatUsdHint } from "@aggro/tx";
 
@@ -18,9 +19,7 @@ export function AdaUsdProvider({
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch("/api/rates/ada-usd");
-        if (!res.ok) return;
-        const data: unknown = await res.json();
+        const data = await publicAPI.adaRate();
         const next =
           data && typeof data === "object" && "usdPerAda" in data
             ? Number((data as { usdPerAda: unknown }).usdPerAda)

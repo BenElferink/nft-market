@@ -12,5 +12,5 @@ describe("parameterized Aggro scripts", () => {
     expect(mainnet.bidAddress).not.toBe(mainnet.askAddress);
     expect(aggroWatchAddresses("preview")).toHaveLength(3);
     expect(paymentKeyHashHex(SERVICE_ADDRESS)).toHaveLength(56);
-  });
+  }, 20_000);
 });

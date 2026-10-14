@@ -12,10 +12,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => [],
-    }),
+    vi.fn().mockImplementation(async () => new Response("[]", { headers: { "content-type": "application/json" } })),
   );
 });
 
@@ -38,7 +35,7 @@ const listings: Listing[] = [
     id: "1",
     venue: "aggro",
     utxo: { txHash: "aa", index: 0 },
-    asset: { policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
+    asset: { quantity: "1",  policyId: policy, assetName: "416c706861", unit: `${policy}416c706861` },
     name: "Alpha",
     image: "",
     priceLovelace: "1",
@@ -78,10 +75,12 @@ describe("GlobalSearch", () => {
     expect(screen.getByRole("link", { name: /alpha/i }).querySelector("span")).toHaveClass("truncate");
   });
 
-  it("shows a quiet empty state for queries that miss", () => {
+  it("shows searching until a successful empty result", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("[]", { headers: { "content-type": "application/json" } })));
     renderSearch();
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: "zzzz-no-hit" } });
-    expect(screen.getByTestId("global-search-results")).toHaveTextContent("No matches.");
+    expect(screen.getByTestId("global-search-results")).toHaveTextContent("Searching…");
+    await waitFor(() => expect(screen.getByTestId("global-search-results")).toHaveTextContent("No matches."));
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
@@ -130,7 +129,7 @@ describe("GlobalSearch", () => {
                   hint: otherPolicy.slice(0, 8),
                 },
               ];
-        return Promise.resolve({ ok: true, json: async () => hits });
+        return Promise.resolve(new Response(JSON.stringify(hits), { headers: { "content-type": "application/json" } }));
       }),
     );
     render(
@@ -153,10 +152,7 @@ describe("GlobalSearch", () => {
   it("shows a failure when search errors instead of no matches", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        json: async () => [],
-      }),
+      vi.fn().mockImplementation(async () => new Response('{"error":"Search is unavailable."}', { status: 503, headers: { "content-type": "application/json" } })),
     );
     render(
       <CatalogViewProvider listings={[]} collections={[]}>

@@ -1,0 +1,109 @@
+name: Integration
+
+# Cross-stack checks that need several toolchains at once: the real browser
+# builder against the Go validator, the release CLI against Aiken, and the
+# storefront against the real Go API and PostgreSQL.
+on:
+  pull_request:
+    paths:
+      - backend/**
+      - apps/web/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - scripts/**
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - vitest.config.ts
+      - vitest.setup.ts
+      - playwright.go-api.config.ts
+      - .github/actions/setup-pnpm/**
+      - .github/workflows/integration.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - apps/web/**
+      - packages/**
+      - package.json
+      - pnpm-lock.yaml
+      - scripts/**
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+      - vitest.config.ts
+      - vitest.setup.ts
+      - playwright.go-api.config.ts
+      - .github/actions/setup-pnpm/**
+      - .github/workflows/integration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  browser-tx-go:
+    name: Browser tx builder → Go validator, release CLI → Aiken
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: aiken-lang/setup-aiken@v1
+        with:
+          version: v1.1.23
+      - uses: ./.github/actions/setup-pnpm
+      # Each integration case shells out to `go test` with a 60 s budget; compile the
+      # test binary once up front so a cold module/build cache cannot time it out.
+      - name: Warm Go test build
+        run: go -C backend test -count=1 -run '^$' ./internal/transactions
+      - run: pnpm test:integration
+
+  storefront-go-api:
+    name: Playwright against Go API + PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.13
+        env:
+          POSTGRES_USER: aggro_ci
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: aggro_go_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aggro_ci -d aggro_go_ci"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://aggro_ci:ci-only@127.0.0.1:5432/aggro_go_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: ./.github/actions/setup-pnpm
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      # The Go QA server is started by Playwright with a 60 s readiness budget;
+      # pre-compile its race-instrumented test binary so that budget is not spent compiling.
+      - name: Warm Go QA server build
+        run: go -C backend test -race -count=1 -run '^$' ./internal/api
+      - run: pnpm test:e2e:go
+        env:
+          CI: true
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-go-api
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

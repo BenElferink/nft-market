@@ -1,9 +1,12 @@
 import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listingAccess, listingAccessForSession, sameAddress } from "./listing-access";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const listing = {
   seller: "addr1seller",
+  asset: { quantity: "1", unit: "a".repeat(56) + "01" },
   venue: "jpg-v3" as const,
   chain: "cardano" as const,
 };
@@ -18,8 +21,8 @@ describe("listingAccess", () => {
     expect(access.offerDisabledReason).toBeUndefined();
     expect(access.canCart).toBe(false);
     const escrow = listingAccess({ listing: { ...listing, venue: "cnftio" } });
-    expect(escrow.canBuy).toBe(true);
-    expect(escrow.canCart).toBe(true);
+    expect(escrow.canBuy).toBe(false);
+    expect(escrow.canCart).toBe(false);
     expect(access.canUnlist).toBe(false);
     expect(access.canMigrate).toBe(false);
     expect(access.canUpdatePrice).toBe(false);
@@ -46,8 +49,8 @@ describe("listingAccess", () => {
     expect(access.canBuy).toBe(false);
     expect(access.canOffer).toBe(false);
     expect(access.showOffer).toBe(false);
-    expect(access.canUnlist).toBe(true);
-    expect(access.canMigrate).toBe(true);
+    expect(access.canUnlist).toBe(false);
+    expect(access.canMigrate).toBe(false);
     expect(access.canUpdatePrice).toBe(false);
     expect(access.canCart).toBe(false);
   });
@@ -154,11 +157,12 @@ describe("listingAccess", () => {
       connectedChain: "cardano",
     });
     expect(withKeys.isSeller).toBe(true);
-    expect(withKeys.canUnlist).toBe(true);
-    expect(withKeys.canMigrate).toBe(true);
+    expect(withKeys.canUnlist).toBe(false);
+    expect(withKeys.canMigrate).toBe(false);
   });
 
   it("blocks a mainnet wallet while the app is on preview", () => {
+    vi.stubEnv("NEXT_PUBLIC_NETWORK", "preview");
     const access = listingAccessForSession(
       { ...listing, venue: "aggro" },
       { address: "addr1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", connectedChain: "cardano", isConnected: true, networkId: 1 },

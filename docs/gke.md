@@ -1,246 +1,99 @@
-# GKE Autopilot for the Aggro indexer
+# Go backend on GKE Autopilot
 
-The storefront stays on Vercel. Postgres, the chain indexer, and the market indexer run on a GKE Autopilot cluster. The database starts empty: chain discovery begins at height `-1`, and market venues begin at `wait`.
+Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. Infrastructure provisioning is separate from application rollout.
 
-Chain discovery begins at height `-1` (the next block is 0). Market venues begin at `wait`. Collection titles, logos, and banners are empty until someone saves them again in the app. The live site stays empty until the workers write rows. Market listings can show up before the chain walk finishes; the two pipelines do not wait for each other.
+`public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 
-Both pipelines are scheduled. Kubernetes CronJobs `chain-index` and `market-index` enqueue a start every day at 00:00 UTC. Fillers inside the workers keep the work moving between those kicks.
+## Prerequisites and order
 
-## 0. Install gcloud
-
-On macOS:
+Install Go 1.27.2, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.
 
 ```bash
-brew install --cask gcloud-cli
+make doctor
+make infra-plan
+make infra-bootstrap
+make gke-credentials
+make deploy-infra ENV_FILE=deploy/gke/.env.local
 ```
 
-If that cask name is missing, use `brew install --cask google-cloud-sdk`.
+`infra-plan` is read-only. `infra-bootstrap` creates billable resources: a dedicated VPC/private subnet, Cloud NAT, private-node Autopilot cluster, scoped service identities, private media/backup buckets, immutable Artifact Registry tags, static Gateway address and Certificate Manager resources. Repeated runs reuse existing resources. The pinned operators are CloudNativePG 1.30.1, Barman Cloud 0.15.1 and cert-manager 1.21.2. cert-manager leader election uses its own namespace for Autopilot. Legacy peered control planes get a scoped webhook rule; PSC clusters verify the existing private subnet/proxy firewall path. Operator admission is verified during live installation.
 
-Then:
+`gke-credentials` selects and verifies `gke_ben-gcloud_us-central1_aggro`. Every deployment, secret, status, backup and restore target requires that explicitly selected context and verifies its endpoint/CA against the named Autopilot cluster. It refuses another context. Override `PROJECT`, `REGION`, `CLUSTER` and `CONTEXT` together when targeting another cluster.
+
+`deploy-infra` installs the pinned dependencies, applies backend Secrets, initializes PostgreSQL and distributes its public CA certificate. Application images and indexing do not start at this stage. Provisioning prints the exact API A record and certificate authorization CNAME; configure these at the authoritative DNS provider. TLS readiness requires propagated DNS and an active managed certificate.
+
+## Backend secrets
+
+Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and three distinct database passwords. This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
 
 ```bash
-gcloud init
-gcloud auth login
-gcloud components install gke-gcloud-auth-plugin
-export USE_GKE_GCLOUD_AUTH_PLUGIN=True
+make secrets ENV_FILE=deploy/gke/.env.local
 ```
 
-`gcloud components install` fails on some Homebrew installs. In that case install the plugin with `gcloud components install gke-gcloud-auth-plugin --quiet` after `gcloud components update`, or follow the message Homebrew prints. `kubectl` from `gcloud components install kubectl` is optional; GKE's `get-credentials` needs the auth plugin either way.
+API, indexer and migrator credentials are different. Migrator Secrets contain only the database connection; provider keys are sent only to the API/indexers. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API and indexers connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials.
 
-Confirm:
+Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
+
+Database role Secrets carry `cnpg.io/reload: "true"` so CloudNativePG reconciles password updates immediately. After rotation, verify the affected deployment finishes its rollout; readiness from older pods alone does not establish that the new credential works. See [CloudNativePG password management](https://cloudnative-pg.io/docs/1.30/declarative_role_management/#password-management).
+
+## Images and immutable rollout
 
 ```bash
-gcloud version
-gcloud auth list
+make image-build VERSION=v0.1.0 PLATFORM=linux/arm64
+make image-push VERSION=v0.1.0 PLATFORMS=linux/amd64,linux/arm64
+# release is the same publish-and-record operation:
+make release VERSION=v0.1.0
+make deploy VERSION=v0.1.0 ENV_FILE=deploy/gke/.env.local
+make deploy-indexers VERSION=v0.1.0
+make deploy-api VERSION=v0.1.0
+make status
 ```
 
-## 1. Project and APIs
+Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds all three service targets in `backend/Dockerfile`, sharing the Go compiler and runtime layers. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing all three images, deployment configuration, embedded SQL checksums and the optional public contract release. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
-Pick a project id and a region. `us-central1` is the default below. Use the region closest to the Demeter Kupo and Ogmios port.
+`make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. Indexer rollout requires the restore proof to belong to the current primary database UID. A migration or restore failure blocks backfill.
+
+API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute and health policy to reconcile, then verify `/health/ready` and `/config` through the public HTTPS hostname. Certificate validation, mainnet identity, configured origins and the exact contract release must match. Ready Pods alone do not establish public availability; Gateway fallback errors remain a failed deployment until routing converges.
+
+All three published images use one private source snapshot. The release record includes its `backendSourceSHA256`; any backend or Dockerfile change during publication prevents recording a deployable release. Local env files and key files are excluded from the snapshot.
+
+The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema. The audit follow-up adds `002_queue_recovery.sql` and concurrent access-path indexes; run the migration Job before rolling these images. Queue recovery metadata is internal and additive. Existing version records remain immutable: after the schema changes, prove any older-image compatibility in a new record before rollback.
+
+## Backups, restore and rollback
+
+PostgreSQL starts with one instance and continuous WAL archiving, a five-minute archive timeout, daily backups and 14-day recovery retention. Monitor archival status as well as the scheduled backup object.
 
 ```bash
-export PROJECT=REPLACE_PROJECT
-export REGION=us-central1
-export CLUSTER=aggro
-
-gcloud projects create "$PROJECT" --name="Aggro indexer"
-gcloud config set project "$PROJECT"
-gcloud billing accounts list
-gcloud billing projects link "$PROJECT" --billing-account=BILLING_ACCOUNT_ID
-
-gcloud services enable \
-  container.googleapis.com \
-  compute.googleapis.com \
-  artifactregistry.googleapis.com \
-  cloudbuild.googleapis.com \
-  storage.googleapis.com \
-  iam.googleapis.com
+make backup-check
+make restore-check
+make rollback VERSION=v0.0.9
 ```
 
-Skip `projects create` if the project already exists. Billing has to be linked or Autopilot will refuse to create the cluster.
+`backup-check` waits for an actual completed Barman backup. `restore-check` creates an isolated recovery cluster using the read-only backup identity, waits for readiness and queries PostgreSQL version, migration records and catalog/book counts. It stores evidence linked to the source UID. Ensure the regional SSD quota covers the primary, recovery volume and Autopilot node boot disks. The recovered cluster is retained for inspection and incurs storage/compute cost; after reviewing the recorded proof, remove only that named recovery cluster and its recovery-specific Workload Identity binding. Never delete the primary to perform a restore check.
 
-## 2. Cluster, registry, and address
+Rollback deploys a previously recorded digest only when the installed schema checksums exactly match the release's migrations. It does not reverse SQL or delete indexed data. After additive schema changes, older images require an explicitly established compatibility release; an unknown migration set fails closed.
+
+## Contract release and early backfill
+
+Leave `CONTRACT_RELEASE` unset while collecting external venue and catalog data. Kupo's bounded checkpoints or matches at known current JPG addresses must intersect verified Ogmios mainnet points before workers start. Missing or wrong-network proof blocks workers. The absence of an Aggro release does not block this external backfill, but `/config` reports trading unavailable.
+
+After the operator freezes the real seed and Aiken release, publish a new image/record with:
 
 ```bash
-gcloud container clusters create-auto "$CLUSTER" --region "$REGION"
-gcloud container clusters get-credentials "$CLUSTER" --region "$REGION"
-
-gcloud artifacts repositories create aggro \
-  --repository-format=docker \
-  --location="$REGION" \
-  --description="Aggro indexer"
-
-PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
-gcloud artifacts repositories add-iam-policy-binding aggro \
-  --location="$REGION" \
-  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
-  --role="roles/artifactregistry.reader"
-gcloud projects add-iam-policy-binding "$PROJECT" \
-  --member="serviceAccount:${PROJECT_NUMBER}@cloudbuild.gserviceaccount.com" \
-  --role="roles/artifactregistry.writer"
-
-gcloud compute addresses create aggro-pooler --region "$REGION"
-export POOLER_IP=$(gcloud compute addresses describe aggro-pooler --region "$REGION" --format='value(address)')
-echo "$POOLER_IP"
+make release VERSION=v0.2.0 CONTRACT_RELEASE=packages/contracts/releases/mainnet.json
+make deploy VERSION=v0.2.0 CONTRACT_RELEASE=packages/contracts/releases/mainnet.json
 ```
 
-## 3. Image
+Go and the browser verify the same immutable bytes, hashes and addresses. Initialize and review the registry through `/operator/registry`; the wallet controls all signatures. A configured file alone does not enable trading: the current root must be authenticated and initialized.
 
-From the repo root. Cloud Build does not need a local Docker install.
+## API admission and cache budgets
 
-```bash
-gcloud builds submit \
-  --tag "${REGION}-docker.pkg.dev/${PROJECT}/aggro/indexer:${TAG}" \
-  -f apps/indexer/Dockerfile .
-```
-
-Set `newTag` in [deploy/gke/kustomization.yaml](../deploy/gke/kustomization.yaml) to that same `${TAG}` (a git sha or image digest, not `latest`). Apply the schema once with [deploy/gke/migrate-job.yaml](../deploy/gke/migrate-job.yaml) before the workers start. The indexer Deployments do not migrate on boot.
-
-## 4. CloudNativePG
-
-```bash
-kubectl apply --server-side -f \
-  https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.25/releases/cnpg-1.25.1.yaml
-```
-
-If that URL 404s, open the CloudNativePG 1.25 releases and apply that version's `cnpg-*.yaml`.
-
-```bash
-kubectl apply -k deploy/gke
-kubectl -n aggro wait --for=condition=Ready cluster/aggro-pg --timeout=600s
-kubectl -n aggro get svc
-```
-
-The pooler Service should show `EXTERNAL-IP` equal to `$POOLER_IP`. Postgres listens only inside the cluster at `aggro-pg-rw.aggro.svc`. The public address is PgBouncer in transaction mode, TLS required, role `aggro_app` only. The pooler pod checks TCP 5432 before it is Ready. Indexer workers serve `/healthz` and `/readyz` on port 8080.
-
-Patch backups in section 8 before the first indexer write. A cluster without that patch has no WAL archive.
-
-If the operator pods are rejected by Autopilot admission, stop and use the fallback in section 9. Do not switch this database to Cloud SQL.
-
-## 5. Indexer secret
-
-```bash
-PASS=$(kubectl -n aggro get secret aggro-pg-app -o jsonpath='{.data.password}' | base64 -d)
-kubectl -n aggro get secret aggro-pg-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/aggro-ca.crt
-
-kubectl -n aggro create secret generic indexer-env \
-  --from-literal=NEXT_PUBLIC_NETWORK=mainnet \
-  --from-literal=DATABASE_URL="postgresql://aggro_app:${PASS}@aggro-pg-rw.aggro.svc:5432/aggro" \
-  --from-literal=DATABASE_SSL_SERVERNAME=aggro-pg-rw.aggro.svc \
-  --from-file=DATABASE_SSL_CA=/tmp/aggro-ca.crt \
-  --from-literal=KUPO_URL='https://YOUR_KUPO' \
-  --from-literal=KUPO_API_KEY='YOUR_KEY' \
-  --from-literal=OGMIOS_URL='https://YOUR_OGMIOS' \
-  --from-literal=OGMIOS_API_KEY='YOUR_KEY' \
-  --from-literal=BLOCKFROST_PROJECT_ID_MAINNET='YOUR_KEY'
-rm /tmp/aggro-ca.crt
-```
-
-If the app secret is not named `aggro-pg-app`, list secrets with `kubectl -n aggro get secrets` and use the one whose `username` key is `aggro_app`. Do not print `PASS`.
-
-Restart the workers so they pick up the secret if you created it after the first apply:
-
-```bash
-kubectl -n aggro rollout restart deploy/indexer-coordinator deploy/indexer-items
-kubectl -n aggro rollout status deploy/indexer-coordinator
-kubectl -n aggro rollout status deploy/indexer-items
-```
-
-`indexer-coordinator` is one replica and is the only process that claims `chain-indexer-discover`, so there is one block walker. `indexer-items` (two replicas) runs `chain-indexer-asset` and `market-indexer-item`.
-
-## 6. Vercel
-
-The storefront reads and writes Postgres through the public pooler. Set Production env:
-
-- `DATABASE_URL` = `postgresql://aggro_app:PASSWORD@POOLER_IP:5432/aggro`
-- `DATABASE_SSL_CA` = the same CA file (the certificate text)
-- `PG_POOL_MAX` = `1`
-- Do not set `DATABASE_SSL_SERVERNAME` on Vercel. The load balancer IP is not a name on the certificate. The app checks the CA and skips the hostname check when `DATABASE_SSL_SERVERNAME` is unset.
-- Keep `KUPO_URL`, `KUPO_API_KEY`, and Ogmios or Blockfrost for wallet holdings and transaction submit.
-- Catalog env is `DATABASE_URL` and `DATABASE_SSL_CA`. Delete unused catalog secrets left on the Vercel project.
-
-The new storefront deploy has no indexer crons. Delete older production deployments so a leftover queue consumer cannot start. Disable project crons if they are still enabled:
-
-```bash
-curl -X PATCH "https://api.vercel.com/v1/projects/prj_39lg4pGgePRDQ0oiHCKkhC0QqSQS/crons?teamId=team_3GVES5fsdoRC0Tby8vFJkpSs" \
-  -H "Authorization: Bearer $VERCEL_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"enabled": false}'
-```
-
-The pooler port is on the internet. The password is the CloudNativePG-generated `aggro_app` password, TLS is required, and that role is not a superuser. Treat the password as a production secret.
-
-## 7. Start both indexers
-
-The daily CronJobs are the steady kick. Run them once now so you do not wait until 00:00 UTC:
-
-```bash
-kubectl -n aggro create job --from=cronjob/chain-index chain-index-now
-kubectl -n aggro create job --from=cronjob/market-index market-index-now
-kubectl -n aggro logs job/chain-index-now
-kubectl -n aggro logs job/market-index-now
-kubectl -n aggro logs deploy/indexer-coordinator --tail=50
-```
-
-A healthy chain kick logs `pipeline=chain`. A healthy market kick logs `pipeline=market`. The coordinator log should show `chain-start` and `market-start`, then `discover-blocks` and market scans. Height moves forward from `-1`. It does not jump to a later block.
-
-## 8. Backups
-
-A lost disk means walking the chain from genesis again. After the cluster is Ready:
-
-```bash
-export BUCKET="${PROJECT}-aggro-pg-backup"
-gcloud storage buckets create "gs://${BUCKET}" --location="$REGION"
-gcloud iam service-accounts create aggro-pg-backup --display-name="Aggro Postgres backup"
-gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
-  --member="serviceAccount:aggro-pg-backup@${PROJECT}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectAdmin"
-
-SA=$(kubectl -n aggro get pod -l cnpg.io/cluster=aggro-pg -o jsonpath='{.items[0].spec.serviceAccountName}')
-gcloud iam service-accounts add-iam-policy-binding \
-  "aggro-pg-backup@${PROJECT}.iam.gserviceaccount.com" \
-  --role="roles/iam.workloadIdentityUser" \
-  --member="serviceAccount:${PROJECT}.svc.id.goog[aggro/${SA}]"
-kubectl -n aggro annotate serviceaccount "$SA" \
-  "iam.gke.io/gcp-service-account=aggro-pg-backup@${PROJECT}.iam.gserviceaccount.com" \
-  --overwrite
-```
-
-Put the bucket name into [deploy/gke/backup-patch.yaml](../deploy/gke/backup-patch.yaml), then:
-
-```bash
-kubectl -n aggro patch cluster aggro-pg --type merge --patch-file deploy/gke/backup-patch.yaml
-```
-
-## 9. Fallback if Autopilot rejects CloudNativePG
-
-Do this instead of section 4, not in addition to it.
-
-Create a self-signed certificate whose SAN includes the in-cluster DNS name, then the password secret:
-
-```bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 825 \
-  -keyout /tmp/aggro.key -out /tmp/aggro.crt \
-  -subj "/CN=aggro-pg-rw.aggro.svc" \
-  -addext "subjectAltName=DNS:aggro-pg-rw.aggro.svc,DNS:aggro-pg-rw,IP:${POOLER_IP}"
-kubectl -n aggro create namespace aggro --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n aggro create secret tls aggro-pg-tls --cert=/tmp/aggro.crt --key=/tmp/aggro.key
-kubectl -n aggro create secret generic aggro-pg-app --from-literal=password="$(openssl rand -base64 24)"
-```
-
-Keep `/tmp/aggro.crt` until `indexer-env` is created (section 5). Use it as `DATABASE_SSL_CA`. Then `rm /tmp/aggro.key /tmp/aggro.crt`.
-
-```bash
-kubectl apply -k deploy/gke/fallback
-```
-
-The fallback Service is still named `aggro-pg-rw`. Vercel uses the pooler IP and that certificate as `DATABASE_SSL_CA`. There is no CloudNativePG backup in this mode.
-
-## Local Postgres
-
-```bash
-docker compose -f deploy/docker-compose.yml up -d
-DATABASE_URL=postgresql://aggro:aggro@127.0.0.1:5432/aggro pnpm db:migrate
-```
-
-Without `DATABASE_URL`, preview `pnpm dev` still uses the seed catalog. Production and mainnet do not.
+Anonymous GET/HEAD admission is process-local, bounded to 6000 reads per minute
+per replica and at most 8192 identities/routes in memory; catalog routes allow
+shared SSR egress addresses within that budget. Writes have a separate 120-request
+per-minute replica reserve and retain stricter per-route, per-client durable
+PostgreSQL limits across replicas. Rejected requests do not touch the limiter
+table. Accepted writes perform a bounded indexed expiry sweep at most once per
+minute, retaining about an hour of limiter state. Provider routes keep their lower
+route budgets. These are overload controls, not a load-tested availability SLO;
+monitor rate rejections and upstream quotas when sizing the API.

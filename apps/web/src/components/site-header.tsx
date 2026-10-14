@@ -13,12 +13,14 @@ import { CartLink } from "@/lib/cart";
 import { NAV } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
+import { useClientReady } from "@/lib/use-client-ready";
 
 function navActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
 export function SiteHeader() {
+  const ready = useClientReady();
   const pathname = usePathname();
   const [seenPathname, setSeenPathname] = useState(pathname);
   const [open, setOpen] = useState(false);
@@ -29,7 +31,7 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150">
+    <header data-ready={ready ? "true" : "false"} className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
         <Link href="/" prefetch className="nav-link shrink-0">
           <Wordmark />
