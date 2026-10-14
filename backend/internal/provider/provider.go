@@ -215,9 +215,12 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	if c.Config.OgmiosKey != "" {
 		h.Set("dmtr-api-key", c.Config.OgmiosKey)
 	}
-	s, _, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
+	s, response, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
 	if e != nil {
 		release()
+		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
+			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
+		}
 		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
 	}
 	s.SetReadLimit(8000000)

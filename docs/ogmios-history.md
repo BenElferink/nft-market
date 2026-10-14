@@ -39,6 +39,15 @@ the stability ceiling also proves empty slots through that ceiling; this coverag
 is recorded separately from the last actual block slot. Neither an empty MiniKupo
 response nor its `/health` response can advance this watermark.
 
+History-dependent workers wait for the first committed cursor before claiming
+jobs, preserving their bounded retry attempts during initial startup. Each
+indexer process reuses one serialized, dedicated intersection connection; every
+query still reads and authenticates its exact current slot, hash and watch set.
+No successful intersection is cached. A failed connection or intersection is
+discarded, and shutdown closes the session. Discovery uses its own chain-sync
+connection. Rejected WebSocket handshakes report only the HTTP status code,
+without upstream response bodies, URLs or credentials.
+
 Catalog supply and metadata come from the same ledger prefix. Resync batches use
 unit keys, including dense single-slot mints, and do not consult current Koios or
 Blockfrost supply. CIP-68 reference moves/updates refresh the associated user NFTs

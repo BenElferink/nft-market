@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
@@ -15,6 +16,48 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 )
+
+// A dedicated chain-sync session avoids a new upstream handshake for every
+// local query. Every call still proves its freshly read exact cursor; successful
+// intersections are never cached. The gate is cancellation-aware for workers
+// waiting behind another proof.
+type historyProof struct {
+	once    sync.Once
+	gate    chan struct{}
+	session *provider.Session
+}
+
+func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
+	e.historyProof.once.Do(func() { e.historyProof.gate = make(chan struct{}, 1) })
+	select {
+	case e.historyProof.gate <- struct{}{}:
+		return func() { <-e.historyProof.gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Close releases the dedicated proof connection after Engine work has stopped.
+// Run closes it automatically; callers invoking Process directly own its lifetime.
+func (e *Engine) Close() {
+	unlock, _ := e.lockHistoryProof(context.Background())
+	defer unlock()
+	e.discardHistoryProof()
+}
+func (e *Engine) discardHistoryProof() {
+	if e.historyProof.session != nil {
+		e.historyProof.session.Close()
+		e.historyProof.session = nil
+	}
+}
+func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, error) {
+	if !e.historyEnabled() || name == "chain-indexer-discover" {
+		return true, nil
+	}
+	var ready bool
+	err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_cursor WHERE chain='cardano')`).Scan(&ready)
+	return ready, err
+}
 
 func (e *Engine) historyEnabled() bool { return e.Provider.Config.HistorySource == "ogmios" }
 func (e *Engine) historyWatchHash() string {
@@ -28,25 +71,34 @@ func (e *Engine) historyWatchHash() string {
 }
 func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	var p provider.Point
+	unlock, err := e.lockHistoryProof(ctx)
+	if err != nil {
+		return p, err
+	}
+	defer unlock()
 	var watch string
-	err := e.DB.Pool.QueryRow(ctx, `SELECT slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&p.Slot, &p.Hash, &watch)
+	err = e.DB.Pool.QueryRow(ctx, `SELECT slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&p.Slot, &p.Hash, &watch)
 	if err != nil {
 		return p, err
 	}
 	if watch != e.historyWatchHash() {
+		e.discardHistoryProof()
 		return p, errors.New("history watch set changed; isolated replay required")
 	}
-	s, err := e.Provider.Connect(ctx)
-	if err != nil {
-		return p, err
+	if e.historyProof.session == nil {
+		e.historyProof.session, err = e.Provider.Connect(ctx)
+		if err != nil {
+			return p, err
+		}
 	}
-	defer s.Close()
-	r, err := s.Call(ctx, "findIntersection", store.Document{"points": []any{store.Document{"slot": p.Slot, "id": p.Hash}}})
+	r, err := e.historyProof.session.Call(ctx, "findIntersection", store.Document{"points": []any{store.Document{"slot": p.Slot, "id": p.Hash}}})
 	if err != nil {
+		e.discardHistoryProof()
 		return p, err
 	}
 	intersection := mapOf(r["intersection"])
 	if store.Number(intersection, "slot") != p.Slot || store.String(intersection, "id") != p.Hash {
+		e.discardHistoryProof()
 		return p, errors.New("history point is no longer on the verified chain; isolated replay required")
 	}
 	return p, nil

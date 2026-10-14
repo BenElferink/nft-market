@@ -88,6 +88,7 @@ func run() error {
 	}
 	p := provider.New(c)
 	engine := &indexer.Engine{DB: db, Provider: p, Queue: queue.Queue{DB: db}}
+	defer engine.Close()
 	if err = json.Unmarshal(registry.Venues, &engine.Venues); err != nil {
 		return err
 	}

@@ -31,11 +31,12 @@ type Venue struct {
 	Address string `json:"address"`
 }
 type Engine struct {
-	mintStart *Block
-	DB        *store.DB
-	Provider  *provider.Client
-	Queue     queue.Queue
-	Venues    []Venue
+	mintStart    *Block
+	historyProof historyProof
+	DB           *store.DB
+	Provider     *provider.Client
+	Queue        queue.Queue
+	Venues       []Venue
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -128,6 +129,7 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
+			e.Close()
 			return nil
 		case <-ticker.C:
 			if err := e.Kick(ctx, pipeline); err != nil {
@@ -153,6 +155,16 @@ func (e *Engine) worker(ctx context.Context, name string) {
 			if err := e.Queue.PruneHistory(ctx, name); err != nil {
 				slog.Error("queue history retention failed", "queue", name, "error", err)
 			}
+		}
+		ready, err := e.historyQueueReady(ctx, name)
+		if err != nil || !ready {
+			if err != nil {
+				slog.Error("history readiness failed", "queue", name, "error", err)
+			}
+			if !pause(ctx, time.Second) {
+				return
+			}
+			continue
 		}
 		j, err := e.Queue.Claim(ctx, name)
 		if err != nil {
