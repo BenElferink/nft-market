@@ -105,3 +105,77 @@ func TestHistoryCIP25V2ByteKeys(t *testing.T) {
 		t.Fatal(decoded, err)
 	}
 }
+
+func TestHistoryOmittedOutputs(t *testing.T) {
+	for _, outcome := range []string{"inputs", "collaterals"} {
+		t.Run(outcome, func(t *testing.T) {
+			raw := historyFixtureTransaction()
+			raw["spends"] = outcome
+			raw["collaterals"] = []any{}
+			raw["inputs"] = []any{store.Document{"transaction": store.Document{"id": strings.Repeat("1", 64)}, "index": 0}}
+			raw["redeemers"] = []any{store.Document{"validator": store.Document{"purpose": "spend", "index": 0}, "redeemer": "d87980"}}
+			delete(raw, "outputs")
+			if outcome == "collaterals" {
+				raw["collateralReturn"] = historyRawOutput(historyAddress(t, "2"), "3000000", "", "", "")
+			}
+			got, err := decodeHistoryTransaction(raw, Block{}, "mainnet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw["outputs"] = []any{}
+			explicit, err := decodeHistoryTransaction(raw, Block{}, "mainnet")
+			if err != nil || string(store.JSON(got)) != string(store.JSON(explicit)) {
+				t.Fatal(got, explicit, err)
+			}
+			if outcome == "inputs" && (len(got.Outputs) != 0 || got.Mints[strings.Repeat("a", 56)+"01"].String() != "9007199254740993" || len(got.Inputs) != 1 || got.Redeemers[0] != "d87980") {
+				t.Fatal(got)
+			}
+			if outcome == "collaterals" && (len(got.Outputs) != 1 || got.Outputs[0].Index != 0 || len(got.Mints) != 0 || len(got.Redeemers) != 0) {
+				t.Fatal(got)
+			}
+		})
+	}
+	for _, invalid := range []any{nil, "", 0, store.Document{}, make([]any, 65536), []any{store.Document{}}} {
+		raw := historyFixtureTransaction()
+		raw["outputs"] = invalid
+		if _, err := decodeHistoryTransaction(raw, Block{}, "mainnet"); err == nil {
+			t.Fatalf("invalid outputs accepted: %T", invalid)
+		}
+	}
+}
+
+func TestHistoryRealMainnetOmittedOutputs(t *testing.T) {
+	bytes, err := os.ReadFile("../../testdata/parity/mainnet-mary-empty-outputs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw store.Document
+	d := json.NewDecoder(strings.NewReader(string(bytes)))
+	d.UseNumber()
+	if err = d.Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	b, err := ParseBlock(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Height != 5447327 || b.Slot != 23895800 {
+		t.Fatal(b)
+	}
+	absent := 0
+	for _, tx := range b.Transactions {
+		decoded, err := decodeHistoryTransaction(tx, b, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := tx["outputs"]; !present {
+			absent++
+			if len(decoded.Outputs) != 0 || len(decoded.Inputs) != 1 || len(decoded.Mints) != 0 {
+				t.Fatal(decoded)
+			}
+		}
+	}
+	if absent != 1 {
+		t.Fatal(absent)
+	}
+}

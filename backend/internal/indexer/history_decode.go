@@ -33,7 +33,7 @@ type historyTransaction struct {
 // redeemers must never be applied. Collateral return keeps the ledger index
 // len(ordinary outputs), rather than being renumbered to zero.
 func decodeHistoryTransaction(raw store.Document, b Block, network string) (historyTransaction, error) {
-	t := historyTransaction{ID: strings.ToLower(store.String(raw, "id")), Mints: map[string]*big.Int{}, Metadata: store.Document{}, Datums: map[string]string{}, Redeemers: map[int]string{}}
+	t := historyTransaction{ID: strings.ToLower(store.String(raw, "id")), Outputs: []provider.Match{}, Mints: map[string]*big.Int{}, Metadata: store.Document{}, Datums: map[string]string{}, Redeemers: map[int]string{}}
 	if !cardano.Hash.MatchString(t.ID) {
 		return t, errors.New("invalid history transaction id")
 	}
@@ -68,8 +68,11 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 		}
 		return a.TxHash < c.TxHash
 	})
-	outputs, ok := raw["outputs"].([]any)
-	if !ok || len(outputs) > 65535 {
+	// Ogmios 7 omits this key for an empty ledger output list. A present
+	// malformed value still rejects the block rather than losing evidence.
+	value, present := raw["outputs"]
+	outputs, ok := value.([]any)
+	if (present && !ok) || len(outputs) > 65535 {
 		return t, errors.New("invalid history outputs")
 	}
 	offset := 0

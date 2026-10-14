@@ -26,6 +26,12 @@ unrelated ledger transactions. Unsupported CIP-25 or CIP-68 interpretation keeps
 the affected assets incomplete and cannot fabricate market evidence. Display
 text replaces PostgreSQL-incompatible U+0000 with U+FFFD; media URLs containing
 U+0000 are omitted. Exact asset identity, quantities and raw CBOR stay unchanged.
+Ogmios 7 omits `outputs` for an empty list; history treats that absence as zero
+outputs while rejecting present null or malformed values. A retained transaction
+with zero outputs can prove consumption and remove a spent book entry without
+inventing a sale. Missing transaction evidence still stops reconciliation, and an
+empty Kupo response cannot establish this proof. This follows the
+[Ogmios 7 serialization contract](https://github.com/CardanoSolutions/ogmios/releases/tag/v7.0.0).
 Failed phase-2
 transactions consume collateral only and cannot produce ordinary listings or mint
 supply; collateral-return indices retain their actual ledger positions.

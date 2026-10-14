@@ -536,7 +536,9 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	if err != nil {
 		return err
 	}
-	if len(produced) == 0 {
+	// Local history distinguishes a retained, authenticated empty transaction
+	// from an unavailable row. Kupo's empty response cannot establish that proof.
+	if len(produced) == 0 && !e.historyEnabled() {
 		return errors.New("transaction outputs unavailable from history source")
 	}
 	for _, m := range produced {

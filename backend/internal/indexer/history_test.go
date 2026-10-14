@@ -410,3 +410,116 @@ func TestHistoryRetriesOldProviderFailuresOnceAfterDurableSourceHandoff(t *testi
 		t.Fatal(unresolved, err)
 	}
 }
+
+func TestHistoryEmptyOutputSpendReconcilesWithoutSale(t *testing.T) {
+	for _, variant := range []string{"omitted", "empty", "missing-proof", "kupo-empty"} {
+		t.Run(variant, func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx := context.Background()
+			r := privateMarketRelease(t)
+			e.Provider.Config.Public.Release = r
+			e.Provider.Config.HistorySource = "ogmios"
+			e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
+			hash := strings.Repeat("b", 64)
+			old := marketMatch(t, "41", 0, hash)
+			old.Address = r.Scripts["ask"].Address
+			create := historyRawTx(old.TxHash, []any{}, []any{historyFromMatch(old)}, store.Document{strings.Repeat("a", 56): store.Document{"41": "1"}})
+			persistHistoryFixture(t, e, Block{Slot: 100, Hash: strings.Repeat("d", 64), Transactions: []store.Document{create}})
+			// Materialize the old book to establish observable removal, not merely a cold no-op.
+			unspent := old
+			unspent.Spent = nil
+			listing, _, decodeErr := e.decoded(ctx, unspent, "aggro")
+			if decodeErr != nil || listing == nil {
+				t.Fatal(listing, decodeErr)
+			}
+			if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return store.UpsertListing(ctx, tx, listing, "") }); err != nil {
+				t.Fatal(err)
+			}
+			var listings int
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM listings`).Scan(&listings); err != nil || listings != 1 {
+				t.Fatal(listings, err)
+			}
+			spend := historyRawTx(hash, []any{store.Document{"transaction": store.Document{"id": old.TxHash}, "index": 0}}, []any{}, store.Document{strings.Repeat("a", 56): store.Document{"41": "-1"}})
+			if variant == "omitted" {
+				delete(spend, "outputs")
+			}
+			seedHistoryCursor(t, e, 100)
+			commit := func(crash bool) error {
+				return e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+					if err := e.persistHistoryBlock(ctx, tx, Block{Slot: 200, Hash: strings.Repeat("e", 64), Transactions: []store.Document{spend}}); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET slot=5000,covered_slot=5000`); err != nil {
+						return err
+					}
+					if crash {
+						return errors.New("injected crash")
+					}
+					return nil
+				})
+			}
+			if err := commit(true); err == nil {
+				t.Fatal("crash accepted")
+			}
+			var quantity string
+			var spentCount int
+			var slot int64
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT quantity::text,(SELECT count(*) FROM spent_market_outputs),(SELECT slot FROM chain_history_cursor) FROM chain_history_assets`).Scan(&quantity, &spentCount, &slot); err != nil || quantity != "1" || spentCount != 0 || slot != 100 {
+				t.Fatal(quantity, spentCount, slot, err)
+			}
+			if err := commit(false); err != nil {
+				t.Fatal(err)
+			}
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "ogmios.fixture" {
+					t.Fatalf("unexpected provider %s", req.URL.Host)
+				}
+				return upstreamJSON(store.Document{"result": store.Document{"slot": 5000 + StabilitySlots}}), nil
+			}), 5000)}
+
+			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano',$1,'{"createdSlot":1,"spentSlot":1}')`, old.Address); err != nil {
+				t.Fatal(err)
+			}
+			if variant == "missing-proof" {
+				if _, err := e.DB.Pool.Exec(ctx, `DELETE FROM chain_history_transactions WHERE transaction_id=$1`, hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: old.Address, Venue: "aggro", Stream: "spent"})); err != nil {
+				t.Fatal(err)
+			}
+			child, err := e.Queue.Claim(ctx, "market-indexer-item")
+			if err != nil || child == nil {
+				t.Fatal(child, err)
+			}
+			if variant == "kupo-empty" {
+				e.Provider.Config.HistorySource = "kupo"
+				e.Provider.Config.KupoURL = "https://kupo.fixture"
+				e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(req *http.Request) (*http.Response, error) { return upstreamJSON([]any{}), nil })}
+			}
+			err = e.Process(ctx, child)
+			if variant == "missing-proof" {
+				if !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatal("missing transaction accepted", err)
+				}
+			} else if variant == "kupo-empty" {
+				if err == nil || err.Error() != "transaction outputs unavailable from history source" {
+					t.Fatal("empty Kupo accepted", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			var sales, produced, windows, tombstones int
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM listings),(SELECT count(*) FROM sales),(SELECT count(*) FROM chain_history_outputs WHERE transaction_id=$1),(SELECT count(*) FROM work_windows WHERE completed_at IS NOT NULL),(SELECT count(*) FROM spent_market_outputs),(SELECT quantity::text FROM chain_history_assets),(SELECT slot FROM chain_history_cursor)`, hash).Scan(&listings, &sales, &produced, &windows, &tombstones, &quantity, &slot); err != nil {
+				t.Fatal(err)
+			}
+			wantListings, wantWindows := 0, 1
+			if variant == "missing-proof" || variant == "kupo-empty" {
+				wantListings, wantWindows = 1, 0
+			}
+			if listings != wantListings || sales != 0 || produced != 0 || windows != wantWindows || tombstones != 1 || quantity != "0" || slot != 5000 {
+				t.Fatal(listings, sales, produced, windows, tombstones, quantity, slot)
+			}
+		})
+	}
+}
