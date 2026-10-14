@@ -36,12 +36,12 @@ test.describe("rare desks and overflow", () => {
     await expect(quotes.getByText(/CIP-68/)).toHaveCSS("text-overflow", "ellipsis");
   });
 
-  test("Ion Dust badges Token and Genesis House badges Ion 04", async ({ page }) => {
+  test("fungible Ion Dust stays excluded and Genesis House badges Ion 04", async ({ page }) => {
     await openDesign(page, "/");
     await waitForLiveListings(page);
     await expect(
-      page.getByTestId("listing-card").filter({ hasText: "Ion Dust" }).getByTestId("asset-kind-badge"),
-    ).toContainText("Token");
+      page.getByTestId("listing-card").filter({ hasText: "Ion Dust" }),
+    ).toHaveCount(0);
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);
     await openDesign(page, assetPath(UNIT_ION04));

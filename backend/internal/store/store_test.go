@@ -37,10 +37,19 @@ func integrationDB(t *testing.T) (*DB, string) {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", integrationLock); err != nil {
-		conn.Release()
-		db.Close()
-		t.Fatal(err)
+	// Do not hold a PostgreSQL statement snapshot while waiting: that can
+	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
+	for {
+		var locked bool
+		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
+			conn.Release()
+			db.Close()
+			t.Fatal(err)
+		}
+		if locked {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
 	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
@@ -104,15 +113,17 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 	}
 	wg.Wait()
 	close(results)
-	count := 0
+	counts := map[string]int{}
 	for r := range results {
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
-		count += len(r.applied)
+		for _, id := range r.applied {
+			counts[id]++
+		}
 	}
-	if count != 1 {
-		t.Fatalf("concurrent fresh migrations applied baseline %d times, want once", count)
+	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || len(counts) != 2 {
+		t.Fatalf("concurrent migrations must each apply once: %v", counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("replay applied=%v error=%v", applied, err)

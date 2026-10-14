@@ -39,7 +39,11 @@ export function MediaImage({
   ...rest
 }: MediaImageProps) {
   const original = mediaSrc(rawSrc, rawSrc);
-  const src = thumbnail ? thumbnailSrc(original) : original;
+  const optimized = thumbnail ? thumbnailSrc(original) : original;
+  const [input, setInput] = useState(optimized);
+  const [fallback, setFallback] = useState(false);
+  if (input !== optimized) { setInput(optimized); setFallback(false); }
+  const src = fallback ? original : optimized;
   const imgRef = useRef<HTMLImageElement>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,8 +57,11 @@ export function MediaImage({
   useLayoutEffect(() => {
     const state = imageLoadState(imgRef.current);
     if (state === "ready") setReady(true);
-    else if (state === "failed") setFailed(true);
-  }, [src]);
+    else if (state === "failed") {
+      if (src !== original) setFallback(imgRef.current?.complete === true);
+      else setFailed(true);
+    }
+  }, [src, original]);
 
   return (
     <>
@@ -73,6 +80,7 @@ export function MediaImage({
             onLoad?.(event);
           }}
           onError={(event) => {
+            if (src !== original) { setFallback(true); return; }
             setFailed(true);
             onError?.(event);
           }}

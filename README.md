@@ -9,11 +9,11 @@ NEXT_PUBLIC_NETWORK=mainnet
 NEXT_PUBLIC_API_URL=https://api.aggro.pro
 ```
 
-The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`. Request-time API outages render unavailable states; the production build can run without a reachable API. Provider credentials, PostgreSQL/TLS settings and private media storage belong in GKE. REST wire contracts are generated from `backend/openapi.json` with `pnpm api:generate`.
+The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`. Request-time API outages render unavailable states; the production build can run without a reachable API. Public SSR feeds share a five-second hard cache; expiry propagates API failures instead of retaining stale success indefinitely. Collection reads retain their explicit cache, while wallet/transaction-sensitive reads stay live. Provider credentials, PostgreSQL/TLS settings and private media storage belong in GKE. REST wire contracts are generated from `backend/openapi.json` with `pnpm api:generate`.
 
 Aggro list, unlist, buy, offer, update-price, cancel, accept and reject use the frozen Ask/Bid/registry release. Go checks the actual unsigned transaction, current chain inputs and exact confirmation amounts before wallet signing, then verifies key witnesses and rechecks availability before submitting. Foreign venue spending and migration remain disabled. External listings and catalog indexing can run before an Aggro release exists; trading remains unavailable until a valid release is initialized.
 
-Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. CIP-68 reference and fungible labels are excluded from NFT eligibility. Collection and asset offers remain supported. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
+Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. The catalog excludes CIP-68 reference label 100 and fungible label 333; complete collection-bid label enforcement remains a contract release gate. Collection and asset offers remain supported. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
 
 ## Workspace
 
@@ -44,7 +44,7 @@ pnpm build
 pnpm dev
 ```
 
-Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` runs Chromium against captured API fixtures at narrow, medium and wide widths; it is separate from live GKE verification.
+Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` runs the complete design, theme, market and public-API Chromium suite against captured API fixtures, including narrow, medium and wide widths; it is separate from live GKE verification.
 
 With that same isolated database and Go available, `pnpm test:e2e:go` runs the storefront against the real Go public handlers and PostgreSQL persistence/projections at those three widths. It covers catalog, collection, asset and wallet reads, disabled trading, keyboard interaction and controlled API outages. The opt-in Go test harness binds only loopback and mocks chain queries; its fixture/control routes are absent from the production executable. These tests do not sign transactions or establish mainnet settlement.
 

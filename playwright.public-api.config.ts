@@ -7,9 +7,10 @@ const webURL = `http://127.0.0.1:${webPort}`;
 
 export default defineConfig({
   testDir: "./apps/web/e2e",
-  testMatch: "public-api.spec.ts",
   fullyParallel: false,
   workers: 1,
+  forbidOnly: Boolean(process.env.CI),
+  retries: process.env.CI ? 1 : 0,
   timeout: 60_000,
   use: { baseURL: webURL, trace: "retain-on-failure" },
   webServer: [

@@ -70,7 +70,7 @@ const server = createServer(async (req, res) => {
     }
     if (parts[0] === "collections" && parts[1] === "cardano" && req.method === "GET") {
       const collection = catalog.collections.find(row => row.policyId === parts[2]);
-      if (!collection) return send(res, 404, { error: "Unknown collection." });
+      if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
         const rows = catalog.listings.filter(row => row.collectionPolicyId === parts[2]).filter(nft);

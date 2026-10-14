@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -39,10 +40,19 @@ func integrationDB(t *testing.T) *store.DB {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", integrationLock); err != nil {
-		conn.Release()
-		db.Close()
-		t.Fatal(err)
+	// Do not hold a PostgreSQL statement snapshot while waiting: that can
+	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
+	for {
+		var locked bool
+		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
+			conn.Release()
+			db.Close()
+			t.Fatal(err)
+		}
+		if locked {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
 	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
@@ -298,6 +308,9 @@ func TestFinalAttemptCrashRecoversAfterCooldown(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, "UPDATE queue_failures SET failed_at=now()-interval '31 minutes' WHERE job_id=$1::uuid", j.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := q.Recover(ctx, "qa"); err != nil {
+		t.Fatal(err)
+	}
 	retry := claim(t, q)
 	if retry.ID == j.ID || retry.Attempts != 1 || string(retry.Payload) != string(j.Payload) {
 		t.Fatalf("invalid recovered job: old=%+v new=%+v", j, retry)
@@ -305,5 +318,34 @@ func TestFinalAttemptCrashRecoversAfterCooldown(t *testing.T) {
 	var resolved bool
 	if err := db.Pool.QueryRow(ctx, "SELECT resolved_at IS NOT NULL FROM queue_failures WHERE job_id=$1::uuid", j.ID).Scan(&resolved); err != nil || !resolved {
 		t.Fatalf("recovered deadletter unresolved: %v %v", resolved, err)
+	}
+}
+
+func TestPoisonRecoveryEventuallyParksWithoutReportingSuccess(t *testing.T) {
+	db := integrationDB(t)
+	q := Queue{DB: db}
+	ctx := context.Background()
+	enqueue(t, q, "poison")
+	for generation := 0; generation <= 3; generation++ {
+		j := claim(t, q)
+		if _, err := db.Pool.Exec(ctx, `UPDATE indexer_jobs SET max_attempts=attempts WHERE id=$1::uuid`, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Fail(ctx, j, errors.New("deterministic failure")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Pool.Exec(ctx, `UPDATE queue_failures SET failed_at=now()-interval '31 minutes' WHERE resolved_at IS NULL`); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Recover(ctx, "qa"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if j, err := q.Claim(ctx, "qa"); err != nil || j != nil {
+		t.Fatalf("poison retried without bound: %+v %v", j, err)
+	}
+	var open int
+	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM queue_failures WHERE resolved_at IS NULL AND parked_at IS NOT NULL`).Scan(&open); err != nil || open != 1 {
+		t.Fatalf("parked failure hidden: %d %v", open, err)
 	}
 }

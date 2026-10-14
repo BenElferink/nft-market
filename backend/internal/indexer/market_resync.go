@@ -81,7 +81,11 @@ func (e *Engine) commitMarket(ctx context.Context, j *queue.Job, w Work, fn func
 
 func (e *Engine) scheduleMarketResync(ctx context.Context, tx pgx.Tx, w Work, delay int, key string) error {
 	if w.Policy == "" {
-		return nil
+		if delay > 0 {
+			key = "market-idle-wakeup"
+		}
+		_, err := queue.Enqueue(ctx, tx, "market-indexer", Work{Kind: "market-start", Continue: true}, "global:"+key, delay)
+		return err
 	}
 	var state store.Document
 	if err := tx.QueryRow(ctx, `SELECT body FROM market_resync_windows WHERE chain='cardano' AND policy_id=$1 AND address=$2`, w.Policy, w.Address).Scan(&state); err != nil {

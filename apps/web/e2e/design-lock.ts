@@ -74,7 +74,7 @@ export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark"
     },
     { key: THEME_STORAGE_KEY, theme },
   );
-  await page.route("**/api/rates/ada-usd", async (route) => {
+  await page.route("**/rates/ada-usd", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",

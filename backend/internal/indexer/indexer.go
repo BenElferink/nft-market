@@ -38,6 +38,7 @@ type Engine struct {
 }
 type Work struct {
 	Kind      string          `json:"kind"`
+	Continue  bool            `json:"continue,omitempty"`
 	Policy    string          `json:"policy,omitempty"`
 	Unit      string          `json:"unit,omitempty"`
 	Address   string          `json:"address,omitempty"`
@@ -131,7 +132,20 @@ func (e *Engine) Run(ctx context.Context, pipeline string) error {
 	}
 }
 func (e *Engine) worker(ctx context.Context, name string) {
+	nextRecovery := time.Time{}
 	for ctx.Err() == nil {
+		// Maintenance is independent of idle polling, bounded to once per worker
+		// every 30 seconds. Recovery keeps final-claim crashes durable.
+		if time.Now().After(nextRecovery) {
+			nextRecovery = time.Now().Add(30 * time.Second)
+			if err := e.Queue.Recover(ctx, name); err != nil {
+				slog.Error("queue recovery failed", "queue", name, "error", err)
+				if !pause(ctx, time.Second) {
+					return
+				}
+				continue
+			}
+		}
 		j, err := e.Queue.Claim(ctx, name)
 		if err != nil {
 			slog.Error("queue claim failed", "queue", name, "error", err)
@@ -199,6 +213,9 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 	case "sync-asset":
 		return e.syncAsset(ctx, j, w)
 	case "market-start":
+		if w.Continue {
+			return e.marketDispatch(ctx, j)
+		}
 		return e.marketStart(ctx, j)
 	case "market-window":
 		return e.marketWindow(ctx, j, w)
@@ -217,15 +234,11 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 		if err := e.retryGaps(ctx, tx); err != nil {
 			return err
 		}
-		var failures int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM index_sync_failures WHERE pipeline='chain' AND retryable AND resolved_at IS NULL`).Scan(&failures)
+		// Entity gaps remain visible/incomplete without starving unrelated chain
+		// discovery. A missing CIP-68 reference may become available later.
+		_, err := queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "chain-discover", 0)
 		if err != nil {
 			return err
-		}
-		if failures <= 4 {
-			if _, err = queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "chain-discover", 0); err != nil {
-				return err
-			}
 		}
 		for shard := 0; shard < 4; shard++ {
 			_, err = tx.Exec(ctx, `INSERT INTO policy_shards(chain,shard) VALUES('cardano',$1) ON CONFLICT DO NOTHING`, shard)
@@ -411,6 +424,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	queuedUnits := map[string]bool{}
 	deadline := time.Now().Add(90 * time.Second)
 	sawForward := false
+	atTip := false
 	for responses := 0; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
 		r, err = s.Call(ctx, "nextBlock", map[string]any{})
 		if err != nil {
@@ -436,6 +450,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 			return err
 		}
 		if !b.EpochBoundary && b.Slot > tip-StabilitySlots {
+			atTip = true
 			break
 		}
 		if err = progress.accept(b); err != nil {
@@ -514,6 +529,12 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 			if err != nil {
 				return err
 			}
+		}
+		if !atTip && len(blocks) > 0 {
+			// The current active key still exists until Commit finishes. Give the
+			// successor its own key so bounded backfill does not wait a minute.
+			_, err = queue.Enqueue(ctx, tx, "chain-indexer-discover", Work{Kind: "chain-discover"}, "discover-next:"+j.ID, 0)
+			return err
 		}
 		return nil
 	})

@@ -17,6 +17,7 @@ on:
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.public-api.config.ts
+      - playwright.config.ts
       - .github/actions/setup-pnpm/**
       - .github/workflows/storefront.yml
   push:
@@ -36,6 +37,7 @@ on:
       - vitest.config.ts
       - vitest.setup.ts
       - playwright.public-api.config.ts
+      - playwright.config.ts
       - .github/actions/setup-pnpm/**
       - .github/workflows/storefront.yml
   workflow_dispatch:

@@ -35,9 +35,6 @@ func Enqueue(ctx context.Context, q store.Querier, name string, payload any, key
 	return tag.RowsAffected() == 1, e
 }
 func (q Queue) Claim(ctx context.Context, name string) (*Job, error) {
-	if e := q.Recover(ctx, name); e != nil {
-		return nil, e
-	}
 	var j Job
 	e := q.DB.Pool.QueryRow(ctx, `WITH picked AS(SELECT id FROM indexer_jobs WHERE queue=$1 AND finished_at IS NULL AND run_at<=now() AND (locked_until IS NULL OR locked_until<=now()) AND attempts<max_attempts ORDER BY run_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE indexer_jobs j SET locked_until=now()+make_interval(secs=>$2),attempts=j.attempts+1,claim_token=j.claim_token+1 FROM picked WHERE j.id=picked.id RETURNING j.id::text,j.queue,j.payload,j.attempts,j.claim_token`, name, Visibility(name)).Scan(&j.ID, &j.Queue, &j.Payload, &j.Attempts, &j.Token)
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -51,23 +48,24 @@ func (q Queue) Claim(ctx context.Context, name string) (*Job, error) {
 // bounded cooldown; windows are never marked complete without their writes.
 func (q Queue) Recover(ctx context.Context, name string) error {
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `WITH expired AS(UPDATE indexer_jobs SET finished_at=now(),locked_until=NULL,last_error=COALESCE(last_error,'worker exited after final claim') WHERE queue=$1 AND finished_at IS NULL AND attempts>=max_attempts AND (locked_until IS NULL OR locked_until<=now()) RETURNING id,queue,payload,idempotency_key) INSERT INTO queue_failures(job_id,queue,payload,idempotency_key) SELECT id,queue,payload,idempotency_key FROM expired ON CONFLICT DO NOTHING`, name)
+		_, e := tx.Exec(ctx, `WITH expired AS(UPDATE indexer_jobs SET finished_at=now(),locked_until=NULL,last_error=COALESCE(last_error,'worker exited after final claim') WHERE queue=$1 AND finished_at IS NULL AND attempts>=max_attempts AND (locked_until IS NULL OR locked_until<=now()) RETURNING id,queue,payload,idempotency_key,recovery_attempt) INSERT INTO queue_failures(job_id,queue,payload,idempotency_key,parked_at) SELECT id,queue,payload,idempotency_key,CASE WHEN recovery_attempt>=3 THEN now() ELSE NULL END FROM expired ON CONFLICT DO NOTHING`, name)
 		if e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `SELECT job_id::text,payload,idempotency_key FROM queue_failures WHERE queue=$1 AND resolved_at IS NULL AND failed_at<=now()-interval '30 minutes' ORDER BY failed_at LIMIT 20 FOR UPDATE SKIP LOCKED`, name)
+		rows, e := tx.Query(ctx, `SELECT f.job_id::text,f.payload,f.idempotency_key,j.recovery_attempt FROM queue_failures f JOIN indexer_jobs j ON j.id=f.job_id WHERE f.queue=$1 AND f.resolved_at IS NULL AND f.parked_at IS NULL AND f.failed_at<=now()-interval '30 minutes' AND j.recovery_attempt<3 ORDER BY f.failed_at LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, name)
 		if e != nil {
 			return e
 		}
 		type retry struct {
-			id, key string
-			payload json.RawMessage
+			id, key    string
+			generation int
+			payload    json.RawMessage
 		}
 		pending := []retry{}
 		for rows.Next() {
 			var r retry
 			var key *string
-			if e = rows.Scan(&r.id, &r.payload, &key); e != nil {
+			if e = rows.Scan(&r.id, &r.payload, &key, &r.generation); e != nil {
 				rows.Close()
 				return e
 			}
@@ -82,7 +80,7 @@ func (q Queue) Recover(ctx context.Context, name string) error {
 			return e
 		}
 		for _, r := range pending {
-			_, e = Enqueue(ctx, tx, name, r.payload, r.key, 0)
+			_, e = tx.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,recovery_attempt) VALUES($1,$2::jsonb,NULLIF($3,''),$4) ON CONFLICT(idempotency_key) WHERE idempotency_key IS NOT NULL AND finished_at IS NULL DO NOTHING`, name, r.payload, r.key, r.generation+1)
 			if e != nil {
 				return e
 			}
@@ -109,7 +107,7 @@ func (q Queue) Fail(ctx context.Context, j *Job, cause error) error {
 		message = message[:2000]
 	}
 	var matched int
-	e := q.DB.Pool.QueryRow(ctx, `WITH failed AS(UPDATE indexer_jobs SET locked_until=NULL,last_error=$3,run_at=now()+interval '30 seconds',finished_at=CASE WHEN attempts>=max_attempts THEN now() ELSE NULL END WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>now() RETURNING id,queue,payload,idempotency_key,finished_at), recorded AS(INSERT INTO queue_failures(job_id,queue,payload,idempotency_key) SELECT id,queue,payload,idempotency_key FROM failed WHERE finished_at IS NOT NULL ON CONFLICT DO NOTHING) SELECT count(*) FROM failed`, j.ID, j.Token, message).Scan(&matched)
+	e := q.DB.Pool.QueryRow(ctx, `WITH failed AS(UPDATE indexer_jobs SET locked_until=NULL,last_error=$3,run_at=now()+interval '30 seconds',finished_at=CASE WHEN attempts>=max_attempts THEN now() ELSE NULL END WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>now() RETURNING id,queue,payload,idempotency_key,finished_at,recovery_attempt), recorded AS(INSERT INTO queue_failures(job_id,queue,payload,idempotency_key,parked_at) SELECT id,queue,payload,idempotency_key,CASE WHEN recovery_attempt>=3 THEN now() ELSE NULL END FROM failed WHERE finished_at IS NOT NULL ON CONFLICT DO NOTHING) SELECT count(*) FROM failed`, j.ID, j.Token, message).Scan(&matched)
 	if e != nil {
 		return e
 	}

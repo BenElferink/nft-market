@@ -42,10 +42,19 @@ func integrationDB(t *testing.T) *store.DB {
 		db.Close()
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", integrationLock); err != nil {
-		conn.Release()
-		db.Close()
-		t.Fatal(err)
+	// Do not hold a PostgreSQL statement snapshot while waiting: that can
+	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
+	for {
+		var locked bool
+		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
+			conn.Release()
+			db.Close()
+			t.Fatal(err)
+		}
+		if locked {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
 	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL

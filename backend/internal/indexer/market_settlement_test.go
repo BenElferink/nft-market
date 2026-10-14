@@ -135,7 +135,7 @@ func TestConfirmedMarketSettlementGatesSalesAndRollups(t *testing.T) {
 			poison.Index = 7
 			poison.Datum = "ff"
 			spent := []provider.Match{old, poison}
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(req *http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(req *http.Request) (*http.Response, error) {
 				if strings.HasPrefix(req.URL.Path, "/datums/") {
 					return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
 				}
@@ -146,7 +146,7 @@ func TestConfirmedMarketSettlementGatesSalesAndRollups(t *testing.T) {
 					return upstreamJSON(spent), nil
 				}
 				return upstreamJSON([]provider.Match{}), nil
-			})}
+			}))}
 			j := claimWork(t, e, Work{Kind: "spend-tx", TxHash: hash, Match: &old, Venue: "aggro", Address: old.Address})
 			if err := e.Process(ctx, j); err != nil {
 				if scenario == "provider-datum-failure" {
@@ -214,7 +214,7 @@ func TestRegistryOutputRejectsUnauthenticatedOriginalAndLivePolicy(t *testing.T)
 			if scenario == "wrong-live-policy" {
 				live.Datum = datum(bytes.Repeat([]byte{0xbb}, 28))
 			}
-			e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(*http.Request) (*http.Response, error) {
+			e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(*http.Request) (*http.Response, error) {
 				if scenario == "no-token-unresolved-hash" {
 					t.Fatal("unauthenticated output fetched unknown datum")
 				}
@@ -222,7 +222,7 @@ func TestRegistryOutputRejectsUnauthenticatedOriginalAndLivePolicy(t *testing.T)
 					return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
 				}
 				return upstreamJSON([]provider.Match{live}), nil
-			})}
+			}))}
 			j := claimWork(t, e, Work{Kind: "scan-output", Venue: "aggro", Address: original.Address, Match: &original})
 			err := e.Process(ctx, j)
 			if scenario == "provider-outage" {

@@ -57,7 +57,7 @@ API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute 
 
 All three published images use one private source snapshot. The release record includes its `backendSourceSHA256`; any backend or Dockerfile change during publication prevents recording a deployable release. Local env files and key files are excluded from the snapshot.
 
-The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema.
+The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent indexes run separately after transactional schema migrations and are verified before recording completion. Never rewrite an already applied baseline or reset a production schema. The audit follow-up adds `002_queue_recovery.sql` and concurrent access-path indexes; run the migration Job before rolling these images. Queue recovery metadata is internal and additive. Existing version records remain immutable: after the schema changes, prove any older-image compatibility in a new record before rollback.
 
 ## Backups, restore and rollback
 
@@ -85,3 +85,15 @@ make deploy VERSION=v0.2.0 CONTRACT_RELEASE=packages/contracts/releases/mainnet.
 ```
 
 Go and the browser verify the same immutable bytes, hashes and addresses. Initialize and review the registry through `/operator/registry`; the wallet controls all signatures. A configured file alone does not enable trading: the current root must be authenticated and initialized.
+
+## API admission and cache budgets
+
+Anonymous GET/HEAD admission is process-local, bounded to 6000 reads per minute
+per replica and at most 8192 identities/routes in memory; catalog routes allow
+shared SSR egress addresses within that budget. Writes have a separate 120-request
+per-minute replica reserve and retain stricter per-route, per-client durable
+PostgreSQL limits across replicas. Rejected requests do not touch the limiter
+table. Accepted writes perform a bounded indexed expiry sweep at most once per
+minute, retaining about an hour of limiter state. Provider routes keep their lower
+route budgets. These are overload controls, not a load-tested availability SLO;
+monitor rate rejections and upstream quotas when sizing the API.

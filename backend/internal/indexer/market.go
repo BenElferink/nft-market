@@ -21,6 +21,12 @@ func (e *Engine) marketStart(ctx context.Context, j *queue.Job) error {
 	if err := e.DB.RefreshHome(ctx); err != nil {
 		return err
 	}
+	return e.marketDispatch(ctx, j)
+}
+
+// Continuations schedule fairly without recomputing the whole home rollup on
+// every historical address window. The periodic market-start retains that job.
+func (e *Engine) marketDispatch(ctx context.Context, j *queue.Job) error {
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		for _, v := range e.Watch() {
 			state := store.Document{"createdSlot": 1, "spentSlot": 1, "createdSpan": WindowSpan, "spentSpan": WindowSpan}
@@ -132,7 +138,11 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 	if err != nil {
 		return err
 	}
-	end := min(start+span, tip-StabilitySlots)
+	indexed, err := e.Provider.IndexedTip(ctx, []string{w.Address})
+	if err != nil {
+		return err
+	}
+	end := min(start+span, tip-StabilitySlots, indexed)
 	if w.Policy != "" {
 		end = min(end, store.Number(state, "targetSlot"))
 	}
@@ -150,7 +160,7 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 		if w.Stream == "spent" {
 			q.Set("spent", "")
 		}
-		rows, err = e.Provider.Matches(ctx, w.Address, q)
+		rows, err = e.Provider.MatchesThrough(ctx, w.Address, q, end)
 		if !errors.Is(err, provider.ErrMatchOverflow) {
 			break
 		}
@@ -263,7 +273,16 @@ func (e *Engine) completeMarket(ctx context.Context, tx pgx.Tx, w Work) error {
 	if err = json.Unmarshal(raw, &parent); err != nil {
 		return err
 	}
-	parent.Slot = min(WindowSpan, parent.Slot)
+	// Sparse successful windows can grow again after a dense range.
+	var count int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM window_completions WHERE window_id=$1`, w.Window).Scan(&count); err != nil {
+		return err
+	}
+	if count < 100 {
+		parent.Slot = min(MaximumMarketSpan, parent.Slot*2)
+	} else {
+		parent.Slot = min(WindowSpan, parent.Slot)
+	}
 	return e.finishMarketWindow(ctx, tx, parent)
 }
 func SlotTime(slot int64, network string) time.Time {
@@ -354,7 +373,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 				if err = e.openEvent(ctx, tx, listing, "list"); err != nil {
 					return err
 				}
-				if err = store.RefreshCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
+				if err = store.RefreshMarketCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
 					return err
 				}
 			}
@@ -368,7 +387,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 				if err = e.openEvent(ctx, tx, offer, "bid"); err != nil {
 					return err
 				}
-				if err = store.RefreshCollection(ctx, tx, store.String(offer, "policyId")); err != nil {
+				if err = store.RefreshMarketCollection(ctx, tx, store.String(offer, "policyId")); err != nil {
 					return err
 				}
 			}
@@ -484,6 +503,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	}
 	outputs := []TxOutput{}
 	rejected := []provider.Match{}
+	deferred := []Work{}
 	createdListings, createdOffers := []store.Document{}, []store.Document{}
 	produced, err := e.Provider.Matches(ctx, "*@"+w.TxHash, url.Values{})
 	if err != nil {
@@ -512,6 +532,10 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 			if v.Address == u.Address {
 				l, o, err := e.decoded(ctx, m, v.Venue)
 				if err != nil {
+					if errors.Is(err, errMarketDatumUnavailable) {
+						deferred = append(deferred, Work{Kind: "scan-output", Address: m.Address, Venue: v.Venue, Match: &m})
+						continue
+					}
 					if errors.Is(err, errUnsupportedMarketOutput) {
 						rejected = append(rejected, m)
 						continue
@@ -531,7 +555,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	// the bounded slot before reconciling. This works with an empty book database.
 	listings, offers := []store.Document{}, []store.Document{}
 	proofs := map[string]SpendEvidence{}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 	for _, venue := range e.Watch() {
 		rows, err := e.spentMatches(ctx, venue.Address, w.Match.Spent.Slot, w.TxHash)
 		if err != nil {
@@ -542,10 +566,10 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				continue
 			}
 			id := fmt.Sprintf("%s#%d", m.TxHash, m.Index)
-			if seen[id] {
+			if seen[id] != "" {
 				continue
 			}
-			seen[id] = true
+			seen[id] = venue.Venue
 			l, o, err := e.decoded(ctx, m, venue.Venue)
 			if err != nil {
 				if errors.Is(err, errUnsupportedMarketOutput) {
@@ -579,6 +603,11 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	at := SlotTime(w.Match.Spent.Slot, e.Provider.Config.Public.Network)
 	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch(), proofs)
 	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
+		for _, retry := range deferred {
+			if err := e.enqueueMarketDatum(ctx, tx, retry); err != nil {
+				return err
+			}
+		}
 		for _, m := range rejected {
 			if err := e.rejectMarketOutput(ctx, tx, m, w.Venue, "unsupported_market_output"); err != nil {
 				return err
@@ -611,19 +640,17 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				policies[unit[:56]] = true
 			}
 		}
-		for id := range seen {
+		for id, venue := range seen {
 			if _, err = tx.Exec(ctx, `INSERT INTO spent_market_outputs(outref,spend_tx,spent_slot) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, id, w.TxHash, w.Match.Spent.Slot); err != nil {
 				return err
 			}
-		}
-		for _, d := range listings {
-			if _, err = tx.Exec(ctx, `DELETE FROM listings WHERE chain='cardano' AND id=$1`, d["id"]); err != nil {
+			// Consumption is proven by the outref, independently of decoding.
+			removed, err := store.Documents(ctx, tx, `WITH l AS(DELETE FROM listings WHERE chain='cardano' AND id=ANY($1::text[]) RETURNING collection_policy_id AS policy),o AS(DELETE FROM offers WHERE chain='cardano' AND id=ANY($1::text[]) RETURNING policy_id AS policy) SELECT jsonb_build_object('policy',policy) FROM l UNION SELECT jsonb_build_object('policy',policy) FROM o`, []string{venue + ":" + id, venue + "-offer:" + id})
+			if err != nil {
 				return err
 			}
-		}
-		for _, d := range offers {
-			if _, err = tx.Exec(ctx, `DELETE FROM offers WHERE chain='cardano' AND id=$1`, d["id"]); err != nil {
-				return err
+			for _, d := range removed {
+				policies[store.String(d, "policy")] = true
 			}
 		}
 		liveProduced := map[string]bool{}
@@ -653,13 +680,14 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 			}
 		}
 		for policy := range policies {
-			if err = store.RefreshCollection(ctx, tx, policy); err != nil {
+			if err = store.RefreshMarketCollection(ctx, tx, policy); err != nil {
 				return err
 			}
 		}
 		return e.completeMarket(ctx, tx, w)
 	})
 }
+
 func listingEvent(d store.Document, at string) store.Document {
 	if at == "" || store.String(d, "seller") == "" || !positiveAmount(d["priceLovelace"]) {
 		return nil

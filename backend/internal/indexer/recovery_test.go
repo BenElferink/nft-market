@@ -40,7 +40,7 @@ func TestParkedGapRetriesWithCurrentEpochAndDoesNotRewindCursor(t *testing.T) {
 	}
 	e.Provider.Config.KupoURL = "https://kupo.fixture"
 	e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
-	e.Provider.HTTP = &http.Client{Transport: mockUpstreams(func(r *http.Request) (*http.Response, error) {
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "ogmios.fixture" {
 			return upstreamJSON(store.Document{"result": store.Document{"slot": 10000}}), nil
 		}
@@ -48,7 +48,7 @@ func TestParkedGapRetriesWithCurrentEpochAndDoesNotRewindCursor(t *testing.T) {
 			t.Errorf("parked gap bounds changed %s", r.URL)
 		}
 		return upstreamJSON([]any{}), nil
-	})}
+	}))}
 	if err = e.Process(ctx, job); err != nil {
 		t.Fatal(err)
 	}

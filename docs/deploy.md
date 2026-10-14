@@ -28,3 +28,18 @@ The builder lazily loads Evolution through public Promise/Effect provider interf
 Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accepts key signatures only, verifies signatures and required keys, revalidates freshness/expiry and submits without changing the body. Neither Vercel nor the wallet's `submitTx` is the submission provider. Shared wallet latches prevent simultaneous signing attempts.
 
 `/operator/registry` supports initialization, sorted publication, owner royalty/metadata updates, transfer and claim. It first displays the operation, unsigned CBOR, body hash and fees; the operator explicitly opens wallet review. Collection CMS remains a separate signed off-chain write with current on-chain ownership, revision checking and replay rejection. Uploaded bytes are immutable private GCS objects, with approved generation metadata in PostgreSQL and restrictive `/media/{id}` responses.
+
+## Audit follow-up before enabling trading
+
+PR #4 fixes CI/coverage and the selected live-indexer/API blockers. It does not
+approve a contract release. Keep releases null until the deferred findings from
+[the audit follow-up](https://github.com/BenElferink/nft-market/pull/4) are resolved:
+royalty bounds and collection-bid eligibility; release derivation/parity and cart
+budgets; multi-address funding, validity, collateral and datum resolution; seller
+NFT-deposit confirmation; submission timeout/status recovery; and signed-message
+and witness regression gaps. Review provider quota amplification, media delivery
+resource limits, search/batch/offer query scaling, image gateway/CSP policy,
+sitemap pagination and persisted-wallet restoration before storefront cutover.
+Repeat the repository security audit on the final reviewed revision and retain
+its exact snapshot/range, coverage and unresolved findings. A zero-finding
+follow-up diff cannot stand in for that final release assessment.

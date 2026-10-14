@@ -22,9 +22,23 @@ beforeEach(async () => {
   io.connection.mockResolvedValue(undefined);
   loaders = await import("./catalog-loaders");
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("request-time storefront catalog reads", () => {
+  it("coalesces public shell reads but propagates failures after hard expiry", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
+    await Promise.all([loaders.loadShellCatalog(), loaders.loadShellCatalog()]);
+    await loaders.loadShellCatalog();
+    expect(io.fetcher).toHaveBeenCalledOnce();
+    clock.mockReturnValue(6001);
+    io.fetcher.mockRejectedValueOnce(new Error("API down"));
+    expect((await loaders.loadShellCatalog()).loadError).toBeTruthy();
+    // A failed read is not cached as either stale data or successful emptiness.
+    io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
+    expect(await loaders.loadShellCatalog()).not.toHaveProperty("loadError");
+    expect(io.fetcher).toHaveBeenCalledTimes(3);
+  });
   it("waits for a request before contacting the API", async () => {
     let connected!: () => void;
     io.connection.mockReturnValue(new Promise<void>(resolve => { connected = resolve; }));
@@ -36,6 +50,7 @@ describe("request-time storefront catalog reads", () => {
     await expect(result).resolves.toEqual(loaders.EMPTY_CATALOG);
     expect(io.fetcher).toHaveBeenCalledOnce();
     expect(String(io.fetcher.mock.calls[0][0])).toBe("https://api.qa.example/home");
+    expect(io.fetcher.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
   });
 
   it("distinguishes an API outage from an empty home market", async () => {
