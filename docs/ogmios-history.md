@@ -59,6 +59,7 @@ Existing failure records stay visible until their specific work is actually
 repaired; the source change is not permission to clear errors in bulk. No mainnet
 seed, registry initialization or wallet signature is needed for external indexing.
 
-Implementation and isolated PostgreSQL verification are in progress in PR #5.
-The new path has not yet been audited, published or deployed; live catalog/market
-backfill must not be reported complete from earlier discovery progress.
+Track implementation status, audit findings, rollout evidence and backfill progress
+in [Linear](https://linear.app/yulegent/issue/YUL-6/finish-audit-and-deploy-ogmios-derived-historical-indexing).
+Verify those results for the exact deployed source; earlier discovery progress
+does not establish complete catalog or market history.

@@ -64,4 +64,6 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 
-See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md). The pre-refactor audit record is retained in [production-launch-reaudit.md](docs/production-launch-reaudit.md); a new repository scan and operator-reviewed mainnet lifecycle remain release gates.
+See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md).
+
+Work knowledge, current tasks, audit evidence and progress records live in the [NFT Market Linear project](https://linear.app/yulegent/project/nft-market-923ba0f26fcb). The [engineering handoff and evidence index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400) links current work and the archived audit/checklist records. Keep source, tests, architecture/API/contract reference and deployment runbooks in this repository; record work tracking and handoffs in Linear.
