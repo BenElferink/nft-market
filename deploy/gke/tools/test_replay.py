@@ -111,6 +111,23 @@ class ReplayBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'identity changed'): self.r.finish({},state)
         self.op.restore_check.assert_not_called()
 
+    def test_checkpoint_revalidation_always_restores_fence_and_binds_exact_point(self):
+        proof={'coverageSlot':5000,'chainSlot':5100,'chainHash':'a'*64}
+        self.r.fence=Mock(); self.r.check_job=Mock(return_value=proof)
+        self.assertEqual(self.r.reauthenticate({'proof':proof}),proof)
+        self.assertEqual(self.r.fence.call_args.args,(self.r.name,))
+        self.r.check_job.return_value=proof|{'chainHash':'b'*64}
+        with self.assertRaisesRegex(ValueError,'point changed'): self.r.reauthenticate({'proof':proof})
+        self.assertEqual(self.r.fence.call_args.args,(self.r.name,))
+
+    def test_post_restore_fork_cannot_reopen_the_database(self):
+        state={'phase':'cutover-awaiting-restore','replacementDatabaseOID':456}
+        self.r.sql=Mock(return_value='456'); self.op.restore_check=Mock()
+        self.r.reauthenticate=Mock(side_effect=ValueError('fork after restore')); self.op.apply=Mock()
+        with self.assertRaisesRegex(ValueError,'fork after restore'): self.r.finish({},state)
+        self.assertEqual(self.r.sql.call_count,1)
+        self.op.apply.assert_not_called()
+
     def test_legacy_release_cannot_start_expensive_unverifiable_replay(self):
         with self.assertRaisesRegex(ValueError,'predates replay-check'):
             replay.execute(self.op,self.a,{})

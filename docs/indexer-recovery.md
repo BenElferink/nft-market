@@ -87,7 +87,8 @@ receipts from the source. Ownership, royalties, supply, quotes and cursor fields
 are kept from replay. A missing owner-edited policy cannot silently pass catalog
 verification. Media object bytes remain private and unchanged in GCS.
 
-It reauthenticates the frozen chain point immediately before publication, checks
+It reauthenticates the frozen chain point before transfer, immediately before the
+database swap and again after restore before reopening access. It checks
 disk headroom, streams a native PostgreSQL dump into a new staging database on
 the primary, verifies SQL digests and exact row counts for every table, and
 terminates old pooled sessions. One PostgreSQL transaction renames `aggro` to
@@ -110,6 +111,9 @@ Native import is transactional; the two-name swap is also transactional. A crash
 between renames rolls back both. OID checks reject replaced or substituted
 databases; normal application commands cannot bypass the recovery journal.
 
+Restore failure leaves workloads stopped. After restore and checkpoint checks
+pass, workloads start; a subsequent rollout, HTTPS readiness or final journal
+write failure can therefore leave them running while recovery remains unfinished.
 If the swap committed and restore/readiness or the journal update was
 interrupted, this command verifies both OIDs, repeats the fresh restore and
 finishes the rollout:

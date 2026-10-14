@@ -424,7 +424,8 @@ def main():
     elif c=='infra-bootstrap': bootstrap(a)
     elif c=='gke-credentials': run(gc(a,'container','clusters','get-credentials',a.cluster,'--region',a.region));verify_context(a);print('Verified '+a.context)
     elif c=='deploy-infra':
-        verify_context(a)
+        import replay
+        verify_context(a);replay.guard(sys.modules[__name__],a)
         run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--wait','--timeout','10m'])
         run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
         run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))

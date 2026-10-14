@@ -268,6 +268,18 @@ class Replay:
             script.write('COMMIT;\n'); script.flush(); script.seek(0)
             self.stream(self.sql_args(self.name, 'aggro'), stdin=script, stdout=subprocess.DEVNULL)
 
+    def reauthenticate(self, state):
+        # Import/restore can be long. Recheck immediately at each publication
+        # boundary, not merely before the transfer started.
+        try:
+            self.fence(self.name, 1)
+            proof = self.check_job(state['proof']['coverageSlot'])
+            if (proof['chainSlot'], proof['chainHash']) != (state['proof']['chainSlot'], state['proof']['chainHash']):
+                raise ValueError('Frozen replay point changed after verification')
+            return proof
+        finally:
+            self.fence(self.name)
+
     def cutover(self, cm, state, record):
         self.phase(cm, state, ['verified'], 'cutting-over')
         self.assert_stopped()
@@ -276,11 +288,7 @@ class Replay:
         self.preserve_owner_data()
         # Reauthenticate the frozen checkpoint immediately before publication;
         # an earlier proof does not survive a subsequent upstream fork.
-        try:
-            self.fence(self.name, 1)
-            state['proof'] = self.check_job(state['proof']['coverageSlot'])
-        finally:
-            self.fence(self.name)
+        state['proof'] = self.reauthenticate(state)
         size = int(self.sql(self.name, "SELECT pg_database_size('aggro');").splitlines()[-1])
         available = self.op.run(self.op.kc(self.a, 'exec', '-n', 'postgres', self.primary('aggro-pg'), '-c', 'postgres', '--',
             'df', '-Pk', '/var/lib/postgresql/data')).stdout.splitlines()[-1].split()[3]
@@ -309,6 +317,7 @@ class Replay:
         staged_oid = int(self.sql('aggro-pg', f"SELECT oid FROM pg_database WHERE datname={quote(staging)};").splitlines()[-1])
         state.update(sourceDatabaseOID=source_oid, replacementDatabaseOID=staged_oid, archive=archive)
         self.save(cm, state)
+        self.reauthenticate(state)
         self.sql('aggro-pg', "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='aggro';")
         self.sql('aggro-pg', swap_sql(staging, archive, source_oid, staged_oid))
         state['phase'] = 'cutover-awaiting-restore'; self.save(cm, state)
@@ -327,6 +336,7 @@ class Replay:
         if actual != state['replacementDatabaseOID']:
             raise ValueError('Replacement database identity changed')
         self.op.restore_check(self.a)
+        self.reauthenticate(state)
         self.sql('aggro-pg', 'ALTER DATABASE aggro CONNECTION LIMIT ' + str(state['connectionLimit']) + ';')
         self.op.apply(self.a, resources.applications(self.a))
         for name, ns in [('api', 'public'), ('chain-indexer', 'cardano'), ('market-indexer', 'cardano')]:
