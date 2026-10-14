@@ -86,6 +86,13 @@ Existing failure records stay visible until their specific work is actually
 repaired; the source change is not permission to clear errors in bulk. No mainnet
 seed, registry initialization or wallet signature is needed for external indexing.
 
+Old market windows parked on provider timeout, connection or response-read
+failures receive one bounded durable handoff to the verified local source, as do
+old checkpoint failures. Only jobs created before history initialization qualify;
+new-source failures retain ordinary retry and recovery limits. The original
+failure is resolved in the same transaction as the replacement job, and that
+handoff does not claim the replacement has finished.
+
 Track implementation status, audit findings, rollout evidence and backfill progress
 in [Linear](https://linear.app/yulegent/issue/YUL-6/finish-audit-and-deploy-ogmios-derived-historical-indexing).
 Verify those results for the exact deployed source; earlier discovery progress

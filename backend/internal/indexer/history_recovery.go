@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,12 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 )
+
+var legacyMarketTransportFailures = []string{
+	"upstream connection failed (timeout)",
+	"upstream response read failed",
+	"upstream connection failed (transport)",
+}
 
 // The source change may repair previously exhausted provider work. Retry each
 // original failure through the new source once, with ordinary bounded retry
@@ -26,9 +33,10 @@ func (e *Engine) retryHistoryFailures(ctx context.Context, tx pgx.Tx, pipeline s
 	}
 	rows, err := tx.Query(ctx, `SELECT f.job_id::text,f.queue,f.payload,COALESCE(j.last_error,'') FROM queue_failures f JOIN indexer_jobs j ON j.id=f.job_id WHERE f.resolved_at IS NULL AND j.created_at<(SELECT started_at FROM chain_history_cursor WHERE chain='cardano') AND (
  (f.payload->>'kind' IN ('policy-window','market-window') AND (j.last_error LIKE '%Kupo checkpoint%' OR j.last_error LIKE '%Kupo indexed checkpoint%')) OR
+ (f.payload->>'kind'='market-window' AND j.last_error=ANY($2::text[])) OR
  (f.payload->>'kind'='sync-asset' AND EXISTS(SELECT FROM chain_history_assets WHERE unit=f.payload->>'unit')) OR
  (f.payload->>'kind' IN ('scan-output','spend-tx') AND EXISTS(SELECT FROM chain_history_outputs WHERE outref=(f.payload->'match'->>'transaction_id')||'#'||(f.payload->'match'->>'output_index')))
- ) AND COALESCE(f.payload->>'source','')<>'ogmios' AND (($1='chain' AND f.queue IN ('chain-indexer-policy','chain-indexer-asset')) OR ($1='market' AND f.queue IN ('market-indexer','market-indexer-item'))) ORDER BY f.failed_at LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, pipeline)
+ ) AND COALESCE(f.payload->>'source','')<>'ogmios' AND (($1='chain' AND f.queue IN ('chain-indexer-policy','chain-indexer-asset')) OR ($1='market' AND f.queue IN ('market-indexer','market-indexer-item'))) ORDER BY f.failed_at LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, pipeline, legacyMarketTransportFailures)
 	if err != nil {
 		return err
 	}
@@ -67,7 +75,7 @@ func (e *Engine) retryHistoryFailures(ctx context.Context, tx pgx.Tx, pipeline s
 				continue
 			}
 		case "policy-window", "market-window":
-			if !strings.Contains(c.message, "Kupo checkpoint") && !strings.Contains(c.message, "Kupo indexed checkpoint") {
+			if !strings.Contains(c.message, "Kupo checkpoint") && !strings.Contains(c.message, "Kupo indexed checkpoint") && !(w.Kind == "market-window" && slices.Contains(legacyMarketTransportFailures, c.message)) {
 				continue
 			}
 		case "scan-output", "spend-tx":

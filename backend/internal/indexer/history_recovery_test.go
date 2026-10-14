@@ -88,3 +88,84 @@ func TestHistoryMarketFailureHandoffIsBoundedAndUsesLocalSpendEvidence(t *testin
 		t.Fatal(jobs, unresolved, err)
 	}
 }
+
+func TestHistoryMarketTransportHandoffDoesNotResetNewFailures(t *testing.T) {
+	e := integrationEngine(t)
+	e.Provider.Config.HistorySource = "ogmios"
+	ctx := context.Background()
+	address := historyAddress(t, "1")
+	e.Venues = []Venue{{"jpg-v3", address}}
+	cases := []struct {
+		kind, source, message, name string
+		recent                      bool
+		want                        bool
+	}{
+		{"market-window", "", "upstream connection failed (timeout)", "market-indexer", false, true},
+		{"market-window", "", "upstream response read failed", "market-indexer", false, true},
+		{"market-window", "", "upstream connection failed (transport)", "market-indexer", false, true},
+		{"market-window", "ogmios", "upstream connection failed (timeout)", "market-indexer", false, false},
+		{"market-window", "", "upstream connection failed (timeout)", "market-indexer", true, false},
+		{"market-window", "", "invalid datum", "market-indexer", false, false},
+		{"policy-window", "", "upstream connection failed (timeout)", "chain-indexer-policy", false, false},
+		{"market-window", "", "upstream connection failed (timeout)", "unrelated", false, false},
+	}
+	for i, c := range cases {
+		id := fmt.Sprintf("%08x-2222-4222-8222-222222222222", i+1)
+		w := Work{Kind: c.kind, Source: c.source, Address: address, Venue: "jpg-v3", Stream: "created"}
+		if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO indexer_jobs(id,queue,payload,created_at,finished_at,last_error,recovery_attempt) VALUES($1,$2,$3::jsonb,CASE WHEN $4 THEN now()+interval '1 hour' ELSE now()-interval '1 hour' END,now(),$5,3)`, id, c.name, store.JSON(w), c.recent, c.message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO queue_failures(job_id,queue,payload,parked_at) SELECT id,queue,payload,now() FROM indexer_jobs`); err != nil {
+		t.Fatal(err)
+	}
+	// No first cursor means no source handoff, even when old work was parked.
+	if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return e.retryHistoryFailures(ctx, tx, "market") }); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE idempotency_key LIKE 'history-source-retry:%'`).Scan(&before); err != nil || before != 0 {
+		t.Fatal("handoff before history existed", before, err)
+	}
+	seedHistoryCursor(t, e, 5000)
+	for _, pipeline := range []string{"chain", "market", "market"} {
+		if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return e.retryHistoryFailures(ctx, tx, pipeline) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, c := range cases {
+		id := fmt.Sprintf("%08x-2222-4222-8222-222222222222", i+1)
+		var resolved bool
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT resolved_at IS NOT NULL FROM queue_failures WHERE job_id=$1`, id).Scan(&resolved); err != nil || resolved != c.want {
+			t.Fatalf("case%d resolved=%v want=%v err=%v", i, resolved, c.want, err)
+		}
+	}
+	var handoffs int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE idempotency_key LIKE 'history-source-retry:%'`).Scan(&handoffs); err != nil || handoffs != 3 {
+		t.Fatal(handoffs, err)
+	}
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano',$1,'{"createdSlot":1,"createdSpan":1000}')`, address); err != nil {
+		t.Fatal(err)
+	}
+	e.Provider.Config.OgmiosURL = "https://ogmios.fixture"
+	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "ogmios.fixture" {
+			t.Errorf("handoff queried old provider: %s", r.URL.Host)
+		}
+		return upstreamJSON(store.Document{"result": store.Document{"slot": 5000 + StabilitySlots}}), nil
+	}), 5000)}
+	for i := 0; i < 3; i++ {
+		j, err := e.Queue.Claim(ctx, "market-indexer")
+		if err != nil || j == nil {
+			t.Fatal(j, err)
+		}
+		if err = e.Process(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Completing those handoffs proves local processing, never a reset of exhausted Ogmios work.
+	var completed int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE idempotency_key LIKE 'history-source-retry:%' AND finished_at IS NOT NULL`).Scan(&completed); err != nil || completed != 3 {
+		t.Fatal(completed, err)
+	}
+}
