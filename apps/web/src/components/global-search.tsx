@@ -70,7 +70,7 @@ export function GlobalSearch({
   return (
     <div ref={rootRef} className={className}>
       <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white" aria-hidden="true" />
         <input
           type="search"
           data-testid="global-search"
