@@ -27,6 +27,7 @@ WARNINGS = [
     'Offline proposal only: no policy, dashboard, channel, telemetry package, or workload has been created or changed.',
     'Every policy is disabled and has no notification channels; operational alert delivery is unverified.',
     'Thresholds and 5m/15m windows are provisional; calibrate against measured baseline and ingestion delay before activation.',
+    'Lease-error and APF-rejection policies require a positive 5m rate for a further 5m; isolated errors may not fire these sustained-error alerts.',
     'API_SERVER and SYSTEM metric collection, metric descriptors, labels, and recent samples must be verified before use.',
     'Lease latency/error metrics cover all matching cluster requests; operator identity, Lease namespace/name, client timeout and network cause are unavailable.',
     'Absent series are unknown, never zero or proof of health. Absence signals are coverage gaps, not proof of a platform fault.',
@@ -129,9 +130,9 @@ def render(project, location, cluster):
         'missing_metric_coverage': ' or '.join(absent_queries.values()),
     }
     policy_specs = (
-        ('lease_errors', 'Lease API 429 or 5xx responses', queries['lease_error_rate']+' > 0', '300s'),
+        ('lease_errors', 'Sustained Lease API 429 or 5xx responses', queries['lease_error_rate']+' > 0', '300s'),
         ('lease_latency', 'Lease API p99 above 1 second', queries['lease_p99_seconds']+' > 1', '300s'),
-        ('flow_control_rejections', 'API flow control rejections', queries['flow_control_rejection_rate']+' > 0', '300s'),
+        ('flow_control_rejections', 'Sustained API flow control rejections', queries['flow_control_rejection_rate']+' > 0', '300s'),
         ('operator_restarts', 'Operator container restart', queries['operator_restart_increase']+' > 0', '0s'),
         ('metric_coverage', 'Required metric coverage absent for 15 minutes', queries['missing_metric_coverage'], '0s'),
     )

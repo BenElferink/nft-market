@@ -147,6 +147,8 @@ def build_plan(cluster_snapshot, *, project, region, cluster_name,
     logging = _components(cluster_snapshot, 'loggingConfig', LOGGING_COMPONENTS)
     if 'SYSTEM_COMPONENTS' not in monitoring:
         raise ValueError('Control plane metrics require existing SYSTEM_COMPONENTS monitoring; authorize that prerequisite separately')
+    if 'SYSTEM_COMPONENTS' not in logging:
+        raise ValueError('Control plane logs require existing SYSTEM_COMPONENTS logging; authorize that prerequisite separately')
     before = _view(monitoring, logging)
     after = _view(sorted(set(monitoring) | set(CONTROL_PLANE)), sorted(set(logging) | set(CONTROL_PLANE)))
     managed = cluster_snapshot.get('monitoringConfig', {}).get('managedPrometheusConfig')

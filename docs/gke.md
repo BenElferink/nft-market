@@ -220,9 +220,11 @@ log sinks, exclusions, destinations, retention settings and access controls.
 Cluster update flags replace component lists, so copying a minimal example can
 silently disable unrelated collection. Review the full union in the generated
 proposal; unknown component values or missing configuration require review
-rather than a guessed replacement. Preserve an explicit before snapshot for
-rollback. Generated configuration is a proposal, not evidence of successful
-collection or a GKE-validated alert policy. The JSON contains complete component
+rather than a guessed replacement. System metrics and system logging must already
+be enabled; missing either prerequisite blocks the proposal and requires separate
+authorization. Preserve an explicit before snapshot for rollback. Generated
+configuration is a proposal, not evidence of successful collection or a
+GKE-validated alert policy. The JSON contains complete component
 lists in `before`/`after`, proposed argument arrays in `enable_argv`/`rollback_argv`
 and disabled policies/queries in `observability`. Review arrays as arguments;
 they are never executed by the planning command. If `change_required` is false,
@@ -318,7 +320,13 @@ Enabling collection cannot recover earlier missing metrics or logs.
 Before enabling any alert, query the generated expressions over a representative
 interval, check syntax, nonempty values, labels, request volume, expected
 thresholds and missing-data behavior. The generated disabled policies are review
-artifacts. Creating/enabling policies and selecting notification channels are
+artifacts. The provisional Lease error and API flow-control rejection policies
+require a positive five-minute rate throughout a further five-minute hold. They
+target sustained errors: an isolated error can disappear from the rate window
+before the hold completes and does not necessarily fire an alert. Use the
+investigation queries and correlated logs for individual errors; review these
+timing choices against measured incidents before activation.
+Creating/enabling policies and selecting notification channels are
 separate authorized changes; do not import the plan as an instruction to notify
 anyone. A sustained healthy test interval must include scheduled activity, not
 forced backups, renewals or restarts during a watch.

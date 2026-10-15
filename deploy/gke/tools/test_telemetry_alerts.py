@@ -121,6 +121,7 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(any('unknown, never zero' in warning for warning in bundle['warnings']))
         self.assertTrue(any('NaN' in warning for warning in bundle['warnings']))
         self.assertTrue(any('no notification channels' in warning for warning in bundle['warnings']))
+        self.assertTrue(any('isolated errors may not fire' in warning for warning in bundle['warnings']))
 
     def test_cli_renders_offline_and_rejects_invalid_inputs(self):
         script = Path(alerts.__file__)
@@ -237,10 +238,46 @@ class PromtoolIntegrationTests(unittest.TestCase):
              [{'series': restart, 'values': '5+0x16 0+0x3'}],
              [(conditions['operator_restarts'], 0)])
 
+        # Evaluate the actual rendered rules, including their hold durations.
+        # Expression-only checks cannot establish whether a short-lived positive
+        # rate remains pending long enough for an alert to fire.
+        sustained_keys = ('lease_errors', 'flow_control_rejections')
+        expected_labels = {
+            'lease_errors': {'verb': 'GET', 'code': '429'},
+            'flow_control_rejections': {'flow_schema': 'leader-election',
+                                        'priority_level': 'leader-election', 'reason': 'queue-full'},
+        }
+
+        def timing_series(values):
+            return [{'series': series, 'values': values} for series in (error_series, rejected)]
+
+        cases.append({
+            'name': 'isolated errors never complete the sustained-alert hold',
+            'interval': '1m', 'input_series': timing_series('0+0x9 1+0x15'),
+            'alert_rule_test': [{'eval_time': str(minute)+'m', 'alertname': key, 'exp_alerts': []}
+                                for minute in range(9, 21) for key in sustained_keys],
+        })
+        cases.append({
+            'name': 'sustained errors remain pending then fire after the rendered hold',
+            'interval': '1m', 'input_series': timing_series('0+0x9 1+1x15'),
+            'alert_rule_test': [{'eval_time': str(minute)+'m', 'alertname': key,
+                                 'exp_alerts': [] if minute == 14 else
+                                 [{'exp_labels': expected_labels[key]}]}
+                                for minute in (14, 15) for key in sustained_keys],
+        })
+
         # JSON is a YAML subset, accepted by promtool; no test-only dependency.
         with tempfile.TemporaryDirectory(prefix='nft-market-promql-') as directory:
+            rules = []
+            for key, policy in bundle['alert_policies'].items():
+                condition = policy['conditions'][0]['conditionPrometheusQueryLanguage']
+                self.assertEqual(condition['evaluationInterval'], '60s')
+                rules.append({'alert': key, 'expr': condition['query'], 'for': condition['duration']})
+            rule_path = Path(directory)/'rendered-rules.json'
+            rule_path.write_text(json.dumps({'groups': [{'name': 'nft_market_platform',
+                                                         'interval': '60s', 'rules': rules}]}))
             path = Path(directory)/'synthetic-tests.json'
-            path.write_text(json.dumps({'rule_files': [], 'evaluation_interval': '1m', 'tests': cases}))
+            path.write_text(json.dumps({'rule_files': [str(rule_path)], 'evaluation_interval': '1m', 'tests': cases}))
             result = subprocess.run([promtool, 'test', 'rules', str(path)],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout+'\n'+result.stderr)

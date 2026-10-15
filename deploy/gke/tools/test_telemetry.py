@@ -82,10 +82,13 @@ class TelemetryPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SYSTEM_COMPONENTS'):
             plan(obj)
 
-    def test_empty_logging_is_explicit_rollback_none(self):
-        obj = snapshot()
-        obj['loggingConfig']['componentConfig']['enableComponents'] = []
-        self.assertIn('--logging=NONE', plan(obj)['rollback_argv'])
+    def test_missing_system_logging_prerequisite_does_not_emit_invalid_update(self):
+        for components in ([], ['WORKLOADS'], ['APISERVER', 'SCHEDULER', 'CONTROLLER_MANAGER']):
+            with self.subTest(components=components):
+                obj = snapshot()
+                obj['loggingConfig']['componentConfig']['enableComponents'] = components
+                with self.assertRaisesRegex(ValueError, 'existing SYSTEM_COMPONENTS logging'):
+                    plan(obj)
 
     def test_identity_required_and_foreign_snapshot_rejected(self):
         for field in ('name', 'location', 'selfLink'):
