@@ -694,6 +694,28 @@ class OperatorResourceInstallTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), report)
         execute.assert_not_called()
 
+    def test_lease_report_forwards_previous_snapshot_and_bounds_subprocess_reads(self):
+        import operator_leases
+        previous="/tmp/operator's prior; snapshot.json"
+        query=['kubectl','--context',self.a.context,'get','leases.coordination.k8s.io']
+        def collect(a, read):
+            self.assertEqual(a.context,self.a.context)
+            self.assertEqual(a.previous_json,previous)
+            self.assertEqual(read(query),{'items':[]})
+            return {'readOnly':True}
+        with patch.object(operations,'verify_context') as verify, patch.object(operator_leases,'collect',side_effect=collect), patch.object(operations,'value',return_value={'items':[]}) as value, patch.object(operations,'run') as execute, patch.object(operations.sys,'argv',['operations.py','operator-lease-report','--operator-previous-snapshot',previous]), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        verify.assert_called_once()
+        value.assert_called_once_with(query,timeout=30)
+        execute.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()),{'readOnly':True})
+
+    def test_lease_report_refuses_unverified_cluster_before_collecting(self):
+        import operator_leases
+        with patch.object(operations,'verify_context',side_effect=ValueError('wrong cluster')), patch.object(operator_leases,'collect') as collect, self.assertRaisesRegex(ValueError,'wrong cluster'):
+            self.invoke('operator-lease-report')
+        collect.assert_not_called()
+
 
 class WebhookFirewallTests(unittest.TestCase):
     NETWORK = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/global/networks/aggro"

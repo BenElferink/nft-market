@@ -116,6 +116,92 @@ Autopilot initializes missing init requests when a Pod is created; changing an
 application container later does not necessarily recalculate those init requests.
 Verify the replacement Pods instead of inferring a saving from a template diff.
 
+### Operator lease failures and recovery evidence
+
+Investigate unexpected operator restarts before reducing requests. Capture
+cert-manager controller, cainjector and webhook, Barman Cloud and the
+CloudNativePG controller together: concurrent failures across independently
+scheduled operators can indicate a shared API/network interruption, but timing
+alone does not establish its cause. An exit code of 1 is not an OOM diagnosis;
+retain the termination reason, previous-container logs and incident timestamps.
+The CloudNativePG controller is included for incident correlation, although its
+resources are outside the four-component resource profile.
+
+With the expected context already selected, take a bounded read-only snapshot:
+
+```bash
+make operator-lease-report > /tmp/operator-leases-before.json
+# Later, after an observation interval; this compares locally saved identities.
+make operator-lease-report OPERATOR_PREVIOUS_SNAPSHOT=/tmp/operator-leases-before.json \
+  > /tmp/operator-leases-after.json
+```
+
+The report reads operator Deployments, ReplicaSets, Pods, metrics and Leases in
+`cert-manager` and `cnpg-system`, retaining the four pinned controller Lease
+names and reporting each expected Lease's coverage. It emits selected
+health/identity fields rather than
+complete manifests, logs, environment variables or credentials. The webhook does
+not elect a leader; check its Pod readiness alongside the elected controllers.
+Missing workloads, metrics, Lease data or timestamps are coverage gaps. A
+restart delta is meaningful only for the same Pod UID and container with a
+nondecreasing restart count. Replaced/missing Pods or reset counts require
+investigation; a fresh Pod's zero counter does not erase the previous failure.
+Holder changes require nonempty string identities in both observations;
+missing or malformed identities remain unknown, including in saved snapshots.
+Keep both snapshots and the observation interval in Linear.
+
+[`Lease.spec.renewTime` records a renewal](https://kubernetes.io/docs/concepts/architecture/leases/).
+Its age relative to the sample clock indicates renewal freshness; it is not the
+duration of a lease GET or UPDATE request. Future timestamps suggest clock skew
+or inconsistent evidence and must not become a healthy negative age. A command's
+elapsed read time includes client startup/authentication and the workstation's
+API path; it does not measure a Pod's in-cluster lease UPDATE latency. A fast
+read and a recent renewal now cannot explain an earlier timeout or rule out an
+interruption between samples. Collection start/end timestamps bound the series
+of reads; the report does not collect per-request timings. cert-manager's
+[lease duration, renewal deadline and retry period](https://cert-manager.io/docs/cli/cainjector/)
+have different meanings; inspect the actual pinned configuration and do not
+increase those timers or disable leader election to hide a recurrence.
+
+For an incident, use UTC throughout and correlate evidence over the failure
+window, including time before the first timeout and after leadership returns:
+
+- Read the affected Pod's `--previous --timestamps` container logs promptly,
+  with a bounded time range/tail, and current logs around reacquisition. Pod
+  replacement and log retention can remove the previous-container evidence.
+  Save only relevant, reviewed excerpts to Linear. Record the Pod UID, node,
+  termination time/reason, leader identity and Lease transitions. Ready now
+  establishes current readiness, not continuous availability.
+- Inspect existing GKE operations with
+  `gcloud container operations list --project ben-gcloud --location us-central1 --filter='targetLink:aggro' --format=json`.
+  Describe the matching operation to retain its exact start/end times and
+  status. Check cluster upgrade/configuration audit logs and node/system events
+  around the same interval. [GKE recreates the API server during control-plane
+  upgrades](https://docs.cloud.google.com/kubernetes-engine/docs/troubleshooting/upgrades);
+  overlap supports a disruption hypothesis but is not proof of which request
+  failed. No matching operation does not rule out API or network disruption.
+- Query existing Cloud Logging operator/system records and Cloud Monitoring
+  CPU, memory, restart and node-pressure series. Where already collected,
+  inspect [API-server latency and error metrics](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/control-plane-metrics),
+  especially `apiserver_request_duration_seconds` and
+  `apiserver_request_total`, scoped to the cluster and Lease resource/verb.
+  Compare requests from different nodes/components and distinguish timeouts,
+  throttling, authorization errors and resource pressure. Empty queries can mean
+  missing collection, retention, filters or permissions; they do not prove there
+  was no incident. Enabling logging/metric packages is a configuration change
+  and belongs in an authorized window.
+
+Require a representative observation interval with no new unexpected restarts,
+advancing renewals, Ready operator Pods and evidence of scheduled backup, WAL
+archival and certificate/webhook activity. Preserve sampling gaps and unobserved
+flows as open evidence gaps. An idle quiet interval alone does not establish
+recovery under load or make lower requests safe. While a scheduled watch is
+active, inspect already scheduled activity only; do not restart operators,
+delete Leases, change replicas/timers/networking, trigger backups/renewals or run
+restore tests. Keep resource reductions blocked until the baseline failures and
+representative coverage have been resolved in Linear. Repeated unexplained
+failures warrant a GKE support case with the correlated, secret-free evidence.
+
 ### Reviewed profile, authorized rollout and rollback
 
 A profile has `version: 1`, a descriptive `name`, and exactly four `resources`

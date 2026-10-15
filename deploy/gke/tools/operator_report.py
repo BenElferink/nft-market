@@ -148,7 +148,7 @@ def container_health(status):
     def state_view(state):
         return {kind: {field: details[field] for field in ('reason', 'exitCode', 'startedAt', 'finishedAt') if field in details}
                 for kind, details in state.items() if kind in ('waiting', 'running', 'terminated')}
-    return {'name': status.get('name'), 'ready': status.get('ready'), 'restart_count': status.get('restartCount', 0),
+    return {'name': status.get('name'), 'ready': status.get('ready'), 'restart_count': status.get('restartCount'),
             'state': state_view(status.get('state', {})), 'last_state': state_view(status.get('lastState', {})),
             'allocated_resources': status.get('allocatedResources'), 'resources': status.get('resources')}
 
@@ -184,6 +184,8 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
             container['usage_sample'] = usage.get(container['name'])
         rows.append({'namespace': key(pod)[0], 'name': meta.get('name'), 'uid': meta.get('uid'),
                      'phase': status.get('phase'), 'terminating': bool(meta.get('deletionTimestamp')),
+                     'ready': next((condition.get('status') == 'True' if condition.get('status') in ('True', 'False') else None
+                                    for condition in status.get('conditions', []) if condition.get('type') == 'Ready'), None),
                      'included_in_nonterminal_total': active,
                      'replicaset': replica_ref.get('name') if replica_ref else None,
                      'deployment': key(deployment)[1] if deployment is not None else None,
@@ -227,23 +229,24 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
             'nonterminal_effective_requests_total': total, 'workloads': desired, 'pods': rows, 'warnings': warnings}
 
 
-def collect(a, value_fn):
+def collect(a, value_fn, targets=None):
     """Only GET commands, using the caller's explicitly verified Kubernetes context."""
+    targets = TARGETS if targets is None else targets
     combined = []
     metrics = []
     unavailable = []
     if not isinstance(a.context, str) or not a.context.strip():
         raise ValueError('An explicit Kubernetes context is required')
     prefix = ['kubectl', '--context', a.context]
-    for namespace in TARGETS:
+    for namespace in targets:
         combined.extend(items(value_fn(prefix+['get', 'deployment,replicaset,pod', '-n', namespace, '-o', 'json'])))
         try:
             metrics.extend(items(value_fn(prefix+['get', '--raw', '/apis/metrics.k8s.io/v1beta1/namespaces/'+namespace+'/pods'])))
         except (RuntimeError, ValueError, KeyError):
             unavailable.append('Metrics unavailable in '+namespace)
-    workloads = [obj for obj in combined if obj.get('kind') == 'Deployment' and key(obj)[1] in TARGETS.get(key(obj)[0], ())]
+    workloads = [obj for obj in combined if obj.get('kind') == 'Deployment' and key(obj)[1] in targets.get(key(obj)[0], ())]
     deployment_keys = {key(obj) for obj in workloads}
-    target_keys = {(namespace, name) for namespace, names in TARGETS.items() for name in names}
+    target_keys = {(namespace, name) for namespace, names in targets.items() for name in names}
     replicas = [obj for obj in combined if obj.get('kind') == 'ReplicaSet' and owner(obj, 'Deployment')
                 and (key(obj)[0], owner(obj, 'Deployment')['name']) in target_keys]
     replica_keys = {key(obj) for obj in replicas}
@@ -267,7 +270,7 @@ def collect(a, value_fn):
     report['context'] = a.context
     report['bursting_evidence'] = bursting
     report['warnings'].extend(unavailable)
-    missing = sorted(namespace+'/'+name for namespace, names in TARGETS.items() for name in names
+    missing = sorted(namespace+'/'+name for namespace, names in targets.items() for name in names
                      if (namespace, name) not in deployment_keys)
     if missing:
         report['warnings'].append('Target Deployments missing: '+', '.join(missing))

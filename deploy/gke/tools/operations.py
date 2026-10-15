@@ -550,8 +550,9 @@ def install_operators(a, profile, include_cnpg=False):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
     parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
+    parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
@@ -577,6 +578,10 @@ def main():
         import operator_report
         verify_context(a)
         print(json.dumps(operator_report.collect(a,value),indent=2))
+    elif c=='operator-lease-report':
+        import operator_leases
+        verify_context(a)
+        print(json.dumps(operator_leases.collect(a,lambda argv: value(argv,timeout=30)),indent=2))
     elif c in ['deploy-infra','deploy-operators']:
         import replay
         profile=operator_resources.load_profile(a.operator_resource_profile)
