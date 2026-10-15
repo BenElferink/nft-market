@@ -556,6 +556,9 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 			break
 		}
 	}
+	// The authenticated pull is fully buffered. Release provider capacity before
+	// waiting for the commit fence or projecting its ledger effects.
+	s.Close()
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var current int64
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {

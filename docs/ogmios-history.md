@@ -52,12 +52,18 @@ query still reads and authenticates its exact current slot, hash and watch set.
 No successful intersection is cached. A failed connection or intersection is
 discarded; five seconds of idle time releases the proof socket, and shutdown
 closes it. A later query opens a fresh socket and proves its exact point again.
-Discovery uses its own chain-sync
-connection. Rejected WebSocket handshakes report only the HTTP status code,
+Discovery and metadata repair use their own chain-sync connection, released
+after the final authenticated response before database commit or projection
+waits. Rejected WebSocket handshakes report only the HTTP status code,
 without upstream response bodies, URLs or credentials.
 An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
 client; waiting work can cancel. Public operations retain their eight-operation
 admission bound while waiting, and canceled waits spend no upstream call quota.
+Internal network-identity verification (including startup and `chain-check`)
+allows at most three WebSocket admission attempts on HTTP429, using that same
+cooldown and the caller's deadline. Public verification keeps one attempt.
+Other upgrade failures and invalid chain identity proofs are never retried or
+cached as successful. Exhausted admission remains a visible provider failure.
 Recurring kicks reuse any active discovery
 job. Cursor commits and successor scheduling share the same advisory lock,
 so previously duplicated discovery chains drain through fenced processing

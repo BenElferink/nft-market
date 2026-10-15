@@ -492,7 +492,7 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 	if len(points) == 0 || points[0].Slot <= 0 || !cardano.Hash.MatchString(points[0].Hash) {
 		return errors.New("Kupo identity proof unavailable; retry after provider synchronization")
 	}
-	s, e := c.Connect(ctx)
+	s, e := c.connectIdentity(ctx)
 	if e != nil {
 		return e
 	}
@@ -507,6 +507,24 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 	}
 	c.verifiedAt = time.Now()
 	return nil
+}
+
+// Internal startup/operator checks can wait through transient provider admission
+// pressure. Connect enforces the shared 30-second cooldown before each retry;
+// public requests retain their existing single-attempt, bounded work behavior.
+// Only an HTTP429 upgrade is retried, never a failed chain identity proof.
+func (c *Client) connectIdentity(ctx context.Context) (*Session, error) {
+	attempts := 3
+	if ctx.Value(publicWorkKey{}) != nil {
+		attempts = 1
+	}
+	for attempt := 1; ; attempt++ {
+		s, err := c.Connect(ctx)
+		var status HTTPError
+		if !errors.As(err, &status) || status.Status != http.StatusTooManyRequests || attempt == attempts {
+			return s, err
+		}
+	}
 }
 func (c *Client) UTxOs(ctx context.Context, pattern string, unit string) ([]cardano.UTxO, error) {
 	return c.utxos(ctx, pattern, unit, true)

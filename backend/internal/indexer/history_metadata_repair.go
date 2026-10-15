@@ -141,6 +141,7 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 		return err
 	}
 	if saved.State == "projecting" {
+		s.Close()
 		return e.projectMetadataRepair(ctx, j, saved)
 	}
 	height, slot, hash := saved.Height, saved.Slot, saved.Hash
@@ -224,6 +225,9 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 	if len(blocks) == 0 && !reached {
 		return errors.New("metadata repair made no bounded progress")
 	}
+	// No further chain responses are needed; the checkpoint/lease fences below
+	// protect the buffered batch without retaining an unused provider socket.
+	s.Close()
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err
