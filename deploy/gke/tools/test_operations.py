@@ -488,6 +488,213 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(plan["operatorPins"], {"cnpg": "1.30.1", "barman": "0.15.1", "certManager": "1.21.2"})
 
 
+class OperatorResourceInstallTests(unittest.TestCase):
+    def setUp(self):
+        OperatorTests.setUp(self)
+        from test_operator_resources import live_barman_fixture
+        self.deployment_read = patch.object(operations, 'existing_barman_deployment', return_value=live_barman_fixture())
+        self.read = self.deployment_read.start()
+        self.addCleanup(self.deployment_read.stop)
+
+    invoke=OperatorTests.invoke
+    def test_profile_validation_precedes_context_reads_and_mutations(self):
+        for command in ['deploy-infra', 'deploy-operators']:
+            with self.subTest(command=command), patch.object(operations, 'verify_context') as verify, patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke(command, '--operator-resource-profile', '/missing/profile.json')
+            verify.assert_not_called()
+            execute.assert_not_called()
+
+    def test_pinned_manifest_shape_is_validated_before_any_mutation(self):
+        import replay
+        for manifest in [{'kind': 'List', 'items': []}, {'unexpected': 'shape'}]:
+            with self.subTest(manifest=manifest), patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=manifest), patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke('deploy-operators')
+            execute.assert_not_called()
+
+    def test_operator_only_rollout_persists_all_components_without_database_or_cnpg(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        profile=operator_resources.load_profile()
+        with patch.object(operations, 'verify_context') as verify, patch.object(replay, 'guard') as guard, patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()) as read, patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply:
+            self.invoke('deploy-operators')
+        verify.assert_called_once()
+        guard.assert_called_once()
+        secret.assert_not_called()
+        apply.assert_not_called()
+        self.assertEqual(read.call_args.args[0].context,self.a.context)
+        self.assertEqual(execute.call_count, 3)
+        helm, applied, rollout=execute.call_args_list
+        self.assertEqual(helm.args[0][:4], ['helm', 'upgrade', '--install', 'cert-manager'])
+        self.assertIn('--reset-values', helm.args[0])
+        self.assertEqual(helm.args[0][helm.args[0].index('--values')+1], '-')
+        self.assertEqual(json.loads(helm.kwargs['data']), operator_resources.helm_values(profile))
+        self.assertEqual(applied.args[0][-4:], ['apply', '--server-side', '-f', '-'])
+        container=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]
+        self.assertEqual(container['resources'], profile['resources']['barmanCloud'])
+        self.assertIn('deployment/barman-cloud', rollout.args[0])
+        self.assertNotIn('patch', str(execute.call_args_list))
+        self.assertNotIn('cnpg-controller-manager', str(execute.call_args_list))
+        self.assertEqual(self.read.call_args.args[0].context,self.a.context)
+
+    def test_full_infrastructure_keeps_dependency_order_and_reuses_resource_installer(self):
+        import replay
+        from test_operator_resources import barman_fixture
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()), patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply, patch.object(operations, 'ca_config') as ca:
+            self.invoke('deploy-infra')
+        calls=[call.args[0] for call in execute.call_args_list]
+        self.assertEqual(calls[0][0], 'helm')
+        self.assertTrue(calls[1][-1].endswith('/cnpg-1.30.1.yaml'))
+        self.assertIn('deployment/cnpg-controller-manager', calls[2])
+        self.assertEqual(calls[3][-4:], ['apply', '--server-side', '-f', '-'])
+        self.assertIn('deployment/barman-cloud', calls[4])
+        secret.assert_called_once()
+        apply.assert_called_once()
+        ca.assert_called_once()
+
+    def test_explicit_reviewed_profile_is_used_and_baseline_can_replace_it(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture, live_barman_fixture
+        baseline=operator_resources.load_profile()
+        reviewed=copy.deepcopy(baseline)
+        reviewed['name']='reviewed-profile'
+        for i,component in enumerate(operator_resources.COMPONENTS,1):
+            reviewed['resources'][component]['requests']['cpu']=str(i*100)+'m'
+            reviewed['resources'][component]['limits']['cpu']='1'
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'reviewed profile.json'
+            path.write_text(json.dumps(reviewed))
+            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+                self.read.return_value=live_barman_fixture(expected)
+                with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+                    self.invoke('deploy-operators',*args)
+                helm,applied,_=execute.call_args_list
+                self.assertIn('--reset-values',helm.args[0])
+                self.assertEqual(json.loads(helm.kwargs['data']),operator_resources.helm_values(expected))
+                resources=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                self.assertEqual(resources,expected['resources']['barmanCloud'])
+
+    def test_barman_omitted_limits_are_removed_by_bounded_guarded_resource_only_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        deployment=self.read.return_value
+        # This retained foreign cap is below the incoming baseline requests.
+        # Applying the incoming requests before removing it would be invalid.
+        resources=deployment['spec']['template']['spec']['containers'][0]['resources']
+        resources['requests'].update(cpu='100m',memory='128Mi')
+        resources['limits'].update(cpu='100m',memory='128Mi')
+        admitted=copy.deepcopy(resources)
+        def execute_with_resource_validation(argv, **kwargs):
+            if 'patch' in argv:
+                resource_patch=json.loads(argv[-1])
+                admitted.clear()
+                admitted.update(copy.deepcopy(resource_patch[-1]['value']))
+            elif 'apply' in argv:
+                desired=json.loads(kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                # Model foreign-owned request fields and retained limit entries:
+                # SSA cannot change the former and omission keeps the latter.
+                if admitted['requests'] != desired['requests']:
+                    raise RuntimeError('SSA resource ownership conflict')
+                limits=admitted.get('limits',{}) | desired.get('limits',{})
+                for resource,limit in limits.items():
+                    if operator_resources.quantity(limit,resource) < operator_resources.quantity(desired['requests'][resource],resource):
+                        raise RuntimeError('Request exceeds retained limit')
+                admitted.update(requests=copy.deepcopy(desired['requests']),limits=limits)
+            return result()
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=execute_with_resource_validation) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,reconciled,applied,rollout=execute.call_args_list
+        self.assertEqual(reconciled.args[0][:8], ['kubectl','--context',self.a.context,'patch',
+            'deployment/barman-cloud','-n','cnpg-system','--type=json'])
+        self.assertEqual(reconciled.kwargs['timeout'],30)
+        patch_body=json.loads(reconciled.args[0][-1])
+        self.assertEqual([entry['op'] for entry in patch_body],['test','test','test','add'])
+        self.assertEqual(patch_body[-1]['value'],operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertEqual(admitted,operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertIn('rollout',rollout.args[0])
+
+    def test_barman_reconciliation_race_fails_without_retry_or_successful_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu']='1'
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=[result(),RuntimeError('JSON patch test failed')]) as execute:
+            with self.assertRaisesRegex(RuntimeError,'JSON patch test failed'):
+                operations.install_operators(self.a,operator_resources.load_profile())
+        self.assertEqual(execute.call_count,2)
+        self.assertNotIn('apply',str(execute.call_args_list))
+        self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_barman_read_or_apply_failure_does_not_attempt_resource_patch_or_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        for failure in ('read','apply'):
+            with self.subTest(failure=failure):
+                self.read.side_effect=RuntimeError('bounded GET failed') if failure=='read' else None
+                effect=[result(),RuntimeError('SSA conflict')] if failure=='apply' else None
+                with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=effect,return_value=result()) as execute:
+                    with self.assertRaises(RuntimeError):
+                        operations.install_operators(self.a,operator_resources.load_profile())
+                self.assertEqual(execute.call_count,1 if failure=='read' else 2)
+                self.assertNotIn('patch',str(execute.call_args_list))
+                self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_fresh_barman_install_applies_profile_without_precreation_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value=None
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,applied,rollout=execute.call_args_list
+        self.assertIn('apply',applied.args[0])
+        self.assertNotIn('patch',str(execute.call_args_list))
+        self.assertEqual(json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources'],
+                         operator_resources.load_profile()['resources']['barmanCloud'])
+
+    def test_existing_barman_read_is_bounded_and_absence_differs_from_api_failure(self):
+        # Bypass only this class's installer-level mock to exercise the real GET.
+        self.deployment_read.stop()
+        from test_operator_resources import live_barman_fixture
+        for stdout,expected in [('',None), (' \n',None), (json.dumps(live_barman_fixture()),live_barman_fixture())]:
+            with self.subTest(stdout=stdout), patch.object(operations,'run',return_value=result(stdout)) as execute:
+                self.assertEqual(operations.existing_barman_deployment(self.a),expected)
+            execute.assert_called_once_with(['kubectl','--context',self.a.context,'get','deployment/barman-cloud',
+                '-n','cnpg-system','--ignore-not-found','-o','json'],timeout=30)
+        with patch.object(operations,'run',side_effect=RuntimeError('API forbidden')), self.assertRaisesRegex(RuntimeError,'API forbidden'):
+            operations.existing_barman_deployment(self.a)
+
+    def test_replay_guard_blocks_operators_before_manifest_read_or_mutation(self):
+        import replay
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard', side_effect=ValueError('active replay')), patch.object(operations, 'client_operator_manifest') as read, patch.object(operations, 'run') as execute, self.assertRaisesRegex(ValueError, 'active replay'):
+            self.invoke('deploy-operators')
+        read.assert_not_called()
+        execute.assert_not_called()
+
+    def test_client_manifest_download_is_client_only_and_accepts_json_stream(self):
+        from test_operator_resources import barman_fixture
+        fixture=barman_fixture()
+        stream='\n'.join(json.dumps(item) for item in fixture['items'])
+        with patch.object(operations,'run',return_value=result(stream)) as execute:
+            self.assertEqual(operations.client_operator_manifest(self.a),fixture)
+        renderer=execute.call_args.args[0]
+        self.assertEqual(renderer[:3],['kubectl','--context',self.a.context])
+        self.assertIn('--local',renderer)
+        self.assertIn('--type=merge',renderer)
+        self.assertEqual(renderer[renderer.index('-p')+1],'{}')
+        self.assertIn('https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.15.1/manifest.yaml',renderer)
+
+    def test_report_verifies_selected_context_and_does_not_install(self):
+        import operator_report
+        report={'readOnly': True}
+        with patch.object(operations, 'verify_context') as verify, patch.object(operator_report, 'collect', return_value=report) as collect, patch.object(operations, 'run') as execute, patch.object(operations.sys, 'argv', ['operations.py', 'operator-resource-report']), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        verify.assert_called_once()
+        self.assertEqual(collect.call_args.args[0].context, self.a.context)
+        self.assertIs(collect.call_args.args[1], operations.value)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        execute.assert_not_called()
+
+
 class WebhookFirewallTests(unittest.TestCase):
     NETWORK = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/global/networks/aggro"
     SUBNET = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/regions/us-central1/subnetworks/aggro"

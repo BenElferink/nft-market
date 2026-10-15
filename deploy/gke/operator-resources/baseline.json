@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "admitted-baseline",
+  "resources": {
+    "certManagerController": {
+      "requests": {"cpu": "500m", "memory": "2Gi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "certManagerCainjector": {
+      "requests": {"cpu": "500m", "memory": "2Gi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "certManagerWebhook": {
+      "requests": {"cpu": "500m", "memory": "2Gi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "barmanCloud": {
+      "requests": {"cpu": "500m", "memory": "2Gi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    }
+  }
+}

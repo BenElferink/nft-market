@@ -41,6 +41,14 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--replay-id')+1],'oct14recovery')
         self.assertEqual(argv[argv.index('--replay-slot')+1],'180000000')
 
+    def test_operator_targets_and_profile_paths_are_literal_arguments(self):
+        for target in ['deploy-infra', 'deploy-operators', 'operator-resource-report']:
+            filename = "/tmp/operator's reviewed; profile.json"
+            result = subprocess.run(['make', '--no-print-directory', '--dry-run', target, 'OPERATOR_RESOURCE_PROFILE=' + filename], cwd=ROOT, text=True, capture_output=True, check=True)
+            argv = shlex.split(result.stdout.strip())
+            self.assertEqual(argv[2], target)
+            self.assertEqual(argv[argv.index('--operator-resource-profile') + 1], filename)
+
 
 if __name__ == "__main__":
     unittest.main()
