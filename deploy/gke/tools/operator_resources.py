@@ -125,3 +125,31 @@ def barman_manifest(manifest, profile):
         raise ValueError('Expected the pinned Barman barman-cloud container only')
     containers[0]['resources'] = profile['resources']['barmanCloud']
     return manifest
+
+
+def barman_resource_patch(deployment, profile):
+    """Replace only resources, including limits omitted from the selected profile.
+
+    Server-side apply cannot delete omitted fields owned by another manager.
+    JSON Patch replaces the complete resource block without changing other
+    container settings. Identity/version tests make any intervening write fail.
+    """
+    desired = validate_profile(profile)['resources']['barmanCloud']
+    if not isinstance(deployment, dict):
+        raise ValueError('Expected the live cnpg-system/barman-cloud Deployment')
+    metadata = deployment.get('metadata', {})
+    if (not isinstance(metadata, dict) or deployment.get('kind') != 'Deployment' or metadata.get('name') != 'barman-cloud'
+            or metadata.get('namespace') != 'cnpg-system'
+            or any(not isinstance(metadata.get(field), str) or not metadata[field].strip()
+                   for field in ('uid', 'resourceVersion'))):
+        raise ValueError('Expected the live cnpg-system/barman-cloud Deployment with UID and resourceVersion')
+    containers = deployment.get('spec', {}).get('template', {}).get('spec', {}).get('containers')
+    if (not isinstance(containers, list) or len(containers) != 1
+            or not isinstance(containers[0], dict) or containers[0].get('name') != 'barman-cloud'):
+        raise ValueError('Expected the pinned Barman barman-cloud container only')
+    if containers[0].get('resources') == desired:
+        return []
+    return [{'op': 'test', 'path': '/metadata/uid', 'value': metadata['uid']},
+            {'op': 'test', 'path': '/metadata/resourceVersion', 'value': metadata['resourceVersion']},
+            {'op': 'test', 'path': '/spec/template/spec/containers/0/name', 'value': 'barman-cloud'},
+            {'op': 'add', 'path': '/spec/template/spec/containers/0/resources', 'value': desired}]

@@ -22,18 +22,18 @@ def container(name, cpu='100m', memory='128Mi', ephemeral='1Gi', sidecar=False):
 
 def pod(name='operator-new', phase='Running'):
     return {'kind': 'Pod', 'metadata': {'name': name, 'namespace': 'cert-manager', 'uid': name+'-uid',
-            'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'operator-rs', 'controller': True}]},
+            'ownerReferences': [{'kind': 'ReplicaSet', 'name': 'operator-rs', 'uid': 'operator-rs-uid', 'controller': True}]},
             'spec': {'containers': [container('operator')], 'nodeName': 'worker'},
             'status': {'phase': phase}}
 
 
 def replica(name='operator-rs', deployment='cert-manager'):
-    return {'kind': 'ReplicaSet', 'metadata': {'name': name, 'namespace': 'cert-manager',
-            'ownerReferences': [{'kind': 'Deployment', 'name': deployment, 'controller': True}]}}
+    return {'kind': 'ReplicaSet', 'metadata': {'name': name, 'namespace': 'cert-manager', 'uid': name+'-uid',
+            'ownerReferences': [{'kind': 'Deployment', 'name': deployment, 'uid': deployment+'-uid', 'controller': True}]}}
 
 
 def workload():
-    return {'kind': 'Deployment', 'metadata': {'name': 'cert-manager', 'namespace': 'cert-manager'},
+    return {'kind': 'Deployment', 'metadata': {'name': 'cert-manager', 'namespace': 'cert-manager', 'uid': 'cert-manager-uid'},
             'spec': {'replicas': 2, 'template': {'spec': {'containers': [container('operator', cpu='50m')]}}}}
 
 
@@ -157,6 +157,38 @@ class AccountingTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 report.build_report(value)
 
+    def test_current_deployment_requires_both_controller_uids(self):
+        for link, field, value in [
+                ('pod', 'uid', None), ('pod', 'uid', ''), ('pod', 'uid', 'deleted-rs-uid'),
+                ('pod', 'controller', None), ('pod', 'controller', False), ('pod', 'controller', 'true'),
+                ('replica', 'uid', None), ('replica', 'uid', ''), ('replica', 'uid', 'deleted-deployment-uid'),
+                ('replica', 'controller', None), ('replica', 'controller', False), ('replica', 'controller', 1),
+                ('replica_object', 'uid', None), ('replica_object', 'uid', 'recreated-rs-uid'),
+                ('deployment_object', 'uid', None), ('deployment_object', 'uid', 'recreated-deployment-uid')]:
+            with self.subTest(link=link, field=field, value=value):
+                obj, rs, deployment = pod(), replica(), workload()
+                target = (obj['metadata']['ownerReferences'][0] if link == 'pod'
+                          else rs['metadata']['ownerReferences'][0] if link == 'replica'
+                          else rs['metadata'] if link == 'replica_object' else deployment['metadata'])
+                if value is None:
+                    target.pop(field)
+                else:
+                    target[field] = value
+                result = report.build_report([obj], workloads=[deployment], replicasets=[rs])
+                row = result['pods'][0]
+                self.assertIsNone(row['deployment'])
+                self.assertIsNone(row['deployment_uid'])
+                self.assertNotEqual(row['ownership_evidence'], 'verified-current-deployment')
+                # The observed Pod still consumes resources even when ownership
+                # cannot establish current workload availability.
+                self.assertEqual(result['nonterminal_effective_requests_total']['cpu_milli'], 100)
+
+    def test_verified_uid_chain_records_current_deployment_identity(self):
+        result = report.build_report([pod()], workloads=[workload()], replicasets=[replica()])
+        self.assertEqual(result['pods'][0]['ownership_evidence'], 'verified-current-deployment')
+        self.assertEqual(result['pods'][0]['deployment_uid'], 'cert-manager-uid')
+        self.assertEqual(result['workloads'][0]['uid'], 'cert-manager-uid')
+
 
 class CollectionTests(unittest.TestCase):
     def test_collect_only_gets_explicit_context_and_uses_exact_owner_chain(self):
@@ -166,6 +198,7 @@ class CollectionTests(unittest.TestCase):
         unrelated['metadata']['ownerReferences'][0]['name'] = 'unrelated-rs'
         stale = pod('old-rollout')
         stale['metadata']['ownerReferences'][0]['name'] = 'old-rs'
+        stale['metadata']['ownerReferences'][0]['uid'] = 'old-rs-uid'
         def value(argv):
             commands.append(argv)
             if 'deployment,replicaset,pod' in argv:
@@ -194,7 +227,45 @@ class CollectionTests(unittest.TestCase):
         result = report.collect(SimpleNamespace(context='x'), value)
         self.assertEqual(result['pod_count'], 1)
         self.assertEqual(result['nonterminal_effective_requests_total']['cpu_milli'], 100)
+        self.assertIsNone(result['pods'][0]['deployment'])
+        self.assertEqual(result['pods'][0]['ownership_evidence'], 'unknown-deployment-identity')
         self.assertTrue(any('Target Deployments missing' in warning for warning in result['warnings']))
+
+    def test_recreated_names_retain_resource_evidence_without_runtime_coverage(self):
+        for link in ('pod', 'replica'):
+            with self.subTest(link=link):
+                obj, rs, deployment = pod(), replica(), workload()
+                deployment['spec']['replicas'] = 1
+                target = obj if link == 'pod' else rs
+                target['metadata']['ownerReferences'][0]['uid'] = 'deleted-owner-uid'
+                def value(argv):
+                    return {'items': [deployment, rs, obj]} if ('deployment,replicaset,pod' in argv
+                            and 'cert-manager' in argv) else {'items': []}
+                result = report.collect(SimpleNamespace(context='x'), value)
+                self.assertEqual(result['pod_count'], 1)
+                self.assertEqual(result['nonterminal_effective_requests_total']['cpu_milli'], 100)
+                self.assertIsNone(result['pods'][0]['deployment'])
+                self.assertTrue(any('No nonterminal admitted Pods for cert-manager/cert-manager;'
+                                    in warning for warning in result['warnings']))
+
+    def test_noncontroller_references_cannot_select_operator_pods(self):
+        for link in ('pod', 'replica'):
+            for controller in (None, False, 'true', 1):
+                with self.subTest(link=link, controller=controller):
+                    obj, rs = pod(), replica()
+                    target = obj if link == 'pod' else rs
+                    ref = target['metadata']['ownerReferences'][0]
+                    if controller is None:
+                        ref.pop('controller')
+                    else:
+                        ref['controller'] = controller
+                    def value(argv):
+                        return {'items': [workload(), rs, obj]} if ('deployment,replicaset,pod' in argv
+                                and 'cert-manager' in argv) else {'items': []}
+                    result = report.collect(SimpleNamespace(context='x'), value)
+                    self.assertEqual(result['pod_count'], 0)
+                    self.assertTrue(any('No nonterminal admitted Pods for cert-manager/cert-manager;'
+                                        in warning for warning in result['warnings']))
 
     def test_empty_context_fails_before_read(self):
         with self.assertRaises(ValueError):

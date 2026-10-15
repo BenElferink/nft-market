@@ -520,6 +520,13 @@ def client_operator_manifest(a):
     return operator_resources.parse_manifest(rendered.stdout)
 
 
+def existing_barman_deployment(a):
+    # Missing Deployment/namespace is expected during a fresh installation.
+    # --ignore-not-found leaves forbidden, transport and other API errors fatal.
+    current=run(kc(a,'get','deployment/barman-cloud','-n','cnpg-system','--ignore-not-found','-o','json'),timeout=30).stdout
+    return json.loads(current) if current.strip() else None
+
+
 def install_operators(a, profile, include_cnpg=False):
     # Local rendering never queries discovery or creates resources.
     # Prepare and validate the upstream shape before Helm or apply can mutate.
@@ -530,6 +537,13 @@ def install_operators(a, profile, include_cnpg=False):
     if include_cnpg:
         run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
         run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
+    # Omitted limits owned by other field managers survive server-side apply.
+    # Reconcile before apply: retained low limits could reject desired requests.
+    # Change only this resource block, with atomic identity/version guards.
+    deployment=existing_barman_deployment(a)
+    resource_patch=operator_resources.barman_resource_patch(deployment,profile) if deployment is not None else []
+    if resource_patch:
+        run(kc(a,'patch','deployment/barman-cloud','-n','cnpg-system','--type=json','-p',json.dumps(resource_patch)),timeout=30)
     run(kc(a,'apply','--server-side','-f','-'),data=json.dumps(manifest))
     run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
 

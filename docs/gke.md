@@ -42,8 +42,15 @@ inputs, which also removes obsolete CPU/memory limits when returning to the
 baseline. Manual Helm customizations are not retained. Inspect `helm get values
 cert-manager -n cert-manager --kube-context gke_ben-gcloud_us-central1_aggro`
 before a rollout and encode any required additional customization in the managed
-installer before proceeding. Direct Deployment patches are overwritten on the
-next install or upgrade too.
+installer before proceeding. Before applying the Barman manifest, the installer
+reads any existing Deployment and replaces only the operator container's resource
+block when it differs from the selected profile. This explicitly removes omitted
+limits, including limits previously written by another field manager. The patch
+tests the Deployment UID, resource version and container name; a concurrent
+change aborts the operation rather than patching a replaced object or container.
+Server-side apply ownership conflicts still stop the install and require
+inspection; the installer does not force ownership of unrelated fields. Verify
+the admitted resources after every successful install or upgrade.
 
 These are four operator components. The PostgreSQL Barman instance sidecar has
 separate `ObjectStore.spec.instanceSidecarConfiguration.resources` settings;
@@ -63,7 +70,10 @@ make operator-resource-report > /tmp/operator-resources-before.json
 The report compares current Deployment templates with admitted Pods, reports
 per-container resources, effective Pod requests and current usage where Metrics
 Server is available. It includes Pod UIDs, restart/termination state, nodes and
-bursting evidence. Treat missing metrics, pending Pods, absent components and
+bursting evidence. Controller attribution requires explicit controller references
+and matching UIDs through Pod, ReplicaSet and current Deployment. Historical or
+incomplete ownership evidence cannot establish current Deployment coverage.
+Treat missing metrics, pending Pods, absent components and
 unavailable cluster evidence as coverage gaps. Templates describe desired state;
 the admitted Pod is the resource-accounting evidence. A report is neither a peak
 measurement nor a Cloud Billing export. Keep secret-free evidence, sampling
@@ -136,6 +146,8 @@ Missing workloads, metrics, Lease data or timestamps are coverage gaps. A
 restart delta is meaningful only for the same Pod UID and container with a
 nondecreasing restart count. Replaced/missing Pods or reset counts require
 investigation; a fresh Pod's zero counter does not erase the previous failure.
+Holder changes require nonempty string identities in both observations;
+missing or malformed identities remain unknown, including in saved snapshots.
 Keep both snapshots and the observation interval in Linear.
 
 [`Lease.spec.renewTime` records a renewal](https://kubernetes.io/docs/concepts/architecture/leases/).
