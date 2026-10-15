@@ -233,7 +233,6 @@ export function CollectionExplorer({
         getKey={(collection) => collection.policyId}
         estimateRowHeight={280}
         columns={{ min: 2, mid: 3, max: 4 }}
-        fill
         onEndReached={results.loadMore}
         empty={!results.loading && !results.error ? <p className="text-sm text-muted">No collections match.</p> : null}
         render={(collection) => (

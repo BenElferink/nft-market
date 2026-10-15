@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { collectionPath, openDesign } from "./design-lock";
+import { collectionPath, openDesign, SEED_SELLER_STAKE } from "./design-lock";
 
 const policy = "e".repeat(52) + "0000";
 const apiURL = `http://127.0.0.1:${process.env.PLAYWRIGHT_API_PORT ?? 43110}`;
@@ -44,7 +44,7 @@ async function noOverflow(page: Page, scroller: Locator) {
   expect(overlaps).toBe(false);
 }
 
-test("collections fill height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
+test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await openDesign(page, "/collections");
@@ -54,7 +54,7 @@ test("collections fill height settles across breakpoints, search recovery, and s
 
   for (const width of [320, 639, 640, 768, 1023, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(900);
+    await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(900);
     await stableGeometry(grid);
     await noOverflow(page, grid);
     expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(100);
@@ -76,6 +76,7 @@ test("collections fill height settles across breakpoints, search recovery, and s
   await page.setViewportSize({ width: 640, height: 720 });
   await search.fill("");
   await expect(grid).toHaveAttribute("data-total", "100");
+  await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(720);
   await stableGeometry(grid);
   await noOverflow(page, grid);
   // A new query starts at the top of its own virtual window.
@@ -209,4 +210,34 @@ test("failed continuation and failed global search offer retry without false emp
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+});
+
+test("card catalogs share a taller responsive viewport, including both wallet views", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  for (const path of ["/collections", "/", collectionPath(policy), `/wallet/cardano/${SEED_SELLER_STAKE}`]) {
+    await openDesign(page, path);
+    const grid = page.getByTestId("virtual-grid").filter({ visible: true });
+    await expect(grid).toHaveCount(1);
+    for (const viewport of [
+      { width: 320, height: 720 },
+      { width: 768, height: 900 },
+      { width: 1440, height: 900 },
+      { width: 1440, height: 480 },
+      { width: 1440, height: 1600 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(Math.min(viewport.height, 1280));
+      await noOverflow(page, grid);
+    }
+    if (path.startsWith("/wallet/")) {
+      await page.getByRole("button", { name: /unlisted/i }).click();
+      await expect(page.getByText("Held", { exact: true })).toBeVisible();
+      await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(1280);
+      await page.setViewportSize({ width: 320, height: 720 });
+      await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(720);
+      await noOverflow(page, grid);
+    }
+  }
+  expect(errors).toEqual([]);
 });

@@ -5,6 +5,24 @@ import { VirtualGrid, VirtualList } from "./virtual-grid";
 afterEach(cleanup);
 
 describe("VirtualGrid", () => {
+  it("restores a full-height catalog after empty results and preserves explicit heights", () => {
+    const props = {
+      getKey: (item: string) => item,
+      render: (item: string) => <p>{item}</p>,
+      estimateRowHeight: 80,
+      empty: <p>No results</p>,
+    };
+    const { rerender } = render(<VirtualGrid {...props} items={["first"]} />);
+    expect(screen.getByTestId("virtual-grid")).toHaveStyle({ height: "min(100dvh, 80rem)" });
+    rerender(<VirtualGrid {...props} items={[]} />);
+    expect(screen.queryByTestId("virtual-grid")).not.toBeInTheDocument();
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    rerender(<VirtualGrid {...props} items={["returned"]} />);
+    expect(screen.getByTestId("virtual-grid")).toHaveStyle({ height: "min(100dvh, 80rem)" });
+    rerender(<VirtualGrid {...props} items={["returned"]} height="240px" />);
+    expect(screen.getByTestId("virtual-grid")).toHaveStyle({ height: "240px" });
+  });
+
   it("mounts a short window of cells, not the full catalog", () => {
     const items = Array.from({ length: 200 }, (_, i) => ({ id: `${i}`, title: `Item ${i}` }));
     render(
