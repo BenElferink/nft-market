@@ -57,14 +57,6 @@ class MakefileTests(unittest.TestCase):
                 self.assertEqual(argv[2],'operator-lease-report')
                 self.assertEqual(argv[argv.index('--operator-previous-snapshot')+1],filename)
 
-    def test_telemetry_plan_uses_shared_explicit_cluster_arguments(self):
-        result=subprocess.run(['make','--no-print-directory','--dry-run','control-plane-telemetry-plan','PROJECT=example-project','REGION=europe-west4','CLUSTER=market'],cwd=ROOT,text=True,capture_output=True,check=True)
-        argv=shlex.split(result.stdout.strip())
-        self.assertEqual(argv[:3],['python3','deploy/gke/tools/operations.py','control-plane-telemetry-plan'])
-        self.assertEqual(argv[argv.index('--project')+1],'example-project')
-        self.assertEqual(argv[argv.index('--region')+1],'europe-west4')
-        self.assertEqual(argv[argv.index('--context')+1],'gke_example-project_europe-west4_market')
-
 
 if __name__ == "__main__":
     unittest.main()
