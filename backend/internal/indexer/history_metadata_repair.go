@@ -139,16 +139,16 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 	if err = e.validateMetadataRepair(ctx, e.DB.Pool, saved); err != nil {
 		return err
 	}
-	s, err := e.Provider.Connect(ctx)
+	s, closeStream, err := e.connectHistoryStream(ctx)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer closeStream()
 	if err = exactMetadataIntersection(ctx, s, saved.TargetSlot, saved.TargetHash); err != nil {
 		return err
 	}
 	if saved.State == "projecting" {
-		s.Close()
+		closeStream()
 		return e.projectMetadataRepair(ctx, j, saved)
 	}
 	height, slot, hash := saved.Height, saved.Slot, saved.Hash
@@ -234,7 +234,7 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 	}
 	// No further chain responses are needed; the checkpoint/lease fences below
 	// protect the buffered batch without retaining an unused provider socket.
-	s.Close()
+	closeStream()
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err

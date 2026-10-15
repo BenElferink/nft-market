@@ -461,11 +461,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		bootstrap = e.mintStart
 		height, slot, hash = bootstrap.Height, bootstrap.Slot, bootstrap.Hash
 	}
-	s, err := e.Provider.Connect(ctx)
+	s, closeStream, err := e.connectHistoryStream(ctx)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer closeStream()
 	var point any = "origin"
 	if height >= 0 {
 		point = map[string]any{"slot": slot, "id": hash}
@@ -558,7 +558,7 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	}
 	// The authenticated pull is fully buffered. Release provider capacity before
 	// waiting for the commit fence or projecting its ledger effects.
-	s.Close()
+	closeStream()
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var current int64
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {

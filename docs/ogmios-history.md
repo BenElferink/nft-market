@@ -52,9 +52,16 @@ query still reads and authenticates its exact current slot, hash and watch set.
 No successful intersection is cached. A failed connection or intersection is
 discarded; five seconds of idle time releases the proof socket, and shutdown
 closes it. A later query opens a fresh socket and proves its exact point again.
-Discovery and metadata repair use their own chain-sync connection, released
-after the final authenticated response before database commit or projection
-waits. Rejected WebSocket handshakes report the HTTP status code. HTTP 429
+Discovery and metadata repair share a cancellation-aware capacity gate with
+these proofs. Before opening a bounded pull, they retire the retained proof
+socket and prevent another proof from opening until that pull closes. Thus a
+single Engine does not overlap its proof and replay sockets. The socket and
+gate are released after the final authenticated response, before database
+commit or projection waits. Completed sessions close the transport immediately;
+a peer's close acknowledgement is not part of a chain proof. Operator replay
+verification also closes its checkpoint proof before checking database state.
+These bounds are per process, not an account-wide provider connection limit.
+Rejected WebSocket handshakes report the HTTP status code. HTTP 429
 also includes a fixed category for explicit connection, rate or quota rejection
 wording only when the body has a known, complete content length below 1024 bytes.
 Unknown-length, ambiguous, negated or incomplete responses stay `unspecified`.
@@ -63,7 +70,11 @@ malformed or repeated values produce zero. These diagnostics neither establish
 a provider cap nor change retry scheduling. Upstream bodies, URLs, credentials
 and raw header values are never reported; classification reads at most 1024 bytes.
 An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
-client; waiting work can cancel. Public operations retain their eight-operation
+client. Upgrade attempts are serialized and waiters recheck the cooldown before
+dialing, so one rejection prevents queued callers from retrying together. This
+gate serializes handshakes, not established sessions; it does not infer the
+provider's cap or coordinate separate Pods. Waiting work can cancel.
+Public operations retain their eight-operation
 admission bound while waiting, and canceled waits spend no upstream call quota.
 Internal network-identity verification (including startup and `chain-check`)
 allows at most three WebSocket admission attempts on HTTP429, using that same
