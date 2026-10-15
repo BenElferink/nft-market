@@ -78,9 +78,11 @@ func (e *Engine) enqueueMetadataRepair(ctx context.Context, tx pgx.Tx, current s
 		return err
 	}
 	var needed, active bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE state<>'complete'),EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND finished_at IS NULL AND id::text<>$1)`, current).Scan(&needed, &active); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE state<>'complete') AND NOT EXISTS(SELECT FROM queue_failures WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND resolved_at IS NULL),EXISTS(SELECT FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND finished_at IS NULL AND id::text<>$1)`, current).Scan(&needed, &active); err != nil {
 		return err
 	}
+	// Unresolved and parked receipts must use Queue.Recover's bounded handoff;
+	// recurring kicks cannot reset a failed repair to recovery generation zero.
 	if !needed || active {
 		return nil
 	}

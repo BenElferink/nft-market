@@ -139,7 +139,10 @@ The repair shares the discovery worker queue and its 90-second, 5000-block,
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.
 Rollbacks, cancellation, wrong intersections or changed targets commit no partial
-batch. The primary history cursor continues forward independently. Per-field
+batch. The primary history cursor continues forward independently. An unresolved or
+parked repair failure blocks recurring repair kicks; only the queue's bounded
+30-minute recovery handoff can create the next retry generation. A recurring kick
+cannot reset exhausted work to generation zero. Per-field
 slot/transaction positions let older replay fill missing images while preserving
 newer names, partial updates and unsupported verdicts; burns and absent metadata
 do not change those positions.

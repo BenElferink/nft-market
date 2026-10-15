@@ -442,3 +442,101 @@ func TestHistoryMetadataRepairBlocksCatalogCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryMetadataRepairRetriesCannotBypassDurableRecovery(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	e.Provider.Config.HistorySource = "ogmios"
+	seedHistoryCursor(t, e, 5000)
+	seedMetadataRepair(t, e, 1, 5000, strings.Repeat("e", 64))
+	schedule := func() {
+		t.Helper()
+		if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return e.enqueueMetadataRepair(ctx, tx, "") }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := func(want int) {
+		t.Helper()
+		var count int
+		if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE queue='chain-indexer-discover' AND payload->>'kind'='chain-metadata-repair' AND finished_at IS NULL`).Scan(&count); err != nil || count != want {
+			t.Fatal(count, want, err)
+		}
+	}
+	schedule()
+	active(1)
+	job, err := e.Queue.Claim(ctx, "chain-indexer-discover")
+	if err != nil || job == nil {
+		t.Fatal(job, err)
+	}
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET attempts=max_attempts WHERE id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Queue.Fail(ctx, job, errors.New("synthetic exhausted repair")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		schedule()
+	}
+	active(0)
+	if err = e.Queue.Recover(ctx, "chain-indexer-discover"); err != nil {
+		t.Fatal(err)
+	}
+	active(0)
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE queue_failures SET failed_at=now()-interval '31 minutes' WHERE job_id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Queue.Recover(ctx, "chain-indexer-discover"); err != nil {
+		t.Fatal(err)
+	}
+	active(1)
+	for i := 0; i < 8; i++ {
+		schedule()
+	}
+	active(1)
+	var generation int
+	if err = e.DB.Pool.QueryRow(ctx, `SELECT recovery_attempt FROM indexer_jobs WHERE finished_at IS NULL AND payload->>'kind'='chain-metadata-repair'`).Scan(&generation); err != nil || generation != 1 {
+		t.Fatal(generation, err)
+	}
+	retry, err := e.Queue.Claim(ctx, "chain-indexer-discover")
+	if err != nil || retry == nil {
+		t.Fatal(retry, err)
+	}
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET attempts=max_attempts,recovery_attempt=3 WHERE id=$1`, retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Queue.Fail(ctx, retry, errors.New("synthetic parked repair")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE queue_failures SET failed_at=now()-interval '31 minutes' WHERE job_id=$1`, retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Queue.Recover(ctx, "chain-indexer-discover"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		schedule()
+	}
+	active(0)
+	// The primary discoverer's failures are not metadata repair failures. A
+	// specifically resolved repair receipt releases only its own scheduling gate.
+	if _, err = e.DB.Pool.Exec(ctx, `UPDATE queue_failures SET payload='{"kind":"chain-discover"}'::jsonb WHERE job_id=$1`, retry.ID); err != nil {
+		t.Fatal(err)
+	}
+	schedule()
+	active(1)
+	for _, mode := range []string{"other-queue", "resolved"} {
+		if _, err = e.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET finished_at=now() WHERE finished_at IS NULL`); err != nil {
+			t.Fatal(err)
+		}
+		if mode == "other-queue" {
+			_, err = e.DB.Pool.Exec(ctx, `UPDATE queue_failures SET queue='market-indexer',payload='{"kind":"chain-metadata-repair"}'::jsonb WHERE job_id=$1`, retry.ID)
+		} else {
+			_, err = e.DB.Pool.Exec(ctx, `UPDATE queue_failures SET queue='chain-indexer-discover',resolved_at=now() WHERE job_id=$1`, retry.ID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		schedule()
+		active(1)
+	}
+}
