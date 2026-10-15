@@ -49,6 +49,14 @@ class MakefileTests(unittest.TestCase):
             self.assertEqual(argv[2], target)
             self.assertEqual(argv[argv.index('--operator-resource-profile') + 1], filename)
 
+    def test_operator_lease_previous_snapshot_is_a_literal_path_argument(self):
+        for filename in ["/tmp/operator's prior; snapshot.json", '/tmp/`printf injected`.json']:
+            with self.subTest(filename=filename):
+                result=subprocess.run(['make','--no-print-directory','--dry-run','operator-lease-report','OPERATOR_PREVIOUS_SNAPSHOT='+filename],cwd=ROOT,text=True,capture_output=True,check=True)
+                argv=shlex.split(result.stdout.strip())
+                self.assertEqual(argv[2],'operator-lease-report')
+                self.assertEqual(argv[argv.index('--operator-previous-snapshot')+1],filename)
+
 
 if __name__ == "__main__":
     unittest.main()
