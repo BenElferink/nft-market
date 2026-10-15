@@ -19,6 +19,7 @@ import { VenueFilter } from "@/components/venue-filter";
 import { Badge, type BadgeVariant } from "@/components/badge";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
+import { remainingViewportHeight } from "@/lib/viewport-fill-height";
 
 const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
   list: "Listed",
@@ -109,23 +110,6 @@ export function ActivityRow({
   );
 }
 
-function documentTop(el: Element): number {
-  return el.getBoundingClientRect().top + window.scrollY;
-}
-
-function remainingViewportHeight(el: HTMLElement): number {
-  const footer = document.querySelector("footer");
-  const main = el.closest("main");
-  const pad = main
-    ? Number.parseFloat(getComputedStyle(main).paddingBottom) || 0
-    : 24;
-  const top = documentTop(el);
-  const bottom = footer
-    ? documentTop(footer)
-    : window.innerHeight + window.scrollY;
-  return Math.max(MIN_HEIGHT, Math.floor(bottom - top - pad));
-}
-
 function useFeedHeight(
   frameRef: RefObject<HTMLElement | null>,
   opts: {
@@ -153,8 +137,6 @@ function useFeedHeight(
     const ro = new ResizeObserver(update);
     if (opts.matchRef?.current) ro.observe(opts.matchRef.current);
     if (frameRef.current) ro.observe(frameRef.current);
-    const footer = document.querySelector("footer");
-    if (footer) ro.observe(footer);
     if (opts.fill) ro.observe(document.body);
     window.addEventListener("resize", update);
     return () => {

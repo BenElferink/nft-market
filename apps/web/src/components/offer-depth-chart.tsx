@@ -27,10 +27,12 @@ export function OfferDepthChart({
   offers,
   floorLovelace,
   chain,
+  partial = false,
 }: {
   offers: readonly Offer[];
   floorLovelace?: string;
   chain?: ChainId;
+  partial?: boolean;
 }) {
   const clip = useId().replace(/:/g, "");
   const money = (amount: bigint | string) => formatAda(amount, chain);
@@ -95,9 +97,9 @@ export function OfferDepthChart({
         </div>
         {count > 0 ? (
           <p className="text-xs text-muted">
-            {count} bid{count === 1 ? "" : "s"}
+            {count} {partial ? "loaded " : ""}bid{count === 1 ? "" : "s"}
             {best ? ` • best ${money(best.priceLovelace)}` : ""}
-            {total ? ` • ${money(total)} total` : ""}
+            {total ? ` • ${money(total)} ${partial ? "loaded" : "total"}` : ""}
           </p>
         ) : null}
       </div>

@@ -376,7 +376,7 @@
     "/collections": {
       "get": {
         "operationId": "collections",
-        "summary": "collections",
+        "summary": "Browse all NFT collections; query and ordering apply before bounded pagination",
         "parameters": [
           {
             "in": "query",
@@ -390,6 +390,58 @@
             "name": "after",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "policy",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "locked",
+                "open"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "volume",
+                "floor",
+                "title"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500000
             }
           }
         ],
@@ -713,7 +765,7 @@
     "/collections/{chain}/{policy}/desk": {
       "get": {
         "operationId": "collectionDesk",
-        "summary": "collectionDesk",
+        "summary": "Browse collection assets or offers; query and ordering apply before bounded pagination",
         "parameters": [
           {
             "name": "chain",
@@ -743,6 +795,76 @@
             "name": "offset",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "price",
+                "name"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "aggro",
+                "jpg-v2",
+                "jpg-v3",
+                "wayup",
+                "flipr",
+                "jamonbread",
+                "crashr",
+                "tokhun",
+                "cnftio",
+                "genesishouse",
+                "tokenriot"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "assets",
+                "offers"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "traits",
+            "schema": {
+              "type": "string",
+              "description": "JSON array of up to 20 exact {trait,value} pairs; all must match. Keys/values are at most 512 UTF-8 bytes."
             }
           }
         ],
@@ -4636,6 +4758,35 @@
           },
           "hasMore": {
             "type": "boolean"
+          },
+          "hasMoreAssets": {
+            "type": "boolean"
+          },
+          "hasMoreOffers": {
+            "type": "boolean"
+          },
+          "facets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "trait": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "trait",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Whole-collection facets for view=all; independent of current query."
           }
         },
         "required": [

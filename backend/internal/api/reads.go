@@ -40,6 +40,13 @@ func (s *Server) collections(r *http.Request) (any, error) {
 	if after != "" && !cardano.Policy.MatchString(after) {
 		return nil, invalid("Invalid collection cursor.")
 	}
+	if q.Has("sort") || q.Has("q") || q.Has("policy") || q.Has("offset") || q.Has("dir") {
+		o, err := browseOptions(q, true)
+		if err != nil {
+			return nil, err
+		}
+		return s.DB.BrowseCollections(r.Context(), after, o)
+	}
 	return s.DB.Collections(r.Context(), boundedInt(q.Get("limit"), 200, 1, 500), after)
 }
 func (s *Server) collectionBatch(r *http.Request) (any, error) {
@@ -126,6 +133,13 @@ func (s *Server) desk(r *http.Request) (any, error) {
 		return nil, err
 	}
 	q := r.URL.Query()
+	if q.Has("view") || q.Has("q") || q.Has("sort") || q.Has("venue") || q.Has("traits") || q.Has("dir") {
+		o, err := browseOptions(q, false)
+		if err != nil {
+			return nil, err
+		}
+		return s.DB.BrowseDesk(r.Context(), p, o)
+	}
 	return s.DB.Desk(r.Context(), p, boundedInt(q.Get("limit"), 50, 1, 100), boundedInt(q.Get("offset"), 0, 0, 500000))
 }
 func (s *Server) mintImage(r *http.Request) (any, error) {

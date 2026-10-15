@@ -74,7 +74,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** collections */
+        /** Browse all NFT collections; query and ordering apply before bounded pagination */
         get: operations["collections"];
         put?: never;
         post?: never;
@@ -109,7 +109,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** collectionDesk */
+        /** Browse collection assets or offers; query and ordering apply before bounded pagination */
         get: operations["collectionDesk"];
         put?: never;
         post?: never;
@@ -812,6 +812,13 @@ export interface components {
             sales: components["schemas"]["Sale"][];
             latestMintImage: string;
             hasMore: boolean;
+            hasMoreAssets?: boolean;
+            hasMoreOffers?: boolean;
+            /** @description Whole-collection facets for view=all; independent of current query. */
+            facets?: {
+                trait: string;
+                values: string[];
+            }[];
         };
         AssetPage: {
             catalog: components["schemas"]["Catalog"];
@@ -1358,6 +1365,11 @@ export interface operations {
             query?: {
                 limit?: number;
                 after?: string;
+                q?: string;
+                policy?: "all" | "locked" | "open";
+                sort?: "volume" | "floor" | "title";
+                dir?: "asc" | "desc";
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -1622,6 +1634,12 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string;
+                sort?: "price" | "name";
+                dir?: "asc" | "desc";
+                venue?: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot";
+                view?: "all" | "assets" | "offers";
+                traits?: string;
             };
             header?: never;
             path: {
