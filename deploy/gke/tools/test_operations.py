@@ -489,7 +489,13 @@ class OperatorTests(unittest.TestCase):
 
 
 class OperatorResourceInstallTests(unittest.TestCase):
-    setUp=OperatorTests.setUp
+    def setUp(self):
+        OperatorTests.setUp(self)
+        from test_operator_resources import live_barman_fixture
+        self.deployment_read = patch.object(operations, 'existing_barman_deployment', return_value=live_barman_fixture())
+        self.read = self.deployment_read.start()
+        self.addCleanup(self.deployment_read.stop)
+
     invoke=OperatorTests.invoke
     def test_profile_validation_precedes_context_reads_and_mutations(self):
         for command in ['deploy-infra', 'deploy-operators']:
@@ -529,6 +535,7 @@ class OperatorResourceInstallTests(unittest.TestCase):
         self.assertIn('deployment/barman-cloud', rollout.args[0])
         self.assertNotIn('patch', str(execute.call_args_list))
         self.assertNotIn('cnpg-controller-manager', str(execute.call_args_list))
+        self.assertEqual(self.read.call_args.args[0].context,self.a.context)
 
     def test_full_infrastructure_keeps_dependency_order_and_reuses_resource_installer(self):
         import replay
@@ -548,7 +555,7 @@ class OperatorResourceInstallTests(unittest.TestCase):
     def test_explicit_reviewed_profile_is_used_and_baseline_can_replace_it(self):
         import replay
         import operator_resources
-        from test_operator_resources import barman_fixture
+        from test_operator_resources import barman_fixture, live_barman_fixture
         baseline=operator_resources.load_profile()
         reviewed=copy.deepcopy(baseline)
         reviewed['name']='reviewed-profile'
@@ -559,6 +566,7 @@ class OperatorResourceInstallTests(unittest.TestCase):
             path=Path(directory)/'reviewed profile.json'
             path.write_text(json.dumps(reviewed))
             for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+                self.read.return_value=live_barman_fixture(expected)
                 with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
                     self.invoke('deploy-operators',*args)
                 helm,applied,_=execute.call_args_list
@@ -566,6 +574,94 @@ class OperatorResourceInstallTests(unittest.TestCase):
                 self.assertEqual(json.loads(helm.kwargs['data']),operator_resources.helm_values(expected))
                 resources=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
                 self.assertEqual(resources,expected['resources']['barmanCloud'])
+
+    def test_barman_omitted_limits_are_removed_by_bounded_guarded_resource_only_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        deployment=self.read.return_value
+        # This retained foreign cap is below the incoming baseline requests.
+        # Applying the incoming requests before removing it would be invalid.
+        resources=deployment['spec']['template']['spec']['containers'][0]['resources']
+        resources['requests'].update(cpu='100m',memory='128Mi')
+        resources['limits'].update(cpu='100m',memory='128Mi')
+        admitted=copy.deepcopy(resources)
+        def execute_with_resource_validation(argv, **kwargs):
+            if 'patch' in argv:
+                resource_patch=json.loads(argv[-1])
+                admitted.clear()
+                admitted.update(copy.deepcopy(resource_patch[-1]['value']))
+            elif 'apply' in argv:
+                desired=json.loads(kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                # Model foreign-owned request fields and retained limit entries:
+                # SSA cannot change the former and omission keeps the latter.
+                if admitted['requests'] != desired['requests']:
+                    raise RuntimeError('SSA resource ownership conflict')
+                limits=admitted.get('limits',{}) | desired.get('limits',{})
+                for resource,limit in limits.items():
+                    if operator_resources.quantity(limit,resource) < operator_resources.quantity(desired['requests'][resource],resource):
+                        raise RuntimeError('Request exceeds retained limit')
+                admitted.update(requests=copy.deepcopy(desired['requests']),limits=limits)
+            return result()
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=execute_with_resource_validation) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,reconciled,applied,rollout=execute.call_args_list
+        self.assertEqual(reconciled.args[0][:8], ['kubectl','--context',self.a.context,'patch',
+            'deployment/barman-cloud','-n','cnpg-system','--type=json'])
+        self.assertEqual(reconciled.kwargs['timeout'],30)
+        patch_body=json.loads(reconciled.args[0][-1])
+        self.assertEqual([entry['op'] for entry in patch_body],['test','test','test','add'])
+        self.assertEqual(patch_body[-1]['value'],operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertEqual(admitted,operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertIn('rollout',rollout.args[0])
+
+    def test_barman_reconciliation_race_fails_without_retry_or_successful_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu']='1'
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=[result(),RuntimeError('JSON patch test failed')]) as execute:
+            with self.assertRaisesRegex(RuntimeError,'JSON patch test failed'):
+                operations.install_operators(self.a,operator_resources.load_profile())
+        self.assertEqual(execute.call_count,2)
+        self.assertNotIn('apply',str(execute.call_args_list))
+        self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_barman_read_or_apply_failure_does_not_attempt_resource_patch_or_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        for failure in ('read','apply'):
+            with self.subTest(failure=failure):
+                self.read.side_effect=RuntimeError('bounded GET failed') if failure=='read' else None
+                effect=[result(),RuntimeError('SSA conflict')] if failure=='apply' else None
+                with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=effect,return_value=result()) as execute:
+                    with self.assertRaises(RuntimeError):
+                        operations.install_operators(self.a,operator_resources.load_profile())
+                self.assertEqual(execute.call_count,1 if failure=='read' else 2)
+                self.assertNotIn('patch',str(execute.call_args_list))
+                self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_fresh_barman_install_applies_profile_without_precreation_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value=None
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,applied,rollout=execute.call_args_list
+        self.assertIn('apply',applied.args[0])
+        self.assertNotIn('patch',str(execute.call_args_list))
+        self.assertEqual(json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources'],
+                         operator_resources.load_profile()['resources']['barmanCloud'])
+
+    def test_existing_barman_read_is_bounded_and_absence_differs_from_api_failure(self):
+        # Bypass only this class's installer-level mock to exercise the real GET.
+        self.deployment_read.stop()
+        from test_operator_resources import live_barman_fixture
+        for stdout,expected in [('',None), (' \n',None), (json.dumps(live_barman_fixture()),live_barman_fixture())]:
+            with self.subTest(stdout=stdout), patch.object(operations,'run',return_value=result(stdout)) as execute:
+                self.assertEqual(operations.existing_barman_deployment(self.a),expected)
+            execute.assert_called_once_with(['kubectl','--context',self.a.context,'get','deployment/barman-cloud',
+                '-n','cnpg-system','--ignore-not-found','-o','json'],timeout=30)
+        with patch.object(operations,'run',side_effect=RuntimeError('API forbidden')), self.assertRaisesRegex(RuntimeError,'API forbidden'):
+            operations.existing_barman_deployment(self.a)
 
     def test_replay_guard_blocks_operators_before_manifest_read_or_mutation(self):
         import replay
