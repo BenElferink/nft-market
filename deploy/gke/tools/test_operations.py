@@ -357,11 +357,35 @@ class OperatorTests(unittest.TestCase):
             self.assertFalse(any(value["kind"] == "ConfigMap" for call in apply.call_args_list for value in call.args[1]))
 
     def test_migrate_waits_for_completion_and_dns_compatible_job_name(self):
-        with patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "metadata_cutover_fence") as fence, patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
             operations.migrate(arguments(version="v0.1.0-rc1"))
+        fence.assert_called_once()
         name = apply.call_args.args[1][0]["metadata"]["name"]
         self.assertRegex(name, r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
         self.assertEqual(wait.call_args.args[1], name)
+
+    def test_metadata_cutover_stops_writers_before_target_freeze(self):
+        for installed, present, expected in [({},False,False),({'005_ogmios_history':'old'},True,True),({'006_history_metadata':'new'},True,False)]:
+            deployments={'items':[{'metadata':{'name':'chain-indexer'}}] if present else []}
+            with self.subTest(installed=installed,present=present), patch.object(operations,'value',side_effect=[deployments,{'items':[{'metadata':{'name':'terminating'}}]},{'items':[]}]) as read, patch.object(operations,'migration_checksums',return_value=installed), patch.object(operations,'run',return_value=result()) as execute, patch.object(operations.time,'sleep'), contextlib.redirect_stdout(io.StringIO()):
+                operations.metadata_cutover_fence(self.a)
+                self.assertEqual(execute.call_count,1 if expected else 0)
+                if expected:
+                    self.assertIn('--replicas=0',execute.call_args.args[0])
+                    self.assertEqual(read.call_count,3)
+
+    def test_metadata_cutover_selects_actual_unlabelled_deployment(self):
+        deployment=next(d for d in operations.resources.applications(self.a) if d['metadata']['name']=='chain-indexer')
+        self.assertNotIn('labels',deployment['metadata'])
+        with patch.object(operations,'value',side_effect=[{'items':[deployment]},{'items':[]}]) as read, patch.object(operations,'migration_checksums',return_value={'005_ogmios_history':'old'}), patch.object(operations,'run',return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
+            operations.metadata_cutover_fence(self.a)
+        self.assertNotIn('-l',read.call_args_list[0].args[0])
+        self.assertIn('deployment/chain-indexer',execute.call_args.args[0])
+
+    def test_metadata_cutover_timeout_fails_closed(self):
+        with patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'chain-indexer'}}]}), patch.object(operations,'migration_checksums',return_value={'005_ogmios_history':'old'}), patch.object(operations,'run',return_value=result()), patch.object(operations.time,'monotonic',side_effect=[0,181]):
+            with self.assertRaisesRegex(ValueError,'writers did not stop'):
+                operations.metadata_cutover_fence(self.a)
 
     def test_migrate_role_readiness_timeout_never_starts_sql_job(self):
         with patch.object(operations, "ca_config"), patch.object(operations.time, "monotonic", side_effect=[0, 181]), patch.object(operations, "apply") as apply, self.assertRaises(ValueError):

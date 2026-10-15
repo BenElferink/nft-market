@@ -112,3 +112,46 @@ Track implementation status, audit findings, rollout evidence and backfill progr
 in [Linear](https://linear.app/yulegent/issue/YUL-6/finish-audit-and-deploy-ogmios-derived-historical-indexing).
 Verify those results for the exact deployed source; earlier discovery progress
 does not establish complete catalog or market history.
+
+## Metadata representation and prefix repair
+
+Metadata labels can contain raw CBOR, ordinary JSON or Ogmios detailed-schema
+constructors (`map`, `list`, `string`, `bytes`, `int`). Raw CBOR takes precedence
+when both encodings are present. JSON is converted to ledger metadatum before
+crossing the same 100 KB, 32-container, 4096-item interpreter limits. Exact integer
+and byte types are retained; ambiguous normalized keys or unsupported shapes keep
+interpretation incomplete without altering ledger supply. Empty byte strings and
+CIP-25 v2 byte asset names are valid. Byte asset keys use exact token bytes, so
+textual display aliases cannot select a different token's metadata.
+
+SQL006 repairs a prefix previously ingested with detailed JSON treated as plain
+CIP-25 objects. Before applying it, stop every old chain writer and wait for its
+pods to disappear. `make deploy` performs this fence for the managed chain
+Deployment when SQL006 is absent; independently managed writers must also be
+stopped. Do not restart an old writer after target capture. The migration freezes
+the existing history height/slot/hash/watch set in `chain_metadata_repair` and
+clears projected asset/catalog completeness. A fresh database without an existing
+history cursor needs no repair. Obtain a fresh SQL006 backup/restore proof before
+starting the new indexers; SQL005 image records are incompatible rollback targets.
+
+The repair shares the discovery worker queue and its 90-second, 5000-block,
+8 MB pull bounds, stopping after a block reaches 48 distinct minted units. Each batch authenticates the frozen
+target and its own exact resume point on one Ogmios connection, validates complete
+ancestry, and commits metadata plus its separate checkpoint under the queue lease.
+Rollbacks, cancellation, wrong intersections or changed targets commit no partial
+batch. The primary history cursor continues forward independently. Per-field
+slot/transaction positions let older replay fill missing images while preserving
+newer names, partial updates and unsupported verdicts; burns and absent metadata
+do not change those positions.
+
+Repair updates existing asset display fields only. It never replays supply,
+creates/deletes assets, rewrites output/spend evidence or changes owners, media,
+CMS content, books, sales or rollups. Source interpretation verdicts remain separate
+from the temporary completeness gate. After authenticating the exact final block,
+state changes from `scanning` to `projecting`; bounded unit-key pages rehydrate
+all retained history assets, including assets with no CIP-25 metadata and current
+CIP-68 references. Only then is state `complete` with `completed_at` populated.
+Catalog completeness still requires ordinary stable-tip coverage and failure/window
+checks. Monitor both repair and primary cursors; a finished repair does not mean
+the full mainnet history or catalog is caught up. Do not rewind either cursor or
+clear job failures to manufacture completion.

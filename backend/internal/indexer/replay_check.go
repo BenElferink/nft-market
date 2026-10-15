@@ -70,6 +70,7 @@ func replayDatabaseCheck(ctx context.Context, q store.Querier, venues []Venue, f
 		}
 	}
 	checks := []struct{ name, sql string }{
+		{"unfinished metadata repair", `SELECT count(*) FROM chain_metadata_repair WHERE state<>'complete' AND $1>0`},
 		{"unfinished historical windows", `SELECT count(*) FROM work_windows WHERE completed_at IS NULL AND start_slot<$1`},
 		{"incomplete catalog", `SELECT count(*) FROM collections WHERE chain='cardano' AND (assets_complete IS DISTINCT FROM true OR COALESCE(catalog_gap_parked,false) OR (COALESCE(policy_locked,false)=false AND COALESCE(catalog_cursor_slot,0)<$1))`},
 		{"unresolved sync failures", `SELECT count(*) FROM index_sync_failures WHERE resolved_at IS NULL AND $1>0`},

@@ -13,7 +13,6 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
-	"github.com/fxamacker/cbor/v2"
 	"golang.org/x/crypto/blake2b"
 )
 
@@ -147,27 +146,16 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 		if label == nil {
 			continue
 		}
-		if v, ok := label["json"]; ok {
-			if historyMetadataShape(v, 0) {
-				t.Metadata[key] = v
-			} else {
-				t.MetadataUnsupported = true
-			}
+		value, supported, err := historyLabelMetadata(label)
+		if err != nil {
+			return t, err
+		}
+		if !supported {
+			t.MetadataUnsupported = true
 			continue
 		}
-		if cbor := store.String(label, "cbor"); cbor != "" {
-			// Retain byte limits independently from application interpretation.
-			// Unsupported display metadata cannot reject an authenticated block.
-			bytes, e := cardano.Bytes(cbor)
-			if e != nil {
-				return t, e
-			}
-			var value any
-			if e = cardano.Decode(bytes, &value); e != nil {
-				t.MetadataUnsupported = true
-				continue
-			}
-			t.Metadata[key] = historyMetadataCBOR(value)
+		if value != nil {
+			t.Metadata[key] = value
 		}
 	}
 	return t, nil
@@ -226,56 +214,3 @@ func historyOutput(d store.Document, hash string, index uint32, b Block, network
 
 // CIP-25 v2 policy/asset map keys may be CBOR byte strings. Keep their exact
 // hex identity, while ordinary text metadata keys remain readable strings.
-func historyMetadataCBOR(v any) any {
-	switch x := v.(type) {
-	case map[any]any:
-		out := store.Document{}
-		for key, value := range x {
-			var name string
-			switch k := key.(type) {
-			case string:
-				name = k
-			case cbor.ByteString:
-				name = hex.EncodeToString([]byte(k))
-			default:
-				name = fmt.Sprint(k)
-			}
-			out[name] = historyMetadataCBOR(value)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, value := range x {
-			out[i] = historyMetadataCBOR(value)
-		}
-		return out
-	default:
-		return plutusJSON(v)
-	}
-}
-
-// Ogmios can supply the same label as decoded JSON or CBOR. Keep NFT shape
-// admission independent of that wire choice, without rejecting ledger history.
-func historyMetadataShape(value any, depth int) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		if depth >= 32 || len(v) > 4096 {
-			return false
-		}
-		for _, child := range v {
-			if !historyMetadataShape(child, depth+1) {
-				return false
-			}
-		}
-	case []any:
-		if depth >= 32 || len(v) > 4096 {
-			return false
-		}
-		for _, child := range v {
-			if !historyMetadataShape(child, depth+1) {
-				return false
-			}
-		}
-	}
-	return true
-}

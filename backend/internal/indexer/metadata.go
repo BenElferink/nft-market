@@ -72,6 +72,9 @@ func MediaURL(v any) string {
 }
 
 func mapOf(v any) store.Document {
+	if m, ok := v.(historyMetadataMap); ok {
+		return m.Values
+	}
 	if r, ok := v.(cardano.Ref); ok {
 		return store.Document{"txHash": r.TxHash, "index": int64(r.Index)}
 	}
@@ -162,7 +165,11 @@ func Metadata(v any) store.Document {
 		out["files"] = files
 	}
 	traits := []store.Document{}
-	switch rows := first(d, "attributes", "traits").(type) {
+	traitValue := first(d, "attributes", "traits")
+	if typed, ok := traitValue.(historyMetadataMap); ok {
+		traitValue = typed.Values
+	}
+	switch rows := traitValue.(type) {
 	case []any:
 		for _, row := range rows {
 			m := mapOf(row)
@@ -189,7 +196,25 @@ func Metadata(v any) store.Document {
 	}
 	return out
 }
-func lookupAsset(assets store.Document, name string) any {
+func lookupAsset(raw any, name string) any {
+	assets := mapOf(raw)
+	_, byteKeyed := raw.(historyMetadataMap)
+	if typed, ok := raw.(historyMetadataMap); ok {
+		if typed.ByteKeys[name] {
+			return assets[name]
+		}
+		// Byte keys only identify exact token bytes; textual compatibility
+		// heuristics are restricted to the actual text keys of a mixed map.
+		assets = store.Document{}
+		for k, v := range typed.Values {
+			if !typed.ByteKeys[k] {
+				assets[k] = v
+			}
+		}
+		if len(assets) == 0 {
+			return nil
+		}
+	}
 	wanted := []string{cardano.DisplayName(name, ""), name, strings.ToLower(name)}
 	for _, key := range wanted {
 		if v := assets[key]; v != nil {
@@ -209,7 +234,7 @@ func lookupAsset(assets store.Document, name string) any {
 			return v
 		}
 	}
-	if count == 1 {
+	if count == 1 && !byteKeyed {
 		return only
 	}
 	return nil
@@ -230,7 +255,7 @@ func fromLabel(label store.Document, unit string) store.Document {
 	if label == nil {
 		return store.Document{}
 	}
-	nested := Metadata(lookupAsset(mapOf(label[unit[:56]]), unit[56:]))
+	nested := Metadata(lookupAsset(label[unit[:56]], unit[56:]))
 	if store.String(nested, "image") != "" {
 		return nested
 	}
@@ -242,7 +267,7 @@ func fromLabel(label store.Document, unit string) store.Document {
 	if asset == nil {
 		return nested
 	}
-	tokenName := JoinText(lookupAsset(mapOf(label["tokens"]), unit[56:]))
+	tokenName := JoinText(lookupAsset(label["tokens"], unit[56:]))
 	if declared == "" && tokenName == "" {
 		return nested
 	}

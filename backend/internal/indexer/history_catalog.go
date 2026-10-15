@@ -89,7 +89,7 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 			return err
 		}
 		var complete bool
-		if err = tx.QueryRow(ctx, `SELECT $2::boolean AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$3 AND completed_at IS NULL)`, w.Policy, caughtUp, epoch).Scan(&complete); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT $2::boolean AND NOT EXISTS(SELECT FROM chain_metadata_repair WHERE state<>'complete') AND NOT EXISTS(SELECT FROM assets WHERE chain='cardano' AND policy_id=$1 AND complete IS DISTINCT FROM true) AND NOT EXISTS(SELECT FROM index_sync_failures WHERE chain='cardano' AND policy_id=$1 AND retryable AND resolved_at IS NULL) AND NOT EXISTS(SELECT FROM work_windows WHERE pipeline='chain' AND entity_key=$1 AND epoch=$3 AND completed_at IS NULL)`, w.Policy, caughtUp, epoch).Scan(&complete); err != nil {
 			return err
 		}
 		if lock != nil {

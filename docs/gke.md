@@ -91,7 +91,11 @@ even with identical SQL. The captured regression fixture is exercised by
 `backend`. Include the current test and its
 `backend/testdata/parity/mainnet-mary-empty-outputs.json` fixture in an isolated
 checkout of the target source before running it. A missing test or Go's
-`[no tests to run]` result does not establish compatibility.
+`[no tests to run]` result does not establish compatibility. The target must also pass
+`TestHistoryCapturedDetailedCIP25` and `TestHistoryMetadataByteAssetIdentity` with
+their current decoder tests and captured `mainnet-detailed-cip25.json` fixture;
+a matching schema cannot compensate for silently omitted metadata. An incomplete
+SQL006 repair is not a valid recovery/cutover proof.
 
 For a confirmed deep rollback, use [isolated replay recovery](indexer-recovery.md).
 Its separate start/verify/cutover commands enter maintenance, preserve the original
@@ -138,3 +142,11 @@ table. Accepted writes perform a bounded indexed expiry sweep at most once per
 minute, retaining about an hour of limiter state. Provider routes keep their lower
 route budgets. These are overload controls, not a load-tested availability SLO;
 monitor rate rejections and upstream quotas when sizing the API.
+
+SQL006 (`006_history_metadata.sql`) requires a stopped legacy chain indexer before
+its metadata repair target is captured. The deployment migrator scales that
+Deployment to zero and waits for all of its pods to exit when SQL006 is absent.
+Keep it stopped after migration until the new schema-bound restore succeeds and
+the fixed immutable image is selected. Do not manually restart a SQL005 writer or
+reuse its rollback record. See [metadata prefix repair](ogmios-history.md#metadata-representation-and-prefix-repair)
+for the separate checkpoint, completeness gate and preservation guarantees.

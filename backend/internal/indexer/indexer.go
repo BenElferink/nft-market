@@ -228,6 +228,8 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 		return e.chainStart(ctx, j)
 	case "chain-discover":
 		return e.discover(ctx, j)
+	case "chain-metadata-repair":
+		return e.repairHistoryMetadata(ctx, j)
 	case "policy-window":
 		return e.policyWindow(ctx, j, w)
 	case "sync-asset":
@@ -267,6 +269,9 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 		// Entity gaps remain visible/incomplete without starving unrelated chain
 		// discovery. A missing CIP-68 reference may become available later.
 		if err := e.enqueueDiscover(ctx, tx, "chain-discover", ""); err != nil {
+			return err
+		}
+		if err := e.enqueueMetadataRepair(ctx, tx, ""); err != nil {
 			return err
 		}
 		for shard := 0; shard < 4; shard++ {

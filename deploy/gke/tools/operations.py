@@ -231,6 +231,24 @@ def wait_public_api(a,timeout=600):
     raise ValueError('Public HTTPS API did not become ready; inspect Gateway, HTTPRoute and backend health before cutover')
 
 
+def metadata_cutover_fence(a):
+    # SQL006 freezes the old decoder's prefix. A normal rolling update would
+    # let that decoder write beyond the target after migration.
+    if '006_history_metadata.sql' not in schema_checksums(): return
+    deployments=value(kc(a,'get','deployments','-n','cardano','-o','json'))['items']
+    if not any(d.get('metadata',{}).get('name')=='chain-indexer' for d in deployments): return
+    if '006_history_metadata' in migration_checksums(a): return
+    run(kc(a,'scale','deployment/chain-indexer','-n','cardano','--replicas=0'))
+    deadline=time.monotonic()+180
+    while time.monotonic()<deadline:
+        pods=value(kc(a,'get','pods','-n','cardano','-l','app=chain-indexer','-o','json'))['items']
+        if not pods:
+            print('Legacy chain writers stopped before freezing the metadata repair target.')
+            return
+        time.sleep(2)
+    raise ValueError('Legacy chain writers did not stop; metadata migration blocked')
+
+
 def migrate(a):
     ca_config(a)
     deadline=time.monotonic()+180
@@ -241,6 +259,7 @@ def migrate(a):
             if check.returncode==0 and check.stdout.strip()=='2': break
         time.sleep(3)
     else: raise ValueError('Scoped managed database roles are not ready for baseline grants')
+    metadata_cutover_fence(a)
     name='migrate-'+a.version.replace('.','-')+'-'+str(int(time.time()))
     apply(a,[resources.migration(a,name)])
     wait_job(a,name)

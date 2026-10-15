@@ -46,6 +46,10 @@ func TestReplayCoverageRejectsIncompleteAndInconsistentState(t *testing.T) {
 		}
 	}
 	check("")
+	exec(`INSERT INTO chain_metadata_repair(chain,target_height,target_slot,target_hash,watch_hash,state) VALUES('cardano',1,5000,$1,'watch','projecting')`, strings.Repeat("a", 64))
+	check("unfinished metadata repair")
+	exec(`UPDATE chain_metadata_repair SET state='complete'`)
+	check("")
 	exec(`UPDATE discover_addresses SET body='{"createdSlot":5000,"spentSlot":4999}'`)
 	check("venue")
 	exec(`UPDATE discover_addresses SET body='{"createdSlot":5000,"spentSlot":5000}'`)

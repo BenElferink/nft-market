@@ -148,7 +148,7 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 		watch[v.Address] = true
 	}
 	changed := map[string]bool{}
-	for _, raw := range b.Transactions {
+	for ordinal, raw := range b.Transactions {
 		t, err := decodeHistoryTransaction(raw, b, e.Provider.Config.Public.Network)
 		if err != nil {
 			return err
@@ -238,15 +238,7 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 			if err = store.EnsureCollection(ctx, tx, unit[:56]); err != nil {
 				return err
 			}
-			metadata := CIP25(t.Metadata, unit)
-			if t.MetadataUnsupported {
-				metadata["complete"] = false
-			} else if len(metadata) > 0 {
-				// A later mint without replacement display evidence cannot repair
-				// a previously unsupported CIP-25 interpretation.
-				metadata["complete"] = true
-			}
-			result, updateErr := tx.Exec(ctx, `UPDATE chain_history_assets SET quantity=quantity+$2::numeric,updated_slot=$3,metadata=CASE WHEN $2::numeric>0 THEN metadata||$4::jsonb ELSE metadata END WHERE unit=$1`, unit, t.Mints[unit].String(), b.Slot, store.JSON(metadata))
+			result, updateErr := tx.Exec(ctx, `UPDATE chain_history_assets SET quantity=quantity+$2::numeric,updated_slot=$3 WHERE unit=$1`, unit, t.Mints[unit].String(), b.Slot)
 			if updateErr != nil {
 				return updateErr
 			}
@@ -254,7 +246,12 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 				if t.Mints[unit].Sign() < 0 {
 					return errors.New("burn precedes complete mint history")
 				}
-				if _, err = tx.Exec(ctx, `INSERT INTO chain_history_assets(unit,policy_id,quantity,first_slot,updated_slot,metadata) VALUES($1,$2,$3::numeric,$4,$4,$5::jsonb)`, unit, unit[:56], t.Mints[unit].String(), b.Slot, store.JSON(metadata)); err != nil {
+				if _, err = tx.Exec(ctx, `INSERT INTO chain_history_assets(unit,policy_id,quantity,first_slot,updated_slot) VALUES($1,$2,$3::numeric,$4,$4)`, unit, unit[:56], t.Mints[unit].String(), b.Slot); err != nil {
+					return err
+				}
+			}
+			if t.Mints[unit].Sign() > 0 {
+				if err = e.mergeHistoryMetadata(ctx, tx, unit, historyMintMetadata(t, unit), b.Slot, ordinal); err != nil {
 					return err
 				}
 			}
@@ -300,44 +297,40 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 }
 func referenceUnit(unit string) bool { return len(unit) >= 64 && unit[56:64] == "000643b0" }
 
-func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit string) error {
+func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit string) (store.Document, error) {
 	var quantity string
 	var first int64
 	var metadata store.Document
 	err := q.QueryRow(ctx, `SELECT quantity::text,first_slot,metadata FROM chain_history_assets WHERE unit=$1`, unit).Scan(&quantity, &first, &metadata)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if quantity == "0" {
-		_, err = q.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND unit=$1`, unit)
-		if err != nil {
-			return err
-		}
-		return e.resolveHistoryAssetFailure(ctx, q, unit)
+		return nil, nil
 	}
 	name := unit[56:]
 	if referenceUnit(unit) || strings.HasPrefix(name, "000de140") || strings.HasPrefix(name, "0014df10") || strings.HasPrefix(name, "001bc280") {
 		ref := unit[:56] + "000643b0" + unit[64:]
 		rows, err := q.Query(ctx, `SELECT body FROM chain_history_outputs WHERE spent_slot IS NULL AND units @> ARRAY[$1]::text[] LIMIT 2`, ref)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		refs := []provider.Match{}
 		for rows.Next() {
 			var m provider.Match
 			if err = rows.Scan(&m); err != nil {
 				rows.Close()
-				return err
+				return nil, err
 			}
 			refs = append(refs, m)
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(refs) == 1 && refs[0].UTxO().Quantity(ref).String() == "1" {
 			datum := refs[0].Datum
@@ -346,7 +339,7 @@ func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit 
 				if err = q.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, refs[0].DatumHash).Scan(&cbor); err == nil {
 					datum = cbor
 				} else if !errors.Is(err, pgx.ErrNoRows) {
-					return err
+					return nil, err
 				}
 			}
 			decoded, decodeErr := cardano.Datum(datum)
@@ -362,7 +355,11 @@ func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit 
 			metadata["complete"] = false
 		}
 	}
-	complete := metadata["complete"] != false
+	var gated bool
+	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE chain='cardano' AND state='scanning')`).Scan(&gated); err != nil {
+		return nil, err
+	}
+	complete := metadata["complete"] != false && !gated
 	metadata["unit"], metadata["policyId"], metadata["assetName"], metadata["quantity"] = unit, unit[:56], name, quantity
 	metadata["chain"], metadata["complete"], metadata["createdAtSlot"], metadata["fetchedAt"] = "cardano", complete, first, time.Now().UnixMilli()
 	if store.String(metadata, "name") == "" {
@@ -374,10 +371,32 @@ func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit 
 	if metadata["image"] == nil {
 		metadata["image"] = ""
 	}
+	return metadata, nil
+}
+
+func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit string) error {
+	metadata, err := e.historyAssetDocument(ctx, q, unit)
+	if err != nil {
+		return err
+	}
+	if metadata == nil {
+		// A missing ledger row is not a proof of zero supply.
+		var burned bool
+		if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_assets WHERE unit=$1 AND quantity=0)`, unit).Scan(&burned); err != nil {
+			return err
+		}
+		if !burned {
+			return nil
+		}
+		if _, err = q.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND unit=$1`, unit); err != nil {
+			return err
+		}
+		return e.resolveHistoryAssetFailure(ctx, q, unit)
+	}
 	if err = store.UpsertAsset(ctx, q, metadata); err != nil {
 		return err
 	}
-	if complete {
+	if metadata["complete"] == true {
 		return e.resolveHistoryAssetFailure(ctx, q, unit)
 	}
 	return nil
