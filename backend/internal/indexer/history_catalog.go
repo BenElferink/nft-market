@@ -27,6 +27,11 @@ func (e *Engine) historyPolicyWindow(ctx context.Context, j *queue.Job, w Work) 
 	}
 	lock := e.nativePolicyLock(ctx, w.Policy, tip)
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		// Match discovery and metadata repair before taking cursor/collection
+		// locks, so metadata and its completeness gate cannot straddle repair.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+			return err
+		}
 		var covered int64
 		if err := tx.QueryRow(ctx, `SELECT covered_slot FROM chain_history_cursor WHERE chain='cardano' FOR SHARE`).Scan(&covered); err != nil {
 			return err
@@ -112,6 +117,11 @@ func (e *Engine) syncHistoryAsset(ctx context.Context, j *queue.Job, w Work) err
 		return errors.New("invalid history asset work")
 	}
 	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+		// Keep the same fence and lock order as historyPolicyWindow: retained
+		// asset receipts must not overwrite a finished repair with stale fields.
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
+			return err
+		}
 		var covered int64
 		if err := tx.QueryRow(ctx, `SELECT covered_slot FROM chain_history_cursor WHERE chain='cardano' FOR SHARE`).Scan(&covered); err != nil {
 			return err

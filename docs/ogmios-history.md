@@ -147,6 +147,12 @@ slot/transaction positions let older replay fill missing images while preserving
 newer names, partial updates and unsupported verdicts; burns and absent metadata
 do not change those positions.
 
+History-backed catalog pages and retained asset receipts acquire the same
+transaction advisory fence as discovery and repair, before cursor or collection
+row locks. This keeps their canonical metadata reads, completeness checks and
+asset writes on one side of each repair commit; a stale catalog read cannot
+overwrite the final repaired display while reporting completeness.
+
 Repair updates existing asset display fields only. It never replays supply,
 creates/deletes assets, rewrites output/spend evidence or changes owners, media,
 CMS content, books, sales or rollups. Source interpretation verdicts remain separate
