@@ -23,6 +23,7 @@ const stake = catalog.collections[0].ownerStakeKey;
 // the captured asks. Every asset in the captured market is currently listed.
 const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
 let failures = [];
+let largeCatalog = false;
 const nft = row => row.asset.quantity === "1" && !row.asset.assetName.startsWith("000643b0");
 const listed = row => row.priceLovelace !== "0" && Boolean(row.seller);
 const missing = { catalog: { listings: [], offers: [], collections: [], sales: [] }, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
@@ -39,23 +40,47 @@ const traitListings = catalog.listings.slice(0, 2).map((row, index) => ({
 // Opt-in pagination cursor / collection for long virtual-scroll browser QA.
 // Keep the normal captured catalog unchanged for the other storefront tests.
 const scrollCursor = "d".repeat(56);
-const scrollCollections = Array.from({ length: 100 }, (_, index) => ({
+const scrollCollections = Array.from({ length: 220 }, (_, index) => ({
   ...catalog.collections[0], policyId: "e".repeat(52) + index.toString(16).padStart(4, "0"),
   title: `Scroll collection ${String(index).padStart(3, "0")}`,
   volumeLovelace: String(1000 - index),
+  policyLocked: index < 200,
 }));
 const scrollCollection = scrollCollections[0];
-const scrollListings = Array.from({ length: 50 }, (_, index) => ({
+const scrollListings = Array.from({ length: 125 }, (_, index) => ({
   ...catalog.listings[0], id: `scroll-${index}`, collectionPolicyId: scrollCollection.policyId,
   name: `Scroll asset ${String(index).padStart(3, "0")}`,
   priceLovelace: String((index + 1) * 1_000_000),
+  venue: index < 100 ? "aggro" : "tokhun",
+  traits: [{ trait: "Rank", value: index < 100 ? "Common" : "Rare" }, { trait: "__proto__", value: "Safe" }],
   asset: { ...catalog.listings[0].asset, policyId: scrollCollection.policyId,
     assetName: index.toString(16).padStart(4, "0"), unit: scrollCollection.policyId + index.toString(16).padStart(4, "0") },
 }));
-const scrollOffers = Array.from({ length: 50 }, (_, index) => ({
+const scrollOffers = Array.from({ length: 125 }, (_, index) => ({
   ...catalog.offers[0], id: `scroll-offer-${index}`, policyId: scrollCollection.policyId,
-  amountLovelace: String((index + 1) * 1_000_000),
+  amountLovelace: String((1000 - index) * 1_000_000),
+  venue: index < 100 ? "aggro" : "tokhun",
 }));
+
+const sameVenue = (value, venue) => !venue || value === venue || (["jpg-v2", "jpg-v3"].includes(value) && ["jpg-v2", "jpg-v3"].includes(venue));
+const money = (a, b) => BigInt(a ?? "0") < BigInt(b ?? "0") ? -1 : BigInt(a ?? "0") > BigInt(b ?? "0") ? 1 : 0;
+function browseCollections(rows, query) {
+  const needle = (query.get("q") ?? "").trim().toLowerCase();
+  const policy = query.get("policy") ?? "all";
+  const sign = query.get("dir") === "asc" ? 1 : -1;
+  const sort = query.get("sort") ?? "volume";
+  return rows.filter(row => (!needle || [row.title, row.description, row.policyId].some(value => value?.toLowerCase().includes(needle))) &&
+    (policy === "all" || row.policyLocked === (policy === "locked")))
+    .sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : money(sort === "floor" ? a.floorLovelace : a.volumeLovelace, sort === "floor" ? b.floorLovelace : b.volumeLovelace)) * sign || a.policyId.localeCompare(b.policyId));
+}
+function browseAssets(rows, query) {
+  const needle = (query.get("q") ?? "").trim().toLowerCase();
+  const traits = JSON.parse(query.get("traits") || "[]");
+  const sign = query.get("dir") === "desc" ? -1 : 1;
+  const sort = query.get("sort") ?? "price";
+  return rows.filter(row => sameVenue(row.venue, query.get("venue")) && (!needle || [row.name, row.venue, row.asset.unit, row.asset.assetName].some(value => value.toLowerCase().includes(needle))) && traits.every(trait => row.traits?.some(t => t.trait === trait.trait && t.value === trait.value)))
+    .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : money(a.priceLovelace, b.priceLovelace)) * sign || a.id.localeCompare(b.id));
+}
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -82,6 +107,10 @@ const server = createServer(async (req, res) => {
       failures = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === "string" && item.startsWith("/")).slice(0, 20) : [];
       return send(res, 200, { paths: failures });
     }
+    if (path === "/__fixture/browse" && req.method === "POST") {
+      largeCatalog = (await body(req)).large === true;
+      return send(res, 200, { large: largeCatalog });
+    }
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
     if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: null });
     if (path === "/home") return send(res, 200, catalog);
@@ -98,6 +127,11 @@ const server = createServer(async (req, res) => {
     if (path === "/collections" && req.method === "GET") {
       const after = url.searchParams.get("after") ?? "";
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+      if (url.searchParams.has("sort")) {
+        const rows = browseCollections(largeCatalog ? scrollCollections : catalog.collections, url.searchParams);
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return send(res, 200, rows.slice(offset, offset + limit));
+      }
       if (after === scrollCursor) return send(res, 200, scrollCollections.slice(0, limit));
       return send(res, 200, catalog.collections.filter(row => row.policyId > after).sort((a, b) => a.policyId.localeCompare(b.policyId)).slice(0, limit));
     }
@@ -110,11 +144,20 @@ const server = createServer(async (req, res) => {
       if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
-        const rows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
-        const offers = parts[2] === scrollCollection.policyId ? scrollOffers : catalog.offers.filter(row => row.policyId === parts[2]);
+        const allRows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
+        const rows = url.searchParams.has("view") ? browseAssets([...allRows], url.searchParams) : allRows;
+        const offers = (parts[2] === scrollCollection.policyId ? scrollOffers : catalog.offers.filter(row => row.policyId === parts[2])).filter(row => row.kind === "collection" && sameVenue(row.venue, url.searchParams.get("venue")));
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);
-        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit });
+        const facets = new Map();
+        for (const row of allRows) for (const trait of row.traits ?? []) {
+          if (["Collection", "Name", "Policy"].includes(trait.trait) || !trait.value) continue;
+          if (!facets.has(trait.trait)) facets.set(trait.trait, new Set());
+          facets.get(trait.trait).add(trait.value);
+        }
+        return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit,
+          hasMoreAssets: rows.length > offset + limit, hasMoreOffers: offers.length > offset + limit,
+          facets: [...facets].map(([trait, values]) => ({ trait, values: [...values].sort() })).sort((a, b) => a.trait.localeCompare(b.trait)) });
       }
       return send(res, 200, collection);
     }

@@ -1,8 +1,21 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { collectionPath, openDesign } from "./design-lock";
 
-const cursor = "d".repeat(56);
 const policy = "e".repeat(52) + "0000";
+const apiURL = `http://127.0.0.1:${process.env.PLAYWRIGHT_API_PORT ?? 43110}`;
+
+test.beforeEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/browse`, { data: { large: true } });
+});
+test.afterEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/browse`, { data: { large: false } });
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+});
+
+async function continueTo(scroller: Locator, count: number) {
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(scroller).toHaveAttribute("data-total", String(count));
+}
 
 async function stableGeometry(scroller: Locator) {
   const samples = await scroller.evaluate(async (el) => {
@@ -34,7 +47,8 @@ async function noOverflow(page: Page, scroller: Locator) {
 test("collections fill height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await openDesign(page, `/collections?after=${cursor}`);
+  await openDesign(page, "/collections");
+  await expect(page.getByRole("navigation", { name: "Collections pages" })).toHaveCount(0);
   const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
   await expect(grid).toHaveAttribute("data-total", "100");
 
@@ -48,8 +62,11 @@ test("collections fill height settles across breakpoints, search recovery, and s
 
   await grid.locator("a").first().press("PageDown");
   await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await continueTo(grid, 200);
+  await continueTo(grid, 220);
   await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(grid.getByRole("heading", { name: "Scroll collection 099", exact: true })).toBeVisible();
+  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
   await stableGeometry(grid);
   await noOverflow(page, grid);
 
@@ -61,8 +78,7 @@ test("collections fill height settles across breakpoints, search recovery, and s
   await expect(grid).toHaveAttribute("data-total", "100");
   await stableGeometry(grid);
   await noOverflow(page, grid);
-  // TanStack restores the previous offset on remount. Ensure that window is
-  // populated and actually intersects the scroller rather than requiring a reset.
+  // A new query starts at the top of its own virtual window.
   expect(await grid.evaluate((el) => {
     const frame = el.getBoundingClientRect();
     return Array.from(el.querySelectorAll("[data-index]")).some((row) => {
@@ -83,6 +99,7 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await openDesign(page, collectionPath(policy));
+  await expect(page.getByRole("navigation", { name: "Collection pages" })).toHaveCount(0);
   const grid = page.getByTestId("virtual-grid");
   await expect(grid).toHaveAttribute("data-total", "50");
   for (const width of [320, 768, 1440]) {
@@ -90,15 +107,20 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
     await stableGeometry(grid);
     await noOverflow(page, grid);
   }
+  await continueTo(grid, 100);
+  await continueTo(grid, 125);
   await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(grid.getByText("Scroll asset 049", { exact: true })).toBeVisible();
+  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
   await noOverflow(page, grid);
   await page.getByRole("tab", { name: "Offers", exact: true }).click();
   const list = page.getByTestId("virtual-list");
   await expect(list).toHaveAttribute("data-total", "50");
   expect(Number(await list.getAttribute("data-mounted"))).toBeLessThan(50);
+  await continueTo(list, 100);
+  await continueTo(list, 125);
   await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(list.locator('[data-index="49"]')).toBeVisible();
+  await expect(list.locator('[data-index="124"]')).toBeVisible();
   await stableGeometry(list);
   await noOverflow(page, list);
   await page.setViewportSize({ width: 320, height: 720 });
@@ -112,4 +134,79 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   await stableGeometry(activity);
   await noOverflow(page, activity);
   expect(errors).toEqual([]);
+});
+
+test("collection queries and policy/sort controls find results outside the initial batch", async ({ page }) => {
+  await openDesign(page, "/collections");
+  const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
+  const search = page.getByPlaceholder("Search collections", { exact: true });
+  await expect(grid).toHaveAttribute("data-total", "100");
+  await search.fill("Scroll collection 219");
+  await expect(grid).toHaveAttribute("data-total", "1");
+  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await search.fill("");
+  await page.getByTestId("collection-filters-open").click();
+  await page.getByTestId("collection-policy-filter").click();
+  await page.getByRole("option", { name: "Open", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(grid).toHaveAttribute("data-total", "20");
+  await expect(grid.getByRole("heading", { name: "Scroll collection 200", exact: true })).toBeVisible();
+  await page.getByTestId("collection-filters-open").click();
+  await page.getByTestId("collection-sort").click();
+  await page.getByRole("option", { name: "Name", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await page.getByTestId("collection-filters-open").click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(grid).toHaveAttribute("data-total", "100");
+  await expect(grid.getByRole("heading", { name: "Scroll collection 000", exact: true })).toBeVisible();
+});
+
+test("asset query, global traits, sorting and offer venue span every batch", async ({ page }) => {
+  await openDesign(page, collectionPath(policy));
+  const grid = page.getByTestId("virtual-grid");
+  const search = page.getByPlaceholder("Search assets", { exact: true });
+  await search.fill("Scroll asset 124");
+  await expect(grid).toHaveAttribute("data-total", "1");
+  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  await search.fill("");
+  await page.getByTestId("asset-filters-open").click();
+  await page.getByTestId("asset-trait-Rank").click();
+  await page.getByRole("option", { name: "Rare", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(grid).toHaveAttribute("data-total", "25");
+  await expect(grid.getByText("Scroll asset 100", { exact: true })).toBeVisible();
+  await page.getByTestId("asset-filters-open").click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByTestId("asset-sort-dir").getByRole("radio", { name: "Desc", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Offers", exact: true }).click();
+  await page.getByTestId("collection-venue-filters-open").click();
+  await page.getByTestId("venue-filter").click();
+  await page.getByRole("option", { name: "Tokhun", exact: true }).click();
+  await page.getByRole("button", { name: "Close drawer" }).click();
+  await expect(page.getByTestId("virtual-list")).toHaveAttribute("data-total", "25");
+  await noOverflow(page, page.getByTestId("virtual-list"));
+});
+
+test("failed continuation and failed global search offer retry without false empty results", async ({ page, request }) => {
+  await openDesign(page, "/collections");
+  const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/collections"] } });
+  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(page.getByRole("alert").filter({ hasText: "More results could not be loaded." })).toBeVisible();
+  await expect(grid).toHaveAttribute("data-total", "100");
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(grid).toHaveAttribute("data-total", "200");
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/collections"] } });
+  await page.getByPlaceholder("Search collections", { exact: true }).fill("219");
+  await expect(page.getByRole("alert").filter({ hasText: "Results could not be loaded." })).toBeVisible();
+  await expect(page.getByText("No collections match.")).toHaveCount(0);
+  await expect(grid).toHaveCount(0);
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
 });

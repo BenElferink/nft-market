@@ -44,6 +44,7 @@ export function VirtualGrid<T>({
   empty,
   height = GRID_HEIGHT,
   fill = false,
+  onEndReached,
 }: {
   items: T[];
   getKey: (item: T) => string;
@@ -53,6 +54,7 @@ export function VirtualGrid<T>({
   empty?: ReactNode;
   height?: string;
   fill?: boolean;
+  onEndReached?: () => void;
 }) {
   const cols = useColumnCount(columns.min, columns.mid, columns.max);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -82,6 +84,11 @@ export function VirtualGrid<T>({
       virtualizer.measureElement(node);
     }
   }, [cols, virtualizer, fillHeight]);
+
+  const lastRow = virtualizer.getVirtualItems().at(-1)?.index ?? -1;
+  useEffect(() => {
+    if (items.length > 0 && lastRow >= rows - 2) onEndReached?.();
+  }, [items.length, lastRow, rows, onEndReached]);
 
   if (items.length === 0) return <>{empty}</>;
 
@@ -133,6 +140,7 @@ export function VirtualList<T>({
   estimateRowHeight = 72,
   empty,
   height = LIST_HEIGHT,
+  onEndReached,
 }: {
   items: T[];
   getKey: (item: T) => string;
@@ -140,6 +148,7 @@ export function VirtualList<T>({
   estimateRowHeight?: number;
   empty?: ReactNode;
   height?: string;
+  onEndReached?: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
@@ -151,6 +160,11 @@ export function VirtualList<T>({
     overscan: 6,
     initialRect: VIEWPORT,
   });
+
+  const lastRow = virtualizer.getVirtualItems().at(-1)?.index ?? -1;
+  useEffect(() => {
+    if (items.length > 0 && lastRow >= items.length - 3) onEndReached?.();
+  }, [items.length, lastRow, onEndReached]);
 
   if (items.length === 0) return <>{empty}</>;
 

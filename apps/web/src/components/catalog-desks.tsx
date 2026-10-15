@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -13,6 +13,9 @@ import { VenueFilter } from "@/components/venue-filter";
 import { DeskTools, SearchField, SortDirToggle, ToolSelect } from "@/components/desk-tools";
 import { FilterButton, FilterDrawer, FilterDrawerSection } from "@/components/filter-drawer";
 import { VirtualGrid } from "@/components/virtual-grid";
+import { publicAPI } from "@/lib/public-api";
+import { useInfiniteResults } from "@/lib/use-infinite-results";
+import { InfiniteResultsStatus } from "@/components/infinite-results-status";
 import {
   ASSET_SORTS,
   COLLECTION_SORTS,
@@ -134,11 +137,13 @@ export function CollectionExplorer({
   mintImages = {},
   title = "All collections",
   description = "Search and sort the full catalog.",
+  hasMore,
 }: {
   collections: CollectionRecord[];
   mintImages?: Record<string, string>;
   title?: string;
   description?: string;
+  hasMore?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<CollectionSort>("volume");
@@ -150,14 +155,25 @@ export function CollectionExplorer({
   const activeFilters = [chain !== undefined, policy !== "all", sort !== "volume", dir !== "desc"].filter(
     Boolean,
   ).length;
+  const queryKey = JSON.stringify({ q: deferred.trim(), policy, sort, dir, chain });
+  const loadPage = useCallback(async (offset: number, signal: AbortSignal) => {
+    const query = JSON.parse(queryKey);
+    if (query.chain && query.chain !== "cardano") return { items: [], hasMore: false };
+    const rows = await publicAPI.collections({ query: { ...query, chain: undefined, limit: 101, offset }, signal });
+    return { items: rows.slice(0, 100), hasMore: rows.length > 100 };
+  }, [queryKey]);
+  const results = useInfiniteResults({ enabled: hasMore !== undefined, queryKey,
+    initialKey: JSON.stringify({ q: "", policy: "all", sort: "volume", dir: "desc", chain: undefined }),
+    initialItems: collections, initialHasMore: hasMore ?? false, pageSize: 100, loadPage,
+    getKey: (collection: CollectionRecord) => collection.policyId });
   const visible = useMemo(
     () =>
-      sortCollections(
-        filterCollections(collections, { query: deferred, policy, chain }),
+      hasMore !== undefined ? results.items : sortCollections(
+        filterCollections(results.items, { query: deferred, policy, chain }),
         sort,
         dir,
       ),
-    [collections, deferred, policy, sort, dir, chain],
+    [hasMore, results.items, deferred, policy, sort, dir, chain],
   );
 
   return (
@@ -176,7 +192,7 @@ export function CollectionExplorer({
           />
         </div>
       </div>
-      <DeskTools query={query} onQuery={setQuery} placeholder="Search collections" />
+      <DeskTools query={query} onQuery={setQuery} placeholder="Search collections" maxLength={200} />
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
@@ -210,13 +226,16 @@ export function CollectionExplorer({
           <SortDirToggle value={dir} onChange={setDir} testId="collection-sort-dir" stacked />
         </FilterDrawerSection>
       </FilterDrawer>
+      <div aria-busy={results.loading}>
       <VirtualGrid
+        key={queryKey}
         items={visible}
         getKey={(collection) => collection.policyId}
         estimateRowHeight={280}
         columns={{ min: 2, mid: 3, max: 4 }}
         fill
-        empty={<p className="text-sm text-muted">No collections match.</p>}
+        onEndReached={results.loadMore}
+        empty={!results.loading && !results.error ? <p className="text-sm text-muted">No collections match.</p> : null}
         render={(collection) => (
           <CollectionCard
             collection={collection}
@@ -225,6 +244,8 @@ export function CollectionExplorer({
           />
         )}
       />
+      </div>
+      <InfiniteResultsStatus loading={results.loading} error={results.error} retry={results.retry} />
       </section>
     </ChainFilterScope>
   );
@@ -240,6 +261,7 @@ export function AssetExplorer({
   onFiltersOpenChange,
   onActiveFiltersChange,
   filterButtonTestId = "asset-filters-open",
+  infinite,
 }: {
   listings: Listing[];
   showMigrate?: boolean;
@@ -250,6 +272,7 @@ export function AssetExplorer({
   onFiltersOpenChange?: (open: boolean) => void;
   onActiveFiltersChange?: (count: number) => void;
   filterButtonTestId?: string;
+  infinite?: { policy: string; hasMore: boolean; facets: { trait: string; values: string[] }[] };
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<AssetSort>("price");
@@ -262,10 +285,23 @@ export function AssetExplorer({
   const showVenueFilter = onVenueChange !== undefined;
   const externalFilterControl = onFiltersOpenChange !== undefined;
   const deferred = useDeferredValue(query);
-  const facets = useMemo(() => traitFacets(listings), [listings]);
+  const facets = useMemo(() => infinite?.facets ?? traitFacets(listings), [infinite?.facets, listings]);
+  const queryKey = JSON.stringify({ policy: infinite?.policy, q: deferred.trim(), sort, dir, venue, traits });
+  const loadPage = useCallback(async (offset: number, signal: AbortSignal) => {
+    const { policy, traits, ...query } = JSON.parse(queryKey);
+    const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: {
+      ...query, view: "assets", limit: 50, offset,
+      traits: JSON.stringify(Object.entries(traits).filter(([, value]) => value).map(([trait, value]) => ({ trait, value }))),
+    }, signal });
+    return { items: page.listings, hasMore: page.hasMoreAssets ?? false };
+  }, [queryKey]);
+  const results = useInfiniteResults({ enabled: infinite !== undefined, queryKey,
+    initialKey: JSON.stringify({ policy: infinite?.policy, q: "", sort: "price", dir: "asc", venue: undefined, traits: {} }),
+    initialItems: listings, initialHasMore: infinite?.hasMore ?? false, pageSize: 50, loadPage,
+    getKey: (listing: Listing) => listing.id });
   const visible = useMemo(
-    () => sortAssets(filterAssets(listings, { query: deferred, traits }), sort, dir),
-    [listings, deferred, traits, sort, dir],
+    () => infinite ? results.items : sortAssets(filterAssets(results.items, { query: deferred, traits }), sort, dir),
+    [infinite, results.items, deferred, traits, sort, dir],
   );
   const traitCount = Object.values(traits).filter(Boolean).length;
   const activeFilters = [
@@ -311,6 +347,7 @@ export function AssetExplorer({
         query={query}
         onQuery={setQuery}
         placeholder="Search assets"
+        maxLength={200}
         actions={
           externalFilterControl ? undefined : (
             <FilterButton
@@ -367,16 +404,21 @@ export function AssetExplorer({
           <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" stacked />
         </FilterDrawerSection>
       </FilterDrawer>
+      <div aria-busy={results.loading}>
       <VirtualGrid
+        key={queryKey}
         items={visible}
         getKey={(listing) => listing.id}
         estimateRowHeight={360}
         columns={{ min: 2, mid: 3, max: 4 }}
-        empty={<p className="text-sm text-muted">No assets match.</p>}
+        onEndReached={results.loadMore}
+        empty={!results.loading && !results.error ? <p className="text-sm text-muted">No assets match.</p> : null}
         render={(listing) => (
           <ListingCard listing={listing} showMigrate={showMigrate} onBuy={onBuy} />
         )}
       />
+      </div>
+      <InfiniteResultsStatus loading={results.loading} error={results.error} retry={results.retry} />
     </div>
   );
 }

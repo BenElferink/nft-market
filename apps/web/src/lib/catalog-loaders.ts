@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { connection } from "next/server";
-import { createAPIClient, type ActivityEvent, type Catalog } from "@aggro/api";
+import { createAPIClient, type ActivityEvent, type Catalog, type operations } from "@aggro/api";
 import type { ChainId, CollectionRecord } from "@aggro/types";
 import { collectionNeedsMintImage } from "@aggro/types";
 
@@ -41,9 +41,9 @@ export const loadRecentListings = cache(async (limit = 240) => {
 export const loadRecentOffers = cache(async (limit = 240) => {
   await connection(); return (await feedAPI.offers()).slice(0, limit);
 });
-export const loadCollections = cache(async (limit = 100, options: { afterPolicyId?: string; chain?: ChainId } = {}) => {
+export const loadCollections = cache(async (limit = 100, options: { afterPolicyId?: string; chain?: ChainId; sort?: "volume" | "floor" | "title"; dir?: "asc" | "desc" } = {}) => {
   await connection(); if (options.chain && options.chain !== "cardano") return [];
-  return collectionAPI.collections({ query: { limit, after: options.afterPolicyId } });
+  return collectionAPI.collections({ query: { limit, after: options.afterPolicyId, sort: options.sort, dir: options.dir } });
 });
 export const loadCollectionsByPolicyIds = cache(async (ids: readonly string[], chain?: ChainId) => {
   await connection(); if (chain && chain !== "cardano") return [];
@@ -67,7 +67,7 @@ export async function loadLatestMintImages(collections: CollectionRecord[]): Pro
   }));
   return images;
 }
-export const loadCollectionDesk = cache(async (policy: string, chain: ChainId = "cardano", page: { limit?: number; offset?: number } = {}) => {
+export const loadCollectionDesk = cache(async (policy: string, chain: ChainId = "cardano", page: operations["collectionDesk"]["parameters"]["query"] = {}) => {
   await connection(); if (chain !== "cardano") return { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false };
   return collectionAPI.collectionDesk({ path: { chain, policy }, query: page });
 });

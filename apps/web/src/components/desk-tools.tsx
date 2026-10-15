@@ -11,15 +11,18 @@ export function SearchField({
   onChange,
   placeholder,
   className = "",
+  maxLength,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   className?: string;
+  maxLength?: number;
 }) {
   return (
     <input
       type="search"
+      maxLength={maxLength}
       className={`search-field ${className}`.trim()}
       value={value}
       placeholder={placeholder}
@@ -298,15 +301,17 @@ export function DeskTools({
   onQuery,
   placeholder,
   actions,
+  maxLength,
 }: {
   query: string;
   onQuery: (value: string) => void;
   placeholder: string;
   actions?: ReactNode;
+  maxLength?: number;
 }) {
   return (
     <div className="flex items-center gap-2">
-      <SearchField value={query} onChange={onQuery} placeholder={placeholder} className="min-w-0 flex-1" />
+      <SearchField value={query} onChange={onQuery} placeholder={placeholder} maxLength={maxLength} className="min-w-0 flex-1" />
       {actions}
     </div>
   );
