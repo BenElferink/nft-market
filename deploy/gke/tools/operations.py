@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -319,23 +320,94 @@ def backup_check(a):
     raise ValueError('Backup did not finish before the operator deadline')
 
 
+def cleanup_restore(a,name,run_id,created_uid=None):
+    # Only the random, marked Cluster created by this invocation is eligible.
+    if not re.fullmatch(r'aggro-restore-[0-9]+-[a-f0-9]{8}',name) or not re.fullmatch(r'[a-f0-9]{32}',run_id) or name.rsplit('-',1)[-1]!=run_id[:8]:
+        raise ValueError('Invalid temporary restore identity')
+    deadline=time.monotonic()+180
+    def budget():
+        left=deadline-time.monotonic()
+        if left<=0: raise RuntimeError('Temporary restore cleanup timed out; inspect '+name+' and its recovery volumes')
+        return min(30,left)
+    def execute(*args,**kwargs): return run(kc(a,*args),timeout=budget(),**kwargs)
+    def read(*args): return value(kc(a,*args),timeout=budget())
+    observed=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','json').stdout.strip()
+    if observed:
+        cluster=json.loads(observed)
+        metadata=cluster['metadata']
+        if metadata.get('name')!=name or metadata.get('namespace')!='postgres' or metadata.get('labels',{}).get('aggro.pro/restore-run')!=run_id or not metadata.get('uid') or created_uid is not None and metadata['uid']!=created_uid:
+            raise ValueError('Temporary restore identity differs; refusing cleanup')
+        # If create's response was lost, the full random run marker identifies
+        # its outcome. A known created UID must match, including before GET.
+        uid=metadata['uid']
+        claims=read('get','pvc','-n','postgres','-l','cnpg.io/cluster='+name,'-o','json')['items']
+        for claim in claims:
+            if not any(owner.get('kind')=='Cluster' and owner.get('uid')==uid for owner in claim['metadata'].get('ownerReferences',[])):
+                raise ValueError('Recovery PVC ownership differs; refusing cleanup')
+            volume=claim.get('spec',{}).get('volumeName')
+            if volume:
+                pv=read('get','pv',volume,'-o','json')
+                reference=pv['spec'].get('claimRef',{})
+                if reference.get('uid')!=claim['metadata']['uid'] or reference.get('namespace')!='postgres' or pv['spec'].get('persistentVolumeReclaimPolicy')!='Delete':
+                    raise ValueError('Recovery volume ownership/reclaim policy differs; refusing cleanup')
+        # UID precondition prevents deleting a replacement with the same name.
+        options={'apiVersion':'v1','kind':'DeleteOptions','propagationPolicy':'Background','preconditions':{'uid':uid}}
+        try:
+            execute('delete','--raw','/apis/postgresql.cnpg.io/v1/namespaces/postgres/clusters/'+name,'-f','-',data=json.dumps(options))
+        except RuntimeError:
+            # A failed client response does not establish whether DELETE took
+            # effect. Continue only after observing absence or the same UID
+            # already deleting; never accept/retry deletion of a replacement.
+            after=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','json').stdout.strip()
+            if after:
+                metadata=json.loads(after)['metadata']
+                if metadata.get('uid')!=uid: raise ValueError('Temporary restore was replaced; refusing cleanup') from None
+                if not metadata.get('deletionTimestamp'): raise RuntimeError('Temporary restore deletion failed; inspect '+name) from None
+    # Observe late PV provisioning and already absent Clusters too. These reads
+    # cannot delete unrelated volumes; normal owner GC and CSI reclaim do that.
+    while True:
+        remaining=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','name').stdout.strip()
+        dependents=read('get','pods,pvc','-n','postgres','-l','cnpg.io/cluster='+name,'-o','json')['items']
+        disks=[pv for pv in read('get','pv','-o','json')['items'] if pv.get('spec',{}).get('claimRef',{}).get('namespace')=='postgres' and pv['spec']['claimRef'].get('name','').startswith(name+'-')]
+        if not remaining and not dependents and not disks: break
+        time.sleep(min(2,budget()))
+    member=f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]'
+    identity=f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com'
+    policy=value(gc(a,'iam','service-accounts','get-iam-policy',identity,'--format=json'),timeout=budget())
+    if any(binding.get('role')=='roles/iam.workloadIdentityUser' and not binding.get('condition') and member in binding.get('members',[]) for binding in policy.get('bindings',[])):
+        run(gc(a,'iam','service-accounts','remove-iam-policy-binding',identity,'--member',member,'--role','roles/iam.workloadIdentityUser','--condition=None'),timeout=budget())
+    print('Temporary restore cluster, volumes and identity binding removed: '+name)
+
+
 def restore_check(a):
     verify_context(a)
     backup=backup_check(a)
-    name='aggro-restore-'+str(int(time.time()))
-    run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]','--role','roles/iam.workloadIdentityUser'))
-    apply(a,[resources.restore(a,name)])
-    run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
-    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
-    if len(pods)!=1: raise ValueError('Restore primary missing; the recovery cluster is retained for investigation')
-    query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
-    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
-    fields=result.split('|')
-    if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed; recovery cluster retained')
-    fingerprint=restored_schema_fingerprint(a,name)
-    source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
-    apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'schemaSHA256':fingerprint,'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
-    print('Restore verified; isolated recovery cluster retained for inspection: '+name)
+    run_id=uuid.uuid4().hex
+    name='aggro-restore-'+str(int(time.time()))+'-'+run_id[:8]
+    created_uid=None
+    print('Temporary restore (automatically removed on exit): '+name,flush=True)
+    try:
+        run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]','--role','roles/iam.workloadIdentityUser'))
+        cluster=resources.restore(a,name)
+        cluster['metadata']['labels']={'aggro.pro/restore-run':run_id}
+        # Creation must never overwrite an existing recovery or primary Cluster.
+        created=json.loads(run(kc(a,'create','-f','-','-o','json'),data=json.dumps(cluster)).stdout)
+        created_uid=created['metadata']['uid']
+        run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
+        pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
+        if len(pods)!=1: raise ValueError('Restore primary missing')
+        query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
+        result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
+        fields=result.split('|')
+        if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed')
+        fingerprint=restored_schema_fingerprint(a,name)
+        source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
+        apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'schemaSHA256':fingerprint,'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
+    finally:
+        # Success and failure both release billable copies; durable backup and
+        # proof remain. Hard interruption still requires manual cleanup.
+        cleanup_restore(a,name,run_id,created_uid)
+    print('Restore verified; proof recorded in verified-restore: '+name)
 
 
 def configure_webhook_firewall(a):

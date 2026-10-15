@@ -316,7 +316,7 @@ class OperatorTests(unittest.TestCase):
                 self.assertEqual([call.args for call in checks.call_args_list],[(self.a,'recovery'),(self.a,)])
 
     def test_restore_schema_mismatch_never_publishes_verified_marker(self):
-        with patch.object(operations,'verify_context'), patch.object(operations,'backup_check',return_value='completed-backup'), patch.object(operations,'run',return_value=result('16|5|10|4')), patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'recovery-1'}}]}), patch.object(operations,'restored_schema_fingerprint',side_effect=ValueError('Restored migration schema differs')), patch.object(operations,'apply') as apply, self.assertRaisesRegex(ValueError,'Restored migration schema differs'):
+        with patch.object(operations,'verify_context'), patch.object(operations,'backup_check',return_value='completed-backup'), patch.object(operations,'run',side_effect=lambda argv,**kw: result(json.dumps({'metadata':{'uid':'created-uid'}}) if 'create' in argv else '16|5|10|4')), patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'recovery-1'}}]}), patch.object(operations,'cleanup_restore'), patch.object(operations,'restored_schema_fingerprint',side_effect=ValueError('Restored migration schema differs')), patch.object(operations,'apply') as apply, self.assertRaisesRegex(ValueError,'Restored migration schema differs'):
             operations.restore_check(self.a)
         self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
@@ -334,17 +334,20 @@ class OperatorTests(unittest.TestCase):
     def test_restore_binds_recovery_identity_before_creating_cluster_and_records_uid(self):
         events = []
         def execute(argv, **kwargs):
-            events.append(("run", argv))
-            return result("16|1|10|4" if "psql" in argv else "")
+            events.append(("run", argv, kwargs))
+            return result(json.dumps({"metadata":{"uid":"created-uid"}}) if "create" in argv else "16|1|10|4" if "psql" in argv else "")
         def apply(a, values, **kwargs):
             events.append(("apply", values))
-        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations,'restored_schema_fingerprint',return_value='schema-proof'), patch.object(operations.time, "time", return_value=123), patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations,'restored_schema_fingerprint',return_value='schema-proof'), patch.object(operations.time, "time", return_value=123), patch.object(operations.uuid, "uuid4", return_value=SimpleNamespace(hex="a"*32)), patch.object(operations,"cleanup_restore") as cleanup, patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
             operations.restore_check(self.a)
         binding = events[0][1]
         self.assertIn("aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com", binding)
-        self.assertIn("serviceAccount:ben-gcloud.svc.id.goog[postgres/aggro-restore-123]", binding)
-        cluster = events[1][1][0]
-        self.assertEqual(cluster["metadata"]["name"], "aggro-restore-123")
+        self.assertIn("serviceAccount:ben-gcloud.svc.id.goog[postgres/aggro-restore-123-aaaaaaaa]", binding)
+        cluster = json.loads(events[1][2]["data"])
+        self.assertEqual(cluster["metadata"]["name"], "aggro-restore-123-aaaaaaaa")
+        self.assertEqual(cluster["metadata"]["labels"], {"aggro.pro/restore-run":"a"*32})
+        self.assertIn("create",events[1][1])
+        cleanup.assert_called_once_with(self.a,"aggro-restore-123-aaaaaaaa","a"*32,"created-uid")
         proof = events[-1][1][0]
         self.assertEqual(proof["data"]["sourceUID"], "primary-uid")
         self.assertEqual(proof["data"]["backup"], "completed-backup")
@@ -352,8 +355,9 @@ class OperatorTests(unittest.TestCase):
 
     def test_failed_restore_does_not_issue_verified_marker(self):
         for response in ["15|1|10|4", "16|0|10|4", "malformed"]:
-            with self.subTest(response=response), patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations, "run", return_value=result(response)), patch.object(operations, "apply") as apply, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "recovery-1"}}]}), self.assertRaises(ValueError):
+            with self.subTest(response=response), patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations, "run", side_effect=lambda argv,**kw: result(json.dumps({"metadata":{"uid":"created-uid"}}) if "create" in argv else response)), patch.object(operations,"cleanup_restore") as cleanup, patch.object(operations, "apply") as apply, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "recovery-1"}}]}), self.assertRaises(ValueError):
                 operations.restore_check(self.a)
+            cleanup.assert_called_once()
             self.assertFalse(any(value["kind"] == "ConfigMap" for call in apply.call_args_list for value in call.args[1]))
 
     def test_migrate_waits_for_completion_and_dns_compatible_job_name(self):
