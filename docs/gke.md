@@ -190,6 +190,186 @@ restore tests. Keep resource reductions blocked until the baseline failures and
 representative coverage have been resolved in Linear. Repeated unexplained
 failures warrant a GKE support case with the correlated, secret-free evidence.
 
+### Scoped control-plane telemetry plan
+
+`make control-plane-telemetry-plan` prepares a read-only proposal for the selected
+cluster. It does not update GKE, install policies, change log storage, send
+notifications or run workload tests. Run it with the expected context already
+selected and retain the reviewed JSON outside the repository:
+
+```bash
+make control-plane-telemetry-plan > /tmp/control-plane-telemetry-plan.json
+```
+
+The proposal adds the `API_SERVER`, `SCHEDULER` and `CONTROLLER_MANAGER` metric
+and logging packages to the current component lists. Keep every currently enabled
+package, the existing Managed Service for Prometheus setting, and all existing
+log sinks, exclusions, destinations, retention settings and access controls.
+Cluster update flags replace component lists, so copying a minimal example can
+silently disable unrelated collection. Review the full union in the generated
+proposal; unknown component values or missing configuration require review
+rather than a guessed replacement. Preserve an explicit before snapshot for
+rollback. Generated configuration is a proposal, not evidence of successful
+collection or a GKE-validated alert policy. The JSON contains complete component
+lists in `before`/`after`, proposed argument arrays in `enable_argv`/`rollback_argv`
+and disabled policies/queries in `observability`. Review arrays as arguments;
+they are never executed by the planning command. If `change_required` is false,
+skip the cluster update and verify existing collection instead. Logging metadata
+covers project sinks and global buckets only. Inherited routes, regional buckets, sink filters
+and exclusion contents need separate read-only review; the sanitized summary
+does not prove that new logs will be retained or accessible.
+
+The packages collect cluster-wide metrics/logs; Lease-scoped queries limit what
+is inspected, not what is ingested or charged. API request metric labels do not
+identify a particular operator Pod or Lease name. Attribute a specific failure
+through bounded logs/audit records and the operator snapshots, with UTC windows
+and Pod UIDs. [Control-plane metrics use Managed Service for Prometheus and
+require system metrics](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/control-plane-metrics).
+Check ingestion quota headroom and the actual GKE version before authorization.
+
+#### Cost and retention assumptions
+
+Use these USD list-rate scenarios for authorization, replacing assumptions with
+measured usage after a permitted collection interval. They are not a quote,
+billing export, observed cardinality or predicted bill. A disabled package has
+no sample history from which to measure its future volume. Histogram buckets,
+label combinations, API traffic and control-plane replicas can increase volume
+substantially, so a small application count does not imply a small metric bill.
+
+[Google Observability pricing](https://cloud.google.com/products/observability/pricing)
+lists control-plane/Prometheus ingestion at `$0.06` per million samples for the
+first 50 billion samples per billing account, with no free sample allowance.
+Logs cost `$0.50/GiB` stored, after the shared `50 GiB/project/month` allowance;
+that includes 30 days. Retention beyond 30 days costs `$0.01/GiB-month`.
+Monitoring read APIs cost `$0.50` per million returned series beyond the shared
+one-million-series billing-account allowance; console queries are exempt.
+
+For the table, assume continuous collection every 30 seconds for 30 days:
+`86,400` collection intervals. The series column means *scalar-equivalent
+chargeable samples per interval*, including all label sets/replicas and each
+histogram's `2 + nonzero explicit buckets`; it is not a raw metric-family count.
+Multiply this column by `86,400 / 1,000,000 × $0.06`. Log volume is newly stored
+control-plane data in one destination bucket, with no duplicate routing.
+
+| Assumed sample units per interval | New logs per day | Monthly samples | Metric ingestion | Monthly logs / gross storage | Combined gross monthly cost |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 1 GiB | 172.8 million | $10.37 | 30 GiB / $15.00 | $25.37 |
+| 10,000 | 5 GiB | 864 million | $51.84 | 150 GiB / $75.00 | $126.84 |
+| 50,000 | 20 GiB | 4.32 billion | $259.20 | 600 GiB / $300.00 | $559.20 |
+
+With the entire project logging allowance unused, the three incremental logging
+charges would be `$0`, `$50` and `$275`; if other project logs already consume
+it, use the gross values above. Separate billing-account sample tiers, shared
+allowances, contractual discounts, credits and taxes from incremental usage.
+These totals exclude query overages, external destinations and duplicate log
+copies. Confirm existing routes before estimating volume; each charged bucket
+copy can incur another storage/retention charge.
+
+Keep existing retention for the initial proposal. Thirty days in the applicable
+log bucket provides incident context without extended-retention cost; shortening
+below 30 days does not reduce ingestion charges. If 90-day retention is later
+authorized, steady-state additional retention for these same log volumes is
+approximately `$0.60`, `$3.00` or `$12.00/month` (an extra two months of data),
+plus the original storage charge. Do not change a shared bucket merely to retain
+this cluster's evidence. [Prometheus data retention](https://docs.cloud.google.com/monitoring/quotas#data_retention)
+is 24 months, with original resolution retained for one week, one-minute data
+for the following five weeks and ten-minute data thereafter. Save incident
+queries/results promptly when short interruptions need original resolution.
+
+As verified on 2026-10-15, the linked pricing page says alert billing starts
+**no sooner than 2027-09-01**, at `$0.35/metric reference/month` plus
+`$0.50/million returned condition-query points`. Recheck before activation;
+older per-condition estimates are not the current published schedule. Local,
+disabled policy JSON creates no live alert evaluation. No notification channel
+is created or selected by this proposal; an authorized owner must review
+recipients and alert thresholds before any policy is enabled.
+
+#### Authorized collection window and rollback
+
+Do not apply this proposal during the scheduled watch. First obtain explicit
+rollout authorization, agree the window and notify the watch's chat of the
+expected control-plane change. [Changing control-plane log collection restarts
+the control plane](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/view-logs#control_plane_component_logs);
+GKE documents continued availability for Autopilot, but this change would still
+contaminate an uninterrupted observation window.
+
+Immediately before an approved change, regenerate the plan and compare it with
+the reviewed configuration. Stop on any drift in the cluster identity, component
+lists, monitoring service, Managed Prometheus state, or log routing/storage.
+Retain before Lease/resource snapshots and the reviewed full component lists.
+The generated update command must only contain the additive component union;
+it must not reset Prometheus configuration or alter sinks/exclusions. Apply
+only in that window, record the resulting GKE operation start/end/status in UTC
+and describe the cluster again to verify all original packages remain enabled.
+Enabling collection cannot recover earlier missing metrics or logs.
+
+Before enabling any alert, query the generated expressions over a representative
+interval, check syntax, nonempty values, labels, request volume, expected
+thresholds and missing-data behavior. The generated disabled policies are review
+artifacts. Creating/enabling policies and selecting notification channels are
+separate authorized changes; do not import the plan as an instruction to notify
+anyone. A sustained healthy test interval must include scheduled activity, not
+forced backups, renewals or restarts during a watch.
+
+If a telemetry rollout causes trouble, record the operation and failures, then
+restore the exact saved metric/log component lists in the authorized rollback
+window, leaving every preexisting package and Prometheus setting intact. Recheck
+cluster configuration and operator readiness/renewals afterward. Disable only
+policies introduced by that rollout. Do not delete retained evidence, modify
+shared sinks, shorten retention, relax Lease deadlines, reduce resources or
+change contract/mainnet activation as a telemetry rollback. Keep the separate
+mainnet-trading gate closed.
+
+#### Collection verification and incident evidence
+
+Treat every missing series, empty result, delayed sample, truncated response or
+permission failure as a coverage gap until explained. Configuration enabled is
+not proof that each expected metric has arrived. Verify each new component with
+a real recent series and its source timestamp. Distinguish the first arriving
+sample, normal scrape/export delay and a genuine absent-data interval. A metric
+descriptor alone does not prove a populated time series. Check
+`scheduler_pending_pods` for the Scheduler package. The documented
+Controller Manager package exposes `node_collector_evictions_total`; an absent
+event-driven eviction counter is inconclusive, so record that gap and inspect
+controller-manager logs without forcing an eviction to manufacture a sample.
+Do not assume arbitrary controller/workqueue metrics are included in the package.
+
+Use the generated queries with the exact project, cluster and location labels.
+For an incident, retain a baseline before the first error and recovery after the
+last one; check the same UTC interval for:
+
+- Lease GET/UPDATE/PATCH request counts and latency histograms, grouped by verb;
+  separate 429 throttling, 5xx errors, authorization failures, conflicts and
+  client-side deadline/disconnect messages. Check request counts beside
+  percentiles: an empty/NaN percentile with no requests is not a healthy zero.
+- API Priority and Fairness queue depth, rejected-request counter increases and
+  queue-wait histograms, retaining `flow_schema`, `priority_level` and rejection
+  reason. These are shared API signals; they do not alone identify a Lease or
+  root cause. Validate metric support for the actual cluster version.
+- Scheduler and controller-manager metrics/logs, operator previous/current logs,
+  Pod UID/restart/termination/node state, advancing Lease renewals, resource
+  pressure and GKE operations. Counter resets or replacement Pods require
+  explicit comparison rather than subtracting unrelated restart counters.
+
+Control-plane component logs use `resource.type="k8s_control_plane_component"`
+and the `container.googleapis.com/apiserver`, `scheduler` and
+`controller-manager` log IDs. Preserve existing routing/access settings; inspect
+whether exclusions drop these logs or route them outside the query's bucket.
+[Control-plane logs may expose sensitive operational information](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/about-logs).
+Review excerpts before adding them to Linear or a GKE support case. Retain only
+needed UTC times, selected status/error/reason fields, component/Pod identities,
+redacted request resources, bounded query text, operation IDs and sampling gaps.
+Do not attach full raw audit payloads, credentials, tokens, environment values,
+Secret data, connection strings, wallet data or unrelated request bodies.
+
+A `receiveTimestamp - timestamp` difference measures log delivery delay, not API
+processing time. Lease renewal age measures freshness, not the GET/UPDATE's
+latency. Correlated slow/error samples, operator timeout/leadership records and
+control-plane logs can support a hypothesis, but require consistent identity,
+time and request evidence before attributing a cause. Keep sanitized incident
+windows, observation gaps and later billing measurements in Linear; the runbook
+and generated configuration remain the reusable technical reference.
+
 ### Reviewed profile, authorized rollout and rollback
 
 A profile has `version: 1`, a descriptive `name`, and exactly four `resources`

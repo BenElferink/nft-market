@@ -621,6 +621,52 @@ class OperatorResourceInstallTests(unittest.TestCase):
         collect.assert_not_called()
 
 
+class TelemetryCommandTests(unittest.TestCase):
+    setUp=OperatorTests.setUp
+
+    def cluster(self):
+        return {'name':self.a.cluster,'location':self.a.region,
+                'selfLink':f'https://container.googleapis.com/v1/projects/{self.a.project}/locations/{self.a.region}/clusters/{self.a.cluster}',
+                'monitoringConfig':{'componentConfig':{'enableComponents':['SYSTEM_COMPONENTS','POD']},
+                                    'managedPrometheusConfig':{'enabled':True}},
+                'loggingConfig':{'componentConfig':{'enableComponents':['SYSTEM_COMPONENTS','WORKLOADS']}}}
+
+    def invoke(self):
+        with patch.object(operations.sys,'argv',['operations.py','control-plane-telemetry-plan']), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        return json.loads(output.getvalue())
+
+    def test_plan_verifies_identity_and_only_reads_bounded_metadata(self):
+        buckets=[{'name':f'projects/{self.a.project}/locations/global/buckets/_Default','retentionDays':30}]
+        with patch.object(operations,'verify_context',return_value=self.cluster()) as verify, patch.object(operations,'value',side_effect=[buckets,[]]) as read, patch.object(operations,'run') as execute, patch.object(operations,'read_env') as secrets:
+            plan=self.invoke()
+        verify.assert_called_once()
+        self.assertEqual([c.args[0] for c in read.call_args_list],[
+            operations.gc(self.a,'logging','buckets','list','--location=global','--format=json'),
+            operations.gc(self.a,'logging','sinks','list','--format=json')])
+        self.assertTrue(all(c.kwargs=={'timeout':30} for c in read.call_args_list))
+        execute.assert_not_called()
+        secrets.assert_not_called()
+        self.assertIn('POD',plan['after']['monitoring_api_components'])
+        self.assertEqual(plan['logging_retention']['buckets'][0]['retention_days'],30)
+        self.assertEqual(plan['mode'],'proposal-only-no-mutation')
+        policies=plan['observability']['alert_policies']
+        self.assertEqual(len(policies),5)
+        self.assertTrue(all(p['enabled'] is False and p['notificationChannels']==[] for p in policies.values()))
+
+    def test_unverified_context_prevents_plan_reads(self):
+        with patch.object(operations,'verify_context',side_effect=ValueError('wrong cluster')), patch.object(operations,'value') as read, self.assertRaisesRegex(ValueError,'wrong cluster'):
+            self.invoke()
+        read.assert_not_called()
+
+    def test_missing_logging_access_stays_unknown_without_assumed_retention(self):
+        with patch.object(operations,'verify_context',return_value=self.cluster()), patch.object(operations,'value',side_effect=[RuntimeError('denied'),ValueError('invalid response')]), patch.object(operations,'run') as execute:
+            plan=self.invoke()
+        self.assertEqual(plan['logging_retention'],{'coverage':'unavailable','buckets':[]})
+        self.assertEqual(plan['logging_routing'],{'coverage':'unavailable','sinks':[]})
+        execute.assert_not_called()
+
+
 class WebhookFirewallTests(unittest.TestCase):
     NETWORK = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/global/networks/aggro"
     SUBNET = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/regions/us-central1/subnetworks/aggro"
