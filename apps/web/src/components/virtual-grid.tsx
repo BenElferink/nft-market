@@ -56,7 +56,8 @@ export function VirtualGrid<T>({
 }) {
   const cols = useColumnCount(columns.min, columns.mid, columns.max);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const fillHeight = useViewportFillHeight(scrollerRef, fill);
+  // Empty results unmount the scroller; reattach its sizing observer when it returns.
+  const fillHeight = useViewportFillHeight(scrollerRef, fill && items.length > 0);
   const resolvedHeight = fill
     ? fillHeight != null
       ? `${fillHeight}px`

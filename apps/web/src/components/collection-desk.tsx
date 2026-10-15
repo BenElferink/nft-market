@@ -288,7 +288,7 @@ export function CollectionDesk({
       ) : null}
 
       {tab === "offers" ? (
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
             {ownAsks.length > 0 || heldHere.length > 0 ? (

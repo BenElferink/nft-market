@@ -36,6 +36,27 @@ const traitListings = catalog.listings.slice(0, 2).map((row, index) => ({
   traits: ["__proto__", "constructor", "toString"].map(trait => ({ trait, value: index ? "Scout" : "Captain" })),
 }));
 
+// Opt-in pagination cursor / collection for long virtual-scroll browser QA.
+// Keep the normal captured catalog unchanged for the other storefront tests.
+const scrollCursor = "d".repeat(56);
+const scrollCollections = Array.from({ length: 100 }, (_, index) => ({
+  ...catalog.collections[0], policyId: "e".repeat(52) + index.toString(16).padStart(4, "0"),
+  title: `Scroll collection ${String(index).padStart(3, "0")}`,
+  volumeLovelace: String(1000 - index),
+}));
+const scrollCollection = scrollCollections[0];
+const scrollListings = Array.from({ length: 50 }, (_, index) => ({
+  ...catalog.listings[0], id: `scroll-${index}`, collectionPolicyId: scrollCollection.policyId,
+  name: `Scroll asset ${String(index).padStart(3, "0")}`,
+  priceLovelace: String((index + 1) * 1_000_000),
+  asset: { ...catalog.listings[0].asset, policyId: scrollCollection.policyId,
+    assetName: index.toString(16).padStart(4, "0"), unit: scrollCollection.policyId + index.toString(16).padStart(4, "0") },
+}));
+const scrollOffers = Array.from({ length: 50 }, (_, index) => ({
+  ...catalog.offers[0], id: `scroll-offer-${index}`, policyId: scrollCollection.policyId,
+  amountLovelace: String((index + 1) * 1_000_000),
+}));
+
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(body));
@@ -77,6 +98,7 @@ const server = createServer(async (req, res) => {
     if (path === "/collections" && req.method === "GET") {
       const after = url.searchParams.get("after") ?? "";
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));
+      if (after === scrollCursor) return send(res, 200, scrollCollections.slice(0, limit));
       return send(res, 200, catalog.collections.filter(row => row.policyId > after).sort((a, b) => a.policyId.localeCompare(b.policyId)).slice(0, limit));
     }
     if (path === "/collections/batch" && req.method === "POST") {
@@ -84,12 +106,12 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { collections: catalog.collections.filter(row => input.policyIds?.includes(row.policyId)) });
     }
     if (parts[0] === "collections" && parts[1] === "cardano" && req.method === "GET") {
-      const collection = parts[2] === traitPolicy ? traitCollection : catalog.collections.find(row => row.policyId === parts[2]);
+      const collection = parts[2] === scrollCollection.policyId ? scrollCollection : parts[2] === traitPolicy ? traitCollection : catalog.collections.find(row => row.policyId === parts[2]);
       if (!collection) return send(res, 200, parts[3] === "desk" ? { collection: null, listings: [], offers: [], sales: [], latestMintImage: "", hasMore: false } : { policyId: parts[2], chain: "cardano", title: "", description: "", logo: "", banner: "", socials: {}, ownerAddress: "", nftCount: 0, royaltyBps: 0, revision: 0 });
       if (parts[3] === "mint-image") return send(res, 200, { image: "" });
       if (parts[3] === "desk") {
-        const rows = (parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
-        const offers = catalog.offers.filter(row => row.policyId === parts[2]);
+        const rows = (parts[2] === scrollCollection.policyId ? scrollListings : parts[2] === traitPolicy ? traitListings : catalog.listings.filter(row => row.collectionPolicyId === parts[2])).filter(nft);
+        const offers = parts[2] === scrollCollection.policyId ? scrollOffers : catalog.offers.filter(row => row.policyId === parts[2]);
         const offset = Number(url.searchParams.get("offset") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 50);
         return send(res, 200, { collection, listings: rows.slice(offset, offset + limit), offers: offers.slice(offset, offset + limit), sales: catalog.sales.filter(row => row.collectionPolicyId === parts[2]), latestMintImage: "", hasMore: rows.length > offset + limit || offers.length > offset + limit });
