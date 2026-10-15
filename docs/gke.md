@@ -146,6 +146,8 @@ Missing workloads, metrics, Lease data or timestamps are coverage gaps. A
 restart delta is meaningful only for the same Pod UID and container with a
 nondecreasing restart count. Replaced/missing Pods or reset counts require
 investigation; a fresh Pod's zero counter does not erase the previous failure.
+Holder changes require nonempty string identities in both observations;
+missing or malformed identities remain unknown, including in saved snapshots.
 Keep both snapshots and the observation interval in Linear.
 
 [`Lease.spec.renewTime` records a renewal](https://kubernetes.io/docs/concepts/architecture/leases/).

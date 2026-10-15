@@ -35,6 +35,11 @@ def counter(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def identity(value):
+    """Keep exact nonempty string identities; unusable evidence remains unknown."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def lease_view(obj, observed_at):
     meta, spec = obj.get('metadata', {}), obj.get('spec', {})
     renew = timestamp(spec.get('renewTime'))
@@ -42,7 +47,7 @@ def lease_view(obj, observed_at):
     age = (observed-renew).total_seconds() if renew and observed else None
     state = 'observed' if age is not None and age >= 0 else 'future-timestamp' if age is not None else 'missing-or-invalid-timestamp'
     return {'namespace': meta.get('namespace', 'default'), 'name': meta.get('name'), 'uid': meta.get('uid'),
-            'holder_identity': spec.get('holderIdentity'), 'acquire_time': spec.get('acquireTime'),
+            'holder_identity': identity(spec.get('holderIdentity')), 'acquire_time': spec.get('acquireTime'),
             'renew_time': spec.get('renewTime'), 'lease_duration_seconds': counter(spec.get('leaseDurationSeconds')),
             'lease_transitions': counter(spec.get('leaseTransitions')),
             'renew_age_seconds': age if state == 'observed' else None,
@@ -59,15 +64,12 @@ def container_view(row):
 def validate_previous(previous, context):
     """Reject malformed or ambiguous saved identities before querying Kubernetes.
 
-    Optional timestamps and counters may be absent or unusable: comparison leaves
-    their evidence unknown. Required list/object shapes and identities must be
+    Optional timestamps, counters and holder identities may be absent or unusable:
+    comparison leaves their evidence unknown. Required shapes and object identities must be
     valid so a duplicate cannot silently overwrite a different observation.
     """
     def fail():
         raise ValueError('Previous snapshot has an invalid or ambiguous operator Lease report structure')
-
-    def identity(value):
-        return isinstance(value, str) and bool(value.strip())
 
     def object_list(value):
         if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
@@ -152,12 +154,13 @@ def compare(current, previous):
         first, last = counter(old.get('lease_transitions')) if old else None, counter(row.get('lease_transitions'))
         comparable = ordered and same and first is not None and last is not None and last >= first
         old_renew, new_renew = timestamp(old.get('renew_time')) if old else None, timestamp(row.get('renew_time'))
+        old_holder, new_holder = identity(old.get('holder_identity')) if old else None, identity(row.get('holder_identity'))
         lease_deltas.append({'namespace': row['namespace'], 'name': row['name'],
                              'comparison': 'compared' if comparable else 'invalid-observation-interval' if not ordered
                              else 'new-or-replaced-lease' if not same else 'counter-reset-or-missing',
                              'transition_delta': last-first if comparable else None,
-                             'holder_changed': old.get('holder_identity') != row.get('holder_identity')
-                             if ordered and same and old.get('holder_identity') and row.get('holder_identity') else None,
+                             'holder_changed': old_holder != new_holder
+                             if ordered and same and old_holder is not None and new_holder is not None else None,
                              'renew_time_advanced': new_renew > old_renew if ordered and same and old_renew and new_renew
                              and old.get('timestamp_evidence') == 'observed' and row.get('timestamp_evidence') == 'observed' else None})
     return {'previous_collection_finished_at': previous.get('collection_finished_at'),
@@ -203,7 +206,7 @@ def build_report(resources, leases_by_namespace, *, started_at=None, finished_at
                               else 'unknown-lease-api-unavailable' if leases_by_namespace.get(namespace) is None
                               else 'unknown-expected-lease-missing' if lease_row is None
                               else 'unknown-incomplete-lease' if lease_row['timestamp_evidence'] != 'observed'
-                              or not lease_row['holder_identity'] or lease_row['lease_duration_seconds'] is None
+                              or identity(lease_row['holder_identity']) is None or lease_row['lease_duration_seconds'] is None
                               else 'observed')
             operators.append({'namespace': namespace, 'name': name, 'desired_replicas': desired,
                               'active_pods': len(active), 'ready_pods': sum(pod['ready'] is True for pod in active),

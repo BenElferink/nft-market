@@ -83,6 +83,16 @@ class ObservationTests(unittest.TestCase):
         value['workloads'][0]['desired_replicas'] = 0
         self.assertEqual(leases.build_report(value, {})['operators'][0]['sampling_coverage'], 'unknown-missing-runtime-coverage')
 
+    def test_unusable_holder_identities_are_unknown_and_sanitized(self):
+        for invalid in (None, '', ' \t\n', {}, {'private': 'never-print'}, [], 0, 42, True):
+            with self.subTest(holder=invalid):
+                obj = lease()
+                obj['spec']['holderIdentity'] = invalid
+                result = leases.build_report(resources(), {'cert-manager': [obj]}, finished_at=BEFORE)
+                self.assertIsNone(result['leases'][0]['holder_identity'])
+                self.assertEqual(result['operators'][0]['lease_coverage'], 'unknown-incomplete-lease')
+                self.assertNotIn('never-print', json.dumps(result))
+
     def test_unavailable_empty_and_future_timestamp_are_unknown_not_healthy(self):
         value = lease()
         value['spec']['renewTime'] = AFTER
@@ -196,6 +206,24 @@ class ComparisonTests(unittest.TestCase):
         self.assertIsNone(result['holder_changed'])
         self.assertIsNone(result['renew_time_advanced'])
 
+    def test_malformed_previous_or_current_holders_cannot_establish_change(self):
+        for target in ('previous', 'current'):
+            for invalid in (None, '', ' \t\n', {}, {'invalid': 'object'}, [], 0, 42, True):
+                with self.subTest(target=target, holder=invalid):
+                    before, after = snapshot(), snapshot(AFTER)
+                    (before if target == 'previous' else after)['leases'][0]['holder_identity'] = invalid
+                    result = leases.compare(after, before)['leases'][0]
+                    self.assertIsNone(result['holder_changed'])
+                    # Independent valid counter evidence remains usable.
+                    self.assertEqual(result['transition_delta'], 0)
+
+    def test_same_and_changed_nonempty_string_holders_compare_exactly(self):
+        for holder, changed in [('operator-new-uid', False), ('new-holder', True), (' operator-new-uid ', True)]:
+            with self.subTest(holder=holder):
+                before, after = snapshot(), snapshot(AFTER)
+                after['leases'][0]['holder_identity'] = holder
+                self.assertIs(leases.compare(after, before)['leases'][0]['holder_changed'], changed)
+
     def test_other_cluster_schema_or_invalid_previous_fails_closed(self):
         for previous in [[], {}, {'schema_version': 2}, snapshot() | {'schema_version': True},
                          snapshot() | {'context': 'different-cluster'}]:
@@ -238,6 +266,35 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(argv[-1], '--request-timeout=20s')
         self.assertEqual({argv[argv.index('-n')+1] for argv in commands if 'leases.coordination.k8s.io' in argv},
                          {'cert-manager', 'cnpg-system'})
+
+    def test_stale_or_missing_owner_uids_never_establish_runtime_coverage(self):
+        for link in ('pod', 'replica'):
+            for uid in (None, 'deleted-owner-uid'):
+                with self.subTest(link=link, uid=uid):
+                    deployment, rs, obj = workload(), replica(), pod()
+                    deployment['spec']['replicas'] = 1
+                    obj['status']['conditions'] = [{'type': 'Ready', 'status': 'True'}]
+                    ref = (obj if link == 'pod' else rs)['metadata']['ownerReferences'][0]
+                    if uid is None:
+                        ref.pop('uid')
+                    else:
+                        ref['uid'] = uid
+                    def value(argv):
+                        if 'deployment,replicaset,pod' in argv and 'cert-manager' in argv:
+                            return {'items': [deployment, rs, obj]}
+                        if 'leases.coordination.k8s.io' in argv and 'cert-manager' in argv:
+                            return {'items': [lease()]}
+                        return {'items': []}
+                    result = leases.collect(SimpleNamespace(context='explicit-context'), value)
+                    operator = result['operators'][0]
+                    self.assertEqual(operator['desired_replicas'], 1)
+                    self.assertEqual(operator['active_pods'], 0)
+                    self.assertEqual(operator['ready_pods'], 0)
+                    self.assertEqual(operator['pods'], [])
+                    self.assertEqual(operator['sampling_coverage'], 'unknown-missing-runtime-coverage')
+                    self.assertEqual(operator['lease_coverage'], 'observed')
+                    self.assertTrue(any('No nonterminal admitted Pods for cert-manager/cert-manager;'
+                                        in warning for warning in result['warnings']))
 
     def test_missing_or_invalid_lease_api_does_not_report_zero_failures(self):
         def value(argv):
