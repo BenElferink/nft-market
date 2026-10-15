@@ -118,16 +118,15 @@ func run() error {
 		}
 		return engine.Kick(ctx, os.Args[2])
 	case "api":
-		mediaService := media.Service{DB: db, Origin: c.Public.APIOrigin}
+		service := &api.Server{DB: db, Provider: p, Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}, Engine: engine}
 		if c.MediaBucket != "" {
 			client, err := storage.NewClient(ctx)
 			if err != nil {
 				return errors.New("GCS identity is unavailable")
 			}
 			defer client.Close()
-			mediaService.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
+			service.Media.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
 		}
-		service := &api.Server{DB: db, Provider: p, Config: c, Media: mediaService, Engine: engine}
 		// Outlive the Gateway's 600s backend keepalive. Pod preStop allows
 		// endpoint removal/draining before SIGTERM; shutdown finishes in-flight
 		// 25s operations before the Pod's 100s termination deadline.
