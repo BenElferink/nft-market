@@ -16,6 +16,13 @@ def barman_fixture():
                    'resources': {'requests': {'cpu': '10m'}, 'limits': {'memory': '128Mi'}}}]}}}}]}
 
 
+def live_barman_fixture(profile=None):
+    profile = profiles.load_profile() if profile is None else profile
+    deployment = profiles.barman_manifest(barman_fixture(), profile)['items'][1]
+    deployment['metadata'].update(uid='barman-uid', resourceVersion='12')
+    return deployment
+
+
 class ResourceProfileTests(unittest.TestCase):
     def setUp(self):
         self.baseline = profiles.load_profile()
@@ -124,6 +131,49 @@ class ResourceProfileTests(unittest.TestCase):
         for invalid in ['[1]', '{} junk', '{']:
             with self.subTest(invalid=invalid),self.assertRaises(ValueError):
                 profiles.parse_manifest(invalid)
+
+    def test_barman_reconciliation_removes_caps_owned_by_other_managers(self):
+        deployment = live_barman_fixture()
+        container = deployment['spec']['template']['spec']['containers'][0]
+        container['resources']['limits'].update(cpu='1', memory='4Gi')
+        container['env'] = [{'name': 'RETAIN', 'value': 'unchanged'}]
+        deployment['metadata']['managedFields'] = [{'manager': 'kubectl-patch', 'operation': 'Update'}]
+        original = copy.deepcopy(deployment)
+        patch = profiles.barman_resource_patch(deployment, self.baseline)
+        self.assertEqual(patch[:3], [
+            {'op': 'test', 'path': '/metadata/uid', 'value': 'barman-uid'},
+            {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '12'},
+            {'op': 'test', 'path': '/spec/template/spec/containers/0/name', 'value': 'barman-cloud'}])
+        self.assertEqual(patch[3:], [{'op': 'add', 'path': '/spec/template/spec/containers/0/resources',
+                                      'value': self.baseline['resources']['barmanCloud']}])
+        self.assertNotIn('cpu', patch[-1]['value']['limits'])
+        self.assertNotIn('memory', patch[-1]['value']['limits'])
+        self.assertEqual(deployment, original)
+
+    def test_barman_reconciliation_accepts_fresh_absent_resources_and_skips_exact_match(self):
+        deployment = live_barman_fixture()
+        self.assertEqual(profiles.barman_resource_patch(deployment, self.baseline), [])
+        del deployment['spec']['template']['spec']['containers'][0]['resources']
+        patch = profiles.barman_resource_patch(deployment, self.baseline)
+        self.assertEqual(patch[-1]['op'], 'add')
+        self.assertEqual(patch[-1]['value'], self.baseline['resources']['barmanCloud'])
+        patch[-1]['value']['requests']['cpu'] = '900m'
+        self.assertEqual(self.baseline['resources']['barmanCloud']['requests']['cpu'], '500m')
+
+    def test_barman_reconciliation_fails_closed_on_ambiguous_identity_or_shape(self):
+        variants = [None, {}]
+        for field, value in [('name', 'other'), ('namespace', 'other'), ('uid', ''),
+                             ('uid', None), ('resourceVersion', ''), ('resourceVersion', 12)]:
+            deployment = live_barman_fixture()
+            deployment['metadata'][field] = value
+            variants.append(deployment)
+        for containers in [[], [{'name': 'other'}], [{'name': 'barman-cloud'}, {'name': 'sidecar'}]]:
+            deployment = live_barman_fixture()
+            deployment['spec']['template']['spec']['containers'] = containers
+            variants.append(deployment)
+        for deployment in variants:
+            with self.subTest(deployment=deployment), self.assertRaises(ValueError):
+                profiles.barman_resource_patch(deployment, self.baseline)
 
 
 if __name__ == '__main__':

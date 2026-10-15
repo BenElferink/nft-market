@@ -119,7 +119,16 @@ def key(obj):
 
 def owner(obj, kind):
     return next((ref for ref in obj.get('metadata', {}).get('ownerReferences', [])
-                 if ref.get('kind') == kind and ref.get('controller', True)), None)
+                 if ref.get('kind') == kind and ref.get('controller') is True), None)
+
+
+def owned_object(obj, kind, index):
+    """Resolve an observed controller reference only against its exact UID."""
+    ref = owner(obj, kind)
+    candidate = index.get((key(obj)[0], ref.get('name'))) if ref else None
+    uid = ref.get('uid') if ref else None
+    return candidate if (isinstance(uid, str) and uid and candidate is not None
+                         and candidate.get('metadata', {}).get('uid') == uid) else None
 
 
 def resource_view(spec):
@@ -148,6 +157,7 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
     """Report supplied Pods individually; do not collapse replicas or old rollouts."""
     metrics_index = {key(obj): obj for obj in items(metrics)}
     replica_index = {key(obj): obj for obj in items(replicasets)}
+    workload_index = {key(obj): obj for obj in items(workloads)}
     node_index = {obj.get('metadata', {}).get('name'): obj for obj in items(nodes)}
     total = vector()
     rows = []
@@ -158,8 +168,11 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
         if active:
             total = add(total, accounting['effective_requests'])
         replica_ref = owner(pod, 'ReplicaSet')
-        replica = replica_index.get((key(pod)[0], replica_ref['name'])) if replica_ref else None
-        deployment_ref = owner(replica, 'Deployment') if replica else None
+        replica = owned_object(pod, 'ReplicaSet', replica_index)
+        deployment = owned_object(replica, 'Deployment', workload_index) if replica else None
+        ownership = ('verified-current-deployment' if deployment is not None
+                     else 'unknown-deployment-identity' if replica is not None
+                     else 'unknown-replicaset-identity')
         metric = metrics_index.get(key(pod))
         node = node_index.get(spec.get('nodeName'))
         containers = resource_view(spec)
@@ -175,7 +188,9 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
                                     for condition in status.get('conditions', []) if condition.get('type') == 'Ready'), None),
                      'included_in_nonterminal_total': active,
                      'replicaset': replica_ref.get('name') if replica_ref else None,
-                     'deployment': deployment_ref.get('name') if deployment_ref else None,
+                     'deployment': key(deployment)[1] if deployment is not None else None,
+                     'deployment_uid': deployment['metadata']['uid'] if deployment is not None else None,
+                     'ownership_evidence': ownership,
                      'node': spec.get('nodeName'), 'qos_class': status.get('qosClass'),
                      'pod_status_resources': status.get('resources'), 'pod_allocated_resources': status.get('allocatedResources'),
                      'resize_status': status.get('resize'),
@@ -193,7 +208,7 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
     for workload in sorted(items(workloads), key=lambda obj: str(key(obj))):
         spec = workload.get('spec', {})
         template = spec.get('template', {}).get('spec', {})
-        desired.append({'namespace': key(workload)[0], 'name': key(workload)[1], 'kind': workload.get('kind'),
+        desired.append({'namespace': key(workload)[0], 'name': key(workload)[1], 'uid': workload.get('metadata', {}).get('uid'), 'kind': workload.get('kind'),
                         'desired_replicas': spec.get('replicas', 1),
                         'template_accounting': effective_requests(template), 'containers': resource_view(template)})
     warnings = [
@@ -203,6 +218,7 @@ def build_report(pods, metrics=None, workloads=None, replicasets=None, nodes=Non
         'Live controller templates can already be admission-mutated; compare original release configuration separately.',
         'Node labels and limits alone do not prove bursting support or applicable admission minimums.',
         'Collection uses separate API reads, not an atomic snapshot; repeat during rollout transitions.',
+        'Historical or unverified owner references remain in resource totals but cannot establish current Deployment coverage; both controller links require matching UIDs.',
     ]
     if any(row.get('pod_status_resources') or row.get('pod_allocated_resources') or row.get('resize_status')
            or row.get('resize_conditions') or any((container.get('status') or {}).get('allocated_resources')
