@@ -1,0 +1,417 @@
+package indexer
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5"
+)
+
+// A dedicated chain-sync session avoids a new upstream handshake for every
+// local query. Every call still proves its freshly read exact cursor; successful
+// intersections are never cached. The gate is cancellation-aware for workers
+// waiting behind another proof.
+type historyProof struct {
+	once       sync.Once
+	gate       chan struct{}
+	session    *provider.Session
+	idle       *time.Timer
+	generation uint64
+}
+
+func (e *Engine) lockHistoryProof(ctx context.Context) (func(), error) {
+	e.historyProof.once.Do(func() { e.historyProof.gate = make(chan struct{}, 1) })
+	select {
+	case e.historyProof.gate <- struct{}{}:
+		return func() { <-e.historyProof.gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Close releases the dedicated proof connection after Engine work has stopped.
+// Run closes it automatically; callers invoking Process directly own its lifetime.
+func (e *Engine) Close() {
+	unlock, _ := e.lockHistoryProof(context.Background())
+	defer unlock()
+	e.historyProof.generation++
+	e.discardHistoryProof()
+}
+func (e *Engine) discardHistoryProof() {
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+		e.historyProof.idle = nil
+	}
+	if e.historyProof.session != nil {
+		e.historyProof.session.Close()
+		e.historyProof.session = nil
+	}
+}
+
+// Busy queries reuse one socket, while idle proof sockets release scarce
+// managed-provider capacity for fresh network verification and public work.
+// A callback already waiting for the gate cannot close a newer proof session.
+func (e *Engine) armHistoryProofIdle(delay time.Duration) {
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+		e.historyProof.idle = nil
+	}
+	if e.historyProof.session == nil {
+		return
+	}
+	e.historyProof.generation++
+	generation := e.historyProof.generation
+	e.historyProof.idle = time.AfterFunc(delay, func() {
+		unlock, _ := e.lockHistoryProof(context.Background())
+		defer unlock()
+		if e.historyProof.generation == generation {
+			e.discardHistoryProof()
+		}
+	})
+}
+func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, error) {
+	if !e.historyEnabled() || name == "chain-indexer-discover" {
+		return true, nil
+	}
+	var ready bool
+	err := e.DB.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_cursor WHERE chain='cardano')`).Scan(&ready)
+	return ready, err
+}
+
+func (e *Engine) historyEnabled() bool { return e.Provider.Config.HistorySource == "ogmios" }
+func (e *Engine) historyWatchHash() string {
+	keys := []string{e.Provider.Config.Public.Network}
+	for _, v := range e.Watch() {
+		keys = append(keys, v.Venue+":"+v.Address)
+	}
+	sort.Strings(keys)
+	sum := sha256.Sum256([]byte(strings.Join(keys, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
+	var p provider.Point
+	unlock, err := e.lockHistoryProof(ctx)
+	if err != nil {
+		return p, err
+	}
+	e.historyProof.generation++
+	if e.historyProof.idle != nil {
+		e.historyProof.idle.Stop()
+	}
+	defer func() {
+		e.armHistoryProofIdle(5 * time.Second)
+		unlock()
+	}()
+	var watch string
+	err = e.DB.Pool.QueryRow(ctx, `SELECT slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&p.Slot, &p.Hash, &watch)
+	if err != nil {
+		return p, err
+	}
+	if watch != e.historyWatchHash() {
+		e.discardHistoryProof()
+		return p, errors.New("history watch set changed; isolated replay required")
+	}
+	if e.historyProof.session == nil {
+		e.historyProof.session, err = e.Provider.Connect(ctx)
+		if err != nil {
+			return p, err
+		}
+	}
+	r, err := e.historyProof.session.Call(ctx, "findIntersection", store.Document{"points": []any{store.Document{"slot": p.Slot, "id": p.Hash}}})
+	if err != nil {
+		e.discardHistoryProof()
+		return p, err
+	}
+	intersection := mapOf(r["intersection"])
+	if store.Number(intersection, "slot") != p.Slot || store.String(intersection, "id") != p.Hash {
+		e.discardHistoryProof()
+		return p, errors.New("history point is no longer on the verified chain; isolated replay required")
+	}
+	return p, nil
+}
+
+// Called inside the same lease-fenced commit as the independent history cursor.
+// No output, mint, datum or queue item survives a crash without its chain point.
+func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) error {
+	watch := map[string]bool{}
+	for _, v := range e.Watch() {
+		watch[v.Address] = true
+	}
+	changed := map[string]bool{}
+	for ordinal, raw := range b.Transactions {
+		t, err := decodeHistoryTransaction(raw, b, e.Provider.Config.Public.Network)
+		if err != nil {
+			return err
+		}
+		refs := []string{}
+		for _, ref := range t.Inputs {
+			refs = append(refs, ref.String())
+		}
+		rows, err := tx.Query(ctx, `SELECT body FROM chain_history_outputs WHERE outref=ANY($1::text[]) ORDER BY outref FOR UPDATE`, refs)
+		if err != nil {
+			return err
+		}
+		consumed := map[string]provider.Match{}
+		for rows.Next() {
+			var m provider.Match
+			if err = rows.Scan(&m); err != nil {
+				rows.Close()
+				return err
+			}
+			consumed[m.UTxO().Ref.String()] = m
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		relevant := len(consumed) > 0
+		for index, ref := range t.Inputs {
+			m, ok := consumed[ref.String()]
+			if !ok {
+				continue
+			}
+			if m.Spent != nil {
+				return errors.New("history output consumed twice")
+			}
+			inputIndex := uint32(index)
+			m.Spent = &provider.MatchSpend{Point: provider.Point{Slot: b.Slot, Hash: b.Hash}, TxHash: t.ID, InputIndex: &inputIndex, Redeemer: t.Redeemers[index]}
+			if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m)); err != nil {
+				return err
+			}
+			if watch[m.Address] {
+				if _, err = tx.Exec(ctx, `INSERT INTO spent_market_outputs(outref,spend_tx,spent_slot) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, ref.String(), t.ID, b.Slot); err != nil {
+					return err
+				}
+			}
+			for unit := range m.Value.Assets {
+				if referenceUnit(unit) {
+					changed[unit] = true
+				}
+			}
+		}
+		for _, m := range t.Outputs {
+			units := []string{}
+			keep := watch[m.Address]
+			for unit := range m.Value.Assets {
+				units = append(units, unit)
+				if referenceUnit(unit) {
+					keep = true
+					changed[unit] = true
+				}
+			}
+			if !keep {
+				continue
+			}
+			relevant = true
+			sort.Strings(units)
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_outputs(outref,transaction_id,output_index,address,created_slot,units,body) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`, m.UTxO().Ref.String(), m.TxHash, m.Index, m.Address, b.Slot, units, store.JSON(m)); err != nil {
+				return err
+			}
+		}
+		if relevant {
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs) VALUES($1,$2,$3::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs)); err != nil {
+				return err
+			}
+			for hash, datum := range t.Datums {
+				if _, err = tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT DO NOTHING`, hash, datum); err != nil {
+					return err
+				}
+			}
+		}
+		units := []string{}
+		for unit := range t.Mints {
+			units = append(units, unit)
+		}
+		sort.Strings(units)
+		for _, unit := range units {
+			if err = store.EnsureCollection(ctx, tx, unit[:56]); err != nil {
+				return err
+			}
+			result, updateErr := tx.Exec(ctx, `UPDATE chain_history_assets SET quantity=quantity+$2::numeric,updated_slot=$3 WHERE unit=$1`, unit, t.Mints[unit].String(), b.Slot)
+			if updateErr != nil {
+				return updateErr
+			}
+			if result.RowsAffected() == 0 {
+				if t.Mints[unit].Sign() < 0 {
+					return errors.New("burn precedes complete mint history")
+				}
+				if _, err = tx.Exec(ctx, `INSERT INTO chain_history_assets(unit,policy_id,quantity,first_slot,updated_slot) VALUES($1,$2,$3::numeric,$4,$4)`, unit, unit[:56], t.Mints[unit].String(), b.Slot); err != nil {
+					return err
+				}
+			}
+			if t.Mints[unit].Sign() > 0 {
+				if err = e.mergeHistoryMetadata(ctx, tx, unit, historyMintMetadata(t, unit), b.Slot, ordinal); err != nil {
+					return err
+				}
+			}
+			changed[unit] = true
+		}
+	}
+	// Refresh exact supply/metadata in the same transaction. No current-provider
+	// supply can overwrite a historical chain prefix or resurrect a burned NFT.
+	units := []string{}
+	for unit := range changed {
+		units = append(units, unit)
+	}
+	sort.Strings(units)
+	policies := map[string]bool{}
+	for _, unit := range units {
+		if err := e.projectHistoryAsset(ctx, tx, unit); err != nil {
+			return err
+		}
+		policies[unit[:56]] = true
+		if referenceUnit(unit) {
+			suffix := unit[64:]
+			for _, label := range []string{"000de140", "0014df10", "001bc280"} {
+				if err := e.projectHistoryAsset(ctx, tx, unit[:56]+label+suffix); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	ids := []string{}
+	for policy := range policies {
+		ids = append(ids, policy)
+	}
+	sort.Strings(ids)
+	for _, policy := range ids {
+		if _, err := tx.Exec(ctx, `UPDATE collections SET assets_complete=false,body=body||'{"assetsComplete":false}'::jsonb WHERE chain='cardano' AND policy_id=$1`, policy); err != nil {
+			return err
+		}
+		if err := store.RefreshCollection(ctx, tx, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func referenceUnit(unit string) bool { return len(unit) >= 64 && unit[56:64] == "000643b0" }
+
+func (e *Engine) historyAssetDocument(ctx context.Context, q store.Querier, unit string) (store.Document, error) {
+	var quantity string
+	var first int64
+	var metadata store.Document
+	err := q.QueryRow(ctx, `SELECT quantity::text,first_slot,metadata FROM chain_history_assets WHERE unit=$1`, unit).Scan(&quantity, &first, &metadata)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if quantity == "0" {
+		return nil, nil
+	}
+	name := unit[56:]
+	if referenceUnit(unit) || strings.HasPrefix(name, "000de140") || strings.HasPrefix(name, "0014df10") || strings.HasPrefix(name, "001bc280") {
+		ref := unit[:56] + "000643b0" + unit[64:]
+		rows, err := q.Query(ctx, `SELECT body FROM chain_history_outputs WHERE spent_slot IS NULL AND units @> ARRAY[$1]::text[] LIMIT 2`, ref)
+		if err != nil {
+			return nil, err
+		}
+		refs := []provider.Match{}
+		for rows.Next() {
+			var m provider.Match
+			if err = rows.Scan(&m); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			refs = append(refs, m)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) == 1 && refs[0].UTxO().Quantity(ref).String() == "1" {
+			datum := refs[0].Datum
+			if datum == nil && refs[0].DatumHash != "" {
+				var cbor string
+				if err = q.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, refs[0].DatumHash).Scan(&cbor); err == nil {
+					datum = cbor
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return nil, err
+				}
+			}
+			decoded, decodeErr := cardano.Datum(datum)
+			interpreted := mapOf(plutusJSON(decoded))
+			if datum != nil && decodeErr == nil && interpreted != nil {
+				// A valid reference update can repair earlier unsupported metadata.
+				delete(metadata, "complete")
+				metadata = MergeMetadata(Metadata(interpreted), metadata)
+			} else {
+				metadata["complete"] = false
+			}
+		} else {
+			metadata["complete"] = false
+		}
+	}
+	var gated bool
+	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_metadata_repair WHERE chain='cardano' AND state='scanning')`).Scan(&gated); err != nil {
+		return nil, err
+	}
+	complete := metadata["complete"] != false && !gated
+	metadata["unit"], metadata["policyId"], metadata["assetName"], metadata["quantity"] = unit, unit[:56], name, quantity
+	metadata["chain"], metadata["complete"], metadata["createdAtSlot"], metadata["fetchedAt"] = "cardano", complete, first, time.Now().UnixMilli()
+	if store.String(metadata, "name") == "" {
+		metadata["name"] = cardano.DisplayName(name, unit[:8])
+	}
+	if quantity == "1" {
+		delete(metadata, "decimals")
+	}
+	if metadata["image"] == nil {
+		metadata["image"] = ""
+	}
+	return metadata, nil
+}
+
+func (e *Engine) projectHistoryAsset(ctx context.Context, q store.Querier, unit string) error {
+	metadata, err := e.historyAssetDocument(ctx, q, unit)
+	if err != nil {
+		return err
+	}
+	if metadata == nil {
+		// A missing ledger row is not a proof of zero supply.
+		var burned bool
+		if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_assets WHERE unit=$1 AND quantity=0)`, unit).Scan(&burned); err != nil {
+			return err
+		}
+		if !burned {
+			return nil
+		}
+		if _, err = q.Exec(ctx, `DELETE FROM assets WHERE chain='cardano' AND unit=$1`, unit); err != nil {
+			return err
+		}
+		return e.resolveHistoryAssetFailure(ctx, q, unit)
+	}
+	if err = store.UpsertAsset(ctx, q, metadata); err != nil {
+		return err
+	}
+	if metadata["complete"] == true {
+		return e.resolveHistoryAssetFailure(ctx, q, unit)
+	}
+	return nil
+}
+
+func (e *Engine) historyCursor(ctx context.Context) (height, slot int64, hash string, err error) {
+	height = -1
+	var watch string
+	err = e.DB.Pool.QueryRow(ctx, `SELECT height,slot,block_hash,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&height, &slot, &hash, &watch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+		return
+	}
+	if err == nil && watch != e.historyWatchHash() {
+		err = fmt.Errorf("history watch set changed; isolated replay required")
+	}
+	return
+}

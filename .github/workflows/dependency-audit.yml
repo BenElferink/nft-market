@@ -10,6 +10,7 @@ on:
       - pnpm-workspace.yaml
       - apps/*/package.json
       - packages/*/package.json
+      - scripts/audit-tooling*.mjs
       - .github/workflows/dependency-audit.yml
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - pnpm-workspace.yaml
       - apps/*/package.json
       - packages/*/package.json
+      - scripts/audit-tooling*.mjs
       - .github/workflows/dependency-audit.yml
   schedule:
     - cron: "17 5 * * *"
@@ -33,7 +35,7 @@ concurrency:
 
 jobs:
   pnpm-audit:
-    name: pnpm audit --prod
+    name: pnpm audit (production + tools)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,3 +46,10 @@ jobs:
         with:
           node-version: 22
       - run: pnpm audit --prod
+      # No patched braces version exists. Its only remaining path is the Next
+      # lint plugin's trusted rootDir settings, outside the application runtime.
+      # Production remains unexcepted above; all other tooling advisories fail.
+      # Do not use pnpm --ignore: it writes a workspace-wide manifest exception.
+      # Rationale/recheck instructions: docs/dependency-advisories.md.
+      - run: node --test scripts/audit-tooling.test.mjs
+      - run: node scripts/audit-tooling.mjs

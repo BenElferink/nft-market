@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -31,7 +32,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check")
+		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -87,10 +88,26 @@ func run() error {
 	}
 	p := provider.New(c)
 	engine := &indexer.Engine{DB: db, Provider: p, Queue: queue.Queue{DB: db}}
+	defer engine.Close()
 	if err = json.Unmarshal(registry.Venues, &engine.Venues); err != nil {
 		return err
 	}
 	switch command {
+	case "replay-check":
+		if len(os.Args) != 3 {
+			return errors.New("replay-check requires a minimum coverage slot")
+		}
+		floor, err := strconv.ParseInt(os.Args[2], 10, 64)
+		if err != nil || floor < 1 {
+			return errors.New("invalid replay coverage slot")
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		result, err := engine.ReplayCheck(checkCtx, floor)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	case "chain-indexer":
 		return engine.Run(ctx, "chain")
 	case "market-indexer":
@@ -101,17 +118,19 @@ func run() error {
 		}
 		return engine.Kick(ctx, os.Args[2])
 	case "api":
-		mediaService := media.Service{DB: db, Origin: c.Public.APIOrigin}
+		service := &api.Server{DB: db, Provider: p, Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}, Engine: engine}
 		if c.MediaBucket != "" {
 			client, err := storage.NewClient(ctx)
 			if err != nil {
 				return errors.New("GCS identity is unavailable")
 			}
 			defer client.Close()
-			mediaService.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
+			service.Media.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
 		}
-		service := &api.Server{DB: db, Provider: p, Config: c, Media: mediaService, Engine: engine}
-		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
+		// Outlive the Gateway's 600s backend keepalive. Pod preStop allows
+		// endpoint removal/draining before SIGTERM; shutdown finishes in-flight
+		// 25s operations before the Pod's 100s termination deadline.
+		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 620 * time.Second, MaxHeaderBytes: 32768}
 		done := make(chan error, 1)
 		go func() { done <- server.ListenAndServe() }()
 		select {
@@ -121,7 +140,7 @@ func run() error {
 			}
 			return err
 		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()
 			return server.Shutdown(shutdown)
 		}

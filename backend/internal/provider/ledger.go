@@ -30,6 +30,10 @@ func (c *Client) Resolve(ctx context.Context, refs []cardano.Ref) ([]cardano.UTx
 	if len(rows) > len(refs) {
 		return nil, errors.New("unexpected ledger outputs")
 	}
+	return c.decodeLedgerOutputs(rows, wanted, nil)
+}
+
+func (c *Client) decodeLedgerOutputs(rows []store.Document, wanted, addresses map[string]bool) ([]cardano.UTxO, error) {
 	out := []cardano.UTxO{}
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -41,7 +45,7 @@ func (c *Client) Resolve(ctx context.Context, refs []cardano.Ref) ([]cardano.UTx
 			return nil, err
 		}
 		u := cardano.UTxO{Ref: cardano.Ref{TxHash: store.String(transaction, "id"), Index: index}, Address: store.String(r, "address"), Lovelace: text(ada["lovelace"]), DatumHash: store.String(r, "datumHash"), Assets: []cardano.Asset{}}
-		if !wanted[u.Ref.String()] || seen[u.Ref.String()] || !cardano.Decimal.MatchString(u.Lovelace) || len(u.Lovelace) > 20 {
+		if (wanted != nil && !wanted[u.Ref.String()]) || (addresses != nil && !addresses[u.Address]) || seen[u.Ref.String()] || !cardano.Decimal.MatchString(u.Lovelace) || len(u.Lovelace) > 20 {
 			return nil, errors.New("invalid ledger output identity or amount")
 		}
 		seen[u.Ref.String()] = true
@@ -112,4 +116,30 @@ func numberIndex(v any) (uint32, error) {
 		}
 	}
 	return uint32(n), nil
+}
+
+// ResolveAddresses fetches a multi-address wallet in one authoritative ledger
+// query rather than spending one public request (and hydration loop) per key.
+func (c *Client) ResolveAddresses(ctx context.Context, addresses []string) ([]cardano.UTxO, error) {
+	if len(addresses) == 0 || len(addresses) > 200 {
+		return nil, errors.New("invalid ledger address count")
+	}
+	allowed := map[string]bool{}
+	for _, address := range addresses {
+		if _, err := cardano.Address(address, c.Config.Public.Network, false); err != nil {
+			return nil, err
+		}
+		if allowed[address] {
+			return nil, errors.New("duplicate ledger address")
+		}
+		allowed[address] = true
+	}
+	var rows []store.Document
+	if err := c.RPC(ctx, "queryLedgerState/utxo", store.Document{"addresses": addresses}, &rows); err != nil {
+		return nil, err
+	}
+	if len(rows) > 5000 {
+		return nil, errors.New("wallet lookup exceeds its safe limit")
+	}
+	return c.decodeLedgerOutputs(rows, nil, allowed)
 }

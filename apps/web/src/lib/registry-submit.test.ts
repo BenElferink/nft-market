@@ -16,7 +16,7 @@ function fixture(operation: Request["operation"] = { action: "initialize" }) {
   const input: Parameters<typeof submitRegistryTransaction>[0] = { request, address: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS], networkId: 1, validate, signTx, submit };
   return { request, validate, signTx, submit, input };
 }
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); sessionStorage.clear(); vi.restoreAllMocks(); });
 
 describe("registry wallet transaction submission boundary", () => {
   it("validates the exact unsigned body before signing and submits only returned witnesses", async () => {
@@ -84,4 +84,18 @@ describe("registry wallet transaction submission boundary", () => {
     f.submit.mockResolvedValueOnce({ txHash: "2".repeat(64) });
     await expect(submitRegistryTransaction(f.input)).rejects.toThrow(/body hash changed/);
   });
+});
+
+
+describe("registry signed submission recovery",()=>{
+ it("survives a lost response and checks the original hash without another wallet call",async()=>{
+  const f=fixture();f.submit.mockRejectedValueOnce(new Error("response lost"));
+  f.input.transactionStatus=vi.fn(async()=>({confirmed:false}));
+  expect(await submitRegistryTransaction(f.input)).toEqual({txHash:hash,pending:true});
+  expect(await submitRegistryTransaction(f.input)).toEqual({txHash:hash,pending:true});
+  f.input.transactionStatus=vi.fn(async()=>({confirmed:true}));
+  expect(await submitRegistryTransaction(f.input)).toEqual({txHash:hash});
+  expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submit).toHaveBeenCalledTimes(1);expect(f.validate).toHaveBeenCalledTimes(1);
+  expect(f.input.transactionStatus).toHaveBeenCalledWith(hash);
+ });
 });

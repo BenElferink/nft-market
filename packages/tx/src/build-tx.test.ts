@@ -4,7 +4,7 @@ import { SERVICE_ADDRESS } from "@aggro/types";
 import type { Listing } from "@aggro/types";
 import { buildUnsignedTx, type BuildWallet } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
-import { buyIntent, offerIntent, acceptOfferIntent, listIntent, unlistIntent } from "./intents.ts";
+import { buyIntent, updatePriceIntent, offerIntent, acceptOfferIntent, listIntent, unlistIntent } from "./intents.ts";
 import { aggroScripts, addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { askDatum, bidDatum, registryDatum, PayRole } from "./plutus-data.ts";
 
@@ -23,7 +23,7 @@ function utxo(hash: string, address: string, assets: Assets.Assets, datum?: Data
 // validator execution has separate crafted Aiken-context regression coverage.
 function fixture(price = 100_000_000n, bps = 500n) {
   const scripts = aggroScripts("mainnet");
-  const ask = utxo("01", scripts.askAddress, Assets.fromHexStrings(policy, name, 1n, 2_000_000n), askDatum({ sellerVkh: paymentKeyHashHex(seller), policyId: policy, assetName: name, price, stakeHex: "22".repeat(28) }));
+  const ask = utxo("01", scripts.askAddress, Assets.fromHexStrings(policy, name, 1n, 2_000_000n), askDatum({ maxRoyaltyBps: 2500n, sellerVkh: paymentKeyHashHex(seller), policyId: policy, assetName: name, price, stakeHex: "22".repeat(28) }));
   const registryPolicy = scripts.registryAddress;
   const registryHash = Address.fromBech32(registryPolicy).paymentCredential;
   const hashHex = registryHash._tag === "ScriptHash" ? ScriptHash.toHex(registryHash) : "";
@@ -60,7 +60,7 @@ function fixture(price = 100_000_000n, bps = 500n) {
 }
 
 function tagged(tx: Transaction.Transaction, role: number) {
-  return tx.body.outputs.filter((output) => { const data = output.datumOption?._tag === "InlineDatum" ? output.datumOption.data : null; return data instanceof Data.Constr && data.fields[2] instanceof Data.Constr && data.fields[2].index === BigInt(role); });
+  return tx.body.outputs.filter((output) => { const data = output.datumOption?._tag === "InlineDatum" ? output.datumOption.data : null; return data instanceof Data.Constr && data.fields[1] instanceof Data.Constr && data.fields[1].index === BigInt(role); });
 }
 
 describe("finished market transaction settlement", () => {
@@ -102,7 +102,7 @@ describe("finished market transaction settlement", () => {
   it("creates a list with an explicit 2 ADA service output", async () => {
     const f = fixture();
     const nft = utxo("04", buyer, Assets.fromHexStrings(policy, name, 1n, 2_000_000n));
-    vi.spyOn(f.client, "getUtxos").mockResolvedValue([f.cash, nft]);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address)===aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash,nft]);
     const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: listIntent([{ name: "One", unit, priceLovelace: "100000000", quantity: "1" }]) });
     const tx = Transaction.fromCBORHex(built.cbor);
     expect(tx.body.outputs.some((output) => Assets.lovelaceOf(output.assets) === 2_000_000n && output.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(output.address.paymentCredential) === paymentKeyHashHex(SERVICE_ADDRESS))).toBe(true);
@@ -142,4 +142,9 @@ describe("finished market transaction settlement", () => {
     expect(Assets.lovelaceOf(returned.assets)).toBe(2_000_000n);
     expect(Assets.getUnits(returned.assets)).toEqual(["lovelace"]);
   });
+});
+
+it("rejects price updates whose live royalty cannot meet the settlement minimum",async()=>{
+ const f=fixture(100000000n,500n);
+ await expect(buildUnsignedTx({client:f.client,wallet,network:"mainnet",intent:updatePriceIntent(row,"1000000")})).rejects.toThrow(/minimum UTxO/);
 });

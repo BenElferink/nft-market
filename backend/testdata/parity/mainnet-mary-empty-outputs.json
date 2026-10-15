@@ -1,0 +1,608 @@
+{
+  "ancestor": "dc925d6ab28292c1eb90a884b499107daa0241b7a0cebcbcdfed21d69a51c1ac",
+  "era": "mary",
+  "height": 5447327,
+  "id": "782c4535cca4c9c4fe0e81804d8c6634a3b4436a1a639e03e68c66a69832e9d4",
+  "issuer": {
+    "leaderValue": {
+      "output": "a13d7caab74ab7afcd53a64220131eff6d5880e8bcc9d51c324e3745d1b702179a1df6ace0c5df8898d59406933c0d25eff822fca997008dfdda3d0e24508483",
+      "proof": "5320e9f7d774165fa6521fa91abf1db12773b407a5a7d7361b1eb6ec024ea309b9cec99ed4d3757953bb2420380f96af288e700ec9f4efe0d5929a2a702f00450417afea55ee6041f3165ad718213406"
+    },
+    "operationalCertificate": {
+      "count": 2,
+      "kes": {
+        "period": 172,
+        "verificationKey": "8cada7e2b5f6745ad1365a84a077309a1224be0fcd72a1797aa6837160b74c52"
+      },
+      "sigma": "d342d671680b51f4b6d41d329d320db58c5ba02cea9ce68eafc8a998724c5187f8599f0915b89cf13e7294b101af482f21ffc52e4247a3f2a02db8bd5853c608"
+    },
+    "verificationKey": "89c29f8c4af27b7accbe589747820134ebbaa1caf3ce949270a3d0c7dcfd541b",
+    "vrfVerificationKey": "a90a190462fc24c92f5adb29cf3bca2aa060c6d3ae5d7842b4e9248ed19c1a3a"
+  },
+  "nonce": {
+    "output": "4b9ac4c769a6e3e9bcbe7d83cbee41efeedf51d354c8ba8b405f60e2b03fadbe59c9af49e1247d8aa31aac1ffc3a11aaae51c9cd29407b24d2befab820b81749",
+    "proof": "1b5169982102672faa66902e18496f8f8eff5f08e793fdd9e0bc39dd76278fd2409d4b6936c9528ef0c802f2409765346c655f124067a8217989230269d6133cb8ead37f522ac9a1e1867a7e95dabe0f"
+  },
+  "protocol": {
+    "version": {
+      "major": 4,
+      "minor": 0
+    }
+  },
+  "size": {
+    "bytes": 4835
+  },
+  "slot": 23895800,
+  "transactions": [
+    {
+      "cbor": "83a400818258209f25ddc2d10dbc4dcd537d0bf8d6417baa8701dde0bbbb57ded96be516f8ea3201018282583901c064265da4b70694eabf0cb6a5f273a29cad27b036feaad22b764b90c7e70620e2867f5db07260a3c63c2167bc134d6961290746664bc4af1a02faf08082584c82d818584283581c776eb96b96e2cbce528a47278a736ab725dd13ce98c027ccb548ed70a101581e581c1afbc57540db1561adeaccd7f4894065965cd230f6bdc70722aecd8b001a6a14bf9a1b0000000fcf141216021a0004623d031a016ca285a102818458208b66d7f3bf0629a3cf791984bf0fa4568b83106c9257818e63edf63142e9bf2a5840e4b9968e0cb3ddfd7c2e5a475b3167e3703dd9eb8003519f72b19fdb0e410fafd2352c9a06c8b26cb29ed1b8ce4ff24794ed1e2cc8c7a3859538217d30944e09582022cc1a6495cb1639e562a07c9aa86a4cf54e3dbb6839aa4ee6f0b6a20dc349ad5822a101581e581c1afbc57540db1561adeaccd7f4894065965cd230f6bdc70722aecd8bf6",
+      "fee": {
+        "ada": {
+          "lovelace": 287293
+        }
+      },
+      "id": "7d9fe7023d4308553a09be29745444656ecb5bcbf4a6d8d442a526f39e8fe1b3",
+      "inputs": [
+        {
+          "index": 1,
+          "transaction": {
+            "id": "9f25ddc2d10dbc4dcd537d0bf8d6417baa8701dde0bbbb57ded96be516f8ea32"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "addr1q8qxgfja5jmsd982huxtdf0jww3fetf8kqm0a2kj9dmyhyx8uurzpc5x0awmqunq50rrcgt8hsf566tp9yr5vejtcjhsj9vrsq",
+          "value": {
+            "ada": {
+              "lovelace": 50000000
+            }
+          }
+        },
+        {
+          "address": "DdzFFzCqrhsuQV5ohP1EBh9d4UjmmWDb2Vui2s2SACSBDeEW74kHhp3zj9hvLFDb9mK7hRr7fbctu1UYatPaF1omXiXPwf12bn7DQvbT",
+          "value": {
+            "ada": {
+              "lovelace": 67898708502
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "addressAttributes": "a101581e581c1afbc57540db1561adeaccd7f4894065965cd230f6bdc70722aecd8b",
+          "chainCode": "22cc1a6495cb1639e562a07c9aa86a4cf54e3dbb6839aa4ee6f0b6a20dc349ad",
+          "key": "8b66d7f3bf0629a3cf791984bf0fa4568b83106c9257818e63edf63142e9bf2a",
+          "signature": "e4b9968e0cb3ddfd7c2e5a475b3167e3703dd9eb8003519f72b19fdb0e410fafd2352c9a06c8b26cb29ed1b8ce4ff24794ed1e2cc8c7a3859538217d30944e09"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23896709
+      }
+    },
+    {
+      "cbor": "83a500828258205014b5ded5d91fab6be1b71d6d887d816e62c865bcc8a10d79e07da7675db055008258205014b5ded5d91fab6be1b71d6d887d816e62c865bcc8a10d79e07da7675db05501018282583901c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de5096c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de50961a000f424082583901c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de5096c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de50961a05bedf42021a00032dfc031a05f5e100048282008200581cc9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de509683028200581cc9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de5096581c9a22c008779c455a124d86191047d35690a0ca2c094a34d90cd29542a100848258207030e1f5ede065894d1af2b0429a591049275b4b3541571d4ca54b85ce69c5eb5840f0c14a917c97071794bef9ea87045a6f3bdefe8c3602a5a5c67ff1679bc94f02adbe7d942118c77e56408b30babd30471d05f5983e3dba0cbb95f4b424f9e30d8258207030e1f5ede065894d1af2b0429a591049275b4b3541571d4ca54b85ce69c5eb5840f0c14a917c97071794bef9ea87045a6f3bdefe8c3602a5a5c67ff1679bc94f02adbe7d942118c77e56408b30babd30471d05f5983e3dba0cbb95f4b424f9e30d8258207030e1f5ede065894d1af2b0429a591049275b4b3541571d4ca54b85ce69c5eb5840f0c14a917c97071794bef9ea87045a6f3bdefe8c3602a5a5c67ff1679bc94f02adbe7d942118c77e56408b30babd30471d05f5983e3dba0cbb95f4b424f9e30d8258207030e1f5ede065894d1af2b0429a591049275b4b3541571d4ca54b85ce69c5eb5840f0c14a917c97071794bef9ea87045a6f3bdefe8c3602a5a5c67ff1679bc94f02adbe7d942118c77e56408b30babd30471d05f5983e3dba0cbb95f4b424f9e30df6",
+      "certificates": [
+        {
+          "credential": "c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de5096",
+          "from": "verificationKey",
+          "type": "stakeCredentialRegistration"
+        },
+        {
+          "credential": "c9614b9987f9debf09971d2ebeb4807ed4ca19b0aa79326d53de5096",
+          "from": "verificationKey",
+          "stakePool": {
+            "id": "pool1ng3vqzrhn3z45yjdscv3q37n26g2pj3vp99rfkgv6225y8lqg8j"
+          },
+          "type": "stakeDelegation"
+        }
+      ],
+      "fee": {
+        "ada": {
+          "lovelace": 208380
+        }
+      },
+      "id": "7a6226f94ac75472eb550b847e469201a7061d06a0977c476573fd5e4e6d4dac",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "5014b5ded5d91fab6be1b71d6d887d816e62c865bcc8a10d79e07da7675db055"
+          }
+        },
+        {
+          "index": 1,
+          "transaction": {
+            "id": "5014b5ded5d91fab6be1b71d6d887d816e62c865bcc8a10d79e07da7675db055"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "addr1q8ykzjuesluaa0cfjuwja045spldfjsekz48jvnd2009p9kfv99enplem6lsn9ca96ltfqr76n9pnv920yex65772ztqzfsqpu",
+          "value": {
+            "ada": {
+              "lovelace": 1000000
+            }
+          }
+        },
+        {
+          "address": "addr1q8ykzjuesluaa0cfjuwja045spldfjsekz48jvnd2009p9kfv99enplem6lsn9ca96ltfqr76n9pnv920yex65772ztqzfsqpu",
+          "value": {
+            "ada": {
+              "lovelace": 96395074
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "7030e1f5ede065894d1af2b0429a591049275b4b3541571d4ca54b85ce69c5eb",
+          "signature": "f0c14a917c97071794bef9ea87045a6f3bdefe8c3602a5a5c67ff1679bc94f02adbe7d942118c77e56408b30babd30471d05f5983e3dba0cbb95f4b424f9e30d"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 100000000
+      }
+    },
+    {
+      "cbor": "83a5008182582044e51ae56bbb609c831dfca51f9f39c172c29d590ac4cdb292431c46b9951181000180021a00061a80031a016cac8f048282008200581c20229d60fe9ef87f2d7914f581aaa6ff39afba509f8a575ebbeb1a5d83028200581c20229d60fe9ef87f2d7914f581aaa6ff39afba509f8a575ebbeb1a5d581c6b51a5aae5b4b5f07f38acf12816b4f8a558ee2840d0dba69040aeb2a100828258204a7b685adae67ef4d4fb24823fc273df5f10885eb655c14d32c0b7b79873600f58403209069a646d6d63409df2dc55b15e9ef21ec0f23b889cdb7f74903908f93eece0c904c04ec96a4c85934eee204451129c665743d3d46567bb5324ff119d6b06825820791fdbeffc5ccbd45dba240b3744f7adbe6f7a47143c4c0f1132fa41e9b8b0925840da91b88329ea8be45bf756fe510aca715a16ef2afa185a03b261a947eb271a20ca7ff048f9a37d4601d02e9d5470d7d3436a7f095ebeed7205e47413c282e108f6",
+      "certificates": [
+        {
+          "credential": "20229d60fe9ef87f2d7914f581aaa6ff39afba509f8a575ebbeb1a5d",
+          "from": "verificationKey",
+          "type": "stakeCredentialRegistration"
+        },
+        {
+          "credential": "20229d60fe9ef87f2d7914f581aaa6ff39afba509f8a575ebbeb1a5d",
+          "from": "verificationKey",
+          "stakePool": {
+            "id": "pool1ddg6t2h9kj6lqlec4ncjs945lzj43m3ggrgdhf5sgzhtygpkznz"
+          },
+          "type": "stakeDelegation"
+        }
+      ],
+      "fee": {
+        "ada": {
+          "lovelace": 400000
+        }
+      },
+      "id": "1b45e7761b2a65ec9b0036d365b3bf4e3d5a26da28de2e50d43b438e023c0fda",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "44e51ae56bbb609c831dfca51f9f39c172c29d590ac4cdb292431c46b9951181"
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "791fdbeffc5ccbd45dba240b3744f7adbe6f7a47143c4c0f1132fa41e9b8b092",
+          "signature": "da91b88329ea8be45bf756fe510aca715a16ef2afa185a03b261a947eb271a20ca7ff048f9a37d4601d02e9d5470d7d3436a7f095ebeed7205e47413c282e108"
+        },
+        {
+          "key": "4a7b685adae67ef4d4fb24823fc273df5f10885eb655c14d32c0b7b79873600f",
+          "signature": "3209069a646d6d63409df2dc55b15e9ef21ec0f23b889cdb7f74903908f93eece0c904c04ec96a4c85934eee204451129c665743d3d46567bb5324ff119d6b06"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23899279
+      }
+    },
+    {
+      "cbor": "83a4008382582031ba6bcdb0d288cf420d9cd48149d385b86c10e0edaa766143d59616f1e9237d008258204d159592fe11b1c0ff4a72e7600c8be1a25ccfc3595e33fa46ab0d5d27cc023a03825820dff58bc02755ed94505dfab7ddf8cbbbe97f61167b6a6d0e522ae3b8009c54b700018182584c82d818584283581c7474dccf04456488907318f37d2f9ea79bcb1f9d7c3857b417bd8cd6a101581e581ca504c96acd7a09dca54e0019ba00e9aca644a29243bfefc42026dd58001ac2f98b061a3d184240021a000aba71031a016cbae1a10082825820e7694bf66a22e5209cc8eb76368d2ef85620e3b92da19936b32740da20c7e35058406dfd68f62541a2abe9372c9db8cc8166e1e3656cb827c20189b620fab7120929ff6b95689569e08c78bc528093be773f91425eb261256b3db35fea2f07905d018258203bf7abc93ad4f84337d68e4a7c28ea15092feece47f4c14295b30b3c64a0638e58402dc56a27dbe7ceb70d44b6bb79c39894a05c5c7ee1bf08ec8039d508ea8098b91d66f8cc41f5be1bfb8c1c8348ed28035514fec5f64ca29c41d18ee257db960cf6",
+      "fee": {
+        "ada": {
+          "lovelace": 703089
+        }
+      },
+      "id": "34f0e4a7bb4e6854a9735802aa94c67330c83282a15e9241a2e7e3907bdda261",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "31ba6bcdb0d288cf420d9cd48149d385b86c10e0edaa766143d59616f1e9237d"
+          }
+        },
+        {
+          "index": 3,
+          "transaction": {
+            "id": "4d159592fe11b1c0ff4a72e7600c8be1a25ccfc3595e33fa46ab0d5d27cc023a"
+          }
+        },
+        {
+          "index": 0,
+          "transaction": {
+            "id": "dff58bc02755ed94505dfab7ddf8cbbbe97f61167b6a6d0e522ae3b8009c54b7"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "DdzFFzCqrhsu1uKFD4R9zHvdwziXKYVgYWiVfK9XRPoSWRJ1peUByaGPY8VnNmGd8RfVyS6tKMBve8o2yPYZHbnfgiCqGm8tMhDR2Knd",
+          "value": {
+            "ada": {
+              "lovelace": 1025000000
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "e7694bf66a22e5209cc8eb76368d2ef85620e3b92da19936b32740da20c7e350",
+          "signature": "6dfd68f62541a2abe9372c9db8cc8166e1e3656cb827c20189b620fab7120929ff6b95689569e08c78bc528093be773f91425eb261256b3db35fea2f07905d01"
+        },
+        {
+          "key": "3bf7abc93ad4f84337d68e4a7c28ea15092feece47f4c14295b30b3c64a0638e",
+          "signature": "2dc56a27dbe7ceb70d44b6bb79c39894a05c5c7ee1bf08ec8039d508ea8098b91d66f8cc41f5be1bfb8c1c8348ed28035514fec5f64ca29c41d18ee257db960c"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902945
+      }
+    },
+    {
+      "cbor": "83a500818258202ce9e926a40ad75f901e0953583f064458fce91e46589f42f8af33afba4c4ceb00018282583901320ff219ad071d995eab741d1fb61f2c865ebe4b7b09e354e62b9f77c23bfd6cf0599e8dd20f49c1ae40648ca8795886cc6eaa08f9fd52551a0030d400825839012c3d089c9e5942295c6cca8d3de8426d65c5b9c8137f9d843c7af3d7767ace22841d5103e38435e7bc0a5052c279be2c97a739fd5d62d81d1b0000000123f1c156021a0002abc9031a016cbaec05a1581de1767ace22841d5103e38435e7bc0a5052c279be2c97a739fd5d62d81d1a223f22c0a10082825820b2735c56d756cacab5cc60e601cf54c71bee18c4afdf78698276f078e30604f05840f17c64e0590582b256f1c8763cc49f46973a2f5543d9aa4fb09888fe814ab68094990669d0f677ac8975ff4f055f741956d57932a8b8003307c635c1a139200e825820e6e5335d66f2ab96d28dc25a6a78fabae4e141c45b00f2d6f42034ef7865a0bd5840dfebf884cb3a7dab166237c731d26281dd2a3e1490daa89820e1e74e03aa6a866678b08ee5dfa7a94f68248c1c485ebdb11a740d8788297562e4a9bfe2490e09f6",
+      "fee": {
+        "ada": {
+          "lovelace": 175049
+        }
+      },
+      "id": "1216554be3157cd4860e92512534ca4d1d4370664351d33946a0fe19017a4fa9",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "2ce9e926a40ad75f901e0953583f064458fce91e46589f42f8af33afba4c4ceb"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "addr1qyeqluse45r3mx274d6p68akrukgvh47fdasnc65uc4e7a7z807keuzen6xayr6fcxhyqeyv4pu43pkvd64q370a2f2ssuuqs9",
+          "value": {
+            "ada": {
+              "lovelace": 3200000
+            }
+          }
+        },
+        {
+          "address": "addr1qykr6zyunev5y22udn9g600ggfkkt3deeqfhl8vy83a084mk0t8z9pqa2yp78pp4u77q55zjcfumutyh5uul6htzmqws90kwsy",
+          "value": {
+            "ada": {
+              "lovelace": 4898013526
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "b2735c56d756cacab5cc60e601cf54c71bee18c4afdf78698276f078e30604f0",
+          "signature": "f17c64e0590582b256f1c8763cc49f46973a2f5543d9aa4fb09888fe814ab68094990669d0f677ac8975ff4f055f741956d57932a8b8003307c635c1a139200e"
+        },
+        {
+          "key": "e6e5335d66f2ab96d28dc25a6a78fabae4e141c45b00f2d6f42034ef7865a0bd",
+          "signature": "dfebf884cb3a7dab166237c731d26281dd2a3e1490daa89820e1e74e03aa6a866678b08ee5dfa7a94f68248c1c485ebdb11a740d8788297562e4a9bfe2490e09"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902956
+      },
+      "withdrawals": {
+        "stake1u9m84n3zssw4zqlrss6700q22pfvy7d79jt6ww0at43ds8gwqcrsc": {
+          "ada": {
+            "lovelace": 574563008
+          }
+        }
+      }
+    },
+    {
+      "cbor": "83a50082825820ade298ac584d569b343e8b9801eace62a82467f8585eafdd575f5448f9d6f98600825820ff626ba68f308037a54df88b9e45ed228210945fee118d8e6fa60e3b4d0f388103018182584c82d818584283581cecd69e16b019a4d2dd6ad9b860f7f733e8e6f99f38848d875c5dd3eba101581e581c4c119dd2b22703373c5b5003bc14e511c948136d3e2f965861475006001a9b7ce0cc1a01ab3f00021a00107b5c031a016cbb0505a1581de18d7fa7e40d67aedf4e2d84bf4f9734893aa45c07ade1a647cc23aec3194230a10083825820b28ea8cbc068fdf532bfb702384edc0bb57c4bc9d8fb8aea3c1a05c7f84a78005840a52a8da09fe2e7898a5c163affd2b3a835a9ec84b563a1aae5bf8c814d274c2a38c035b35e42071895a87d7546be7a9eaf17318e7cc1e414e9b311f2ff8ecf05825820cafa287ca524d65e12a4c59ae9975c4b15c0fcbb0c04968918f98e3c3d38dde05840127d4b1201a05b6d6640e16a40b2da899496d72b211358f2f6bd0f4ce941c2cbc37911d20150b3c7da7afac392c35c5d65fa087814ada0b450feee8cb4493708825820cd5982a69bdc209d101a725943ae9b97fccd5df621f208d53cc2fe3c80c7cea25840e0663e4ced7a6678e75db3a7a8b16f2409a4134e87fbea1618634ef7a0b20c18f4d00bf62493b625cc487e4ebc244714b87fc26e75811e72976248db35f3080ff6",
+      "fee": {
+        "ada": {
+          "lovelace": 1080156
+        }
+      },
+      "id": "b97708bd6bfa97bf8dd7da9da9d920dffdd262eb89e899559e33f62871c9b1d9",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "ade298ac584d569b343e8b9801eace62a82467f8585eafdd575f5448f9d6f986"
+          }
+        },
+        {
+          "index": 3,
+          "transaction": {
+            "id": "ff626ba68f308037a54df88b9e45ed228210945fee118d8e6fa60e3b4d0f3881"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "DdzFFzCqrhtAmND91kHLSUg22k6CmSM3AFk9mEbmZtxvY8KvayWEsiqwxw2xXXNAM8FEWqnMTRbZE94ZjaTJHnw9LYWXTpZDigFejrTd",
+          "value": {
+            "ada": {
+              "lovelace": 28000000
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "b28ea8cbc068fdf532bfb702384edc0bb57c4bc9d8fb8aea3c1a05c7f84a7800",
+          "signature": "a52a8da09fe2e7898a5c163affd2b3a835a9ec84b563a1aae5bf8c814d274c2a38c035b35e42071895a87d7546be7a9eaf17318e7cc1e414e9b311f2ff8ecf05"
+        },
+        {
+          "key": "cafa287ca524d65e12a4c59ae9975c4b15c0fcbb0c04968918f98e3c3d38dde0",
+          "signature": "127d4b1201a05b6d6640e16a40b2da899496d72b211358f2f6bd0f4ce941c2cbc37911d20150b3c7da7afac392c35c5d65fa087814ada0b450feee8cb4493708"
+        },
+        {
+          "key": "cd5982a69bdc209d101a725943ae9b97fccd5df621f208d53cc2fe3c80c7cea2",
+          "signature": "e0663e4ced7a6678e75db3a7a8b16f2409a4134e87fbea1618634ef7a0b20c18f4d00bf62493b625cc487e4ebc244714b87fc26e75811e72976248db35f3080f"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902981
+      },
+      "withdrawals": {
+        "stake1uxxhlflyp4n6ah6w9kzt7nuhxjyn4fzuq7k7rfj8es36ascfpshaw": {
+          "ada": {
+            "lovelace": 16944
+          }
+        }
+      }
+    },
+    {
+      "cbor": "83a400818258206521adb043bf3346f2d7ec4bf789ba5ad61650a98d4b2a068e63e3ea8e0b60cb0101828258390185a442e74372298e7ba5bb76c30e9f6ba4134ffad6e6ae98385c864c5ed0e61e871975f54b560989658ec2a3965982572be8d253f58511181a0234934082584c82d818584283581cfb3a77e9e46fd42506313c0896d266329287ee793566cc044529ed4fa101581e581c45f1bcff4cfe7cfc14ae651476d49df0d046d3e96fc7e5af08138690001a9b2ec9b91a037a434a021a0002c85c031a01c9c380a1028184582056f1f320c06df4fd6320d5a63042799c4c748e87cb85c95f65116a91957e9f185840617339d9e79e54effd8c410391a6211024d1f35393bb57a8e27472653ddefbb0519bad2791d66ca612d760c118d47d5de61c560dfe8cd26ebdb2ef2db109d20f58208c505ceaa137fe08d785f92e3ba3f70c7bead9ac62bdd572155c81c1c893452e5822a101581e581c45f1bcff4cfe7cfc14ae651476d49df0d046d3e96fc7e5af08138690f6",
+      "fee": {
+        "ada": {
+          "lovelace": 182364
+        }
+      },
+      "id": "3f523f609cb942c8783df183d79f7db316d9ab4ba58fdacb2849937321bde97f",
+      "inputs": [
+        {
+          "index": 1,
+          "transaction": {
+            "id": "6521adb043bf3346f2d7ec4bf789ba5ad61650a98d4b2a068e63e3ea8e0b60cb"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "addr1qxz6gsh8gdeznrnm5kahdscwna46gy60lttwdt5c8pwgvnz76rnpapcewh65k4sf39jcas4rjevcy4etarf98av9zyvq9qg5np",
+          "value": {
+            "ada": {
+              "lovelace": 37000000
+            }
+          }
+        },
+        {
+          "address": "DdzFFzCqrhtCeZNJxJp9s3EEXvfbsfmCZQK2yYNMJaF4QN3fCwKqnawchjFAKWarahkszrnrEooKT1iQPj5hpzXcXit5qGpAeA7frpME",
+          "value": {
+            "ada": {
+              "lovelace": 58344266
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "addressAttributes": "a101581e581c45f1bcff4cfe7cfc14ae651476d49df0d046d3e96fc7e5af08138690",
+          "chainCode": "8c505ceaa137fe08d785f92e3ba3f70c7bead9ac62bdd572155c81c1c893452e",
+          "key": "56f1f320c06df4fd6320d5a63042799c4c748e87cb85c95f65116a91957e9f18",
+          "signature": "617339d9e79e54effd8c410391a6211024d1f35393bb57a8e27472653ddefbb0519bad2791d66ca612d760c118d47d5de61c560dfe8cd26ebdb2ef2db109d20f"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 30000000
+      }
+    },
+    {
+      "cbor": "83a40082825820538b3b90381cd15ce349413ba0681f83cd741f744a17b952a1d9539bd47bb0d201825820e8d8567cd3c715ff94ea6d640017de5ae664be84214c4a3917bc346ada86076b01018282582b82d818582183581cc0f1996bab57bd968f3cb5f6c52b0b7f3b37a937661d9a3440a7c517a0001ae951ab841b0000002e90edd00082582b82d818582183581cf5fe4932959cf3ea554840a62d12919ee322220d54ccd40fa0a4d5ada0001a6f4479541b00000041bf6a454a021a0002c985031a016cbacda10282845820301dc3980f1daabab1328d617d19aeace20c479909576551ca12aa88a9ab3b0c58408a84d0b786270065843130470423ebdf6b735ecc24b9c9901de7db53a3e0fee2e1de7237b81799362edba3c91143603ae99817e709cbe4f83e2bc54d42ce710d58205628b00a02218fc0d7dec784557e6720405140a97c159fc677b19890fec6d16741a0845820ad32d825387d8ae917ae7c1f4caa67acd9a140136f4ca55a8b4a4f92f39e6d035840c598533e4d51abe3de2f01abc8202c19130d3caa1d5f551cb74d1a8ce84212df2fc0c298a9e53dc1239430879700039cfe77dfd9c86088c9adb434a23c548c0b58209f113a8da7fe5355ec9e988c1d9d10e251bb8e2433c90054c5f240a28dd5b56741a0f6",
+      "fee": {
+        "ada": {
+          "lovelace": 182661
+        }
+      },
+      "id": "00cafa7a901be98be64942f00fda7348bcd25bcc0063a45208c3f8b13d2d6db6",
+      "inputs": [
+        {
+          "index": 1,
+          "transaction": {
+            "id": "538b3b90381cd15ce349413ba0681f83cd741f744a17b952a1d9539bd47bb0d2"
+          }
+        },
+        {
+          "index": 1,
+          "transaction": {
+            "id": "e8d8567cd3c715ff94ea6d640017de5ae664be84214c4a3917bc346ada86076b"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "Ae2tdPwUPEZG4NfvkEuxNPWuZike7YrzBPmQx5y7oRZCLkuHvDMm4LrfXHD",
+          "value": {
+            "ada": {
+              "lovelace": 200000000000
+            }
+          }
+        },
+        {
+          "address": "Ae2tdPwUPEZMMPGRDrd1xtMfEFa6WWRkCmrbykCZDHNK8TLF1FtAXuW3pEf",
+          "value": {
+            "ada": {
+              "lovelace": 282384287050
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "addressAttributes": "a0",
+          "chainCode": "5628b00a02218fc0d7dec784557e6720405140a97c159fc677b19890fec6d167",
+          "key": "301dc3980f1daabab1328d617d19aeace20c479909576551ca12aa88a9ab3b0c",
+          "signature": "8a84d0b786270065843130470423ebdf6b735ecc24b9c9901de7db53a3e0fee2e1de7237b81799362edba3c91143603ae99817e709cbe4f83e2bc54d42ce710d"
+        },
+        {
+          "addressAttributes": "a0",
+          "chainCode": "9f113a8da7fe5355ec9e988c1d9d10e251bb8e2433c90054c5f240a28dd5b567",
+          "key": "ad32d825387d8ae917ae7c1f4caa67acd9a140136f4ca55a8b4a4f92f39e6d03",
+          "signature": "c598533e4d51abe3de2f01abc8202c19130d3caa1d5f551cb74d1a8ce84212df2fc0c298a9e53dc1239430879700039cfe77dfd9c86088c9adb434a23c548c0b"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902925
+      }
+    },
+    {
+      "cbor": "83a40082825820d8f7927799f9800976c0361a0bc3fa3d1408dcbd90ffee239d888ff41e09699c00825820d8f7927799f9800976c0361a0bc3fa3d1408dcbd90ffee239d888ff41e09699c01018182584c82d818584283581c2a002b8e3306e94ab257ccae390e224149584158bc09a8e90a87698ea101581e581c5981b261ab5ccd033d9399226700e29ae58a66e63bd67b94b5f0667c001ad80e19bc1a5e78c1ac021a0002d644031a05f5e100a10082825820d1822afc83cff2c59176d8fa6d3b1b03cc6fc9cc9df5bf1601e227fb1732f08a584015e13c24c96d86fd435c4f79b2b8ee862242fae920374ab0273709a6cbf2c9c234d62cdfa727abfb7886b7fd4818c21ab8b6a9512319017699ecb9316464db0e825820d1822afc83cff2c59176d8fa6d3b1b03cc6fc9cc9df5bf1601e227fb1732f08a584015e13c24c96d86fd435c4f79b2b8ee862242fae920374ab0273709a6cbf2c9c234d62cdfa727abfb7886b7fd4818c21ab8b6a9512319017699ecb9316464db0ef6",
+      "fee": {
+        "ada": {
+          "lovelace": 185924
+        }
+      },
+      "id": "f352a7bee8b88c7d1c221c899c25b0e190b55c4f74b702a4cff5c0abbc05ddcc",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "d8f7927799f9800976c0361a0bc3fa3d1408dcbd90ffee239d888ff41e09699c"
+          }
+        },
+        {
+          "index": 1,
+          "transaction": {
+            "id": "d8f7927799f9800976c0361a0bc3fa3d1408dcbd90ffee239d888ff41e09699c"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "DdzFFzCqrhsjGvnVTFt7i8DC9PyyTkaEjEJ7EWH5ob1eAJmtjBAKwpesCCxPhWwTVegnGfaVxGWkAv2wNBw3mBLtGwvQAtFdXMtEvJsD",
+          "value": {
+            "ada": {
+              "lovelace": 1584972204
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "key": "d1822afc83cff2c59176d8fa6d3b1b03cc6fc9cc9df5bf1601e227fb1732f08a",
+          "signature": "15e13c24c96d86fd435c4f79b2b8ee862242fae920374ab0273709a6cbf2c9c234d62cdfa727abfb7886b7fd4818c21ab8b6a9512319017699ecb9316464db0e"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 100000000
+      }
+    },
+    {
+      "cbor": "83a400818258206dde8727a85e2a5758f73bc7a85551537732efd6e89e9fba2ebce47fe9a1cf5f01018282584c82d818584283581c74a25de704390457e9ca0d94a44161fbb0dea1e230ce0fc312367880a101581e581c12f1dae7310d0859739be65b85ab71a2d3a488794f376b769c05f4c4001ac8d981461a1226d1f082584c82d818584283581c57d248da6216bd8cd555220d3ccba50852724c9fad2d79d622bbb487a101581e581c354a2abbc5db825f0f8062a3c47e0b8cd9fbad454e733ff22abe1a47001afb1b04ff1b0000045ba63380db021a0002a8b1031a016cbb13a102818458206df77f49a2d1fd4b272c217e96daabb4c635fa5ba077c288dbc75e29d1fd067b5840b7d29c252886ca2f4ca7fb3c8ac4311dc58c7e0bde484ee88881cd439151912abac0c81e1b8a4d06d4ee434eeb9ab319efb605e03949ab4490e603548d2eb10f5820565c4f9ee9c6e73a0aa764506740b73c230f95be3deb72a058048a4b85a3f2835822a101581e581c354a2abbc5db82627c4858a3b084ea1050e1c9175e4665ee780b32a4f6",
+      "fee": {
+        "ada": {
+          "lovelace": 174257
+        }
+      },
+      "id": "f471bfcd7a0f785d1cebdfabeca94bad2b0748b9b380c6e35f9abc50123fffaa",
+      "inputs": [
+        {
+          "index": 1,
+          "transaction": {
+            "id": "6dde8727a85e2a5758f73bc7a85551537732efd6e89e9fba2ebce47fe9a1cf5f"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "DdzFFzCqrhsu3FYZC7pZzYPJLSxjefDR9JKjCxw9WhpiLBHBXxBwJsGFnrb3koYBvrExwe43JpD3HtF3WXYpMTpZUbQyqkzRMCCHQFvM",
+          "value": {
+            "ada": {
+              "lovelace": 304534000
+            }
+          }
+        },
+        {
+          "address": "DdzFFzCqrhsqGcpaisrkF8dxBKBpAB6yCDP9sTTBBv2KSUxUnAg1kmGyMuzg7GsGr8FbLPiXDYBDbd5jpKyJpDCPup8BR5Fa5VJoL9wk",
+          "value": {
+            "ada": {
+              "lovelace": 4791676928219
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "addressAttributes": "a101581e581c354a2abbc5db82627c4858a3b084ea1050e1c9175e4665ee780b32a4",
+          "chainCode": "565c4f9ee9c6e73a0aa764506740b73c230f95be3deb72a058048a4b85a3f283",
+          "key": "6df77f49a2d1fd4b272c217e96daabb4c635fa5ba077c288dbc75e29d1fd067b",
+          "signature": "b7d29c252886ca2f4ca7fb3c8ac4311dc58c7e0bde484ee88881cd439151912abac0c81e1b8a4d06d4ee434eeb9ab319efb605e03949ab4490e603548d2eb10f"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902995
+      }
+    },
+    {
+      "cbor": "83a4008182582003073686d89c142b64192730ae69c59c4923006360ef336bc263223529fda7e6000182825839012d09e16ed0566c6da0d2e1100993f984fab660a417e2283494aae1e1ac1e7dee920edc6791ec5cc62eadf51e3a9ec61b789ad0b15d191b4f1a3b91a24082584c82d818584283581cccdcff069f5c4c2e5fb31c203bdb65a6ffd83506948297e9b8e3b8d7a101581e581c2b0b011ba3683d67d27ba52ac8771b6cbd0c00e98054f0c95b282f51001ac835ee531b000000021c1b8e97021a0002a56d031a016cbb12a1028184582002194dbf43ca015087f27a8367ec4edf5ef3e72bd5c7d96438de905bab1b19565840cda03e2de04e9cc31a46f188d3226694cba654ad572c88b27610f39569ed4d4da2b1746f4f80c2073199eb70d0d48649a513c86d7e3840c9ab4271cf1f146c0b5820d58dc660634af9d4e562fd09562724405d4397fdb4ef4d15ced5628fc02435545822a101581e581c2b0b011ba3683d779c2fd02acf9a03b7975aab66b090a5df808f41a6f6",
+      "fee": {
+        "ada": {
+          "lovelace": 173421
+        }
+      },
+      "id": "8b65fcdc18b754efefb631cb8b6880a800c6185f642d4687151d9d66eea35f58",
+      "inputs": [
+        {
+          "index": 0,
+          "transaction": {
+            "id": "03073686d89c142b64192730ae69c59c4923006360ef336bc263223529fda7e6"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "address": "addr1qyksnctw6ptxcmdq6ts3qzvnlxz04dnq5st7y2p5jj4wrcdvre77ayswm3nermzucch2mag7820vvxmcntgtzhgerd8sj39emr",
+          "value": {
+            "ada": {
+              "lovelace": 999400000
+            }
+          }
+        },
+        {
+          "address": "DdzFFzCqrht6ajkcYrWH397stnX91movAchQUJYKzEuasmQyEyMqDqaeNXt2FMkG6Y9FKSL3QmMMCVm8oi3AzufQsQotDWYxt3ithLev",
+          "value": {
+            "ada": {
+              "lovelace": 9061502615
+            }
+          }
+        }
+      ],
+      "signatories": [
+        {
+          "addressAttributes": "a101581e581c2b0b011ba3683d779c2fd02acf9a03b7975aab66b090a5df808f41a6",
+          "chainCode": "d58dc660634af9d4e562fd09562724405d4397fdb4ef4d15ced5628fc0243554",
+          "key": "02194dbf43ca015087f27a8367ec4edf5ef3e72bd5c7d96438de905bab1b1956",
+          "signature": "cda03e2de04e9cc31a46f188d3226694cba654ad572c88b27610f39569ed4d4da2b1746f4f80c2073199eb70d0d48649a513c86d7e3840c9ab4271cf1f146c0b"
+        }
+      ],
+      "spends": "inputs",
+      "validityInterval": {
+        "invalidAfter": 23902994
+      }
+    }
+  ],
+  "type": "praos"
+}

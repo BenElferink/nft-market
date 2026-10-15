@@ -32,7 +32,7 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 	}
 	u := m.UTxO()
 	if u.Datum == nil && u.DatumHash != "" {
-		u.Datum, err = e.Provider.Datum(ctx, u.DatumHash)
+		u.Datum, err = e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
 			return none, err
 		}
@@ -58,7 +58,7 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 			continue
 		}
 		if out.Datum == nil && out.DatumHash != "" {
-			out.Datum, err = e.Provider.Datum(ctx, out.DatumHash)
+			out.Datum, err = e.historyDatum(ctx, out.DatumHash)
 			if err != nil {
 				return none, err
 			}
@@ -177,7 +177,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 	if !pinned {
 		return SpendEvidence{}
 	}
-	listing, _, err := cardano.DecodeMarket(venue, input, e.Provider.Config.Public.Network)
+	listing, _, err := cardano.DecodeMarket(venue, input, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
 	if err != nil || listing == nil {
 		return SpendEvidence{}
 	}

@@ -1,0 +1,182 @@
+# Historical indexing with the retained managed ports
+
+The deployment uses `HISTORY_SOURCE=ogmios` (Go configuration default). Kupo
+remains a live-query provider; its pruned MiniKupo responses never establish
+historical creation/spending coverage or catalog completeness. `HISTORY_SOURCE=kupo`
+retains the existing full-history Kupo implementation and its strict response-bound
+checkpoint checks for installations with a compatible full-history service.
+
+The chain indexer authenticates the last Allegra mainnet point, then follows every
+successive block through the existing stability delay. An independent
+`chain_history_cursor` records the height, slot, block hash and configured venue
+fingerprint. An older `block_cursors` discovery point cannot initialize it. SQL005
+is additive: existing discovery data and owner/media records are retained, with
+catalog completeness cleared until independently verified.
+
+Each lease-fenced commit records exact mint/burn totals, CIP-25 metadata, live and
+spent CIP-68 reference outputs, watched venue outputs, datum witnesses and complete
+produced outputs for transactions touching those retained outputs. It then advances
+the history cursor in that same transaction. Ordinary wallet outputs outside the
+watched transactions/reference NFTs are not retained as a second general-purpose
+UTxO index. Quantities remain decimal strings at the API boundary. Retained
+datum/redeemer
+CBOR has strict hex/byte bounds and witness hash checks; NFT shape limits apply
+when interpreting individual assets and venue outputs, rather than when ingesting
+unrelated ledger transactions. Unsupported CIP-25 or CIP-68 interpretation keeps
+the affected assets incomplete and cannot fabricate market evidence. Display
+text replaces PostgreSQL-incompatible U+0000 with U+FFFD; media URLs containing
+U+0000 are omitted. Exact asset identity, quantities and raw CBOR stay unchanged.
+Ogmios 7 omits `outputs` for an empty list; history treats that absence as zero
+outputs while rejecting present null or malformed values. A retained transaction
+with zero outputs can prove consumption and remove a spent book entry without
+inventing a sale. Missing transaction evidence still stops reconciliation, and an
+empty Kupo response cannot establish this proof. This follows the
+[Ogmios 7 serialization contract](https://github.com/CardanoSolutions/ogmios/releases/tag/v7.0.0).
+Failed phase-2
+transactions consume collateral only and cannot produce ordinary listings or mint
+supply; collateral-return indices retain their actual ledger positions.
+
+The market indexer keeps its existing concurrency, leases, bounded created/spent
+windows, durable child completion, venue decoders, settlement checks and atomic
+sales/book reconciliation. Its historical queries read local committed output and
+transaction evidence. Before selecting a window or reconciling a spend, it checks
+that the saved history block still intersects Ogmios. A verified next block above
+the stability ceiling also proves empty slots through that ceiling; this coverage
+is recorded separately from the last actual block slot. Neither an empty MiniKupo
+response nor its `/health` response can advance this watermark.
+
+History-dependent workers wait for the first committed cursor before claiming
+jobs, preserving their bounded retry attempts during initial startup. Each
+indexer process reuses one serialized, dedicated intersection connection; every
+query still reads and authenticates its exact current slot, hash and watch set.
+No successful intersection is cached. A failed connection or intersection is
+discarded; five seconds of idle time releases the proof socket, and shutdown
+closes it. A later query opens a fresh socket and proves its exact point again.
+Discovery and metadata repair use their own chain-sync connection, released
+after the final authenticated response before database commit or projection
+waits. Rejected WebSocket handshakes report the HTTP status code. HTTP 429
+also includes a fixed category for explicit connection, rate or quota rejection
+wording only when the body has a known, complete content length below 1024 bytes.
+Unknown-length, ambiguous, negated or incomplete responses stay `unspecified`.
+Only one numeric `Retry-After` value between 0 and 3600 seconds is reported;
+malformed or repeated values produce zero. These diagnostics neither establish
+a provider cap nor change retry scheduling. Upstream bodies, URLs, credentials
+and raw header values are never reported; classification reads at most 1024 bytes.
+An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
+client; waiting work can cancel. Public operations retain their eight-operation
+admission bound while waiting, and canceled waits spend no upstream call quota.
+Internal network-identity verification (including startup and `chain-check`)
+allows at most three WebSocket admission attempts on HTTP429, using that same
+cooldown and the caller's deadline. Public verification keeps one attempt.
+Other upgrade failures and invalid chain identity proofs are never retried or
+cached as successful. Exhausted admission remains a visible provider failure.
+Recurring kicks reuse any active discovery
+job. Cursor commits and successor scheduling share the same advisory lock,
+so previously duplicated discovery chains drain through fenced processing
+instead of creating another successor for every root.
+
+Catalog supply and metadata come from the same ledger prefix. Resync batches use
+unit keys, including dense single-slot mints, and do not consult current Koios or
+Blockfrost supply. CIP-68 reference moves/updates refresh the associated user NFTs
+even when no mint occurs. Missing, nonunique or unsupported reference data remains
+incomplete. An active
+signed resync stays busy until both catalog and market work complete; ordinary
+incomplete discovery does not prevent the first signed resync. Optional bounded
+native-policy script evidence refreshes the public lock flag without supplying
+catalog quantities or history coverage.
+Only a caught-up prefix can prune retained older provider assets or mark a catalog
+complete. Signed market resync still targets the stable node tip and waits until
+the local history covers that target.
+
+A changed watched-address/release set cannot silently reuse the old coverage
+proof. It requires a reviewed isolated replay, including the operator cutover and
+restore gates in [the recovery runbook](indexer-recovery.md). Unexpected rollbacks
+or missing intersections stop progress; they do not rewind one cursor against old
+sales/books. Contract release installation remains separately operator controlled.
+
+A discovery pull retains at most 8 MB of encoded Ogmios responses, alongside
+existing block, unit and time limits. When the next response would exceed that
+budget, the verified prefix commits and the next pull resumes its exact last
+block. The 8 MB per-response transport bound still applies independently.
+
+## Rollout and verification
+
+Publish a new immutable release containing SQL005, migrate before starting its
+indexers, and verify a new backup restore after migration. An older four-migration
+image is not a compatible rollback target after SQL005. Do not reverse SQL or
+remove indexed data to make an old image pass compatibility checks.
+
+The history prefix begins again at the verified native-asset boundary; this does
+not mean it is caught up. Check `chain_history_cursor` against the node stable tip,
+venue created/spent cursors, catalog completeness and unresolved/parked failures.
+Existing failure records stay visible until their specific work is actually
+repaired; the source change is not permission to clear errors in bulk. No mainnet
+seed, registry initialization or wallet signature is needed for external indexing.
+
+Old market windows parked on provider timeout, generic transport or response-read
+failures receive one bounded durable handoff to the verified local source, as do
+old checkpoint failures. Only jobs created before history initialization qualify;
+new-source failures retain ordinary retry and recovery limits. The original
+failure is resolved in the same transaction as the replacement job, and that
+handoff does not claim the replacement has finished.
+
+Track implementation status, audit findings, rollout evidence and backfill progress
+in [Linear](https://linear.app/yulegent/issue/YUL-6/finish-audit-and-deploy-ogmios-derived-historical-indexing).
+Verify those results for the exact deployed source; earlier discovery progress
+does not establish complete catalog or market history.
+
+## Metadata representation and prefix repair
+
+Metadata labels can contain raw CBOR, ordinary JSON or Ogmios detailed-schema
+constructors (`map`, `list`, `string`, `bytes`, `int`). Raw CBOR takes precedence
+when both encodings are present. JSON is converted to ledger metadatum before
+crossing the same 100 KB, 32-container, 4096-item interpreter limits. Exact integer
+and byte types are retained; ambiguous normalized keys or unsupported shapes keep
+interpretation incomplete without altering ledger supply. Empty byte strings and
+CIP-25 v2 byte asset names are valid. Byte asset keys use exact token bytes, so
+textual display aliases cannot select a different token's metadata.
+
+SQL006 repairs a prefix previously ingested with detailed JSON treated as plain
+CIP-25 objects. Before applying it, stop every old chain writer and wait for its
+pods to disappear. `make deploy` performs this fence for the managed chain
+Deployment when SQL006 is absent; independently managed writers must also be
+stopped. Do not restart an old writer after target capture. The migration freezes
+the existing history height/slot/hash/watch set in `chain_metadata_repair` and
+clears projected asset/catalog completeness. A fresh database without an existing
+history cursor needs no repair. Obtain a fresh SQL006 backup/restore proof before
+starting the new indexers; SQL005 image records are incompatible rollback targets.
+
+The repair shares the discovery worker queue and its 90-second, 5000-block,
+8 MB pull bounds. Discovery stops after a block reaches 48 distinct minted units;
+metadata-only repair uses 250 to amortize authenticated connections through dense
+mint segments without increasing concurrency. Both thresholds finish the whole
+block, so the last block can cross the unit threshold within the byte bounds.
+Each batch authenticates the frozen
+target and its own exact resume point on one Ogmios connection, validates complete
+ancestry, and commits metadata plus its separate checkpoint under the queue lease.
+Rollbacks, cancellation, wrong intersections or changed targets commit no partial
+batch. The primary history cursor continues forward independently. An unresolved or
+parked repair failure blocks recurring repair kicks; only the queue's bounded
+30-minute recovery handoff can create the next retry generation. A recurring kick
+cannot reset exhausted work to generation zero. Per-field
+slot/transaction positions let older replay fill missing images while preserving
+newer names, partial updates and unsupported verdicts; burns and absent metadata
+do not change those positions.
+
+History-backed catalog pages and retained asset receipts acquire the same
+transaction advisory fence as discovery and repair, before cursor or collection
+row locks. This keeps their canonical metadata reads, completeness checks and
+asset writes on one side of each repair commit; a stale catalog read cannot
+overwrite the final repaired display while reporting completeness.
+
+Repair updates existing asset display fields only. It never replays supply,
+creates/deletes assets, rewrites output/spend evidence or changes owners, media,
+CMS content, books, sales or rollups. Source interpretation verdicts remain separate
+from the temporary completeness gate. After authenticating the exact final block,
+state changes from `scanning` to `projecting`; bounded unit-key pages rehydrate
+all retained history assets, including assets with no CIP-25 metadata and current
+CIP-68 references. Only then is state `complete` with `completed_at` populated.
+Catalog completeness still requires ordinary stable-tip coverage and failure/window
+checks. Monitor both repair and primary cursors; a finished repair does not mean
+the full mainnet history or catalog is caught up. Do not rewind either cursor or
+clear job failures to manufacture completion.

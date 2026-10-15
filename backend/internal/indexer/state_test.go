@@ -68,8 +68,19 @@ func integrationEngine(t *testing.T) *Engine {
 	if _, err = db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return &Engine{DB: db, Queue: queue.Queue{DB: db}, Provider: provider.New(config.Config{Public: config.Public{Network: "mainnet"}})}
+	e := &Engine{DB: db, Queue: queue.Queue{DB: db}, Provider: provider.New(config.Config{Public: config.Public{Network: "mainnet"}})}
+	t.Cleanup(e.Close)
+	return e
 }
+
+// Private decoder context for synthetic fixtures; never installed in production
+// or passed to Run as a mainnet contract release.
+func installFixtureMarketRelease(e *Engine) {
+	e.Provider.Config.Public.Release = &config.Release{Network: "mainnet", Scripts: map[string]config.Script{
+		"ask": {Address: "market-fixture"}, "bid": {Address: "bid-fixture"}, "registry": {Address: "registry-fixture"},
+	}}
+}
+
 func claimWork(t *testing.T, e *Engine, w Work) *queue.Job {
 	t.Helper()
 	ctx := context.Background()

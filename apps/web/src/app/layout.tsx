@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { hasPersistedWallet } from "@/lib/wallet-persistence";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { loadGlobalActivity, loadShellCatalog } from "@/lib/catalog-loaders";
 import {
@@ -81,6 +83,9 @@ function websiteJsonLd(origin: string): string {
 }
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") ?? undefined;
+  const restoreWallet = hasPersistedWallet(requestHeaders.get("cookie") ?? "");
   const [catalog, events] = await Promise.all([
     loadShellCatalog(),
     loadGlobalActivity(),
@@ -95,17 +100,19 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: themeBlockingScript(THEME_STORAGE_KEY),
           }}
         />
         <script
+          nonce={nonce}
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: websiteJsonLd(origin) }}
         />
       </head>
       <body className="site-shell min-h-full flex flex-col bg-background text-foreground">
-        <Providers collections={shell.collections} events={events}>
+        <Providers nonce={nonce} restoreWallet={restoreWallet} collections={shell.collections} events={events}>
           <NavProgress />
           <div className="site-content">
             <Shell>{children}</Shell>

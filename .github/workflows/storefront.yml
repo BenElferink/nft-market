@@ -8,6 +8,7 @@ on:
       - packages/types/**
       - packages/tx/**
       - packages/contracts/plutus.json
+      - packages/contracts/releases/**
       - backend/openapi.json
       - scripts/**
       - package.json
@@ -16,6 +17,7 @@ on:
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
+      - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
       - .github/actions/setup-pnpm/**
@@ -28,6 +30,7 @@ on:
       - packages/types/**
       - packages/tx/**
       - packages/contracts/plutus.json
+      - packages/contracts/releases/**
       - backend/openapi.json
       - scripts/**
       - package.json
@@ -36,6 +39,7 @@ on:
       - tsconfig.base.json
       - vitest.config.ts
       - vitest.setup.ts
+      - playwright.production.config.ts
       - playwright.public-api.config.ts
       - playwright.config.ts
       - .github/actions/setup-pnpm/**
@@ -66,7 +70,7 @@ jobs:
       - name: Generated API client matches backend/openapi.json
         run: |
           pnpm api:generate
-          git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts
+          git diff --exit-code -- packages/api/src/schema.ts packages/api/src/client.ts backend/registry/releases.json
       - name: No Mesh WASM in the lockfile
         run: node scripts/check-no-mesh.mjs
       - run: pnpm lint
@@ -93,6 +97,9 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+        env:
+          CI: true
+      - run: pnpm test:e2e:production
         env:
           CI: true
       - name: Upload Playwright report

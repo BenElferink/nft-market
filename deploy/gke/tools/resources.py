@@ -62,7 +62,7 @@ def infrastructure(a):
     for ns in ['public','cardano']:
         resources.append(obj('NetworkPolicy','database-egress',ns,api='networking.k8s.io/v1',spec={'podSelector':{},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'postgres'}}}],'ports':[{'protocol':'TCP','port':5432}]}]}))
     resources.append(obj('NetworkPolicy','gateway-ingress','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'ipBlock':{'cidr':cidr}} for cidr in ['35.191.0.0/16','130.211.0.0/22']],'ports':[{'protocol':'TCP','port':8080}]}]}))
-    config={'GOOGLE_CLOUD_PROJECT':project,'NETWORK':'mainnet','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
+    config={'GOOGLE_CLOUD_PROJECT':project,'NETWORK':'mainnet','HISTORY_SOURCE':'ogmios','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
     if getattr(a,'gateway_ip',''):
         config.update(TRUSTED_PROXY_CIDRS='35.191.0.0/16,130.211.0.0/22',TRUSTED_FRONTEND_IP=a.gateway_ip)
     for ns in ['public','cardano','postgres']:
@@ -92,7 +92,10 @@ def pod(a, command, namespace):
         container['volumeMounts'].append({'name':'contract-release','mountPath':'/contract-release','readOnly':True})
     if command=='api':
         container.update(ports=[{'containerPort':8080}],readinessProbe={'httpGet':{'path':'/health/ready','port':8080},'periodSeconds':10},livenessProbe={'httpGet':{'path':'/health/live','port':8080},'periodSeconds':20},startupProbe={'httpGet':{'path':'/health/live','port':8080},'failureThreshold':30,'periodSeconds':5})
-    return {'serviceAccountName':command if command!='migrate' else 'migrator','automountServiceAccountToken':False,'terminationGracePeriodSeconds':40,'securityContext':{'runAsNonRoot':True,'seccompProfile':{'type':'RuntimeDefault'}},'containers':[container],'volumes':volumes}
+        # Native sleep lifecycle action works with the distroless image. Allow
+        # 30s drain plus endpoint-removal latency before Go receives SIGTERM.
+        container['lifecycle']={'preStop':{'sleep':{'seconds':60}}}
+    return {'serviceAccountName':command if command!='migrate' else 'migrator','automountServiceAccountToken':False,'terminationGracePeriodSeconds':100 if command=='api' else 40,'securityContext':{'runAsNonRoot':True,'seccompProfile':{'type':'RuntimeDefault'}},'containers':[container],'volumes':volumes}
 
 
 def applications(a, scope='all'):
@@ -101,6 +104,7 @@ def applications(a, scope='all'):
         if scope=='api' and command!='api' or scope=='indexers' and command=='api': continue
         out.append(obj('Deployment',command,ns,api='apps/v1',spec={'replicas':2 if command=='api' else 1,'selector':{'matchLabels':{'app':command}},'strategy':{'type':'RollingUpdate','rollingUpdate':{'maxUnavailable':0,'maxSurge':1}},'template':{'metadata':{'labels':{'app':command},'annotations':{'aggro.pro/config-revision':hashlib.sha256(json.dumps({k:getattr(a,k) for k in ['api_host','storefront_host','media_bucket','contract_release']},sort_keys=True).encode()).hexdigest()}},'spec':pod(a,command,ns)}}))
     if scope!='indexers':
+        out.append(obj('GCPBackendPolicy','api','public',api='networking.gke.io/v1',spec={'default':{'timeoutSec':30,'connectionDraining':{'drainingTimeoutSec':30}},'targetRef':{'group':'','kind':'Service','name':'api'}}))
         out += [obj('Service','api','public',spec={'type':'ClusterIP','selector':{'app':'api'},'ports':[{'port':8080,'targetPort':8080}]}),obj('HealthCheckPolicy','api','public',api='networking.gke.io/v1',spec={'default':{'config':{'type':'HTTP','httpHealthCheck':{'port':8080,'requestPath':'/health/ready'}}},'targetRef':{'group':'','kind':'Service','name':'api'}}),obj('PodDisruptionBudget','api','public',api='policy/v1',spec={'minAvailable':1,'selector':{'matchLabels':{'app':'api'}}})]
     return out
 

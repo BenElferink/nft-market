@@ -1,8 +1,9 @@
+use aiken/builtin
 use aiken/collection/list
-use aiken/crypto.{Blake2b_256, Hash, VerificationKeyHash}
+use aiken/crypto.{VerificationKeyHash}
 use cardano/address
 use cardano/assets.{AssetName, PolicyId, Value}
-use cardano/transaction.{InlineDatum, Output, OutputReference, Transaction}
+use cardano/transaction.{InlineDatum, Output, OutputReference}
 
 /// Which payment this output settles. One output has one role, so a seller
 /// payment cannot also count as the royalty.
@@ -18,8 +19,7 @@ pub type PayRole {
 /// Binds an output to the spent outref. A second script input has a different
 /// outref, so it cannot reuse this output.
 pub type PayTag {
-  tx_hash: Hash<Blake2b_256, Transaction>,
-  output_index: Int,
+  spent: OutputReference,
   role: PayRole,
 }
 
@@ -34,24 +34,22 @@ pub fn expected_address(
   }
 }
 
-fn tagged(output: Output, own_ref: OutputReference, role: PayRole) -> Bool {
-  when output.datum is {
-    InlineDatum(raw) ->
-      if raw is tag: PayTag {
-        tag.tx_hash == own_ref.transaction_id && tag.output_index == own_ref.output_index && tag.role == role
-      } else {
-        False
-      }
-    _ -> False
-  }
-}
-
 fn role_outputs(
   outputs: List<Output>,
   own_ref: OutputReference,
   role: PayRole,
 ) -> List<Output> {
-  list.filter(outputs, fn(output) { tagged(output, own_ref, role) })
+  // Build the expected complete datum once for this role, outside the scan.
+  let tag: Data = PayTag { spent: own_ref, role }
+  list.filter(
+    outputs,
+    fn(output) {
+      when output.datum is {
+        InlineDatum(raw) -> raw == tag
+        _ -> False
+      }
+    },
+  )
 }
 
 /// Exactly one output may carry this role for the spent outref. A second tag
@@ -137,6 +135,144 @@ pub fn extras_on_seller(
   }
 }
 
+type SaleOutputs {
+  seller: List<Output>,
+  royalty: List<Output>,
+  nft: List<Output>,
+  service: List<Output>,
+}
+
+/// Classify this input's outputs once. Each required role must remain unique;
+/// collecting rather than taking the first match rejects split/duplicate tags.
+pub fn sale_with_tags(
+  outputs: List<Output>,
+  own_ref: OutputReference,
+  seller: VerificationKeyHash,
+  seller_stake: Option<VerificationKeyHash>,
+  seller_minimum: Int,
+  royalty_owner: VerificationKeyHash,
+  royalty_stake: Option<VerificationKeyHash>,
+  royalty_minimum: Int,
+  buyer: VerificationKeyHash,
+  buyer_stake: Option<VerificationKeyHash>,
+  policy: PolicyId,
+  name: AssetName,
+  quantity: Int,
+  input: Value,
+  service: VerificationKeyHash,
+  service_minimum: Int,
+) -> Bool {
+  let expected_ref: Data = own_ref
+  let selected = list.foldl(
+    outputs,
+    SaleOutputs { seller: [], royalty: [], nft: [], service: [] },
+    fn(output, result) {
+      when output.datum is {
+        InlineDatum(raw) ->
+          builtin.choose_data(
+            raw,
+            {
+              let Pair(constructor, fields) = builtin.un_constr_data(raw)
+              if constructor == 0 {
+                when fields is {
+                  [reference, ..rest] ->
+                    if reference == expected_ref {
+                      when rest is {
+                        [role] ->
+                          builtin.choose_data(
+                            role,
+                            {
+                              let Pair(role_index, role_fields) = builtin.un_constr_data(
+                                role,
+                              )
+                              if list.is_empty(role_fields) {
+                                when role_index is {
+                                  0 ->
+                                    SaleOutputs {
+                                      ..result,
+                                      seller: [output, ..result.seller],
+                                    }
+                                  1 ->
+                                    SaleOutputs {
+                                      ..result,
+                                      royalty: [output, ..result.royalty],
+                                    }
+                                  3 ->
+                                    SaleOutputs {
+                                      ..result,
+                                      nft: [output, ..result.nft],
+                                    }
+                                  5 ->
+                                    SaleOutputs {
+                                      ..result,
+                                      service: [output, ..result.service],
+                                    }
+                                  _ -> result
+                                }
+                              } else {
+                                result
+                              }
+                            },
+                            result,
+                            result,
+                            result,
+                            result,
+                          )
+                        _ -> result
+                      }
+                    } else {
+                      result
+                    }
+                  _ -> result
+                }
+              } else {
+                result
+              }
+            },
+            result,
+            result,
+            result,
+            result,
+          )
+        _ -> result
+      }
+    },
+  )
+  when (selected.seller, selected.nft, selected.service) is {
+    ([paid], [delivered], [fee]) -> and {
+        paid.address == expected_address(seller, seller_stake),
+        assets.lovelace_of(paid.value) >= seller_minimum,
+        delivered.address == expected_address(buyer, buyer_stake),
+        assets.quantity_of(delivered.value, policy, name) == quantity,
+        fee.address.payment_credential == address.VerificationKey(service),
+        assets.lovelace_of(fee.value) >= service_minimum,
+        if royalty_minimum > 0 {
+          when selected.royalty is {
+            [royalty] ->
+              royalty.address == expected_address(royalty_owner, royalty_stake) && assets.lovelace_of(
+                royalty.value,
+              ) >= royalty_minimum
+            _ -> False
+          }
+        } else {
+          True
+        },
+        list.all(
+          assets.flatten(assets.without_lovelace(input)),
+          fn(row) {
+            let (row_policy, row_name, qty) = row
+            row_policy == policy && row_name == name || assets.quantity_of(
+              paid.value,
+              row_policy,
+              row_name,
+            ) >= qty
+          },
+        ),
+      }
+    _ -> False
+  }
+}
+
 /// Cancel and Reject return the whole bid UTxO, not only the datum amount.
 pub fn refunded_in_full(
   outputs: List<Output>,
@@ -180,9 +316,7 @@ test tag_rejects_a_different_outref() {
   let output = Output {
     address: expected_address(seller_key(), None),
     value: assets.from_lovelace(50_000_000),
-    datum: InlineDatum(
-      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
-    ),
+    datum: InlineDatum(PayTag { spent: own, role: Seller }),
     reference_script: None,
   }
   paid_with_tag([output], own, Seller, seller_key(), None, 50_000_000) && !paid_with_tag(
@@ -200,9 +334,7 @@ test seller_tag_is_not_a_royalty_tag() {
   let output = Output {
     address: expected_address(seller_key(), None),
     value: assets.from_lovelace(100_000_000),
-    datum: InlineDatum(
-      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
-    ),
+    datum: InlineDatum(PayTag { spent: own, role: Seller }),
     reference_script: None,
   }
   paid_with_tag([output], own, Seller, seller_key(), None, 80_000_000) && !paid_with_tag(
@@ -220,9 +352,7 @@ test a_second_seller_tag_cannot_split_the_payment() {
   let output = Output {
     address: expected_address(seller_key(), None),
     value: assets.from_lovelace(50_000_000),
-    datum: InlineDatum(
-      PayTag { tx_hash: own.transaction_id, output_index: 0, role: Seller },
-    ),
+    datum: InlineDatum(PayTag { spent: own, role: Seller }),
     reference_script: None,
   }
   paid_with_tag([output], own, Seller, seller_key(), None, 50_000_000) && !paid_with_tag(

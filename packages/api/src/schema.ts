@@ -74,7 +74,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** collections */
+        /** Browse all NFT collections; query and ordering apply before bounded pagination */
         get: operations["collections"];
         put?: never;
         post?: never;
@@ -109,7 +109,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** collectionDesk */
+        /** Browse collection assets or offers; query and ordering apply before bounded pagination */
         get: operations["collectionDesk"];
         put?: never;
         post?: never;
@@ -509,6 +509,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chain/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verified network clock and bounded live block tip */
+        get: operations["chainContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chain/transactions/{hash}/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recoverTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sitemap/ranges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sitemapRanges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sitemap/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["sitemapPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -747,6 +812,13 @@ export interface components {
             sales: components["schemas"]["Sale"][];
             latestMintImage: string;
             hasMore: boolean;
+            hasMoreAssets?: boolean;
+            hasMoreOffers?: boolean;
+            /** @description Whole-collection facets for view=all; independent of current query. */
+            facets?: {
+                trait: string;
+                values: string[];
+            }[];
         };
         AssetPage: {
             catalog: components["schemas"]["Catalog"];
@@ -1293,6 +1365,11 @@ export interface operations {
             query?: {
                 limit?: number;
                 after?: string;
+                q?: string;
+                policy?: "all" | "locked" | "open";
+                sort?: "volume" | "floor" | "title";
+                dir?: "asc" | "desc";
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -1557,6 +1634,12 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                q?: string;
+                sort?: "price" | "name";
+                dir?: "asc" | "desc";
+                venue?: "aggro" | "jpg-v2" | "jpg-v3" | "wayup" | "flipr" | "jamonbread" | "crashr" | "tokhun" | "cnftio" | "genesishouse" | "tokenriot";
+                view?: "all" | "assets" | "offers";
+                traits?: string;
             };
             header?: never;
             path: {
@@ -2966,6 +3049,8 @@ export interface operations {
                     address?: string;
                     unit?: string;
                     refs?: components["schemas"]["UtxoRef"][];
+                    /** @description One batched authoritative ledger lookup for all wallet payment addresses. Mutually exclusive with address, unit and refs. */
+                    addresses?: string[];
                 };
             };
         };
@@ -3241,6 +3326,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         txHash: string;
+                        /** @description Signed body may have reached the node; recover by this exact hash without requesting a replacement signature. */
+                        pending?: boolean;
                     };
                 };
             };
@@ -3554,6 +3641,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         txHash: string;
+                        /** @description Signed body may have reached the node; recover by this exact hash without requesting a replacement signature. */
+                        pending?: boolean;
                     };
                 };
             };
@@ -3619,6 +3708,205 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Error"];
                 };
+            };
+        };
+    };
+    chainContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        network: string;
+                        slot: string;
+                        blockSlot: string;
+                        unixTimeMs: string;
+                    };
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    recoverTransaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    cbor: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Whether the signed body expired with all spending inputs still unspent at one acquired ledger snapshot. False or errors do not prove non-settlement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        txHash: string;
+                        expiredUnspent: boolean;
+                    };
+                };
+            };
+        };
+    };
+    sitemapRanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded canonical catalog sitemap data. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ranges: {
+                            after: string;
+                            through: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid key range */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Catalog unavailable or safe bounds exceeded */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sitemapPage: {
+        parameters: {
+            query: {
+                after: string;
+                through: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded canonical catalog sitemap data. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        entries: {
+                            key: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description Invalid key range */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Catalog unavailable or safe bounds exceeded */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

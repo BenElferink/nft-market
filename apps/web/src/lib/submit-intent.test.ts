@@ -1,7 +1,10 @@
 import { SERVICE_ADDRESS, type TxIntent } from "@aggro/types";
-import { describe, expect, it, vi } from "vitest";
-import type { Validation } from "@aggro/api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { APIError, type Validation } from "@aggro/api";
+import { type RecoveryLookup } from "./pending-transaction";
 import { evaluateSubmit } from "./submit-intent";
+
+afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
 const intent: TxIntent = {
   kind: "buy",
@@ -115,7 +118,7 @@ describe("evaluateSubmit", () => {
 function validValidation(): Validation { return { bodyHash: "11".repeat(32), expiresAtSlot: "400", requiredKeys: ["aa".repeat(28)], confirmation: { serviceLovelace: "0", sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } }; }
 function submitFixture() {
  const signTx = vi.fn(async () => "aabb"), submitSigned = vi.fn(async () => ({ hash: "11".repeat(32) })), validateUnsigned = vi.fn(async () => validValidation());
- return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned } } };
+ return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned, transactionStatus: async () => ({confirmed:false}) } } };
 }
 describe("browser validation before CIP-30 signing", () => {
  it("validates the exact unsigned request before opening wallet signing", async () => {
@@ -126,8 +129,8 @@ describe("browser validation before CIP-30 signing", () => {
   const f = submitFixture(); const result = validValidation(); if (mismatch === "body hash") result.bodyHash = "22".repeat(32); else if (mismatch === "service") result.confirmation.serviceLovelace = "1"; else if (mismatch === "seller") result.confirmation.sellerLovelace = "1"; else if (mismatch === "royalty") result.confirmation.royaltyLovelace = "1"; else if (mismatch === "NFT deposit") result.confirmation.nftDepositLovelace = "1"; else if (mismatch === "expiry") result.expiresAtSlot = "invalid"; else result.requiredKeys = []; f.validateUnsigned.mockResolvedValue(result);
   expect((await evaluateSubmit(f.opts)).status).toBe("error"); expect(f.signTx).not.toHaveBeenCalled(); expect(f.submitSigned).not.toHaveBeenCalled();
  });
- it("does not sign after API validation rejection or stale expiry", async () => { const f = submitFixture(); f.validateUnsigned.mockRejectedValue(new Error("transaction expired")); expect(await evaluateSubmit(f.opts)).toEqual({ status: "error", message: "transaction expired" }); expect(f.signTx).not.toHaveBeenCalled(); });
- it("reports submit-time expiry after validation/signing without claiming submission", async () => { const f = submitFixture(); f.submitSigned.mockRejectedValue(new Error("transaction expired")); expect(await evaluateSubmit(f.opts)).toEqual({ status: "error", message: "transaction expired" }); expect(f.signTx).toHaveBeenCalledTimes(1); expect(f.submitSigned).toHaveBeenCalledTimes(1); });
+ it("does not sign after API validation rejection or stale expiry", async () => { const f = submitFixture(); f.validateUnsigned.mockRejectedValue(new APIError(400,"transaction expired")); expect(await evaluateSubmit(f.opts)).toEqual({ status: "error", message: "transaction expired" }); expect(f.signTx).not.toHaveBeenCalled(); });
+ it("reports submit-time expiry after validation/signing without claiming submission", async () => { const f = submitFixture(); f.submitSigned.mockRejectedValue(new APIError(400,"transaction expired")); expect(await evaluateSubmit(f.opts)).toEqual({ status: "error", message: "transaction expired" }); expect(f.signTx).toHaveBeenCalledTimes(1); expect(f.submitSigned).toHaveBeenCalledTimes(1); });
  it("reports wallet rejection without submitting", async () => { const f = submitFixture(); f.signTx.mockRejectedValue(new Error("user rejected")); expect(await evaluateSubmit(f.opts)).toEqual({ status: "error", message: "user rejected" }); expect(f.submitSigned).not.toHaveBeenCalled(); });
 });
 
@@ -137,11 +140,52 @@ describe("default public API submission boundary", () => {
   const f = submitFixture(); const validate = vi.spyOn(publicAPI, "validateTransaction").mockResolvedValue(validValidation()), submit = vi.spyOn(publicAPI, "submitTransaction").mockResolvedValue({ txHash: "11".repeat(32) });
   try {
    expect((await evaluateSubmit({ ...f.opts, hooks: { buildUnsigned: f.opts.hooks.buildUnsigned } })).status).toBe("ok");
-   expect(validate).toHaveBeenCalledWith({ body: expect.objectContaining({ cbor: "deadbeef", bodyHash: "11".repeat(32) }) }); expect(submit).toHaveBeenCalledWith({ body: expect.objectContaining({ cbor: "deadbeef", witnesses: "aabb", bodyHash: "11".repeat(32), intent }) });
+   expect(validate).toHaveBeenCalledWith({ body: expect.objectContaining({ cbor: "deadbeef", bodyHash: "11".repeat(32) }) }); expect(submit).toHaveBeenCalledWith({ deadlineMs:35000, body: expect.objectContaining({ cbor: "deadbeef", witnesses: "aabb", bodyHash: "11".repeat(32), intent }) });
   } finally { validate.mockRestore(); submit.mockRestore(); }
  });
  it("reports a submitted hash mismatch and never claims success", async () => {
   const f = submitFixture(); const validate = vi.spyOn(publicAPI, "validateTransaction").mockResolvedValue(validValidation()), submit = vi.spyOn(publicAPI, "submitTransaction").mockResolvedValue({ txHash: "22".repeat(32) });
   try { expect(await evaluateSubmit({ ...f.opts, hooks: { buildUnsigned: f.opts.hooks.buildUnsigned } })).toEqual({ status: "error", message: "Submitted transaction body hash changed." }); } finally { validate.mockRestore(); submit.mockRestore(); }
  });
+});
+
+
+describe("ambiguous signed transaction recovery", () => {
+ it("retains signed CBOR across retries and checks status without rebuilding or signing again", async () => {
+  const f=submitFixture();
+  const build=vi.fn(f.opts.hooks.buildUnsigned); f.opts.hooks.buildUnsigned=build;
+  const status=vi.fn(async()=>({confirmed:false})); f.opts.hooks.transactionStatus=status;
+  f.submitSigned.mockRejectedValueOnce(new Error("Response lost after submission"));
+  expect(await evaluateSubmit(f.opts)).toMatchObject({status:"pending",hash:"11".repeat(32)});
+  const saved=JSON.parse(sessionStorage.getItem(`aggro.pending.v1:${SERVICE_ADDRESS}`)!);
+  expect(saved.request).toMatchObject({cbor:"deadbeef",bodyHash:"11".repeat(32),witnesses:"aabb"});
+  expect(await evaluateSubmit(f.opts)).toMatchObject({status:"pending"});
+  status.mockResolvedValueOnce({confirmed:true});
+  expect(await evaluateSubmit(f.opts)).toMatchObject({status:"ok",message:expect.stringContaining("confirmed")});
+  expect(status).toHaveBeenCalledWith("11".repeat(32));
+  expect(build).toHaveBeenCalledTimes(1);expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submitSigned).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.getItem(`aggro.pending.v1:${SERVICE_ADDRESS}`)).toBeNull();
+ });
+ it("never treats a different prior confirmed intent as this purchase succeeding",async()=>{
+  const f=submitFixture(); f.submitSigned.mockRejectedValueOnce(new Error("offline"));
+  expect(await evaluateSubmit(f.opts)).toMatchObject({status:"pending"});
+  f.opts.hooks.transactionStatus=async()=>({confirmed:true});
+  expect(await evaluateSubmit({...f.opts,intent:{...intent,description:"Buy a different NFT"}})).toMatchObject({status:"error",message:expect.stringContaining("Review this action again")});
+  expect(f.signTx).toHaveBeenCalledTimes(1);
+ });
+ it("does not attempt submission when signed recovery data cannot be stored",async()=>{
+  const f=submitFixture();vi.spyOn(sessionStorage,"setItem").mockImplementation(()=>{throw new Error("quota");});
+  expect(await evaluateSubmit(f.opts)).toMatchObject({status:"error",message:expect.stringContaining("No submission was attempted")});
+  expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submitSigned).not.toHaveBeenCalled();
+ });
+});
+
+it("clears an undelivered expired transaction only after authenticated unspent proof, without signing automatically",async()=>{
+ const f=submitFixture();f.submitSigned.mockRejectedValueOnce(new Error("not delivered"));
+ expect(await evaluateSubmit(f.opts)).toMatchObject({status:"pending"});
+ const recover:RecoveryLookup=vi.fn(async entry=>({txHash:entry.hash,expiredUnspent:true}));
+ expect(await evaluateSubmit({...f.opts,hooks:{...f.opts.hooks,recoverPending:recover}})).toMatchObject({status:"error",message:expect.stringContaining("expired with all inputs still unspent")});
+ expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submitSigned).toHaveBeenCalledTimes(1);
+ expect(sessionStorage.getItem(`aggro.pending.v1:${SERVICE_ADDRESS}`)).toBeNull();
+ expect((await evaluateSubmit(f.opts)).status).toBe("ok");expect(f.signTx).toHaveBeenCalledTimes(2);
 });

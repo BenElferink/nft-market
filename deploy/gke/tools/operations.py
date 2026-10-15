@@ -12,12 +12,14 @@ import subprocess
 import sys
 import time
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import URLError
 from env_file import read_env
 import resources
+import operator_resources
 
 ROOT=Path(__file__).resolve().parents[3]
 CNPG='1.30.1'
@@ -100,6 +102,19 @@ def backend_source_checksums(root= None):
     return files
 
 
+def verify_contract_release(release):
+    if release is None: return
+    if not isinstance(release,dict) or release.get('network')!='mainnet': raise ValueError('Deployment supports mainnet releases only')
+    with tempfile.TemporaryDirectory(prefix='aggro-release-verify-') as directory:
+        path=Path(directory)/'release.json'
+        path.write_text(json.dumps(release))
+        run(['pnpm','--filter','@aggro/tx','exec','tsx','src/release-cli.ts','--verify-file',str(path)])
+    # The compiler invocation above rejects substituted bytes; require the same
+    # versioned input that codegen embeds in the Go image and browser as well.
+    pinned=json.loads((ROOT/'packages/contracts/releases/mainnet.json').read_text())
+    if pinned!=release: raise ValueError('Release must be versioned in Go/browser manifests before image publication')
+
+
 def image_reference(a):
     path=release_file(a)
     record=json.loads(path.read_text())
@@ -118,6 +133,8 @@ def image_reference(a):
         a.image=image
         a.images={service:image for service in IMAGE_SERVICES}
     a.contract_release=record.get('contract_release')
+    if a.contract_release:
+        verify_contract_release(json.loads(a.contract_release))
     return record
 
 
@@ -216,6 +233,24 @@ def wait_public_api(a,timeout=600):
     raise ValueError('Public HTTPS API did not become ready; inspect Gateway, HTTPRoute and backend health before cutover')
 
 
+def metadata_cutover_fence(a):
+    # SQL006 freezes the old decoder's prefix. A normal rolling update would
+    # let that decoder write beyond the target after migration.
+    if '006_history_metadata.sql' not in schema_checksums(): return
+    deployments=value(kc(a,'get','deployments','-n','cardano','-o','json'))['items']
+    if not any(d.get('metadata',{}).get('name')=='chain-indexer' for d in deployments): return
+    if '006_history_metadata' in migration_checksums(a): return
+    run(kc(a,'scale','deployment/chain-indexer','-n','cardano','--replicas=0'))
+    deadline=time.monotonic()+180
+    while time.monotonic()<deadline:
+        pods=value(kc(a,'get','pods','-n','cardano','-l','app=chain-indexer','-o','json'))['items']
+        if not pods:
+            print('Legacy chain writers stopped before freezing the metadata repair target.')
+            return
+        time.sleep(2)
+    raise ValueError('Legacy chain writers did not stop; metadata migration blocked')
+
+
 def migrate(a):
     ca_config(a)
     deadline=time.monotonic()+180
@@ -226,24 +261,46 @@ def migrate(a):
             if check.returncode==0 and check.stdout.strip()=='2': break
         time.sleep(3)
     else: raise ValueError('Scoped managed database roles are not ready for baseline grants')
+    metadata_cutover_fence(a)
     name='migrate-'+a.version.replace('.','-')+'-'+str(int(time.time()))
     apply(a,[resources.migration(a,name)])
     wait_job(a,name)
     print('Migrations completed: '+name)
 
 
+def migration_checksums(a,cluster='aggro-pg'):
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+cluster+',cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Database primary unavailable')
+    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))
+    rows=[line.split('\t',1) for line in result.stdout.splitlines()]
+    if not rows or any(len(row)!=2 or not all(row) for row in rows): raise ValueError('Database migration ledger unavailable')
+    installed=dict(rows)
+    if len(installed)!=len(rows): raise ValueError('Database migration ledger has duplicate IDs')
+    return installed
+
+
+def schema_fingerprint(installed):
+    return digest(json.dumps(installed,sort_keys=True,separators=(',',':')))
+
+
+def restored_schema_fingerprint(a,cluster):
+    restored=migration_checksums(a,cluster)
+    current=migration_checksums(a)
+    if restored!=current: raise ValueError('Restored migration schema differs from the current primary; run a fresh restore-check')
+    return schema_fingerprint(current)
+
+
 def require_restore(a):
     proof=value(kc(a,'get','configmap','verified-restore','-n','postgres','-o','json'))['data']
     current=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
     if proof.get('sourceUID')!=current: raise ValueError('Restore verification belongs to another database; run make restore-check before backfill')
+    expected=schema_fingerprint(migration_checksums(a))
+    if proof.get('schemaSHA256')!=expected: raise ValueError('Restore verification does not cover the current migration schema; run make restore-check before backfill')
 
 
 def schema_compatible(a,record):
-    # No SQL reversal. An older binary may run only if its migration checksums remain present.
-    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
-    if len(pods)!=1: raise ValueError('Database primary unavailable')
-    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c','SELECT id || chr(9) || checksum FROM schema_migrations ORDER BY id'))
-    installed=dict(line.split('\t',1) for line in result.stdout.splitlines())
+    # No SQL reversal. Require the exact migration set and checksums recorded for this image.
+    installed=migration_checksums(a)
     if set(installed)!=set(filename.removesuffix('.sql') for filename in record['migrations']): raise ValueError('Installed schema differs from this release; compatibility must be established before rollback')
     for filename,checksum in record['migrations'].items():
         migration=filename.removesuffix('.sql')
@@ -264,22 +321,94 @@ def backup_check(a):
     raise ValueError('Backup did not finish before the operator deadline')
 
 
+def cleanup_restore(a,name,run_id,created_uid=None):
+    # Only the random, marked Cluster created by this invocation is eligible.
+    if not re.fullmatch(r'aggro-restore-[0-9]+-[a-f0-9]{8}',name) or not re.fullmatch(r'[a-f0-9]{32}',run_id) or name.rsplit('-',1)[-1]!=run_id[:8]:
+        raise ValueError('Invalid temporary restore identity')
+    deadline=time.monotonic()+180
+    def budget():
+        left=deadline-time.monotonic()
+        if left<=0: raise RuntimeError('Temporary restore cleanup timed out; inspect '+name+' and its recovery volumes')
+        return min(30,left)
+    def execute(*args,**kwargs): return run(kc(a,*args),timeout=budget(),**kwargs)
+    def read(*args): return value(kc(a,*args),timeout=budget())
+    observed=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','json').stdout.strip()
+    if observed:
+        cluster=json.loads(observed)
+        metadata=cluster['metadata']
+        if metadata.get('name')!=name or metadata.get('namespace')!='postgres' or metadata.get('labels',{}).get('aggro.pro/restore-run')!=run_id or not metadata.get('uid') or created_uid is not None and metadata['uid']!=created_uid:
+            raise ValueError('Temporary restore identity differs; refusing cleanup')
+        # If create's response was lost, the full random run marker identifies
+        # its outcome. A known created UID must match, including before GET.
+        uid=metadata['uid']
+        claims=read('get','pvc','-n','postgres','-l','cnpg.io/cluster='+name,'-o','json')['items']
+        for claim in claims:
+            if not any(owner.get('kind')=='Cluster' and owner.get('uid')==uid for owner in claim['metadata'].get('ownerReferences',[])):
+                raise ValueError('Recovery PVC ownership differs; refusing cleanup')
+            volume=claim.get('spec',{}).get('volumeName')
+            if volume:
+                pv=read('get','pv',volume,'-o','json')
+                reference=pv['spec'].get('claimRef',{})
+                if reference.get('uid')!=claim['metadata']['uid'] or reference.get('namespace')!='postgres' or pv['spec'].get('persistentVolumeReclaimPolicy')!='Delete':
+                    raise ValueError('Recovery volume ownership/reclaim policy differs; refusing cleanup')
+        # UID precondition prevents deleting a replacement with the same name.
+        options={'apiVersion':'v1','kind':'DeleteOptions','propagationPolicy':'Background','preconditions':{'uid':uid}}
+        try:
+            execute('delete','--raw','/apis/postgresql.cnpg.io/v1/namespaces/postgres/clusters/'+name,'-f','-',data=json.dumps(options))
+        except RuntimeError:
+            # A failed client response does not establish whether DELETE took
+            # effect. Continue only after observing absence or the same UID
+            # already deleting; never accept/retry deletion of a replacement.
+            after=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','json').stdout.strip()
+            if after:
+                metadata=json.loads(after)['metadata']
+                if metadata.get('uid')!=uid: raise ValueError('Temporary restore was replaced; refusing cleanup') from None
+                if not metadata.get('deletionTimestamp'): raise RuntimeError('Temporary restore deletion failed; inspect '+name) from None
+    # Observe late PV provisioning and already absent Clusters too. These reads
+    # cannot delete unrelated volumes; normal owner GC and CSI reclaim do that.
+    while True:
+        remaining=execute('get','cluster',name,'-n','postgres','--ignore-not-found','-o','name').stdout.strip()
+        dependents=read('get','pods,pvc','-n','postgres','-l','cnpg.io/cluster='+name,'-o','json')['items']
+        disks=[pv for pv in read('get','pv','-o','json')['items'] if pv.get('spec',{}).get('claimRef',{}).get('namespace')=='postgres' and pv['spec']['claimRef'].get('name','').startswith(name+'-')]
+        if not remaining and not dependents and not disks: break
+        time.sleep(min(2,budget()))
+    member=f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]'
+    identity=f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com'
+    policy=value(gc(a,'iam','service-accounts','get-iam-policy',identity,'--format=json'),timeout=budget())
+    if any(binding.get('role')=='roles/iam.workloadIdentityUser' and not binding.get('condition') and member in binding.get('members',[]) for binding in policy.get('bindings',[])):
+        run(gc(a,'iam','service-accounts','remove-iam-policy-binding',identity,'--member',member,'--role','roles/iam.workloadIdentityUser','--condition=None'),timeout=budget())
+    print('Temporary restore cluster, volumes and identity binding removed: '+name)
+
+
 def restore_check(a):
     verify_context(a)
     backup=backup_check(a)
-    name='aggro-restore-'+str(int(time.time()))
-    run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]','--role','roles/iam.workloadIdentityUser'))
-    apply(a,[resources.restore(a,name)])
-    run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
-    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
-    if len(pods)!=1: raise ValueError('Restore primary missing; the recovery cluster is retained for investigation')
-    query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
-    result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
-    fields=result.split('|')
-    if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed; recovery cluster retained')
-    source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
-    apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
-    print('Restore verified; isolated recovery cluster retained for inspection: '+name)
+    run_id=uuid.uuid4().hex
+    name='aggro-restore-'+str(int(time.time()))+'-'+run_id[:8]
+    created_uid=None
+    print('Temporary restore (automatically removed on exit): '+name,flush=True)
+    try:
+        run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-pg-restore@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[postgres/{name}]','--role','roles/iam.workloadIdentityUser'))
+        cluster=resources.restore(a,name)
+        cluster['metadata']['labels']={'aggro.pro/restore-run':run_id}
+        # Creation must never overwrite an existing recovery or primary Cluster.
+        created=json.loads(run(kc(a,'create','-f','-','-o','json'),data=json.dumps(cluster)).stdout)
+        created_uid=created['metadata']['uid']
+        run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
+        pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
+        if len(pods)!=1: raise ValueError('Restore primary missing')
+        query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
+        result=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',query)).stdout.strip()
+        fields=result.split('|')
+        if len(fields)!=4 or fields[0]!='16' or int(fields[1])<1: raise ValueError('Restored database schema/version check failed')
+        fingerprint=restored_schema_fingerprint(a,name)
+        source=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))['metadata']['uid']
+        apply(a,[resources.obj('ConfigMap','verified-restore','postgres',data={'schemaSHA256':fingerprint,'sourceUID':source,'backup':backup,'restoredCluster':name,'verifiedAt':str(int(time.time())),'result':result})])
+    finally:
+        # Success and failure both release billable copies; durable backup and
+        # proof remain. Hard interruption still requires manual cleanup.
+        cleanup_restore(a,name,run_id,created_uid)
+    print('Restore verified; proof recorded in verified-restore: '+name)
 
 
 def configure_webhook_firewall(a):
@@ -384,9 +513,48 @@ def bootstrap(a):
     print(json.dumps({'apiARecord':{'name':a.api_host,'address':address},'certificateAuthorization':dns},indent=2))
 
 
+def client_operator_manifest(a):
+    # A local no-op patch parses unknown CRDs without API discovery. Client
+    # dry-run create still REST-maps GVKs and fails before fresh CRDs exist.
+    rendered=run(kc(a,'patch','--local','--type=merge','-p','{}','-f',f'https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v{BARMAN}/manifest.yaml','-o','json'))
+    return operator_resources.parse_manifest(rendered.stdout)
+
+
+def existing_barman_deployment(a):
+    # Missing Deployment/namespace is expected during a fresh installation.
+    # --ignore-not-found leaves forbidden, transport and other API errors fatal.
+    current=run(kc(a,'get','deployment/barman-cloud','-n','cnpg-system','--ignore-not-found','-o','json'),timeout=30).stdout
+    return json.loads(current) if current.strip() else None
+
+
+def install_operators(a, profile, include_cnpg=False):
+    # Local rendering never queries discovery or creates resources.
+    # Prepare and validate the upstream shape before Helm or apply can mutate.
+    manifest=client_operator_manifest(a)
+    manifest=operator_resources.barman_manifest(manifest,profile)
+    values=operator_resources.helm_values(profile)
+    run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--reset-values','--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--values','-','--wait','--timeout','10m'],data=json.dumps(values))
+    if include_cnpg:
+        run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
+        run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
+    # Omitted limits owned by other field managers survive server-side apply.
+    # Reconcile before apply: retained low limits could reject desired requests.
+    # Change only this resource block, with atomic identity/version guards.
+    deployment=existing_barman_deployment(a)
+    resource_patch=operator_resources.barman_resource_patch(deployment,profile) if deployment is not None else []
+    if resource_patch:
+        run(kc(a,'patch','deployment/barman-cloud','-n','cnpg-system','--type=json','-p',json.dumps(resource_patch)),timeout=30)
+    run(kc(a,'apply','--server-side','-f','-'),data=json.dumps(manifest))
+    run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
+    parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
+    parser.add_argument('--replay-id',default='')
+    parser.add_argument('--replay-slot',default='')
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
@@ -394,7 +562,7 @@ def main():
     if a.release_path:
         release=json.loads(Path(a.release_path).read_text())
         if release is not None:
-            if release.get('network')!='mainnet': raise ValueError('Deployment supports mainnet releases only')
+            verify_contract_release(release)
             a.contract_release=json.dumps(release,separators=(',',':'))
     c=a.command
     if c=='doctor':
@@ -406,13 +574,20 @@ def main():
         print(json.dumps({'project':a.project,'cluster':a.cluster,'region':a.region,'autopilot':True,'namespaces':['public','cardano','postgres'],'privateBuckets':[a.media_bucket,a.backup_bucket],'postgres':{'instances':1,'version':16,'storage':a.db_size,'recoveryRetention':'14d'},'apiHost':a.api_host,'operatorPins':{'cnpg':CNPG,'barman':BARMAN,'certManager':CERT_MANAGER},'provisionsBillableResources':True},indent=2))
     elif c=='infra-bootstrap': bootstrap(a)
     elif c=='gke-credentials': run(gc(a,'container','clusters','get-credentials',a.cluster,'--region',a.region));verify_context(a);print('Verified '+a.context)
-    elif c=='deploy-infra':
+    elif c=='operator-resource-report':
+        import operator_report
         verify_context(a)
-        run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--wait','--timeout','10m'])
-        run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
-        run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
-        run(kc(a,'apply','--server-side','-f',f'https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v{BARMAN}/manifest.yaml'))
-        run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
+        print(json.dumps(operator_report.collect(a,value),indent=2))
+    elif c=='operator-lease-report':
+        import operator_leases
+        verify_context(a)
+        print(json.dumps(operator_leases.collect(a,lambda argv: value(argv,timeout=30)),indent=2))
+    elif c in ['deploy-infra','deploy-operators']:
+        import replay
+        profile=operator_resources.load_profile(a.operator_resource_profile)
+        verify_context(a);replay.guard(sys.modules[__name__],a)
+        install_operators(a,profile,include_cnpg=c=='deploy-infra')
+        if c=='deploy-operators': return
         secret(a);apply(a,resources.infrastructure(a))
         run(kc(a,'wait','--for=condition=Ready','cluster/aggro-pg','-n','postgres','--timeout=1200s'));ca_config(a)
     elif c in ['image-build','image-push','release']:
@@ -446,13 +621,21 @@ def main():
         if embedded_checksums()!=before: raise ValueError('Migration sources changed during image build; publish a new version from a stable tree')
         if backend_source_checksums()!=source: raise ValueError('Backend sources changed during image build; publish a new version from a stable tree')
         record={k:getattr(a,k) for k in ['version','project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
-        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release)
+        record.update(embeddedSQL=before,backendSourceSHA256=digest(json.dumps(source,sort_keys=True)),images=images,migrations={path:checksum for path,checksum in before.items() if '/' not in path},contract_release=a.contract_release,operatorCommands=['replay-check'])
         path=release_file(a);path.parent.mkdir(parents=True,exist_ok=True)
         if path.exists() and json.loads(path.read_text())!=record: raise ValueError('Immutable release record already exists')
         path.write_text(json.dumps(record,indent=2)+'\n');print('Published immutable release record '+str(path.relative_to(ROOT)))
-    elif c=='secrets': secret(a)
-    elif c in ['deploy','deploy-api','deploy-indexers','rollback']:
+    elif c.startswith('replay-'):
+        import replay
         verify_context(a);record=image_reference(a)
+        replay.execute(sys.modules[__name__],a,record)
+    elif c=='secrets':
+        import replay
+        verify_context(a);replay.guard(sys.modules[__name__],a);secret(a)
+    elif c in ['deploy','deploy-api','deploy-indexers','rollback']:
+        import replay
+        verify_context(a);record=image_reference(a)
+        replay.guard(sys.modules[__name__],a)
         if c=='deploy':
             secret(a)
             apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap'])

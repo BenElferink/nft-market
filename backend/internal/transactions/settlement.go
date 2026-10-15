@@ -114,7 +114,7 @@ func (c *check) continuation(u cardano.UTxO, a *cardano.Ask, price *big.Int) err
 			return false
 		}
 		next, err := cardano.DecodeAsk(outputDatum(out))
-		return err == nil && next.Seller == a.Seller && next.Stake == a.Stake && next.Policy == a.Policy && next.Name == a.Name && next.Price.Cmp(price) == 0 && next.Continuation != nil && *next.Continuation == u.Ref
+		return err == nil && next.MaxRoyaltyBPS.Cmp(a.MaxRoyaltyBPS) == 0 && next.Seller == a.Seller && next.Stake == a.Stake && next.Policy == a.Policy && next.Name == a.Name && next.Price.Cmp(price) == 0 && next.Continuation != nil && *next.Continuation == u.Ref
 	})
 }
 func mustAmount(raw string) *big.Int {
@@ -125,7 +125,7 @@ func mustAmount(raw string) *big.Int {
 	return n
 }
 func (c *check) walletNFT(unit string) (cardano.UTxO, error) {
-	if !cardano.Unit.MatchString(unit) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") {
+	if !cardano.Unit.MatchString(unit) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") || strings.HasPrefix(unit[56:], "001bc280") {
 		return cardano.UTxO{}, errors.New("bid settlement requires an NFT")
 	}
 	var hit *cardano.UTxO
@@ -201,6 +201,13 @@ func (c *check) settlement(ctx context.Context) error {
 			}
 			key, _ := paymentKey(holder, c.s.Network)
 			stake := cardano.Stake(holder)
+			record, err := c.liveRegistry(ctx, item.Unit[:56])
+			if err != nil {
+				return err
+			}
+			if err = c.fillable(price, record, holder, twoADA, 0); err != nil {
+				return err
+			}
 			c.summary.Ask.Add(c.summary.Ask, price)
 			found := -1
 			for i, out := range c.tx.Ledger.Outputs() {
@@ -215,7 +222,7 @@ func (c *check) settlement(ctx context.Context) error {
 				if ask.Policy+ask.Name != item.Unit {
 					continue
 				}
-				if ask.Seller != key || cardano.Stake(address) != stake || ask.Price.Cmp(price) != 0 || ask.Continuation != nil || !equalAssets(assets(out), map[string]*big.Int{item.Unit: qty}) || found >= 0 {
+				if ask.MaxRoyaltyBPS.Cmp(big.NewInt(record.RoyaltyBPS)) != 0 || ask.Seller != key || cardano.Stake(address) != stake || ask.Price.Cmp(price) != 0 || ask.Continuation != nil || !equalAssets(assets(out), map[string]*big.Int{item.Unit: qty}) || found >= 0 {
 					return errors.New("new ask differs from the confirmed listing")
 				}
 				size, err := common.TransactionOutputCborSize(out)
@@ -284,6 +291,13 @@ func (c *check) settlement(ctx context.Context) error {
 				return errors.New("seller cannot buy their own listing")
 			}
 			extra := inputAssets(u)
+			record, err := c.registry(a.Policy)
+			if err != nil {
+				return err
+			}
+			if big.NewInt(record.RoyaltyBPS).Cmp(a.MaxRoyaltyBPS) > 0 {
+				return errors.New("royalty exceeds the seller-authorized ceiling")
+			}
 			delete(extra, unit)
 			if err = c.payRoyalties(u, a.Price, a.Policy, seller, 0, mustAmount(u.Lovelace), extra); err != nil {
 				return err
@@ -309,6 +323,20 @@ func (c *check) settlement(ctx context.Context) error {
 		if err = c.requireSigner(a.Seller); err != nil {
 			return err
 		}
+		record, err := c.liveRegistry(ctx, a.Policy)
+		if err != nil {
+			return err
+		}
+		if big.NewInt(record.RoyaltyBPS).Cmp(a.MaxRoyaltyBPS) > 0 {
+			return errors.New("royalty exceeds the seller-authorized ceiling")
+		}
+		holder, err := cardano.FromKeys(a.Seller, a.Stake, c.s.Network)
+		if err != nil {
+			return err
+		}
+		if err = c.fillable(next, record, holder, mustAmount(u.Lovelace), 0); err != nil {
+			return err
+		}
 		if err = c.continuation(u, a, next); err != nil {
 			return err
 		}
@@ -326,14 +354,14 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		if target.Kind == "asset" {
 			unit := target.PolicyID + target.Name
-			if !cardano.Unit.MatchString(unit) || target.Name == "" || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") {
+			if !cardano.Unit.MatchString(unit) || target.Name == "" || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") || strings.HasPrefix(target.Name, "001bc280") {
 				return errors.New("invalid NFT offer target")
 			}
 			rows, err := c.liveUnit(ctx, unit)
 			if err != nil {
 				return err
 			}
-			if len(rows) != 1 || solePolicyNFT(rows[0], unit) != nil {
+			if len(rows) != 1 || rows[0].Quantity(unit).String() != "1" {
 				return errors.New("offer target is unavailable or is not a unique NFT")
 			}
 			owner := rows[0].Address
@@ -373,26 +401,14 @@ func (c *check) settlement(ctx context.Context) error {
 		c.usedOutputs[found] = true
 		c.summary.Bid.Set(bid)
 		fee.Set(twoADA)
-		// Offer confirmations split the locked amount for display. Resolve any live
-		// royalty record even though no registry reference is required for creation.
-		bps := int64(0)
-		rows, err := c.liveUnit(ctx, c.s.Release.Scripts["registry"].Hash+target.PolicyID)
+		record, err := c.liveRegistry(ctx, target.PolicyID)
 		if err != nil {
 			return err
 		}
-		if len(rows) > 1 {
-			return errors.New("ambiguous royalty record")
+		if err = c.fillable(bid, record, "", new(big.Int), 4); err != nil {
+			return err
 		}
-		if len(rows) == 1 {
-			if rows[0].Address != c.s.Release.Scripts["registry"].Address || rows[0].Quantity(c.s.Release.Scripts["registry"].Hash+target.PolicyID).String() != "1" {
-				return errors.New("invalid royalty record address")
-			}
-			record, err := cardano.DecodeRegistry(rows[0].Datum)
-			if err != nil || record.Policy != target.PolicyID || rows[0].DatumType != "inline" {
-				return errors.New("invalid royalty record")
-			}
-			bps = record.RoyaltyBPS
-		}
+		bps := record.RoyaltyBPS
 		seller, royalty, err := split(bid, bps)
 		if err != nil {
 			return err

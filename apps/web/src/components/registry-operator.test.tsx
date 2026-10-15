@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { Validation } from "@aggro/api";
 import { SERVICE_ADDRESS } from "@aggro/types";
 
-const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn(), status: vi.fn() }));
 vi.mock("@/lib/browser-tx", () => ({ buildBrowserRegistryTransaction: mocks.build }));
-vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate } }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate, transactionStatus: mocks.status } }));
 vi.mock("@/lib/site", () => ({ pageMetadata: vi.fn(async () => ({ title: "Registry operator" })) }));
 
+import { rememberPending } from "@/lib/pending-transaction";
 import { RegistryOperator } from "./registry-operator";
 import { MockWalletSession } from "./wallet-session";
 import RegistryPage from "@/app/operator/registry/page";
@@ -128,4 +129,24 @@ describe("registry operator fields and reviewed wallet actions", () => {
     expect(screen.getByLabelText("Collection policy")).toHaveValue(secondPolicy);
     expect(screen.getByLabelText("Royalty basis points")).toHaveValue("0");
   });
+});
+
+it("checks pending registry status without revalidating or opening the wallet again",async()=>{
+ const submit=vi.fn(async()=>{
+  rememberPending({kind:"registry",hash,wallet:SERVICE_ADDRESS,request:{cbor:"aabb",witnesses:"cafe"}});
+  return {txHash:hash,pending:true};
+ });
+ render(view(SERVICE_ADDRESS,submit));build();
+ fireEvent.click(await screen.findByRole("button",{name:"Review in wallet and submit"}));
+ const button=await screen.findByRole("button",{name:"Check transaction status"});
+ expect(screen.getByRole("button",{name:"Build unsigned transaction"})).toBeDisabled();
+ mocks.validate.mockRejectedValue(new Error("Inputs already spent"));
+ mocks.status.mockResolvedValueOnce({confirmed:false}).mockResolvedValueOnce({confirmed:true});
+ fireEvent.click(button);
+ await waitFor(()=>expect(mocks.status).toHaveBeenCalledTimes(1));
+ await waitFor(()=>expect(button).toBeEnabled());
+ fireEvent.click(button);
+ await waitFor(()=>expect(mocks.status).toHaveBeenCalledTimes(2));
+ expect(await screen.findByRole("status")).toHaveTextContent("Submitted: "+hash);
+ expect(submit).toHaveBeenCalledTimes(1);expect(mocks.validate).toHaveBeenCalledTimes(2);
 });

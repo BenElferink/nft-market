@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { components, Validation } from "@aggro/api";
+import { pendingTransaction, pendingConfirmed, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
 import { publicAPI } from "@/lib/public-api";
 import { useWalletSession } from "@/components/wallet-session";
 import { connectedNetworkError } from "@/lib/listing-access";
@@ -26,6 +27,7 @@ function RegistryDraft({ policy }: { policy: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<string | null>(null);
+  const [outcomePending,setOutcomePending] = useState(false);
   const pending = useRef(false);
   const networkError = connectedNetworkError(session);
 
@@ -34,7 +36,7 @@ function RegistryDraft({ policy }: { policy: string }) {
     const p = policyId.trim().toLowerCase();
     if (!/^[a-f0-9]{56}$/.test(p)) throw new Error("Enter a 28-byte collection policy in hexadecimal.");
     if (action === "transfer" || action === "claim") return { action, policyId: p, newOwnerAddress: owner.trim() };
-    if (!/^[0-9]{1,5}$/.test(royaltyBps) || Number(royaltyBps) > 10000 || !/^[a-fA-F0-9]{64}$/.test(metadataHash)) throw new Error("Enter 0–10000 royalty basis points and a 32-byte metadata hash.");
+    if (!/^[0-9]{1,5}$/.test(royaltyBps) || Number(royaltyBps) > 2500 || !/^[a-fA-F0-9]{64}$/.test(metadataHash)) throw new Error("Enter 0–2500 royalty basis points and a 32-byte metadata hash.");
     const values = { policyId: p, royaltyBps: BigInt(royaltyBps).toString(), metadataHash: metadataHash.toLowerCase() };
     if (action === "update") return { action, ...values };
     const ref = /^([a-fA-F0-9]{64})#([0-9]+)$/.exec(predecessor.trim());
@@ -43,7 +45,7 @@ function RegistryDraft({ policy }: { policy: string }) {
   }
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
-    if (pending.current || networkError) return;
+    if (pending.current || outcomePending || networkError) return;
     if (!session.isConnected || !session.address) { session.openConnect({ chain: "cardano" }); return; }
     pending.current = true; setBusy(true); setError(null); setPrepared(null); setSubmitted(null);
     try {
@@ -62,25 +64,53 @@ function RegistryDraft({ policy }: { policy: string }) {
     if (session.address !== prepared.request.wallet.changeAddress) { setPrepared(null); setError("The wallet changed. Rebuild before signing."); return; }
     pending.current = true; setBusy(true); setError(null);
     try {
+      if (outcomePending) {
+        const entry = pendingTransaction(session.address);
+        if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
+        if (!await pendingConfirmed(entry)) return;
+        setOutcomePending(false);
+        if (entry.kind !== "registry" || entry.hash !== prepared.request.bodyHash) {
+          setPrepared(null);
+          throw new Error("Previous transaction confirmed. Rebuild and review this operation.");
+        }
+        setSubmitted(entry.hash); setPrepared(null);
+        return;
+      }
       // Revalidate freshly immediately before CIP-30; stale predecessors expire.
       const validation = await publicAPI.validateRegistry({ body: prepared.request });
       if (validation.bodyHash !== prepared.validation.bodyHash || JSON.stringify(validation.confirmation) !== JSON.stringify(prepared.validation.confirmation)) throw new Error("Registry inputs changed. Rebuild and review again.");
       // signPayload is for CMS proofs; registry spends use the wallet transaction API.
       const result = await session.submitRegistry(prepared.request);
+      if (result.pending) {setOutcomePending(true);setSubmitted(result.txHash);return;}
       if (result.txHash !== prepared.validation.bodyHash) throw new Error("Submitted registry transaction hash changed.");
+      setOutcomePending(false);
       setSubmitted(result.txHash); setPrepared(null);
-    } catch (error) { setError(error instanceof Error ? error.message : "Registry transaction was rejected."); }
+    } catch (error) {
+      if (error instanceof ExpiredSubmissionError) { setOutcomePending(false); setPrepared(null); setSubmitted(null); }
+      setError(error instanceof Error ? error.message : "Registry transaction was rejected.");
+    }
     finally { pending.current = false; setBusy(false); }
   }
+  async function retrySigned() {
+    if (pending.current || !session.address) return;
+    pending.current = true; setBusy(true); setError(null);
+    try {
+      const entry = pendingTransaction(session.address);
+      if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
+      await retryPending(entry);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
+    finally { pending.current = false; setBusy(false); }
+  }
+
   return <section className="mx-auto max-w-3xl space-y-5">
     <div><h1 className="text-2xl font-semibold">Registry operator</h1><p className="mt-2 text-sm text-muted">Initialize the frozen release, publish a collection, or update its on-chain ownership and royalties. Your wallet reviews and signs each transaction.</p></div>
     <form onSubmit={prepare} className="space-y-4 rounded-3xl border border-border p-5">
-      <label className="block text-sm">Operation<select value={action} disabled={busy} onChange={e => { setAction(e.target.value as Operation["action"]); setPrepared(null); }} className="mt-1 w-full rounded-xl border border-border bg-background p-2">{["initialize", "publish", "update", "transfer", "claim"].map(name => <option key={name} value={name}>{name}</option>)}</select></label>
-      {action !== "initialize" ? <RegistryField label="Collection policy" value={policyId} onChange={value => { setPolicy(value); setPrepared(null); }} busy={busy} /> : null}
-      {action === "publish" || action === "update" ? <><RegistryField label="Royalty basis points" value={royaltyBps} onChange={value => { setRoyalty(value); setPrepared(null); }} busy={busy} /><RegistryField label="Metadata hash (32 bytes)" value={metadataHash} onChange={value => { setMetadata(value); setPrepared(null); }} busy={busy} /></> : null}
-      {action === "publish" ? <RegistryField label="Live predecessor outref" value={predecessor} onChange={value => { setPredecessor(value); setPrepared(null); }} busy={busy} /> : null}
-      {action === "transfer" || action === "claim" ? <RegistryField label="New owner payment address" value={owner} onChange={value => { setOwner(value); setPrepared(null); }} busy={busy} /> : null}
-      <button disabled={busy || Boolean(networkError)} className="btn-primary rounded-full px-4 py-2" type="submit">{busy ? "Working…" : "Build unsigned transaction"}</button>
+      <label className="block text-sm">Operation<select value={action} disabled={busy || outcomePending} onChange={e => { setAction(e.target.value as Operation["action"]); setPrepared(null); }} className="mt-1 w-full rounded-xl border border-border bg-background p-2">{["initialize", "publish", "update", "transfer", "claim"].map(name => <option key={name} value={name}>{name}</option>)}</select></label>
+      {action !== "initialize" ? <RegistryField label="Collection policy" value={policyId} onChange={value => { setPolicy(value); setPrepared(null); }} busy={busy || outcomePending} /> : null}
+      {action === "publish" || action === "update" ? <><RegistryField label="Royalty basis points" value={royaltyBps} onChange={value => { setRoyalty(value); setPrepared(null); }} busy={busy || outcomePending} /><RegistryField label="Metadata hash (32 bytes)" value={metadataHash} onChange={value => { setMetadata(value); setPrepared(null); }} busy={busy || outcomePending} /></> : null}
+      {action === "publish" ? <RegistryField label="Live predecessor outref" value={predecessor} onChange={value => { setPredecessor(value); setPrepared(null); }} busy={busy || outcomePending} /> : null}
+      {action === "transfer" || action === "claim" ? <RegistryField label="New owner payment address" value={owner} onChange={value => { setOwner(value); setPrepared(null); }} busy={busy || outcomePending} /> : null}
+      <button disabled={busy || outcomePending || Boolean(networkError)} className="btn-primary rounded-full px-4 py-2" type="submit">{busy ? "Working…" : "Build unsigned transaction"}</button>
     </form>
     {networkError || error ? <p className="text-sm text-danger" role="alert">{networkError ?? error}</p> : null}
     {prepared ? <div className="space-y-3 rounded-3xl border border-border p-5">
@@ -89,9 +119,10 @@ function RegistryDraft({ policy }: { policy: string }) {
       <p className="break-all text-sm">Body hash: {prepared.validation.bodyHash}</p>
       <p className="text-sm">Service fee: {prepared.validation.confirmation.serviceLovelace === "0" ? "0" : "2"} ADA. Ledger deposits and network fees are also paid by your wallet.</p>
       <details><summary className="cursor-pointer text-sm">Unsigned CBOR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{prepared.request.cbor}</pre></details>
-      <button disabled={busy || Boolean(networkError)} onClick={() => void sign()} type="button" className="btn-primary rounded-full px-4 py-2">Review in wallet and submit</button>
+      <button disabled={busy || Boolean(networkError)} onClick={() => void sign()} type="button" className="btn-primary rounded-full px-4 py-2">{outcomePending ? "Check transaction status" : "Review in wallet and submit"}</button>
     </div> : null}
-    {submitted ? <p role="status" className="break-all text-sm text-up">Submitted: {submitted}. Wait for ledger confirmation before continuing.</p> : null}
+    {outcomePending ? <button type="button" className="btn-secondary rounded-full px-4 py-2" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button> : null}
+    {submitted ? <p role="status" className="break-all text-sm text-up">{outcomePending ? "Pending" : "Submitted"}: {submitted}. {outcomePending ? "Check status again without another signature." : "Wait for ledger confirmation before continuing."}</p> : null}
   </section>;
 }
 

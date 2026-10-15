@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
@@ -33,6 +34,8 @@ type Server struct {
 	rateMu      sync.Mutex
 	rateValue   float64
 	rateUpdated time.Time
+	searches    atomic.Int32
+	sitemaps    atomic.Int32
 
 	DB       *store.DB
 	Provider *provider.Client
@@ -76,6 +79,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/{chain}/{unit}/owner", s.wrap(s.owner, 60))
 	mux.HandleFunc("GET /activity", s.wrap(s.activity, 6000))
 	mux.HandleFunc("GET /search", s.wrap(s.search, 120))
+	mux.HandleFunc("GET /sitemap/ranges", s.wrap(s.sitemapRanges, 30))
+	mux.HandleFunc("GET /sitemap/page", s.wrap(s.sitemapPage, 120))
 	mux.HandleFunc("GET /wallet/{chain}/holdings", s.wrap(s.holdings, 30))
 	mux.HandleFunc("GET /wallet/{chain}/listings", s.wrap(s.walletListings, 60))
 	mux.HandleFunc("GET /rates/ada-usd", s.wrap(s.rate, 120))
@@ -86,10 +91,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /media/upload", s.wrap(s.upload, 10))
 	mux.HandleFunc("GET /media/{id}", func(w http.ResponseWriter, r *http.Request) { s.Media.Serve(w, r, r.PathValue("id")) })
 	mux.HandleFunc("GET /chain/protocol", s.wrap(s.protocol, 60))
+	mux.HandleFunc("GET /chain/context", s.wrap(s.chainContext, 60))
 	mux.HandleFunc("POST /chain/utxos", s.wrap(s.utxos, 60))
 	mux.HandleFunc("GET /chain/datum/{hash}", s.wrap(s.datum, 120))
 	mux.HandleFunc("GET /chain/script/{hash}", s.wrap(s.script, 120))
 	mux.HandleFunc("POST /chain/evaluate", s.wrap(s.evaluate, 20))
+	mux.HandleFunc("POST /chain/transactions/{hash}/recovery", s.wrap(s.recoverTransaction, 30))
 	mux.HandleFunc("GET /chain/transactions/{hash}", s.wrap(s.transactionStatus, 60))
 	return s.middleware(mux)
 }
@@ -156,7 +163,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(provider.WithPublicBudget(ctx)))
 	})
 }
 func (s *Server) allow(r *http.Request, limit int) (bool, error) {

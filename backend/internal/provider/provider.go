@@ -28,10 +28,14 @@ import (
 )
 
 type Client struct {
-	Config     config.Config
-	HTTP       *http.Client
-	mu         sync.Mutex
-	verifiedAt time.Time
+	Config         config.Config
+	HTTP           *http.Client
+	mu             sync.Mutex
+	verifiedAt     time.Time
+	publicBudget   publicBudget
+	lookupCache    lookupCache
+	handshakeMu    sync.Mutex
+	handshakeAfter time.Time
 }
 type HTTPError struct{ Status int }
 
@@ -83,6 +87,13 @@ func (c *Client) Request(ctx context.Context, method, endpoint, key string, body
 }
 
 func (c *Client) request(ctx context.Context, method, endpoint, key string, body any, out any, max int64, headers *http.Header) error {
+	if ctx.Value(publicWorkKey{}) != nil {
+		if c.publicBudget.active.Add(1) > 8 {
+			c.publicBudget.active.Add(-1)
+			return ErrPublicBudget
+		}
+		defer c.publicBudget.active.Add(-1)
+	}
 	var input io.Reader
 	if body != nil {
 		input = bytes.NewReader(store.JSON(body))
@@ -108,6 +119,9 @@ func (c *Client) request(ctx context.Context, method, endpoint, key string, body
 			if e != nil {
 				return errors.New("upstream replay failed")
 			}
+		}
+		if err := c.publicBudget.take(ctx, strings.Contains(endpoint, ".blockfrost.io/")); err != nil {
+			return err
 		}
 		resp, e := c.HTTP.Do(req)
 		if e != nil {
@@ -178,55 +192,130 @@ func (c *Client) RPC(ctx context.Context, method string, params any, out any) er
 }
 
 type Session struct {
-	Socket *websocket.Conn
-	mu     sync.Mutex
-	id     int
+	client    *Client
+	release   func()
+	closeOnce sync.Once
+	Socket    *websocket.Conn
+	mu        sync.Mutex
+	id        int
 }
 
 func (c *Client) Connect(ctx context.Context) (*Session, error) {
+	release := func() {}
+	if ctx.Value(publicWorkKey{}) != nil {
+		if c.publicBudget.active.Add(1) > 8 {
+			c.publicBudget.active.Add(-1)
+			return nil, ErrPublicBudget
+		}
+		release = func() { c.publicBudget.active.Add(-1) }
+	}
+	// A rejected upgrade affects every queued operation using this client.
+	// Wait once for its bounded shared cooldown before spending another attempt.
+	c.handshakeMu.Lock()
+	wait := min(time.Until(c.handshakeAfter), 30*time.Second)
+	c.handshakeMu.Unlock()
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			release()
+			return nil, safeTransportError(ctx, ctx.Err())
+		case <-timer.C:
+		}
+	}
+	if err := c.publicBudget.take(ctx, false); err != nil {
+		release()
+		return nil, err
+	}
 	h := http.Header{}
 	if c.Config.OgmiosKey != "" {
 		h.Set("dmtr-api-key", c.Config.OgmiosKey)
 	}
-	s, _, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
+	s, response, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
 	if e != nil {
+		release()
+		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
+			if response.StatusCode == http.StatusTooManyRequests {
+				c.handshakeMu.Lock()
+				c.handshakeAfter = time.Now().Add(30 * time.Second)
+				c.handshakeMu.Unlock()
+				return nil, fmt.Errorf("Ogmios connection failed: %w", ogmiosAdmissionFailure(response))
+			}
+			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
+		}
 		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
 	}
 	s.SetReadLimit(8000000)
-	return &Session{Socket: s}, nil
+	return &Session{Socket: s, client: c, release: release}, nil
 }
-func (s *Session) Close() { s.Socket.Close(websocket.StatusNormalClosure, "done") }
+func (s *Session) Close() {
+	s.closeOnce.Do(func() {
+		s.Socket.Close(websocket.StatusNormalClosure, "done")
+		if s.release != nil {
+			s.release()
+		}
+	})
+}
 func (s *Session) Call(ctx context.Context, method string, params any) (store.Document, error) {
+	var result store.Document
+	err := s.CallInto(ctx, method, params, &result)
+	return result, err
+}
+
+// CallSized reports the authenticated response's encoded size for callers
+// that retain several results. Transport limits still apply to each response.
+func (s *Session) CallSized(ctx context.Context, method string, params any) (store.Document, int, error) {
+	var result store.Document
+	size, err := s.callInto(ctx, method, params, &result)
+	return result, size, err
+}
+func (s *Session) CallInto(ctx context.Context, method string, params any, out any) error {
+	_, err := s.callInto(ctx, method, params, out)
+	return err
+}
+func (s *Session) callInto(ctx context.Context, method string, params any, out any) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.client != nil {
+		if err := s.client.publicBudget.take(ctx, false); err != nil {
+			return 0, err
+		}
+	}
 	s.id++
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	if e := s.Socket.Write(ctx, websocket.MessageText, store.JSON(map[string]any{"jsonrpc": "2.0", "method": method, "params": params, "id": s.id})); e != nil {
-		return nil, errors.New("Ogmios send failed")
+	if e := s.Socket.Write(ctx, websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "method": method, "params": params, "id": s.id})); e != nil {
+		return 0, errors.New("Ogmios send failed")
 	}
 	for {
 		_, b, e := s.Socket.Read(ctx)
 		if e != nil {
-			return nil, fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
+			return 0, fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
 		}
-		var envelope store.Document
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.UseNumber()
-		if e = d.Decode(&envelope); e != nil {
-			return nil, errors.New("invalid Ogmios response")
+		var envelope struct {
+			ID     int             `json:"id"`
+			Error  json.RawMessage `json:"error"`
+			Result json.RawMessage `json:"result"`
 		}
-		if store.Number(envelope, "id") != int64(s.id) {
+		if e = json.Unmarshal(b, &envelope); e != nil {
+			return 0, errors.New("invalid Ogmios response")
+		}
+		if envelope.ID != s.id {
 			continue
 		}
-		if envelope["error"] != nil {
-			return nil, errors.New("Ogmios protocol rejected")
+		if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
+			return 0, errors.New("Ogmios protocol rejected")
 		}
-		result, ok := envelope["result"].(map[string]any)
-		if !ok {
-			return nil, errors.New("invalid Ogmios result")
+		if len(envelope.Result) == 0 || string(envelope.Result) == "null" {
+			return 0, errors.New("invalid Ogmios result")
 		}
-		return result, nil
+		d := json.NewDecoder(bytes.NewReader(envelope.Result))
+		d.UseNumber()
+		if e = d.Decode(out); e != nil {
+			return 0, errors.New("invalid Ogmios result")
+		}
+		return len(envelope.Result), nil
 	}
 }
 
@@ -242,17 +331,19 @@ type Match struct {
 		Coins  json.Number            `json:"coins"`
 		Assets map[string]json.Number `json:"assets"`
 	} `json:"value"`
-	DatumHash  string `json:"datum_hash"`
-	Datum      any    `json:"datum"`
-	DatumType  string `json:"datum_type"`
-	ScriptHash string `json:"script_hash"`
-	Created    *Point `json:"created_at"`
-	Spent      *struct {
-		Point
-		TxHash     string  `json:"transaction_id"`
-		InputIndex *uint32 `json:"input_index"`
-		Redeemer   string  `json:"redeemer"`
-	} `json:"spent_at"`
+	DatumHash  string      `json:"datum_hash"`
+	Datum      any         `json:"datum"`
+	DatumType  string      `json:"datum_type"`
+	ScriptHash string      `json:"script_hash"`
+	Created    *Point      `json:"created_at"`
+	Spent      *MatchSpend `json:"spent_at"`
+}
+
+type MatchSpend struct {
+	Point
+	TxHash     string  `json:"transaction_id"`
+	InputIndex *uint32 `json:"input_index"`
+	Redeemer   string  `json:"redeemer"`
 }
 
 func (m Match) UTxO() cardano.UTxO {
@@ -402,7 +493,7 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 	if len(points) == 0 || points[0].Slot <= 0 || !cardano.Hash.MatchString(points[0].Hash) {
 		return errors.New("Kupo identity proof unavailable; retry after provider synchronization")
 	}
-	s, e := c.Connect(ctx)
+	s, e := c.connectIdentity(ctx)
 	if e != nil {
 		return e
 	}
@@ -418,7 +509,34 @@ func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
 	c.verifiedAt = time.Now()
 	return nil
 }
+
+// Internal startup/operator checks can wait through transient provider admission
+// pressure. Connect enforces the shared 30-second cooldown before each retry;
+// public requests retain their existing single-attempt, bounded work behavior.
+// Only an HTTP429 upgrade is retried, never a failed chain identity proof.
+func (c *Client) connectIdentity(ctx context.Context) (*Session, error) {
+	attempts := 3
+	if ctx.Value(publicWorkKey{}) != nil {
+		attempts = 1
+	}
+	for attempt := 1; ; attempt++ {
+		s, err := c.Connect(ctx)
+		var status HTTPError
+		if !errors.As(err, &status) || status.Status != http.StatusTooManyRequests || attempt == attempts {
+			return s, err
+		}
+	}
+}
 func (c *Client) UTxOs(ctx context.Context, pattern string, unit string) ([]cardano.UTxO, error) {
+	return c.utxos(ctx, pattern, unit, true)
+}
+
+// RawUTxOs is for holdings/catalog inspection that needs values, not script or
+// datum preimages. It avoids one provider request per rich output.
+func (c *Client) RawUTxOs(ctx context.Context, pattern string, unit string) ([]cardano.UTxO, error) {
+	return c.utxos(ctx, pattern, unit, false)
+}
+func (c *Client) utxos(ctx context.Context, pattern, unit string, hydrate bool) ([]cardano.UTxO, error) {
 	q := url.Values{"unspent": {""}}
 	rows, e := c.Matches(ctx, pattern, q)
 	if e != nil {
@@ -433,14 +551,14 @@ func (c *Client) UTxOs(ctx context.Context, pattern string, unit string) ([]card
 		if unit != "" && u.Quantity(unit).Sign() <= 0 {
 			continue
 		}
-		if u.DatumHash != "" && u.Datum == nil && u.DatumType == "inline" {
+		if hydrate && u.DatumHash != "" && u.Datum == nil && u.DatumType == "inline" {
 			d, e := c.Datum(ctx, u.DatumHash)
 			if e != nil {
 				return nil, e
 			}
 			u.Datum = d
 		}
-		if m.ScriptHash != "" {
+		if hydrate && m.ScriptHash != "" {
 			script, e := c.Script(ctx, m.ScriptHash)
 			if e != nil {
 				return nil, e
@@ -479,6 +597,13 @@ func (c *Client) ByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error
 	return c.UTxOs(ctx, unit[:56]+"."+unit[56:], unit)
 }
 func (c *Client) Datum(ctx context.Context, hash string) (string, error) {
+	value, err := c.lookupCache.get(ctx, "datum:"+hash, func() (any, int, error) { value, err := c.datum(ctx, hash); return value, len(value), err })
+	if err != nil {
+		return "", err
+	}
+	return value.(string), nil
+}
+func (c *Client) datum(ctx context.Context, hash string) (string, error) {
 	if !cardano.Hash.MatchString(hash) {
 		return "", errors.New("invalid datum hash")
 	}
@@ -518,6 +643,20 @@ func (c *Client) Blockfrost(ctx context.Context, path string, out any) error {
 	return c.Request(ctx, "GET", "https://cardano-"+c.Config.Public.Network+".blockfrost.io/api/v0"+path, c.Config.BlockfrostKey, nil, out, 8000000)
 }
 func (c *Client) Script(ctx context.Context, hash string) (*cardano.Script, error) {
+	value, err := c.lookupCache.get(ctx, "script:"+hash, func() (any, int, error) {
+		value, err := c.script(ctx, hash)
+		if err != nil {
+			return nil, 0, err
+		}
+		return value, len(value.CBOR), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	copy := *value.(*cardano.Script)
+	return &copy, nil
+}
+func (c *Client) script(ctx context.Context, hash string) (*cardano.Script, error) {
 	if !cardano.Policy.MatchString(hash) {
 		return nil, errors.New("invalid script hash")
 	}

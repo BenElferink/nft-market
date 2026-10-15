@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
@@ -146,6 +147,48 @@ func TestWitnessMergePreservesServerDatumsAndRejectsConflicts(t *testing.T) {
 	}
 }
 
+func TestWalletSetEncodingsAndBootstrapRejection(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x11}, 32))
+	ttl := uint64(100)
+	unsigned := unsignedFixture(t, 10, key, true, &ttl)
+	parsed, err := ParseTransaction(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyHash, _ := hex.DecodeString(parsed.Hash)
+	rows := []any{[]any{key.Public().(ed25519.PublicKey), ed25519.Sign(key, bodyHash)}}
+	for _, set := range []any{rows, cbor.Tag{Number: 258, Content: rows}} {
+		_, merged, err := MergeWitnesses(unsigned, hex.EncodeToString(encoded(t, map[uint64]any{0: set})))
+		if err != nil || merged.Hash != parsed.Hash || !bytes.Equal(merged.Body, parsed.Body) {
+			t.Fatal("supported wallet set rejected or changed body", err)
+		}
+	}
+	bootstrap := []any{[]any{key.Public().(ed25519.PublicKey), ed25519.Sign(key, bodyHash), bytes.Repeat([]byte{0}, 32), []byte{0xa0}}}
+	for name, witness := range map[string]any{
+		"unsupported set tag":       map[uint64]any{0: cbor.Tag{Number: 259, Content: rows}},
+		"wallet bootstrap only":     map[uint64]any{2: bootstrap},
+		"wallet key plus bootstrap": map[uint64]any{0: rows, 2: bootstrap},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := MergeWitnesses(unsigned, hex.EncodeToString(encoded(t, witness))); err == nil {
+				t.Fatal("unsafe wallet witnesses accepted")
+			}
+		})
+	}
+	// Bootstrap witnesses already present in the original transaction must not
+	// bypass the restriction on the separate wallet witness payload.
+	wire, _ := hex.DecodeString(unsigned)
+	var envelope []cbor.RawMessage
+	if err := Decode(wire, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope[1] = encoded(t, map[uint64]any{2: bootstrap})
+	withBootstrap := hex.EncodeToString(encoded(t, envelope))
+	if _, _, err := MergeWitnesses(withBootstrap, hex.EncodeToString(encoded(t, map[uint64]any{0: rows}))); err == nil {
+		t.Fatal("original bootstrap witnesses accepted")
+	}
+}
+
 func TestCollectionCOSESignatureOwnerBinding(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x33}, 32))
 	pub := key.Public().(ed25519.PublicKey)
@@ -207,7 +250,24 @@ func TestCapturedAdapterParity(t *testing.T) {
 	}
 	for _, f := range fixtures {
 		t.Run(f.Name, func(t *testing.T) {
-			listing, offer, e := DecodeMarket(f.Venue, f.Raw, "mainnet")
+			var release *config.Release
+			if f.Venue == "aggro" {
+				// Captures used placeholder addresses and omitted the datum form.
+				// Preserve datum parity at the explicitly trusted fixture role.
+				release = &config.Release{Network: "mainnet", Scripts: map[string]config.Script{"ask": {Address: "fixture-ask"}, "bid": {Address: "fixture-bid"}}}
+				f.Raw.Address = release.Scripts["ask"].Address
+				if f.Offer != nil {
+					f.Raw.Address = release.Scripts["bid"].Address
+				}
+				f.Raw.DatumType = "inline"
+			}
+			listing, offer, e := DecodeMarket(f.Venue, f.Raw, "mainnet", release)
+			if f.Name == "aggroAskLegacyUnreleased" {
+				if e == nil || listing != nil || offer != nil {
+					t.Fatal("accepted unreleased legacy Ask without seller royalty bound")
+				}
+				return
+			}
 			if f.Name == "tokhunListingFixture" {
 				if listing != nil || offer != nil {
 					t.Fatal("accepted historical invalid hex unit containing 70kh")
@@ -237,5 +297,40 @@ func TestDisplayAssetNameParity(t *testing.T) {
 	}
 	if got := DisplayName("", "fallback"); got != "fallback" {
 		t.Errorf("empty name=%q", got)
+	}
+}
+
+func TestPaymentTagNestedReferenceAndStrictRoles(t *testing.T) {
+	constructor := func(index uint64, fields ...any) cbor.Tag {
+		if fields == nil {
+			fields = []any{}
+		}
+		return cbor.Tag{Number: 121 + index, Content: fields}
+	}
+	hash := bytes.Repeat([]byte{0xac}, 32)
+	reference := constructor(0, hash, uint64(65535))
+	for role := uint64(0); role <= 5; role++ {
+		value, err := DecodePayTag(hex.EncodeToString(encoded(t, constructor(0, reference, constructor(role)))))
+		if err != nil || value.Ref.TxHash != strings.Repeat("ac", 32) || value.Ref.Index != 65535 || value.Role != int64(role) {
+			t.Fatalf("valid role %d: %#v %v", role, value, err)
+		}
+	}
+	invalid := []any{
+		constructor(0, hash, uint64(0), constructor(0)), // old unreleased layout
+		constructor(0, reference),
+		constructor(0, reference, constructor(0), uint64(0)),
+		constructor(1, reference, constructor(0)),
+		constructor(0, constructor(1, hash, uint64(0)), constructor(0)),
+		constructor(0, constructor(0, hash, int64(-1)), constructor(0)),
+		constructor(0, constructor(0, hash, uint64(65536)), constructor(0)),
+		constructor(0, constructor(0, hash[:31], uint64(0)), constructor(0)),
+		constructor(0, reference, constructor(6)),
+		constructor(0, reference, constructor(0, uint64(0))),
+		constructor(0, reference, uint64(0)),
+	}
+	for i, raw := range invalid {
+		if _, err := DecodePayTag(hex.EncodeToString(encoded(t, raw))); err == nil {
+			t.Fatalf("accepted invalid tag %d", i)
+		}
 	}
 }

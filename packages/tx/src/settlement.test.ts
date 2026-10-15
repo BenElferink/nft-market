@@ -384,7 +384,7 @@ describe("other intents and service outputs", () => {
         royalty: { bps: 500n, address: "addr_royalty" },
       },
     );
-    expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE);
+    expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE + 2n * ADA);
     expect(payoutSum(intent.payouts, "credit")).toBe(66_500_000n);
     expect(payoutSum(intent.payouts, "info")).toBe(3_500_000n);
     expect(
@@ -568,7 +568,7 @@ describe("per-asset offers", () => {
     );
   });
 
-  it("accept-offer still charges 2 ADA with no seller tax and names the asset path", () => {
+  it("accept-offer discloses the 2 ADA fee and 2 ADA NFT deposit with no seller tax and names the asset path", () => {
     const intent = acceptOfferIntent(
       offer({ amountLovelace: String(70n * ADA) }),
       {
@@ -576,7 +576,7 @@ describe("per-asset offers", () => {
       },
     );
     expect(intent.description).toBe("Accept asset offer");
-    expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE);
+    expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE + 2n * ADA);
     expect(payoutSum(intent.payouts, "credit")).toBe(70n * ADA);
     expect(intent.notes.some((note) => /tax|1%/i.test(note))).toBe(false);
     expect(intent.notes.some((note) => /current holder/i.test(note))).toBe(

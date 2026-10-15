@@ -52,7 +52,6 @@ export function HomeLiveListings() {
         tools={false}
         title="Live listings"
         columns={{ min: 2, mid: 3, max: 5 }}
-        height="42rem"
       />
     </section>
   );

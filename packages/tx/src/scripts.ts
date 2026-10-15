@@ -63,6 +63,10 @@ export function stakeKeyHex(bech32: string): string | null {
   return KeyHash.toHex(stake);
 }
 
+export function serviceAddressForNetwork(network: NetworkId): string {
+  return addressFromPaymentStake(paymentKeyHashHex(SERVICE_ADDRESS),stakeKeyHex(SERVICE_ADDRESS),network);
+}
+
 /** Decode a CIP-19 address from raw header+payload bytes. */
 export function bech32FromAddressBytes(bytes: Uint8Array): string | null {
   try {
@@ -111,7 +115,7 @@ export function registrySeed(network: NetworkId, release = contractRelease(netwo
 
 export function verifyContractRelease(release: ContractRelease, network: NetworkId): AggroScripts {
   registrySeed(network, release);
-  if (release.serviceAddress !== SERVICE_ADDRESS) throw new Error("Contract release service identity does not match this storefront.");
+  if (release.serviceAddress !== serviceAddressForNetwork(network)) throw new Error("Contract release service identity does not match this storefront.");
   const decoded = Object.fromEntries((["ask", "bid", "registry"] as const).map(name => {
     const record = release.scripts[name]!;
     if (!record || record.language !== "PlutusV3" || !/^(?:[a-f0-9]{2})+$/.test(record.cbor)) throw new Error("Invalid contract release script.");

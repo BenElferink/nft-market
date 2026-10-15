@@ -1,8 +1,10 @@
-import { Data } from "@evolution-sdk/evolution";
+import vectors from "../../../backend/testdata/parity/settlement-minimums.json";
+import { Address, Assets, InlineDatum, TxOut, Data } from "@evolution-sdk/evolution";
 import { hexToBytes } from "./hex.ts";
 import { normalizeMarketDatum } from "./market-datum.ts";
 import { describe, expect, it } from "vitest";
 import {
+  payTag,
   askDatum,
   askRedeemer,
   bidDatum,
@@ -109,4 +111,22 @@ describe("marketplace CBOR datums", () => {
     });
     expect(decodeEscrowListingDatum(hex)?.price).toBe(33_000_000n);
   });
+});
+
+describe("settlement payment reference encoding", () => {
+  it.each([0,1,2,3,4,5])("binds the complete nested reference to role %i", role => {
+    const encoded=Data.fromCBORHex(Data.toCBORHex(payTag("ac".repeat(32),65535,role)));
+    expect(encoded).toEqual(new Data.Constr({index:0n,fields:[new Data.Constr({index:0n,fields:[hexToBytes("ac".repeat(32)),65535n]}),new Data.Constr({index:BigInt(role),fields:[]})]}));
+  });
+  it.each([["ac",0,0],["ac".repeat(32),-1,0],["ac".repeat(32),65536,0],["ac".repeat(32),0.5,0],["ac".repeat(32),0,-1],["ac".repeat(32),0,6]])("rejects an invalid payment tag", (hash,index,role)=>{
+    expect(()=>payTag(String(hash),Number(index),Number(role))).toThrow(/Invalid settlement/);
+  });
+});
+
+it("keeps the Go settlement minimum vectors equal to actual browser output bytes",()=>{
+ for(const vector of vectors) {
+  const out=new TxOut.TransactionOutput({address:Address.fromBech32(vector.address),assets:Assets.fromLovelace(BigInt(vector.lovelace)),datumOption:new InlineDatum.InlineDatum({data:payTag("00".repeat(32),65535,vector.role)})});
+  expect(TxOut.toCBORHex(out)).toBe(vector.cbor);
+  expect((4310n*(160n+BigInt(TxOut.toCBORBytes(out).length))).toString()).toBe(vector.minimum);
+ }
 });

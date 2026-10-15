@@ -20,6 +20,15 @@ def arguments(**overrides):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_gateway_drain_finishes_before_pod_termination(self):
+        a=arguments()
+        spec=resources.pod(a,'api','public')
+        self.assertEqual(spec['containers'][0]['lifecycle']['preStop'],{'sleep':{'seconds':60}})
+        self.assertGreaterEqual(spec['terminationGracePeriodSeconds'],60+35+5)
+        policy=next(v for v in resources.applications(a) if v['kind']=='GCPBackendPolicy')
+        self.assertEqual(policy['spec']['default']['connectionDraining'],{'drainingTimeoutSec':30})
+        self.assertEqual(policy['spec']['default']['timeoutSec'],30)
+
     def setUp(self):
         self.a = arguments()
         self.infra = resources.infrastructure(self.a)

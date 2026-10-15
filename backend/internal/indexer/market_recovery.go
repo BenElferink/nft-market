@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"sort"
 	"strconv"
 	"time"
 
@@ -26,7 +27,27 @@ func (e *Engine) rejectMarketOutput(ctx context.Context, tx pgx.Tx, m provider.M
 	if err == nil {
 		_, err = tx.Exec(ctx, `UPDATE index_sync_failures SET retryable=false,resolved_at=$2 WHERE id=$1`, "market-datum:"+outref, now)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// A repair or resync may encounter a row admitted by an older decoder.
+	// Remove its unsupported book projection and refresh the affected quotes in
+	// this same fenced transaction; historical activity/sales are independent.
+	removed, err := store.Documents(ctx, tx, `WITH l AS(DELETE FROM listings WHERE chain='cardano' AND id=$1 RETURNING collection_policy_id AS policy),o AS(DELETE FROM offers WHERE chain='cardano' AND id=$2 RETURNING policy_id AS policy) SELECT jsonb_build_object('policy',policy) FROM l UNION SELECT jsonb_build_object('policy',policy) FROM o`, venue+":"+outref, venue+"-offer:"+outref)
+	if err != nil {
+		return err
+	}
+	policies := []string{}
+	for _, d := range removed {
+		policies = append(policies, store.String(d, "policy"))
+	}
+	sort.Strings(policies)
+	for _, p := range policies {
+		if err := store.RefreshMarketCollection(ctx, tx, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A hash-only output may reveal its datum later. Its independent durable retry
@@ -108,7 +129,7 @@ func (e *Engine) spentMatches(ctx context.Context, address string, slot int64, t
 			q.Set("created_after", strconv.FormatInt(start, 10))
 			q.Set("created_before", strconv.FormatInt(end, 10))
 		}
-		rows, err := e.Provider.Matches(ctx, address, q)
+		rows, err := e.matches(ctx, address, q)
 		if errors.Is(err, provider.ErrMatchOverflow) {
 			if end-start <= 1 {
 				return err

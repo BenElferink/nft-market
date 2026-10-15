@@ -145,10 +145,11 @@ class OperatorTests(unittest.TestCase):
             record = {key: getattr(self.a, key) for key in ["project", "region", "cluster", "api_host", "storefront_host", "media_bucket", "backup_bucket"]}
             for image in [self.a.registry + "/backend:v0.1.0", "other.example/backend@sha256:" + "a" * 64, self.a.image]:
                 filename.write_text(json.dumps(record | {"image": image, "contract_release": '{"network":"mainnet"}'}))
-                with self.subTest(image=image), patch.object(operations, "release_file", return_value=filename):
+                with self.subTest(image=image), patch.object(operations, "release_file", return_value=filename), patch.object(operations,"verify_contract_release") as verify:
                     if image == self.a.image:
                         operations.image_reference(self.a)
                         self.assertEqual(self.a.contract_release, '{"network":"mainnet"}')
+                        verify.assert_called_once_with({'network':'mainnet'})
                     else:
                         with self.assertRaises(ValueError):
                             operations.image_reference(self.a)
@@ -277,14 +278,47 @@ class OperatorTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         operations.schema_compatible(self.a, {"migrations": {"001_init.sql": "checksum"}})
 
+    def test_history_schema_rejects_pre_history_release_records(self):
+        current = operations.schema_checksums()
+        self.assertIn('005_ogmios_history.sql', current)
+        installed = ''.join(f"{name.removesuffix('.sql')}\t{checksum}\n" for name, checksum in sorted(current.items()))
+        old = {name: checksum for name, checksum in current.items() if name != '005_ogmios_history.sql'}
+        with patch.object(operations, 'value', return_value={'items': [{'metadata': {'name': 'aggro-pg-1'}}]}), patch.object(operations, 'run', return_value=result(installed)):
+            operations.schema_compatible(self.a, {'migrations': current})
+            with self.assertRaisesRegex(ValueError, 'Installed schema differs'):
+                operations.schema_compatible(self.a, {'migrations': old})
+
     def test_restore_proof_must_match_current_database_uid(self):
         for source, accepted in [("current", True), ("other", False), (None, False)]:
-            with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source}}, {"metadata": {"uid": "current"}}]):
+            with self.subTest(source=source), patch.object(operations, "value", side_effect=[{"data": {"sourceUID": source,"schemaSHA256":operations.schema_fingerprint({'001_init':'checksum'})}}, {"metadata": {"uid": "current"}}]), patch.object(operations,'migration_checksums',return_value={'001_init':'checksum'}):
                 if accepted:
                     operations.require_restore(self.a)
                 else:
                     with self.assertRaises(ValueError):
                         operations.require_restore(self.a)
+
+    def test_same_database_restore_requires_current_schema_fingerprint(self):
+        original={'001_init':'old'}
+        changed={'001_init':'changed'}
+        for recorded, current, accepted in [(operations.schema_fingerprint(original),original,True),(None,original,False),('malformed',original,False),(operations.schema_fingerprint(original),changed,False),(operations.schema_fingerprint(original),{**original,'005_ogmios_history':'new'},False)]:
+            with self.subTest(recorded=recorded,current=current), patch.object(operations,'value',side_effect=[{'data':{'sourceUID':'current','schemaSHA256':recorded}},{'metadata':{'uid':'current'}}]), patch.object(operations,'migration_checksums',return_value=current):
+                if accepted: operations.require_restore(self.a)
+                else:
+                    with self.assertRaisesRegex(ValueError,'current migration schema'): operations.require_restore(self.a)
+
+    def test_restored_schema_requires_exact_ids_and_checksums(self):
+        current={'001_init':'first','005_ogmios_history':'second'}
+        for restored,accepted in [(current,True),({'001_init':'first','004_other':'second'},False),({'001_init':'changed','005_ogmios_history':'second'},False),({'001_init':'first'},False)]:
+            with self.subTest(restored=restored), patch.object(operations,'migration_checksums',side_effect=[restored,current]) as checks:
+                if accepted: self.assertEqual(operations.restored_schema_fingerprint(self.a,'recovery'),operations.schema_fingerprint(current))
+                else:
+                    with self.assertRaisesRegex(ValueError,'Restored migration schema differs'): operations.restored_schema_fingerprint(self.a,'recovery')
+                self.assertEqual([call.args for call in checks.call_args_list],[(self.a,'recovery'),(self.a,)])
+
+    def test_restore_schema_mismatch_never_publishes_verified_marker(self):
+        with patch.object(operations,'verify_context'), patch.object(operations,'backup_check',return_value='completed-backup'), patch.object(operations,'run',side_effect=lambda argv,**kw: result(json.dumps({'metadata':{'uid':'created-uid'}}) if 'create' in argv else '16|5|10|4')), patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'recovery-1'}}]}), patch.object(operations,'cleanup_restore'), patch.object(operations,'restored_schema_fingerprint',side_effect=ValueError('Restored migration schema differs')), patch.object(operations,'apply') as apply, self.assertRaisesRegex(ValueError,'Restored migration schema differs'):
+            operations.restore_check(self.a)
+        self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
     def test_backup_phase_completion_failure_and_timeout(self):
         for phases, accepted in [(["running", "completed"], True), (["failed"], False)]:
@@ -300,33 +334,62 @@ class OperatorTests(unittest.TestCase):
     def test_restore_binds_recovery_identity_before_creating_cluster_and_records_uid(self):
         events = []
         def execute(argv, **kwargs):
-            events.append(("run", argv))
-            return result("16|1|10|4" if "psql" in argv else "")
+            events.append(("run", argv, kwargs))
+            return result(json.dumps({"metadata":{"uid":"created-uid"}}) if "create" in argv else "16|1|10|4" if "psql" in argv else "")
         def apply(a, values, **kwargs):
             events.append(("apply", values))
-        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations,'restored_schema_fingerprint',return_value='schema-proof'), patch.object(operations.time, "time", return_value=123), patch.object(operations.uuid, "uuid4", return_value=SimpleNamespace(hex="a"*32)), patch.object(operations,"cleanup_restore") as cleanup, patch.object(operations, "run", side_effect=execute), patch.object(operations, "apply", side_effect=apply), patch.object(operations, "value", side_effect=[{"items": [{"metadata": {"name": "recovery-1"}}]}, {"metadata": {"uid": "primary-uid"}}]), contextlib.redirect_stdout(io.StringIO()):
             operations.restore_check(self.a)
         binding = events[0][1]
         self.assertIn("aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com", binding)
-        self.assertIn("serviceAccount:ben-gcloud.svc.id.goog[postgres/aggro-restore-123]", binding)
-        cluster = events[1][1][0]
-        self.assertEqual(cluster["metadata"]["name"], "aggro-restore-123")
+        self.assertIn("serviceAccount:ben-gcloud.svc.id.goog[postgres/aggro-restore-123-aaaaaaaa]", binding)
+        cluster = json.loads(events[1][2]["data"])
+        self.assertEqual(cluster["metadata"]["name"], "aggro-restore-123-aaaaaaaa")
+        self.assertEqual(cluster["metadata"]["labels"], {"aggro.pro/restore-run":"a"*32})
+        self.assertIn("create",events[1][1])
+        cleanup.assert_called_once_with(self.a,"aggro-restore-123-aaaaaaaa","a"*32,"created-uid")
         proof = events[-1][1][0]
         self.assertEqual(proof["data"]["sourceUID"], "primary-uid")
         self.assertEqual(proof["data"]["backup"], "completed-backup")
+        self.assertEqual(proof['data']['schemaSHA256'],'schema-proof')
 
     def test_failed_restore_does_not_issue_verified_marker(self):
         for response in ["15|1|10|4", "16|0|10|4", "malformed"]:
-            with self.subTest(response=response), patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations, "run", return_value=result(response)), patch.object(operations, "apply") as apply, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "recovery-1"}}]}), self.assertRaises(ValueError):
+            with self.subTest(response=response), patch.object(operations, "verify_context"), patch.object(operations, "backup_check", return_value="completed-backup"), patch.object(operations, "run", side_effect=lambda argv,**kw: result(json.dumps({"metadata":{"uid":"created-uid"}}) if "create" in argv else response)), patch.object(operations,"cleanup_restore") as cleanup, patch.object(operations, "apply") as apply, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "recovery-1"}}]}), self.assertRaises(ValueError):
                 operations.restore_check(self.a)
+            cleanup.assert_called_once()
             self.assertFalse(any(value["kind"] == "ConfigMap" for call in apply.call_args_list for value in call.args[1]))
 
     def test_migrate_waits_for_completion_and_dns_compatible_job_name(self):
-        with patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "metadata_cutover_fence") as fence, patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
             operations.migrate(arguments(version="v0.1.0-rc1"))
+        fence.assert_called_once()
         name = apply.call_args.args[1][0]["metadata"]["name"]
         self.assertRegex(name, r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
         self.assertEqual(wait.call_args.args[1], name)
+
+    def test_metadata_cutover_stops_writers_before_target_freeze(self):
+        for installed, present, expected in [({},False,False),({'005_ogmios_history':'old'},True,True),({'006_history_metadata':'new'},True,False)]:
+            deployments={'items':[{'metadata':{'name':'chain-indexer'}}] if present else []}
+            with self.subTest(installed=installed,present=present), patch.object(operations,'value',side_effect=[deployments,{'items':[{'metadata':{'name':'terminating'}}]},{'items':[]}]) as read, patch.object(operations,'migration_checksums',return_value=installed), patch.object(operations,'run',return_value=result()) as execute, patch.object(operations.time,'sleep'), contextlib.redirect_stdout(io.StringIO()):
+                operations.metadata_cutover_fence(self.a)
+                self.assertEqual(execute.call_count,1 if expected else 0)
+                if expected:
+                    self.assertIn('--replicas=0',execute.call_args.args[0])
+                    self.assertEqual(read.call_count,3)
+
+    def test_metadata_cutover_selects_actual_unlabelled_deployment(self):
+        deployment=next(d for d in operations.resources.applications(self.a) if d['metadata']['name']=='chain-indexer')
+        self.assertNotIn('labels',deployment['metadata'])
+        with patch.object(operations,'value',side_effect=[{'items':[deployment]},{'items':[]}]) as read, patch.object(operations,'migration_checksums',return_value={'005_ogmios_history':'old'}), patch.object(operations,'run',return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
+            operations.metadata_cutover_fence(self.a)
+        self.assertNotIn('-l',read.call_args_list[0].args[0])
+        self.assertIn('deployment/chain-indexer',execute.call_args.args[0])
+
+    def test_metadata_cutover_timeout_fails_closed(self):
+        with patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'chain-indexer'}}]}), patch.object(operations,'migration_checksums',return_value={'005_ogmios_history':'old'}), patch.object(operations,'run',return_value=result()), patch.object(operations.time,'monotonic',side_effect=[0,181]):
+            with self.assertRaisesRegex(ValueError,'writers did not stop'):
+                operations.metadata_cutover_fence(self.a)
 
     def test_migrate_role_readiness_timeout_never_starts_sql_job(self):
         with patch.object(operations, "ca_config"), patch.object(operations.time, "monotonic", side_effect=[0, 181]), patch.object(operations, "apply") as apply, self.assertRaises(ValueError):
@@ -376,17 +439,18 @@ class OperatorTests(unittest.TestCase):
                 self.assertNotIn("secret", events)
                 self.assertTrue(any(obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "contract-release" for obj in applied))
 
-    def test_rejected_rollback_never_mutates_cluster_config_or_workloads(self):
-        for gate in ["schema_compatible", "require_restore"]:
-            with self.subTest(gate=gate):
-                events = []
-                self.deploy_mocks(events, reject=gate)
-                with self.assertRaises(ValueError):
-                    self.invoke("rollback")
-                self.assertFalse(any(isinstance(event, tuple) for event in events), "rollback mutated Kubernetes before compatibility/restore gates")
-                self.assertNotIn("ca_config", events)
-                self.assertNotIn("migrate", events)
-                self.assertNotIn("secret", events)
+    def test_rejected_release_never_mutates_cluster_config_or_workloads(self):
+        for command in ['rollback','deploy-indexers']:
+            for gate in ["schema_compatible", "require_restore"]:
+                with self.subTest(gate=gate):
+                    events = []
+                    self.deploy_mocks(events, reject=gate)
+                    with self.assertRaises(ValueError):
+                        self.invoke(command)
+                    self.assertFalse(any(isinstance(event, tuple) for event in events), "release mutated Kubernetes before compatibility/restore gates")
+                    self.assertNotIn("ca_config", events)
+                    self.assertNotIn("migrate", events)
+                    self.assertNotIn("secret", events)
 
     def test_private_network_nat_and_readonly_restore_bucket_iam_precede_install(self):
         def execute(argv, **kwargs):
@@ -422,6 +486,235 @@ class OperatorTests(unittest.TestCase):
         plan = json.loads(output.getvalue())
         self.assertEqual(plan["namespaces"], ["public", "cardano", "postgres"])
         self.assertEqual(plan["operatorPins"], {"cnpg": "1.30.1", "barman": "0.15.1", "certManager": "1.21.2"})
+
+
+class OperatorResourceInstallTests(unittest.TestCase):
+    def setUp(self):
+        OperatorTests.setUp(self)
+        from test_operator_resources import live_barman_fixture
+        self.deployment_read = patch.object(operations, 'existing_barman_deployment', return_value=live_barman_fixture())
+        self.read = self.deployment_read.start()
+        self.addCleanup(self.deployment_read.stop)
+
+    invoke=OperatorTests.invoke
+    def test_profile_validation_precedes_context_reads_and_mutations(self):
+        for command in ['deploy-infra', 'deploy-operators']:
+            with self.subTest(command=command), patch.object(operations, 'verify_context') as verify, patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke(command, '--operator-resource-profile', '/missing/profile.json')
+            verify.assert_not_called()
+            execute.assert_not_called()
+
+    def test_pinned_manifest_shape_is_validated_before_any_mutation(self):
+        import replay
+        for manifest in [{'kind': 'List', 'items': []}, {'unexpected': 'shape'}]:
+            with self.subTest(manifest=manifest), patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=manifest), patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke('deploy-operators')
+            execute.assert_not_called()
+
+    def test_operator_only_rollout_persists_all_components_without_database_or_cnpg(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        profile=operator_resources.load_profile()
+        with patch.object(operations, 'verify_context') as verify, patch.object(replay, 'guard') as guard, patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()) as read, patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply:
+            self.invoke('deploy-operators')
+        verify.assert_called_once()
+        guard.assert_called_once()
+        secret.assert_not_called()
+        apply.assert_not_called()
+        self.assertEqual(read.call_args.args[0].context,self.a.context)
+        self.assertEqual(execute.call_count, 3)
+        helm, applied, rollout=execute.call_args_list
+        self.assertEqual(helm.args[0][:4], ['helm', 'upgrade', '--install', 'cert-manager'])
+        self.assertIn('--reset-values', helm.args[0])
+        self.assertEqual(helm.args[0][helm.args[0].index('--values')+1], '-')
+        self.assertEqual(json.loads(helm.kwargs['data']), operator_resources.helm_values(profile))
+        self.assertEqual(applied.args[0][-4:], ['apply', '--server-side', '-f', '-'])
+        container=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]
+        self.assertEqual(container['resources'], profile['resources']['barmanCloud'])
+        self.assertIn('deployment/barman-cloud', rollout.args[0])
+        self.assertNotIn('patch', str(execute.call_args_list))
+        self.assertNotIn('cnpg-controller-manager', str(execute.call_args_list))
+        self.assertEqual(self.read.call_args.args[0].context,self.a.context)
+
+    def test_full_infrastructure_keeps_dependency_order_and_reuses_resource_installer(self):
+        import replay
+        from test_operator_resources import barman_fixture
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()), patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply, patch.object(operations, 'ca_config') as ca:
+            self.invoke('deploy-infra')
+        calls=[call.args[0] for call in execute.call_args_list]
+        self.assertEqual(calls[0][0], 'helm')
+        self.assertTrue(calls[1][-1].endswith('/cnpg-1.30.1.yaml'))
+        self.assertIn('deployment/cnpg-controller-manager', calls[2])
+        self.assertEqual(calls[3][-4:], ['apply', '--server-side', '-f', '-'])
+        self.assertIn('deployment/barman-cloud', calls[4])
+        secret.assert_called_once()
+        apply.assert_called_once()
+        ca.assert_called_once()
+
+    def test_explicit_reviewed_profile_is_used_and_baseline_can_replace_it(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture, live_barman_fixture
+        baseline=operator_resources.load_profile()
+        reviewed=copy.deepcopy(baseline)
+        reviewed['name']='reviewed-profile'
+        for i,component in enumerate(operator_resources.COMPONENTS,1):
+            reviewed['resources'][component]['requests']['cpu']=str(i*100)+'m'
+            reviewed['resources'][component]['limits']['cpu']='1'
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'reviewed profile.json'
+            path.write_text(json.dumps(reviewed))
+            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+                self.read.return_value=live_barman_fixture(expected)
+                with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+                    self.invoke('deploy-operators',*args)
+                helm,applied,_=execute.call_args_list
+                self.assertIn('--reset-values',helm.args[0])
+                self.assertEqual(json.loads(helm.kwargs['data']),operator_resources.helm_values(expected))
+                resources=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                self.assertEqual(resources,expected['resources']['barmanCloud'])
+
+    def test_barman_omitted_limits_are_removed_by_bounded_guarded_resource_only_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        deployment=self.read.return_value
+        # This retained foreign cap is below the incoming baseline requests.
+        # Applying the incoming requests before removing it would be invalid.
+        resources=deployment['spec']['template']['spec']['containers'][0]['resources']
+        resources['requests'].update(cpu='100m',memory='128Mi')
+        resources['limits'].update(cpu='100m',memory='128Mi')
+        admitted=copy.deepcopy(resources)
+        def execute_with_resource_validation(argv, **kwargs):
+            if 'patch' in argv:
+                resource_patch=json.loads(argv[-1])
+                admitted.clear()
+                admitted.update(copy.deepcopy(resource_patch[-1]['value']))
+            elif 'apply' in argv:
+                desired=json.loads(kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                # Model foreign-owned request fields and retained limit entries:
+                # SSA cannot change the former and omission keeps the latter.
+                if admitted['requests'] != desired['requests']:
+                    raise RuntimeError('SSA resource ownership conflict')
+                limits=admitted.get('limits',{}) | desired.get('limits',{})
+                for resource,limit in limits.items():
+                    if operator_resources.quantity(limit,resource) < operator_resources.quantity(desired['requests'][resource],resource):
+                        raise RuntimeError('Request exceeds retained limit')
+                admitted.update(requests=copy.deepcopy(desired['requests']),limits=limits)
+            return result()
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=execute_with_resource_validation) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,reconciled,applied,rollout=execute.call_args_list
+        self.assertEqual(reconciled.args[0][:8], ['kubectl','--context',self.a.context,'patch',
+            'deployment/barman-cloud','-n','cnpg-system','--type=json'])
+        self.assertEqual(reconciled.kwargs['timeout'],30)
+        patch_body=json.loads(reconciled.args[0][-1])
+        self.assertEqual([entry['op'] for entry in patch_body],['test','test','test','add'])
+        self.assertEqual(patch_body[-1]['value'],operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertEqual(admitted,operator_resources.load_profile()['resources']['barmanCloud'])
+        self.assertIn('rollout',rollout.args[0])
+
+    def test_barman_reconciliation_race_fails_without_retry_or_successful_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value['spec']['template']['spec']['containers'][0]['resources']['limits']['cpu']='1'
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=[result(),RuntimeError('JSON patch test failed')]) as execute:
+            with self.assertRaisesRegex(RuntimeError,'JSON patch test failed'):
+                operations.install_operators(self.a,operator_resources.load_profile())
+        self.assertEqual(execute.call_count,2)
+        self.assertNotIn('apply',str(execute.call_args_list))
+        self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_barman_read_or_apply_failure_does_not_attempt_resource_patch_or_rollout(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        for failure in ('read','apply'):
+            with self.subTest(failure=failure):
+                self.read.side_effect=RuntimeError('bounded GET failed') if failure=='read' else None
+                effect=[result(),RuntimeError('SSA conflict')] if failure=='apply' else None
+                with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',side_effect=effect,return_value=result()) as execute:
+                    with self.assertRaises(RuntimeError):
+                        operations.install_operators(self.a,operator_resources.load_profile())
+                self.assertEqual(execute.call_count,1 if failure=='read' else 2)
+                self.assertNotIn('patch',str(execute.call_args_list))
+                self.assertNotIn('rollout',str(execute.call_args_list))
+
+    def test_fresh_barman_install_applies_profile_without_precreation_patch(self):
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        self.read.return_value=None
+        with patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+            operations.install_operators(self.a,operator_resources.load_profile())
+        helm,applied,rollout=execute.call_args_list
+        self.assertIn('apply',applied.args[0])
+        self.assertNotIn('patch',str(execute.call_args_list))
+        self.assertEqual(json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources'],
+                         operator_resources.load_profile()['resources']['barmanCloud'])
+
+    def test_existing_barman_read_is_bounded_and_absence_differs_from_api_failure(self):
+        # Bypass only this class's installer-level mock to exercise the real GET.
+        self.deployment_read.stop()
+        from test_operator_resources import live_barman_fixture
+        for stdout,expected in [('',None), (' \n',None), (json.dumps(live_barman_fixture()),live_barman_fixture())]:
+            with self.subTest(stdout=stdout), patch.object(operations,'run',return_value=result(stdout)) as execute:
+                self.assertEqual(operations.existing_barman_deployment(self.a),expected)
+            execute.assert_called_once_with(['kubectl','--context',self.a.context,'get','deployment/barman-cloud',
+                '-n','cnpg-system','--ignore-not-found','-o','json'],timeout=30)
+        with patch.object(operations,'run',side_effect=RuntimeError('API forbidden')), self.assertRaisesRegex(RuntimeError,'API forbidden'):
+            operations.existing_barman_deployment(self.a)
+
+    def test_replay_guard_blocks_operators_before_manifest_read_or_mutation(self):
+        import replay
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard', side_effect=ValueError('active replay')), patch.object(operations, 'client_operator_manifest') as read, patch.object(operations, 'run') as execute, self.assertRaisesRegex(ValueError, 'active replay'):
+            self.invoke('deploy-operators')
+        read.assert_not_called()
+        execute.assert_not_called()
+
+    def test_client_manifest_download_is_client_only_and_accepts_json_stream(self):
+        from test_operator_resources import barman_fixture
+        fixture=barman_fixture()
+        stream='\n'.join(json.dumps(item) for item in fixture['items'])
+        with patch.object(operations,'run',return_value=result(stream)) as execute:
+            self.assertEqual(operations.client_operator_manifest(self.a),fixture)
+        renderer=execute.call_args.args[0]
+        self.assertEqual(renderer[:3],['kubectl','--context',self.a.context])
+        self.assertIn('--local',renderer)
+        self.assertIn('--type=merge',renderer)
+        self.assertEqual(renderer[renderer.index('-p')+1],'{}')
+        self.assertIn('https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.15.1/manifest.yaml',renderer)
+
+    def test_report_verifies_selected_context_and_does_not_install(self):
+        import operator_report
+        report={'readOnly': True}
+        with patch.object(operations, 'verify_context') as verify, patch.object(operator_report, 'collect', return_value=report) as collect, patch.object(operations, 'run') as execute, patch.object(operations.sys, 'argv', ['operations.py', 'operator-resource-report']), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        verify.assert_called_once()
+        self.assertEqual(collect.call_args.args[0].context, self.a.context)
+        self.assertIs(collect.call_args.args[1], operations.value)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        execute.assert_not_called()
+
+    def test_lease_report_forwards_previous_snapshot_and_bounds_subprocess_reads(self):
+        import operator_leases
+        previous="/tmp/operator's prior; snapshot.json"
+        query=['kubectl','--context',self.a.context,'get','leases.coordination.k8s.io']
+        def collect(a, read):
+            self.assertEqual(a.context,self.a.context)
+            self.assertEqual(a.previous_json,previous)
+            self.assertEqual(read(query),{'items':[]})
+            return {'readOnly':True}
+        with patch.object(operations,'verify_context') as verify, patch.object(operator_leases,'collect',side_effect=collect), patch.object(operations,'value',return_value={'items':[]}) as value, patch.object(operations,'run') as execute, patch.object(operations.sys,'argv',['operations.py','operator-lease-report','--operator-previous-snapshot',previous]), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        verify.assert_called_once()
+        value.assert_called_once_with(query,timeout=30)
+        execute.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()),{'readOnly':True})
+
+    def test_lease_report_refuses_unverified_cluster_before_collecting(self):
+        import operator_leases
+        with patch.object(operations,'verify_context',side_effect=ValueError('wrong cluster')), patch.object(operator_leases,'collect') as collect, self.assertRaisesRegex(ValueError,'wrong cluster'):
+            self.invoke('operator-lease-report')
+        collect.assert_not_called()
 
 
 class WebhookFirewallTests(unittest.TestCase):

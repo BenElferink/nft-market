@@ -34,24 +34,29 @@ ensureMatchMedia();
 
 export function Providers({
   children,
+  restoreWallet = false,
+  nonce,
   collections = [],
   listings = [],
   events = [],
 }: {
   children: ReactNode;
+  restoreWallet?: boolean;
+  nonce?: string;
   collections?: readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[];
   listings?: Listing[];
   events?: ActivityEvent[];
 }) {
   return (
     <NextThemes
+      nonce={nonce}
       attribute="class"
       defaultTheme="system"
       enableSystem
       storageKey={THEME_STORAGE_KEY}
       disableTransitionOnChange
     >
-        <TradingStatusProvider><WalletSessionProvider>
+        <TradingStatusProvider><WalletSessionProvider restoreWallet={restoreWallet}>
           <BrandOrbs />
           <ToastProvider>
             <AdaUsdProvider>

@@ -1,7 +1,7 @@
 import { createAPIClient, type PublicUTxO } from "@aggro/api";
 import {
   Address, Assets, Data, DatumHash, Effect, InlineDatum, NativeScripts, PlutusV1, PlutusV2, PlutusV3,
-  ProviderError, Redeemer, Transaction, TransactionHash, UTxO, mainnet, preprod, preview,
+  ProviderError, Redeemer, Transaction, TransactionHash, UTxO, Time, mainnet, preprod, preview,
 } from "@evolution-sdk/evolution";
 import type { Provider, ProviderEffect, ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { makeTxBuilder, type ReadOnlyTransactionBuilder } from "@evolution-sdk/evolution/sdk/builders/TransactionBuilder";
@@ -37,7 +37,8 @@ export function makePublicProvider(api: PublicAPI): Provider {
       return (await api.utxos({ body: { address: Address.toBech32(address) } })).map(decodeUTxO);
     },
     async getUtxosWithUnit(address, unit) {
-      return (await promises.getUtxos(address)).filter(row => Assets.getByUnit(row.assets, unit) > 0n);
+      if (!(address instanceof Address.Address)) throw new Error("Public transaction queries require a complete address.");
+      return (await api.utxos({ body: { unit } })).filter(row => row.address === Address.toBech32(address) && row.assets.some(asset => asset.unit===unit && BigInt(asset.quantity)>0n)).map(decodeUTxO);
     },
     async getUtxoByUnit(unit) {
       const rows = await api.utxos({ body: { unit } });
@@ -75,9 +76,17 @@ export function makePublicProvider(api: PublicAPI): Provider {
   return { ...promises, effect };
 }
 
-export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]> };
+export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]>; getUtxosForAddresses?: (addresses: string[]) => Promise<UTxO.UTxO[]>; getCurrentTime?: () => Promise<bigint> };
 export function makePublicChainClient(api: PublicAPI, network: NetworkId): PublicChainClient {
   const provider = makePublicProvider(api);
   const chain = network === "mainnet" ? mainnet : network === "preprod" ? preprod : preview;
-  return { ...provider, newTx: () => makeTxBuilder({ provider, chain }), scriptByHash: hash => api.script({ path: { hash } }) };
+  return { ...provider,
+    getCurrentTime: async () => {
+      const context = await api.chainContext();
+      if (context.network!==network || !/^[0-9]+$/.test(context.unixTimeMs) || !/^[0-9]+$/.test(context.slot) || !/^[0-9]+$/.test(context.blockSlot)) throw new Error("Invalid authoritative chain clock.");
+      const time = BigInt(context.unixTimeMs),slot=BigInt(context.slot),block=BigInt(context.blockSlot);
+      if (Time.unixTimeToSlot(time,chain.slotConfig)!==slot || block>slot+30n || slot-block>900n) throw new Error("Chain clock and provider tip disagree.");
+      return time;
+    },
+    getUtxosForAddresses: async addresses => (await api.utxos({ body: { addresses } })).map(decodeUTxO), newTx: () => makeTxBuilder({ provider, chain }), scriptByHash: hash => api.script({ path: { hash } }) };
 }

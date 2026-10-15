@@ -108,11 +108,7 @@ test service_fee_is_bound_to_one_spent_outref() {
     address: from_verification_key(key),
     value: assets.from_lovelace(tx_service_fee),
     datum: InlineDatum(
-      settlement.PayTag {
-        tx_hash: own.transaction_id,
-        output_index: own.output_index,
-        role: settlement.Service,
-      },
+      settlement.PayTag { spent: own, role: settlement.Service },
     ),
     reference_script: None,
   }

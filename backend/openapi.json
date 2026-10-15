@@ -376,7 +376,7 @@
     "/collections": {
       "get": {
         "operationId": "collections",
-        "summary": "collections",
+        "summary": "Browse all NFT collections; query and ordering apply before bounded pagination",
         "parameters": [
           {
             "in": "query",
@@ -390,6 +390,58 @@
             "name": "after",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "policy",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "locked",
+                "open"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "volume",
+                "floor",
+                "title"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500000
             }
           }
         ],
@@ -713,7 +765,7 @@
     "/collections/{chain}/{policy}/desk": {
       "get": {
         "operationId": "collectionDesk",
-        "summary": "collectionDesk",
+        "summary": "Browse collection assets or offers; query and ordering apply before bounded pagination",
         "parameters": [
           {
             "name": "chain",
@@ -743,6 +795,76 @@
             "name": "offset",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "price",
+                "name"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "venue",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "aggro",
+                "jpg-v2",
+                "jpg-v3",
+                "wayup",
+                "flipr",
+                "jamonbread",
+                "crashr",
+                "tokhun",
+                "cnftio",
+                "genesishouse",
+                "tokenriot"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "assets",
+                "offers"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "traits",
+            "schema": {
+              "type": "string",
+              "description": "JSON array of up to 20 exact {trait,value} pairs; all must match. Keys/values are at most 512 UTF-8 bytes."
             }
           }
         ],
@@ -2586,6 +2708,15 @@
                     "items": {
                       "$ref": "#/components/schemas/UtxoRef"
                     }
+                  },
+                  "addresses": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "description": "One batched authoritative ledger lookup for all wallet payment addresses. Mutually exclusive with address, unit and refs."
                   }
                 },
                 "required": [],
@@ -2821,6 +2952,10 @@
                   "properties": {
                     "txHash": {
                       "type": "string"
+                    },
+                    "pending": {
+                      "type": "boolean",
+                      "description": "Signed body may have reached the node; recover by this exact hash without requesting a replacement signature."
                     }
                   },
                   "required": [
@@ -3241,6 +3376,10 @@
                   "properties": {
                     "txHash": {
                       "type": "string"
+                    },
+                    "pending": {
+                      "type": "boolean",
+                      "description": "Signed body may have reached the node; recover by this exact hash without requesting a replacement signature."
                     }
                   },
                   "required": [
@@ -3330,6 +3469,295 @@
                 "$ref": "#/components/schemas/RegistryRequest"
               }
             }
+          }
+        }
+      }
+    },
+    "/chain/context": {
+      "get": {
+        "operationId": "chainContext",
+        "summary": "Verified network clock and bounded live block tip",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "network": {
+                      "type": "string"
+                    },
+                    "slot": {
+                      "type": "string"
+                    },
+                    "blockSlot": {
+                      "type": "string"
+                    },
+                    "unixTimeMs": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "network",
+                    "slot",
+                    "blockSlot",
+                    "unixTimeMs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chain/transactions/{hash}/recovery": {
+      "post": {
+        "operationId": "recoverTransaction",
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "cbor": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "cbor"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the signed body expired with all spending inputs still unspent at one acquired ledger snapshot. False or errors do not prove non-settlement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "txHash": {
+                      "type": "string"
+                    },
+                    "expiredUnspent": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "txHash",
+                    "expiredUnspent"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sitemap/ranges": {
+      "get": {
+        "operationId": "sitemapRanges",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Bounded canonical catalog sitemap data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ranges"
+                  ],
+                  "properties": {
+                    "ranges": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "after",
+                          "through"
+                        ],
+                        "properties": {
+                          "after": {
+                            "type": "string",
+                            "maxLength": 131
+                          },
+                          "through": {
+                            "type": "string",
+                            "maxLength": 131
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 10000
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid key range"
+          },
+          "503": {
+            "description": "Catalog unavailable or safe bounds exceeded"
+          }
+        }
+      }
+    },
+    "/sitemap/page": {
+      "get": {
+        "operationId": "sitemapPage",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 131
+            }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 131
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded canonical catalog sitemap data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries"
+                  ],
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "key"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "maxLength": 131
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "maxItems": 50000
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid key range"
+          },
+          "503": {
+            "description": "Catalog unavailable or safe bounds exceeded"
           }
         }
       }
@@ -4330,6 +4758,35 @@
           },
           "hasMore": {
             "type": "boolean"
+          },
+          "hasMoreAssets": {
+            "type": "boolean"
+          },
+          "hasMoreOffers": {
+            "type": "boolean"
+          },
+          "facets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "trait": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "trait",
+                "values"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Whole-collection facets for view=all; independent of current query."
           }
         },
         "required": [

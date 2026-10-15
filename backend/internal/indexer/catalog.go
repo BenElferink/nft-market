@@ -17,6 +17,9 @@ import (
 )
 
 func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
+	if e.historyEnabled() {
+		return e.historyPolicyWindow(ctx, j, w)
+	}
 	if !cardano.Policy.MatchString(w.Policy) {
 		return errors.New("invalid policy work")
 	}
@@ -60,18 +63,7 @@ func (e *Engine) policyWindow(ctx context.Context, j *queue.Job, w Work) error {
 		if err != nil {
 			return err
 		}
-		var lock *bool
-		var scripts []store.Document
-		if err := e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/script_info", "", store.Document{"_script_hashes": []string{w.Policy}}, &scripts, 2000000); err == nil {
-			for _, row := range scripts {
-				if strings.EqualFold(store.String(row, "script_hash"), w.Policy) {
-					if canMint := PolicyCanMint(row["value"], tip); canMint != nil {
-						locked := !*canMint
-						lock = &locked
-					}
-				}
-			}
-		}
+		lock := e.nativePolicyLock(ctx, w.Policy, tip)
 		return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 			current, err := policySnapshotCurrent(ctx, tx, w.Policy, epoch, snapshotCursor)
 			if err != nil {
@@ -212,6 +204,9 @@ func (e *Engine) finishPolicyWindow(ctx context.Context, tx pgx.Tx, w Work) erro
 	return err
 }
 func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
+	if e.historyEnabled() {
+		return e.syncHistoryAsset(ctx, j, w)
+	}
 	if !cardano.Unit.MatchString(w.Unit) || w.Policy != w.Unit[:56] {
 		return errors.New("invalid asset work")
 	}
@@ -236,7 +231,7 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 		metadata := store.Document{}
 		if len(rows) > 0 {
 			ref := w.Unit
-			if strings.HasPrefix(w.Unit[56:], "000de140") {
+			if strings.HasPrefix(w.Unit[56:], "000de140") || strings.HasPrefix(w.Unit[56:], "0014df10") || strings.HasPrefix(w.Unit[56:], "001bc280") {
 				ref = w.Unit[:56] + "000643b0" + w.Unit[64:]
 			}
 			if ref != w.Unit || strings.HasPrefix(w.Unit[56:], "000643b0") {
@@ -396,4 +391,25 @@ func (e *Engine) livePolicyUnits(ctx context.Context, policy string, point provi
 		out = append(out, unit)
 	}
 	return out, nil
+}
+
+// Optional display evidence only: unavailable or unsupported native scripts
+// retain their previous/unknown state and cannot affect history coverage.
+func (e *Engine) nativePolicyLock(ctx context.Context, policy string, tip int64) *bool {
+	if e.Provider.Config.KoiosURL == "" {
+		return nil
+	}
+	var scripts []store.Document
+	if err := e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/script_info", "", store.Document{"_script_hashes": []string{policy}}, &scripts, 2000000); err != nil {
+		return nil
+	}
+	for _, row := range scripts {
+		if strings.EqualFold(store.String(row, "script_hash"), policy) {
+			if canMint := PolicyCanMint(row["value"], tip); canMint != nil {
+				locked := !*canMint
+				return &locked
+			}
+		}
+	}
+	return nil
 }

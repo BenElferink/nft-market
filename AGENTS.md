@@ -4,6 +4,14 @@ These instructions apply to work across the whole repository. Read the nearest
 `AGENTS.md` files as well; more specific repository guidance adds to this
 standard unless it conflicts with the user's request.
 
+## Documentation and work tracking
+
+- Use the [NFT Market Linear project](https://linear.app/yulegent/project/nft-market-923ba0f26fcb)
+  for current issues, handoffs, audit findings, worklogs and verification history.
+- Keep source, tests, architecture/API/contract reference and deployment/operator
+  runbooks in GitHub. Update those technical docs when behavior changes; do not
+  create duplicate progress checklists or audit closure reports in the repository.
+
 ## Finish the requested scope end to end
 
 - Treat the user's requested outcome as the definition of done. Do not stop at

@@ -35,6 +35,28 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--platforms") + 1], "linux/arm64,linux/amd64")
         self.assertEqual(argv[argv.index("--registry") + 1], "us-central1-docker.pkg.dev/ben-gcloud/nft-market")
 
+    def test_replay_id_and_coverage_slot_are_literal_independent_arguments(self):
+        result = subprocess.run(["make", "--no-print-directory", "--dry-run", "replay-verify", "VERSION=v1.2.3", "REPLAY_ID=oct14recovery", "REPLAY_SLOT=180000000"], cwd=ROOT, text=True, capture_output=True, check=True)
+        argv=shlex.split(result.stdout.strip())
+        self.assertEqual(argv[argv.index('--replay-id')+1],'oct14recovery')
+        self.assertEqual(argv[argv.index('--replay-slot')+1],'180000000')
+
+    def test_operator_targets_and_profile_paths_are_literal_arguments(self):
+        for target in ['deploy-infra', 'deploy-operators', 'operator-resource-report']:
+            filename = "/tmp/operator's reviewed; profile.json"
+            result = subprocess.run(['make', '--no-print-directory', '--dry-run', target, 'OPERATOR_RESOURCE_PROFILE=' + filename], cwd=ROOT, text=True, capture_output=True, check=True)
+            argv = shlex.split(result.stdout.strip())
+            self.assertEqual(argv[2], target)
+            self.assertEqual(argv[argv.index('--operator-resource-profile') + 1], filename)
+
+    def test_operator_lease_previous_snapshot_is_a_literal_path_argument(self):
+        for filename in ["/tmp/operator's prior; snapshot.json", '/tmp/`printf injected`.json']:
+            with self.subTest(filename=filename):
+                result=subprocess.run(['make','--no-print-directory','--dry-run','operator-lease-report','OPERATOR_PREVIOUS_SNAPSHOT='+filename],cwd=ROOT,text=True,capture_output=True,check=True)
+                argv=shlex.split(result.stdout.strip())
+                self.assertEqual(argv[2],'operator-lease-report')
+                self.assertEqual(argv[argv.index('--operator-previous-snapshot')+1],filename)
+
 
 if __name__ == "__main__":
     unittest.main()

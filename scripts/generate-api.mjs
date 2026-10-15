@@ -30,3 +30,8 @@ for (const [route, methods] of Object.entries(document.paths)) for (const [metho
 }
 generated += " };\n}\n";
 await fs.writeFile(path.join(root, "packages/api/src/client.ts"), generated);
+// Go startup pins the same reviewed releases as the browser. This generated
+// input is checked alongside API codegen; installing a manifest needs new images.
+const releases = {};
+for (const network of ["mainnet", "preprod", "preview"]) releases[network] = JSON.parse(await fs.readFile(path.join(root, `packages/contracts/releases/${network}.json`), "utf8"));
+await fs.writeFile(path.join(root, "backend/registry/releases.json"), JSON.stringify(releases, null, 2) + "\n");

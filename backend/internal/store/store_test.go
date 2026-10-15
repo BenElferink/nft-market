@@ -122,7 +122,7 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 			counts[id]++
 		}
 	}
-	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || len(counts) != 2 {
+	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || len(counts) != 6 {
 		t.Fatalf("concurrent migrations must each apply once: %v", counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
@@ -168,6 +168,7 @@ func TestMigrationWorksAsSchemaOwnerAndServicesCannotAlterHistory(t *testing.T) 
 	ctx := context.Background()
 	created := []string{}
 	t.Cleanup(func() {
+		admin.Pool.Exec(ctx, "REVOKE CREATE ON DATABASE aggro_go_ci FROM aggro_qa_schema_owner")
 		if _, err := admin.Pool.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
 			t.Error(err)
 			return
@@ -191,6 +192,11 @@ func TestMigrationWorksAsSchemaOwnerAndServicesCannotAlterHistory(t *testing.T) 
 		}
 	}
 	if _, err := admin.Pool.Exec(ctx, "ALTER SCHEMA public OWNER TO aggro_qa_schema_owner"); err != nil {
+		t.Fatal(err)
+	}
+	// Production's migrator owns its database. CREATE is required by trusted
+	// extensions; API/indexer roles receive neither this grant nor superuser.
+	if _, err := admin.Pool.Exec(ctx, "GRANT CREATE ON DATABASE aggro_go_ci TO aggro_qa_schema_owner"); err != nil {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse(raw)

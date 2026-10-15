@@ -34,6 +34,9 @@ func JoinText(v any) string {
 }
 func MediaURL(v any) string {
 	raw := strings.TrimSpace(JoinText(v))
+	if strings.ContainsRune(raw, 0) {
+		return ""
+	}
 	lower := strings.ToLower(raw)
 	content := ""
 	switch {
@@ -69,6 +72,9 @@ func MediaURL(v any) string {
 }
 
 func mapOf(v any) store.Document {
+	if m, ok := v.(historyMetadataMap); ok {
+		return m.Values
+	}
 	if r, ok := v.(cardano.Ref); ok {
 		return store.Document{"txHash": r.TxHash, "index": int64(r.Index)}
 	}
@@ -83,30 +89,37 @@ func first(d store.Document, keys ...string) any {
 	}
 	return nil
 }
+
+// PostgreSQL cannot store U+0000 in text/JSONB. Only display fields are
+// normalized; ledger identities, quantities and retained CBOR remain exact.
+func displayText(v any) string {
+	return strings.ReplaceAll(JoinText(v), "\x00", "\uFFFD")
+}
+
 func Metadata(v any) store.Document {
 	d := mapOf(v)
 	out := store.Document{}
 	if d == nil {
 		return out
 	}
-	name := JoinText(first(d, "name", "Name", "assetName"))
+	name := displayText(first(d, "name", "Name", "assetName"))
 	if name != "" {
 		out["name"] = name
 	}
-	description := JoinText(first(d, "description", "Description", "assetDescription"))
+	description := displayText(first(d, "description", "Description", "assetDescription"))
 	if description != "" {
 		out["description"] = description
 	}
 	image := MediaURL(first(d, "image", "Image", "src", "logo"))
 	if image == "" {
-		if ar := JoinText(first(d, "ArweaveID", "arweaveId")); ar != "" {
+		if ar := displayText(first(d, "ArweaveID", "arweaveId")); ar != "" {
 			image = MediaURL("ar://" + ar)
 		}
 	}
 	files := []store.Document{}
 	if image != "" {
 		f := store.Document{"src": image}
-		if mime := JoinText(d["mediaType"]); mime != "" {
+		if mime := displayText(d["mediaType"]); mime != "" {
 			f["mime"] = mime
 		}
 		files = append(files, f)
@@ -132,10 +145,10 @@ func Metadata(v any) store.Document {
 			}
 			f := store.Document{"src": src}
 			if m != nil {
-				if mime := JoinText(first(m, "mediaType", "mime")); mime != "" {
+				if mime := displayText(first(m, "mediaType", "mime")); mime != "" {
 					f["mime"] = mime
 				}
-				if name := JoinText(m["name"]); name != "" {
+				if name := displayText(m["name"]); name != "" {
 					f["name"] = name
 				}
 			}
@@ -152,26 +165,30 @@ func Metadata(v any) store.Document {
 		out["files"] = files
 	}
 	traits := []store.Document{}
-	switch rows := first(d, "attributes", "traits").(type) {
+	traitValue := first(d, "attributes", "traits")
+	if typed, ok := traitValue.(historyMetadataMap); ok {
+		traitValue = typed.Values
+	}
+	switch rows := traitValue.(type) {
 	case []any:
 		for _, row := range rows {
 			m := mapOf(row)
-			trait, value := JoinText(first(m, "trait_type", "trait", "key")), JoinText(m["value"])
+			trait, value := displayText(first(m, "trait_type", "trait", "key")), displayText(m["value"])
 			if trait != "" && value != "" {
-				traits = append(traits, store.Document{"trait": trait, "value": value})
+				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
 			}
 		}
 	case map[string]any:
 		for trait, v := range rows {
-			if value := JoinText(v); value != "" {
-				traits = append(traits, store.Document{"trait": trait, "value": value})
+			if value := displayText(v); value != "" {
+				traits = append(traits, store.Document{"trait": displayText(trait), "value": value})
 			}
 		}
 	}
 	if len(traits) > 0 {
 		out["traits"] = traits
 	}
-	if raw := JoinText(d["decimals"]); raw != "" {
+	if raw := displayText(d["decimals"]); raw != "" {
 		n, e := strconv.Atoi(raw)
 		if e == nil && n >= 0 && n <= 255 {
 			out["decimals"] = n
@@ -179,7 +196,25 @@ func Metadata(v any) store.Document {
 	}
 	return out
 }
-func lookupAsset(assets store.Document, name string) any {
+func lookupAsset(raw any, name string) any {
+	assets := mapOf(raw)
+	_, byteKeyed := raw.(historyMetadataMap)
+	if typed, ok := raw.(historyMetadataMap); ok {
+		if typed.ByteKeys[name] {
+			return assets[name]
+		}
+		// Byte keys only identify exact token bytes; textual compatibility
+		// heuristics are restricted to the actual text keys of a mixed map.
+		assets = store.Document{}
+		for k, v := range typed.Values {
+			if !typed.ByteKeys[k] {
+				assets[k] = v
+			}
+		}
+		if len(assets) == 0 {
+			return nil
+		}
+	}
 	wanted := []string{cardano.DisplayName(name, ""), name, strings.ToLower(name)}
 	for _, key := range wanted {
 		if v := assets[key]; v != nil {
@@ -199,7 +234,7 @@ func lookupAsset(assets store.Document, name string) any {
 			return v
 		}
 	}
-	if count == 1 {
+	if count == 1 && !byteKeyed {
 		return only
 	}
 	return nil
@@ -220,7 +255,7 @@ func fromLabel(label store.Document, unit string) store.Document {
 	if label == nil {
 		return store.Document{}
 	}
-	nested := Metadata(lookupAsset(mapOf(label[unit[:56]]), unit[56:]))
+	nested := Metadata(lookupAsset(label[unit[:56]], unit[56:]))
 	if store.String(nested, "image") != "" {
 		return nested
 	}
@@ -232,7 +267,7 @@ func fromLabel(label store.Document, unit string) store.Document {
 	if asset == nil {
 		return nested
 	}
-	tokenName := JoinText(lookupAsset(mapOf(label["tokens"]), unit[56:]))
+	tokenName := JoinText(lookupAsset(label["tokens"], unit[56:]))
 	if declared == "" && tokenName == "" {
 		return nested
 	}

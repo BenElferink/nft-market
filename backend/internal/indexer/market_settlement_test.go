@@ -49,7 +49,7 @@ func taggedMatch(t *testing.T, spent provider.Match, index uint32, role uint64, 
 	out := spent
 	out.TxHash, out.Index, out.Address, out.Spent = spent.Spent.TxHash, index, address, nil
 	out.Value.Coins, out.Value.Assets = json.Number(coins), assets
-	out.Datum = cborHex(t, cbor.Tag{Number: 121, Content: []any{hash, uint64(spent.Index), cbor.Tag{Number: 121 + role, Content: []any{}}}})
+	out.Datum = cborHex(t, cbor.Tag{Number: 121, Content: []any{cbor.Tag{Number: 121, Content: []any{hash, uint64(spent.Index)}}, cbor.Tag{Number: 121 + role, Content: []any{}}}})
 	out.DatumType = "inline"
 	out.Created = &provider.Point{Slot: spent.Spent.Slot, Hash: spent.Spent.Hash}
 	return out
@@ -177,7 +177,11 @@ func TestConfirmedMarketSettlementGatesSalesAndRollups(t *testing.T) {
 				t.Fatalf("cancellation fabricated volume %s", store.JSON(row))
 			}
 			var tombstones, rejects int
-			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM spent_market_outputs),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output')`).Scan(&tombstones, &rejects); err != nil || tombstones != 2 || rejects != 1 {
+			wantRejects := 1
+			if scenario == "wrong-script" {
+				wantRejects = 2 // Both the otherwise valid Ask and poison are unsupported here.
+			}
+			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM spent_market_outputs),(SELECT count(*) FROM index_sync_failures WHERE reason='unsupported_market_output')`).Scan(&tombstones, &rejects); err != nil || tombstones != 2 || rejects != wantRejects {
 				t.Fatalf("bad sibling stalled reconciliation: %d %d %v", tombstones, rejects, err)
 			}
 		})

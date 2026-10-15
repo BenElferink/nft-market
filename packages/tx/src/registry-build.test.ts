@@ -108,9 +108,9 @@ describe("unsigned linked registry operator transactions", () => {
     const root = tx.body.outputs.find((output) => Assets.getByUnit(output.assets, f.registryPolicy + REGISTRY_THREAD_NAME) === 1n)!;
     expect(parseRegistryThreadDatum(inlineData(root))).toBe(policy);
     expect(Assets.lovelaceOf(root.assets)).toBe(Assets.lovelaceOf(f.root.assets));
-    const fee = tx.body.outputs.find((output) => { const data = inlineData(output); return data instanceof Data.Constr && data.fields[2] instanceof Data.Constr && data.fields[2].index === BigInt(PayRole.Service); })!;
+    const fee = tx.body.outputs.find((output) => { const data = inlineData(output); return data instanceof Data.Constr && data.fields[1] instanceof Data.Constr && data.fields[1].index === BigInt(PayRole.Service); })!;
     expect(Assets.lovelaceOf(fee.assets)).toBe(2_000_000n);
-    expect((inlineData(fee) as Data.Constr).fields[0]).toEqual(new Uint8Array(32).fill(0x44));
+    expect((inlineData(fee) as Data.Constr).fields[0]).toEqual(new Data.Constr({index:0n,fields:[new Uint8Array(32).fill(0x44),0n]}));
     expect((f.spends[0]!.redeemer as Data.Constr).index).toBe(3n);
     expect((f.mints[0]!.redeemer as Data.Constr).index).toBe(1n);
   });

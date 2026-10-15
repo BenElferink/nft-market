@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,9 +49,10 @@ func (g GCS) Delete(ctx context.Context, key string, generation int64) error {
 }
 
 type Service struct {
-	DB      *store.DB
-	Objects Objects
-	Origin  string
+	DB         *store.DB
+	Objects    Objects
+	Origin     string
+	deliveries atomic.Int32
 }
 
 func Sniff(b []byte, declared, kind string) (string, error) {
@@ -84,7 +86,7 @@ func Sniff(b []byte, declared, kind string) (string, error) {
 	}
 	return mime, nil
 }
-func (s Service) Save(ctx context.Context, policy, kind, hash, mime string, b []byte) (string, error) {
+func (s *Service) Save(ctx context.Context, policy, kind, hash, mime string, b []byte) (string, error) {
 	if s.Objects == nil {
 		return "", errors.New("media storage is unavailable")
 	}
@@ -131,14 +133,28 @@ func (s Service) Save(ctx context.Context, policy, kind, hash, mime string, b []
 	}
 	return strings.TrimRight(s.Origin, "/") + "/media/" + id, nil
 }
-func (s Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	if len(id) != 32 {
 		http.NotFound(w, r)
 		return
 	}
+	if _, err := hex.DecodeString(id); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// Bound DB/storage handles and stream buffers before either backend is used.
+	if s.deliveries.Add(1) > 16 {
+		s.deliveries.Add(-1)
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "Media busy", http.StatusTooManyRequests)
+		return
+	}
+	defer s.deliveries.Add(-1)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	var mime, key string
 	var generation, size int64
-	e := s.DB.Pool.QueryRow(r.Context(), `SELECT content_type,object_key,object_generation,size_bytes FROM media WHERE id=$1`, id).Scan(&mime, &key, &generation, &size)
+	e := s.DB.Pool.QueryRow(ctx, `SELECT content_type,object_key,object_generation,size_bytes FROM media WHERE id=$1`, id).Scan(&mime, &key, &generation, &size)
 	if e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
 			http.NotFound(w, r)
@@ -151,16 +167,17 @@ func (s Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "Media unavailable", 503)
 		return
 	}
-	body, e := s.Objects.Read(r.Context(), key, generation)
-	if e != nil {
-		http.Error(w, "Media unavailable", 503)
-		return
-	}
-	defer body.Close()
-	var approved []byte
+	var body io.ReadCloser
+	var first []byte
 	if r.Method != "HEAD" {
-		approved = make([]byte, size)
-		if _, e = io.ReadFull(body, approved); e != nil {
+		body, e = s.Objects.Read(ctx, key, generation)
+		if e != nil {
+			http.Error(w, "Media unavailable", 503)
+			return
+		}
+		defer body.Close()
+		first = make([]byte, min(size, 32*1024))
+		if _, e = io.ReadFull(body, first); e != nil {
 			http.Error(w, "Media unavailable", 503)
 			return
 		}
@@ -174,10 +191,19 @@ func (s Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method == "HEAD" {
 		return
 	}
-	w.Write(approved)
+	if _, err := w.Write(first); err != nil {
+		return
+	}
+	// Never allocate an object-sized buffer. Content-Length makes truncation a
+	// failed transfer; an error after headers cannot be represented as JSON/503.
+	if size > int64(len(first)) {
+		if _, err := io.CopyN(w, body, size-int64(len(first))); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	}
 }
 
-func (s Service) approvedContent(ctx context.Context, policy, kind, hash string) (string, error) {
+func (s *Service) approvedContent(ctx context.Context, policy, kind, hash string) (string, error) {
 	var id string
 	err := s.DB.Pool.QueryRow(ctx, `SELECT id FROM media WHERE split_part(object_key,'/',1)='cardano' AND split_part(object_key,'/',2)=$1 AND split_part(object_key,'/',3)=$2 AND content_hash=$3 AND object_generation>0 AND size_bytes>0`, policy, kind, hash).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -1,0 +1,109 @@
+[
+  {
+    "kind": "settings",
+    "input": {
+      "chain": "cardano",
+      "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 0,
+      "timestamp": 1791924000123,
+      "title": "",
+      "description": "",
+      "ownerStakeKey": "",
+      "ownerAddress": "addr1test-owner",
+      "royaltyBps": 0,
+      "logo": "",
+      "banner": "",
+      "twitter": "aggro_pro",
+      "discord": "",
+      "website": ""
+    },
+    "message": "aggro.settings.v2\n7:cardano\n56:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n1:0\n13:1791924000123\n0:\n0:\n0:\n15:addr1test-owner\n1:0\n0:\n0:\n9:aggro_pro\n0:\n0:",
+    "hex": "616767726f2e73657474696e67732e76320a373a63617264616e6f0a35363a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161610a313a300a31333a313739313932343030303132330a303a0a303a0a303a0a31353a6164647231746573742d6f776e65720a313a300a303a0a303a0a393a616767726f5f70726f0a303a0a303a"
+  },
+  {
+    "kind": "settings",
+    "input": {
+      "chain": "cardano",
+      "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 9007199254740991,
+      "timestamp": 1791924000123,
+      "title": "é🌕",
+      "description": "First\n6:second\t終\n",
+      "ownerStakeKey": "stake1test-owner",
+      "ownerAddress": "addr1test-owner",
+      "royaltyBps": 2500,
+      "logo": "https://api.aggro.pro/media/11111111111111111111111111111111",
+      "banner": "https://api.aggro.pro/media/22222222222222222222222222222222",
+      "twitter": "qa_collection",
+      "discord": "https://discord.gg/aggro",
+      "website": "https://aggro.pro/?a=1&b=two"
+    },
+    "message": "aggro.settings.v2\n7:cardano\n56:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n16:9007199254740991\n13:1791924000123\n6:é🌕\n19:First\n6:second\t終\n\n16:stake1test-owner\n15:addr1test-owner\n4:2500\n60:https://api.aggro.pro/media/11111111111111111111111111111111\n60:https://api.aggro.pro/media/22222222222222222222222222222222\n13:qa_collection\n24:https://discord.gg/aggro\n28:https://aggro.pro/?a=1&b=two",
+    "hex": "616767726f2e73657474696e67732e76320a373a63617264616e6f0a35363a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161610a31363a393030373139393235343734303939310a31333a313739313932343030303132330a363ac3a9f09f8c950a31393a46697273740a363a7365636f6e6409e7b5820a0a31363a7374616b6531746573742d6f776e65720a31353a6164647231746573742d6f776e65720a343a323530300a36303a68747470733a2f2f6170692e616767726f2e70726f2f6d656469612f31313131313131313131313131313131313131313131313131313131313131310a36303a68747470733a2f2f6170692e616767726f2e70726f2f6d656469612f32323232323232323232323232323232323232323232323232323232323232320a31333a71615f636f6c6c656374696f6e0a32343a68747470733a2f2f646973636f72642e67672f616767726f0a32383a68747470733a2f2f616767726f2e70726f2f3f613d3126623d74776f"
+  },
+  {
+    "kind": "settings",
+    "input": {
+      "chain": "cardano",
+      "policyId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "revision": 0,
+      "timestamp": 1791924000123,
+      "title": "é",
+      "description": "é\n0:\ncardano\n56:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "ownerStakeKey": "",
+      "ownerAddress": "addr1test-owner",
+      "royaltyBps": 0,
+      "logo": "",
+      "banner": "",
+      "twitter": "aggro_pro",
+      "discord": "",
+      "website": ""
+    },
+    "message": "aggro.settings.v2\n7:cardano\n56:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n1:0\n13:1791924000123\n3:é\n73:é\n0:\ncardano\n56:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n0:\n15:addr1test-owner\n1:0\n0:\n0:\n9:aggro_pro\n0:\n0:",
+    "hex": "616767726f2e73657474696e67732e76320a373a63617264616e6f0a35363a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161610a313a300a31333a313739313932343030303132330a333a65cc810a37333ac3a90a303a0a63617264616e6f0a35363a62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262620a303a0a31353a6164647231746573742d6f776e65720a313a300a303a0a303a0a393a616767726f5f70726f0a303a0a303a"
+  },
+  {
+    "kind": "resync",
+    "input": {
+      "chain": "cardano",
+      "policyId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "timestamp": 1
+    },
+    "message": "aggro.resync.v2\ncardano\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n1",
+    "hex": "616767726f2e726573796e632e76320a63617264616e6f0a62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262620a31"
+  },
+  {
+    "kind": "resync",
+    "input": {
+      "chain": "cardano",
+      "policyId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "timestamp": 1791924000123
+    },
+    "message": "aggro.resync.v2\ncardano\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n1791924000123",
+    "hex": "616767726f2e726573796e632e76320a63617264616e6f0a62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262620a31373931393234303030313233"
+  },
+  {
+    "kind": "upload",
+    "input": {
+      "chain": "cardano",
+      "policyId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "timestamp": 1791924000123,
+      "kind": "logo",
+      "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "message": "aggro.upload.v1\ncardano\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nlogo\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n1791924000123",
+    "hex": "616767726f2e75706c6f61642e76310a63617264616e6f0a63636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363630a6c6f676f0a646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464640a31373931393234303030313233"
+  },
+  {
+    "kind": "upload",
+    "input": {
+      "chain": "cardano",
+      "policyId": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "timestamp": 1791924000123,
+      "kind": "banner",
+      "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "message": "aggro.upload.v1\ncardano\ncccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nbanner\ndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n1791924000123",
+    "hex": "616767726f2e75706c6f61642e76310a63617264616e6f0a63636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363630a62616e6e65720a646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464640a31373931393234303030313233"
+  }
+]

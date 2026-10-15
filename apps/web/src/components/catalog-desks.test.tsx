@@ -231,6 +231,29 @@ describe("ListingExplorer", () => {
 });
 
 describe("AssetExplorer", () => {
+  it.each(["__proto__", "constructor", "toString"])("filters and clears metadata attribute %s", async (trait) => {
+    render(
+      <ToastProvider><CartProvider><AssetExplorer listings={[
+        listing({ id: "selected", name: "Selected asset", priceLovelace: "40000000", traits: [{ trait, value: "Captain" }] }),
+        listing({ id: "other", name: "Other asset", priceLovelace: "50000000", traits: [{ trait, value: "Scout" }] }),
+      ]} /></CartProvider></ToastProvider>,
+    );
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    const filter = screen.getByTestId(`asset-trait-${trait}`);
+    expect(filter).toHaveAttribute("data-value", "");
+    fireEvent.click(filter);
+    fireEvent.click(screen.getByRole("option", { name: "Captain" }));
+    expect(screen.getByText("Selected asset")).toBeInTheDocument();
+    expect(screen.queryByText("Other asset")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByTestId("asset-filters-drawer")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("asset-filters-open"));
+    fireEvent.click(screen.getByTestId(`asset-trait-${trait}`));
+    fireEvent.click(screen.getByRole("option", { name: "All" }));
+    expect(screen.getByText("Other asset")).toBeInTheDocument();
+    expect(screen.getByTestId(`asset-trait-${trait}`)).toHaveAttribute("data-value", "");
+  });
+
   it("sorts cheapest first and filters metadata traits from a drawer", async () => {
     render(
       <ToastProvider>

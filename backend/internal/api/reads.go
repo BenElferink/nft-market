@@ -40,6 +40,13 @@ func (s *Server) collections(r *http.Request) (any, error) {
 	if after != "" && !cardano.Policy.MatchString(after) {
 		return nil, invalid("Invalid collection cursor.")
 	}
+	if q.Has("sort") || q.Has("q") || q.Has("policy") || q.Has("offset") || q.Has("dir") {
+		o, err := browseOptions(q, true)
+		if err != nil {
+			return nil, err
+		}
+		return s.DB.BrowseCollections(r.Context(), after, o)
+	}
 	return s.DB.Collections(r.Context(), boundedInt(q.Get("limit"), 200, 1, 500), after)
 }
 func (s *Server) collectionBatch(r *http.Request) (any, error) {
@@ -75,8 +82,7 @@ func (s *Server) assetBatch(r *http.Request) (any, error) {
 	if len(body.Assets) > 240 {
 		return nil, invalid("Too many assets.")
 	}
-	listings := []store.Document{}
-	policies := []string{}
+	units := []string{}
 	seen := map[string]bool{}
 	for _, ref := range body.Assets {
 		u := strings.ToLower(ref.Unit)
@@ -87,19 +93,9 @@ func (s *Server) assetBatch(r *http.Request) (any, error) {
 			continue
 		}
 		seen[u] = true
-		page, err := s.DB.AssetPage(r.Context(), u)
-		if err != nil {
-			return nil, err
-		}
-		if resolved, ok := page["resolved"].(map[string]any); ok {
-			if l, ok := resolved["listing"].(map[string]any); ok {
-				listings = append(listings, l)
-				policies = append(policies, u[:56])
-			}
-		}
+		units = append(units, u)
 	}
-	collections, err := s.DB.CollectionBatch(r.Context(), policies)
-	return store.Document{"listings": listings, "collections": collections}, err
+	return s.DB.ResolveAssets(r.Context(), units)
 }
 func (s *Server) collection(r *http.Request) (any, error) {
 	p, err := policy(r)
@@ -137,6 +133,13 @@ func (s *Server) desk(r *http.Request) (any, error) {
 		return nil, err
 	}
 	q := r.URL.Query()
+	if q.Has("view") || q.Has("q") || q.Has("sort") || q.Has("venue") || q.Has("traits") || q.Has("dir") {
+		o, err := browseOptions(q, false)
+		if err != nil {
+			return nil, err
+		}
+		return s.DB.BrowseDesk(r.Context(), p, o)
+	}
 	return s.DB.Desk(r.Context(), p, boundedInt(q.Get("limit"), 50, 1, 100), boundedInt(q.Get("offset"), 0, 0, 500000))
 }
 func (s *Server) mintImage(r *http.Request) (any, error) {
@@ -172,6 +175,11 @@ func (s *Server) activity(r *http.Request) (any, error) {
 	return s.DB.Activity(r.Context(), p, u)
 }
 func (s *Server) search(r *http.Request) (any, error) {
+	if s.searches.Add(1) > 2 {
+		s.searches.Add(-1)
+		return nil, publicError{429, "Search busy. Try again shortly."}
+	}
+	defer s.searches.Add(-1)
 	return s.DB.Search(r.Context(), r.URL.Query().Get("q"))
 }
 func (s *Server) owner(r *http.Request) (any, error) {
@@ -210,7 +218,7 @@ func (s *Server) owner(r *http.Request) (any, error) {
 							return nil, err
 						}
 					}
-					l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network)
+					l, _, e := cardano.DecodeMarket(v.Venue, row, s.Config.Public.Network, s.Config.Public.Release)
 					if e == nil {
 						holder = store.String(l, "seller")
 					}
@@ -246,7 +254,7 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 	if err := s.verify(r.Context()); err != nil {
 		return nil, err
 	}
-	rows, err := s.Provider.UTxOs(r.Context(), address, "")
+	rows, err := s.Provider.RawUTxOs(r.Context(), address, "")
 	if err != nil {
 		return nil, err
 	}
@@ -264,8 +272,12 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 	if len(enterprises) > 200 {
 		return nil, invalid("Wallet address lookup exceeds its safe limit.")
 	}
-	for e := range enterprises {
-		extra, err := s.Provider.UTxOs(r.Context(), e, "")
+	if len(enterprises) > 0 {
+		addresses := []string{}
+		for e := range enterprises {
+			addresses = append(addresses, e)
+		}
+		extra, err := s.Provider.ResolveAddresses(r.Context(), addresses)
 		if err != nil {
 			return nil, err
 		}
@@ -302,7 +314,7 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 	}
 	assets := []store.Document{}
 	for u, n := range units {
-		if n.String() == "1" && !strings.HasPrefix(u[56:], "000643b0") && !strings.HasPrefix(u[56:], "0014df10") {
+		if n.String() == "1" && !strings.HasPrefix(u[56:], "000643b0") && !strings.HasPrefix(u[56:], "0014df10") && !strings.HasPrefix(u[56:], "001bc280") {
 			assets = append(assets, store.Document{"unit": u, "policyId": u[:56], "assetName": u[56:], "quantity": n.String(), "name": cardano.DisplayName(u[56:], u[:8])})
 		}
 	}

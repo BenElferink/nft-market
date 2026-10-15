@@ -9,6 +9,15 @@ NEXT_PUBLIC_API_URL=https://api.aggro.pro
 
 SSR/SEO use the canonical origin versioned in `apps/web/src/lib/site.ts`. Backend fetches execute at request time, with deadlines and explicit collection caching. Builds succeed with the API unavailable; runtime outages display unavailable states rather than a fabricated catalog. Static stock artwork is served from `apps/web/public/art`.
 
+`/sitemap.xml` is a request-time sitemap index backed by Go's `/sitemap/ranges`
+and `/sitemap/page`. It includes eligible catalog NFTs, uncataloged active NFTs
+and nonempty collections, beyond the recent market feed. Pages use ordered key
+ranges (5,000 entries when the index is generated), so deleting a boundary row
+does not skip the next page. Each page permits growth up to 50,000 URLs, then
+returns a retryable failure; backend failures also return 503 rather than a
+successful truncated sitemap. URLs use the versioned canonical origin. No API
+request is required during the production build.
+
 ## Release order
 
 1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and exact-origin CORS.
@@ -29,17 +38,18 @@ Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accep
 
 `/operator/registry` supports initialization, sorted publication, owner royalty/metadata updates, transfer and claim. It first displays the operation, unsigned CBOR, body hash and fees; the operator explicitly opens wallet review. Collection CMS remains a separate signed off-chain write with current on-chain ownership, revision checking and replay rejection. Uploaded bytes are immutable private GCS objects, with approved generation metadata in PostgreSQL and restrictive `/media/{id}` responses.
 
-## Audit follow-up before enabling trading
+## Verification before enabling trading
 
-PR #4 fixes CI/coverage and the selected live-indexer/API blockers. It does not
-approve a contract release. Keep releases null until the deferred findings from
-[the audit follow-up](https://github.com/BenElferink/nft-market/pull/4) are resolved:
-royalty bounds and collection-bid eligibility; release derivation/parity and cart
-budgets; multi-address funding, validity, collateral and datum resolution; seller
-NFT-deposit confirmation; submission timeout/status recovery; and signed-message
-and witness regression gaps. Review provider quota amplification, media delivery
-resource limits, search/batch/offer query scaling, image gateway/CSP policy,
-sitemap pagination and persisted-wallet restoration before storefront cutover.
-Repeat the repository security audit on the final reviewed revision and retain
-its exact snapshot/range, coverage and unresolved findings. A zero-finding
-follow-up diff cannot stand in for that final release assessment.
+Keep contract releases null and the market disabled until the operator approves
+the immutable release and activation sequence. Require exact-source security
+coverage, compatible schema/images, verified backup restoration and HTTPS, and
+operator-reviewed wallet lifecycle and owner-authorized write checks. Local
+fixtures and unsigned evaluation do not prove ledger settlement. A sealed scan
+applies to its recorded revision; retain subsequent remediation and verification
+evidence separately.
+
+Current findings, verification results, audit archives and operator-deferred work
+are tracked in the [NFT Market Linear project](https://linear.app/yulegent/project/nft-market-923ba0f26fcb)
+and its [engineering handoff index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400).
+These runbook requirements do not authorize seed funding, initialization,
+signing/submission or trading enablement.

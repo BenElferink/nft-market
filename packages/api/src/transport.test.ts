@@ -113,4 +113,17 @@ describe("public API transport", () => {
     await expect(client.home({ signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
     await expect(client.home({ deadlineMs: 5 })).rejects.toMatchObject({ name: "TimeoutError" });
   });
+
+  it("supports webviews without AbortSignal.any or timeout and cleans up listeners", async () => {
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    vi.spyOn(AbortSignal, "any").mockImplementation(() => { throw new Error("unsupported"); });
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => { throw new Error("unsupported"); });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json([]));
+    await expect(createAPIClient("https://api.example", { fetcher, signal: controller.signal }).collections()).resolves.toEqual([]);
+    expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+    const failed = vi.fn<typeof fetch>().mockRejectedValue(new Error("offline"));
+    await expect(createAPIClient("https://api.example", { fetcher: failed, signal: controller.signal }).home()).rejects.toThrow("offline");
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
 });

@@ -92,7 +92,7 @@ describe("AssetOffers", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳66.5");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳4");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳6");
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     await waitFor(() => expect(screen.queryByTestId("tx-confirm-drawer")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));

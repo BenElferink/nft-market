@@ -11,9 +11,13 @@ NEXT_PUBLIC_API_URL=https://api.aggro.pro
 
 The canonical storefront origin is versioned in `apps/web/src/lib/site.ts`. Request-time API outages render unavailable states; the production build can run without a reachable API. Public SSR feeds share a five-second hard cache; expiry propagates API failures instead of retaining stale success indefinitely. Collection reads retain their explicit cache, while wallet/transaction-sensitive reads stay live. Provider credentials, PostgreSQL/TLS settings and private media storage belong in GKE. REST wire contracts are generated from `backend/openapi.json` with `pnpm api:generate`.
 
+Collection discovery, collection assets and collection offers use continuous virtual scrolling. The first bounded batch is server rendered; approaching its end fetches another batch, while only visible rows plus overscan mount in the DOM. Search, policy/venue/trait filters and sorting run in PostgreSQL before batching, so unloaded matches remain discoverable. Changing criteria resets that list and cancels obsolete requests. Failed reads show Retry and do not become empty results. Asset trait options describe the whole collection; offer depth labels incomplete totals as loaded offers until all matching offers arrive. Legacy `after`/`limit` and desk `limit`/`offset` API reads remain supported, but storefront routes no longer use page-navigation buttons. Deploy the matching Go API before promoting the storefront because infinite browsing uses the added query fields and continuation metadata in OpenAPI.
+
+All collections, Live listings, collection assets and wallet assets share a full dynamic-viewport card grid, capped at 80rem on very tall displays; its height stays independent of the section position and footer.
+
 Aggro list, unlist, buy, offer, update-price, cancel, accept and reject use the frozen Ask/Bid/registry release. Go checks the actual unsigned transaction, current chain inputs and exact confirmation amounts before wallet signing, then verifies key witnesses and rechecks availability before submitting. Foreign venue spending and migration remain disabled. External listings and catalog indexing can run before an Aggro release exists; trading remains unavailable until a valid release is initialized.
 
-Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. The catalog excludes CIP-68 reference label 100 and fungible label 333; complete collection-bid label enforcement remains a contract release gate. Collection and asset offers remain supported. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
+Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. NFT eligibility excludes CIP-68 labels 100, 333 and 444 in the catalog, builders, Go and contracts. Collection and asset offers remain supported. Indexed Aggro offers require the approved Bid script, an inline datum and exact ADA-only escrow; invalid outputs are rejected rather than counted as liquidity. Exact payout tags, royalties, minimum UTxO, collateral, finite validity and per-input service fees are enforced by builders, Go and the Aiken validators.
 
 ## Workspace
 
@@ -29,7 +33,7 @@ Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is 
 
 ## Development and verification
 
-Use Node 22, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
+Use Node 22.22.1 or a later Node 22 release, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -60,8 +64,10 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 | `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build with the two variables, `test:e2e` |
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
-| `dependency-audit.yml` | `pnpm audit --prod` on dependency changes and daily |
+| `dependency-audit.yml` | Production and tooling audits on dependency changes and daily; [one unfixed lint-only advisory](docs/dependency-advisories.md) is tracked explicitly |
 
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 
-See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md). The pre-refactor audit record is retained in [production-launch-reaudit.md](docs/production-launch-reaudit.md); a new repository scan and operator-reviewed mainnet lifecycle remain release gates.
+See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md).
+
+Work knowledge, current tasks, audit evidence and progress records live in the [NFT Market Linear project](https://linear.app/yulegent/project/nft-market-923ba0f26fcb). The [engineering handoff and evidence index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400) links current work and the archived audit/checklist records. Keep source, tests, architecture/API/contract reference and deployment runbooks in this repository; record work tracking and handoffs in Linear.

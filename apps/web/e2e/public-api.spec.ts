@@ -120,6 +120,28 @@ test("keyboard search resolves an API-backed asset route", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Alpha", exact: true })).toBeVisible();
 });
 
+test("request-time sitemap index and pages expose the complete canonical catalog", async ({ request }) => {
+  // This scenario runs against the real Go API/PostgreSQL harness. The fixture
+  // API suite models these same named REST endpoints separately.
+  const response = await request.get("/sitemap.xml");
+  expect(response.status()).toBe(200);
+  const body = await response.text();
+  expect(body).toContain("<sitemapindex");
+  const locations = [...body.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1].replaceAll("&amp;", "&"));
+  const urls = new Set<string>();
+  for (const location of locations) {
+    const url = new URL(location);
+    expect(url.origin).toBe("https://aggro.pro");
+    const page = await request.get(url.pathname + url.search);
+    expect(page.status()).toBe(200);
+    for (const match of (await page.text()).matchAll(/<loc>([^<]+)<\/loc>/g)) urls.add(match[1]);
+  }
+  expect(urls.has(`https://aggro.pro/asset/cardano/${UNIT_ALPHA}`)).toBe(true);
+  expect(urls.has(`https://aggro.pro/collections/cardano/${POLICY_HERO}`)).toBe(true);
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/sitemap"] } });
+  expect((await request.get("/sitemap.xml")).status()).toBe(503);
+});
+
 test("home and asset outages remain unavailable rather than empty or not found", async ({ page, request }) => {
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/home", "/assets"] } });
   // The public shell has a hard five-second cache. It must expire rather than

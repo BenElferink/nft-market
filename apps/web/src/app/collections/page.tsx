@@ -10,16 +10,14 @@ export async function generateMetadata() {
   return pageMetadata({ title: "Collections", path: "/collections" });
 }
 
-export default async function CollectionsPage({ searchParams }: { searchParams: Promise<{ after?: string }> }) {
-  const raw = (await searchParams).after;
-  const afterPolicyId = raw && /^[0-9a-f]{56}$/.test(raw) ? raw : undefined;
+export default async function CollectionsPage() {
   return (
     <div className="space-y-8">
       <Suspense fallback={<TopCollectionsSkeleton />}>
         <TopCollectionsSection />
       </Suspense>
       <Suspense fallback={<AllCollectionsSkeleton />}>
-        <AllCollectionsSection afterPolicyId={afterPolicyId} />
+        <AllCollectionsSection />
       </Suspense>
     </div>
   );

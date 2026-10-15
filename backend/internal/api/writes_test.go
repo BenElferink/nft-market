@@ -141,24 +141,24 @@ func newOwnershipFixture(t *testing.T, db *store.DB, enterprise bool) *ownership
 					return
 				}
 				defer socket.Close(websocket.StatusNormalClosure, "done")
-				_, raw, err := socket.Read(r.Context())
-				if err != nil {
-					t.Error(err)
-					return
+				for {
+					_, raw, err := socket.Read(r.Context())
+					if err != nil {
+						return
+					}
+					var q map[string]any
+					if err = json.Unmarshal(raw, &q); err != nil {
+						t.Error(err)
+						return
+					}
+					if q["method"] != "findIntersection" {
+						t.Errorf("unexpected mock websocket method %v", q["method"])
+						return
+					}
+					if err = socket.Write(r.Context(), websocket.MessageText, store.JSON(map[string]any{"jsonrpc": "2.0", "id": q["id"], "result": map[string]any{"intersection": map[string]any{"slot": point.Slot, "id": point.Hash}}})); err != nil {
+						t.Error(err)
+					}
 				}
-				var q map[string]any
-				if err = json.Unmarshal(raw, &q); err != nil {
-					t.Error(err)
-					return
-				}
-				if q["method"] != "findIntersection" {
-					t.Errorf("unexpected mock websocket method %v", q["method"])
-					return
-				}
-				if err = socket.Write(r.Context(), websocket.MessageText, store.JSON(map[string]any{"jsonrpc": "2.0", "id": q["id"], "result": map[string]any{"intersection": map[string]any{"slot": point.Slot, "id": point.Hash}}})); err != nil {
-					t.Error(err)
-				}
-				return
 			}
 			var q map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
@@ -217,6 +217,10 @@ func newOwnershipFixture(t *testing.T, db *store.DB, enterprise bool) *ownership
 					rows = append(rows, row)
 				}
 				respond(w, 200, store.Document{"jsonrpc": "2.0", "result": rows})
+				return
+			}
+			if q["method"] == "queryNetwork/tip" {
+				respond(w, 200, store.Document{"jsonrpc": "2.0", "result": store.Document{"slot": 1000 + 2160}})
 				return
 			}
 			if q["method"] != "queryNetwork/genesisConfiguration" {

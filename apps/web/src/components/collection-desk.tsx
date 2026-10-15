@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
 import { matchesVenue } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
@@ -30,6 +30,9 @@ import { ActivityFeed } from "@/components/activity-feed";
 import { Drawer } from "@/components/drawer";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { VirtualList } from "@/components/virtual-grid";
+import { publicAPI } from "@/lib/public-api";
+import { useInfiniteResults } from "@/lib/use-infinite-results";
+import { InfiniteResultsStatus } from "@/components/infinite-results-status";
 import { XGlyph } from "@/components/brand-marks";
 import { TruncatedAddress } from "@/components/truncated-address";
 import { OfferRowActions } from "@/components/offer-row-actions";
@@ -67,12 +70,14 @@ export function CollectionDesk({
   offers,
   events,
   latestMintImage,
+  infinite,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
   offers: Offer[];
   events: ActivityEvent[];
   latestMintImage?: string;
+  infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; facets: { trait: string; values: string[] }[] };
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -113,9 +118,19 @@ export function CollectionDesk({
     () => listings.filter((listing) => matchesVenue(listing.venue, venue)),
     [listings, venue],
   );
+  const offerQueryKey = JSON.stringify({ policy: collection.policyId, venue });
+  const loadOffers = useCallback(async (offset: number, signal: AbortSignal) => {
+    const { policy, venue } = JSON.parse(offerQueryKey);
+    const page = await publicAPI.collectionDesk({ path: { chain: "cardano", policy }, query: { view: "offers", venue, limit: 50, offset }, signal });
+    return { items: page.offers, hasMore: page.hasMoreOffers ?? false };
+  }, [offerQueryKey]);
+  const offerResults = useInfiniteResults({ enabled: infinite !== undefined, queryKey: offerQueryKey,
+    initialKey: JSON.stringify({ policy: collection.policyId, venue: undefined }), initialItems: offers,
+    initialHasMore: infinite?.hasMoreOffers ?? false, pageSize: 50, loadPage: loadOffers,
+    getKey: (offer: Offer) => offer.id });
   const collectionOffers = useMemo(
-    () => offersForCollection(offers, collection.policyId),
-    [offers, collection.policyId],
+    () => offersForCollection(offerResults.items, collection.policyId).filter((offer) => matchesVenue(offer.venue, venue)),
+    [offerResults.items, collection.policyId, venue],
   );
   const pendingIntent: TxIntent | null = pending
     ? pending.kind === "buy"
@@ -276,7 +291,8 @@ export function CollectionDesk({
 
       {tab === "assets" ? (
         <AssetExplorer
-          listings={filteredListings}
+          listings={infinite ? listings : filteredListings}
+          infinite={infinite ? { policy: collection.policyId, hasMore: infinite.hasMoreAssets, facets: infinite.facets } : undefined}
           showMigrate
           venue={venue}
           onVenueChange={setVenue}
@@ -288,7 +304,7 @@ export function CollectionDesk({
       ) : null}
 
       {tab === "offers" ? (
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
             {ownAsks.length > 0 || heldHere.length > 0 ? (
@@ -314,10 +330,12 @@ export function CollectionDesk({
               </label>
             ) : null}
             <VirtualList
+              key={offerQueryKey}
               items={collectionOffers}
               getKey={(offer) => offer.id}
               estimateRowHeight={72}
-              empty={<p className="text-sm text-muted">No collection offers yet.</p>}
+              onEndReached={offerResults.loadMore}
+              empty={!offerResults.loading && !offerResults.error ? <p className="text-sm text-muted">No collection offers yet.</p> : null}
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
                 const aggroBid = offer.venue === "aggro";
@@ -358,9 +376,11 @@ export function CollectionDesk({
                 );
               }}
             />
+            <InfiniteResultsStatus loading={offerResults.loading} error={offerResults.error} retry={offerResults.retry} />
           </div>
           <OfferDepthChart
             offers={collectionOffers}
+            partial={offerResults.hasMore}
             floorLovelace={collection.floorLovelace}
             chain={collection.chain}
           />

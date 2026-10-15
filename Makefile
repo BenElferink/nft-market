@@ -15,14 +15,18 @@ MEDIA_BUCKET ?= $(PROJECT)-nft-market-media
 BACKUP_BUCKET ?= $(PROJECT)-nft-market-pg-backups
 DB_SIZE ?= 200Gi
 CONTRACT_RELEASE ?=
+REPLAY_ID ?=
+REPLAY_SLOT ?=
+OPERATOR_RESOURCE_PROFILE ?= deploy/gke/operator-resources/baseline.json
+OPERATOR_PREVIOUS_SNAPSHOT ?=
 PYTHON ?= python3
 
 # Values travel as argv data. Env files are parsed literally by Python, never sourced.
 # Escape literal single quotes before passing operator arguments to the shell.
 quote = '$(subst ','"'"',$(1))'
 OPS = $(PYTHON) deploy/gke/tools/operations.py
-ARGS = --project $(call quote,$(PROJECT)) --region $(call quote,$(REGION)) --cluster $(call quote,$(CLUSTER)) --registry $(call quote,$(REGISTRY)) --context $(call quote,$(CONTEXT)) --version $(call quote,$(VERSION)) --platform $(call quote,$(PLATFORM)) --platforms $(call quote,$(PLATFORMS)) --env-file $(call quote,$(ENV_FILE)) --api-host $(call quote,$(API_HOST)) --storefront-host $(call quote,$(STOREFRONT_HOST)) --media-bucket $(call quote,$(MEDIA_BUCKET)) --backup-bucket $(call quote,$(BACKUP_BUCKET)) --db-size $(call quote,$(DB_SIZE)) --release-path $(call quote,$(CONTRACT_RELEASE))
-TARGETS = doctor infra-plan infra-bootstrap gke-credentials deploy-infra image-build image-push release secrets deploy deploy-indexers deploy-api status backup-check restore-check rollback render
+ARGS = --project $(call quote,$(PROJECT)) --region $(call quote,$(REGION)) --cluster $(call quote,$(CLUSTER)) --registry $(call quote,$(REGISTRY)) --context $(call quote,$(CONTEXT)) --version $(call quote,$(VERSION)) --platform $(call quote,$(PLATFORM)) --platforms $(call quote,$(PLATFORMS)) --env-file $(call quote,$(ENV_FILE)) --api-host $(call quote,$(API_HOST)) --storefront-host $(call quote,$(STOREFRONT_HOST)) --media-bucket $(call quote,$(MEDIA_BUCKET)) --backup-bucket $(call quote,$(BACKUP_BUCKET)) --db-size $(call quote,$(DB_SIZE)) --release-path $(call quote,$(CONTRACT_RELEASE)) --replay-id $(call quote,$(REPLAY_ID)) --replay-slot $(call quote,$(REPLAY_SLOT)) --operator-resource-profile $(call quote,$(OPERATOR_RESOURCE_PROFILE)) --operator-previous-snapshot $(call quote,$(OPERATOR_PREVIOUS_SNAPSHOT))
+TARGETS = doctor infra-plan infra-bootstrap gke-credentials deploy-infra deploy-operators operator-resource-report operator-lease-report image-build image-push release secrets deploy deploy-indexers deploy-api status backup-check restore-check rollback render replay-start replay-status replay-verify replay-resume replay-cutover replay-finish
 .PHONY: $(TARGETS)
 $(TARGETS):
 	@$(OPS) $@ $(ARGS)

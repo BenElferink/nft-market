@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
@@ -9,6 +9,7 @@ import { useWalletSession } from "@/components/wallet-session";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { hideIntentListings } from "@/lib/spent-listings";
 import { useTradingUnavailable } from "@/components/trading-status";
+import { pendingTransaction, pendingConfirmed, type PendingTransaction, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
 
 function checkoutNotes(notes: string[]): string[] {
   return notes.filter((note) => !/third-party/i.test(note) && !/redeemer/i.test(note));
@@ -50,13 +51,29 @@ export function TxConfirmDrawer({
   const [busy, setBusy] = useState(false);
   const attempt = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
 
-  async function confirm() {
+  const finishPending = useCallback((entry: PendingTransaction) => {
+    setPending(null);
+    if (intent && entry.kind === "market" && JSON.stringify((entry.request as { intent?: TxIntent }).intent) === JSON.stringify(intent)) {
+      toast.ok(`Transaction confirmed (${entry.hash}).`);
+      hideIntentListings(intent);
+      onClose();
+    } else setError("Previous transaction confirmed. Review this action again.");
+  }, [intent, toast, onClose]);
+
+  const confirm = useCallback(async () => {
     if (!intent || attempt.current || networkError || tradingError) return;
     attempt.current = true;
     setError(null);
     setBusy(true);
     try {
+      if (pending) {
+        const entry = session.address ? pendingTransaction(session.address) : null;
+        if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
+        if (await pendingConfirmed(entry)) finishPending(entry);
+        return;
+      }
       const result = await session.submitIntent(intent);
       if (result.status === "need-wallet") {
         session.openConnect({ chain: "cardano" });
@@ -67,14 +84,53 @@ export function TxConfirmDrawer({
         toast.error(result.message);
         return;
       }
+      if (result.status === "pending") { setPending(result.message); return; }
+      setPending(null);
       toast.ok(result.message);
       hideIntentListings(intent);
       onClose();
+    } catch (cause) {
+      if (cause instanceof ExpiredSubmissionError) setPending(null);
+      setError(cause instanceof Error ? cause.message : "Transaction status is unavailable.");
     } finally {
       attempt.current = false;
       setBusy(false);
     }
-  }
+  },[intent,networkError,tradingError,session,toast,onClose,pending,finishPending]);
+
+  const retrySigned = async () => {
+    if (attempt.current || !session.address) return;
+    attempt.current = true; setBusy(true); setError(null);
+    try {
+      const entry = pendingTransaction(session.address);
+      if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
+      setPending(await retryPending(entry));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
+    finally { attempt.current = false; setBusy(false); }
+  };
+
+  useEffect(() => {
+    if (!pending || busy || !open || !session.address) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const address = session.address;
+    async function poll() {
+      try {
+        const entry = pendingTransaction(address);
+        if (entry && await pendingConfirmed(entry) && !cancelled) {
+          finishPending(entry);
+          return;
+        }
+      } catch (cause) {
+        if (cause instanceof ExpiredSubmissionError && !cancelled) {
+          setPending(null); setError(cause.message); return;
+        }
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), 5000);
+    }
+    timer = setTimeout(() => void poll(), 5000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [pending, busy, open, session.address, finishPending]);
 
   return (
     <Drawer
@@ -89,6 +145,7 @@ export function TxConfirmDrawer({
       testId="tx-confirm-drawer"
       footer={
         <div className="space-y-3">
+          {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><button type="button" className="btn-secondary w-full rounded-full px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button></> : null}
           {networkError || tradingError || error ? (
             <p data-testid="tx-confirm-error" className="text-sm text-danger" role="alert">
               {networkError ?? tradingError ?? error}
@@ -103,7 +160,7 @@ export function TxConfirmDrawer({
               void confirm();
             }}
           >
-            {busy ? "Working…" : confirmLabel}
+            {busy ? "Working…" : pending ? "Check transaction status" : confirmLabel}
           </button>
         </div>
       }

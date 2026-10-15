@@ -108,23 +108,11 @@ func tag(out common.TransactionOutput) (string, int64, bool) {
 	if i == 1 && len(f) == 0 {
 		return "surplus", 5, true
 	}
-	if i != 0 || len(f) != 3 {
-		return "", 0, false
-	}
-	h, ok := f[0].([]byte)
-	if !ok || len(h) != 32 {
-		return "", 0, false
-	}
-	index := fmt.Sprint(f[1])
-	n, err := strconv.ParseUint(index, 10, 16)
+	parsed, err := cardano.DecodePayTag(v)
 	if err != nil {
 		return "", 0, false
 	}
-	role, fields, ok := cardano.Constr(f[2])
-	if !ok || len(fields) != 0 || role < 0 || role > 5 {
-		return "", 0, false
-	}
-	return fmt.Sprintf("%s#%d", hex.EncodeToString(h), n), int64(role), true
+	return parsed.Ref.String(), parsed.Role, true
 }
 func (c *check) expectedOutput(address string, coins *big.Int, value map[string]*big.Int, match func(common.TransactionOutput) bool) error {
 	found := -1
@@ -268,9 +256,26 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if len(t.Certificates()) > 0 || len(t.Withdrawals()) > 0 || t.AssetMint() != nil && registryOperation == nil || len(t.VotingProcedures()) > 0 || len(t.ProposalProcedures()) > 0 || t.Donation() != nil && t.Donation().Sign() != 0 {
 		return result, errors.New("transaction contains unrelated ledger operations")
 	}
-	tip, err := s.Provider.Tip(ctx)
-	if err != nil {
-		return result, err
+	var tip int64
+	if clock, ok := s.Provider.(interface {
+		ChainContext(context.Context) (provider.ChainContext, error)
+	}); ok {
+		context, err := clock.ChainContext(ctx)
+		if err != nil {
+			return result, err
+		}
+		if context.Network != s.Network {
+			return result, errors.New("chain clock network mismatch")
+		}
+		tip, err = strconv.ParseInt(context.Slot, 10, 64)
+		if err != nil || tip < 0 {
+			return result, errors.New("invalid authoritative chain clock")
+		}
+	} else {
+		tip, err = s.Provider.Tip(ctx)
+		if err != nil {
+			return result, err
+		}
 	}
 	if t.TTL() <= uint64(tip) || t.TTL() > uint64(tip+420) || t.ValidityIntervalStart() > uint64(tip+30) || t.TTL()-t.ValidityIntervalStart() > 420 {
 		return result, errors.New("transaction validity interval is expired or unbounded")
@@ -324,12 +329,6 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	for _, u := range resolved {
 		if !seen[u.Ref.String()] || all[u.Ref.String()].Address != "" {
 			return result, errors.New("invalid input resolution")
-		}
-		if u.Datum == nil && u.DatumHash != "" {
-			u.Datum, err = s.Provider.Datum(ctx, u.DatumHash)
-			if err != nil {
-				return result, err
-			}
 		}
 		all[u.Ref.String()] = u
 	}
@@ -452,11 +451,18 @@ func (c *check) collateral(all map[string]cardano.UTxO) error {
 		return errors.New("invalid collateral input count")
 	}
 	total := new(big.Int)
+	returnedAssets := map[string]*big.Int{}
 	for _, in := range t.Collateral() {
 		u := all[ref(in).String()]
 		key, err := paymentKey(u.Address, c.s.Network)
-		if err != nil || !c.walletKeys[key] || len(inputAssets(u)) > 0 {
-			return errors.New("collateral must be wallet-controlled ADA")
+		if err != nil || !c.walletKeys[key] {
+			return errors.New("collateral must be wallet-controlled")
+		}
+		for unit, quantity := range inputAssets(u) {
+			if returnedAssets[unit] == nil {
+				returnedAssets[unit] = new(big.Int)
+			}
+			returnedAssets[unit].Add(returnedAssets[unit], quantity)
 		}
 		c.required[key] = true
 		n, err := amount(u.Lovelace)
@@ -484,10 +490,10 @@ func (c *check) collateral(all map[string]cardano.UTxO) error {
 			return errors.New("collateral return requires an explicit collateral amount")
 		}
 		expected := new(big.Int).Sub(total, charged)
-		if change.Address().String() != c.r.Wallet.ChangeAddress || change.Amount().Cmp(expected) != 0 || len(assets(change)) > 0 || change.Datum() != nil || change.DatumHash() != nil || change.ScriptRef() != nil {
+		if change.Address().String() != c.r.Wallet.ChangeAddress || change.Amount().Cmp(expected) != 0 || !equalAssets(assets(change), returnedAssets) || change.Datum() != nil || change.DatumHash() != nil || change.ScriptRef() != nil {
 			return errors.New("invalid collateral return")
 		}
-	} else if charged.Cmp(total) != 0 {
+	} else if charged.Cmp(total) != 0 || len(returnedAssets) > 0 {
 		return errors.New("missing collateral return")
 	}
 	return nil
@@ -523,6 +529,9 @@ func (c *check) confirmation() error {
 		}
 	}
 	if action == "buy" && shown("ADA with your NFT").Cmp(c.summary.NFTDeposit) != 0 {
+		return errors.New("confirmation NFT deposit changed")
+	}
+	if action == "accept-offer" && shown("ADA with the offeror's NFT").Cmp(c.summary.NFTDeposit) != 0 {
 		return errors.New("confirmation NFT deposit changed")
 	}
 	if action == "list" || action == "unlist" || action == "update-price" {
@@ -571,10 +580,10 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	}
 	hash, err := s.Provider.Submit(ctx, signed)
 	if err != nil {
-		return "", err
+		return "", &PendingSubmissionError{Hash: tx.Hash}
 	}
 	if !strings.EqualFold(hash, tx.Hash) {
-		return "", errors.New("provider returned a different transaction hash")
+		return "", &PendingSubmissionError{Hash: tx.Hash}
 	}
 	return hash, nil
 }

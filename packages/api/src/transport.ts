@@ -29,27 +29,41 @@ export function createTransport(base: string, options: RequestOptions & { fetche
     let body: BodyInit | undefined;
     if (input.body instanceof FormData) body = input.body;
     else if (input.body !== undefined) { body = JSON.stringify(input.body); headers.set("Content-Type", "application/json"); }
-    const deadline = AbortSignal.timeout(input.deadlineMs ?? options.deadlineMs ?? 12_000);
-    const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
-    const next = input.next ?? options.next;
-    const response = await (options.fetcher ?? fetch)(url, {
-      method, headers, body, signal, ...(next ? { next } : { cache: input.cache ?? options.cache ?? "no-store" }),
-    } as RequestInit);
-    const reader = response.body?.getReader();
-    if (!reader) throw new APIError(response.status, "Public API returned an empty response.");
-    const chunks: Uint8Array[] = []; let size = 0;
-    try {
-      while (true) { const { value, done } = await reader.read(); if (done) break; size += value.byteLength; if (size > 8_000_000) { await reader.cancel(); throw new APIError(503, "Public API response exceeds its safe limit."); } chunks.push(value); }
-    } finally { reader.releaseLock(); }
-    const bytes = new Uint8Array(size); let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    let data: unknown;
-    try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-    catch { throw new APIError(503, "Public API returned invalid data."); }
-    if (!response.ok) {
-      const message = data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : "Public API is temporarily unavailable.";
-      throw new APIError(response.status, message);
+    // Some CIP-30 webviews lack AbortSignal.any/timeout. Own the timer and
+    // listeners so cancellation remains bounded and no listeners survive a read.
+    const controller = new AbortController();
+    const sources = [...new Set([input.signal, options.signal].filter((signal): signal is AbortSignal => Boolean(signal)))];
+    const abort = (event: Event) => controller.abort((event.target as AbortSignal).reason);
+    for (const source of sources) {
+      if (source.aborted) controller.abort(source.reason);
+      else source.addEventListener("abort", abort, { once: true });
     }
-    return data as T;
+    const timer = setTimeout(() => controller.abort(new DOMException("Public API request timed out.", "TimeoutError")), input.deadlineMs ?? options.deadlineMs ?? 12_000);
+    const signal = controller.signal;
+    try {
+      const next = input.next ?? options.next;
+      const response = await (options.fetcher ?? fetch)(url, {
+        method, headers, body, signal, ...(next ? { next } : { cache: input.cache ?? options.cache ?? "no-store" }),
+      } as RequestInit);
+      const reader = response.body?.getReader();
+      if (!reader) throw new APIError(response.status, "Public API returned an empty response.");
+      const chunks: Uint8Array[] = []; let size = 0;
+      try {
+        while (true) { const { value, done } = await reader.read(); if (done) break; size += value.byteLength; if (size > 8_000_000) { await reader.cancel(); throw new APIError(503, "Public API response exceeds its safe limit."); } chunks.push(value); }
+      } finally { reader.releaseLock(); }
+      const bytes = new Uint8Array(size); let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+      let data: unknown;
+      try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+      catch { throw new APIError(503, "Public API returned invalid data."); }
+      if (!response.ok) {
+        const message = data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error : "Public API is temporarily unavailable.";
+        throw new APIError(response.status, message);
+      }
+      return data as T;
+    } finally {
+      clearTimeout(timer);
+      for (const source of sources) source.removeEventListener("abort", abort);
+    }
   };
 }

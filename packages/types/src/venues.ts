@@ -27,7 +27,7 @@ export const VENUE_LABEL: Record<Venue, string> = {
 
 /**
  * Live third-party script addresses (mainnet).
- * Aggro Ask/Bid/registry are derived from `plutus.json` at index time.
+ * Aggro Ask/Bid/registry come from the installed immutable contract release.
  * These third-party addresses are mainnet.
  *
  * Flipr / Tokhun: CRFA registry enterprise scripts.
