@@ -550,7 +550,7 @@ def install_operators(a, profile, include_cnpg=False):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','control-plane-telemetry-plan','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
     parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
     parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
@@ -582,6 +582,21 @@ def main():
         import operator_leases
         verify_context(a)
         print(json.dumps(operator_leases.collect(a,lambda argv: value(argv,timeout=30)),indent=2))
+    elif c=='control-plane-telemetry-plan':
+        import telemetry
+        import telemetry_alerts
+        cluster=verify_context(a)
+        evidence={}
+        for key,command in [('logging_buckets',['logging','buckets','list','--location=global']),
+                            ('logging_sinks',['logging','sinks','list'])]:
+            try:
+                evidence[key]=value(gc(a,*command,'--format=json'),timeout=30)
+            except (RuntimeError,ValueError):
+                evidence[key]=None
+        plan=telemetry.build_plan(cluster,project=a.project,region=a.region,cluster_name=a.cluster,**evidence)
+        plan['observability']=telemetry_alerts.render(a.project,a.region,a.cluster)
+        plan['logging_evidence_scope']='Project sinks and global buckets only; inherited routes and other bucket locations require separate review.'
+        print(json.dumps(plan,indent=2))
     elif c in ['deploy-infra','deploy-operators']:
         import replay
         profile=operator_resources.load_profile(a.operator_resource_profile)
