@@ -36,6 +36,8 @@ type Client struct {
 	lookupCache    lookupCache
 	handshakeMu    sync.Mutex
 	handshakeAfter time.Time
+	handshakeOnce  sync.Once
+	handshakeGate  chan struct{}
 }
 type HTTPError struct{ Status int }
 
@@ -209,16 +211,29 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 		}
 		release = func() { c.publicBudget.active.Add(-1) }
 	}
-	// A rejected upgrade affects every queued operation using this client.
-	// Wait once for its bounded shared cooldown before spending another attempt.
-	c.handshakeMu.Lock()
-	wait := min(time.Until(c.handshakeAfter), 30*time.Second)
-	c.handshakeMu.Unlock()
-	if wait > 0 {
+	// Serialize upgrades, not established sessions. Every waiter must observe
+	// the preceding upgrade's rejection before spending another attempt.
+	unlock, err := c.lockHandshake(ctx)
+	if err != nil {
+		release()
+		return nil, safeTransportError(ctx, err)
+	}
+	defer unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			release()
+			return nil, safeTransportError(ctx, err)
+		}
+		c.handshakeMu.Lock()
+		wait := min(time.Until(c.handshakeAfter), 30*time.Second)
+		c.handshakeMu.Unlock()
+		if wait <= 0 {
+			break
+		}
 		timer := time.NewTimer(wait)
-		defer timer.Stop()
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			release()
 			return nil, safeTransportError(ctx, ctx.Err())
 		case <-timer.C:
@@ -249,9 +264,23 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	s.SetReadLimit(8000000)
 	return &Session{Socket: s, client: c, release: release}, nil
 }
+
+func (c *Client) lockHandshake(ctx context.Context) (func(), error) {
+	c.handshakeOnce.Do(func() { c.handshakeGate = make(chan struct{}, 1) })
+	select {
+	case c.handshakeGate <- struct{}{}:
+		return func() { <-c.handshakeGate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
-		s.Socket.Close(websocket.StatusNormalClosure, "done")
+		// Responses are consumed before releasing a session. Waiting for a
+		// peer's close acknowledgement only retains scarce upstream capacity;
+		// it is not part of any chain or transaction proof.
+		s.Socket.CloseNow()
 		if s.release != nil {
 			s.release()
 		}

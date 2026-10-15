@@ -58,6 +58,36 @@ func (e *Engine) discardHistoryProof() {
 	}
 }
 
+// A pull shares capacity with this Engine's exact-point proofs. Retire the
+// retained proof before opening a stream, and keep proofs from reopening it
+// until the bounded pull closes. The caller releases both socket and gate
+// before waiting for database commits; cancellation never consumes a socket.
+func (e *Engine) connectHistoryStream(ctx context.Context) (*provider.Session, func(), error) {
+	unlock := func() {}
+	if e.historyEnabled() {
+		var err error
+		unlock, err = e.lockHistoryProof(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		e.historyProof.generation++
+		e.discardHistoryProof()
+	}
+	s, err := e.Provider.Connect(ctx)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	var once sync.Once
+	closeStream := func() {
+		once.Do(func() {
+			s.Close()
+			unlock()
+		})
+	}
+	return s, closeStream, nil
+}
+
 // Busy queries reuse one socket, while idle proof sockets release scarce
 // managed-provider capacity for fresh network verification and public work.
 // A callback already waiting for the gate cannot close a newer proof session.

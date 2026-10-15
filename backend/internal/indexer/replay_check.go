@@ -55,6 +55,9 @@ func (e *Engine) ReplayCheck(ctx context.Context, floor int64) (store.Document, 
 	if store.Number(point, "slot") != slot || store.String(point, "id") != hash {
 		return nil, errors.New("replay checkpoint is not on the verified chain")
 	}
+	// The exact checkpoint is authenticated. Database verification can take
+	// substantially longer and needs no further upstream connection.
+	session.Close()
 	return replayDatabaseCheck(ctx, tx, e.Watch(), floor, slot, hash)
 }
 
