@@ -37,11 +37,12 @@ async function noOverflow(page: Page, scroller: Locator) {
     await page.evaluate(() => window.innerWidth),
   );
   expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-  const overlaps = await scroller.locator(":scope > div > [data-index]").evaluateAll((rows) => {
+  // A breakpoint changes card widths before ResizeObserver updates measured row
+  // offsets. Check the settled geometry, while still failing persistent overlap.
+  await expect.poll(() => scroller.locator(":scope > div > [data-index]").evaluateAll((rows) => {
     const boxes = rows.map((row) => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);
     return boxes.slice(1).some((box, index) => box.top < boxes[index].bottom - 1);
-  });
-  expect(overlaps).toBe(false);
+  }), { timeout: 1000 }).toBe(false);
 }
 
 test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
