@@ -240,6 +240,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 				c.handshakeMu.Lock()
 				c.handshakeAfter = time.Now().Add(30 * time.Second)
 				c.handshakeMu.Unlock()
+				return nil, fmt.Errorf("Ogmios connection failed: %w", ogmiosAdmissionFailure(response))
 			}
 			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
 		}

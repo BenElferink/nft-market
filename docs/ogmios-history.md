@@ -54,8 +54,14 @@ discarded; five seconds of idle time releases the proof socket, and shutdown
 closes it. A later query opens a fresh socket and proves its exact point again.
 Discovery and metadata repair use their own chain-sync connection, released
 after the final authenticated response before database commit or projection
-waits. Rejected WebSocket handshakes report only the HTTP status code,
-without upstream response bodies, URLs or credentials.
+waits. Rejected WebSocket handshakes report the HTTP status code. HTTP 429
+also includes a fixed category for explicit connection, rate or quota rejection
+wording only when the body has a known, complete content length below 1024 bytes.
+Unknown-length, ambiguous, negated or incomplete responses stay `unspecified`.
+Only one numeric `Retry-After` value between 0 and 3600 seconds is reported;
+malformed or repeated values produce zero. These diagnostics neither establish
+a provider cap nor change retry scheduling. Upstream bodies, URLs, credentials
+and raw header values are never reported; classification reads at most 1024 bytes.
 An HTTP 429 upgrade starts a bounded 30-second cooldown shared by that provider
 client; waiting work can cancel. Public operations retain their eight-operation
 admission bound while waiting, and canceled waits spend no upstream call quota.
@@ -141,7 +147,11 @@ history cursor needs no repair. Obtain a fresh SQL006 backup/restore proof befor
 starting the new indexers; SQL005 image records are incompatible rollback targets.
 
 The repair shares the discovery worker queue and its 90-second, 5000-block,
-8 MB pull bounds, stopping after a block reaches 48 distinct minted units. Each batch authenticates the frozen
+8 MB pull bounds. Discovery stops after a block reaches 48 distinct minted units;
+metadata-only repair uses 250 to amortize authenticated connections through dense
+mint segments without increasing concurrency. Both thresholds finish the whole
+block, so the last block can cross the unit threshold within the byte bounds.
+Each batch authenticates the frozen
 target and its own exact resume point on one Ogmios connection, validates complete
 ancestry, and commits metadata plus its separate checkpoint under the queue lease.
 Rollbacks, cancellation, wrong intersections or changed targets commit no partial

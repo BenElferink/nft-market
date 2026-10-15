@@ -58,6 +58,13 @@ type metadataRepair struct {
 	Hash, State, ProjectedUnit string
 }
 
+// Metadata repair only merges display fields and updates existing assets. It
+// does not enqueue the per-asset ledger work that limits discovery to 48 units.
+// Match the final projection page's budget to amortize authenticated handshakes
+// in dense mint segments. Whole blocks remain indivisible, so the last block
+// may cross this threshold; the byte, block and pull-time caps still apply.
+const metadataRepairUnits = 250
+
 func readMetadataRepair(ctx context.Context, q store.Querier, lock bool) (*metadataRepair, error) {
 	r := &metadataRepair{}
 	sql := `SELECT target_height,target_slot,target_hash,watch_hash,height,slot,block_hash,state,projected_unit FROM chain_metadata_repair WHERE chain='cardano'`
@@ -218,7 +225,7 @@ func (e *Engine) repairHistoryMetadata(ctx context.Context, j *queue.Job) error 
 		}
 		blocks = append(blocks, b)
 		reached = b.Height == saved.TargetHeight
-		if len(units) >= 48 {
+		if len(units) >= metadataRepairUnits {
 			break
 		}
 	}
