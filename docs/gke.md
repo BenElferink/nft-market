@@ -22,6 +22,153 @@ make deploy-infra ENV_FILE=deploy/gke/.env.local
 
 `deploy-infra` installs the pinned dependencies, applies backend Secrets, initializes PostgreSQL and distributes its public CA certificate. Application images and indexing do not start at this stage. Provisioning prints the exact API A record and certificate authorization CNAME; configure these at the authoritative DNS provider. TLS readiness requires propagated DNS and an active managed certificate.
 
+## Operator resources and measured sizing
+
+Operator install and upgrade use `deploy/gke/operator-resources/baseline.json`
+unless `OPERATOR_RESOURCE_PROFILE` selects a reviewed replacement. The baseline
+explicitly preserves the observed Autopilot allocation for each of cert-manager's
+controller, cainjector and webhook, and the Barman Cloud operator: requests of
+`500m` CPU, `2Gi` memory and `1Gi` ephemeral storage, with an ephemeral-storage
+limit of `1Gi`. CPU and memory limits remain unset, matching the admitted
+baseline. This makes existing reservations reproducible; it does not establish
+measured peak requirements or savings. cert-manager's three component resource
+settings persist in Helm values; Barman's Deployment resources are inserted into
+the pinned upstream manifest before it is applied.
+
+The installer treats the pinned cert-manager chart defaults, enabled CRDs,
+leader-election namespace and selected resource profile as the complete Helm
+configuration. Every upgrade resets previous Helm values before applying those
+inputs, which also removes obsolete CPU/memory limits when returning to the
+baseline. Manual Helm customizations are not retained. Inspect `helm get values
+cert-manager -n cert-manager --kube-context gke_ben-gcloud_us-central1_aggro`
+before a rollout and encode any required additional customization in the managed
+installer before proceeding. Direct Deployment patches are overwritten on the
+next install or upgrade too.
+
+These are four operator components. The PostgreSQL Barman instance sidecar has
+separate `ObjectStore.spec.instanceSidecarConfiguration.resources` settings;
+[changing those settings can roll PostgreSQL instances](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/#configuring-the-plugin-instance-sidecar).
+Do not change that sidecar, PostgreSQL resources or replica counts as part of an
+operator sizing adjustment. [cert-manager recommends supplying resources for all
+three long-running components](https://cert-manager.io/docs/installation/best-practice/).
+
+### Read-only baseline and peak evidence
+
+With the expected context already selected, this command only reads the cluster:
+
+```bash
+make operator-resource-report > /tmp/operator-resources-before.json
+```
+
+The report compares current Deployment templates with admitted Pods, reports
+per-container resources, effective Pod requests and current usage where Metrics
+Server is available. It includes Pod UIDs, restart/termination state, nodes and
+bursting evidence. Treat missing metrics, pending Pods, absent components and
+unavailable cluster evidence as coverage gaps. Templates describe desired state;
+the admitted Pod is the resource-accounting evidence. A report is neither a peak
+measurement nor a Cloud Billing export. Keep secret-free evidence, sampling
+windows and decisions in the Linear ticket; keep credentials and full unrelated
+manifests out of comments.
+
+Before selecting smaller requests, record the cluster version, node cgroup mode,
+compute class, scheduling/eviction modifiers and `kube-system/efficiency-daemon`
+status. For ordinary general-purpose Pods, [verify bursting support using the
+GKE-managed DaemonSet](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/pod-bursting-gke#verify_that_your_cluster_supports_bursting);
+version alone is insufficient. Opportunistic bursting is not guaranteed capacity.
+[Current general-purpose constraints](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/autopilot-resource-requests)
+include a CPU:memory ratio of 1:1–1:6.5 vCPU:GiB, minimum `50m`/`52Mi` with
+bursting or `250m`/`512Mi` without it, and `0.25`-vCPU rounding without bursting.
+Check constraints for the actual compute class and scheduling configuration;
+Autopilot can increase requests. Ephemeral-storage limits must equal requests.
+
+Collect a time series for every component across a representative workload
+window, including scheduled backup, sustained WAL activity, certificate
+issuance/renewal, webhook admission and recovery. Prefer monitoring CPU rates,
+memory working-set/usage, throttling, ephemeral storage and restart/OOM events at
+a resolution that captures short peaks. Save the sample interval, peak, sustained
+load, missing intervals and Pod replacements. Repeated `kubectl top` snapshots
+can aid investigation but do not prove that short peaks were observed. Observe
+already scheduled operations during a watch; creating a Backup, restore cluster,
+Certificate or renewal request is a mutation requiring an authorized test window.
+
+Choose each component's requests and optional limits from that evidence with
+documented headroom for startup and reconciliation bursts. Memory requests must
+cover safe operation without relying on spare node memory. A low idle sample or
+an illustrative monthly saving does not justify smaller production requests.
+If renewal or recovery was not observed, keep the baseline and record the gap.
+
+Inspect every admitted regular container, ordinary init container and restartable
+init sidecar. Effective requests must account for concurrently running sidecars
+at each init stage, the steady application-plus-sidecar sum, the largest startup
+stage and Pod overhead, resource by resource. [Kubernetes schedules from effective
+Pod requests](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/#resource-sharing-within-containers).
+Autopilot initializes missing init requests when a Pod is created; changing an
+application container later does not necessarily recalculate those init requests.
+Verify the replacement Pods instead of inferring a saving from a template diff.
+
+### Reviewed profile, authorized rollout and rollback
+
+A profile has `version: 1`, a descriptive `name`, and exactly four `resources`
+entries: `certManagerController`, `certManagerCainjector`, `certManagerWebhook`
+and `barmanCloud`. Each entry supplies positive `cpu`, `memory` and
+`ephemeral-storage` requests; optional limits use the same resource names and
+cannot be below requests. A supplied ephemeral-storage limit must equal its
+request. Preserve the baseline file and create a separate
+reviewed profile with the evidence and headroom rationale recorded in Linear.
+Keep that selected profile available for every subsequent infrastructure upgrade;
+omitting the override restores the baseline. Parsing validates structure and
+quantities; only live admission establishes the cluster's resulting resources.
+
+Do not run the following rollout commands during an active scheduled watch.
+First obtain rollout authorization and notify the watch's chat of the expected
+change and window. Preserve the previous selected profile and before report.
+`deploy-operators` reconciles cert-manager and Barman without applying backend
+Secrets, PostgreSQL or CloudNativePG. `deploy-infra` shares the same profile
+handling and also reconciles the full infrastructure.
+
+```bash
+# Authorized window only; use the actual reviewed profile path.
+make deploy-operators OPERATOR_RESOURCE_PROFILE=/tmp/operator-resources-reviewed.json
+make operator-resource-report > /tmp/operator-resources-after.json
+make backup-check
+make restore-check
+```
+
+Require successful operator rollouts, all four components ready, expected
+admitted requests/limits and no new OOMs, unexpected restarts, sustained
+throttling or admission failures relative to the saved baseline. Verify a
+completed backup, continuing WAL archival and the isolated recovery proof;
+`restore-check` must also finish its cleanup. Check cert-manager Certificate
+Ready conditions, renewal timestamps, webhook endpoints and successful
+certificate admission/renewal in the approved test window. A ready Deployment
+alone does not establish those flows. Keep mainnet trading disabled and preserve
+the separate contract activation gate.
+
+If any check fails, reapply the previous known-good profile with the same pinned
+operator versions and verify replacement Pods and the affected flows. To restore
+the checked-in reservation baseline:
+
+```bash
+# Authorized rollback window only.
+make deploy-operators OPERATOR_RESOURCE_PROFILE=deploy/gke/operator-resources/baseline.json
+make operator-resource-report > /tmp/operator-resources-rollback.json
+```
+
+An application `make rollback VERSION=...` does not restore operator Helm values
+or Deployment resource profiles. Do not undo a sizing change by downgrading
+operator/CRD versions or deleting certificates, backups or database resources.
+
+Compare effective admitted CPU, memory and ephemeral requests before and after,
+including replacement/terminating Pods during rollout. After billing data for
+both windows has arrived, compare equivalent durations for the same project,
+cluster, region and applicable CPU/memory/storage SKUs, separating rollout overlap,
+credits, discounts and unrelated workload changes. [GKE cost allocation](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/cost-allocations)
+can attribute costs through an already configured detailed billing export;
+enabling it or a new export is a separate infrastructure change.
+[Billing exports have no delivery-latency guarantee](https://docs.cloud.google.com/billing/docs/how-to/export-data-bigquery-tables).
+Record incomplete billing windows as pending; admitted reservations and list-rate
+estimates do not prove realized savings.
+
 ## Backend secrets
 
 Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and three distinct database passwords. This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.

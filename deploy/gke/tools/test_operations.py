@@ -488,6 +488,117 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(plan["operatorPins"], {"cnpg": "1.30.1", "barman": "0.15.1", "certManager": "1.21.2"})
 
 
+class OperatorResourceInstallTests(unittest.TestCase):
+    setUp=OperatorTests.setUp
+    invoke=OperatorTests.invoke
+    def test_profile_validation_precedes_context_reads_and_mutations(self):
+        for command in ['deploy-infra', 'deploy-operators']:
+            with self.subTest(command=command), patch.object(operations, 'verify_context') as verify, patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke(command, '--operator-resource-profile', '/missing/profile.json')
+            verify.assert_not_called()
+            execute.assert_not_called()
+
+    def test_pinned_manifest_shape_is_validated_before_any_mutation(self):
+        import replay
+        for manifest in [{'kind': 'List', 'items': []}, {'unexpected': 'shape'}]:
+            with self.subTest(manifest=manifest), patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=manifest), patch.object(operations, 'run') as execute, self.assertRaises(ValueError):
+                self.invoke('deploy-operators')
+            execute.assert_not_called()
+
+    def test_operator_only_rollout_persists_all_components_without_database_or_cnpg(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        profile=operator_resources.load_profile()
+        with patch.object(operations, 'verify_context') as verify, patch.object(replay, 'guard') as guard, patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()) as read, patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply:
+            self.invoke('deploy-operators')
+        verify.assert_called_once()
+        guard.assert_called_once()
+        secret.assert_not_called()
+        apply.assert_not_called()
+        self.assertEqual(read.call_args.args[0].context,self.a.context)
+        self.assertEqual(execute.call_count, 3)
+        helm, applied, rollout=execute.call_args_list
+        self.assertEqual(helm.args[0][:4], ['helm', 'upgrade', '--install', 'cert-manager'])
+        self.assertIn('--reset-values', helm.args[0])
+        self.assertEqual(helm.args[0][helm.args[0].index('--values')+1], '-')
+        self.assertEqual(json.loads(helm.kwargs['data']), operator_resources.helm_values(profile))
+        self.assertEqual(applied.args[0][-4:], ['apply', '--server-side', '-f', '-'])
+        container=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]
+        self.assertEqual(container['resources'], profile['resources']['barmanCloud'])
+        self.assertIn('deployment/barman-cloud', rollout.args[0])
+        self.assertNotIn('patch', str(execute.call_args_list))
+        self.assertNotIn('cnpg-controller-manager', str(execute.call_args_list))
+
+    def test_full_infrastructure_keeps_dependency_order_and_reuses_resource_installer(self):
+        import replay
+        from test_operator_resources import barman_fixture
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard'), patch.object(operations, 'client_operator_manifest', return_value=barman_fixture()), patch.object(operations, 'run', return_value=result()) as execute, patch.object(operations, 'secret') as secret, patch.object(operations, 'apply') as apply, patch.object(operations, 'ca_config') as ca:
+            self.invoke('deploy-infra')
+        calls=[call.args[0] for call in execute.call_args_list]
+        self.assertEqual(calls[0][0], 'helm')
+        self.assertTrue(calls[1][-1].endswith('/cnpg-1.30.1.yaml'))
+        self.assertIn('deployment/cnpg-controller-manager', calls[2])
+        self.assertEqual(calls[3][-4:], ['apply', '--server-side', '-f', '-'])
+        self.assertIn('deployment/barman-cloud', calls[4])
+        secret.assert_called_once()
+        apply.assert_called_once()
+        ca.assert_called_once()
+
+    def test_explicit_reviewed_profile_is_used_and_baseline_can_replace_it(self):
+        import replay
+        import operator_resources
+        from test_operator_resources import barman_fixture
+        baseline=operator_resources.load_profile()
+        reviewed=copy.deepcopy(baseline)
+        reviewed['name']='reviewed-profile'
+        for i,component in enumerate(operator_resources.COMPONENTS,1):
+            reviewed['resources'][component]['requests']['cpu']=str(i*100)+'m'
+            reviewed['resources'][component]['limits']['cpu']='1'
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'reviewed profile.json'
+            path.write_text(json.dumps(reviewed))
+            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+                with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
+                    self.invoke('deploy-operators',*args)
+                helm,applied,_=execute.call_args_list
+                self.assertIn('--reset-values',helm.args[0])
+                self.assertEqual(json.loads(helm.kwargs['data']),operator_resources.helm_values(expected))
+                resources=json.loads(applied.kwargs['data'])['items'][1]['spec']['template']['spec']['containers'][0]['resources']
+                self.assertEqual(resources,expected['resources']['barmanCloud'])
+
+    def test_replay_guard_blocks_operators_before_manifest_read_or_mutation(self):
+        import replay
+        with patch.object(operations, 'verify_context'), patch.object(replay, 'guard', side_effect=ValueError('active replay')), patch.object(operations, 'client_operator_manifest') as read, patch.object(operations, 'run') as execute, self.assertRaisesRegex(ValueError, 'active replay'):
+            self.invoke('deploy-operators')
+        read.assert_not_called()
+        execute.assert_not_called()
+
+    def test_client_manifest_download_is_client_only_and_accepts_json_stream(self):
+        from test_operator_resources import barman_fixture
+        fixture=barman_fixture()
+        stream='\n'.join(json.dumps(item) for item in fixture['items'])
+        with patch.object(operations,'run',return_value=result(stream)) as execute:
+            self.assertEqual(operations.client_operator_manifest(self.a),fixture)
+        renderer=execute.call_args.args[0]
+        self.assertEqual(renderer[:3],['kubectl','--context',self.a.context])
+        self.assertIn('--local',renderer)
+        self.assertIn('--type=merge',renderer)
+        self.assertEqual(renderer[renderer.index('-p')+1],'{}')
+        self.assertIn('https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.15.1/manifest.yaml',renderer)
+
+    def test_report_verifies_selected_context_and_does_not_install(self):
+        import operator_report
+        report={'readOnly': True}
+        with patch.object(operations, 'verify_context') as verify, patch.object(operator_report, 'collect', return_value=report) as collect, patch.object(operations, 'run') as execute, patch.object(operations.sys, 'argv', ['operations.py', 'operator-resource-report']), contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.main()
+        verify.assert_called_once()
+        self.assertEqual(collect.call_args.args[0].context, self.a.context)
+        self.assertIs(collect.call_args.args[1], operations.value)
+        self.assertEqual(json.loads(output.getvalue()), report)
+        execute.assert_not_called()
+
+
 class WebhookFirewallTests(unittest.TestCase):
     NETWORK = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/global/networks/aggro"
     SUBNET = "https://www.googleapis.com/compute/v1/projects/ben-gcloud/regions/us-central1/subnetworks/aggro"

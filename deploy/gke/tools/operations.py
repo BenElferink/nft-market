@@ -19,6 +19,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import URLError
 from env_file import read_env
 import resources
+import operator_resources
 
 ROOT=Path(__file__).resolve().parents[3]
 CNPG='1.30.1'
@@ -512,9 +513,31 @@ def bootstrap(a):
     print(json.dumps({'apiARecord':{'name':a.api_host,'address':address},'certificateAuthorization':dns},indent=2))
 
 
+def client_operator_manifest(a):
+    # A local no-op patch parses unknown CRDs without API discovery. Client
+    # dry-run create still REST-maps GVKs and fails before fresh CRDs exist.
+    rendered=run(kc(a,'patch','--local','--type=merge','-p','{}','-f',f'https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v{BARMAN}/manifest.yaml','-o','json'))
+    return operator_resources.parse_manifest(rendered.stdout)
+
+
+def install_operators(a, profile, include_cnpg=False):
+    # Local rendering never queries discovery or creates resources.
+    # Prepare and validate the upstream shape before Helm or apply can mutate.
+    manifest=client_operator_manifest(a)
+    manifest=operator_resources.barman_manifest(manifest,profile)
+    values=operator_resources.helm_values(profile)
+    run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--reset-values','--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--values','-','--wait','--timeout','10m'],data=json.dumps(values))
+    if include_cnpg:
+        run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
+        run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
+    run(kc(a,'apply','--server-side','-f','-'),data=json.dumps(manifest))
+    run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
@@ -536,14 +559,16 @@ def main():
         print(json.dumps({'project':a.project,'cluster':a.cluster,'region':a.region,'autopilot':True,'namespaces':['public','cardano','postgres'],'privateBuckets':[a.media_bucket,a.backup_bucket],'postgres':{'instances':1,'version':16,'storage':a.db_size,'recoveryRetention':'14d'},'apiHost':a.api_host,'operatorPins':{'cnpg':CNPG,'barman':BARMAN,'certManager':CERT_MANAGER},'provisionsBillableResources':True},indent=2))
     elif c=='infra-bootstrap': bootstrap(a)
     elif c=='gke-credentials': run(gc(a,'container','clusters','get-credentials',a.cluster,'--region',a.region));verify_context(a);print('Verified '+a.context)
-    elif c=='deploy-infra':
+    elif c=='operator-resource-report':
+        import operator_report
+        verify_context(a)
+        print(json.dumps(operator_report.collect(a,value),indent=2))
+    elif c in ['deploy-infra','deploy-operators']:
         import replay
+        profile=operator_resources.load_profile(a.operator_resource_profile)
         verify_context(a);replay.guard(sys.modules[__name__],a)
-        run(['helm','upgrade','--install','cert-manager','oci://quay.io/jetstack/charts/cert-manager','--kube-context',a.context,'--namespace','cert-manager','--create-namespace','--version','v'+CERT_MANAGER,'--set','crds.enabled=true','--set','global.leaderElection.namespace=cert-manager','--wait','--timeout','10m'])
-        run(kc(a,'apply','--server-side','-f',f'https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-{CNPG.rsplit(".",1)[0]}/releases/cnpg-{CNPG}.yaml'))
-        run(kc(a,'rollout','status','deployment/cnpg-controller-manager','-n','cnpg-system','--timeout=600s'))
-        run(kc(a,'apply','--server-side','-f',f'https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v{BARMAN}/manifest.yaml'))
-        run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
+        install_operators(a,profile,include_cnpg=c=='deploy-infra')
+        if c=='deploy-operators': return
         secret(a);apply(a,resources.infrastructure(a))
         run(kc(a,'wait','--for=condition=Ready','cluster/aggro-pg','-n','postgres','--timeout=1200s'));ca_config(a)
     elif c in ['image-build','image-push','release']:
