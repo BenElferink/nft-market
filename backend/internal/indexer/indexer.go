@@ -422,6 +422,105 @@ func MintUnits(b Block) (map[string]*big.Int, error) {
 
 const HistoryPullBytes = 8000000
 
+// Preserve the provider-capacity/fairness bound for both history sources.
+const discoveryUnits = 48
+
+type historyBlockStream interface {
+	CallSized(context.Context, string, any) (store.Document, int, error)
+}
+
+type historyPull struct {
+	blocks        []Block
+	atTip         bool
+	stableThrough int64
+	stop          string
+	bytes         int
+}
+
+// pullHistoryBlocks buffers a validated whole-block prefix. Callers close the
+// stream before entering their atomic database commit.
+func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot int64, hash string, blocks []Block, unitLimit int) (historyPull, error) {
+	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
+	queuedUnits := map[string]bool{}
+	deadline := time.Now().Add(90 * time.Second)
+	sawForward := false
+	atTip := false
+	stop := "bound"
+	var stableThrough int64
+	bufferedBytes := 0
+	responses := 0
+	for ; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
+		r, responseBytes, err := s.CallSized(ctx, "nextBlock", map[string]any{})
+		if err != nil {
+			return historyPull{}, err
+		}
+		tip := store.Number(mapOf(r["tip"]), "slot")
+		if tip <= 0 {
+			return historyPull{}, errors.New("missing chain tip")
+		}
+		if store.String(r, "direction") == "backward" {
+			p := mapOf(r["point"])
+			if !sawForward && ((r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0)) {
+				continue
+			}
+			return historyPull{}, errors.New("unexpected chain rollback; operator review required")
+		}
+		if store.String(r, "direction") != "forward" {
+			return historyPull{}, errors.New("invalid chain direction")
+		}
+		sawForward = true
+		b, err := ParseBlock(mapOf(r["block"]))
+		if err != nil {
+			return historyPull{}, err
+		}
+		if err = progress.accept(b); err != nil {
+			return historyPull{}, err
+		}
+		if !b.EpochBoundary && b.Slot > tip-StabilitySlots {
+			stop = "stable-tip"
+			atTip = true
+			stableThrough = tip - StabilitySlots
+			break
+		}
+		if b.EpochBoundary {
+			// Resume from the last ordinary point. If the pull ends at a boundary,
+			// its header is consumed again next time; never invent an EBB slot.
+			continue
+		}
+		// Keep the retained pull below one transport response budget. If the
+		// next block would cross it, commit this prefix and resume from its
+		// exact last point; the next response is fetched again after restart.
+		if bufferedBytes+responseBytes > HistoryPullBytes && len(blocks) > 0 {
+			stop = "bytes"
+			break
+		}
+		bufferedBytes += responseBytes
+		units, err := MintUnits(b)
+		if err != nil {
+			return historyPull{}, err
+		}
+		blocks = append(blocks, b)
+		for unit := range units {
+			queuedUnits[unit] = true
+		}
+		if len(queuedUnits) >= unitLimit {
+			stop = "mint-units"
+			break
+		}
+	}
+	if stop == "bound" {
+		switch {
+		case responses >= 10000:
+			stop = "responses"
+		case len(blocks) >= 5000:
+			stop = "blocks"
+		default:
+			stop = "deadline"
+		}
+	}
+	return historyPull{blocks: blocks, atTip: atTip, stableThrough: stableThrough, stop: stop, bytes: bufferedBytes}, nil
+}
+
 func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 	var height, slot int64
 	var hash string
@@ -492,70 +591,11 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		}
 		blocks = append(blocks, *bootstrap)
 	}
-	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
-	queuedUnits := map[string]bool{}
-	deadline := time.Now().Add(90 * time.Second)
-	sawForward := false
-	atTip := false
-	var stableThrough int64
-	bufferedBytes := 0
-	for responses := 0; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
-		var responseBytes int
-		r, responseBytes, err = s.CallSized(ctx, "nextBlock", map[string]any{})
-		if err != nil {
-			return err
-		}
-		tip := store.Number(mapOf(r["tip"]), "slot")
-		if tip <= 0 {
-			return errors.New("missing chain tip")
-		}
-		if store.String(r, "direction") == "backward" {
-			p := mapOf(r["point"])
-			if !sawForward && ((r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0)) {
-				continue
-			}
-			return errors.New("unexpected chain rollback; operator review required")
-		}
-		if store.String(r, "direction") != "forward" {
-			return errors.New("invalid chain direction")
-		}
-		sawForward = true
-		b, err := ParseBlock(mapOf(r["block"]))
-		if err != nil {
-			return err
-		}
-		if err = progress.accept(b); err != nil {
-			return err
-		}
-		if !b.EpochBoundary && b.Slot > tip-StabilitySlots {
-			atTip = true
-			stableThrough = tip - StabilitySlots
-			break
-		}
-		if b.EpochBoundary {
-			// Resume from the last ordinary point. If the pull ends at a boundary,
-			// its header is consumed again next time; never invent an EBB slot.
-			continue
-		}
-		// Keep the retained pull below one transport response budget. If the
-		// next block would cross it, commit this prefix and resume from its
-		// exact last point; the next response is fetched again after restart.
-		if bufferedBytes+responseBytes > HistoryPullBytes && len(blocks) > 0 {
-			break
-		}
-		bufferedBytes += responseBytes
-		units, err := MintUnits(b)
-		if err != nil {
-			return err
-		}
-		blocks = append(blocks, b)
-		for unit := range units {
-			queuedUnits[unit] = true
-		}
-		if len(queuedUnits) >= 48 {
-			break
-		}
+	pull, err := pullHistoryBlocks(ctx, s, height, slot, hash, blocks, discoveryUnits)
+	if err != nil {
+		return err
 	}
+	blocks, atTip, stableThrough := pull.blocks, pull.atTip, pull.stableThrough
 	// The authenticated pull is fully buffered. Release provider capacity before
 	// waiting for the commit fence or projecting its ledger effects.
 	closeStream()
@@ -577,9 +617,13 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 		if current != databaseHeight && (e.historyEnabled() || len(blocks) > 0) {
 			return errors.New("chain checkpoint changed during pull")
 		}
+		var historyPolicies map[string]bool
+		if e.historyEnabled() && len(blocks) > 1 {
+			historyPolicies = map[string]bool{}
+		}
 		for _, b := range blocks {
 			if e.historyEnabled() {
-				if err := e.persistHistoryBlock(ctx, tx, b); err != nil {
+				if err := e.persistHistoryBlockDeferred(ctx, tx, b, historyPolicies); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,$5) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,watch_hash=EXCLUDED.watch_hash,covered_slot=EXCLUDED.covered_slot,updated_at=EXCLUDED.updated_at`, b.Height, b.Slot, b.Hash, e.historyWatchHash(), time.Now().UnixMilli()); err != nil {
@@ -631,6 +675,12 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
 			if err != nil {
 				return err
 			}
+		}
+		// All ledger and per-block asset effects are in this same fenced commit.
+		// Multi-block pulls aggregate each policy after its final visible state;
+		// single-block pulls retain their original SQL path.
+		if err := e.refreshHistoryCollections(ctx, tx, historyPolicies); err != nil {
+			return err
 		}
 		if e.historyEnabled() && atTip {
 			if _, err := tx.Exec(ctx, `UPDATE chain_history_cursor SET covered_slot=GREATEST(covered_slot,$1) WHERE chain='cardano'`, stableThrough); err != nil {

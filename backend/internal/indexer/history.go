@@ -173,6 +173,12 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 // Called inside the same lease-fenced commit as the independent history cursor.
 // No output, mint, datum or queue item survives a crash without its chain point.
 func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) error {
+	return e.persistHistoryBlockDeferred(ctx, tx, b, nil)
+}
+
+// Discovery defers only collection aggregation, preserving every block's ordered
+// ledger writes, asset projection and invalidation inside its fenced transaction.
+func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b Block, refreshPolicies map[string]bool) error {
 	watch := map[string]bool{}
 	for _, v := range e.Watch() {
 		watch[v.Address] = true
@@ -338,10 +344,56 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 	}
 	sort.Strings(ids)
 	for _, policy := range ids {
-		if _, err := tx.Exec(ctx, `UPDATE collections SET assets_complete=false,body=body||'{"assetsComplete":false}'::jsonb WHERE chain='cardano' AND policy_id=$1`, policy); err != nil {
+		if refreshPolicies == nil {
+			if _, err := tx.Exec(ctx, `UPDATE collections SET assets_complete=false,body=body||'{"assetsComplete":false}'::jsonb WHERE chain='cardano' AND policy_id=$1`, policy); err != nil {
+				return err
+			}
+			if err := store.RefreshCollection(ctx, tx, policy); err != nil {
+				return err
+			}
+			continue
+		}
+		// Reference-only changes may precede any retained mint for this policy.
+		// Ensure the row once per pull before relying on its transaction lock.
+		if !refreshPolicies[policy] {
+			if err := store.EnsureCollection(ctx, tx, policy); err != nil {
+				return err
+			}
+			// Read artwork only after any concurrent owner update commits.
+			// This lock remains held for later blocks and final aggregation.
+			if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.Exec(ctx, `WITH mint AS (
+ SELECT image FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>''
+ ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1
+), media AS (
+ SELECT CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN logo ELSE COALESCE((SELECT image FROM mint),logo) END AS logo,
+ CASE WHEN media_owner_set OR logo LIKE '%/media/%' OR banner LIKE '%/media/%' THEN banner ELSE COALESCE((SELECT image FROM mint),banner) END AS banner
+ FROM collections WHERE chain='cardano' AND policy_id=$1
+)
+UPDATE collections SET assets_complete=false,logo=media.logo,banner=media.banner,
+ body=body||jsonb_build_object('assetsComplete',false,'logo',media.logo,'banner',media.banner)
+FROM media WHERE chain='cardano' AND policy_id=$1`, policy); err != nil {
 			return err
 		}
-		if err := store.RefreshCollection(ctx, tx, policy); err != nil {
+		// RefreshCollection retains the previous image when all imaged assets
+		// disappear. Preserve that per-block fallback without repeating totals.
+		refreshPolicies[policy] = true
+	}
+	return nil
+}
+
+func (e *Engine) refreshHistoryCollections(ctx context.Context, tx pgx.Tx, policies map[string]bool) error {
+	ids := make([]string, 0, len(policies))
+	for policy := range policies {
+		ids = append(ids, policy)
+	}
+	sort.Strings(ids)
+	for _, policy := range ids {
+		if err := store.RefreshLockedCollection(ctx, tx, policy); err != nil {
 			return err
 		}
 	}

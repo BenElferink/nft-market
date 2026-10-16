@@ -45,6 +45,13 @@ cache; transaction outputs, witness datums and canonical redeemer indices keep
 their existing evidence rules. This reduces database round-trips without changing
 the pull bounds, provider concurrency, queue leases or atomic cursor fences.
 
+Multi-block discovery commits collect changed policies and recompute collection
+totals once per policy after the final block, inside the same fenced transaction.
+Ledger persistence, asset projection and completeness invalidation still follow
+every block in order. Collection row locks and per-block artwork selection retain
+automatic artwork even if its asset burns later in that commit, without replacing
+owner-selected or uploaded media. Single-block pulls retain the original SQL path.
+
 The market indexer keeps its existing concurrency, leases, bounded created/spent
 windows, durable child completion, venue decoders, settlement checks and atomic
 sales/book reconciliation. Its historical queries read local committed output and
@@ -200,3 +207,26 @@ Catalog completeness still requires ordinary stable-tip coverage and failure/win
 checks. Monitor both repair and primary cursors; a finished repair does not mean
 the full mainnet history or catalog is caught up. Do not rewind either cursor or
 clear job failures to manufacture completion.
+
+## Local performance checks
+
+Use the Go version pinned in `backend/go.mod` and an isolated loopback PostgreSQL
+16 database named `aggro_go_ci`, supplied through `TEST_DATABASE_URL`. Database
+fixtures reset that schema; never point them at an application database. From
+`backend`, run the comparisons separately so competing fixtures do not distort
+timings:
+
+```bash
+go test ./internal/indexer -run '^$' -bench '^BenchmarkHistoryCollection(Pull|DistinctPolicies)$' -benchtime=3x -count=3 -benchmem
+go test ./internal/indexer -run '^$' -bench '^BenchmarkHistoryPullWindows$' -benchtime=3x -count=3 -benchmem
+go test ./internal/indexer -run '^$' -bench '^BenchmarkHistoryDiscoveryPhases$' -benchtime=3x -count=3 -benchmem
+```
+
+The collection comparison replays identical seeded data through per-block and
+coalesced aggregation. The transport comparison uses synthetic loopback responses
+and configurable fixture delays; its experimental 96-unit window does not change
+the production 48-unit limit. It reports connection count, encoded buffering and
+proof-gate waits; process heap growth includes the fixture server. The complete
+discovery profiler separates SQL begin, fence, cursor, ledger, claim, successor
+and commit calls from stream and Go work. These are local workload measurements,
+not provider-account limits, production speedups, cost savings or completion ETAs.
