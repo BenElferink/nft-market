@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { sameIntentAction } from "@/lib/submit-intent";
-import { walletPath } from "@/lib/address";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
@@ -176,7 +175,7 @@ export function TxConfirmDrawer({
     >
       {reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">Checking your current service fee…</p> : null}
       {reviewed?.feeQuote ? <p className="mt-3 text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. This quote expires in a few minutes; an expired quote requires a fresh review.</p> : null}
-      {session.address ? <Link className="mt-3 inline-block text-sm underline" href={`${walletPath(session.stakeAddress ?? session.address)}#aggro-fees`} onClick={onClose}>Your Aggro fees and progress</Link> : null}
+      {session.address ? <Link className="mt-3 inline-block text-sm underline" href="/discounts" onClick={onClose}>Your Aggro fees and progress</Link> : null}
     </Drawer>
   );
 }

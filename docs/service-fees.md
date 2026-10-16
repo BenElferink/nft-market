@@ -40,6 +40,20 @@ one-hour bearer session is stored hashed in PostgreSQL; the browser keeps its
 token only in memory, scoped to wallet and network. Transaction signatures must
 also authorize the active payment key. Wallet private keys stay in CIP-30.
 
+## Connected-wallet discounts page
+
+The `/discounts` page groups wallet discount programs, beginning with transaction
+fee loyalty. It is available from the connected-wallet menu beside Favorites and
+from transaction confirmation. Disconnected visitors see a connect prompt; the
+fee breakdown mounts only for the active wallet. The page takes no wallet address
+parameter and is excluded from search indexing. Public wallet inventory pages do
+not show the breakdown.
+
+Wallet or network changes reset the view and discard outstanding summary results.
+The page shows the existing stable/pending counts, current and next prices,
+ownership verification and indexing-health states. Connection gates the UI;
+authenticated ownership proofs still control access to earned history at the API.
+
 ## Quote, build, review and submission
 
 The public OpenAPI contract describes four POST endpoints:

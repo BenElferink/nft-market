@@ -249,15 +249,20 @@ export function WalletButton() {
   const [menu, setMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number; container: Element } | null>(null);
 
   const placeMenu = useCallback(() => {
     const node = wrapRef.current;
     if (!node) return;
     const box = node.getBoundingClientRect();
+    // Mobile navigation traps focus in a dialog. Keep the menu in that scope;
+    // its backdrop filter also makes fixed positioning relative to the dialog.
+    const container = node.closest('[role="dialog"]') ?? document.body;
+    const dialog = container === document.body ? null : container.getBoundingClientRect();
     setMenuPos({
-      top: box.bottom + 6,
-      right: Math.max(8, window.innerWidth - box.right),
+      container,
+      top: box.bottom - (dialog?.top ?? 0) + 6,
+      right: Math.max(8, (dialog?.right ?? window.innerWidth) - box.right),
     });
   }, []);
 
@@ -337,6 +342,14 @@ export function WalletButton() {
                   >
                     Favorites
                   </Link>
+                  <Link
+                    href="/discounts"
+                    role="menuitem"
+                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    onClick={() => setMenu(false)}
+                  >
+                    Discounts
+                  </Link>
                   <button
                     type="button"
                     role="menuitem"
@@ -350,7 +363,7 @@ export function WalletButton() {
                   </button>
                 </div>
               </div>,
-              document.body,
+              menuPos.container,
             )
           : null}
       </div>

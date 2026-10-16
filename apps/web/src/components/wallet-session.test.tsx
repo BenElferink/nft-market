@@ -19,10 +19,12 @@ describe("WalletButton", () => {
     expect(menu.parentElement).toBe(document.body);
     expect(screen.getByRole("menuitem", { name: "Inventory" })).toHaveAttribute("href", "/wallet/cardano/addr_test1qz0");
     expect(screen.getByRole("menuitem", { name: "Favorites" })).toHaveAttribute("href", "/favorites");
+    expect(screen.getByRole("menuitem", { name: "Discounts" })).toHaveAttribute("href", "/discounts");
     expect(screen.getByRole("menuitem", { name: "Disconnect" })).toBeInTheDocument();
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Inventory",
       "Favorites",
+      "Discounts",
       "Disconnect",
     ]);
   });
@@ -67,6 +69,22 @@ describe("WalletButton", () => {
     expect(screen.getByTestId("wallet-button")).not.toBeDisabled();
     expect(screen.getByTestId("wallet-button")).not.toHaveAttribute("disabled");
   });
+});
+
+it("keeps wallet navigation inside its mobile dialog and positions it in that scope", () => {
+  render(<div role="dialog" aria-label="Menu"><MockWalletSession address="addr1mine" chain="cardano"><WalletButton /></MockWalletSession></div>);
+  const dialog = screen.getByRole("dialog");
+  const button = screen.getByTestId("wallet-button");
+  dialog.getBoundingClientRect = () => ({ top: 20, right: 768 } as DOMRect);
+  button.parentElement!.getBoundingClientRect = () => ({ bottom: 160, right: 740 } as DOMRect);
+  fireEvent.click(button);
+  const menu = screen.getByRole("menu");
+  expect(dialog).toContainElement(menu);
+  expect(menu).toHaveStyle({ top: "146px", right: "28px" });
+  const discounts = screen.getByRole("menuitem", { name: "Discounts" });
+  discounts.addEventListener("click", event => event.preventDefault());
+  fireEvent.click(discounts);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });
 
 describe("WalletIcon", () => {

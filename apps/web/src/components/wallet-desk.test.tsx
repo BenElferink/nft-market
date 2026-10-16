@@ -90,6 +90,7 @@ describe("WalletDesk", () => {
     expect(screen.queryByTestId("chain-filter")).not.toBeInTheDocument();
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("wallet-asset").querySelector("[data-testid=chain-badge]")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Your Aggro fees" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Unlist" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Update price" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Unlist" }));
