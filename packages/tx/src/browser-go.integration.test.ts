@@ -10,6 +10,7 @@ import type { PublicUTxO } from "@aggro/api";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import releases from "../test-fixtures/releases.json";
+import { applyFeeQuote, type FeeQuote } from "./fees.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
 import { listIntent, buyIntent, unlistIntent, updatePriceIntent, offerIntent, cancelOfferIntent, acceptOfferIntent, rejectOfferIntent } from "./intents.ts";
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
@@ -18,10 +19,10 @@ import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 const seed = "11".repeat(32), policy = "ab".repeat(28), name = "41", unit = policy + name;
 const protocol = { minFeeA: 44, minFeeB: 155381, maxTxSize: 16384, maxValSize: 5000, keyDeposit: "2000000", poolDeposit: "500000000", drepDeposit: "500000000", govActionDeposit: "100000000000", priceMem: 0.0577, priceStep: 0.0000721, maxTxExMem: "14000000", maxTxExSteps: "10000000000", coinsPerUtxoByte: "4310", collateralPercentage: 150, maxCollateralInputs: 3, minFeeRefScriptCostPerByte: 15, costModels: { PlutusV1: { "0": 1 }, PlutusV2: { "0": 1 }, PlutusV3: { "0": 1 } } };
 afterEach(() => vi.useRealTimers());
-async function runGoFixture(input: { cbor: string; hash: string; intent: TxIntent; wallet: string; rows: PublicUTxO[] }) {
+async function runGoFixture(input: { cbor: string; hash: string; intent: TxIntent; wallet: string; rows: PublicUTxO[]; loyalty?: boolean }) {
  const directory = mkdtempSync(path.join(tmpdir(), "nft-market-private-browser-"));
  try {
-  const file = path.join(directory, "fixture.json"); writeFileSync(file, JSON.stringify({ release: releases.mainnet, request: { cbor: input.cbor, bodyHash: input.hash, intent: input.intent, wallet: { changeAddress: input.wallet, addresses: [input.wallet] } }, rows: input.rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seed: Buffer.from(seed, "hex").toString("base64") }));
+  const file = path.join(directory, "fixture.json"); writeFileSync(file, JSON.stringify({ loyalty: input.loyalty, release: releases.mainnet, request: { cbor: input.cbor, bodyHash: input.hash, intent: input.intent, wallet: { changeAddress: input.wallet, addresses: [input.wallet] } }, rows: input.rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seed: Buffer.from(seed, "hex").toString("base64") }));
   let result: string; try { result = (await execFileAsync(process.env.GO_TEST_BINARY ?? "go", ["test", "./internal/transactions", "-run", "^TestBrowserProducedTransactionFixture$", "-count=1", "-v"], { cwd: path.resolve(import.meta.dirname, "../../../backend"), env: { ...process.env, NFT_MARKET_PRIVATE_BROWSER_FIXTURE: file }, encoding: "utf8", timeout: 60000 })).stdout; } catch (error) { throw new Error(`Private Go validation failed: ${error && typeof error === "object" && "stdout" in error ? String(error.stdout) : String(error)}`); }
   expect(result).toContain("PASS");
  } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -81,3 +82,22 @@ describe("actual public browser builder → private Go validator", () => {
  }, 90000);
 
 });
+
+
+for (const action of ["list", "offer"] as const) it.skipIf(!process.env.TEST_DATABASE_URL)(`builds quoted ${action} with production Go loyalty and persists its candidate before dispatch`, async () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
+  const wallet = addressFromPaymentStake(KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(seed))), "22".repeat(28), "mainnet");
+  const other = addressFromPaymentStake("33".repeat(28), "44".repeat(28), "mainnet");
+  const funding: PublicUTxO = { txHash: "aa".repeat(32), index: 0, address: wallet, lovelace: "500000000", assets: action === "list" ? [{unit, quantity:"1"}] : [] };
+  const held: PublicUTxO = { txHash: "cc".repeat(32), index: 0, address: other, lovelace: "2000000", assets: [{unit,quantity:"1"}] };
+  const registry: PublicUTxO = { txHash:"dd".repeat(32),index:0,address:releases.mainnet.scripts.registry.address,lovelace:"3000000",assets:[{unit:releases.mainnet.scripts.registry.hash+policy,quantity:"1"}],datumType:"inline",datum:Data.toCBORHex(registryDatum({policyId:policy,ownerVkh:paymentKeyHashHex(other),ownerStake:"44".repeat(28),royaltyBps:0n,metadataHash:"99".repeat(32)})) };
+  const rows = [funding, registry, ...(action === "offer" ? [held] : [])];
+  const api = { chainContext:async()=>({network:"mainnet",slot:Time.unixTimeToSlot(BigInt(Date.now()),mainnet.slotConfig).toString(),blockSlot:Time.unixTimeToSlot(BigInt(Date.now()),mainnet.slotConfig).toString(),unixTimeMs:Date.now().toString()}),protocol:async()=>protocol,utxos:async(input:{body:{addresses?:string[];unit?:string;refs?:Array<{txHash:string;index:number}>}})=>rows.filter(row=>input.body.addresses ? input.body.addresses.includes(row.address) : input.body.unit ? row.assets.some(asset=>asset.unit===input.body.unit) : input.body.refs?.some(ref=>ref.txHash===row.txHash&&ref.index===row.index)),evaluate:async()=>[] };
+  const base = action === "list" ? listIntent([{unit,quantity:"1",priceLovelace:"50000000",name:"A"}]) : offerIntent("100000000",{kind:"asset",policyId:policy,assetName:name},{offeror:wallet,ownerAddress:other,sellerAddress:other,quantity:"1"});
+  const quote: FeeQuote = {id:"client-display-metadata",programId:"browser-program",network:"mainnet",releaseId:releases.mainnet.id,changeAddress:wallet,action,assetCount:1,confirmedCount:0,tier:0,serviceLovelace:"5000000",expiresAt:new Date(Date.now()+300_000).toISOString(),expiresAtSlot:(Time.unixTimeToSlot(BigInt(Date.now()),mainnet.slotConfig)+300n).toString(),identityVerified:false};
+  const intent = applyFeeQuote(base,quote);
+  const built = await buildUnsignedTx({intent,wallet:{changeAddress:wallet,addresses:[wallet]},client:makePublicChainClient(api as unknown as PublicAPI,"mainnet"),network:"mainnet"});
+  const tx = Transaction.fromCBORHex(built.cbor);
+  expect(tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toContain(paymentKeyHashHex(wallet));
+  await runGoFixture({...built,intent,wallet,rows,loyalty:true});
+},90_000);

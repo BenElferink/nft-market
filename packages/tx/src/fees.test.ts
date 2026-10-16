@@ -8,6 +8,10 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   aggroServiceFee,
+  loyaltyTier,
+  feeQuoteServiceFee,
+  applyFeeQuote,
+  type FeeQuote,
   compactNumber,
   formatUsd,
   formatUsdHint,
@@ -44,7 +48,7 @@ const listing = (overrides: Partial<Listing> = {}): Listing => ({
 });
 
 describe("service fee", () => {
-  it("is 2 ADA for a single asset and 10 ADA for bulk", () => {
+  it("is 5 ADA for a single asset and 25 ADA for bulk", () => {
     expect(aggroServiceFee(1)).toBe(TX_SERVICE_FEE);
     expect(aggroServiceFee(2)).toBe(BULK_TX_SERVICE_FEE);
     expect(saleBuyerExtra()).toBe(TX_SERVICE_FEE);
@@ -107,7 +111,7 @@ describe("theme", () => {
 });
 
 describe("intents", () => {
-  it("adds 2 ADA service on a single list and no seller tax", () => {
+  it("adds 5 ADA service on a single list and no seller tax", () => {
     const intent = listIntent([{ priceLovelace: "10000000", name: "x" }]);
     expect(intent.payouts.find((payout) => payout.label === "Ask")?.lovelace).toBe("10000000");
     expect(intent.payouts.find((payout) => payout.label === "Aggro service fee")?.lovelace).toBe(
@@ -122,7 +126,7 @@ describe("intents", () => {
     expect(() => buyIntent([listing({ venue: "cnftio" })], 0n, "")).toThrow(/not available/);
   });
 
-  it("gives the seller the full listing minus royalties and adds 2 ADA for the buyer", () => {
+  it("gives the seller the full listing minus royalties and adds 5 ADA for the buyer", () => {
     const intent = buyIntent([listing()], 0n, "addr_royalty");
     expect(intent.payouts.find((p) => p.label === "Seller")?.lovelace).toBe("200000000");
     expect(intent.payouts.find((p) => p.label === "Aggro service fee")?.lovelace).toBe(
@@ -192,4 +196,24 @@ describe("USD from ADA", () => {
     expect(formatUsdHint("0", 0.5)).toBeNull();
     expect(formatUsdHint("42000000", 0)).toBeNull();
   });
+});
+
+
+describe("loyalty fee snapshots", () => {
+  const quote = (patch: Partial<FeeQuote> = {}): FeeQuote => ({ id: "quote", programId: "program", network: "mainnet", releaseId: "release", changeAddress: SERVICE_ADDRESS, action: "list", assetCount: 1, confirmedCount: 100, tier: 1, serviceLovelace: "4000000", expiresAt: new Date(Date.now() + 60_000).toISOString(), expiresAtSlot: "9999999999", identityVerified: true, ...patch });
+  it.each([[0,0,5,25],[99,0,5,25],[100,1,4,20],[199,1,4,20],[200,2,3,15],[299,2,3,15],[300,3,2,10],[1000,3,2,10]])("uses confirmed boundary %s", (count,tier,single,batch) => {
+    expect(loyaltyTier(count)).toBe(tier);
+    expect(aggroServiceFee(1,count)).toBe(BigInt(single) * 1_000_000n);
+    expect(aggroServiceFee(2,count)).toBe(BigInt(batch) * 1_000_000n);
+    expect(aggroServiceFee(10,count)).toBe(BigInt(batch) * 1_000_000n);
+  });
+  it.each([-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("rejects invalid confirmed count %s", count => expect(() => aggroServiceFee(1,count)).toThrow(/count/));
+  it.each([0, -1, 1.5, 11, NaN])("rejects invalid asset count %s", count => expect(() => aggroServiceFee(count)).toThrow(/assets/));
+  it("applies the quoted amount to the existing confirmation line", () => {
+    const intent = applyFeeQuote(listIntent([{ priceLovelace: "10000000", name: "x" }]), quote());
+    expect(intent.payouts.find(row => row.label === "Aggro service fee")?.lovelace).toBe("4000000");
+    expect(intent.feeQuote.tier).toBe(1);
+  });
+  it.each([{ assetCount: 2 },{ tier: 2 },{ serviceLovelace: "2000000" },{ expiresAt: "invalid" },{ expiresAt: "2000-01-01T00:00:00Z" },{ expiresAtSlot: "0" },{ identityVerified: false }])("rejects invalid snapshot %j", patch => expect(() => feeQuoteServiceFee(quote(patch), { assetCount: 1 })).toThrow());
+  it.each(["network", "releaseId", "changeAddress", "action"] as const)("binds %s", key => expect(() => feeQuoteServiceFee(quote(), { assetCount: 1, [key]: "different" })).toThrow(/differs/));
 });

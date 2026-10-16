@@ -7,6 +7,7 @@ import (
 	"context"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"math/big"
 )
@@ -90,6 +91,9 @@ type Intent struct {
 	Payouts      []Payout `json:"payouts"`
 	Notes        []string `json:"notes"`
 	Build        *Build   `json:"build"`
+	// Display/build metadata only. The persisted quote identified by FeeQuoteID
+	// remains authoritative; client-supplied tier or count never grants a fee.
+	FeeQuote any `json:"feeQuote,omitempty"`
 }
 type Wallet struct {
 	ChangeAddress string   `json:"changeAddress"`
@@ -97,11 +101,12 @@ type Wallet struct {
 	StakeAddress  *string  `json:"stakeAddress,omitempty"`
 }
 type Request struct {
-	CBOR      string `json:"cbor"`
-	Intent    Intent `json:"intent"`
-	Wallet    Wallet `json:"wallet"`
-	BodyHash  string `json:"bodyHash,omitempty"`
-	Witnesses string `json:"witnesses,omitempty"`
+	FeeQuoteID string `json:"feeQuoteId,omitempty"`
+	CBOR       string `json:"cbor"`
+	Intent     Intent `json:"intent"`
+	Wallet     Wallet `json:"wallet"`
+	BodyHash   string `json:"bodyHash,omitempty"`
+	Witnesses  string `json:"witnesses,omitempty"`
 }
 type Confirmation struct {
 	Service    string `json:"serviceLovelace"`
@@ -130,6 +135,9 @@ type Service struct {
 	Provider Provider
 	Release  *config.Release
 	Network  string
+	// Production endpoints always provide Loyalty. Nil is reserved for isolated
+	// transaction-library fixtures which exercise base pricing without a database.
+	Loyalty *loyalty.Service
 }
 
 // A provider call may have reached the node even if its response is lost. The

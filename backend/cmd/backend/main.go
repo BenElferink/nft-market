@@ -32,7 +32,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT")
+		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -93,6 +93,14 @@ func run() error {
 		return err
 	}
 	switch command {
+	case "loyalty-activate", "loyalty-rewind":
+		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		result, err := activateLoyalty(checkCtx, db, engine, os.Args[2:], command == "loyalty-rewind")
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	case "replay-check":
 		if len(os.Args) != 3 {
 			return errors.New("replay-check requires a minimum coverage slot")

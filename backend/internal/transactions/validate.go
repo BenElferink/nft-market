@@ -29,6 +29,7 @@ type check struct {
 	usedOutputs    map[int]bool
 	summary        amounts
 	protocol       provider.Protocol
+	serviceAmount  *big.Int
 }
 
 func paymentKey(raw, network string) (string, error) {
@@ -105,8 +106,8 @@ func tag(out common.TransactionOutput) (string, int64, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	if i == 1 && len(f) == 0 {
-		return "surplus", 5, true
+	if i == 2 && len(f) == 0 {
+		return "transaction-service", 5, true
 	}
 	parsed, err := cardano.DecodePayTag(v)
 	if err != nil {
@@ -280,6 +281,23 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if t.TTL() <= uint64(tip) || t.TTL() > uint64(tip+420) || t.ValidityIntervalStart() > uint64(tip+30) || t.TTL()-t.ValidityIntervalStart() > 420 {
 		return result, errors.New("transaction validity interval is expired or unbounded")
 	}
+	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+		quote, err := s.feeQuote(ctx, r, registryOperation, "", t.TTL())
+		if err != nil {
+			return result, err
+		}
+		c.serviceAmount, err = positive(quote.ServiceLovelace)
+		if err != nil {
+			return result, errors.New("invalid authoritative service quote")
+		}
+		payer, err := paymentKey(r.Wallet.ChangeAddress, s.Network)
+		if err != nil {
+			return result, err
+		}
+		if err = c.requireSigner(payer); err != nil {
+			return result, err
+		}
+	}
 	p, err := s.Provider.Protocol(ctx)
 	if err != nil {
 		return result, err
@@ -404,6 +422,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	}
 	if _, err = s.Provider.Evaluate(ctx, r.CBOR); err != nil {
 		return result, errors.New("transaction evaluation failed")
+	}
+	if _, err = s.feeQuote(ctx, r, registryOperation, tx.Hash, t.TTL()); err != nil {
+		return result, err
 	}
 	keys := []string{}
 	for key := range c.required {
@@ -577,6 +598,17 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	}
 	if len(signed)/2 > int(protocol.MaxTxSize) {
 		return "", errors.New("signed transaction exceeds the protocol size limit")
+	}
+	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+		quote, err := s.feeQuote(ctx, r, registryOperation, tx.Hash, tx.Ledger.TTL())
+		if err != nil {
+			return "", err
+		}
+		// This durable write follows every signature/body check and precedes the
+		// first possible dispatch. A provider timeout never erases attribution.
+		if err = s.Loyalty.RecordCandidate(ctx, quote, tx.Hash); err != nil {
+			return "", err
+		}
 	}
 	hash, err := s.Provider.Submit(ctx, signed)
 	if err != nil {

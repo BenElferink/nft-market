@@ -2,13 +2,14 @@ import {
   Address, Assets, Data, InlineDatum, KeyHash, Mint, Script, ScriptRef, ScriptHash, Transaction, TransactionHash,
   TransactionInput, TxOut, type UTxO,
 } from "@evolution-sdk/evolution";
-import { SERVICE_ADDRESS, TX_SERVICE_FEE } from "@aggro/types";
+import { SERVICE_ADDRESS } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
+import { aggroServiceFee, feeQuoteServiceFee, type FeeQuote } from "./fees.ts";
 import type { NetworkId } from "./network.ts";
 import { finishTransaction, loadWalletUtxos, type BuildWallet, type BuiltTx } from "./build-tx.ts";
 import { hexToBytes, bytesToHex } from "./hex.ts";
-import { parseRegistryDatum, registryDatum, payTag, PayRole, REGISTRY_THREAD_NAME, type RegistryDatumFields } from "./plutus-data.ts";
-import { addressFromPaymentStake, aggroScripts, paymentKeyHashHex, registrySeed, stakeKeyHex } from "./scripts.ts";
+import { parseRegistryDatum, registryDatum, serviceTag, REGISTRY_THREAD_NAME, type RegistryDatumFields } from "./plutus-data.ts";
+import { addressFromPaymentStake, aggroScripts, contractRelease, paymentKeyHashHex, registrySeed, stakeKeyHex } from "./scripts.ts";
 
 export { REGISTRY_THREAD_NAME };
 export type RegistryOutputReference = { txHash: string; index: number };
@@ -111,11 +112,16 @@ function assertCreatedRecord(tx: Transaction.Transaction, registryAddress: strin
 /** Builds unsigned operator transactions. This never signs or submits. */
 export async function buildUnsignedRegistryTx(opts: {
   operation: RegistryBuildAction;
+  feeQuote?: FeeQuote;
   network: NetworkId;
   wallet: BuildWallet;
   client: ChainClient;
 }): Promise<BuiltTx> {
-  const { operation, network, wallet, client } = opts;
+  const { operation, network, client } = opts;
+  const wallet: BuildWallet = { ...opts.wallet, feeQuote: opts.feeQuote, expectedServiceLovelace: undefined };
+  const fee = opts.feeQuote ? feeQuoteServiceFee(opts.feeQuote, { assetCount: 1, network, releaseId: contractRelease(network).id, changeAddress: wallet.changeAddress, action: operation.action }) : aggroServiceFee(1);
+  if (operation.action !== "initialize") wallet.expectedServiceLovelace = fee;
+  if (operation.action === "initialize" && opts.feeQuote) throw new Error("Registry initialization is exempt from service fees.");
   const scripts = aggroScripts(network);
   const registryPolicy = ScriptHash.toHex(ScriptHash.fromScript(scripts.registry));
   const serviceKey = paymentKeyHashHex(SERVICE_ADDRESS);
@@ -198,13 +204,14 @@ export async function buildUnsignedRegistryTx(opts: {
     signerAvailable(wallet, signer);
   }
 
-  const ref = inputRef(input);
   builder = builder.collectFrom({ inputs: [input], redeemer, label: `registry-${operation.action}` })
     .addSigner({ keyHash: KeyHash.fromHex(signer) })
     .payToAddress({ address: input.address, assets: input.assets, datum: inline(nextDatum), script: input.scriptRef, autoMinUtxo: false })
-    .payToAddress({ address: Address.fromBech32(serviceAddress(network)), assets: Assets.fromLovelace(TX_SERVICE_FEE), datum: inline(payTag(ref.txHash, ref.index, PayRole.Service)), autoMinUtxo: false });
+    .payToAddress({ address: Address.fromBech32(serviceAddress(network)), assets: Assets.fromLovelace(fee), datum: inline(serviceTag()), autoMinUtxo: false });
   return finishTransaction(client, builder, wallet, available, (tx) => {
     exactContinuation(tx, input, nextDatum);
+    const service = tx.body.outputs.filter(output => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
+    if (service.length !== 1 || Address.toBech32(service[0]!.address) !== serviceAddress(network) || Assets.lovelaceOf(service[0]!.assets) !== fee) throw new Error("Finished transaction changed the quoted service fee.");
     if (createdDatum) assertCreatedRecord(tx, scripts.registryAddress, registryPolicy, policyId, createdDatum);
   });
 }

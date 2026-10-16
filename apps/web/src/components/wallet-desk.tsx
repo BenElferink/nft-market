@@ -1,5 +1,6 @@
 "use client";
 
+import { LoyaltyFees } from "@/components/loyalty-fees";
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -177,6 +178,7 @@ export function WalletDesk({
       <p className="break-all font-mono text-xs text-muted" title={address}>
         {address}
       </p>
+      {ownPage && deskChain === "cardano" ? <LoyaltyFees /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="seg">
           <button

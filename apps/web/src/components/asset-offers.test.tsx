@@ -1,3 +1,6 @@
+import { beforeEach } from "vitest";
+import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
+beforeEach(mockBaseLoyalty);
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AssetOffers } from "./asset-offers";
@@ -70,12 +73,12 @@ describe("AssetOffers", () => {
     renderOffers();
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm offer");
     expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Offer on Alpha");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳12");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳15");
   });
 
   it("lets the connected holder accept or reject, and hides the bid form", async () => {
@@ -92,7 +95,7 @@ describe("AssetOffers", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳66.5");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳6");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳7");
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     await waitFor(() => expect(screen.queryByTestId("tx-confirm-drawer")).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Reject" }));
@@ -142,7 +145,7 @@ describe("AssetOffers", () => {
     expect(offerBtn).toBeEnabled();
     expect(screen.queryByTestId("offer-disabled-reason")).not.toBeInTheDocument();
     fireEvent.click(offerBtn);
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Offer on Alpha");
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/only this nft can fill the bid/i);
   });

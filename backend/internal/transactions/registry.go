@@ -21,15 +21,16 @@ type RegistryOperation struct {
 	Predecessor *cardano.Ref `json:"predecessor,omitempty"`
 }
 type RegistryRequest struct {
-	CBOR      string            `json:"cbor"`
-	BodyHash  string            `json:"bodyHash,omitempty"`
-	Witnesses string            `json:"witnesses,omitempty"`
-	Wallet    Wallet            `json:"wallet"`
-	Operation RegistryOperation `json:"operation"`
+	FeeQuoteID string            `json:"feeQuoteId,omitempty"`
+	CBOR       string            `json:"cbor"`
+	BodyHash   string            `json:"bodyHash,omitempty"`
+	Witnesses  string            `json:"witnesses,omitempty"`
+	Wallet     Wallet            `json:"wallet"`
+	Operation  RegistryOperation `json:"operation"`
 }
 
 func (r RegistryRequest) transaction() Request {
-	return Request{CBOR: r.CBOR, BodyHash: r.BodyHash, Witnesses: r.Witnesses, Wallet: r.Wallet}
+	return Request{FeeQuoteID: r.FeeQuoteID, CBOR: r.CBOR, BodyHash: r.BodyHash, Witnesses: r.Witnesses, Wallet: r.Wallet}
 }
 func (s Service) ValidateRegistry(ctx context.Context, r RegistryRequest) (Validation, error) {
 	return s.validate(ctx, r.transaction(), &r.Operation)
@@ -227,10 +228,9 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 		if err != nil {
 			return err
 		}
-		if err = c.tagged(input, 5, release.ServiceAddress, twoADA, map[string]*big.Int{}); err != nil {
+		if err = c.transactionService(serviceFee(1)); err != nil {
 			return err
 		}
-		c.summary.Service.Set(twoADA)
 	}
 	if mintedName != "" {
 		expectedMint[policy+mintedName] = big.NewInt(1)

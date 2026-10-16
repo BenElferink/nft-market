@@ -39,5 +39,9 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  recoverTransaction(input: RequestOptions & { path: operations["recoverTransaction"]["parameters"]["path"]; body: operations["recoverTransaction"]["requestBody"]["content"]["application/json"] }) { return transport<operations["recoverTransaction"]["responses"][200]["content"]["application/json"]>("POST", "/chain/transactions/{hash}/recovery", input); },
  sitemapRanges(input: RequestOptions & {  } = {}) { return transport<operations["sitemapRanges"]["responses"][200]["content"]["application/json"]>("GET", "/sitemap/ranges", input); },
  sitemapPage(input: RequestOptions & { query: operations["sitemapPage"]["parameters"]["query"] }) { return transport<operations["sitemapPage"]["responses"][200]["content"]["application/json"]>("GET", "/sitemap/page", input); },
+ loyaltyChallenge(input: RequestOptions & { body: operations["loyaltyChallenge"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyChallenge"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/challenge", input); },
+ loyaltyVerify(input: RequestOptions & { body: operations["loyaltyVerify"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyVerify"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/verify", input); },
+ loyaltySummary(input: RequestOptions & { body: operations["loyaltySummary"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltySummary"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/summary", input); },
+ loyaltyQuote(input: RequestOptions & { body: operations["loyaltyQuote"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyQuote"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/quote", input); },
  };
 }

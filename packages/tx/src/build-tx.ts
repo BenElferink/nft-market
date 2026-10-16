@@ -22,7 +22,7 @@ import type {
   Venue,
 } from "@aggro/types";
 import { SERVICE_ADDRESS, TX_SERVICE_FEE, NFT_OUTPUT_LOVELACE, VENUE_LABEL, BULK_TX_ASSET_CAP, venueCan } from "@aggro/types";
-import { aggroServiceFee, royaltyAmount, sellerProceeds } from "./fees.ts";
+import { aggroServiceFee, feeQuoteServiceFee, type FeeQuote, royaltyAmount, sellerProceeds } from "./fees.ts";
 import { type ChainClient } from "./evolution.ts";
 import { splitUnit } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
@@ -35,11 +35,13 @@ import {
   parseBidDatum,
   parseRegistryDatum,
   payTag,
+  serviceTag,
   type BidDatumFields,
 } from "./plutus-data.ts";
 import {
   addressFromPaymentStake,
   aggroScripts,
+  contractRelease,
   paymentKeyHashHex,
   stakeKeyHex,
   type AggroScripts,
@@ -53,6 +55,9 @@ import {
 
 export type BuildWallet = {
   changeAddress: string;
+  feeQuote?: FeeQuote;
+  /** Internal builder expectation, overwritten from the operation before construction. */
+  expectedServiceLovelace?: bigint;
   addresses?: string[];
   stakeAddress?: string | null;
 };
@@ -328,12 +333,18 @@ export async function finishTransaction(
   check?: (tx: Transaction.Transaction) => void,
 ): Promise<BuiltTx> {
   const now = client.getCurrentTime ? await client.getCurrentTime() : BigInt(Date.now());
-  const built = await builder.setValidity({ from: now - 60_000n, to: now + 300_000n }).build({
+  const quoteExpiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
+  const to = quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n;
+  if (to <= now) fail("Fee quote has expired; refresh before signing.");
+  const payerKey = wallet.feeQuote ? paymentKeyHashHex(wallet.changeAddress) : undefined;
+  if (payerKey) builder = builder.addSigner({ keyHash: KeyHash.fromHex(payerKey) });
+  const built = await builder.setValidity({ from: now - 60_000n, to }).build({
     changeAddress: addr(wallet.changeAddress),
     availableUtxos: available,
     autoMinUtxo: false,
   });
   const tx = await built.toTransaction();
+  if (payerKey && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === payerKey)) fail("Finished transaction is missing the quoted payer's required signer.");
   const protocol = await client.getProtocolParameters();
   if (protocol.coinsPerUtxoByte <= 0n) fail("Protocol minimum UTxO cost is unavailable.");
   for (const output of tx.body.outputs) {
@@ -344,6 +355,8 @@ export async function finishTransaction(
     }
   }
   if (tx.body.ttl == null) fail("Transaction validity interval is missing.");
+  if (wallet.feeQuote && tx.body.ttl > BigInt(wallet.feeQuote.expiresAtSlot)) fail("Transaction validity exceeds the fee quote expiry slot.");
+  if (wallet.expectedServiceLovelace !== undefined && serviceTotal(tx) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
   check?.(tx);
   return {
     cbor: Transaction.toCBORHex(tx),
@@ -379,34 +392,24 @@ function assertExactOutputs(tx: Transaction.Transaction, expected: Array<{ datum
 }
 
 function serviceTotal(tx: Transaction.Transaction): bigint {
-  return tx.body.outputs.filter((output) => {
-    if (output.address.paymentCredential._tag !== "KeyHash" || KeyHash.toHex(output.address.paymentCredential) !== paymentKeyHashHex(SERVICE_ADDRESS) || output.datumOption?._tag !== "InlineDatum") return false;
-    const data = output.datumOption.data;
-    if (!(data instanceof Data.Constr)) return false;
-    if (data.index === 1n && data.fields.length === 0) return true;
-    const role = data.fields[1];
-    return data.index === 0n && role instanceof Data.Constr && role.index === BigInt(PayRole.Service);
-  })
-    .reduce((total, output) => total + Assets.lovelaceOf(output.assets), 0n);
+  const outputs = tx.body.outputs.filter((output) => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
+  if (outputs.length !== 1 || outputs[0]!.address.paymentCredential._tag !== "KeyHash" || KeyHash.toHex(outputs[0]!.address.paymentCredential) !== paymentKeyHashHex(SERVICE_ADDRESS)) fail("Transaction requires exactly one service output at the configured service key.");
+  return Assets.lovelaceOf(outputs[0]!.assets);
+}
+
+function builderFee(wallet: BuildWallet, assetCount = 1): bigint {
+  return wallet.feeQuote ? feeQuoteServiceFee(wallet.feeQuote, { assetCount, changeAddress: wallet.changeAddress }) : aggroServiceFee(assetCount);
 }
 
 function payService(
   builder: ReturnType<QueryClient["newTx"]>,
   lovelace: bigint,
-  spent: UTxO.UTxO[] = [],
   network: NetworkId = "mainnet",
 ) {
-  const recipient = payKey(paymentKeyHashHex(SERVICE_ADDRESS), stakeKeyHex(SERVICE_ADDRESS), network);
-  const tagged = BigInt(spent.length) * TX_SERVICE_FEE;
-  if (lovelace < tagged) fail("Service fee does not cover every spent Aggro script.");
-  for (const utxo of spent) {
-    builder = builder.payToAddress({ address: recipient, assets: Assets.fromLovelace(TX_SERVICE_FEE), datum: tagDatum(utxo, PayRole.Service), autoMinUtxo: false });
-  }
-  if (lovelace === tagged) return builder;
   return builder.payToAddress({
-    address: recipient,
-    assets: Assets.fromLovelace(lovelace - tagged),
-    datum: inlineDatum(new Data.Constr({ index: 1n, fields: [] })),
+    address: payKey(paymentKeyHashHex(SERVICE_ADDRESS), stakeKeyHex(SERVICE_ADDRESS), network),
+    assets: Assets.fromLovelace(lovelace),
+    datum: inlineDatum(serviceTag()),
     autoMinUtxo: false,
   });
 }
@@ -453,9 +456,9 @@ async function buildList(
       autoMinUtxo: true,
     });
   }
-  builder = payService(builder, aggroServiceFee(items.length), [], scripts.network);
+  builder = payService(builder, builderFee(wallet, items.length), scripts.network);
   return finishTransaction(client, builder, wallet, available, (tx) => {
-    assertShownAmount("service fee", serviceTotal(tx), aggroServiceFee(items.length));
+    assertShownAmount("service fee", serviceTotal(tx), builderFee(wallet, items.length));
   });
 }
 
@@ -469,7 +472,6 @@ async function buildBuy(
 ): Promise<BuiltTx> {
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Buy needs 1–${BULK_TX_ASSET_CAP} listings.`);
   if (new Set(listings.map((listing) => `${listing.asset.policyId}${listing.asset.assetName}`)).size !== listings.length) fail("Each purchased unit must be unique. Split purchases of the same unit into separate transactions.");
-  const feeInputs: UTxO.UTxO[] = [];
   const exact: Array<{ datum: Data.Data; lovelace: bigint }> = [];
   let builder = client.newTx();
   const buyerBech = wallet.changeAddress;
@@ -494,7 +496,6 @@ async function buildBuy(
     if (onChainQty <= 0n) fail("Cannot buy a burned asset.");
     if (onChainQty !== quantity) fail("The listing quantity does not match the UTxO.");
     if (listing.venue === "aggro") {
-      feeInputs.push(utxo);
       const registry = await loadRegistry(client, scripts, fields.policyId);
       if (registry.bps > (fields.maxRoyaltyBps ?? 0n)) fail("Royalty exceeds the seller-authorized ceiling.");
       const sellerGets = sellerProceeds(fields.price, registry.bps);
@@ -560,7 +561,7 @@ async function buildBuy(
       sellerPaid += fields.price;
     }
   }
-  builder = payService(builder, aggroServiceFee(listings.length), feeInputs, scripts.network);
+  builder = payService(builder, builderFee(wallet, listings.length), scripts.network);
   return finishTransaction(client, builder, wallet, available.filter((utxo) => !listings.some((listing) => utxoHasUnit(utxo, listing.asset.unit))), (tx) => {
     assertExactOutputs(tx, exact);
     assertShownBuy(intent, sellerPaid, royaltyPaid, serviceTotal(tx));
@@ -578,13 +579,11 @@ async function buildUnlist(
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Unlist needs 1–${BULK_TX_ASSET_CAP} listings.`);
   let builder = client.newTx();
   const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
-  const feeInputs: UTxO.UTxO[] = [];
   for (const listing of listings) {
     if (!venueCan(listing.venue, "unlist")) fail("This venue has no verified mainnet spending profile.");
     const utxo = await fetchUtxo(client, listing.utxo);
     const fields = listingFieldsFrom(utxo, listing);
     if (listing.venue === "aggro") {
-      feeInputs.push(utxo);
       builder = builder.attachScript({ script: scripts.ask }).collectFrom({
         inputs: [utxo],
         redeemer: askRedeemer.cancel(),
@@ -613,8 +612,8 @@ async function buildUnlist(
         autoMinUtxo: true,
       });
   }
-  if (feeInputs.length) {
-    builder = payService(builder, aggroServiceFee(listings.length), feeInputs, scripts.network);
+  if (listings.some(listing => listing.venue === "aggro")) {
+    builder = payService(builder, builderFee(wallet, listings.length), scripts.network);
   }
   return finishTransaction(client, builder, wallet, available);
 }
@@ -660,8 +659,7 @@ async function buildUpdatePrice(
           }),
         ),
       }),
-    TX_SERVICE_FEE,
-    [utxo],
+    builderFee(wallet),
     scripts.network,
   );
   return finishTransaction(client, builder, wallet, available);
@@ -707,8 +705,7 @@ async function buildOffer(
       ),
       autoMinUtxo: false,
     }),
-    TX_SERVICE_FEE,
-    [],
+    builderFee(wallet),
     scripts.network,
   );
   return finishTransaction(client, builder, wallet, available);
@@ -740,8 +737,7 @@ async function buildCancelOffer(
         datum: tagDatum(utxo, PayRole.Refund),
         autoMinUtxo: false,
       }),
-    TX_SERVICE_FEE,
-    [utxo],
+    builderFee(wallet),
     scripts.network,
   );
   return finishTransaction(client, builder, wallet, available);
@@ -783,7 +779,6 @@ async function buildAcceptOffer(
   const registry = await loadRegistry(client, scripts, fields.policyId);
   const holderGets = sellerProceeds(fields.amount, registry.bps);
   const royalty = royaltyAmount(fields.amount, registry.bps);
-  const feeInputs = [bidUtxo];
   let builder = client
     .newTx()
     .attachScript({ script: scripts.bid })
@@ -796,7 +791,6 @@ async function buildAcceptOffer(
     requireAggro(listing.venue, "Accept offer");
     nftUtxo = await fetchUtxo(client, listing.utxo);
     const ask = askFieldsFrom(nftUtxo, listing);
-    feeInputs.push(nftUtxo);
     if (ask.policyId !== fields.policyId || (fields.kind === "asset" && ask.assetName !== fields.assetName)) fail("Ask does not match this bid.");
     assetName = ask.assetName;
     ownerVkh = ask.sellerVkh;
@@ -855,7 +849,7 @@ async function buildAcceptOffer(
       datum: tagDatum(bidUtxo, PayRole.Royalty),
     });
   }
-  builder = payService(builder, BigInt(feeInputs.length) * TX_SERVICE_FEE, feeInputs, scripts.network);
+  builder = payService(builder, builderFee(wallet), scripts.network);
   return finishTransaction(client, builder, wallet, available.filter((utxo) => utxoId(utxo) === utxoId(nftUtxo) || !Assets.getUnits(utxo.assets).some((unit) => unit !== "lovelace" && unit.slice(0, 56) === nft.policyId)), (tx) => {
     assertExactOutputs(tx, [
       { datum: payTag(spentRef(bidUtxo).txHash, Number(bidUtxo.index), PayRole.Owner), lovelace: holderGets },
@@ -927,8 +921,7 @@ async function buildMigrate(
         ),
         autoMinUtxo: true,
       }),
-    TX_SERVICE_FEE,
-    [],
+    builderFee(wallet),
     scripts.network,
   );
   return finishTransaction(client, builder, wallet, available);
@@ -948,13 +941,11 @@ async function buildRejectOffer(
   if (fields.kind === "collection") {
     fail("Collection offers cannot be rejected. Cancel is the offeror's action.");
   }
-  const feeInputs = [bidUtxo];
   let builder = client.newTx().attachScript({ script: scripts.bid });
   if (listing) {
     requireAggro(listing.venue, "Reject offer");
     const askUtxo = await fetchUtxo(client, listing.utxo);
     const ask = askFieldsFrom(askUtxo, listing);
-    feeInputs.push(askUtxo);
     if (ask.policyId !== fields.policyId || ask.assetName !== fields.assetName) fail("Ask does not match this bid.");
     requireSolePolicyNft(askUtxo, fields.policyId, fields.assetName);
     builder = builder
@@ -1001,8 +992,7 @@ async function buildRejectOffer(
         datum: tagDatum(bidUtxo, PayRole.Refund),
         autoMinUtxo: false,
       }),
-    BigInt(feeInputs.length) * TX_SERVICE_FEE,
-    feeInputs,
+    builderFee(wallet),
     scripts.network,
   );
   return finishTransaction(client, builder, wallet, available);
@@ -1015,6 +1005,12 @@ export async function buildUnsignedTx(opts: {
   client: QueryClient;
 }): Promise<BuiltTx> {
   const spec = specFromIntent(opts.intent);
+  const feeQuote = (opts.intent as TxIntent & { feeQuote?: FeeQuote }).feeQuote;
+  const count = spec.action === "list" ? spec.items.length : spec.action === "buy" || spec.action === "unlist" ? spec.listings.length : 1;
+  if (feeQuote) {
+    feeQuoteServiceFee(feeQuote, { assetCount: count, action: spec.action, network: opts.network, changeAddress: opts.wallet.changeAddress, releaseId: contractRelease(opts.network).id });
+  }
+  opts = { ...opts, wallet: { ...opts.wallet, feeQuote, expectedServiceLovelace: opts.intent.aggroService ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : undefined } };
   if (addr(opts.wallet.changeAddress).networkId !== (opts.network === "mainnet" ? 1 : 0)) fail("Wallet and application belong to different networks.");
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
@@ -425,6 +426,8 @@ const HistoryPullBytes = 8000000
 // Preserve the provider-capacity/fairness bound for both history sources.
 const discoveryUnits = 48
 
+var errHistoryRollback = errors.New("unexpected chain rollback; operator review required")
+
 type historyBlockStream interface {
 	CallSized(context.Context, string, any) (store.Document, int, error)
 }
@@ -463,7 +466,7 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 			if !sawForward && ((r["point"] == "origin" && height < 0) || (store.Number(p, "slot") == slot && store.String(p, "id") == hash && height >= 0)) {
 				continue
 			}
-			return historyPull{}, errors.New("unexpected chain rollback; operator review required")
+			return historyPull{}, errHistoryRollback
 		}
 		if store.String(r, "direction") != "forward" {
 			return historyPull{}, errors.New("invalid chain direction")
@@ -521,7 +524,16 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 	return historyPull{blocks: blocks, atTip: atTip, stableThrough: stableThrough, stop: stop, bytes: bufferedBytes}, nil
 }
 
-func (e *Engine) discover(ctx context.Context, j *queue.Job) error {
+func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
+	defer func() {
+		if errors.Is(resultErr, loyalty.ErrChainRegression) || errors.Is(resultErr, errHistoryRollback) {
+			suspensionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := loyalty.Suspend(suspensionCtx, e.DB, e.Provider.Config.Public.Network); err != nil {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}
+	}()
 	var height, slot int64
 	var hash string
 	height = -1

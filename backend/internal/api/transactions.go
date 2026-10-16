@@ -1,12 +1,26 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
 	"net/http"
 	"regexp"
 )
+
+// Cached quotes cannot outlive an undetected stable-prefix rollback. Reprove
+// the exact history point on each production validation/submission request.
+func (s *Server) verifyFeeAccounting(ctx context.Context) error {
+	if s.Engine == nil {
+		return unavailable("Stable fee accounting verification is unavailable.")
+	}
+	if _, err := s.Engine.HistoryPoint(ctx); err != nil {
+		return unavailable("Stable fee accounting verification is unavailable.")
+	}
+	return nil
+}
 
 func submissionResponse(hash string, err error) (any, error) {
 	var pending *transactions.PendingSubmissionError
@@ -44,7 +58,10 @@ func (s *Server) validateTransaction(r *http.Request) (any, error) {
 	if !initialized {
 		return nil, unavailable("Aggro trading is unavailable until its registry is initialized.")
 	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
+	if err := s.verifyFeeAccounting(r.Context()); err != nil {
+		return nil, err
+	}
+	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: &loyalty.Service{DB: s.DB}}
 	result, err := service.Validate(r.Context(), body)
 	if err != nil {
 		return nil, transactionError(err)
@@ -66,7 +83,10 @@ func (s *Server) submitTransaction(r *http.Request) (any, error) {
 	if !initialized {
 		return nil, unavailable("Aggro trading is unavailable until its registry is initialized.")
 	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
+	if err := s.verifyFeeAccounting(r.Context()); err != nil {
+		return nil, err
+	}
+	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: &loyalty.Service{DB: s.DB}}
 	hash, err := service.Submit(r.Context(), body)
 	return submissionResponse(hash, err)
 }
@@ -82,7 +102,12 @@ func (s *Server) validateRegistry(r *http.Request) (any, error) {
 	if err := s.verify(r.Context()); err != nil {
 		return nil, err
 	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
+	if body.Operation.Action != "initialize" {
+		if err := s.verifyFeeAccounting(r.Context()); err != nil {
+			return nil, err
+		}
+	}
+	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: &loyalty.Service{DB: s.DB}}
 	result, err := service.ValidateRegistry(r.Context(), body)
 	if err != nil {
 		return nil, transactionError(err)
@@ -97,7 +122,12 @@ func (s *Server) submitRegistry(r *http.Request) (any, error) {
 	if err := s.verify(r.Context()); err != nil {
 		return nil, err
 	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
+	if body.Operation.Action != "initialize" {
+		if err := s.verifyFeeAccounting(r.Context()); err != nil {
+			return nil, err
+		}
+	}
+	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network, Loyalty: &loyalty.Service{DB: s.DB}}
 	hash, err := service.SubmitRegistry(r.Context(), body)
 	return submissionResponse(hash, err)
 }

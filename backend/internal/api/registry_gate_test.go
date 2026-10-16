@@ -79,8 +79,11 @@ func TestInitializedRegistryGateIsSharedByConfigOwnershipAndTransactions(t *test
 			if ownerResponse.Code != ownerStatus {
 				t.Fatalf("owner gate status=%d want=%d body=%s", ownerResponse.Code, ownerStatus, ownerResponse.Body.String())
 			}
-			// Invalid transaction bytes ensure a valid gate continues to validation;
-			// all unavailable gates stop before any submission/evaluation RPC.
+			// A valid registry gate still needs independent stable fee accounting.
+			// This fixture has no history engine, so no submission/evaluation occurs.
+			if mode == "valid" {
+				transactionStatus = 503
+			}
 			for _, operation := range []string{"validate", "submit"} {
 				body := transactions.Request{CBOR: "00", Intent: transactions.Intent{Chain: "cardano"}}
 				r := httptest.NewRequest("POST", "https://api.aggro.pro/transactions/"+operation, bytes.NewReader(store.JSON(body)))

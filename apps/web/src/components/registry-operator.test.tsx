@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { Validation } from "@aggro/api";
 import { SERVICE_ADDRESS } from "@aggro/types";
 
-const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn(), status: vi.fn() }));
+const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn(), status: vi.fn(), quote: vi.fn() }));
 vi.mock("@/lib/browser-tx", () => ({ buildBrowserRegistryTransaction: mocks.build }));
-vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate, transactionStatus: mocks.status } }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate, transactionStatus: mocks.status, loyaltyQuote: mocks.quote } }));
 vi.mock("@/lib/site", () => ({ pageMetadata: vi.fn(async () => ({ title: "Registry operator" })) }));
 
 import { rememberPending } from "@/lib/pending-transaction";
@@ -25,8 +25,9 @@ function fill(label: string, value: string) { fireEvent.change(screen.getByLabel
 function build() { fireEvent.click(screen.getByRole("button", { name: "Build unsigned transaction" })); }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.quote.mockResolvedValue({id:"quote-registry",serviceLovelace:"5000000"});
   mocks.build.mockResolvedValue({ cbor: "aabb", hash });
-  mocks.validate.mockImplementation(async ({ body }) => validation(body.operation.action === "initialize" ? "0" : "2000000"));
+  mocks.validate.mockImplementation(async ({ body }) => validation(body.operation.action === "initialize" ? "0" : "5000000"));
 });
 afterEach(cleanup);
 
@@ -101,8 +102,7 @@ describe("registry operator fields and reviewed wallet actions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Registry inputs changed");
     expect(submit).not.toHaveBeenCalled();
     rerender(view(null, submit));
-    fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The wallet changed");
+    expect(screen.queryByRole("button", { name: "Review in wallet and submit" })).not.toBeInTheDocument();
     expect(submit).not.toHaveBeenCalled();
   });
 

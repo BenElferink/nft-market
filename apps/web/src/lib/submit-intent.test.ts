@@ -189,3 +189,11 @@ it("clears an undelivered expired transaction only after authenticated unspent p
  expect(sessionStorage.getItem(`aggro.pending.v1:${SERVICE_ADDRESS}`)).toBeNull();
  expect((await evaluateSubmit(f.opts)).status).toBe("ok");expect(f.signTx).toHaveBeenCalledTimes(2);
 });
+
+it("matches pending actions across requotes while distinguishing different builds",async()=>{
+ const {sameIntentAction}=await import("./submit-intent");
+ const base={kind:"list",chain:"cardano",venue:"aggro",description:"List",aggroService:true,payouts:[{label:"Aggro service fee",lovelace:"5000000"}],notes:[],build:{action:"list",items:[{unit:"aa",priceLovelace:"10000000"}]}} as TxIntent;
+ const requoted={...base,payouts:[{label:"Aggro service fee",lovelace:"4000000"}],feeQuote:{id:"new"}} as TxIntent;
+ expect(sameIntentAction(base,requoted)).toBe(true);
+ expect(sameIntentAction(base,{...requoted,build:{action:"list",items:[{unit:"bb",priceLovelace:"10000000"}]}})).toBe(false);
+});

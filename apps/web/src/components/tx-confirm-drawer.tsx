@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useFeeQuote } from "@/lib/use-fee-quote";
+import { sameIntentAction } from "@/lib/submit-intent";
+import { walletPath } from "@/lib/address";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
@@ -53,9 +57,13 @@ export function TxConfirmDrawer({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
 
+  const fee = useFeeQuote(intent, open && !networkError);
+  const reviewed = fee.intent;
+  const quoteError = fee.error;
+
   const finishPending = useCallback((entry: PendingTransaction) => {
     setPending(null);
-    if (intent && entry.kind === "market" && JSON.stringify((entry.request as { intent?: TxIntent }).intent) === JSON.stringify(intent)) {
+    if (intent && entry.kind === "market" && sameIntentAction((entry.request as { intent?: TxIntent }).intent, intent)) {
       toast.ok(`Transaction confirmed (${entry.hash}).`);
       hideIntentListings(intent);
       onClose();
@@ -63,7 +71,7 @@ export function TxConfirmDrawer({
   }, [intent, toast, onClose]);
 
   const confirm = useCallback(async () => {
-    if (!intent || attempt.current || networkError || tradingError) return;
+    if (!reviewed || attempt.current || networkError || tradingError) return;
     attempt.current = true;
     setError(null);
     setBusy(true);
@@ -74,7 +82,7 @@ export function TxConfirmDrawer({
         if (await pendingConfirmed(entry)) finishPending(entry);
         return;
       }
-      const result = await session.submitIntent(intent);
+      const result = await session.submitIntent(reviewed);
       if (result.status === "need-wallet") {
         session.openConnect({ chain: "cardano" });
         return;
@@ -87,7 +95,7 @@ export function TxConfirmDrawer({
       if (result.status === "pending") { setPending(result.message); return; }
       setPending(null);
       toast.ok(result.message);
-      hideIntentListings(intent);
+      hideIntentListings(reviewed);
       onClose();
     } catch (cause) {
       if (cause instanceof ExpiredSubmissionError) setPending(null);
@@ -96,7 +104,7 @@ export function TxConfirmDrawer({
       attempt.current = false;
       setBusy(false);
     }
-  },[intent,networkError,tradingError,session,toast,onClose,pending,finishPending]);
+  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending]);
 
   const retrySigned = async () => {
     if (attempt.current || !session.address) return;
@@ -146,16 +154,17 @@ export function TxConfirmDrawer({
       footer={
         <div className="space-y-3">
           {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><button type="button" className="btn-secondary w-full rounded-full px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button></> : null}
-          {networkError || tradingError || error ? (
+          {networkError || tradingError || error || quoteError ? (
             <p data-testid="tx-confirm-error" className="text-sm text-danger" role="alert">
-              {networkError ?? tradingError ?? error}
+              {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
+          {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);fee.refresh();}}>Refresh service fee and review again</button> : null}
           <button
             type="button"
             data-testid="tx-confirm"
             className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
-            disabled={busy || Boolean(networkError || tradingError)}
+            disabled={busy || (!pending && !reviewed) || Boolean(networkError || tradingError)}
             onClick={() => {
               void confirm();
             }}
@@ -165,7 +174,9 @@ export function TxConfirmDrawer({
         </div>
       }
     >
-      {intent ? <ConfirmBody intent={intent} /> : null}
+      {reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">Checking your current service fee…</p> : null}
+      {reviewed?.feeQuote ? <p className="mt-3 text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. This quote expires in a few minutes; an expired quote requires a fresh review.</p> : null}
+      {session.address ? <Link className="mt-3 inline-block text-sm underline" href={`${walletPath(session.stakeAddress ?? session.address)}#aggro-fees`} onClick={onClose}>Your Aggro fees and progress</Link> : null}
     </Drawer>
   );
 }

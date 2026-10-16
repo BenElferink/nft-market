@@ -2,7 +2,7 @@
 
 Plutus V3 scripts compiled with Aiken 1.1.23. The checked-in blueprint is `plutus.json`.
 
-Ask Buy requires one token-authenticated reference at the parameterized registry script. Royalty is paid to the owner's stored payment key and optional stake key. Seller, royalty, NFT, refund, owner, and service outputs each have a role and spent outref tag; one output cannot settle two script inputs or two roles. Every spent Aggro script requires its own tagged 2 ADA service output. Creation fees for new listings and bids remain an off-chain builder policy.
+Ask Buy requires one token-authenticated reference at the parameterized registry script. Royalty is paid to the owner's stored payment key and optional stake key. Seller, royalty, NFT, refund, and owner outputs each have a role and spent outref tag; one output cannot settle two script inputs or two roles. All Ask, Bid, and ordinary registry spends share exactly one transaction-wide service output carrying inline `Constr(2, [])`, paid to the configured service key with at least 2 ADA. Duplicate service markers fail, including markers at another address. Registry initialization is exempt. New-listing and bid creation fees, plus loyalty discounts above the universal minimum, remain off-chain policy.
 
 | Validator | Rules |
 | --- | --- |
@@ -14,13 +14,13 @@ The registry uses constant-size root and collection datums, with no inline publi
 
 ## On-chain schema
 
-All records below use constructor 0. An `Option` uses Aiken's `Some` constructor 0 and `None` constructor 1. `OutputReference` is constructor 0 containing transaction hash bytes and output index.
+Structured datums and spent-output tags below use constructor 0; the transaction-wide service marker uses constructor 2. An `Option` uses Aiken's `Some` constructor 0 and `None` constructor 1. `OutputReference` is constructor 0 containing transaction hash bytes and output index.
 
 - Ask datum: `[seller, policy_id, asset_name, price, stake, continuation, max_royalty_bps]`. The seller authorizes a ceiling of 0–2500 bps when listing; Buy refuses a live rate above it and Update preserves it. New listings use `None` continuation; Update uses `Some(spent_output_reference)`.
 - Bid datum: `[offeror, amount, kind, stake]`; `Asset` kind constructor 0 is `[policy_id, asset_name]`, `Collection` constructor 1 is `[policy_id]`.
 - Registry collection datum: `[policy_id, owner, royalty_bps, metadata_hash, owner_stake, next_policy]`.
 - Registry root datum: `[next_policy]`.
-- Settlement tag: `[OutputReference(transaction_hash, output_index), role]`. The nested reference is compared once per output during batched sales; all required roles remain unique. This encoding and the seven-field Ask datum are an unreleased, incompatible blueprint update; old synthetic layouts must not be used for deployment. Roles have empty fields: Seller 0, Royalty 1, Refund 2, Nft 3, Owner 4, Service 5.
+- Settlement tag: `[OutputReference(transaction_hash, output_index), role]`. The nested reference is compared once per output during batched sales; all required roles remain unique. This encoding and the seven-field Ask datum are an unreleased, incompatible blueprint update; old synthetic layouts must not be used for deployment. Roles have empty fields: Seller 0, Royalty 1, Refund 2, Nft 3, Owner 4. The old per-input Service 5 role is reserved and does not satisfy the service requirement. The distinct transaction-wide service marker is constructor 2 with no fields; it cannot also settle a seller, royalty, refund, owner, or NFT payment.
 - Registry spend redeemers: Update 0 `[royalty_bps, metadata_hash]`; Transfer 1 and Claim 2 `[new_owner, new_owner_stake]`; Append 3 `[collection]`.
 - Registry mint redeemers: Initialize 0 `[]`; Publish 1 `[collection, royalty_bps, metadata_hash, owner_stake]`. The new record takes the predecessor's previous next link; its initial owner is the service key.
 
@@ -28,7 +28,7 @@ Parameters are applied in this order: registry `(service_payment_key, seed_outpu
 
 The seed is a public `transaction-hash#output-index`, not a wallet recovery phrase. Initialization consumes it and requires the service wallet's signature; consuming a unique output makes initialization one-shot. The current builder and Go validation require that output to be held by the service payment key. Keep it unspent until initialization. Before initialization, a different output can be selected through a new release with newly applied script hashes/addresses; never silently overwrite an already frozen manifest. After initialization, changing the seed means a new contract deployment and migration of live positions. Normal trading never needs the consumed seed again. GKE, the API and external indexing can run with no release installed; Aggro trading remains unavailable until its registry is initialized.
 
-`aiken check` runs both arithmetic/helper tests and crafted Ask/Bid/registry handler contexts in `validators/validator_context.test.ak`, including malicious royalty, signer, continuation, fee reuse, same-transaction mint, duplicate publication, linked-list mutation, and refund cases. These contexts exercise validator behavior on the Plutus VM; they are not evidence of submission on mainnet, ledger-wide transaction balancing, or execution under current mainnet protocol parameters. `aiken build` regenerates the blueprint; CI must reject blueprint drift.
+`aiken check` runs both arithmetic/helper tests and crafted Ask/Bid/registry handler contexts in `validators/validator_context.test.ak`, including malicious royalty, signer, continuation, shared-service uniqueness, same-transaction mint, duplicate publication, linked-list mutation, and refund cases. These contexts exercise validator behavior on the Plutus VM; they are not evidence of submission on mainnet, ledger-wide transaction balancing, or execution under current mainnet protocol parameters. `aiken build` regenerates the blueprint; CI must reject blueprint drift.
 
 `archive/cip68.ak` is retained as historical source and is outside the compiler's validator tree and product scope. The blueprint contains only Ask, Bid, and registry entry points. Lending and floor-pool validators remain abandoned.
 
@@ -36,7 +36,7 @@ Do not copy third-party validators. Foreign venue builders must fail closed unle
 
 ## Unsigned registry operator workflow
 
-Use `buildUnsignedRegistryTx` from `@aggro/tx/registry-build`. It shares the market builder's finite TTL and live protocol minimum checks and returns `{ cbor, hash }` for wallet review; it never signs or submits. The operator wallet supplies its change address and complete connected address set. Initialize and Publish require the service payment key; Update and Transfer require the current record owner; Claim requires the service payment key and a service-owned record.
+Use `buildUnsignedRegistryTx` from `@aggro/tx/registry-build`. It shares the market builder's finite TTL, quote expiry-slot bound, and live protocol minimum checks and returns `{ cbor, hash }` for wallet review; it never signs or submits. The operator wallet supplies its change address and complete connected address set. Initialize and Publish require the service payment key; Update and Transfer require the current record owner; Claim requires the service payment key and a service-owned record.
 
 1. Choose and recheck a real unspent UTxO held by the service wallet. Apply the Aiken blueprint offline with `pnpm contracts:release --network mainnet --seed HASH#INDEX --id mainnet-v1 --output packages/contracts/releases/mainnet.json`. Review and version that immutable public manifest, install it through the GKE release record and build the storefront against the same file. There is no default production seed and no registry seed environment variable. Go and the browser verify identical applied scripts, hashes and addresses.
 2. Open `/operator/registry`, or build `operation: { action: "initialize" }`, inspect and sign through the operator wallet, and verify the resulting canonical root before publishing any collection. Initialization consumes the seed and mints only one root token.
@@ -46,3 +46,12 @@ Use `buildUnsignedRegistryTx` from `@aggro/tx/registry-build`. It shares the mar
 Registry predecessor selection should use the indexed sorted policy order plus a current on-chain outref. A publication changes that predecessor outref, and an owner's update can race with publication; refresh and rebuild after a spent-input response. The builder preserves the predecessor's value exactly, including a reference script, and checks the finished continuation and new token before returning CBOR. Registry records always use the canonical enterprise script address; `owner_stake` describes the royalty recipient and does not alter the registry address.
 
 The operator regression tests serialize and decode unsigned transactions with a provider-boundary fixture. They cover token mints, seed possession, sorted insertion, successor preservation, owner authorization, stake transfer, fee tags, TTL, and a mutated finished continuation. Actual browser construction through Go validation and mocked wallet signatures is covered by cross-language tests. Live unsigned mainnet evaluation and operator-reviewed mainnet lifecycle confirmation remain deployment checks; evaluation does not establish ledger settlement.
+
+
+## Service fee and loyalty quote boundary
+
+The off-chain base policy is 5 ADA for one asset and 25 ADA for a batch of 2–10 assets. Each 100 confirmed eligible transactions advances one tier, capped at tier 3: single-asset fees are 5/4/3/2 ADA and batch fees are 25/20/15/10 ADA. An Ask and a Bid concerning the same NFT still represent one asset and pay one service output. Pending transactions do not establish a tier.
+
+Browser intents carry the server-issued `feeQuote`, and registry construction accepts the same optional `feeQuote` input. The builder validates the quoted tier, amount, asset count, action, network, release, wallet change address and expiry. It adds the quoted change address's payment key as a ledger required signer, preserving seller or registry-owner signers when they differ. It checks that payer signer in the finished body, bounds the transaction validity interval to the quote expiry, and rejects a finished TTL after `expiresAtSlot`. Standalone library construction without a quote uses the base policy; production Go validation requires an authoritative stored quote and independently binds it to the operation and final body. A client-supplied count never authorizes a server discount. `applyFeeQuote` replaces the confirmation's single service payout before construction so review and CBOR amounts agree.
+
+Changing this service marker changes every applied script hash. Rebuild `plutus.json`, regenerate private parity fixtures, and derive a new immutable operator release before using the scripts. Existing installed manifests must never be overwritten to point at the new blueprint.

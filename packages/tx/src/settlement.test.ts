@@ -75,12 +75,12 @@ function prices(listings: Listing[]): bigint {
 }
 
 describe("fee primitives", () => {
-  it("charges 2 ADA for one asset and 10 ADA for bulk", () => {
-    expect(TX_SERVICE_FEE).toBe(2n * ADA);
-    expect(BULK_TX_SERVICE_FEE).toBe(10n * ADA);
+  it("charges 5 ADA for one asset and 25 ADA for bulk", () => {
+    expect(TX_SERVICE_FEE).toBe(5n * ADA);
+    expect(BULK_TX_SERVICE_FEE).toBe(25n * ADA);
     expect(aggroServiceFee(1)).toBe(TX_SERVICE_FEE);
     expect(aggroServiceFee(2)).toBe(BULK_TX_SERVICE_FEE);
-    expect(aggroServiceFee(10)).toBe(20n * ADA);
+    expect(aggroServiceFee(10)).toBe(25n * ADA);
     expect(saleBuyerExtra()).toBe(TX_SERVICE_FEE);
     expect(saleBuyerExtra(3)).toBe(BULK_TX_SERVICE_FEE);
   });
@@ -140,7 +140,7 @@ describe("fee primitives", () => {
 });
 
 describe("buy settlement conservation", () => {
-  it("Aggro buy: seller keeps the listing minus royalties; 2 ADA service on top", () => {
+  it("Aggro buy: seller keeps the listing minus royalties; 5 ADA service on top", () => {
     const item = listing({ priceLovelace: String(88n * ADA) });
     const intent = buyIntent([item], 500n, "addr_royalty");
     const royalty = royaltyAmount(88n * ADA, 500n);
@@ -234,7 +234,7 @@ describe("buy settlement conservation", () => {
     ).toBe(false);
   });
 
-  it("bulk Aggro buys keep one 10 ADA service output", () => {
+  it("bulk Aggro buys keep one 25 ADA service output", () => {
     const items = [
       listing({ id: "1", priceLovelace: String(88n * ADA) }),
       listing({ id: "2", name: "Delta", priceLovelace: String(126n * ADA) }),
@@ -324,7 +324,7 @@ describe("buy settlement conservation", () => {
 });
 
 describe("other intents and service outputs", () => {
-  it("list / unlist / migrate / offer charge 2 ADA on a single asset", () => {
+  it("list / unlist / migrate / offer charge 5 ADA on a single asset", () => {
     const item = listing();
     const listed = listIntent([
       { priceLovelace: item.priceLovelace, name: item.name },
@@ -357,7 +357,7 @@ describe("other intents and service outputs", () => {
     expect(sum(offered.payouts, "Seller")).toBe(35n * ADA);
   });
 
-  it("bulk list and unlist charge 10 ADA", () => {
+  it("bulk list and unlist charge 25 ADA", () => {
     const items = [listing({ id: "1" }), listing({ id: "2", name: "Delta" })];
     expect(
       payoutSum(
@@ -376,7 +376,7 @@ describe("other intents and service outputs", () => {
     expect(() => unlistIntent([listing({ venue: "cnftio" })])).toThrow(/not available/);
   });
 
-  it("accept-offer credits the seller split and charges 2 ADA with no seller tax", () => {
+  it("accept-offer credits the seller split and charges 5 ADA with no seller tax", () => {
     const intent = acceptOfferIntent(
       offer({ amountLovelace: String(70n * ADA) }),
       {
@@ -413,7 +413,7 @@ describe("other intents and service outputs", () => {
     expect(payoutSum(intent.payouts, "credit")).toBe(70n * ADA);
   });
 
-  it("cancel-offer on Aggro returns ADA to the offeror in the notes and charges 2 ADA", () => {
+  it("cancel-offer on Aggro returns ADA to the offeror in the notes and charges 5 ADA", () => {
     const intent = cancelOfferIntent(offer());
     expect(intent.aggroService).toBe(true);
     expect(payoutSum(intent.payouts)).toBe(TX_SERVICE_FEE);
@@ -538,7 +538,7 @@ describe("per-asset offers", () => {
     ).toBe(true);
   });
 
-  it("reject-offer refunds the offeror, charges 2 ADA on Aggro, and skips service on foreign bids", () => {
+  it("reject-offer refunds the offeror, charges 5 ADA on Aggro, and skips service on foreign bids", () => {
     const aggro = rejectOfferIntent(offer());
     expect(aggro.kind).toBe("reject-offer");
     expect(aggro.description).toBe("Reject asset offer");
@@ -568,7 +568,7 @@ describe("per-asset offers", () => {
     );
   });
 
-  it("accept-offer discloses the 2 ADA fee and 2 ADA NFT deposit with no seller tax and names the asset path", () => {
+  it("accept-offer discloses the 5 ADA fee and 2 ADA NFT deposit with no seller tax and names the asset path", () => {
     const intent = acceptOfferIntent(
       offer({ amountLovelace: String(70n * ADA) }),
       {
@@ -596,14 +596,14 @@ describe("per-asset offers", () => {
     ).toBe("");
   });
 
-  it("place-offer splits the lock like a buy plus the 2 ADA service fee", () => {
+  it("place-offer splits the lock like a buy plus the 5 ADA service fee", () => {
     const intent = offerIntent(String(70n * ADA), asset, {
       sellerAddress: "addr_seller",
       royalty: { bps: 500n, address: "addr_royalty" },
     });
     expect(sum(intent.payouts, "Seller")).toBe(66_500_000n);
     expect(sum(intent.payouts, "Collection royalties")).toBe(3_500_000n);
-    expect(payoutSum(intent.payouts)).toBe(72n * ADA);
+    expect(payoutSum(intent.payouts)).toBe(75n * ADA);
     expect(
       intent.payouts.find((payout) => payout.label === "Seller")?.side,
     ).toBeUndefined();
@@ -692,7 +692,7 @@ describe("venue and quantity guards", () => {
 });
 
 describe("preview helper vs on-chain labels", () => {
-  it("labels the service line Aggro service fee at 2 or 10 ADA", () => {
+  it("labels the service line Aggro service fee at 5 or 25 ADA", () => {
     expect(
       feeBreakdown({ aggroService: true, royaltyLovelace: 4_400_000n }).map(
         (line) => line.label,

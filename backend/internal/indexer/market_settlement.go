@@ -52,6 +52,8 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 	}
 	tagged := map[int64]cardano.UTxO{}
 	royaltyCount := 0
+	var service cardano.UTxO
+	hasService := false
 	for _, row := range produced {
 		out := row.UTxO()
 		if out.DatumType != "inline" {
@@ -63,6 +65,17 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 				return none, err
 			}
 		}
+		raw, datumErr := cardano.Datum(out.Datum)
+		if datumErr == nil {
+			constructor, markerFields, isConstructor := cardano.Constr(raw)
+			if isConstructor && constructor == 2 && len(markerFields) == 0 {
+				if hasService {
+					return none, nil
+				}
+				service, hasService = out, true
+				continue
+			}
+		}
 		tag, err := cardano.DecodePayTag(out.Datum)
 		if err != nil || tag.Ref != u.Ref {
 			continue
@@ -71,7 +84,7 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 		if m.Address == release.Scripts["bid"].Address {
 			paymentRole = 4
 		}
-		if tag.Role != paymentRole && tag.Role != 1 && tag.Role != 3 && tag.Role != 5 {
+		if tag.Role != paymentRole && tag.Role != 1 && tag.Role != 3 {
 			continue
 		}
 		if tag.Role == 1 {
@@ -85,9 +98,8 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 		}
 		tagged[tag.Role] = out
 	}
-	service, hasService := tagged[5]
 	nft, hasNFT := tagged[3]
-	if !hasService || !hasNFT || !SameWallet(service.Address, release.ServiceAddress) || coins(service).Cmp(big.NewInt(2000000)) < 0 {
+	if !hasService || !hasNFT || (cardano.Enterprise(service.Address) == "" || cardano.Enterprise(service.Address) != cardano.Enterprise(release.ServiceAddress)) || coins(service).Cmp(big.NewInt(2000000)) < 0 {
 		return none, nil
 	}
 	if m.Address == release.Scripts["ask"].Address {

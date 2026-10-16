@@ -1,5 +1,8 @@
+import { beforeEach } from "vitest";
+import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
+beforeEach(mockBaseLoyalty);
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { OfferForm } from "./offer-form";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
@@ -38,7 +41,7 @@ describe("OfferForm", () => {
     expect(screen.getByTestId("offer-form").querySelector(".chip")).toBeNull();
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Collection offer");
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/any nft under this policy/i);
   });
@@ -50,22 +53,22 @@ describe("OfferForm", () => {
     const input = screen.getByLabelText("Amount");
     fireEvent.change(input, { target: { value: "0.000001" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm-drawer")).toHaveTextContent("Offer on Alpha");
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/only this nft can fill the bid/i);
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳0.000001");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳2.000001");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳5.000001");
   });
 
   it("splits a default asset offer into seller, royalties, and service", async () => {
     renderForm({ assetName: "416c706861" });
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳12");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳15");
   });
 
   it("hides the form from the asset holder", () => {

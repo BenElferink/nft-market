@@ -94,11 +94,11 @@ func newRegistryFixture(t *testing.T, action string) *registryFixture {
 			op.NewOwner = newOwner
 			nextDatum = registryData(t, policy, strings.Repeat("55", 28), 500, metadata, strings.Repeat("66", 28), strings.Repeat("bb", 28))
 		}
-		f.outputs = []any{output(t, registryAddress, coins, registryPolicy+name, 1, nextDatum), output(t, f.wallet, 2000000, "", 0, payTag(t, record.Ref, 5)), output(t, f.wallet, 17800000, "", 0, nil)}
+		f.outputs = []any{output(t, registryAddress, coins, registryPolicy+name, 1, nextDatum), output(t, f.wallet, 5000000, "", 0, payTag(t, record.Ref, 5)), output(t, f.wallet, 14800000, "", 0, nil)}
 		if action == "publish" {
 			created := registryData(t, policy, owner, 500, metadata, "", strings.Repeat("bb", 28))
 			f.outputs = append(f.outputs, output(t, registryAddress, 2000000, registryPolicy+policy, 1, created))
-			f.outputs[2].(map[uint64]any)[1] = uint64(15800000)
+			f.outputs[2].(map[uint64]any)[1] = uint64(12800000)
 		}
 	}
 	f.refresh(t)
@@ -115,7 +115,7 @@ func TestRegistryPrivateFixturesForAllOperatorActions(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			expectedFee := "2000000"
+			expectedFee := "5000000"
 			if action == "initialize" {
 				expectedFee = "0"
 			}
@@ -188,7 +188,7 @@ func TestRegistryRejectsInitializationAndPublicationTampering(t *testing.T) {
 		}},
 		"unconfirmed root ADA": {"initialize", func(r *registryFixture) {
 			r.f.outputs[0].(map[uint64]any)[1] = []any{uint64(4000000), mintOne(t, r.f.service.Release.Scripts["registry"].Hash, registryRootName, 1)}
-			r.f.outputs[1].(map[uint64]any)[1] = uint64(15800000)
+			r.f.outputs[1].(map[uint64]any)[1] = uint64(12800000)
 			r.f.refresh(t)
 		}},
 		"missing collateral":      {"initialize", func(r *registryFixture) { delete(r.f.body, 13); delete(r.f.body, 17); r.f.refresh(t) }},

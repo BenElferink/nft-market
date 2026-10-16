@@ -155,7 +155,7 @@ describe("lazy wallet session bridge", () => {
     await expect(current.submitRegistry(registry)).resolves.toEqual({ txHash: "22".repeat(32) });
     await expect(current.submitIntent(intent)).resolves.toEqual({ status: "ok", message: "Latest handler" });
     expect(latest.signPayload).toHaveBeenCalledWith("CMS proof");
-    expect(latest.submitRegistry).toHaveBeenCalledWith(registry);
+    expect(latest.submitRegistry).toHaveBeenCalledWith(registry, undefined);
     expect(latest.submitIntent).toHaveBeenCalledWith(intent);
     expect(old.signPayload).not.toHaveBeenCalled();
     expect(old.submitRegistry).not.toHaveBeenCalled();
@@ -247,4 +247,12 @@ describe("lazy wallet session bridge", () => {
       });
     }
   }
+});
+
+it("refuses a proof request bound to the previous live wallet identity",async()=>{
+ const f=view();f.connect();const runtime={...runtimeSession(),signLoyaltyData:vi.fn(async()=>({signature:"sig",key:"key"})),canSignData:true};f.publish(runtime);
+ const captured=f.session().signLoyaltyData!;
+ f.publish({...runtime,address:"addr1-different",addresses:["addr1-different"]});
+ await expect(captured("stake1-old","ownership",JSON.stringify(["mainnet",1,"addr1-fixture","stake1-fixture"]))).rejects.toThrow("wallet changed");
+ expect(runtime.signLoyaltyData).not.toHaveBeenCalled();
 });

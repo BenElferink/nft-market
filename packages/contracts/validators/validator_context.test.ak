@@ -108,8 +108,13 @@ fn payment(
   }
 }
 
-fn service_output(ref: OutputReference) -> Output {
-  payment(ref, settlement.Service, service, None, 2_000_000)
+fn service_output(_ref: OutputReference) -> Output {
+  Output {
+    address: address.from_verification_key(service),
+    value: assets.from_lovelace(2_000_000),
+    datum: InlineDatum(settlement.service_tag()),
+    reference_script: None,
+  }
 }
 
 fn buyer_output(ref: OutputReference) -> Output {
@@ -332,7 +337,7 @@ test identical_ask_updates_cannot_share_a_continuation() {
   let tx = Transaction {
     ..tx,
     inputs: [ask_input(), second],
-    outputs: [service_output(outref(1)), ..tx.outputs],
+    outputs: tx.outputs,
   }
   update_ask(outref(0), tx) && !update_ask(outref(1), tx)
 }
@@ -356,7 +361,7 @@ test ask_update_cannot_change_address_stake() {
   !update_ask(outref(0), Transaction { ..tx, outputs })
 }
 
-test two_ask_spends_require_two_service_outputs() {
+test two_ask_spends_share_exactly_one_service_output() {
   let first = ask_input()
   let second = Input { ..first, output_reference: outref(1) }
   let tx = Transaction {
@@ -372,14 +377,14 @@ test two_ask_spends_require_two_service_outputs() {
     ask.Cancel,
     outref(0),
     tx,
-  ) && !ask.ask.spend(
+  ) && ask.ask.spend(
     service,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
     outref(1),
     tx,
-  ) && ask.ask.spend(
+  ) && !ask.ask.spend(
     service,
     registry_hash,
     Some(ask_datum()),
@@ -577,11 +582,14 @@ fn cart_execution(count: Int) -> Bool {
           value: assets.from_lovelace(2_000_000)
             |> assets.add(policy, bytearray.from_int_big_endian(i, 1), 1),
         },
-        service_output(outref(i)),
       ]
     },
   )
-  let tx = Transaction { ..buy_tx(), inputs, outputs }
+  let tx = Transaction {
+    ..buy_tx(),
+    inputs,
+    outputs: [service_output(outref(0)), ..outputs],
+  }
   list.all(
     indices,
     fn(i) {

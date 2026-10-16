@@ -12,11 +12,22 @@ import (
 var twoADA = big.NewInt(2000000)
 
 func serviceFee(count int) *big.Int {
-	fee := big.NewInt(int64(count) * 2000000)
-	if count > 1 && fee.Cmp(big.NewInt(10000000)) < 0 {
-		return big.NewInt(10000000)
+	if count > 1 {
+		return big.NewInt(25000000)
 	}
-	return fee
+	return big.NewInt(5000000)
+}
+
+func (c *check) transactionService(fallback *big.Int) error {
+	fee := fallback
+	if c.serviceAmount != nil {
+		fee = c.serviceAmount
+	}
+	c.summary.Service.Set(fee)
+	return c.expectedOutput(c.s.Release.ServiceAddress, fee, map[string]*big.Int{}, func(out common.TransactionOutput) bool {
+		ref, role, ok := tag(out)
+		return ok && ref == "transaction-service" && role == 5
+	})
 }
 func (c *check) registry(policy string) (*cardano.Registry, error) {
 	var hit *cardano.Registry
@@ -165,7 +176,6 @@ func solePolicyNFT(u cardano.UTxO, unit string) error {
 }
 func (c *check) settlement(ctx context.Context) error {
 	spec := c.r.Intent.Build
-	fees := []cardano.UTxO{}
 	fee := new(big.Int)
 	switch spec.Action {
 	case "list":
@@ -255,7 +265,6 @@ func (c *check) settlement(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			fees = append(fees, u)
 			unit := a.Policy + a.Name
 			if seenUnits[unit] && spec.Action == "buy" {
 				return errors.New("duplicate purchased unit")
@@ -341,8 +350,7 @@ func (c *check) settlement(ctx context.Context) error {
 			return err
 		}
 		c.summary.Ask.Set(next)
-		fees = append(fees, u)
-		fee.Set(twoADA)
+		fee.Set(serviceFee(1))
 	case "offer":
 		if spec.Target == nil || !cardano.Policy.MatchString(spec.Target.PolicyID) || (spec.Target.Kind != "asset" && spec.Target.Kind != "collection") {
 			return errors.New("invalid offer target")
@@ -400,7 +408,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		c.usedOutputs[found] = true
 		c.summary.Bid.Set(bid)
-		fee.Set(twoADA)
+		fee.Set(serviceFee(1))
 		record, err := c.liveRegistry(ctx, target.PolicyID)
 		if err != nil {
 			return err
@@ -423,7 +431,6 @@ func (c *check) settlement(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		fees = append(fees, bidUtxo)
 		c.summary.Bid.Set(b.Amount)
 		offeror, err := cardano.FromKeys(b.Offeror, b.Stake, c.s.Network)
 		if err != nil {
@@ -436,7 +443,7 @@ func (c *check) settlement(ctx context.Context) error {
 			if err = c.tagged(bidUtxo, 2, offeror, mustAmount(bidUtxo.Lovelace), inputAssets(bidUtxo)); err != nil {
 				return err
 			}
-			fee.Set(twoADA)
+			fee.Set(serviceFee(1))
 			break
 		}
 		if spec.Action == "reject-offer" && b.Kind == "collection" {
@@ -462,7 +469,6 @@ func (c *check) settlement(ctx context.Context) error {
 			if err = c.requireSigner(ask.Seller); err != nil {
 				return err
 			}
-			fees = append(fees, nft)
 		} else {
 			nft, err = c.walletNFT(unit)
 			if err != nil {
@@ -501,28 +507,11 @@ func (c *check) settlement(ctx context.Context) error {
 			}
 			c.summary.NFTDeposit.Set(twoADA)
 		}
-		fee.SetInt64(int64(len(fees)) * 2000000)
+		fee.Set(serviceFee(1))
 	default:
 		return errors.New("unsupported market operation")
 	}
-	c.summary.Service.Set(fee)
-	paid := new(big.Int)
-	for _, u := range fees {
-		if err := c.tagged(u, 5, c.s.Release.ServiceAddress, twoADA, map[string]*big.Int{}); err != nil {
-			return err
-		}
-		paid.Add(paid, twoADA)
-	}
-	surplus := new(big.Int).Sub(fee, paid)
-	if surplus.Sign() < 0 {
-		return errors.New("service fee does not cover all spent scripts")
-	}
-	if surplus.Sign() > 0 {
-		if err := c.expectedOutput(c.s.Release.ServiceAddress, surplus, map[string]*big.Int{}, func(out common.TransactionOutput) bool { r, k, ok := tag(out); return ok && r == "surplus" && k == 5 }); err != nil {
-			return err
-		}
-	}
-	return nil
+	return c.transactionService(fee)
 }
 func sameOwner(a, b string) bool {
 	if a == b {
