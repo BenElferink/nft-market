@@ -210,6 +210,9 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 				if err != nil || owner == current.Owner {
 					return errors.New("transfer must name a different payment key on this network")
 				}
+				if err = c.walletRole(owner); err != nil {
+					return err
+				}
 				if action == "claim" {
 					if current.Owner != serviceKey {
 						return errors.New("collection is no longer service-owned")

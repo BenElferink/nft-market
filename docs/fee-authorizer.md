@@ -9,7 +9,9 @@ validate transaction intent, body, ownership and wallet signatures.
 ## Identity and configuration
 
 Use a dedicated Cloud KMS **EC_SIGN_ED25519** key version with PureEd25519 raw-data
-signing. This key is separate from the treasury payment key. Do not use a digest,
+signing. This key is separate from the treasury payment key. Never fund its
+addresses or assign it wallet, holder, collateral or registry-owner roles;
+validation rejects those roles even if a signature is supplied. Do not use a digest,
 Ed25519ph, an alias such as `primary`, or an unpinned key version. The immutable
 release contains the public payment-key hash and `serviceFeeVersion: holder-v1`.
 Startup fetches the pinned public key, verifies algorithm/version/CRC32C and rejects

@@ -565,3 +565,78 @@ func TestHolderAuthorizationInsufficientFinalNetworkFeeNeverCallsSigner(t *testi
 		t.Fatal("underfunded signed body reached signer/provider", signer.calls, f.provider.submissions)
 	}
 }
+
+func TestHolderAuthorizationKeyCannotEnterWalletContext(t *testing.T) {
+	for _, role := range []string{"active-payer", "wallet-address"} {
+		t.Run(role, func(t *testing.T) {
+			f, signer := boundaryAuthorizedFixture(t)
+			address, err := cardano.FromKeys(signer.KeyHash(), "", "mainnet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if role == "active-payer" {
+				f.request.Wallet.ChangeAddress = address
+			} else {
+				f.request.Wallet.Addresses = []string{address}
+			}
+			_, err = f.service.Submit(context.Background(), f.request)
+			if err == nil || !strings.Contains(err.Error(), "fee authorization key cannot control") {
+				t.Fatal("dedicated key admitted as wallet role", err)
+			}
+			if signer.calls != 0 || f.provider.submissions != 0 {
+				t.Fatal("wallet role collision reached signer/provider")
+			}
+		})
+	}
+}
+
+func TestHolderAuthorizationKeyCannotBeOperationOrHolderSigner(t *testing.T) {
+	c, q, _ := boundaryHolderCheck(t, true)
+	key := q.HolderEvidence[0].HolderPaymentKey
+	c.s.Release.ServiceFeeVersion = "holder-v1"
+	c.s.Release.FeeAuthorizationKeyHash = key
+	c.walletKeys[key] = true
+	if err := c.requireSigner(key); err == nil || !strings.Contains(err.Error(), "fee authorization key cannot control") {
+		t.Fatal("operation role accepted", err)
+	}
+	if err := c.bindHolderInputs(q); err == nil || !strings.Contains(err.Error(), "fee authorization key cannot control") {
+		t.Fatal("holder role accepted", err)
+	}
+}
+
+func TestHolderAuthorizationKeyCannotBeCollateralSigner(t *testing.T) {
+	f := newBuyFixture(t)
+	key, err := paymentKey(f.provider.rows[3].Address, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.Release.ServiceFeeVersion = "holder-v1"
+	f.service.Release.FeeAuthorizationKeyHash = key
+	tx, err := cardano.ParseTransaction(f.request.CBOR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &check{s: f.service, tx: tx, protocol: f.provider.protocol, walletKeys: map[string]bool{key: true}, required: map[string]bool{}, scriptInputs: map[string]bool{f.provider.rows[1].Ref.String(): true}}
+	all := map[string]cardano.UTxO{f.provider.rows[3].Ref.String(): f.provider.rows[3]}
+	if err = c.collateral(all); err == nil || !strings.Contains(err.Error(), "fee authorization key cannot control") {
+		t.Fatal("collateral role accepted", err)
+	}
+}
+
+func TestHolderAuthorizationKeyCannotReceiveRegistryOwnership(t *testing.T) {
+	for _, action := range []string{"transfer", "claim"} {
+		t.Run(action, func(t *testing.T) {
+			r := newRegistryFixture(t, action)
+			key, err := paymentKey(r.op.NewOwner, "mainnet")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.f.service.Release.ServiceFeeVersion = "holder-v1"
+			r.f.service.Release.FeeAuthorizationKeyHash = key
+			_, err = r.f.service.ValidateRegistry(context.Background(), r.request())
+			if err == nil || !strings.Contains(err.Error(), "fee authorization key cannot control") {
+				t.Fatal("dedicated key received registry ownership", err)
+			}
+		})
+	}
+}

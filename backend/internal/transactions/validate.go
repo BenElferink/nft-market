@@ -141,7 +141,19 @@ func (c *check) tagged(u cardano.UTxO, role int64, address string, coins *big.In
 		return ok && r == u.Ref.String() && k == role
 	})
 }
+
+// The fee key has only the authorization role. Its later body signature must
+// never fill a wallet funding, collateral, holder or operation-owner role.
+func (c *check) walletRole(key string) error {
+	if c.s.Release.ServiceFeeVersion == "holder-v1" && key == c.s.Release.FeeAuthorizationKeyHash {
+		return errors.New("fee authorization key cannot control a wallet or operation role")
+	}
+	return nil
+}
 func (c *check) requireSigner(key string) error {
+	if err := c.walletRole(key); err != nil {
+		return err
+	}
 	if !c.walletKeys[key] {
 		return errors.New("connected wallet cannot authorize the operation")
 	}
@@ -237,6 +249,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	for _, a := range append([]string{r.Wallet.ChangeAddress}, r.Wallet.Addresses...) {
 		key, err := paymentKey(a, s.Network)
 		if err != nil {
+			return result, err
+		}
+		if err = c.walletRole(key); err != nil {
 			return result, err
 		}
 		c.walletKeys[key] = true
@@ -417,6 +432,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 			if !c.walletKeys[key] {
 				return result, errors.New("transaction consumes another wallet's input")
 			}
+			if err = c.walletRole(key); err != nil {
+				return result, err
+			}
 			c.required[key] = true
 		} else if !c.scriptInputs[u.Ref.String()] {
 			return result, errors.New("unexpected script input")
@@ -504,6 +522,9 @@ func (c *check) collateral(all map[string]cardano.UTxO) error {
 		key, err := paymentKey(u.Address, c.s.Network)
 		if err != nil || !c.walletKeys[key] {
 			return errors.New("collateral must be wallet-controlled")
+		}
+		if err = c.walletRole(key); err != nil {
+			return err
 		}
 		for unit, quantity := range inputAssets(u) {
 			if returnedAssets[unit] == nil {
