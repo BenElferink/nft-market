@@ -38,6 +38,7 @@ describe("native media loading", () => {
   it("gives every image its source immediately without a six-request queue", () => {
     const { container } = render(<>{Array.from({ length: 12 }, (_, i) => <MediaImage key={i} src={`ipfs://${cid}/${i}.png`} alt={`Item ${i}`} />)}</>);
     expect(container.querySelectorAll("img[src]")).toHaveLength(12);
+    expect(screen.getAllByTestId("media-skeleton")).toHaveLength(12);
     expect(container.querySelector('[style*="opacity"]')).toBeNull();
   });
 
@@ -49,8 +50,10 @@ describe("native media loading", () => {
     expect(screen.getByRole("img")).toBe(img);
     expect(img).toHaveAttribute("src", direct);
     expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("media-skeleton")).toHaveAttribute("aria-hidden", "true");
     fireEvent.load(img);
     expect(screen.getByRole("img")).toBe(img);
+    expect(screen.queryByTestId("media-skeleton")).toBeNull();
   });
 
   it("keeps ordinary and private upload URLs intact", () => {
@@ -67,6 +70,7 @@ describe("native media loading", () => {
     const status = screen.getByRole("status", { name: "Missing unavailable" });
     const stock = status.querySelector("img")!;
     expect(stock).toHaveAttribute("src", `/art/${kind}.svg`);
+    expect(screen.queryByTestId("media-skeleton")).toBeNull();
     expect(status).toHaveTextContent("");
     expect(screen.queryByText("Media unavailable")).toBeNull();
     fireEvent.error(stock);
@@ -93,10 +97,12 @@ describe("native media loading", () => {
     const retry = screen.getByRole("img");
     expect(retry).not.toBe(old);
     expect(retry).toHaveAttribute("src", direct);
+    expect(screen.getByTestId("media-skeleton")).toBeInTheDocument();
     fireEvent.error(old); fireEvent.load(old);
     expect(screen.queryByRole("status")).toBeNull();
     expect(loaded).not.toHaveBeenCalled();
     fireEvent.load(retry);
+    expect(screen.queryByTestId("media-skeleton")).toBeNull();
     expect(loaded).toHaveBeenCalledOnce();
     expect(error).toHaveBeenCalledOnce();
   });
@@ -109,6 +115,9 @@ describe("native media loading", () => {
     fireEvent.error(old); fireEvent.load(old);
     expect(screen.getByRole("img", { name: "New" })).toHaveAttribute("src", "/new.png");
     expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("media-skeleton")).toBeInTheDocument();
+    fireEvent.load(screen.getByRole("img", { name: "New" }));
+    expect(screen.queryByTestId("media-skeleton")).toBeNull();
   });
 
   it("recovers a broken image whose error happened before hydration", () => {
@@ -129,26 +138,30 @@ describe("native media loading", () => {
 
 it("keeps explicit error recovery working under StrictMode", () => {
   render(<StrictMode><MediaImage src={source} alt="Strict" interactive /></StrictMode>);
+  expect(screen.getByTestId("media-skeleton")).toBeInTheDocument();
   fireEvent.error(screen.getByRole("img"));
   expect(screen.getByRole("status")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Retry media" }));
   fireEvent.load(screen.getByRole("img"));
   expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByTestId("media-skeleton")).toBeNull();
   expect(screen.getByRole("img")).toHaveAttribute("src", direct);
 });
 
-it("hydrates server HTML after an image failed before handlers attached", async () => {
+it.each(["ready", "failed"])("hydrates server HTML after an image is %s before handlers attached", async state => {
   const container = document.createElement("div");
   document.body.append(container);
   container.innerHTML = renderToStaticMarkup(<MediaImage src={source} alt="Hydrated" />);
   const img = container.querySelector("img")!;
   expect(img).toHaveAttribute("src", direct);
   Object.defineProperty(img, "complete", { value: true });
-  Object.defineProperty(img, "naturalWidth", { value: 0 });
+  Object.defineProperty(img, "naturalWidth", { value: state === "ready" ? 100 : 0 });
   let root: ReturnType<typeof hydrateRoot> | undefined;
   try {
     await act(async () => { root = hydrateRoot(container, <MediaImage src={source} alt="Hydrated" />); });
-    expect(container.querySelector('[role="status"] img')).toHaveAttribute("src", "/art/token.svg");
+    if (state === "failed") expect(container.querySelector('[role="status"] img')).toHaveAttribute("src", "/art/token.svg");
+    else expect(container.querySelector("img")).toBe(img);
+    expect(container.querySelector('[data-testid="media-skeleton"]')).toBeNull();
   } finally {
     await act(async () => root?.unmount());
     container.remove();

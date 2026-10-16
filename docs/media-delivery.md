@@ -10,8 +10,10 @@ node or schema migration is required. Arbitrary Next.js optimization stays disab
 Every image has its real `src` in the initial server HTML. Cards, logos and gallery
 thumbnails use native `loading="lazy"`; the main detail image uses `loading="eager"`
 and `fetchPriority="high"`. The browser controls scheduling, connection reuse,
-cache reuse and lazy-loading distance. Images are not hidden behind a loading
-overlay, so cached or server-rendered artwork can appear before hydration.
+cache reuse and lazy-loading distance. After hydration, pending images show a
+decorative shimmer until they load or fail. A DOM check skips the overlay for
+already-loaded images. The skeleton never gates requests, and server-rendered
+artwork can appear before hydration or with JavaScript disabled.
 
 There is no JavaScript media queue, media visibility observer, provider cooldown,
 proxy attempt, automatic retry or application deadline. Scrolling and elapsed time
@@ -51,7 +53,8 @@ Preserve the current contract release, trading state, indexers and database.
 
 ## Verification
 
-Test native `src` in SSR, eager detail/lazy thumbnails, images loading with
+Test pending skeletons clearing on load/error, cached-image recovery, native
+`src` in SSR, eager detail/lazy thumbnails, images loading with
 JavaScript disabled, slow requests surviving beyond the former deadlines,
 actual errors, stock-art failure, explicit keyboard retry and gallery/source races.
 Check collection/activity/wallet/listing siblings and 320/768/1440 layouts for

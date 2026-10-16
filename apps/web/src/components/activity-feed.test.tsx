@@ -92,12 +92,12 @@ describe("ActivityFeed", () => {
     expect(screen.queryByTestId("activity-thumb")).not.toBeInTheDocument();
   });
 
-  it("leaves activity image loading to the browser", () => {
+  it("shows a skeleton while the browser loads activity images", () => {
     render(<ActivityFeed events={[{ ...event(1), image: "/hero.svg" }]} heightPx={300} />);
     const thumb = screen.getByTestId("activity-thumb");
     const img = thumb.querySelector("img");
     expect(img).toHaveAttribute("src", "/hero.svg");
-    expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
     fireEvent.load(img!);
     expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
   });

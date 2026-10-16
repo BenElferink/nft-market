@@ -8,8 +8,7 @@ export function imageLoadState(img: HTMLImageElement | null): "pending" | "ready
   return img.naturalWidth > 0 ? "ready" : "failed";
 }
 
-// Video and iframe players still use a loading overlay. Images render directly
-// so server-rendered or cached artwork is visible before hydration.
+// Shared visual only: rendering a skeleton never gates the media request.
 export function MediaSkeleton({ className = "" }: { className?: string }) {
   return <span data-testid="media-skeleton" aria-hidden="true" className={`media-skeleton pointer-events-none absolute inset-0 z-[1] ${className}`} />;
 }
@@ -32,6 +31,7 @@ export function MediaImage(props: MediaImageProps) {
 function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = false, compact = false, fallbackSrc = artPath(rawSrc), onRetry, onError, onLoad, ...rest }: MediaImageProps & { onRetry: () => void }) {
   const source = mediaSrc(rawSrc, rawSrc);
   const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const alive = useRef(true);
   const settled = useRef(false);
@@ -39,6 +39,7 @@ function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = f
   function fail(event?: SyntheticEvent<HTMLImageElement>) {
     if (!alive.current || settled.current) return;
     settled.current = true;
+    setPending(false);
     setFailed(true);
     if (event) onError?.(event);
   }
@@ -50,6 +51,9 @@ function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = f
     const state = imageLoadState(imageRef.current);
     if (state === "failed") fail();
     else if (state === "ready") settled.current = true;
+    // Add the overlay only after checking the DOM: cached/server-rendered images
+    // stay visible before hydration, including when JavaScript is disabled.
+    else if (!settled.current) setPending(true);
     return () => { alive.current = false; };
     // This keyed session owns one source and one explicit retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -67,15 +71,19 @@ function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = f
   );
 
   return (
-    // Native src/loading lets the browser discover images from the initial HTML.
-    // eslint-disable-next-line @next/next/no-img-element
-    <img {...rest} ref={imageRef} src={source} alt={alt} loading={priority ? "eager" : rest.loading ?? "lazy"} fetchPriority={priority ? "high" : rest.fetchPriority} decoding="async"
-      onError={event => fail(event)}
-      onLoad={event => {
-        if (!alive.current || settled.current) return;
-        settled.current = true;
-        onLoad?.(event);
-      }}
-    />
+    <>
+      {/* Native src/loading lets the browser discover images from the initial HTML. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img {...rest} ref={imageRef} src={source} alt={alt} loading={priority ? "eager" : rest.loading ?? "lazy"} fetchPriority={priority ? "high" : rest.fetchPriority} decoding="async"
+        onError={event => fail(event)}
+        onLoad={event => {
+          if (!alive.current || settled.current) return;
+          settled.current = true;
+          setPending(false);
+          onLoad?.(event);
+        }}
+      />
+      {pending ? <MediaSkeleton /> : null}
+    </>
   );
 }

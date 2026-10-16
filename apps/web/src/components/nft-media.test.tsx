@@ -59,7 +59,7 @@ describe("NftMedia", () => {
     expect(container.textContent).toMatch(/3d/i);
   });
 
-  it("renders native images immediately without a hydration-dependent overlay", () => {
+  it("renders native images immediately with a skeleton while pending", () => {
     const { container } = render(
       <div className="relative h-40 w-40">
         <NftMedia seed="u" name="Alpha" image="/hero.svg" />
@@ -69,7 +69,7 @@ describe("NftMedia", () => {
     expect(img).toHaveAttribute("alt", "Alpha");
     expect(img).toHaveAttribute("loading", "lazy");
     expect(img).toHaveAttribute("decoding", "async");
-    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
     fireEvent.load(img!);
     expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
   });

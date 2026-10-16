@@ -51,6 +51,33 @@ for (const width of [320, 768, 1440]) test(`direct media loads eagerly and fits 
   expect(errors).toEqual([]);
 });
 
+for (const width of [320, 768, 1440]) test(`pending media shows a skeleton without delaying its request at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  await page.route(direct, async route => { await response; await image(route); });
+  try {
+    const requested = page.waitForRequest(source("one"));
+    await open(page);
+    await requested;
+    await expect(hero(page)).toHaveAttribute("src", source("one"));
+    const skeleton = page.getByTestId("asset-media").getByTestId("media-skeleton");
+    await expect(skeleton).toBeVisible();
+    await expect(skeleton).toHaveAttribute("aria-hidden", "true");
+    await expect(skeleton).toHaveCSS("pointer-events", "none");
+    const mediaBox = await hero(page).boundingBox();
+    expect(await skeleton.boundingBox()).toEqual(mediaBox);
+    await noOverflow(page);
+    await page.screenshot({ path: test.info().outputPath(`pending-${width}.png`), fullPage: true, animations: "disabled" });
+    release();
+    await loaded(page);
+    await expect(skeleton).toHaveCount(0);
+    await noOverflow(page);
+  } finally {
+    release();
+  }
+});
+
 test("native media sources are discoverable and load without JavaScript", async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
@@ -95,6 +122,7 @@ for (const width of [320, 768, 1440]) test(`a direct error shows stock artwork a
   const media = page.getByTestId("asset-media");
   await expect(media.getByRole("status", { name: "Alpha unavailable" })).toBeVisible();
   await expect(hero(page)).toHaveAttribute("src", "/art/token.svg");
+  await expect(media.getByTestId("media-skeleton")).toHaveCount(0);
   await loaded(page);
   await expect(media.getByText("Media unavailable", { exact: true })).toHaveCount(0);
   await page.getByTestId("asset-media-thumb").first().scrollIntoViewIfNeeded();
