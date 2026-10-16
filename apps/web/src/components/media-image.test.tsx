@@ -44,6 +44,12 @@ describe("imageLoadState", () => {
 });
 
 describe("MediaImage", () => {
+  it("keeps a compact failed logo accessible without overflowing status text", () => {
+    render(<MediaImage src="/logo.png" alt="Collection logo" compact />);
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.getByRole("status", { name: "Collection logo unavailable" })).toHaveTextContent("◇");
+    expect(screen.queryByText("Media unavailable")).toBeNull();
+  });
   it("keeps an offscreen custom-gateway image queued when its original provider is removed", () => {
     const intersect = mockViewport();
     const custom = "https://offscreen-media-old.example/ipfs/";

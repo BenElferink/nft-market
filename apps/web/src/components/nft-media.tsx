@@ -233,7 +233,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={kind === "logo"} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

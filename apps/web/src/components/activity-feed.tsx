@@ -59,6 +59,7 @@ function ActivityThumb({ image, delivery }: { image?: string; delivery?: MediaDe
           src={image}
           delivery={delivery}
           sizes="40px"
+          compact
           alt=""
           className="h-full w-full object-cover"
         />

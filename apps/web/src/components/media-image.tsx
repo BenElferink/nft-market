@@ -23,6 +23,7 @@ type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
   detail?: boolean;
   /** Enable only outside a card link or gallery thumbnail button. */
   interactive?: boolean;
+  compact?: boolean;
 };
 
 export function MediaImage(props: MediaImageProps) {
@@ -33,7 +34,7 @@ export function MediaImage(props: MediaImageProps) {
   return <MediaImageSession key={key} {...props} gateways={gateways} />;
 }
 
-function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = false, interactive = false, alt, gateways, onError, ...rest }: MediaImageProps & { gateways: readonly string[] }) {
+function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = false, interactive = false, compact = false, alt, gateways, onError, ...rest }: MediaImageProps & { gateways: readonly string[] }) {
   const original = mediaSrc(rawSrc, rawSrc);
   const parsed = parseIpfsReference(rawSrc, gateways);
   const [identity, setIdentity] = useState(() => parsed ? `ipfs://${parsed.cid}${parsed.path}` : undefined);
@@ -68,7 +69,7 @@ function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = f
 
   if (exhausted) return (
     <span role="status" aria-label={`${alt || "Media"} unavailable`} className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted">
-      <span>Media unavailable</span>
+      {compact ? <span aria-hidden="true">◇</span> : <span>Media unavailable</span>}
       {interactive ? <>
         <button type="button" className="underline" onClick={() => { usedOrigins.current.clear(); setFallback(undefined); setAttempt(0); setRetry((value) => value + 1); }}>Retry media</button>
         <a href={original} target="_blank" rel="noopener noreferrer" className="underline">Open original</a>
