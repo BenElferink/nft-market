@@ -5,14 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { CollectionRecord } from "@aggro/types";
 import {
-  collectionMediaLocked,
-  collectionMediaRef,
   collectionNeedsMintImage,
   collectionPath,
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { ChainBadge } from "@/components/venue-badge";
+import { collectionArt } from "@/lib/collection-art";
 
 export function CollectionCard({
   collection,
@@ -27,7 +26,7 @@ export function CollectionCard({
   const [fetchedMint, setFetchedMint] = useState<{key:string; image:string} | null>(null);
   const nodeRef = useRef<HTMLDivElement>(null);
   const key = `${collection.chain ?? "cardano"}:${collection.policyId}`;
-  const mintImage = latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
+  const mintImage = latestMintImage?.trim() || collection.latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
   const needsMint = !mintImage && collectionNeedsMintImage(collection);
 
   useEffect(() => {
@@ -54,9 +53,7 @@ export function CollectionCard({
     return () => { cancelled = true; controller.abort(); io.disconnect(); };
   }, [needsMint, collection.policyId, collection.chain, key]);
 
-  const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
-  const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);
-  const logo = collectionMediaRef(collection.logo, mintImage, mediaOptions);
+  const { banner, logo } = collectionArt(collection, mintImage);
   return (
     <div ref={nodeRef} className="h-full">
       <Link
@@ -68,6 +65,7 @@ export function CollectionCard({
             seed={`${collection.policyId}-banner`}
             name={collection.title}
             image={banner}
+            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
             kind="banner"
           />
           {showChain ? (
@@ -83,6 +81,7 @@ export function CollectionCard({
                 seed={collection.policyId}
                 name={`${collection.title} logo`}
                 image={logo}
+                sizes="32px"
                 kind="logo"
               />
             </div>

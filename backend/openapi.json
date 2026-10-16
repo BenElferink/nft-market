@@ -4063,6 +4063,9 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "latestMintImage": {
+            "type": "string"
           }
         },
         "required": [

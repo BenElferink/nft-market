@@ -445,3 +445,49 @@ func TestCatalogReadsKeepMetadataPendingListingsAndStableDeskPages(t *testing.T)
 		}
 	}
 }
+
+func TestCORSConfiguredPreviewOriginsPreserveCanonicalAndRejectOtherDeployments(t *testing.T) {
+	t.Setenv("STOREFRONT_ORIGIN", "https://aggro.pro")
+	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", `["https://reviewed-preview.vercel.app"]`)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Server{Config: cfg}
+	for _, origin := range []string{"https://aggro.pro", "https://reviewed-preview.vercel.app", "https://unlisted.vercel.app", "https://reviewed-preview.vercel.app.evil.example", "https://evil-reviewed-preview.vercel.app", "https://aggro.pro.evil.example"} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions} {
+			t.Run(origin+method, func(t *testing.T) {
+				reached := false
+				h := s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true; w.WriteHeader(http.StatusOK) }))
+				r := httptest.NewRequest(method, "https://api.aggro.pro/config", nil)
+				r.Header.Set("Origin", origin)
+				if method == http.MethodOptions {
+					r.Header.Set("Access-Control-Request-Method", "GET")
+				}
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				allowed := origin == "https://aggro.pro" || origin == "https://reviewed-preview.vercel.app"
+				expected := http.StatusForbidden
+				if allowed {
+					expected = http.StatusOK
+					if method == http.MethodOptions {
+						expected = http.StatusNoContent
+					}
+				}
+				if w.Code != expected || reached != (allowed && method == http.MethodGet) {
+					t.Fatalf("status=%d reached=%v", w.Code, reached)
+				}
+				if allowed {
+					if w.Header().Get("Access-Control-Allow-Origin") != origin || w.Header().Get("Vary") != "Origin" {
+						t.Fatal("missing exact origin CORS response")
+					}
+				} else if w.Header().Get("Access-Control-Allow-Origin") != "" {
+					t.Fatal("unlisted origin received CORS access")
+				}
+				if w.Header().Get("Access-Control-Allow-Credentials") != "" {
+					t.Fatal("credentialed CORS enabled")
+				}
+			})
+		}
+	}
+}

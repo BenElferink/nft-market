@@ -5,3 +5,7 @@ Next.js on Vercel renders catalog, listings, offers, activity, collections, sear
 Evolution transaction construction is lazy-loaded in the browser. Go validates actual CBOR/current inputs before CIP-30 signing and verifies witnesses before provider submission. Registry operations are available at `/operator/registry`; collection settings use owner-signed CMS proofs. Aggro trading is unavailable until the immutable mainnet release is initialized. Foreign venue spending stays disabled.
 
 From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
+
+NFT images use native browser loading and local stock artwork after an image
+error. See [media delivery](../../docs/media-delivery.md) for behavior and
+verification. No media-specific service configuration is required.

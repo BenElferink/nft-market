@@ -1,5 +1,6 @@
 import {
   aggroStockPath,
+  parseIpfsReference,
   rewriteMediaUrl,
   type StockArtKind,
 } from "@aggro/types";
@@ -36,7 +37,8 @@ export function mediaSrc(
     (image.startsWith("http") ||
       image.startsWith("ipfs:") ||
       image.startsWith("data:") ||
-      image.startsWith("/"))
+      image.startsWith("/") ||
+      parseIpfsReference(image))
   ) {
     return rewriteMediaUrl(image);
   }

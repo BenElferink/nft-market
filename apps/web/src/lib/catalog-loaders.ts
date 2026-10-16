@@ -59,7 +59,7 @@ export const loadLatestMintImage = cache(async (policy: string, chain: ChainId =
   return (await mintAPI.mintImage({ path: { chain, policy } })).image;
 });
 export async function loadLatestMintImages(collections: CollectionRecord[]): Promise<Record<string, string>> {
-  const rows = [...new Map(collections.filter(collectionNeedsMintImage).map(row => [row.policyId, row])).values()];
+  const rows = [...new Map(collections.filter(row => !row.latestMintImage && collectionNeedsMintImage(row)).map(row => [row.policyId, row])).values()];
   const images: Record<string, string> = {};
   // Bound provider fanout while retaining every collection in the requested view.
   for (let start = 0; start < rows.length; start += 8) await Promise.all(rows.slice(start, start + 8).map(async row => {

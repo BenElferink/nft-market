@@ -39,7 +39,7 @@ export function ListingCard({
     <article data-testid="listing-card" className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl">
       <Link href={href} className="relative block">
         <MediaWell>
-          <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} />
+          <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw" />
         </MediaWell>
         <div className="absolute right-2 top-2 z-10">
           {listed ? (

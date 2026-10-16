@@ -48,19 +48,19 @@ const ROW = 76;
 const MIN_HEIGHT = 240;
 
 function ActivityThumb({ image }: { image?: string }) {
-  const [failed, setFailed] = useState(false);
   return (
     <div
       data-testid="activity-thumb"
       aria-hidden="true"
       className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--foreground)_7%,var(--card))] ring-1 ring-inset ring-border"
     >
-      {image && !failed ? (
+      {image ? (
         <MediaImage
           src={image}
+          sizes="40px"
+          compact
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
         />
       ) : null}
     </div>

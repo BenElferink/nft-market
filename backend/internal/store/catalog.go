@@ -177,6 +177,9 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if e != nil {
 		return nil, e
 	}
+	if collection != nil {
+		collection["latestMintImage"] = image
+	}
 	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image, "hasMore": more}, nil
 }
 func (db *DB) WalletListings(ctx context.Context, address, stake string) ([]Document, error) {
@@ -333,7 +336,7 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
       metadata_standard=stats.standard,first_mint_at=derived.first_mint_at,last_mint_at=derived.last_mint_at,floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,
       updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,
       body=collections.body||jsonb_build_object('title',derived.title,'logo',derived.logo,'banner',derived.banner,'assetCount',stats.identities,'nftCount',stats.nfts,'onChainAssetCount',stats.total,
-      'metadataStandard',stats.standard,'firstMintAt',derived.first_mint_at,'lastMintAt',derived.last_mint_at,
+      'metadataStandard',stats.standard,'firstMintAt',derived.first_mint_at,'lastMintAt',derived.last_mint_at,'latestMintImage',COALESCE((SELECT image FROM mint),''),
       'floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total)
     FROM stats,book,bids,volume,derived WHERE chain='cardano' AND policy_id=$1`, policy)
 	return e

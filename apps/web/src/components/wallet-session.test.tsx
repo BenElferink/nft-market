@@ -70,9 +70,11 @@ describe("WalletButton", () => {
 });
 
 describe("WalletIcon", () => {
-  it("skeletons a wallet image until it loads", () => {
+  it("shows a skeleton while natively loading a wallet image", () => {
     const { container } = render(<WalletIcon src="https://wallets.example/eternl.png" />);
     expect(screen.getByTestId("wallet-icon")).toBeInTheDocument();
+    expect(container.querySelector("img")).toHaveAttribute("src", "https://wallets.example/eternl.png");
+    expect(container.querySelector("img")).toHaveAttribute("loading", "lazy");
     expect(screen.getByTestId("media-skeleton")).toBeInTheDocument();
     fireEvent.load(container.querySelector("img")!);
     expect(screen.queryByTestId("media-skeleton")).not.toBeInTheDocument();

@@ -92,7 +92,7 @@ describe("ActivityFeed", () => {
     expect(screen.queryByTestId("activity-thumb")).not.toBeInTheDocument();
   });
 
-  it("skeletons activity images until they load", () => {
+  it("shows a skeleton while the browser loads activity images", () => {
     render(<ActivityFeed events={[{ ...event(1), image: "/hero.svg" }]} heightPx={300} />);
     const thumb = screen.getByTestId("activity-thumb");
     const img = thumb.querySelector("img");
@@ -100,6 +100,16 @@ describe("ActivityFeed", () => {
     expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
     fireEvent.load(img!);
     expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
+  });
+
+  it("uses token artwork when a compact activity image fails", () => {
+    render(<ActivityFeed events={[{ ...event(1), image: "/missing.png" }]} heightPx={300} />);
+    const thumb = screen.getByTestId("activity-thumb");
+    fireEvent.error(thumb.querySelector("img")!);
+    expect(thumb.querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+    expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    expect(thumb).toHaveTextContent("");
+    expect(thumb.querySelector("button, a")).toBeNull();
   });
 
   it("fills a parent instead of using a measured pixel height", () => {

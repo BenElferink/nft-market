@@ -4,6 +4,24 @@ Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Art
 
 `public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 
+[NFT media delivery](media-delivery.md) uses native browser image loading and
+local stock artwork after an image error. No media optimizer, gateway-pool
+configuration, signing secrets or additional service account is required.
+Remove retired `MEDIA_GATEWAYS` and `MEDIA_DELIVERY_*` entries from operator env
+files; the secret loader rejects these unsupported settings. Older API env
+entries do not enable media processing in the simplified runtime.
+
+Optional `STOREFRONT_PREVIEW_ORIGINS` is a JSON array of at most eight exact public
+HTTPS origins, for example `["https://aggro-preview-example.vercel.app"]`. Leave it
+unset or `[]` to disable preview access. Wildcards, private hosts, credentials,
+paths (including trailing slashes), queries and fragments are rejected. Use
+lowercase DNS hostnames; IP literals, explicit default port `:443` and zero-padded
+ports are rejected so each entry matches the browser's serialized Origin. The
+allowlist reaches `backend-api` only and does not change canonical
+`STOREFRONT_ORIGIN`, `/config` or trading status. Add only reviewed preview
+deployments and remove their entries after QA; unrelated Vercel origins receive
+no CORS access. Updating the Secret requires an API rollout to take effect.
+
 ## Prerequisites and order
 
 Install Go 1.27.2, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.

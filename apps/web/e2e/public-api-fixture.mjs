@@ -24,6 +24,25 @@ const stake = catalog.collections[0].ownerStakeKey;
 const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
 let failures = [];
 let largeCatalog = false;
+let mediaEnabled = false;
+const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
+
+// Decorate a response copy so opt-in media QA never modifies the captured data
+// consumed by the remaining public API browser tests.
+function mediaResponse(value) {
+  const copy = structuredClone(value);
+  function decorate(item) {
+    if (!item || typeof item !== "object") return;
+    if (item.asset?.unit === mediaUnit && item.name === "Alpha" && Array.isArray(item.files)) {
+      item.image = `ipfs://${mediaCid}/one.png`;
+      item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
+    }
+    for (const nested of Object.values(item)) decorate(nested);
+  }
+  decorate(copy);
+  return copy;
+}
 const nft = row => row.asset.quantity === "1" && !row.asset.assetName.startsWith("000643b0");
 const listed = row => row.priceLovelace !== "0" && Boolean(row.seller);
 const missing = { catalog: { listings: [], offers: [], collections: [], sales: [] }, resolved: null, story: { events: [], headline: "No recorded market activity yet." } };
@@ -84,7 +103,7 @@ function browseAssets(rows, query) {
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(mediaEnabled ? mediaResponse(body) : body));
 }
 async function body(req) {
   let value = "";
@@ -110,6 +129,10 @@ const server = createServer(async (req, res) => {
     if (path === "/__fixture/browse" && req.method === "POST") {
       largeCatalog = (await body(req)).large === true;
       return send(res, 200, { large: largeCatalog });
+    }
+    if (path === "/__fixture/media" && req.method === "POST") {
+      mediaEnabled = (await body(req)).enabled === true;
+      return send(res, 200, { enabled: mediaEnabled });
     }
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
     if (path === "/config") return send(res, 200, { network: "mainnet", networkMagic: 764824073, storefrontOrigin: "https://aggro.pro", apiOrigin: origin, tradingAvailable: false, release: null });

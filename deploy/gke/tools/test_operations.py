@@ -117,6 +117,24 @@ class OperatorTests(unittest.TestCase):
             for value in env.values():
                 self.assertNotIn(value, str(argv))
 
+    def test_preview_origins_reach_only_api_without_media_configuration(self):
+        previews = '["https://reviewed-preview.vercel.app"]'
+        env = self.secret_env() | {"STOREFRONT_PREVIEW_ORIGINS": previews}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
+            operations.secret(self.a)
+        for secret in apply.call_args_list[1].args[1]:
+            data = secret["stringData"]
+            if secret["metadata"]["name"] == "backend-api":
+                self.assertEqual(data["STOREFRONT_PREVIEW_ORIGINS"], previews)
+            else:
+                self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
+
+    def test_retired_media_settings_fail_before_mutation(self):
+        for key in ["MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY"]:
+            with self.subTest(key=key), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | {key: ""}), patch.object(operations, "apply") as apply:
+                with self.assertRaises(ValueError): operations.secret(self.a)
+                apply.assert_not_called()
+
     def test_bad_credentials_or_unknown_env_keys_fail_before_mutation(self):
         variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}]
         for env in variants:

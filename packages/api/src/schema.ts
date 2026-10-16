@@ -663,6 +663,7 @@ export interface components {
             catalogRetryableErrors?: number;
             catalogGapParked?: boolean;
             revision?: number;
+            latestMintImage?: string;
         };
         Sale: {
             id: string;

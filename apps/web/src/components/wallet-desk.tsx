@@ -316,6 +316,7 @@ function WalletAsset({
             seed={holding.unit}
             name={holding.name}
             image={holding.image}
+            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
           />
         </MediaWell>
       </Link>

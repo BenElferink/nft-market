@@ -15,6 +15,7 @@ export * from "./market-event.ts";
 export * from "./cip67.ts";
 export * from "./asset-name.ts";
 export * from "./media-url.ts";
+export * from "./ipfs.ts";
 export * from "./collection-media.ts";
 export * from "./collection-catalog.ts";
 export * from "./tx-intent.ts";

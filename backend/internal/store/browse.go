@@ -137,6 +137,9 @@ func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (D
 	if err != nil {
 		return nil, err
 	}
+	if collection != nil {
+		collection["latestMintImage"] = image
+	}
 	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image,
 		"hasMore": moreAssets || moreOffers, "hasMoreAssets": moreAssets, "hasMoreOffers": moreOffers, "facets": facets}, nil
 }

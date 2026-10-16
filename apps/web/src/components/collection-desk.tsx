@@ -13,8 +13,6 @@ import {
   policyRoyalty,
 } from "@aggro/tx";
 import {
-  collectionMediaLocked,
-  collectionMediaRef,
   isDefaultCollectionTwitter,
   ownerCollectionMedia,
   xProfileUrl,
@@ -25,6 +23,7 @@ import { CopyButton } from "@/components/copy-button";
 import { OfferForm } from "@/components/offer-form";
 import { OfferDepthChart } from "@/components/offer-depth-chart";
 import { NftMedia } from "@/components/nft-media";
+import { collectionArt } from "@/lib/collection-art";
 import { AssetExplorer } from "@/components/catalog-desks";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Drawer } from "@/components/drawer";
@@ -152,9 +151,9 @@ export function CollectionDesk({
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
-            image={collectionMediaRef(collection.banner, latestMintImage, {
-              mediaOwnerSet: collectionMediaLocked(collection),
-            })}
+            image={collectionArt(collection, latestMintImage).banner}
+            sizes="100vw"
+            priority
             kind="banner"
           />
         </div>
@@ -164,9 +163,8 @@ export function CollectionDesk({
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
-                image={collectionMediaRef(collection.logo, latestMintImage, {
-                  mediaOwnerSet: collectionMediaLocked(collection),
-                })}
+                image={collectionArt(collection, latestMintImage).logo}
+                sizes="56px"
                 kind="logo"
               />
             </div>

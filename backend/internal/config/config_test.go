@@ -10,7 +10,7 @@ import (
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+	for _, key := range []string{"MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY", "HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "STOREFRONT_PREVIEW_ORIGINS", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
 		t.Setenv(key, "")
 	}
 }
@@ -162,5 +162,80 @@ func TestHistorySourceIsPrivateAndExplicit(t *testing.T) {
 	t.Setenv("HISTORY_SOURCE", "health-header")
 	if _, err = Load(); err == nil {
 		t.Fatal("unknown history source accepted")
+	}
+}
+
+func TestPreviewOriginsExtendOnlyExactCORSOrigins(t *testing.T) {
+	cleanEnv(t)
+	for _, raw := range []string{"", "[]", `["https://qa.vercel.app","https://qa.example:8443"]`} {
+		t.Setenv("STOREFRONT_PREVIEW_ORIGINS", raw)
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Public.StorefrontOrigin != "https://aggro.pro" || c.Public.Release != nil || c.Public.TradingAvailable || !c.AllowedOrigins["https://aggro.pro"] {
+			t.Fatal("preview configuration changed canonical or trading configuration")
+		}
+		if c.AllowedOrigins["https://qa.vercel.app"] != strings.Contains(raw, "qa.vercel.app") {
+			t.Fatal("preview allowlist not applied")
+		}
+		if c.AllowedOrigins["https://qa.vercel.app.evil.example"] || c.AllowedOrigins["https://unlisted.vercel.app"] {
+			t.Fatal("preview origin matched nonexact origin")
+		}
+		public, _ := json.Marshal(c.Public)
+		if strings.Contains(string(public), "qa.vercel.app") {
+			t.Fatal("preview allowlist leaked into public configuration")
+		}
+	}
+	origins := make([]string, 8)
+	for i := range origins {
+		origins[i] = "https://preview" + string(rune('a'+i)) + ".example"
+	}
+	data, _ := json.Marshal(origins)
+	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(data))
+	if _, err := Load(); err != nil {
+		t.Fatalf("eight origins rejected: %v", err)
+	}
+	origins = append(origins, "https://ninth.example")
+	data, _ = json.Marshal(origins)
+	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(data))
+	if _, err := Load(); err == nil {
+		t.Fatal("nine origins accepted")
+	}
+}
+
+func TestPreviewOriginsRejectUnsafeOrMalformedConfiguration(t *testing.T) {
+	for _, raw := range []string{`null`, `{}`, `"https://qa.example"`, `[1]`, `["https://qa.example"] trailing`, `["https://qa.example","https://qa.example"]`, strings.Repeat(" ", 4097) + `[]`} {
+		t.Run(raw[:min(len(raw), 80)], func(t *testing.T) {
+			cleanEnv(t)
+			t.Setenv("STOREFRONT_PREVIEW_ORIGINS", raw)
+			if _, err := Load(); err == nil {
+				t.Fatal("malformed preview configuration accepted")
+			}
+		})
+	}
+	for _, origin := range []string{"*", "https://*.vercel.app", "http://qa.example", "https://user:pass@qa.example", "https://qa.example/", "https://qa.example/path", "https://qa.example?", "https://qa.example?q=x", "https://qa.example#", "https://qa.example#x", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::1]", "https://[qa.example]", "https://QA.example", "https://qa.example:443", "https://qa.example:0443", "https://qa.example:08443", "https://0x7f.0x0.0x0.0x1", "https://8.8.8.8", "https://[2606:4700:4700::1111]", "https://[::ffff:127.0.0.1]", "https://127.1", "https://2130706433", "https://0x7f.1", "https://internal", "https://qa.local", "https://qa.localhost", "https://qa.internal", "https://bad_host.example", "https://-bad.example", "https://qa.example.", "https://qa.example:", "https://qa.example:0", "https://qa.example:65536", "https://qa.example:bad", "https://qa.example\\evil", " https://qa.example", "https://qa.example\n"} {
+		t.Run(origin, func(t *testing.T) {
+			cleanEnv(t)
+			raw, _ := json.Marshal([]string{origin})
+			t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(raw))
+			if _, err := Load(); err == nil {
+				t.Fatal("unsafe preview origin accepted")
+			}
+		})
+	}
+}
+
+func TestRetiredMediaSettingsAreIgnoredAndAbsentFromPublicConfig(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("MEDIA_DELIVERY_PROVIDER", "wsrv")
+	t.Setenv("MEDIA_GATEWAYS", `["https://retired.example/ipfs/"]`)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(c.Public)
+	if err != nil || strings.Contains(string(raw), "mediaGateways") || strings.Contains(string(raw), "wsrv") || strings.Contains(string(raw), "retired.example") {
+		t.Fatal(string(raw), err)
 	}
 }
