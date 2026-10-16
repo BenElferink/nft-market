@@ -102,7 +102,8 @@ test("public gateway configuration routes the bounded direct fallback", async ({
   await loaded(page);
 });
 
-test("exhaustion exposes keyboard retry and original-media access without nested thumbnail actions", async ({ page }) => {
+for (const width of [320, 768, 1440]) test(`exhaustion shows artwork and keyboard recovery without nested thumbnail actions at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
   let recovering = false;
   const attempts: string[] = [];
   await page.route(optimized, async route => { attempts.push(route.request().url()); if (recovering) await image(route); else await route.abort("failed"); });
@@ -110,6 +111,17 @@ test("exhaustion exposes keyboard retry and original-media access without nested
   await open(page);
   const media = page.getByTestId("asset-media");
   await expect(media.getByRole("status", { name: "Alpha unavailable" })).toBeVisible();
+  await expect(hero(page)).toHaveAttribute("src", "/art/token.svg");
+  await loaded(page);
+  await expect(media.getByText("Media unavailable", { exact: true })).toHaveCount(0);
+  await expect(media.getByText("◇", { exact: true })).toHaveCount(0);
+  // At tablet widths the gallery sits below the first viewport; queued images
+  // must enter it before either request attempt can run.
+  await page.getByTestId("asset-media-thumb").first().scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("asset-media-thumb").first().locator("img")).toHaveAttribute("src", "/art/token.svg");
+  await media.scrollIntoViewIfNeeded();
+  await noOverflow(page);
+  await page.screenshot({ path: test.info().outputPath(`exhausted-${width}.png`), fullPage: true, animations: "disabled" });
   const retry = media.getByRole("button", { name: "Retry media" });
   await expect(retry).toBeVisible();
   await expect(media.getByRole("link", { name: "Open original" })).toHaveAttribute("href", `https://gateway.pinata.cloud/ipfs/${cid}/one.png`);

@@ -33,7 +33,7 @@ function KindBadge({ kind }: { kind: MediaKind }) {
 
 function Poster({ src, className = "" }: { src: string; className?: string }) {
   return (
-    <MediaImage src={src} alt="" className={`absolute inset-0 h-full w-full object-cover ${className}`} />
+    <MediaImage src={src} alt="" fallbackSrc={src} className={`absolute inset-0 h-full w-full object-cover ${className}`} />
   );
 }
 
@@ -235,7 +235,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

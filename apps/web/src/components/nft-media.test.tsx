@@ -5,10 +5,26 @@ import { NftMedia } from "./nft-media";
 afterEach(cleanup);
 
 describe("NftMedia", () => {
-  it.each([{ kind: "logo" as const }, { compact: true }])("uses a compact accessible fallback for small media %j", props => {
-    const { container, getByRole } = render(<NftMedia seed="small" name="Small media" image="/small.png" {...props} />);
+  it.each([
+    { kind: "logo" as const, stock: "logo" },
+    { compact: true, stock: "token" },
+    { kind: "banner" as const, stock: "banner" },
+    { kind: "token" as const, stock: "token" },
+  ])("uses the matching stock artwork for exhausted image media %j", ({ stock, ...props }) => {
+    const { container, getByRole, queryByText } = render(<NftMedia seed="small" name="Small media" image="/small.png" {...props} />);
     fireEvent.error(container.querySelector("img")!);
-    expect(getByRole("status", { name: "Small media unavailable" })).toHaveTextContent("◇");
+    expect(getByRole("status", { name: "Small media unavailable" }).querySelector("img")).toHaveAttribute("src", `/art/${stock}.svg`);
+    expect(queryByText("Media unavailable")).toBeNull();
+    expect(queryByText("◇")).toBeNull();
+  });
+  it("keeps detail recovery actions over the artwork and retries the original source", () => {
+    const { container, getByRole } = render(<NftMedia seed="asset" name="Artwork" image="/missing.png" controls fit="contain" />);
+    fireEvent.error(getByRole("img"));
+    expect(container.querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+    expect(container.querySelector("img")).toHaveClass("object-contain");
+    expect(getByRole("link", { name: "Open original" })).toHaveAttribute("href", "/missing.png");
+    fireEvent.click(getByRole("button", { name: "Retry media" }));
+    expect(getByRole("img", { name: "Artwork" })).toHaveAttribute("src", "/missing.png");
   });
   it("renders video, audio, html, and model from mime", () => {
     const { rerender, container } = render(

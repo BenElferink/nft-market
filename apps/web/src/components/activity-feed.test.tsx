@@ -102,6 +102,16 @@ describe("ActivityFeed", () => {
     expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
   });
 
+  it("uses token artwork when a compact activity image fails", () => {
+    render(<ActivityFeed events={[{ ...event(1), image: "/missing.png" }]} heightPx={300} />);
+    const thumb = screen.getByTestId("activity-thumb");
+    fireEvent.error(thumb.querySelector("img")!);
+    expect(thumb.querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+    expect(thumb.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    expect(thumb).toHaveTextContent("");
+    expect(thumb.querySelector("button, a")).toBeNull();
+  });
+
   it("fills a parent instead of using a measured pixel height", () => {
     render(<ActivityFeed events={[event(1)]} fillParent />);
     const feed = screen.getByTestId("activity-feed");

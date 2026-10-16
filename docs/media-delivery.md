@@ -68,10 +68,13 @@ or already loaded images; queued images can adopt it before their first request.
 Responsive preview sizes match the card, icon, banner or detail context. Gallery
 switches and unmounts cancel timers and invalidate stale events. Thumbnail
 attempts expire after 12 seconds and detail-image attempts after 20 seconds.
-Exhausted attempts show an unavailable state; detail views expose keyboard-usable
-retry and original-file actions. Small media icons use a compact fallback mark with
-the full unavailable status available to assistive technology. Non-image card previews do not start players;
-detail audio/video have explicit preload policies and HTML stays sandboxed.
+Exhausted image attempts show the existing local stock artwork for their token,
+logo or banner context, with an unavailable status for assistive technology. Detail
+views retain keyboard-usable retry and original-file actions over the artwork; cards
+and gallery thumbnails add no nested controls. Stock artwork has no gateway retries
+or deadlines, and its own failure cannot restart the original request. Non-image
+card previews do not start players; detail audio/video have explicit preload
+policies and HTML stays sandboxed.
 
 The direct gateway pool assigns a stable starting provider by CID/path, bounds
 requests and temporarily cools down failed providers. It does not race every image

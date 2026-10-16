@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type SyntheticEvent } from "react";
 import { parseIpfsReference, type MediaDelivery } from "@aggro/types";
-import { mediaSrc } from "@/lib/art";
+import { artPath, mediaSrc } from "@/lib/art";
 import { markMediaGatewayFailure, mediaGatewayCandidates, mediaRequestScheduler } from "@/lib/media-gateways";
 import { useMediaGateways } from "@/components/media-context";
 
@@ -24,6 +24,8 @@ type MediaImageProps = Omit<ComponentProps<"img">, "src" | "alt"> & {
   /** Enable only outside a card link or gallery thumbnail button. */
   interactive?: boolean;
   compact?: boolean;
+  /** Local stock artwork, rendered once after source recovery is exhausted. */
+  fallbackSrc?: string;
 };
 
 export function MediaImage(props: MediaImageProps) {
@@ -34,7 +36,7 @@ export function MediaImage(props: MediaImageProps) {
   return <MediaImageSession key={key} {...props} gateways={gateways} />;
 }
 
-function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = false, interactive = false, compact = false, alt, gateways, onError, ...rest }: MediaImageProps & { gateways: readonly string[] }) {
+function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = false, interactive = false, compact = false, fallbackSrc = artPath(rawSrc), alt, gateways, onError, ...rest }: MediaImageProps & { gateways: readonly string[] }) {
   const original = mediaSrc(rawSrc, rawSrc);
   const parsed = parseIpfsReference(rawSrc, gateways);
   const [identity, setIdentity] = useState(() => parsed ? `ipfs://${parsed.cid}${parsed.path}` : undefined);
@@ -68,12 +70,22 @@ function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = f
   }
 
   if (exhausted) return (
-    <span role="status" aria-label={`${alt || "Media"} unavailable`} className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-2 text-center text-xs text-muted">
-      {compact ? <span aria-hidden="true">◇</span> : <span>Media unavailable</span>}
-      {interactive ? <>
+    <span role="status" aria-label={`${alt || "Media"} unavailable`} className="absolute inset-0 block overflow-hidden">
+      {/* Local artwork bypasses delivery retries and deadlines, including if it fails. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={fallbackSrc}
+        alt=""
+        className={rest.className ?? "absolute inset-0 h-full w-full object-cover"}
+        style={rest.style}
+        loading="eager"
+        decoding="async"
+        onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
+      />
+      {interactive ? <span className={`absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center bg-black/75 text-center text-xs text-white ${compact ? "gap-1 p-1" : "gap-x-4 gap-y-2 p-2"}`}>
         <button type="button" className="underline" onClick={() => { usedOrigins.current.clear(); setFallback(undefined); setAttempt(0); setRetry((value) => value + 1); }}>Retry media</button>
         <a href={original} target="_blank" rel="noopener noreferrer" className="underline">Open original</a>
-      </> : null}
+      </span> : null}
     </span>
   );
 
@@ -96,7 +108,7 @@ function MediaImageSession({ src: rawSrc, delivery, priority = false, detail = f
       if (next) setFallback(next);
       const nextAttempt = attempt + 1 < attempts.length && next ? attempt + 1 : attempts.length;
       setAttempt(nextAttempt);
-      // Existing icon callers remove failed icons. Notify only after recovery is exhausted.
+      // Notify callers only after recovery is exhausted; stock-art failures never retry.
       if (event && nextAttempt >= attempts.length) onError?.(event);
     }}
   />;

@@ -44,10 +44,11 @@ describe("imageLoadState", () => {
 });
 
 describe("MediaImage", () => {
-  it("keeps a compact failed logo accessible without overflowing status text", () => {
-    render(<MediaImage src="/logo.png" alt="Collection logo" compact />);
+  it("replaces a failed compact logo with stock artwork without overflowing status text", () => {
+    render(<MediaImage src="/logo.png" alt="Collection logo" fallbackSrc="/art/logo.svg" compact />);
     fireEvent.error(screen.getByRole("img"));
-    expect(screen.getByRole("status", { name: "Collection logo unavailable" })).toHaveTextContent("◇");
+    expect(screen.getByRole("status", { name: "Collection logo unavailable" }).querySelector("img")).toHaveAttribute("src", "/art/logo.svg");
+    expect(screen.queryByText("◇")).toBeNull();
     expect(screen.queryByText("Media unavailable")).toBeNull();
   });
   it("keeps an offscreen custom-gateway image queued when its original provider is removed", () => {
@@ -203,16 +204,72 @@ describe("MediaImage", () => {
     );
   });
 
-  it("hides the image and skeleton when loading fails", () => {
+  it("replaces failed images with local artwork and removes the skeleton", () => {
     const { container } = render(
       <div className="relative h-10 w-10">
         <MediaImage src="/missing.png" alt="Gone" />
       </div>,
     );
     fireEvent.error(screen.getByRole("img", { name: "Gone" }));
-    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("img")).toHaveAttribute("src", "/art/token.svg");
     expect(screen.queryByTestId("media-skeleton")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Media unavailable");
+    expect(screen.getByRole("status")).toHaveAccessibleName("Gone unavailable");
+    expect(screen.queryByText("Media unavailable")).toBeNull();
+  });
+
+  it("settles both managed deadlines on stock artwork without another remote request", () => {
+    vi.useFakeTimers();
+    const intersect = mockViewport();
+    const { container } = render(<MediaDeliveryProvider gateways={gateways}><div><MediaImage src={source} delivery={delivery} alt="Timed out" detail priority /></div></MediaDeliveryProvider>);
+    act(() => vi.advanceTimersByTime(20_000));
+    intersect(true);
+    expect(screen.getByRole("img")).not.toHaveAttribute("src", delivery.large);
+    act(() => vi.advanceTimersByTime(20_000));
+    const placeholder = container.querySelector("img");
+    expect(placeholder).toHaveAttribute("src", "/art/token.svg");
+    expect(screen.getByRole("status")).toHaveAccessibleName("Timed out unavailable");
+    expect(screen.queryByTestId("media-skeleton")).toBeNull();
+    act(() => vi.advanceTimersByTime(120_000));
+    expect(container.querySelector("img")).toBe(placeholder);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("never retries failed stock artwork or accepts late events after a source change", () => {
+    vi.useFakeTimers();
+    const error = vi.fn();
+    const loaded = vi.fn();
+    const { container, rerender } = render(<MediaImage src="/missing.png" alt="Old" onError={error} onLoad={loaded} interactive />);
+    const original = screen.getByRole("img");
+    fireEvent.error(original);
+    const placeholder = container.querySelector("img")!;
+    expect(placeholder).toHaveAttribute("src", "/art/token.svg");
+    expect(placeholder).not.toHaveAttribute("srcset");
+    fireEvent.error(placeholder);
+    fireEvent.load(placeholder);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(container.querySelector("img")).toBe(placeholder);
+    expect(placeholder).toHaveStyle({ visibility: "hidden" });
+    expect(error).toHaveBeenCalledOnce();
+    expect(loaded).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Retry media" })).toBeVisible();
+    rerender(<MediaImage src="/new.png" alt="New" onError={error} onLoad={loaded} interactive />);
+    fireEvent.error(placeholder);
+    fireEvent.error(original);
+    fireEvent.load(original);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByRole("img", { name: "New" })).toHaveAttribute("src", "/new.png");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(error).toHaveBeenCalledOnce();
+    expect(loaded).not.toHaveBeenCalled();
+  });
+
+  it.each(["link", "button"])("keeps exhausted thumbnail artwork free of actions inside a %s", (parent) => {
+    const image = <MediaImage src="/missing.png" alt="Linked artwork" />;
+    const { container } = render(parent === "link" ? <a href="https://example.com/asset">{image}</a> : <button type="button">{image}</button>);
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.getByRole("status").querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+    expect(container.querySelector("a a, a button, button a, button button")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("");
   });
 
   it("renders a high-priority optimized hero in SSR while managed thumbnails wait for the viewport", () => {
@@ -235,6 +292,7 @@ describe("MediaImage", () => {
     expect(screen.getByRole("img")).not.toHaveAttribute("srcset");
     fireEvent.error(screen.getByRole("img"));
     expect(screen.getByRole("status")).toBeVisible();
+    expect(screen.getByRole("status").querySelector("img")).toHaveAttribute("src", "/art/token.svg");
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
@@ -247,6 +305,7 @@ describe("MediaImage", () => {
     const second = screen.getByRole("img").getAttribute("src")!;
     expect(new URL(first).origin).not.toBe(new URL(second).origin);
     fireEvent.error(screen.getByRole("img"));
+    expect(screen.getByRole("status").querySelector("img")).toHaveAttribute("src", "/art/token.svg");
     expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute("href", `https://gateway.pinata.cloud/ipfs/${cid}/art.png`);
     fireEvent.click(screen.getByRole("button", { name: "Retry media" }));
     expect(screen.getByRole("img")).toHaveAttribute("src", first);
