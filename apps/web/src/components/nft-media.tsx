@@ -142,6 +142,7 @@ export function NftMedia({
   delivery,
   sizes,
   priority = false,
+  compact = kind === "logo",
 }: {
   seed: string;
   name: string;
@@ -155,6 +156,7 @@ export function NftMedia({
   delivery?: MediaDelivery;
   sizes?: string;
   priority?: boolean;
+  compact?: boolean;
 }) {
   const poster = artPath(seed, kind);
   const src = mediaSrc(image, seed, kind);
@@ -233,7 +235,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={kind === "logo"} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

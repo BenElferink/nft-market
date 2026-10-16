@@ -5,6 +5,11 @@ import { NftMedia } from "./nft-media";
 afterEach(cleanup);
 
 describe("NftMedia", () => {
+  it.each([{ kind: "logo" as const }, { compact: true }])("uses a compact accessible fallback for small media %j", props => {
+    const { container, getByRole } = render(<NftMedia seed="small" name="Small media" image="/small.png" {...props} />);
+    fireEvent.error(container.querySelector("img")!);
+    expect(getByRole("status", { name: "Small media unavailable" })).toHaveTextContent("◇");
+  });
   it("renders video, audio, html, and model from mime", () => {
     const { rerender, container } = render(
       <div className="relative h-40 w-40">

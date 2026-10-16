@@ -75,7 +75,7 @@ function SaleListRow({
         {rank}
       </span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
-        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} delivery={sale.imageDelivery} sizes="40px" />
+        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} delivery={sale.imageDelivery} sizes="40px" compact />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block min-w-0 truncate text-sm font-medium">
