@@ -5,7 +5,6 @@ export type UtxoRef = components["schemas"]["UtxoRef"];
 export type AssetRef = components["schemas"]["AssetRef"];
 export type AssetTrait = components["schemas"]["AssetTrait"];
 export type AssetMedia = components["schemas"]["AssetMedia"];
-export type MediaDelivery = components["schemas"]["MediaDelivery"];
 export type Listing = components["schemas"]["Listing"];
 export type Offer = components["schemas"]["Offer"];
 export type CollectionRecord = components["schemas"]["CollectionRecord"];

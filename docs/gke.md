@@ -4,11 +4,12 @@ Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Art
 
 `public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 
-Optional [NFT media delivery](media-delivery.md) is configured through backend
-environment settings. The secret loader puts the optional provider selection and
-enabled gateway list in `backend-api` only, excluding indexers and migrations.
-No Worker, signing secrets or new provider account is required. Leave
-`MEDIA_DELIVERY_PROVIDER` empty until real IPFS transformation checks pass.
+[NFT media delivery](media-delivery.md) uses native browser image loading and
+local stock artwork after an image error. No media optimizer, gateway-pool
+configuration, signing secrets or additional service account is required.
+Remove retired `MEDIA_GATEWAYS` and `MEDIA_DELIVERY_*` entries from operator env
+files; the secret loader rejects these unsupported settings. Older API env
+entries do not enable media processing in the simplified runtime.
 
 Optional `STOREFRONT_PREVIEW_ORIGINS` is a JSON array of at most eight exact public
 HTTPS origins, for example `["https://aggro-preview-example.vercel.app"]`. Leave it

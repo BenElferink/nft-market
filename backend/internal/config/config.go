@@ -37,7 +37,6 @@ type Public struct {
 	APIOrigin        string   `json:"apiOrigin"`
 	Release          *Release `json:"release"`
 	TradingAvailable bool     `json:"tradingAvailable"`
-	MediaGateways    []string `json:"mediaGateways"`
 }
 type Config struct {
 	TrustedProxyCIDRs []netip.Prefix
@@ -48,7 +47,6 @@ type Config struct {
 	DatabaseURL, DatabaseCA, DatabaseServerName                     string
 	KupoURL, KupoKey, OgmiosURL, OgmiosKey, BlockfrostKey, KoiosURL string
 	MediaBucket, Listen, ADAUSDOverride                             string
-	MediaDeliveryProvider                                           string
 	RequestTimeout                                                  time.Duration
 	AllowedOrigins                                                  map[string]bool
 }
@@ -68,9 +66,6 @@ func Load() (Config, error) {
 		BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
 	if c.HistorySource != "ogmios" && c.HistorySource != "kupo" {
 		return c, errors.New("invalid HISTORY_SOURCE")
-	}
-	if err := c.loadMediaDelivery(); err != nil {
-		return c, err
 	}
 	for _, origin := range []string{c.Public.StorefrontOrigin, c.Public.APIOrigin} {
 		u, e := url.Parse(origin)

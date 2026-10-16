@@ -3,7 +3,7 @@
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { CollectionRecord, MediaDelivery } from "@aggro/types";
+import type { CollectionRecord } from "@aggro/types";
 import {
   collectionNeedsMintImage,
   collectionPath,
@@ -23,7 +23,7 @@ export function CollectionCard({
   index?: number;
   showChain?: boolean;
 }) {
-  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string; delivery?:MediaDelivery} | null>(null);
+  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string} | null>(null);
   const nodeRef = useRef<HTMLDivElement>(null);
   const key = `${collection.chain ?? "cardano"}:${collection.policyId}`;
   const mintImage = latestMintImage?.trim() || collection.latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
@@ -40,10 +40,10 @@ export function CollectionCard({
         if (!entries.some((entry) => entry.isIntersecting)) return;
         io.disconnect();
         void publicAPI.mintImage({ path: { chain: collection.chain ?? "cardano", policy: collection.policyId }, signal: controller.signal })
-          .then((body: { image?: string; imageDelivery?: MediaDelivery } | null) => {
+          .then((body: { image?: string } | null) => {
             const image =
               typeof body?.image === "string" ? body.image.trim() : "";
-            if (image && !cancelled) setFetchedMint({key,image,delivery:body?.imageDelivery});
+            if (image && !cancelled) setFetchedMint({key,image});
           })
           .catch(() => {});
       },
@@ -53,8 +53,7 @@ export function CollectionCard({
     return () => { cancelled = true; controller.abort(); io.disconnect(); };
   }, [needsMint, collection.policyId, collection.chain, key]);
 
-  const preview = fetchedMint?.key === key ? fetchedMint : null;
-  const { banner, logo, bannerDelivery, logoDelivery } = collectionArt(preview ? { ...collection, latestMintImage: preview.image, latestMintImageDelivery: preview.delivery } : collection, mintImage);
+  const { banner, logo } = collectionArt(collection, mintImage);
   return (
     <div ref={nodeRef} className="h-full">
       <Link
@@ -66,7 +65,6 @@ export function CollectionCard({
             seed={`${collection.policyId}-banner`}
             name={collection.title}
             image={banner}
-            delivery={bannerDelivery}
             sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
             kind="banner"
           />
@@ -83,7 +81,6 @@ export function CollectionCard({
                 seed={collection.policyId}
                 name={`${collection.title} logo`}
                 image={logo}
-                delivery={logoDelivery}
                 sizes="32px"
                 kind="logo"
               />

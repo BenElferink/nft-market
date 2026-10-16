@@ -1,4 +1,4 @@
-import type { AssetMedia, MediaDelivery } from "@aggro/types";
+import type { AssetMedia } from "@aggro/types";
 
 export type MediaKind = "image" | "video" | "audio" | "model" | "html" | "unknown";
 
@@ -50,17 +50,16 @@ export function mediaKindLabel(kind: MediaKind): string {
   }
 }
 
-export function listingFiles(listing: { image?: string; imageDelivery?: MediaDelivery; files?: AssetMedia[] }): AssetMedia[] {
+export function listingFiles(listing: { image?: string; files?: AssetMedia[] }): AssetMedia[] {
   const seen = new Set<string>();
   const out: AssetMedia[] = [];
-  for (const item of [{ src: listing.image ?? "", delivery: listing.imageDelivery }, ...(listing.files ?? [])]) {
+  for (const item of [{ src: listing.image ?? "" }, ...(listing.files ?? [])]) {
     const src = item.src?.trim();
     if (!src || seen.has(src)) continue;
     seen.add(src);
     const next: AssetMedia = { src };
     if (item.mime) next.mime = item.mime;
     if (item.name) next.name = item.name;
-    if (item.delivery) next.delivery = item.delivery;
     out.push(next);
   }
   return out;

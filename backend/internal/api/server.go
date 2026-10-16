@@ -131,7 +131,6 @@ func (s *Server) wrap(fn operation, limit int) http.HandlerFunc {
 			respond(w, status, store.Document{"error": message})
 			return
 		}
-		result = s.enrichMedia(result)
 		projected, err := projectResponse(r.Pattern, result)
 		if err != nil {
 			slog.Error("API response contract failed", "path", r.URL.Path, "error", err)

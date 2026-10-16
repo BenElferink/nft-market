@@ -27,7 +27,7 @@ function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
       className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
     >
       <div className="relative aspect-square">
-        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} delivery={sale.imageDelivery} sizes="(max-width: 639px) 50vw, 280px" />
+        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="(max-width: 639px) 50vw, 280px" />
         <span className="absolute left-2 top-2 z-10">
           <Badge size="s" variant="accent" className="tabular">
             #{rank}
@@ -75,7 +75,7 @@ function SaleListRow({
         {rank}
       </span>
       <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg">
-        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} delivery={sale.imageDelivery} sizes="40px" compact />
+        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="40px" compact />
       </span>
       <span className="min-w-0 flex-1">
         <span className="block min-w-0 truncate text-sm font-medium">

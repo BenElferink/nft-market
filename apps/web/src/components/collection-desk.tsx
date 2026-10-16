@@ -152,7 +152,6 @@ export function CollectionDesk({
             seed={`${collection.policyId}-banner`}
             name={collection.title}
             image={collectionArt(collection, latestMintImage).banner}
-            delivery={collectionArt(collection, latestMintImage).bannerDelivery}
             sizes="100vw"
             priority
             kind="banner"
@@ -165,7 +164,6 @@ export function CollectionDesk({
                 seed={collection.policyId}
                 name={collection.title}
                 image={collectionArt(collection, latestMintImage).logo}
-                delivery={collectionArt(collection, latestMintImage).logoDelivery}
                 sizes="56px"
                 kind="logo"
               />

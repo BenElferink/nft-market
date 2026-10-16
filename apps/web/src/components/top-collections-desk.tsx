@@ -33,7 +33,7 @@ function CollectionCarouselTile({
   mintImage?: string;
 }) {
   const { collection } = row;
-  const { banner, logo, bannerDelivery, logoDelivery } = collectionArt(collection, mintImage);
+  const { banner, logo } = collectionArt(collection, mintImage);
 
   return (
     <Link
@@ -46,7 +46,6 @@ function CollectionCarouselTile({
           seed={`${collection.policyId}-banner`}
           name={collection.title}
           image={banner}
-          delivery={bannerDelivery}
           sizes="(max-width: 639px) 50vw, 280px"
           kind="banner"
         />
@@ -68,7 +67,6 @@ function CollectionCarouselTile({
               seed={collection.policyId}
               name={`${collection.title} logo`}
               image={logo}
-              delivery={logoDelivery}
               sizes="32px"
               kind="logo"
             />
@@ -106,7 +104,7 @@ function CollectionListRow({
   mintImage?: string;
 }) {
   const { collection } = row;
-  const { logo, logoDelivery } = collectionArt(collection, mintImage);
+  const { logo } = collectionArt(collection, mintImage);
 
   return (
     <Link
@@ -122,7 +120,6 @@ function CollectionListRow({
           seed={collection.policyId}
           name={`${collection.title} logo`}
           image={logo}
-          delivery={logoDelivery}
           sizes="40px"
           kind="logo"
         />

@@ -117,19 +117,6 @@ class OperatorTests(unittest.TestCase):
             for value in env.values():
                 self.assertNotIn(value, str(argv))
 
-    def test_media_delivery_settings_reach_only_api_and_never_logs(self):
-        media = {"MEDIA_DELIVERY_PROVIDER": "wsrv", "MEDIA_GATEWAYS": '["https://gateway.pinata.cloud/ipfs/"]'}
-        env = self.secret_env() | media
-        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
-            operations.secret(self.a)
-        secrets = apply.call_args_list[1].args[1]
-        for secret in secrets:
-            data = secret["stringData"]
-            for key, value in media.items():
-                if secret["metadata"]["name"] == "backend-api": self.assertEqual(data[key], value)
-                else: self.assertNotIn(key, data)
-        self.assertNotIn(media["MEDIA_GATEWAYS"], output.getvalue() + str(execute.call_args_list))
-
     def test_preview_origins_reach_only_api_without_media_configuration(self):
         previews = '["https://reviewed-preview.vercel.app"]'
         env = self.secret_env() | {"STOREFRONT_PREVIEW_ORIGINS": previews}
@@ -142,20 +129,11 @@ class OperatorTests(unittest.TestCase):
             else:
                 self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
 
-    def test_invalid_or_obsolete_media_settings_fail_before_mutation(self):
-        variants = [{"MEDIA_DELIVERY_PROVIDER": "other"}, {"MEDIA_DELIVERY_PROVIDER": " wsrv"}]
-        variants += [{key: "obsolete"} for key in ["MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY"]]
-        for media in variants:
-            with self.subTest(media=media), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | media), patch.object(operations, "apply") as apply:
+    def test_retired_media_settings_fail_before_mutation(self):
+        for key in ["MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY"]:
+            with self.subTest(key=key), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | {key: ""}), patch.object(operations, "apply") as apply:
                 with self.assertRaises(ValueError): operations.secret(self.a)
                 apply.assert_not_called()
-
-    def test_empty_provider_and_retired_placeholders_are_not_distributed(self):
-        media = {"MEDIA_DELIVERY_PROVIDER": "", "MEDIA_DELIVERY_ORIGIN": "", "MEDIA_DELIVERY_KEY_ID": "", "MEDIA_DELIVERY_SIGNING_KEY": ""}
-        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | media), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
-            operations.secret(self.a)
-        for secret in apply.call_args_list[1].args[1]:
-            for key in media: self.assertNotIn(key, secret["stringData"])
 
     def test_bad_credentials_or_unknown_env_keys_fail_before_mutation(self):
         variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}]

@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { MediaDelivery, Venue } from "@aggro/types";
+import type { Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
@@ -47,7 +47,7 @@ const PAGE = 36;
 const ROW = 76;
 const MIN_HEIGHT = 240;
 
-function ActivityThumb({ image, delivery }: { image?: string; delivery?: MediaDelivery }) {
+function ActivityThumb({ image }: { image?: string }) {
   return (
     <div
       data-testid="activity-thumb"
@@ -57,7 +57,6 @@ function ActivityThumb({ image, delivery }: { image?: string; delivery?: MediaDe
       {image ? (
         <MediaImage
           src={image}
-          delivery={delivery}
           sizes="40px"
           compact
           alt=""
@@ -77,7 +76,7 @@ export function ActivityRow({
 }) {
   const body = (
     <>
-      {showMedia ? <ActivityThumb image={event.image} delivery={event.imageDelivery} /> : null}
+      {showMedia ? <ActivityThumb image={event.image} /> : null}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
           <span className={`kind-dot kind-${event.kind}`} />

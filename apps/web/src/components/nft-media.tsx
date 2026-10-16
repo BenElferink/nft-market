@@ -1,7 +1,6 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { MediaDelivery } from "@aggro/types";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
@@ -139,7 +138,6 @@ export function NftMedia({
   fit = "cover",
   controls = false,
   variant = "thumb",
-  delivery,
   sizes,
   priority = false,
   compact = kind === "logo",
@@ -153,7 +151,6 @@ export function NftMedia({
   fit?: "cover" | "contain";
   controls?: boolean;
   variant?: "full" | "thumb";
-  delivery?: MediaDelivery;
   sizes?: string;
   priority?: boolean;
   compact?: boolean;
@@ -235,7 +232,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

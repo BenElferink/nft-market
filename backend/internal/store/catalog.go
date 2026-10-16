@@ -177,6 +177,9 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if e != nil {
 		return nil, e
 	}
+	if collection != nil {
+		collection["latestMintImage"] = image
+	}
 	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image, "hasMore": more}, nil
 }
 func (db *DB) WalletListings(ctx context.Context, address, stake string) ([]Document, error) {

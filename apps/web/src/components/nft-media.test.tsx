@@ -59,7 +59,7 @@ describe("NftMedia", () => {
     expect(container.textContent).toMatch(/3d/i);
   });
 
-  it("skeletons raster media until the image loads", () => {
+  it("renders native images immediately without a hydration-dependent overlay", () => {
     const { container } = render(
       <div className="relative h-40 w-40">
         <NftMedia seed="u" name="Alpha" image="/hero.svg" />
@@ -69,7 +69,7 @@ describe("NftMedia", () => {
     expect(img).toHaveAttribute("alt", "Alpha");
     expect(img).toHaveAttribute("loading", "lazy");
     expect(img).toHaveAttribute("decoding", "async");
-    expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
     fireEvent.load(img!);
     expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
   });
@@ -102,14 +102,13 @@ describe("NftMedia", () => {
     expect(container.textContent).toMatch(/video/i);
   });
 
-  it("passes optimized image variants and priority into detail media", () => {
-    const delivery = { small: "https://images.example/small", large: "https://images.example/large" };
+  it("passes the direct image source and priority into detail media", () => {
     const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
-    const { container } = render(<NftMedia seed="asset" name="Art" image={`ipfs://${cid}`} delivery={delivery} sizes="50vw" priority controls />);
-    expect(container.querySelector("img")).toHaveAttribute("src", delivery.large);
+    const { container } = render(<NftMedia seed="asset" name="Art" image={`ipfs://${cid}`} sizes="50vw" priority controls />);
+    expect(container.querySelector("img")).toHaveAttribute("src", `https://gateway.pinata.cloud/ipfs/${cid}`);
     expect(container.querySelector("img")).toHaveAttribute("sizes", "50vw");
     expect(container.querySelector("img")).toHaveAttribute("loading", "eager");
     expect(container.querySelector("img")).toHaveAttribute("fetchpriority", "high");
-    expect(container.querySelector("img")).toHaveAttribute("srcset", `${delivery.small} 384w, ${delivery.large} 1024w`);
+    expect(container.querySelector("img")).not.toHaveAttribute("srcset");
   });
 });

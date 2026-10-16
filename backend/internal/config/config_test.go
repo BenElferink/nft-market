@@ -225,3 +225,17 @@ func TestPreviewOriginsRejectUnsafeOrMalformedConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestRetiredMediaSettingsAreIgnoredAndAbsentFromPublicConfig(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("MEDIA_DELIVERY_PROVIDER", "wsrv")
+	t.Setenv("MEDIA_GATEWAYS", `["https://retired.example/ipfs/"]`)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(c.Public)
+	if err != nil || strings.Contains(string(raw), "mediaGateways") || strings.Contains(string(raw), "wsrv") || strings.Contains(string(raw), "retired.example") {
+		t.Fatal(string(raw), err)
+	}
+}

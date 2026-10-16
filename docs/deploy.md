@@ -9,10 +9,9 @@ NEXT_PUBLIC_API_URL=https://api.aggro.pro
 
 SSR/SEO use the canonical origin versioned in `apps/web/src/lib/site.ts`. Backend fetches execute at request time, with deadlines and explicit collection caching. Builds succeed with the API unavailable; runtime outages display unavailable states rather than a fabricated catalog. Static stock artwork is served from `apps/web/public/art`.
 
-Optional [NFT media delivery](media-delivery.md) uses a validated public-gateway pool
-and optional no-account wsrv previews. Configure only the backend; no extra
-Vercel variables, Worker or NFT image storage are required. Keep optimization
-disabled until real IPFS retrieval and transformation checks pass.
+[NFT media delivery](media-delivery.md) uses direct browser requests, native lazy
+loading and eager detail artwork. Image errors show local stock artwork. No
+optimizer, extra media variables, account or NFT image storage is required.
 
 `/sitemap.xml` is a request-time sitemap index backed by Go's `/sitemap/ranges`
 and `/sitemap/page`. It includes eligible catalog NFTs, uncataloged active NFTs

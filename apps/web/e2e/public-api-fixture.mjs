@@ -27,7 +27,6 @@ let largeCatalog = false;
 let mediaEnabled = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
-const mediaDelivery = ref => ({ small: `https://media.example/v1/image?ref=${ref}&preset=small`, large: `https://media.example/v1/image?ref=${ref}&preset=large` });
 
 // Decorate a response copy so opt-in media QA never modifies the captured data
 // consumed by the remaining public API browser tests.
@@ -37,8 +36,7 @@ function mediaResponse(value) {
     if (!item || typeof item !== "object") return;
     if (item.asset?.unit === mediaUnit && item.name === "Alpha" && Array.isArray(item.files)) {
       item.image = `ipfs://${mediaCid}/one.png`;
-      item.imageDelivery = mediaDelivery("one");
-      item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png", delivery: mediaDelivery("two") } : file);
+      item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
     }
     for (const nested of Object.values(item)) decorate(nested);
   }

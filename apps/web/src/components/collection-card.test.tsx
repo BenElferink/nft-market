@@ -66,6 +66,22 @@ describe("CollectionCard", () => {
     expect(srcs).not.toContain("/art/banner.svg");
   });
 
+  it("renders a known latest mint directly without fetching or waiting for intersection", () => {
+    const fetcher = vi.fn();
+    const observer = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    vi.stubGlobal("IntersectionObserver", observer);
+    render(<CollectionCard collection={collection({ latestMintImage: "ipfs://known-mint" })} />);
+    const images = [...document.querySelectorAll("img")];
+    expect(images).toHaveLength(2);
+    for (const image of images) {
+      expect(image).toHaveAttribute("src", "https://gateway.pinata.cloud/ipfs/known-mint");
+      expect(image).toHaveAttribute("loading", "lazy");
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(observer).not.toHaveBeenCalled();
+  });
+
   it("loads a mint thumbnail once the card is in view", async () => {
     const observers: IntersectionObserverCallback[] = [];
     vi.stubGlobal(
