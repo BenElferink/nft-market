@@ -17,7 +17,7 @@ import (
 )
 
 const integrationLock = 714903518 // shared with store/queue destructive integration fixtures
-func integrationEngine(t *testing.T) *Engine {
+func integrationEngine(t testing.TB) *Engine {
 	t.Helper()
 	raw := os.Getenv("TEST_DATABASE_URL")
 	if raw == "" {
