@@ -51,10 +51,12 @@ describe("MediaImage", () => {
     const raw = `${custom}${cid}/Folder/art%20work.png`;
     const { rerender } = render(<MediaDeliveryProvider gateways={[custom, replacement]}><div><MediaImage src={raw} alt="Offscreen custom" /></div></MediaDeliveryProvider>);
     expect(screen.getByRole("img")).not.toHaveAttribute("src");
+    expect(screen.getByRole("img")).toHaveStyle({ opacity: "0" });
     rerender(<MediaDeliveryProvider gateways={[replacement]}><div><MediaImage src={raw} alt="Offscreen custom" /></div></MediaDeliveryProvider>);
     expect(screen.getByRole("img")).not.toHaveAttribute("src");
     intersect(true);
     expect(screen.getByRole("img")).toHaveAttribute("src", `${replacement}${cid}/Folder/art%20work.png`);
+    expect(screen.getByRole("img").style.opacity).toBe("");
   });
 
   it("retains a custom gateway's CID and encoded path after that gateway is removed", () => {

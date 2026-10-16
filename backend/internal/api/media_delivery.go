@@ -14,6 +14,9 @@ func (s *Server) enrichMedia(value any, now time.Time) any {
 	walk = func(value any) any {
 		switch v := value.(type) {
 		case map[string]any:
+			if v == nil {
+				return v
+			}
 			out := make(map[string]any, len(v)+4)
 			for key, child := range v {
 				out[key] = walk(child)
@@ -21,7 +24,7 @@ func (s *Server) enrichMedia(value any, now time.Time) any {
 			// A desk already has a latest mint result. Share it with its collection
 			// instead of causing the browser to request the same lookup again.
 			if latest, ok := v["latestMintImage"].(string); ok {
-				if collection, ok := out["collection"].(map[string]any); ok {
+				if collection, ok := out["collection"].(map[string]any); ok && collection != nil {
 					collection["latestMintImage"] = latest
 					delete(collection, "latestMintImageDelivery")
 					if delivery := signer.Describe(latest, now); delivery != nil {
@@ -45,12 +48,18 @@ func (s *Server) enrichMedia(value any, now time.Time) any {
 			}
 			return out
 		case []map[string]any:
+			if v == nil {
+				return v
+			}
 			out := make([]any, len(v))
 			for i, child := range v {
 				out[i] = walk(child)
 			}
 			return out
 		case []any:
+			if v == nil {
+				return v
+			}
 			out := make([]any, len(v))
 			for i, child := range v {
 				out[i] = walk(child)

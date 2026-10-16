@@ -206,6 +206,7 @@ function MediaImageAttempt({ src, alt, managed, providers, detail, priority, del
       sizes={delivery ? sizes ?? (detail ? "(min-width: 1024px) 50vw, 100vw" : "(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw") : sizes}
       alt={alt}
       className={className}
+      style={{ ...rest.style, ...(!activeSource ? { opacity: 0 } : {}) }}
       loading={priority ? "eager" : rest.loading ?? "lazy"}
       fetchPriority={priority ? "high" : rest.fetchPriority}
       decoding="async"

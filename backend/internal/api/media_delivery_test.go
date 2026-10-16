@@ -81,6 +81,22 @@ func TestDeskLatestMintClearsStaleCollectionDescriptor(t *testing.T) {
 	}
 }
 
+func TestMediaDeliveryPreservesJSONNullValues(t *testing.T) {
+	var document store.Document
+	var documents []store.Document
+	var values []any
+	for _, input := range []any{document, documents, values, store.Document{"collection": document, "latestMintImage": "", "documents": documents, "values": values}} {
+		before, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := json.Marshal(deliveryServer().enrichMedia(input, time.Now()))
+		if err != nil || string(before) != string(after) {
+			t.Fatalf("JSON null changed: before=%s after=%s error=%v", before, after, err)
+		}
+	}
+}
+
 func TestDeliverySchemasPreserveNestedDescriptors(t *testing.T) {
 	d := &mediadelivery.Delivery{Small: "https://images.example/small", Large: "https://images.example/large"}
 	for _, test := range []struct {
