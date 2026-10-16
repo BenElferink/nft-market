@@ -512,3 +512,91 @@ func TestHistoryCollectionDeferredReferenceWithoutCollection(t *testing.T) {
 		t.Fatal(complete, count, err)
 	}
 }
+
+func TestHistoryCollectionDeferredBurnThenPartialRemint(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	unit := p + "01"
+	blocks := []Block{
+		{Slot: 100, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"name": "Series first", "image": "https://example.com/original"})}},
+		{Slot: 200, Transactions: []store.Document{metadataTx(p, "01", "-1", nil)}},
+		{Slot: 300, Transactions: []store.Document{metadataTx(p, "01", "1", store.Document{"name": "Series remint"})}},
+	}
+	var baseline string
+	for _, deferred := range []bool{false, true} {
+		tx, err := e.DB.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counted := &historyCollectionCountingTx{Tx: tx}
+		if err = persistHistoryCollectionPull(ctx, e, counted, blocks, deferred); err != nil {
+			tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		var name, image, quantity, logo, latest, standard string
+		var count int
+		var first, projectedFirst int64
+		err = tx.QueryRow(ctx, `SELECT a.name,a.image,a.quantity,a.created_at_slot,h.first_slot,c.logo,c.body->>'latestMintImage',c.asset_count,c.metadata_standard FROM assets a JOIN chain_history_assets h ON h.unit=a.unit JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id WHERE a.unit=$1`, unit).Scan(&name, &image, &quantity, &projectedFirst, &first, &logo, &latest, &count, &standard)
+		if err != nil || name != "Series remint" || image != "https://example.com/original" || quantity != "1" || first != 100 || projectedFirst != 100 || logo != image || latest != image || count != 1 || standard != "cip-25" {
+			tx.Rollback(ctx)
+			t.Fatal(name, image, quantity, first, projectedFirst, logo, latest, count, standard, err)
+		}
+		var snapshot string
+		err = tx.QueryRow(ctx, `SELECT jsonb_build_object('asset',(SELECT (to_jsonb(a)-'fetched_at'-'body')||jsonb_build_object('body',body-'fetchedAt') FROM assets a WHERE unit=$1),'source',(SELECT to_jsonb(h) FROM chain_history_assets h WHERE unit=$1),'collection',(SELECT to_jsonb(c)-'updated_at' FROM collections c WHERE policy_id=$2))::text`, unit, p).Scan(&snapshot)
+		if err != nil {
+			tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		if deferred {
+			if snapshot != baseline {
+				tx.Rollback(ctx)
+				t.Fatalf("partial remint differs from per-block metadata/supply/artwork\n%s\n%s", baseline, snapshot)
+			}
+			if counted.aggregations != 1 {
+				tx.Rollback(ctx)
+				t.Fatal(counted.aggregations)
+			}
+		} else {
+			baseline = snapshot
+			if counted.aggregations != 3 {
+				tx.Rollback(ctx)
+				t.Fatal(counted.aggregations)
+			}
+		}
+		if counted.invalidations != 3 {
+			tx.Rollback(ctx)
+			t.Fatal(counted.invalidations)
+		}
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestHistoryCollectionDeferredMalformedLaterBlockRollsBack(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	p := strings.Repeat("a", 56)
+	address := historyAddress(t, "1")
+	e.Venues = []Venue{{"jpg-v3", address}}
+	first := metadataTx(p, "01", "1", store.Document{"name": "Series first", "image": "https://example.com/first"})
+	first["outputs"] = []any{historyRawOutput(address, "2000000", p+"01", "1", "")}
+	malformed := historyRawTx(strings.Repeat("c", 64), []any{}, []any{}, nil)
+	malformed["outputs"] = "invalid"
+	var invalidations, aggregations int
+	err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		counted := &historyCollectionCountingTx{Tx: tx}
+		err := persistHistoryCollectionPull(ctx, e, counted, []Block{{Slot: 100, Transactions: []store.Document{first}}, {Slot: 200, Transactions: []store.Document{malformed}}}, true)
+		invalidations, aggregations = counted.invalidations, counted.aggregations
+		return err
+	})
+	if err == nil || invalidations != 1 || aggregations != 0 {
+		t.Fatal("malformed later block did not fail after earlier deferred writes", invalidations, aggregations, err)
+	}
+	var rows int
+	err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM chain_history_assets)+(SELECT count(*) FROM chain_history_outputs)+(SELECT count(*) FROM chain_history_transactions)+(SELECT count(*) FROM chain_history_datums)+(SELECT count(*) FROM spent_market_outputs)+(SELECT count(*) FROM assets)+(SELECT count(*) FROM collections)`).Scan(&rows)
+	if err != nil || rows != 0 {
+		t.Fatal("malformed later block leaked ledger/asset/collection effects", rows, err)
+	}
+}
