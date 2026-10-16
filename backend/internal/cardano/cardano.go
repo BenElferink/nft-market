@@ -129,8 +129,21 @@ func VerifyRelease(r *config.Release) error {
 			return fmt.Errorf("%s script address mismatch", name)
 		}
 	}
-	_, e := Address(r.ServiceAddress, r.Network, true)
-	return e
+	a, e := Address(r.ServiceAddress, r.Network, true)
+	if e != nil {
+		return e
+	}
+	if r.ServiceFeeVersion != "" && r.ServiceFeeVersion != "holder-v1" {
+		return errors.New("unsupported service fee release version")
+	}
+	if r.ServiceFeeVersion == "holder-v1" {
+		if !Policy.MatchString(r.FeeAuthorizationKeyHash) || a.Type() != common.AddressTypeKeyNone || r.FeeAuthorizationKeyHash == a.PaymentKeyHash().String() {
+			return errors.New("holder release requires separate pinned authorization key and enterprise treasury address")
+		}
+	} else if r.FeeAuthorizationKeyHash != "" {
+		return errors.New("legacy release cannot introduce an authorization key")
+	}
+	return nil
 }
 func VerifyScript(s *Script, hash string) error {
 	actual, e := ScriptHash(s)
@@ -706,6 +719,18 @@ func setElements(raw []byte) ([]cbor.RawMessage, error) {
 	return rows, e
 }
 func MergeWitnesses(unsigned, witness string) (string, *Transaction, error) {
+	return mergeWitnesses(unsigned, witness, "")
+}
+
+// MergeWitnessesBeforeAuthorization accepts exactly the release-pinned authorizer
+// as a missing required signer. Every supplied signature is still verified.
+func MergeWitnessesBeforeAuthorization(unsigned, witness, authorizationKey string) (string, *Transaction, error) {
+	if !Policy.MatchString(authorizationKey) {
+		return "", nil, errors.New("invalid authorization key")
+	}
+	return mergeWitnesses(unsigned, witness, authorizationKey)
+}
+func mergeWitnesses(unsigned, witness, missingKey string) (string, *Transaction, error) {
 	tx, e := ParseTransaction(unsigned)
 	if e != nil {
 		return "", nil, e
@@ -778,8 +803,20 @@ func MergeWitnesses(unsigned, witness string) (string, *Transaction, error) {
 	if e = common.ValidateVKeyWitnesses(parsed.Ledger); e != nil {
 		return "", nil, errors.New("wallet witness does not sign this transaction body")
 	}
-	if e = common.ValidateRequiredVKeyWitnesses(parsed.Ledger); e != nil {
-		return "", nil, errors.New("required signer is missing")
+	if missingKey == "" {
+		if e = common.ValidateRequiredVKeyWitnesses(parsed.Ledger); e != nil {
+			return "", nil, errors.New("required signer is missing")
+		}
+	} else {
+		present := map[string]bool{}
+		for _, w := range parsed.Ledger.Witnesses().Vkey() {
+			present[KeyHash(w.Vkey)] = true
+		}
+		for _, required := range parsed.Ledger.RequiredSigners() {
+			if !present[required.String()] && required.String() != missingKey {
+				return "", nil, errors.New("required wallet signer is missing")
+			}
+		}
 	}
 	return hex.EncodeToString(signed), parsed, nil
 }

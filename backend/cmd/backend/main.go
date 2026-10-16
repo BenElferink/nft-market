@@ -9,7 +9,9 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/api"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/media"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
@@ -32,7 +34,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
+		return errors.New("usage: backend api|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -125,8 +127,46 @@ func run() error {
 			return errors.New("queue-kick requires chain or market")
 		}
 		return engine.Kick(ctx, os.Args[2])
+	case "fee-authorizer":
+		settings, err := feeauthorizer.LoadSettings()
+		if err != nil {
+			return err
+		}
+		if c.Public.Release == nil || c.Public.Release.ServiceFeeVersion != "holder-v1" || settings.CallerEmail == "" || settings.TLSCert == "" || settings.TLSKey == "" {
+			return errors.New("private authorizer requires reviewed holder release, caller identity and TLS certificate")
+		}
+		signer, err := feeauthorizer.NewKMSSigner(ctx, settings.KMSVersion, c.Public.Release.FeeAuthorizationKeyHash)
+		if err != nil {
+			return err
+		}
+		loyaltyService := &loyalty.Service{DB: db, Ledger: p, FeeAuthorizationKeyHash: c.Public.Release.FeeAuthorizationKeyHash}
+		service := &feeauthorizer.Server{DB: db, Provider: p, Config: c, Engine: engine, Loyalty: loyaltyService, Signer: signer, Audience: settings.Audience, CallerEmail: settings.CallerEmail}
+		server := &http.Server{Addr: settings.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+		done := make(chan error, 1)
+		go func() { done <- server.ListenAndServeTLS(settings.TLSCert, settings.TLSKey) }()
+		select {
+		case err = <-done:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		}
 	case "api":
 		service := &api.Server{DB: db, Provider: p, Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}, Engine: engine}
+		settings, err := feeauthorizer.LoadSettings()
+		if err != nil {
+			return err
+		}
+		if settings.URL != "" {
+			service.Authorizer, err = feeauthorizer.NewClient(ctx, settings.URL, settings.Audience, settings.CAFile)
+			if err != nil {
+				return err
+			}
+		}
 		if c.MediaBucket != "" {
 			client, err := storage.NewClient(ctx)
 			if err != nil {

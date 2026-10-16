@@ -1,3 +1,4 @@
+import { BASE_FEE_TIERS } from "@/test/loyalty-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import DiscountsPage from "@/app/discounts/page";
@@ -5,7 +6,7 @@ import { MockWalletSession } from "./wallet-session";
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), challenge: vi.fn(), verify: vi.fn() }));
 vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltySummary: mocks.summary, loyaltyChallenge: mocks.challenge, loyaltyVerify: mocks.verify } }));
-const summary = {
+const summary = { tiers: BASE_FEE_TIERS, benefitCategories: [],
   network: "mainnet", programId: "fees-v1", identityVerified: true,
   confirmedCount: 123, pendingCount: 2, tier: 1, currentFeeLovelace: "4000000",
   currentBatchFeeLovelace: "20000000", remainingToNextTier: 77, health: "healthy",
@@ -28,7 +29,7 @@ describe("Discounts page", () => {
   it("requests only the connected wallet and resets earned progress on wallet change", async () => {
     const { rerender } = render(view());
     expect(await screen.findByText("123")).toBeInTheDocument();
-    expect(mocks.summary).toHaveBeenLastCalledWith({ body: { wallet: { changeAddress: "addr1mine", addresses: ["addr1mine"], stakeAddress: null }, sessionToken: undefined } });
+    expect(mocks.summary).toHaveBeenLastCalledWith({ signal:expect.any(AbortSignal), body: { wallet: { changeAddress: "addr1mine", addresses: ["addr1mine"], stakeAddress: null }, sessionToken: undefined } });
     mocks.summary.mockImplementationOnce(() => new Promise(() => {}));
     rerender(view("addr1other"));
     expect(screen.queryByText("123")).not.toBeInTheDocument();
@@ -83,6 +84,6 @@ for (const stage of ["challenge", "verification"] as const) {
     expect(screen.queryByRole("heading", { name: "Your Aggro fees" })).not.toBeInTheDocument();
     rerender(view(address));
     await screen.findByText("123");
-    expect(mocks.summary).toHaveBeenLastCalledWith({ body: expect.objectContaining({ sessionToken: undefined }) });
+    expect(mocks.summary).toHaveBeenLastCalledWith({ signal:expect.any(AbortSignal), body: expect.objectContaining({ sessionToken: undefined }) });
   });
 }

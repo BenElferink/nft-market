@@ -4,6 +4,7 @@ import {
   Data,
   InlineDatum,
   KeyHash,
+  Mint,
   PlutusV2,
   PlutusV3,
   ScriptHash,
@@ -44,6 +45,7 @@ import {
   contractRelease,
   paymentKeyHashHex,
   stakeKeyHex,
+  serviceAddressForNetwork,
   type AggroScripts,
 } from "./scripts.ts";
 import {
@@ -58,6 +60,9 @@ export type BuildWallet = {
   feeQuote?: FeeQuote;
   /** Internal builder expectation, overwritten from the operation before construction. */
   expectedServiceLovelace?: bigint;
+  expectedServiceAddress?: string;
+  /** Internal operation inputs; reset by buildUnsignedTx before construction. */
+  operationWalletSpends?: Map<string, Set<string>>;
   addresses?: string[];
   stakeAddress?: string | null;
 };
@@ -210,6 +215,15 @@ function utxoId(utxo: UTxO.UTxO): string {
   return `${TransactionHash.toHex(utxo.transactionId)}#${utxo.index}`;
 }
 
+/** Track wallet inputs already collected by an operation, with assets sent to its outputs. */
+function recordWalletSpend(wallet: BuildWallet, input: UTxO.UTxO, outgoingUnit?: string): boolean {
+  const spends = wallet.operationWalletSpends ??= new Map();
+  const id = utxoId(input), existing = spends.get(id), outgoing = existing ?? new Set<string>();
+  if (outgoingUnit) outgoing.add(outgoingUnit);
+  spends.set(id, outgoing);
+  return existing === undefined;
+}
+
 function utxoHasUnit(utxo: UTxO.UTxO, unit: string, quantity = 1n): boolean {
   try {
     return Assets.getByUnit(utxo.assets, unit) >= quantity;
@@ -338,15 +352,87 @@ export async function finishTransaction(
   if (to <= now) fail("Fee quote has expired; refresh before signing.");
   const payerKey = wallet.feeQuote ? paymentKeyHashHex(wallet.changeAddress) : undefined;
   if (payerKey) builder = builder.addSigner({ keyHash: KeyHash.fromHex(payerKey) });
-  const built = await builder.setValidity({ from: now - 60_000n, to }).build({
-    changeAddress: addr(wallet.changeAddress),
-    availableUtxos: available,
-    autoMinUtxo: false,
-  });
-  const tx = await built.toTransaction();
-  if (payerKey && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === payerKey)) fail("Finished transaction is missing the quoted payer's required signer.");
+  const evidence = wallet.feeQuote?.holderEvidence ?? [];
+  const authorization = wallet.feeQuote?.feeAuthorizationKeyHash;
+  const release = authorization ? contractRelease(wallet.feeQuote!.network as NetworkId) : undefined;
+  if (authorization && (release?.serviceFeeVersion !== "holder-v1" || authorization !== release.feeAuthorizationKeyHash)) fail("Fee quote authorization key differs from the approved release.");
+  if (wallet.expectedServiceLovelace !== undefined && wallet.expectedServiceLovelace < 2_000_000n && !authorization) fail("Discounted fee needs the approved release authorization key.");
+  // addSigner reserves a complete Ed25519 witness in the SDK's fee estimator.
+  if (authorization) builder = builder.addSigner({ keyHash: KeyHash.fromHex(authorization) });
+  const evidenceIds = new Set(evidence.map(item => `${item.outRef.txHash}#${item.outRef.index}`));
   const protocol = await client.getProtocolParameters();
   if (protocol.coinsPerUtxoByte <= 0n) fail("Protocol minimum UTxO cost is unavailable.");
+  const returnOrdinaryAssets = (selected: ReturnType<QueryClient["newTx"]>, proofs: Array<{ input: UTxO.UTxO; outgoing?: ReadonlySet<string> }>) => {
+    if (!proofs.length) return selected;
+    let retained = Assets.fromLovelace(0n);
+    for (const { input, outgoing } of proofs) for (const unit of Assets.getUnits(input.assets)) {
+      if (unit === "lovelace" || outgoing?.has(unit)) continue;
+      retained = Assets.merge(retained, Assets.fromHexStrings(unit.slice(0, 56), unit.slice(56), Assets.getByUnit(input.assets, unit), 0n));
+    }
+    let minimum = 0n;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const output = new TxOut.TransactionOutput({ address: addr(wallet.changeAddress), assets: Assets.merge(retained, Assets.fromLovelace(minimum)) });
+      const next = protocol.coinsPerUtxoByte * (160n + BigInt(TxOut.toCBORBytes(output).length));
+      if (next === minimum) break;
+      minimum = next;
+    }
+    return selected.payToAddress({ address: addr(wallet.changeAddress), assets: Assets.merge(retained, Assets.fromLovelace(minimum)), autoMinUtxo: false });
+  };
+  const references: UTxO.UTxO[] = [];
+  const explicitProofs: Array<{ input: UTxO.UTxO; outgoing: ReadonlySet<string> }> = [];
+  let fallbackBuilder: ReturnType<QueryClient["newTx"]> | undefined;
+  if (evidence.length) {
+    const resolved = await client.getUtxosByOutRef(evidence.map(item => new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(item.outRef.txHash), index: BigInt(item.outRef.index) })));
+    for (const item of evidence) {
+      const input = resolved.find(row => utxoId(row) === `${item.outRef.txHash}#${item.outRef.index}`);
+      if (!input || Address.toBech32(input.address) !== item.holderAddress || paymentKeyHashHex(item.holderAddress) !== item.holderPaymentKey || !utxoHasUnit(input, item.unit) || input.datumOption || input.scriptRef) fail("Holder evidence is stale or is not an ordinary wallet NFT.");
+      if (Assets.getByUnit(input.assets, item.unit) !== 1n || input.address.networkId !== addr(wallet.changeAddress).networkId || ![wallet.changeAddress, ...(wallet.addresses ?? [])].includes(item.holderAddress)) fail("Holder evidence does not belong to this active wallet.");
+      const outgoing = wallet.operationWalletSpends?.get(utxoId(input));
+      if (outgoing) {
+        if (outgoing.has(item.unit)) fail("A holder evidence NFT cannot be listed or sold by the same transaction.");
+        if (!explicitProofs.some(proof => utxoId(proof.input) === utxoId(input))) explicitProofs.push({ input, outgoing });
+      } else if (!references.some(reference => utxoId(reference) === utxoId(input))) references.push(input);
+      builder = builder.addSigner({ keyHash: KeyHash.fromHex(item.holderPaymentKey) });
+    }
+    builder = returnOrdinaryAssets(builder, explicitProofs);
+    if (references.length) {
+      fallbackBuilder = client.newTx().compose(builder);
+      builder = builder.readFrom({ referenceInputs: references });
+    }
+    available = available.filter(input => !evidenceIds.has(utxoId(input)));
+  }
+  const complete = async (selected: ReturnType<QueryClient["newTx"]>, collateralTarget?: bigint) => (await selected.setValidity({ from: now, to }).build({ changeAddress: addr(wallet.changeAddress), availableUtxos: available, autoMinUtxo: false, ...(collateralTarget ? { setCollateral: collateralTarget } : {}) })).toTransaction();
+  const boundedCollateralTarget = () => {
+    if (!Number.isSafeInteger(protocol.maxCollateralInputs) || protocol.maxCollateralInputs < 1) fail("Protocol collateral input limit is unavailable.");
+    // Evolution selects at most three inputs, ordered by descending ADA value.
+    const collateralAda = available.filter(input => !input.scriptRef && Assets.getUnits(input.assets).every(unit => unit === "lovelace"))
+      .map(input => Assets.lovelaceOf(input.assets)).sort((left, right) => left > right ? -1 : left < right ? 1 : 0)
+      .slice(0, Math.min(3, protocol.maxCollateralInputs)).reduce((total, lovelace) => total + lovelace, 0n);
+    return collateralAda > 0n && collateralAda < 5_000_000n ? collateralAda : undefined;
+  };
+  let tx: Transaction.Transaction;
+  try { tx = await complete(builder, explicitProofs.length ? boundedCollateralTarget() : undefined); }
+  catch (error) {
+    // An ordinary wallet NFT can share its output with the only usable funding ADA.
+    // Retry only funding failures, preserving every native asset at active change.
+    if (!fallbackBuilder || !/(insufficient|not enough|no available|no utxos|funds|balance|coin selection)/i.test(causeMessage(error))) throw error;
+    fallbackBuilder = returnOrdinaryAssets(fallbackBuilder.collectFrom({ inputs: references }), references.map(input => ({ input })));
+    // Proof inputs stay outside availableUtxos, so collateral selection cannot use them.
+    // A smaller ADA-only output can satisfy collateral. The finished-body check
+    // below enforces the actual fee × protocol collateral percentage.
+    tx = await complete(fallbackBuilder, boundedCollateralTarget());
+  }
+  if (payerKey && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === payerKey)) fail("Finished transaction is missing the quoted payer's required signer.");
+  for (const item of evidence) {
+    const matches = (input: { transactionId: TransactionHash.TransactionHash; index: bigint }) => TransactionHash.toHex(input.transactionId) === item.outRef.txHash && Number(input.index) === item.outRef.index;
+    const spent = tx.body.inputs.some(matches), referenced = tx.body.referenceInputs?.some(matches) ?? false;
+    if (spent === referenced || tx.body.collateralInputs?.some(matches) || !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === item.holderPaymentKey) || (tx.body.mint && Mint.getByHex(tx.body.mint, item.policyId, item.unit.slice(56)) !== 0n)) fail("Holder evidence requires its holder signer and cannot be minted, collateral or both a reference and spend.");
+    if (spent) {
+      const carrying = tx.body.outputs.filter(output => Assets.getByUnit(output.assets, item.unit) > 0n);
+      if (carrying.length !== 1 || Assets.getByUnit(carrying[0]!.assets, item.unit) !== 1n || Address.toBech32(carrying[0]!.address) !== wallet.changeAddress || carrying[0]!.datumOption || carrying[0]!.scriptRef) fail("Spent holder NFT must return unchanged to ordinary active wallet change.");
+    }
+  }
+  if (authorization && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === authorization)) fail("Finished transaction is missing the fee authorization signer.");
   for (const output of tx.body.outputs) {
     if (output.address.networkId !== addr(wallet.changeAddress).networkId) fail("Transaction outputs and wallet belong to different networks.");
     const minimum = protocol.coinsPerUtxoByte * (160n + BigInt(TxOut.toCBORBytes(output).length));
@@ -354,9 +440,19 @@ export async function finishTransaction(
       fail(`An exact payout or bid is below the minimum UTxO (${minimum} lovelace). Choose a higher amount; the builder will not increase it after confirmation.`);
     }
   }
+  if (tx.body.collateralInputs?.length) {
+    if (!Number.isSafeInteger(protocol.collateralPercentage) || protocol.collateralPercentage <= 0) fail("Protocol collateral percentage is unavailable.");
+    const required = (tx.body.fee * BigInt(protocol.collateralPercentage) + 99n) / 100n;
+    if (tx.body.collateralInputs.length > protocol.maxCollateralInputs) fail("Finished transaction exceeds the protocol collateral input limit.");
+    if ((tx.body.totalCollateral ?? 0n) < required) fail(`Finished transaction needs at least ${required} lovelace of collateral for its actual fee.`);
+  }
   if (tx.body.ttl == null) fail("Transaction validity interval is missing.");
   if (wallet.feeQuote && tx.body.ttl > BigInt(wallet.feeQuote.expiresAtSlot)) fail("Transaction validity exceeds the fee quote expiry slot.");
-  if (wallet.expectedServiceLovelace !== undefined && serviceTotal(tx) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
+  if (wallet.expectedServiceLovelace !== undefined) {
+    if (serviceTotal(tx) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
+    const marker = tx.body.outputs.find(output => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
+    if (marker && ((wallet.expectedServiceAddress && Address.toBech32(marker.address) !== wallet.expectedServiceAddress) || Assets.getUnits(marker.assets).some(unit => unit !== "lovelace"))) fail("Finished transaction changed the exact service recipient or native assets.");
+  }
   check?.(tx);
   return {
     cbor: Transaction.toCBORHex(tx),
@@ -393,6 +489,7 @@ function assertExactOutputs(tx: Transaction.Transaction, expected: Array<{ datum
 
 function serviceTotal(tx: Transaction.Transaction): bigint {
   const outputs = tx.body.outputs.filter((output) => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
+  if (outputs.length === 0) return 0n;
   if (outputs.length !== 1 || outputs[0]!.address.paymentCredential._tag !== "KeyHash" || KeyHash.toHex(outputs[0]!.address.paymentCredential) !== paymentKeyHashHex(SERVICE_ADDRESS)) fail("Transaction requires exactly one service output at the configured service key.");
   return Assets.lovelaceOf(outputs[0]!.assets);
 }
@@ -406,8 +503,9 @@ function payService(
   lovelace: bigint,
   network: NetworkId = "mainnet",
 ) {
+  if (lovelace === 0n) return builder;
   return builder.payToAddress({
-    address: payKey(paymentKeyHashHex(SERVICE_ADDRESS), stakeKeyHex(SERVICE_ADDRESS), network),
+    address: addr(serviceAddressForNetwork(network)),
     assets: Assets.fromLovelace(lovelace),
     datum: inlineDatum(serviceTag()),
     autoMinUtxo: false,
@@ -440,7 +538,8 @@ async function buildList(
     const registry = registries.get(policyId) ?? await loadRegistry(client,scripts,policyId);
     registries.set(policyId,registry);
     await requireFillable(client,scripts,registry,BigInt(item.priceLovelace),holder,NFT_OUTPUT_LOVELACE,PayRole.Seller);
-    builder = builder.collectFrom({ inputs: [nft] }).payToAddress({
+    if (recordWalletSpend(wallet, nft, item.unit)) builder = builder.collectFrom({ inputs: [nft] });
+    builder = builder.payToAddress({
       address: addr(scripts.askAddress),
       assets: nftAssets(policyId, assetName, quantity),
       datum: inlineDatum(
@@ -809,6 +908,7 @@ async function buildAcceptOffer(
       (fields.kind === "asset" ? `${fields.policyId}${fields.assetName}` : "");
     if (!unit) fail("Choose the NFT to sell into this collection offer.");
     nftUtxo = findExactNft(available, unit);
+    recordWalletSpend(wallet, nftUtxo, unit);
     if (!assetName) assetName = splitUnit(unit).assetName;
     const holder = Address.toBech32(nftUtxo.address);
     ownerVkh = paymentKeyHashHex(holder);
@@ -974,6 +1074,7 @@ async function buildRejectOffer(
       });
   } else {
     const nftUtxo = findExactNft(available, `${fields.policyId}${fields.assetName}`);
+    recordWalletSpend(wallet, nftUtxo);
     const holder = Address.toBech32(nftUtxo.address);
     builder = builder
       .collectFrom({ inputs: [nftUtxo] })
@@ -1010,7 +1111,7 @@ export async function buildUnsignedTx(opts: {
   if (feeQuote) {
     feeQuoteServiceFee(feeQuote, { assetCount: count, action: spec.action, network: opts.network, changeAddress: opts.wallet.changeAddress, releaseId: contractRelease(opts.network).id });
   }
-  opts = { ...opts, wallet: { ...opts.wallet, feeQuote, expectedServiceLovelace: opts.intent.aggroService ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : undefined } };
+  opts = { ...opts, wallet: { ...opts.wallet, operationWalletSpends: new Map(), feeQuote, expectedServiceAddress: contractRelease(opts.network).serviceAddress, expectedServiceLovelace: opts.intent.aggroService ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : undefined } };
   if (addr(opts.wallet.changeAddress).networkId !== (opts.network === "mainnet" ? 1 : 0)) fail("Wallet and application belong to different networks.");
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);

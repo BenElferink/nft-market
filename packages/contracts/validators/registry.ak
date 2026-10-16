@@ -208,7 +208,11 @@ fn continues_predecessor(
   list.length(list.filter(self.outputs, fn(output) { output == next })) == 1
 }
 
-validator registry(service: VerificationKeyHash, seed: OutputReference) {
+validator registry(
+  service: VerificationKeyHash,
+  fee_authorization: VerificationKeyHash,
+  seed: OutputReference,
+) {
   mint(redeemer: RegistryMintRedeemer, policy_id: PolicyId, self: Transaction) {
     expect signed_by(self, service)
     when redeemer is {
@@ -285,7 +289,7 @@ validator registry(service: VerificationKeyHash, seed: OutputReference) {
     let spent = own_input(self, own_ref)
     let registry = registry_of(spent)
     expect at_registry(spent.output, registry)
-    let service_ok = fees.service_paid(self.outputs, service, own_ref)
+    let service_ok = fees.service_authorized(self, service, fee_authorization)
     when redeemer is {
       Append { collection } -> {
         let name = if raw is _: ThreadDatum {

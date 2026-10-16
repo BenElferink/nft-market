@@ -9,7 +9,7 @@ import type { NetworkId } from "./network.ts";
 import { finishTransaction, loadWalletUtxos, type BuildWallet, type BuiltTx } from "./build-tx.ts";
 import { hexToBytes, bytesToHex } from "./hex.ts";
 import { parseRegistryDatum, registryDatum, serviceTag, REGISTRY_THREAD_NAME, type RegistryDatumFields } from "./plutus-data.ts";
-import { addressFromPaymentStake, aggroScripts, contractRelease, paymentKeyHashHex, registrySeed, stakeKeyHex } from "./scripts.ts";
+import { addressFromPaymentStake, aggroScripts, contractRelease, paymentKeyHashHex, registrySeed, stakeKeyHex, serviceAddressForNetwork } from "./scripts.ts";
 
 export { REGISTRY_THREAD_NAME };
 export type RegistryOutputReference = { txHash: string; index: number };
@@ -75,7 +75,7 @@ function signerAvailable(wallet: BuildWallet, key: string) {
 }
 
 function serviceAddress(network: NetworkId): string {
-  return addressFromPaymentStake(paymentKeyHashHex(SERVICE_ADDRESS), stakeKeyHex(SERVICE_ADDRESS), network);
+  return serviceAddressForNetwork(network);
 }
 
 async function lookupRef(client: ChainClient, ref: RegistryOutputReference): Promise<UTxO.UTxO> {
@@ -118,7 +118,7 @@ export async function buildUnsignedRegistryTx(opts: {
   client: ChainClient;
 }): Promise<BuiltTx> {
   const { operation, network, client } = opts;
-  const wallet: BuildWallet = { ...opts.wallet, feeQuote: opts.feeQuote, expectedServiceLovelace: undefined };
+  const wallet: BuildWallet = { ...opts.wallet, operationWalletSpends: undefined, feeQuote: opts.feeQuote, expectedServiceAddress: contractRelease(network).serviceAddress, expectedServiceLovelace: undefined };
   const fee = opts.feeQuote ? feeQuoteServiceFee(opts.feeQuote, { assetCount: 1, network, releaseId: contractRelease(network).id, changeAddress: wallet.changeAddress, action: operation.action }) : aggroServiceFee(1);
   if (operation.action !== "initialize") wallet.expectedServiceLovelace = fee;
   if (operation.action === "initialize" && opts.feeQuote) throw new Error("Registry initialization is exempt from service fees.");
@@ -206,12 +206,12 @@ export async function buildUnsignedRegistryTx(opts: {
 
   builder = builder.collectFrom({ inputs: [input], redeemer, label: `registry-${operation.action}` })
     .addSigner({ keyHash: KeyHash.fromHex(signer) })
-    .payToAddress({ address: input.address, assets: input.assets, datum: inline(nextDatum), script: input.scriptRef, autoMinUtxo: false })
-    .payToAddress({ address: Address.fromBech32(serviceAddress(network)), assets: Assets.fromLovelace(fee), datum: inline(serviceTag()), autoMinUtxo: false });
+    .payToAddress({ address: input.address, assets: input.assets, datum: inline(nextDatum), script: input.scriptRef, autoMinUtxo: false });
+  if (fee > 0n) builder = builder.payToAddress({ address: Address.fromBech32(serviceAddress(network)), assets: Assets.fromLovelace(fee), datum: inline(serviceTag()), autoMinUtxo: false });
   return finishTransaction(client, builder, wallet, available, (tx) => {
     exactContinuation(tx, input, nextDatum);
     const service = tx.body.outputs.filter(output => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
-    if (service.length !== 1 || Address.toBech32(service[0]!.address) !== serviceAddress(network) || Assets.lovelaceOf(service[0]!.assets) !== fee) throw new Error("Finished transaction changed the quoted service fee.");
+    if (fee === 0n ? service.length !== 0 : service.length !== 1 || Address.toBech32(service[0]!.address) !== serviceAddress(network) || Assets.lovelaceOf(service[0]!.assets) !== fee) throw new Error("Finished transaction changed the quoted service fee.");
     if (createdDatum) assertCreatedRecord(tx, scripts.registryAddress, registryPolicy, policyId, createdDatum);
   });
 }

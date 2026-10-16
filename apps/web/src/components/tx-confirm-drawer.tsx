@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
+import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { sameIntentAction } from "@/lib/submit-intent";
 import type { TxIntent } from "@aggro/types";
@@ -41,11 +42,15 @@ export function TxConfirmDrawer({
   onClose,
   intent,
   confirmLabel,
+  onPending,
+  returnFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
   intent: TxIntent | null;
   confirmLabel: string;
+  onPending?: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const session = useWalletSession();
   const toast = useToast();
@@ -65,6 +70,7 @@ export function TxConfirmDrawer({
     if (intent && entry.kind === "market" && sameIntentAction((entry.request as { intent?: TxIntent }).intent, intent)) {
       toast.ok(`Transaction confirmed (${entry.hash}).`);
       hideIntentListings(intent);
+      refreshWalletBenefits();
       onClose();
     } else setError("Previous transaction confirmed. Review this action again.");
   }, [intent, toast, onClose]);
@@ -91,10 +97,11 @@ export function TxConfirmDrawer({
         toast.error(result.message);
         return;
       }
-      if (result.status === "pending") { setPending(result.message); return; }
+      if (result.status === "pending") { setPending(result.message); onPending?.(); return; }
       setPending(null);
       toast.ok(result.message);
       hideIntentListings(reviewed);
+      refreshWalletBenefits();
       onClose();
     } catch (cause) {
       if (cause instanceof ExpiredSubmissionError) setPending(null);
@@ -103,7 +110,7 @@ export function TxConfirmDrawer({
       attempt.current = false;
       setBusy(false);
     }
-  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending]);
+  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending]);
 
   const retrySigned = async () => {
     if (attempt.current || !session.address) return;
@@ -150,6 +157,7 @@ export function TxConfirmDrawer({
       title={confirmLabel}
       kicker="Review"
       testId="tx-confirm-drawer"
+      returnFocusRef={returnFocusRef}
       footer={
         <div className="space-y-3">
           {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><button type="button" className="btn-secondary w-full rounded-full px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button></> : null}
@@ -159,6 +167,7 @@ export function TxConfirmDrawer({
             </p>
           ) : null}
           {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);fee.refresh();}}>Refresh service fee and review again</button> : null}
+          {quoteError ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
           <button
             type="button"
             data-testid="tx-confirm"
@@ -175,6 +184,7 @@ export function TxConfirmDrawer({
     >
       {reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">Checking your current service fee…</p> : null}
       {reviewed?.feeQuote ? <p className="mt-3 text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. This quote expires in a few minutes; an expired quote requires a fresh review.</p> : null}
+      {reviewed?.feeQuote?.holderCategories?.length ? <p className="mt-2 text-sm text-muted">Holder benefits applied: {reviewed.feeQuote.holderCategories.join(", ")}. Final service fee: {Number(reviewed.feeQuote.serviceLovelace) / 1_000_000} ADA.</p> : null}
       {session.address ? <Link className="mt-3 inline-block text-sm underline" href="/discounts" onClick={onClose}>Your Aggro fees and progress</Link> : null}
     </Drawer>
   );

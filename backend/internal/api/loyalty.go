@@ -47,8 +47,10 @@ func (s *Server) loyaltyChallenge(r *http.Request) (any, error) {
 	if e := readJSON(r, &b, 30000); e != nil {
 		return nil, e
 	}
-	out, e := (loyalty.Service{DB: s.DB}).Challenge(r.Context(), s.Config.Public.Network, b.Wallet)
-	return out, loyaltyError(e)
+	if _, e := cardano.Address(b.Wallet.ChangeAddress, s.Config.Public.Network, true); e != nil {
+		return nil, invalid("Invalid wallet address.")
+	}
+	return s.forwardFee(r, "/loyalty/challenge", b)
 }
 func (s *Server) loyaltyVerify(r *http.Request) (any, error) {
 	var b struct {
@@ -59,8 +61,10 @@ func (s *Server) loyaltyVerify(r *http.Request) (any, error) {
 	if e := readJSON(r, &b, 30000); e != nil {
 		return nil, e
 	}
-	out, e := (loyalty.Service{DB: s.DB}).Verify(r.Context(), s.Config.Public.Network, b.ChallengeID, b.Signature, b.Key)
-	return out, loyaltyError(e)
+	if len(b.ChallengeID) != 64 {
+		return nil, invalid("Invalid wallet challenge.")
+	}
+	return s.forwardFee(r, "/loyalty/verify", b)
 }
 func (s *Server) loyaltySummary(r *http.Request) (any, error) {
 	var b struct {
@@ -70,8 +74,10 @@ func (s *Server) loyaltySummary(r *http.Request) (any, error) {
 	if e := readJSON(r, &b, 30000); e != nil {
 		return nil, e
 	}
-	out, e := (loyalty.Service{DB: s.DB}).Summary(r.Context(), s.Config.Public.Network, b.Wallet, b.SessionToken)
-	return out, loyaltyError(e)
+	if _, e := cardano.Address(b.Wallet.ChangeAddress, s.Config.Public.Network, true); e != nil {
+		return nil, invalid("Invalid wallet address.")
+	}
+	return s.forwardFee(r, "/loyalty/summary", b)
 }
 func (s *Server) loyaltyQuote(r *http.Request) (any, error) {
 	var b struct {
@@ -134,28 +140,6 @@ func (s *Server) loyaltyQuote(r *http.Request) (any, error) {
 	if s.Config.Public.Release == nil || s.Config.Public.Release.ID == "" {
 		return nil, unavailable("An installed contract release is required for a fee quote.")
 	}
-	fingerprint, e := loyalty.Fingerprint(operation)
-	if e != nil {
-		return nil, e
-	}
-	if e = s.verify(r.Context()); e != nil {
-		return nil, e
-	}
-	// Exact-point proof catches a rollback even while the durable watermark is fresh.
-	if s.Engine == nil {
-		return nil, unavailable("Stable chain verification is unavailable.")
-	}
-	if _, e = s.Engine.HistoryPoint(r.Context()); e != nil {
-		return nil, unavailable("Stable chain verification is unavailable.")
-	}
-	clock, e := s.Provider.ChainContext(r.Context())
-	if e != nil {
-		return nil, e
-	}
-	slot, instant, e := loyaltyQuoteClock(clock, s.Config.Public.Network)
-	if e != nil {
-		return nil, loyaltyError(e)
-	}
-	out, e := (loyalty.Service{DB: s.DB}).Quote(r.Context(), s.Config.Public.Network, s.Config.Public.Release.ID, b.Wallet, b.SessionToken, action, fingerprint, count, slot, instant)
-	return out, loyaltyError(e)
+	_ = operation // The private authorizer independently classifies and fingerprints it.
+	return s.forwardFee(r, "/loyalty/quote", b)
 }

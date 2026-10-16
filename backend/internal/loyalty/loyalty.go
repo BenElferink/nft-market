@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/jackc/pgx/v5"
@@ -23,11 +24,18 @@ import (
 var ErrUnavailable = errors.New("loyalty program unavailable")
 var ErrInvalid = errors.New("invalid or expired loyalty proof or quote")
 
-type Service struct{ DB *store.DB }
+type Service struct {
+	DB                      *store.DB
+	Benefits                config.Benefits
+	Ledger                  HolderLedger
+	FeeAuthorizationKeyHash string
+}
 type Wallet struct {
-	ChangeAddress string   `json:"changeAddress"`
-	Addresses     []string `json:"addresses,omitempty"`
-	StakeAddress  *string  `json:"stakeAddress,omitempty"`
+	ChangeAddress string       `json:"changeAddress"`
+	Addresses     []string     `json:"addresses,omitempty"`
+	StakeAddress  *string      `json:"stakeAddress,omitempty"`
+	HolderHints   []HolderHint `json:"holderHints,omitempty"`
+	HolderOptOut  bool         `json:"holderOptOut,omitempty"`
 }
 type Challenge struct {
 	ChallengeID string    `json:"challengeId"`
@@ -40,40 +48,54 @@ type Session struct {
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
 type Quote struct {
-	ID               string    `json:"id"`
-	ProgramID        string    `json:"programId"`
-	Network          string    `json:"network"`
-	ReleaseID        string    `json:"releaseId"`
-	ChangeAddress    string    `json:"changeAddress"`
-	Action           string    `json:"action"`
-	AssetCount       int       `json:"assetCount"`
-	ConfirmedCount   int64     `json:"confirmedCount"`
-	Tier             int       `json:"tier"`
-	ServiceLovelace  string    `json:"serviceLovelace"`
-	ExpiresAt        time.Time `json:"expiresAt"`
-	ExpiresAtSlot    string    `json:"expiresAtSlot"`
-	IdentityVerified bool      `json:"identityVerified"`
+	HolderPricing
+	FeeAuthorizationKeyHash string    `json:"feeAuthorizationKeyHash,omitempty"`
+	BaseServiceLovelace     string    `json:"baseServiceLovelace"`
+	ID                      string    `json:"id"`
+	ProgramID               string    `json:"programId"`
+	Network                 string    `json:"network"`
+	ReleaseID               string    `json:"releaseId"`
+	ChangeAddress           string    `json:"changeAddress"`
+	Action                  string    `json:"action"`
+	AssetCount              int       `json:"assetCount"`
+	ConfirmedCount          int64     `json:"confirmedCount"`
+	Tier                    int       `json:"tier"`
+	ServiceLovelace         string    `json:"serviceLovelace"`
+	ExpiresAt               time.Time `json:"expiresAt"`
+	ExpiresAtSlot           string    `json:"expiresAtSlot"`
+	IdentityVerified        bool      `json:"identityVerified"`
 }
 type ValidatedQuote struct {
 	QuoteID, ProgramID, Network, Actor, Action, ServiceLovelace string
 	IdentityVerified                                            bool
+	HolderEvidence                                              []HolderEvidence
+	ActiveChangePaymentKey                                      string
+	ActiveChangeControl                                         bool
+	BenefitsConfigVersion                                       string
+	FeeAuthorizationKeyHash                                     string
 }
 type Summary struct {
-	Network                 string  `json:"network"`
-	ProgramID               string  `json:"programId"`
-	IdentityVerified        bool    `json:"identityVerified"`
-	ConfirmedCount          int64   `json:"confirmedCount"`
-	PendingCount            int64   `json:"pendingCount"`
-	Tier                    int     `json:"tier"`
-	CurrentFeeLovelace      string  `json:"currentFeeLovelace"`
-	CurrentBatchFeeLovelace string  `json:"currentBatchFeeLovelace"`
-	NextTier                *int    `json:"nextTier"`
-	NextFeeLovelace         *string `json:"nextFeeLovelace"`
-	NextBatchFeeLovelace    *string `json:"nextBatchFeeLovelace"`
-	RemainingToNextTier     int64   `json:"remainingToNextTier"`
-	Health                  string  `json:"health"`
-	StableThroughSlot       string  `json:"stableThroughSlot"`
-	StableThroughHash       string  `json:"stableThroughHash"`
+	HolderPricing
+	BaseFeeLovelace             string                `json:"baseFeeLovelace"`
+	BaseBatchFeeLovelace        string                `json:"baseBatchFeeLovelace"`
+	HolderBatchDiscountLovelace string                `json:"holderBatchDiscountLovelace"`
+	BenefitCategories           []BenefitPresentation `json:"benefitCategories"`
+	Tiers                       []TierSchedule        `json:"tiers"`
+	Network                     string                `json:"network"`
+	ProgramID                   string                `json:"programId"`
+	IdentityVerified            bool                  `json:"identityVerified"`
+	ConfirmedCount              int64                 `json:"confirmedCount"`
+	PendingCount                int64                 `json:"pendingCount"`
+	Tier                        int                   `json:"tier"`
+	CurrentFeeLovelace          string                `json:"currentFeeLovelace"`
+	CurrentBatchFeeLovelace     string                `json:"currentBatchFeeLovelace"`
+	NextTier                    *int                  `json:"nextTier"`
+	NextFeeLovelace             *string               `json:"nextFeeLovelace"`
+	NextBatchFeeLovelace        *string               `json:"nextBatchFeeLovelace"`
+	RemainingToNextTier         int64                 `json:"remainingToNextTier"`
+	Health                      string                `json:"health"`
+	StableThroughSlot           string                `json:"stableThroughSlot"`
+	StableThroughHash           string                `json:"stableThroughHash"`
 }
 type program struct {
 	ID, Health, Hash     string
@@ -185,17 +207,23 @@ func (s Service) actor(ctx context.Context, network string, w Wallet, session st
 	if len(session) != 64 {
 		return "", false, ErrInvalid
 	}
-	var actor string
-	e = s.DB.Pool.QueryRow(ctx, `SELECT actor FROM loyalty_sessions WHERE token_hash=$1 AND network=$2 AND payment_address=$3 AND expires_at>clock_timestamp()`, digest(session), network, w.ChangeAddress).Scan(&actor)
-	if errors.Is(e, pgx.ErrNoRows) {
+	var actor, payment string
+	actor, payment, e = s.sessionIdentity(ctx, network, session)
+	if e != nil {
+		return "", false, e
+	}
+	if payment != w.ChangeAddress {
 		return "", false, ErrInvalid
 	}
+
 	return actor, e == nil, e
 }
 func loadProgram(ctx context.Context, q store.Querier, network string, lock bool) (program, error) {
 	sql := `SELECT id,health,stable_hash,stable_slot,activation_slot,COALESCE(stable_updated_at>clock_timestamp()-interval '5 minutes',false) FROM loyalty_programs WHERE network=$1 AND enabled`
 	if lock {
-		sql += " FOR SHARE"
+		if _, err := q.Exec(ctx, `SELECT lock_loyalty_program($1)`, network); err != nil {
+			return program{}, err
+		}
 	}
 	var p program
 	e := q.QueryRow(ctx, sql, network).Scan(&p.ID, &p.Health, &p.Hash, &p.Slot, &p.ActivationSlot, &p.Fresh)
@@ -220,7 +248,7 @@ func Fee(count int64, assets int) (tier int, amount int64) {
 	return
 }
 func (s Service) Summary(ctx context.Context, network string, w Wallet, session string) (Summary, error) {
-	out := Summary{Network: network, Health: "unavailable", Tier: 0, CurrentFeeLovelace: "5000000", CurrentBatchFeeLovelace: "25000000", StableThroughSlot: "0"}
+	out := Summary{Tiers: Schedule(), BaseFeeLovelace: "5000000", BaseBatchFeeLovelace: "25000000", HolderBatchDiscountLovelace: "0", Network: network, Health: "unavailable", Tier: 0, CurrentFeeLovelace: "5000000", CurrentBatchFeeLovelace: "25000000", StableThroughSlot: "0"}
 	actor, verified, e := s.actor(ctx, network, w, session)
 	if e != nil {
 		return out, e
@@ -228,6 +256,8 @@ func (s Service) Summary(ctx context.Context, network string, w Wallet, session 
 	out.IdentityVerified = verified
 	p, e := loadProgram(ctx, s.DB.Pool, network, false)
 	if errors.Is(e, ErrUnavailable) {
+		out.HolderPricing = emptyPricing(s.benefitConfig(network), "unavailable")
+		out.BenefitCategories, _ = s.presentBenefits(ctx, network, w, out.HolderPricing)
 		return out, nil
 	}
 	if e != nil {
@@ -249,12 +279,36 @@ func (s Service) Summary(ctx context.Context, network string, w Wallet, session 
 	out.Tier, _ = Fee(out.ConfirmedCount, 1)
 	_, single := Fee(out.ConfirmedCount, 1)
 	_, batch := Fee(out.ConfirmedCount, 2)
+	out.BaseFeeLovelace = strconv.FormatInt(single, 10)
+	out.BaseBatchFeeLovelace = strconv.FormatInt(batch, 10)
+	holder, holderErr := s.evaluateHolders(ctx, network, w, session, actor, verified)
+	if holderErr != nil {
+		return out, holderErr
+	}
+	out.HolderPricing = holder
+	_, finalSingle, discountSingle := HolderFee(out.ConfirmedCount, 1, len(holder.HolderCategories))
+	_, finalBatch, discountBatch := HolderFee(out.ConfirmedCount, 2, len(holder.HolderCategories))
+	out.HolderDiscountLovelace = strconv.FormatInt(discountSingle, 10)
+	out.HolderBatchDiscountLovelace = strconv.FormatInt(discountBatch, 10)
+	out.BenefitCategories, e = s.presentBenefits(ctx, network, w, holder)
+	if e != nil {
+		return out, e
+	}
+	out.Tiers = Schedule()
+	for i := range out.Tiers {
+		_, single, _ := HolderFee(out.Tiers[i].MinimumConfirmedCount, 1, len(holder.HolderCategories))
+		_, batch, _ := HolderFee(out.Tiers[i].MinimumConfirmedCount, 2, len(holder.HolderCategories))
+		out.Tiers[i].SingleLovelace = strconv.FormatInt(single, 10)
+		out.Tiers[i].BatchLovelace = strconv.FormatInt(batch, 10)
+	}
+	single = finalSingle
+	batch = finalBatch
 	out.CurrentFeeLovelace = strconv.FormatInt(single, 10)
 	out.CurrentBatchFeeLovelace = strconv.FormatInt(batch, 10)
 	if out.ConfirmedCount < 300 {
 		next := ((out.ConfirmedCount / 100) + 1) * 100
-		nextTier, fee := Fee(next, 1)
-		_, batchFee := Fee(next, 2)
+		nextTier, fee, _ := HolderFee(next, 1, len(holder.HolderCategories))
+		_, batchFee, _ := HolderFee(next, 2, len(holder.HolderCategories))
 		feeText := strconv.FormatInt(fee, 10)
 		batchText := strconv.FormatInt(batchFee, 10)
 		out.NextTier = &nextTier
@@ -282,11 +336,18 @@ func (s Service) Quote(ctx context.Context, network, release string, w Wallet, s
 	if e != nil {
 		return Quote{}, e
 	}
+	holder, e := s.evaluateHolders(ctx, network, w, session, actor, verified)
+	if e != nil {
+		return Quote{}, e
+	}
+	if !w.HolderOptOut && (holder.HolderEligibility == "unavailable" || holder.HolderEligibility == "proof-required" || holder.HolderEligibility == "unverified") {
+		return Quote{}, ErrUnavailable
+	}
 	id, e := token()
 	if e != nil {
 		return Quote{}, e
 	}
-	q := Quote{ID: id, Network: network, ReleaseID: release, ChangeAddress: w.ChangeAddress, Action: action, AssetCount: assets, ExpiresAt: instant.Add(5 * time.Minute), ExpiresAtSlot: strconv.FormatInt(tip+300, 10), IdentityVerified: verified}
+	q := Quote{HolderPricing: holder, FeeAuthorizationKeyHash: s.FeeAuthorizationKeyHash, ID: id, Network: network, ReleaseID: release, ChangeAddress: w.ChangeAddress, Action: action, AssetCount: assets, ExpiresAt: instant.Add(5 * time.Minute), ExpiresAtSlot: strconv.FormatInt(tip+300, 10), IdentityVerified: verified}
 	e = s.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		p, err := loadProgram(ctx, tx, network, true)
 		if err != nil {
@@ -303,8 +364,11 @@ func (s Service) Quote(ctx context.Context, network, release string, w Wallet, s
 		}
 		var amount int64
 		q.Tier, amount = Fee(q.ConfirmedCount, assets)
+		q.BaseServiceLovelace = strconv.FormatInt(amount, 10)
+		_, amount, discount := HolderFee(q.ConfirmedCount, assets, len(q.HolderCategories))
+		q.HolderDiscountLovelace = strconv.FormatInt(discount, 10)
 		q.ServiceLovelace = strconv.FormatInt(amount, 10)
-		_, err = tx.Exec(ctx, `INSERT INTO loyalty_quotes(id,program_id,network,release_id,payment_address,actor,identity_verified,action,asset_count,operation_fingerprint,confirmed_count,tier,service_lovelace,expires_at,expires_at_slot) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, q.ID, q.ProgramID, network, release, w.ChangeAddress, actor, verified, action, assets, fingerprint, q.ConfirmedCount, q.Tier, amount, q.ExpiresAt, tip+300)
+		_, err = tx.Exec(ctx, `INSERT INTO loyalty_quotes(id,program_id,network,release_id,payment_address,actor,identity_verified,action,asset_count,operation_fingerprint,confirmed_count,tier,service_lovelace,expires_at,expires_at_slot,holder_snapshot,benefits_config_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17)`, q.ID, q.ProgramID, network, release, w.ChangeAddress, actor, verified, action, assets, fingerprint, q.ConfirmedCount, q.Tier, amount, q.ExpiresAt, tip+300, snapshotJSON(q), q.BenefitsConfigVersion)
 		return err
 	})
 	return q, e
@@ -321,6 +385,34 @@ func (s Service) ValidateQuote(ctx context.Context, quoteID, network, releaseID,
 		}
 		if p.Health != "healthy" || !p.Fresh {
 			return ErrUnavailable
+		}
+		var snapshot []byte
+		if err = tx.QueryRow(ctx, `SELECT holder_snapshot FROM loyalty_quotes WHERE id=$1 AND network=$2 AND revoked_at IS NULL FOR UPDATE`, quoteID, network).Scan(&snapshot); errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalid
+		} else if err != nil {
+			return err
+		}
+		var stored Quote
+		stored, err = decodeSnapshot(snapshot)
+		if err != nil {
+			return ErrInvalid
+		}
+		if stored.BenefitsConfigVersion != "" {
+			if stored.BenefitsConfigVersion != s.benefitConfig(network).Version || stored.FeeAuthorizationKeyHash != s.FeeAuthorizationKeyHash {
+				return ErrInvalid
+			}
+			if err = s.revalidateHolderSnapshot(ctx, tx, network, changeAddress, stored); err != nil {
+				return err
+			}
+			out.HolderEvidence = stored.HolderEvidence
+			out.BenefitsConfigVersion = stored.BenefitsConfigVersion
+			out.FeeAuthorizationKeyHash = stored.FeeAuthorizationKeyHash
+			a, e := cardano.Address(changeAddress, network, true)
+			if e != nil {
+				return ErrInvalid
+			}
+			out.ActiveChangePaymentKey = a.PaymentKeyHash().String()
+			out.ActiveChangeControl = stored.ActiveChangeControl
 		}
 		var amount int64
 		if bodyHash == "" {

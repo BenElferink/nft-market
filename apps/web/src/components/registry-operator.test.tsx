@@ -150,3 +150,10 @@ it("checks pending registry status without revalidating or opening the wallet ag
  expect(await screen.findByRole("status")).toHaveTextContent("Submitted: "+hash);
  expect(submit).toHaveBeenCalledTimes(1);expect(mocks.validate).toHaveBeenCalledTimes(2);
 });
+it("requires a fresh review before signing an expired holder-aware registry quote",async()=>{
+ const submit=vi.fn(async()=>({txHash:hash}));
+ mocks.quote.mockResolvedValue({id:"expired",serviceLovelace:"5000000",tier:1,holderCategories:["bad-fox-3d"],expiresAt:new Date(Date.now()-1).toISOString()});
+ render(view(SERVICE_ADDRESS,submit));choose("update");fill("Collection policy",policy);fill("Royalty basis points","500");fill("Metadata hash (32 bytes)",metadata);build();
+ await screen.findByRole("heading",{name:"Review update"});expect(screen.getByText(/Holder benefits applied/)).toHaveTextContent("bad-fox-3d");
+ fireEvent.click(screen.getByRole("button",{name:"Review in wallet and submit"}));expect(await screen.findByRole("alert")).toHaveTextContent("quote expired");expect(submit).not.toHaveBeenCalled();expect(screen.queryByRole("heading",{name:"Review update"})).not.toBeInTheDocument();
+});

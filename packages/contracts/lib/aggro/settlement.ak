@@ -254,14 +254,25 @@ pub fn sale_with_tags(
       }
     },
   )
-  when (selected.seller, selected.nft, selected.service) is {
-    ([paid], [delivered], [fee]) -> and {
+  let service_ok = when selected.service is {
+    [] -> service_minimum == 0
+    [fee] ->
+      fee.address == address.from_verification_key(service) && assets.lovelace_of(
+        fee.value,
+      ) >= if service_minimum == 0 {
+        1_000_000
+      } else {
+        service_minimum
+      }
+    _ -> False
+  }
+  when (selected.seller, selected.nft) is {
+    ([paid], [delivered]) -> and {
         paid.address == expected_address(seller, seller_stake),
         assets.lovelace_of(paid.value) >= seller_minimum,
         delivered.address == expected_address(buyer, buyer_stake),
         assets.quantity_of(delivered.value, policy, name) == quantity,
-        fee.address.payment_credential == address.VerificationKey(service),
-        assets.lovelace_of(fee.value) >= service_minimum,
+        service_ok,
         if royalty_minimum > 0 {
           when selected.royalty is {
             [royalty] ->

@@ -61,7 +61,7 @@ func ObserveStable(ctx context.Context, tx pgx.Tx, network string, slot int64, h
 // Suspend invalidates discounts immediately on an unexpected canonical-chain
 // failure. Recovery requires reviewed replay and explicit operator reactivation.
 func Suspend(ctx context.Context, db *store.DB, network string) error {
-	_, e := db.Pool.Exec(ctx, `UPDATE loyalty_programs SET health='suspended' WHERE network=$1 AND enabled`, network)
+	_, e := db.Pool.Exec(ctx, `SELECT suspend_loyalty_program($1)`, network)
 	return e
 }
 

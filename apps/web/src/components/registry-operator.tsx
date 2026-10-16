@@ -1,5 +1,6 @@
 "use client";
 
+import { refreshWalletBenefits, requireFreshHolderDiscovery, skipHolderBenefits } from "@/lib/holder-benefits";
 import { loyaltyKey, loyaltyToken, loyaltyWallet } from "@/lib/loyalty";
 import { useRef, useState } from "react";
 import type { components, Validation } from "@aggro/api";
@@ -10,7 +11,7 @@ import { connectedNetworkError } from "@/lib/listing-access";
 
 type Operation = components["schemas"]["RegistryOperation"];
 type Request = components["schemas"]["RegistryRequest"];
-type Prepared = { identity: string; request: Request; validation: Validation };
+type Prepared = { identity: string; request: Request; validation: Validation; feeQuote?: components["schemas"]["FeeQuote"] };
 
 export function RegistryOperator({ policy = "" }: { policy?: string }) {
   return <RegistryDraft key={policy} policy={policy} />;
@@ -53,19 +54,21 @@ function RegistryDraft({ policy }: { policy: string }) {
     try {
       const identity = loyaltyKey(session);
       const op = operation();
-      const wallet = { changeAddress: session.address, addresses: session.addresses, stakeAddress: session.stakeAddress };
+      const wallet = loyaltyWallet(session);
+      if (op.action !== "initialize") requireFreshHolderDiscovery(session);
       const feeQuote = op.action === "initialize" ? undefined : await publicAPI.loyaltyQuote({ body: { wallet: loyaltyWallet(session), sessionToken: loyaltyToken(session), operation: op } });
       const built = await (await import("@/lib/browser-tx")).buildBrowserRegistryTransaction({ operation: op, ...wallet, feeQuote });
       const request: Request = { feeQuoteId: feeQuote?.id, operation: op, wallet, cbor: built.cbor, bodyHash: built.hash };
       const validation = await publicAPI.validateRegistry({ body: request });
       if (validation.bodyHash !== built.hash || !validation.requiredKeys.length || validation.confirmation.serviceLovelace !== (feeQuote?.serviceLovelace ?? "0")) throw new Error("Registry validation differs from the reviewed browser transaction.");
-      setPrepared({ identity, request, validation });
+      setPrepared({ identity, request, validation, feeQuote });
     } catch (error) { setError(error instanceof Error ? error.message : "Registry transaction could not be built."); }
     finally { pending.current = false; setBusy(false); }
   }
   async function sign() {
     if (!prepared || pending.current || networkError) return;
     if (session.address !== prepared.request.wallet.changeAddress) { setPrepared(null); setError("The wallet changed. Rebuild before signing."); return; }
+    if (!outcomePending && prepared.feeQuote && Date.parse(prepared.feeQuote.expiresAt) <= Date.now()) { setPrepared(null); setError("Your service fee quote expired. Build again and review the new fee."); return; }
     pending.current = true; setBusy(true); setError(null);
     try {
       if (outcomePending) {
@@ -77,6 +80,7 @@ function RegistryDraft({ policy }: { policy: string }) {
           setPrepared(null);
           throw new Error("Previous transaction confirmed. Rebuild and review this operation.");
         }
+        refreshWalletBenefits();
         setSubmitted(entry.hash); setPrepared(null);
         return;
       }
@@ -87,6 +91,7 @@ function RegistryDraft({ policy }: { policy: string }) {
       const result = await session.submitRegistry(prepared.request, prepared.validation.confirmation.serviceLovelace);
       if (result.pending) {setOutcomePending(true);setSubmitted(result.txHash);return;}
       if (result.txHash !== prepared.validation.bodyHash) throw new Error("Submitted registry transaction hash changed.");
+      refreshWalletBenefits();
       setOutcomePending(false);
       setSubmitted(result.txHash); setPrepared(null);
     } catch (error) {
@@ -117,11 +122,13 @@ function RegistryDraft({ policy }: { policy: string }) {
       <button disabled={busy || outcomePending || Boolean(networkError)} className="btn-primary rounded-full px-4 py-2" type="submit">{busy ? "Working…" : "Build unsigned transaction"}</button>
     </form>
     {networkError || error ? <p className="text-sm text-danger" role="alert">{networkError ?? error}</p> : null}
+    {error && /holder|holdings/i.test(error) ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setPrepared(null); setError(null); }}>Continue at loyalty fee without holder benefit</button> : null}
     {prepared ? <div className="space-y-3 rounded-3xl border border-border p-5">
       <h2 className="font-semibold">Review {prepared.request.operation.action}</h2>
       <pre className="overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(prepared.request.operation, null, 2)}</pre>
       <p className="break-all text-sm">Body hash: {prepared.validation.bodyHash}</p>
       <p className="text-sm">Service fee: {Number(prepared.validation.confirmation.serviceLovelace) / 1_000_000} ADA. Ledger deposits and network fees are also paid by your wallet.</p>
+      {prepared.feeQuote ? <p className="text-sm text-muted">Current fee tier: {prepared.feeQuote.tier}. {prepared.feeQuote.holderCategories?.length ? `Holder benefits applied: ${prepared.feeQuote.holderCategories.join(", ")}. ` : ""}Quote expires {new Date(prepared.feeQuote.expiresAt).toLocaleTimeString()}; build again to refresh and review the fee.</p> : null}
       <details><summary className="cursor-pointer text-sm">Unsigned CBOR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{prepared.request.cbor}</pre></details>
       <button disabled={busy || Boolean(networkError)} onClick={() => void sign()} type="button" className="btn-primary rounded-full px-4 py-2">{outcomePending ? "Check transaction status" : "Review in wallet and submit"}</button>
     </div> : null}

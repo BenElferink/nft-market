@@ -89,8 +89,10 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 	if action != "initialize" && !cardano.Policy.MatchString(op.Policy) {
 		return errors.New("invalid collection policy")
 	}
-	if len(c.reference) != 0 {
-		return errors.New("registry actions cannot add reference inputs")
+	for id := range c.reference {
+		if !c.usedReferences[id] {
+			return errors.New("registry actions cannot add unrelated reference inputs")
+		}
 	}
 	expectedMint := map[string]*big.Int{}
 	mintedName := ""

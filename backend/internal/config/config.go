@@ -23,14 +23,17 @@ type Script struct {
 	Language string `json:"language"`
 }
 type Release struct {
-	ID              string            `json:"id"`
-	Network         string            `json:"network"`
-	Seed            string            `json:"seed"`
-	BlueprintSHA256 string            `json:"blueprintSha256"`
-	ServiceAddress  string            `json:"serviceAddress"`
-	Scripts         map[string]Script `json:"scripts"`
+	ID                      string            `json:"id"`
+	Network                 string            `json:"network"`
+	Seed                    string            `json:"seed"`
+	BlueprintSHA256         string            `json:"blueprintSha256"`
+	ServiceAddress          string            `json:"serviceAddress"`
+	FeeAuthorizationKeyHash string            `json:"feeAuthorizationKeyHash,omitempty"`
+	ServiceFeeVersion       string            `json:"serviceFeeVersion,omitempty"`
+	Scripts                 map[string]Script `json:"scripts"`
 }
 type Public struct {
+	Benefits         Benefits `json:"benefits"`
 	Network          string   `json:"network"`
 	NetworkMagic     uint32   `json:"networkMagic"`
 	StorefrontOrigin string   `json:"storefrontOrigin"`
@@ -73,6 +76,7 @@ func Load() (Config, error) {
 			return c, fmt.Errorf("invalid public origin")
 		}
 	}
+	c.Public.Benefits = HolderBenefits(network)
 	c.AllowedOrigins[c.Public.StorefrontOrigin] = true
 	if err := c.loadPreviewOrigins(); err != nil {
 		return c, err

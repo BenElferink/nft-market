@@ -99,7 +99,18 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 		tagged[tag.Role] = out
 	}
 	nft, hasNFT := tagged[3]
-	if !hasService || !hasNFT || (cardano.Enterprise(service.Address) == "" || cardano.Enterprise(service.Address) != cardano.Enterprise(release.ServiceAddress)) || coins(service).Cmp(big.NewInt(2000000)) < 0 {
+	if !hasNFT {
+		return none, nil
+	}
+	// Successful execution of the pinned holder-v1 spending script authenticates
+	// its zero/one waiver on chain. Legacy scripts still require their 2 ADA floor.
+	minimum := int64(2000000)
+	if release.ServiceFeeVersion == "holder-v1" && cardano.Policy.MatchString(release.FeeAuthorizationKeyHash) {
+		minimum = 1000000
+	} else if !hasService {
+		return none, nil
+	}
+	if hasService && (cardano.Enterprise(service.Address) == "" || cardano.Enterprise(service.Address) != cardano.Enterprise(release.ServiceAddress) || coins(service).Cmp(big.NewInt(minimum)) < 0) {
 		return none, nil
 	}
 	if m.Address == release.Scripts["ask"].Address {

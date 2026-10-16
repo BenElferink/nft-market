@@ -43,5 +43,7 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  loyaltyVerify(input: RequestOptions & { body: operations["loyaltyVerify"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyVerify"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/verify", input); },
  loyaltySummary(input: RequestOptions & { body: operations["loyaltySummary"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltySummary"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/summary", input); },
  loyaltyQuote(input: RequestOptions & { body: operations["loyaltyQuote"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyQuote"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/quote", input); },
+ loyaltyPaymentChallenge(input: RequestOptions & { body: operations["loyaltyPaymentChallenge"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyPaymentChallenge"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/holder/challenge", input); },
+ loyaltyPaymentVerify(input: RequestOptions & { body: operations["loyaltyPaymentVerify"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyPaymentVerify"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/holder/verify", input); },
  };
 }

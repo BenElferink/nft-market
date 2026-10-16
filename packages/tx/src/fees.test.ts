@@ -215,5 +215,23 @@ describe("loyalty fee snapshots", () => {
     expect(intent.feeQuote.tier).toBe(1);
   });
   it.each([{ assetCount: 2 },{ tier: 2 },{ serviceLovelace: "2000000" },{ expiresAt: "invalid" },{ expiresAt: "2000-01-01T00:00:00Z" },{ expiresAtSlot: "0" },{ identityVerified: false }])("rejects invalid snapshot %j", patch => expect(() => feeQuoteServiceFee(quote(patch), { assetCount: 1 })).toThrow());
+  it("accepts the explicit base breakdown for an unverified wallet with no holder benefits", () => {
+    expect(feeQuoteServiceFee(quote({confirmedCount:0,tier:0,identityVerified:false,baseServiceLovelace:"5000000",serviceLovelace:"5000000",holderDiscountLovelace:"0",holderCategories:[],holderEvidence:[],benefitsConfigVersion:"v1"}),{assetCount:1})).toBe(5_000_000n);
+  });
   it.each(["network", "releaseId", "changeAddress", "action"] as const)("binds %s", key => expect(() => feeQuoteServiceFee(quote(), { assetCount: 1, [key]: "different" })).toThrow(/differs/));
+});
+
+
+describe("holder category fee ladder", () => {
+  it("applies each category once after all four base tiers for one, two and ten assets", () => {
+    for (const assetCount of [1, 2, 10]) for (let tier = 0; tier < 4; tier++) for (let categories = 0; categories <= 2; categories++) {
+      const base = BigInt(5 - tier) * (assetCount === 1 ? 1_000_000n : 5_000_000n);
+      const discount = BigInt(categories) * (assetCount === 1 ? 1_000_000n : 5_000_000n);
+      expect(aggroServiceFee(assetCount, tier * 100, categories)).toBe(base > discount ? base - discount : 0n);
+    }
+    expect(aggroServiceFee(1, 300, 1)).toBe(1_000_000n);
+    expect(aggroServiceFee(1, 300, 2)).toBe(0n);
+    expect(aggroServiceFee(10, 300, 2)).toBe(0n);
+    expect(() => aggroServiceFee(1, 300, 3)).toThrow(/category/);
+  });
 });

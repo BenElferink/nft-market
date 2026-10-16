@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { publicAPI } from "@/lib/public-api";
 import { useWalletSession } from "./wallet-session";
 import { loyaltyKey, loyaltyToken, loyaltyWallet, verifyLoyalty, forgetLoyaltyProof } from "@/lib/loyalty";
+import { HolderBenefits } from "./holder-benefits";
+import { BENEFITS_CHANGED } from "@/lib/holder-benefits";
 import { connectedNetworkError } from "@/lib/listing-access";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
@@ -11,12 +13,14 @@ export function LoyaltyFees() {
   const key = loyaltyKey(session);
   const [result, setResult] = useState<{ key: string; data?: Summary; error?: string }>({ key: "" });
   const [revision, setRevision] = useState(0);
+  useEffect(() => { const refresh = () => { setResult({ key: "" }); setRevision(value => value + 1); }; window.addEventListener(BENEFITS_CHANGED, refresh); return () => window.removeEventListener(BENEFITS_CHANGED, refresh); }, []);
   const [verifyingKey, setVerifying] = useState<string | null>(null);
   const verifying = verifyingKey === key;
   const currentKey = useRef<string | null>(key);
+  const verificationAbort = useRef<AbortController | null>(null);
   useEffect(() => {
     currentKey.current = key;
-    return () => { currentKey.current = null; };
+    return () => { currentKey.current = null; verificationAbort.current?.abort(); };
   }, [key]);
   const identity = JSON.stringify({address:session.address,stakeAddress:session.stakeAddress,networkId:session.networkId,addresses:session.address ? [session.address] : []});
   const connected = session.isConnected;
@@ -25,16 +29,20 @@ export function LoyaltyFees() {
     if (!connected || networkError) return;
     const snapshot = JSON.parse(identity);
     let cancelled = false;
-    Promise.resolve().then(() => publicAPI.loyaltySummary({ body: { wallet: loyaltyWallet(snapshot), sessionToken: loyaltyToken(snapshot) } }))
+    const controller = new AbortController();
+    Promise.resolve().then(() => publicAPI.loyaltySummary({ body: { wallet: loyaltyWallet(snapshot), sessionToken: loyaltyToken(snapshot) }, signal: controller.signal }))
       .then(data => { if (!cancelled) setResult({ key, data }); })
       .catch(error => { if (!cancelled) setResult({ key, error: error instanceof Error ? error.message : "Fee history is unavailable." }); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [key, revision, networkError, identity, connected]);
   const summary = result.key === key ? result.data : undefined;
   const error = result.key === key ? result.error : undefined;
   async function verify() {
+    verificationAbort.current?.abort();
+    const controller = new AbortController();
+    verificationAbort.current = controller;
     setVerifying(key);
-    try { await verifyLoyalty(session,()=>currentKey.current===key); if(currentKey.current===key)setRevision(value => value + 1); }
+    try { await verifyLoyalty(session,()=>currentKey.current===key,controller.signal); if(currentKey.current===key)setRevision(value => value + 1); }
     catch (cause) { if(currentKey.current===key)setResult({ key, error: cause instanceof Error ? cause.message : "Identity verification failed." }); }
     finally { setVerifying(current=>current===key?null:current); }
   }
@@ -43,7 +51,8 @@ export function LoyaltyFees() {
     setResult({key:""});
     setRevision(value=>value+1);
   }
-  const healthy = summary?.health === "healthy";
+  const validSchedule = summary?.tiers?.length === 4 && summary.tiers.every((tier, index) => tier.minimumConfirmedCount === index * 100 && /^[0-9]+$/.test(tier.singleLovelace) && /^[0-9]+$/.test(tier.batchLovelace));
+  const healthy = summary?.health === "healthy" && validSchedule;
   const current = !networkError && !error && healthy ? summary : undefined;
   const tierProgress = current ? Math.min(100, current.confirmedCount % 100) : 0;
   const reduction = current ? Math.round((1 - Number(current.currentFeeLovelace) / 5_000_000) * 100) : 0;
@@ -108,6 +117,7 @@ export function LoyaltyFees() {
         )}
       </div>
 
+      {summary && !networkError && !error ? <HolderBenefits summary={summary} onRefresh={() => { setResult({ key: "" }); setRevision(value => value + 1); }} isCurrent={() => currentKey.current === key} /> : null}
       <table className="w-full table-fixed text-left text-sm">
         <caption className="sr-only">Aggro service fee tiers</caption>
         <thead className="border-y border-border bg-background/25 text-xs text-muted">
@@ -118,7 +128,9 @@ export function LoyaltyFees() {
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {[[0, 5, 25], [100, 4, 20], [200, 3, 15], [300, 2, 10]].map(([threshold, single, batch]) => {
+          {(validSchedule ? summary?.tiers ?? [] : []).map(({ minimumConfirmedCount: threshold, singleLovelace, batchLovelace }) => {
+            const single = Number(singleLovelace) / 1_000_000;
+            const batch = Number(batchLovelace) / 1_000_000;
             const active = current && current.confirmedCount >= threshold && (threshold === 300 || current.confirmedCount < threshold + 100);
             return (
               <tr key={threshold} aria-current={active ? "true" : undefined} className={active ? "bg-cardano/10" : undefined}>
@@ -128,8 +140,8 @@ export function LoyaltyFees() {
                     {active ? <span className="rounded-full bg-cardano px-2 py-0.5 text-[10px] font-semibold text-cardano-ink">Your rate</span> : null}
                   </span>
                 </th>
-                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}>{active ? Number(current.currentFeeLovelace) / 1_000_000 : single} <span className="text-xs font-normal">ADA</span></td>
-                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}>{active ? Number(current.currentBatchFeeLovelace) / 1_000_000 : batch} <span className="text-xs font-normal">ADA</span></td>
+                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}>{single} <span className="text-xs font-normal">ADA</span></td>
+                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}>{batch} <span className="text-xs font-normal">ADA</span></td>
               </tr>
             );
           })}

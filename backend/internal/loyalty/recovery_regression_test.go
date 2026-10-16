@@ -55,10 +55,10 @@ func TestRestrictedAPIRoleCanVerifyAccountingWithoutOperatorWrites(t *testing.T)
 		if slot != 100 || hash != strings.Repeat("a", 64) || watch != "watch" {
 			t.Fatal("restricted role read the wrong history point")
 		}
-		if _, err := loadProgram(ctx, tx, "mainnet", true); err != nil {
+		if _, err := loadProgram(ctx, tx, "mainnet", false); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE loyalty_programs SET health='suspended' WHERE id='launch1'`); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT suspend_loyalty_program('mainnet')`); err != nil {
 			return err
 		}
 		var count int64
@@ -67,6 +67,13 @@ func TestRestrictedAPIRoleCanVerifyAccountingWithoutOperatorWrites(t *testing.T)
 		t.Fatal("API accounting permissions", err)
 	}
 	for _, statement := range []string{
+		`UPDATE loyalty_programs SET health='healthy'`,
+		`INSERT INTO loyalty_challenges(id,network,payment_address,signing_address,actor,message,expires_at) VALUES('forged','mainnet','x','x','x','x',now())`,
+		`UPDATE loyalty_sessions SET actor='forged'`,
+		`DELETE FROM loyalty_quotes`,
+		`UPDATE loyalty_candidates SET identity_verified=true`,
+		`DELETE FROM loyalty_payment_receipts`,
+		`DELETE FROM fee_authorizations`,
 		`UPDATE chain_history_cursor SET slot=101`,
 		`UPDATE loyalty_programs SET activation_slot=99`,
 		`INSERT INTO loyalty_programs(id,network,activation_slot,activation_hash) VALUES('forged','mainnet',1,repeat('b',64))`,

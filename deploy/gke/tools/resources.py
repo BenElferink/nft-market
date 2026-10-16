@@ -21,6 +21,7 @@ def infrastructure(a):
     resources += [obj('ServiceAccount','api','public',annotations={'iam.gke.io/gcp-service-account':f'aggro-media@{project}.iam.gserviceaccount.com'})]
     resources[-1]['metadata']['annotations']=resources[-1].pop('annotations')
     resources += [obj('ServiceAccount',n,'cardano') for n in ['chain-indexer','market-indexer']]
+    resources += [obj('ServiceAccount','fee-authorizer','cardano',metadata={'name':'fee-authorizer','annotations':{'iam.gke.io/gcp-service-account':f'aggro-fee-authorizer@{project}.iam.gserviceaccount.com'}})]
     resources += [obj('ServiceAccount','migrator','postgres')]
     resources += [obj('ObjectStore','aggro-backups','postgres',api='barmancloud.cnpg.io/v1',spec={
         'configuration':{'destinationPath':f'gs://{a.backup_bucket}/postgres','googleCredentials':{'gkeEnvironment':True},'wal':{'compression':'gzip'},'data':{'compression':'gzip'}},
@@ -32,7 +33,7 @@ def infrastructure(a):
         'bootstrap':{'initdb':{'database':'aggro','owner':'aggro_migrator','secret':{'name':'aggro-db-migrator'}}},
         'postgresql':{'parameters':{'max_connections':'200','archive_timeout':'5min'},'pg_hba':['hostnossl all all 0.0.0.0/0 reject','hostnossl all all ::/0 reject']},
         'certificates':{'serverAltDNSNames':['aggro-pooler.postgres.svc','aggro-pooler.postgres.svc.cluster.local']},
-        'managed':{'roles':[{'name':f'aggro_{role}','ensure':'present','login':True,'superuser':False,'createdb':False,'createrole':False,'passwordSecret':{'name':f'aggro-db-{role}'}} for role in ['api','indexer']]},
+        'managed':{'roles':[{'name':f'aggro_{role}','ensure':'present','login':True,'superuser':False,'createdb':False,'createrole':False,'passwordSecret':{'name':f'aggro-db-{role}'}} for role in ['api','indexer','authorizer']]},
         'serviceAccountTemplate':{'metadata':{'annotations':{'iam.gke.io/gcp-service-account':f'aggro-pg-backup@{project}.iam.gserviceaccount.com'}}},
         'plugins':[{'name':'barman-cloud.cloudnative-pg.io','isWALArchiver':True,'parameters':{'barmanObjectName':'aggro-backups'}}]})]
     resources += [obj('Pooler','aggro-pooler','postgres',api='postgresql.cnpg.io/v1',spec={
@@ -70,6 +71,10 @@ def infrastructure(a):
         if a.contract_release: data['CONTRACT_RELEASE_FILE']='/contract-release/release.json'
         resources.append(obj('ConfigMap','backend-config',ns,data=data))
         if a.contract_release: resources.append(obj('ConfigMap','contract-release',ns,data={'release.json':a.contract_release}))
+    # No public route targets the authorizer. Network policy allows only the
+    # public API workload to reach its private TLS port; OIDC authenticates it.
+    resources.append(obj('NetworkPolicy','fee-authorizer-ingress','cardano',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'fee-authorizer'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'public'}},'podSelector':{'matchLabels':{'app':'api'}}}],'ports':[{'protocol':'TCP','port':8443}]}]}))
+    resources.append(obj('NetworkPolicy','api-to-fee-authorizer','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'cardano'}},'podSelector':{'matchLabels':{'app':'fee-authorizer'}}}],'ports':[{'protocol':'TCP','port':8443}]}]}))
     resources.append(obj('Gateway','api','public',api='gateway.networking.k8s.io/v1',spec={
         'gatewayClassName':'gke-l7-global-external-managed','addresses':[{'type':'NamedAddress','value':'aggro-api'}],
         'listeners':[{'name':'https','protocol':'HTTPS','port':443,'hostname':a.api_host,'allowedRoutes':{'namespaces':{'from':'Same'}}}]}))
@@ -80,7 +85,7 @@ def infrastructure(a):
 
 def pod(a, command, namespace):
     resources={'requests':{'cpu':'500m','memory':'1Gi'},'limits':{'cpu':'500m','memory':'1Gi'}}
-    service={'api':'public-api','chain-indexer':'cardano-chain-indexer','market-indexer':'cardano-market-indexer','migrate':'public-api'}[command]
+    service={'api':'public-api','chain-indexer':'cardano-chain-indexer','market-indexer':'cardano-market-indexer','migrate':'public-api','fee-authorizer':'public-api'}[command]
     image=getattr(a,'images',{}).get(service,a.image)
     container={'name':'backend','image':image,'args':[command], 'resources':resources,
         'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'runAsNonRoot':True,'runAsUser':65532,'capabilities':{'drop':['ALL']},'seccompProfile':{'type':'RuntimeDefault'}},
@@ -90,6 +95,17 @@ def pod(a, command, namespace):
     if a.contract_release:
         volumes.append({'name':'contract-release','configMap':{'name':'contract-release'}})
         container['volumeMounts'].append({'name':'contract-release','mountPath':'/contract-release','readOnly':True})
+    if command in ['api','fee-authorizer'] and holder_release(a):
+        container.setdefault('env',[]).extend([{'name':'FEE_AUTHORIZER_URL','value':'https://fee-authorizer.cardano.svc:8443'},{'name':'FEE_AUTHORIZER_AUDIENCE','value':'https://fee-authorizer.cardano.svc:8443'}])
+        if command=='api':
+            container['env'].append({'name':'FEE_AUTHORIZER_CA_FILE','value':'/fee-authorizer-ca/ca.crt'})
+            volumes.append({'name':'fee-authorizer-ca','configMap':{'name':'fee-authorizer-ca'}})
+            container['volumeMounts'].append({'name':'fee-authorizer-ca','mountPath':'/fee-authorizer-ca','readOnly':True})
+        else:
+            container['env'].extend([{'name':'FEE_AUTHORIZER_CALLER_EMAIL','value':f'aggro-media@{a.project}.iam.gserviceaccount.com'},{'name':'FEE_AUTHORIZER_TLS_CERT','value':'/fee-authorizer-tls/tls.crt'},{'name':'FEE_AUTHORIZER_TLS_KEY','value':'/fee-authorizer-tls/tls.key'}])
+            volumes.append({'name':'fee-authorizer-tls','secret':{'secretName':'fee-authorizer-tls','defaultMode':292}})
+            container['volumeMounts'].append({'name':'fee-authorizer-tls','mountPath':'/fee-authorizer-tls','readOnly':True})
+            container.update(ports=[{'containerPort':8443}],readinessProbe={'tcpSocket':{'port':8443},'periodSeconds':10},livenessProbe={'tcpSocket':{'port':8443},'periodSeconds':20})
     if command=='api':
         container.update(ports=[{'containerPort':8080}],readinessProbe={'httpGet':{'path':'/health/ready','port':8080},'periodSeconds':10},livenessProbe={'httpGet':{'path':'/health/live','port':8080},'periodSeconds':20},startupProbe={'httpGet':{'path':'/health/live','port':8080},'failureThreshold':30,'periodSeconds':5})
         # Native sleep lifecycle action works with the distroless image. Allow
@@ -98,11 +114,20 @@ def pod(a, command, namespace):
     return {'serviceAccountName':command if command!='migrate' else 'migrator','automountServiceAccountToken':False,'terminationGracePeriodSeconds':100 if command=='api' else 40,'securityContext':{'runAsNonRoot':True,'seccompProfile':{'type':'RuntimeDefault'}},'containers':[container],'volumes':volumes}
 
 
+def holder_release(a):
+    raw=getattr(a,'contract_release',None)
+    if not raw: return False
+    release=json.loads(raw) if isinstance(raw,str) else raw
+    return release.get('serviceFeeVersion')=='holder-v1'
+
+
 def applications(a, scope='all'):
     out=[]
-    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
-        if scope=='api' and command!='api' or scope=='indexers' and command=='api': continue
+    for command,ns in ([('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]+([('fee-authorizer','cardano')] if holder_release(a) else [])):
+        if scope=='api' and command not in ['api','fee-authorizer'] or scope=='indexers' and command in ['api','fee-authorizer']: continue
         out.append(obj('Deployment',command,ns,api='apps/v1',spec={'replicas':2 if command=='api' else 1,'selector':{'matchLabels':{'app':command}},'strategy':{'type':'RollingUpdate','rollingUpdate':{'maxUnavailable':0,'maxSurge':1}},'template':{'metadata':{'labels':{'app':command},'annotations':{'aggro.pro/config-revision':hashlib.sha256(json.dumps({k:getattr(a,k) for k in ['api_host','storefront_host','media_bucket','contract_release']},sort_keys=True).encode()).hexdigest()}},'spec':pod(a,command,ns)}}))
+    if scope!='indexers' and holder_release(a):
+        out.append(obj('Service','fee-authorizer','cardano',spec={'type':'ClusterIP','selector':{'app':'fee-authorizer'},'ports':[{'port':8443,'targetPort':8443}]}))
     if scope!='indexers':
         out.append(obj('GCPBackendPolicy','api','public',api='networking.gke.io/v1',spec={'default':{'timeoutSec':30,'connectionDraining':{'drainingTimeoutSec':30}},'targetRef':{'group':'','kind':'Service','name':'api'}}))
         out += [obj('Service','api','public',spec={'type':'ClusterIP','selector':{'app':'api'},'ports':[{'port':8080,'targetPort':8080}]}),obj('HealthCheckPolicy','api','public',api='networking.gke.io/v1',spec={'default':{'config':{'type':'HTTP','httpHealthCheck':{'port':8080,'requestPath':'/health/ready'}}},'targetRef':{'group':'','kind':'Service','name':'api'}}),obj('PodDisruptionBudget','api','public',api='policy/v1',spec={'minAvailable':1,'selector':{'matchLabels':{'app':'api'}}})]

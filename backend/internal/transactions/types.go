@@ -131,7 +131,15 @@ type Provider interface {
 	Evaluate(context.Context, string) ([]provider.Evaluation, error)
 	Submit(context.Context, string) (string, error)
 }
+
+// FeeSigner is private to the authorizer process. Sign receives raw body-hash
+// bytes only after independent transaction and wallet-witness validation.
+type FeeSigner interface {
+	KeyHash() string
+	Sign(context.Context, []byte) ([]byte, []byte, error)
+}
 type Service struct {
+	Signer   FeeSigner
 	Provider Provider
 	Release  *config.Release
 	Network  string

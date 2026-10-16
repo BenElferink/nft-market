@@ -34,3 +34,10 @@ it("finishes a pending quoted action against the original unquoted review withou
 it("reconnecting the same wallet cannot revive its old review quote",async()=>{
  const submit=vi.fn(async()=>({status:"error" as const,message:"stop"}));const {rerender}=render(view("addr1buyer",submit));await screen.findByText(/Current fee tier: 1/);rerender(view("",submit));let resolve!:(value:typeof quote)=>void;mocks.quote.mockImplementationOnce(()=>new Promise(done=>{resolve=done;}));rerender(view("addr1buyer",submit));expect(screen.getByTestId("tx-confirm")).toBeDisabled();expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();await waitFor(()=>expect(mocks.quote).toHaveBeenCalledTimes(2));resolve({...quote,id:"reconnected"});await screen.findByText(/Current fee tier: 1/);
 });
+it("disables an expired review until a new quote is explicitly requested",async()=>{
+ const submit=vi.fn(async()=>({status:"error" as const,message:"stop"}));
+ mocks.quote.mockImplementationOnce(async()=>({...quote,expiresAt:new Date(Date.now()+150).toISOString()}));
+ render(view("addr1buyer",submit));await screen.findByText(/Current fee tier: 1/);
+ expect(await screen.findByRole("alert")).toHaveTextContent("quote expired");expect(screen.getByTestId("tx-confirm")).toBeDisabled();expect(submit).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Refresh service fee and review again"}));await screen.findByText(/Current fee tier: 1/);expect(screen.getByTestId("tx-confirm")).toBeEnabled();expect(submit).not.toHaveBeenCalled();
+});

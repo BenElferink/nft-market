@@ -2,6 +2,7 @@
 import { useExtensions, useWallet } from "@ada-anvil/weld/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, MARKET_IS_LIVE, type ChainId, type TxIntent } from "@aggro/types";
+import { discoverConfiguredHolderHints } from "@/lib/configured-holder-discovery";
 import type { Cip30NetworkId } from "@aggro/tx";
 import { WeldGate } from "@/components/weld-provider";
 import { WalletSessionContext, useWalletSession, WalletIcon, type WalletSession } from "@/components/wallet-session";
@@ -185,6 +186,11 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
     const payload = Array.from(new TextEncoder().encode(message), byte => byte.toString(16).padStart(2, "0")).join("");
     return api.signData(cardanoBech32ToHex(address), payload);
   }, [cardano.handler]);
+  const discoverHolderHints = useCallback(async (signal?: AbortSignal) => {
+    const api = cardano.handler?.enabledApi;
+    if (!sessionSlice.isConnected || !api) throw new Error("Connect your wallet to verify holdings.");
+    return discoverConfiguredHolderHints(() => api.getUtxos(), signal);
+  }, [cardano.handler, sessionSlice.isConnected]);
   const canSignData = Boolean((cardano.handler?.enabledApi as { signData?: unknown } | undefined)?.signData);
 
   const value = useMemo<WalletSession>(
@@ -200,6 +206,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       signPayload,
       signLoyaltyData,
       canSignData,
+      discoverHolderHints,
       connectTarget,
       setConnectTarget,
       ...sessionSlice,
@@ -218,6 +225,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       signPayload,
       signLoyaltyData,
       canSignData,
+      discoverHolderHints,
       connectTarget,
       setConnectTarget,
       sessionSlice,

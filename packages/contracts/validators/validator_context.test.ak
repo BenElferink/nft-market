@@ -16,6 +16,9 @@ use registry
 
 const service = #"11111111111111111111111111111111111111111111111111111111"
 
+const fee_authorization =
+  #"abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefab"
+
 const seller = #"22222222222222222222222222222222222222222222222222222222"
 
 const buyer = #"33333333333333333333333333333333333333333333333333333333"
@@ -152,6 +155,7 @@ fn buy_tx() -> Transaction {
 fn spend_ask(tx: Transaction) -> Bool {
   ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Buy { buyer, buyer_stake: None },
@@ -298,6 +302,7 @@ fn update_tx() -> Transaction {
 fn update_ask(ref: OutputReference, tx: Transaction) -> Bool {
   ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Update { new_price: 110_000_000 },
@@ -372,6 +377,7 @@ test two_ask_spends_share_exactly_one_service_output() {
   }
   ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
@@ -379,6 +385,7 @@ test two_ask_spends_share_exactly_one_service_output() {
     tx,
   ) && ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
@@ -386,6 +393,7 @@ test two_ask_spends_share_exactly_one_service_output() {
     tx,
   ) && !ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
@@ -456,6 +464,7 @@ fn accept_tx() -> Transaction {
 fn accept_bid(tx: Transaction) -> Bool {
   bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -518,6 +527,7 @@ fn collection_accepts_name(asset_name: ByteArray) -> Bool {
   }
   bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(datum),
@@ -595,6 +605,7 @@ fn cart_execution(count: Int) -> Bool {
     fn(i) {
       ask.ask.spend(
         service,
+        fee_authorization,
         registry_hash,
         Some(
           AskDatum {
@@ -702,6 +713,7 @@ fn publish_tx(next: Option<ByteArray>) -> Transaction {
 fn publish(tx: Transaction) -> Bool {
   registry.registry.mint(
     service,
+    fee_authorization,
     outref(9),
     registry.Publish {
       collection: policy,
@@ -718,6 +730,7 @@ fn append_root(next: Option<ByteArray>, tx: Transaction) -> Bool {
   let datum: Data = registry.ThreadDatum { next_policy: next }
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Append { collection: policy },
@@ -796,6 +809,7 @@ fn update_registry(tx: Transaction) -> Bool {
   let datum: Data = registry_record()
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Update {
@@ -874,12 +888,14 @@ test registry_initialize_requires_exact_seed() {
   }
   registry.registry.mint(
     service,
+    fee_authorization,
     outref(9),
     registry.Initialize,
     registry_hash,
     tx,
   ) && !registry.registry.mint(
     service,
+    fee_authorization,
     outref(7),
     registry.Initialize,
     registry_hash,
@@ -902,6 +918,7 @@ test registry_initialize_cannot_mint_collection_token_too() {
   }
   !registry.registry.mint(
     service,
+    fee_authorization,
     outref(9),
     registry.Initialize,
     registry_hash,
@@ -962,6 +979,7 @@ fn append_middle(tx: Transaction) -> Bool {
   }
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(current),
     registry.Append { collection: policy },
@@ -1050,6 +1068,7 @@ test registry_transfer_persists_new_owner_base_address() {
   }
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Transfer { new_owner: buyer, new_owner_stake: Some(seller_stake) },
@@ -1082,6 +1101,7 @@ test registry_claim_requires_service_owner_and_signature() {
   }
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Claim { new_owner: buyer, new_owner_stake: Some(seller_stake) },
@@ -1094,6 +1114,7 @@ test registry_claim_cannot_replace_an_existing_owner() fail {
   let datum: Data = registry_record()
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Claim { new_owner: buyer, new_owner_stake: None },
@@ -1117,6 +1138,7 @@ fn refund_tx() -> Transaction {
 test bid_cancel_refunds_the_entire_lock_to_signing_offeror() {
   bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1129,6 +1151,7 @@ test bid_cancel_refunds_the_entire_lock_to_signing_offeror() {
 test bid_cancel_rejects_wrong_offeror_signer() {
   !bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1148,6 +1171,7 @@ test bid_cancel_cannot_reuse_another_bids_refund_tag() {
   }
   !bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1160,6 +1184,7 @@ test bid_cancel_cannot_reuse_another_bids_refund_tag() {
 test bid_reject_requires_signed_holder_and_full_refund() {
   bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1168,6 +1193,7 @@ test bid_reject_requires_signed_holder_and_full_refund() {
     refund_tx(),
   ) && !bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1187,6 +1213,7 @@ test bid_reject_cannot_refund_less_than_the_lock() {
   }
   !bid.bid.spend(
     service,
+    fee_authorization,
     ask_hash,
     registry_hash,
     Some(bid_datum()),
@@ -1205,6 +1232,7 @@ test ask_cancel_requires_seller_signature_and_own_service_fee() {
   }
   ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
@@ -1212,6 +1240,7 @@ test ask_cancel_requires_seller_signature_and_own_service_fee() {
     tx,
   ) && !ask.ask.spend(
     service,
+    fee_authorization,
     registry_hash,
     Some(ask_datum()),
     ask.Cancel,
@@ -1220,7 +1249,7 @@ test ask_cancel_requires_seller_signature_and_own_service_fee() {
   )
 }
 
-test ask_buy_accepts_configured_base_service_address() {
+test ask_buy_rejects_base_service_address() {
   let tx = buy_tx()
   let outputs = list.map(
     tx.outputs,
@@ -1236,12 +1265,13 @@ test ask_buy_accepts_configured_base_service_address() {
       }
     },
   )
-  spend_ask(Transaction { ..tx, outputs })
+  !spend_ask(Transaction { ..tx, outputs })
 }
 
 test registry_publish_invalid_metadata_hash_fails() fail {
   registry.registry.mint(
     service,
+    fee_authorization,
     outref(9),
     registry.Publish {
       collection: policy,
@@ -1257,6 +1287,7 @@ test registry_publish_invalid_metadata_hash_fails() fail {
 test registry_publish_invalid_owner_stake_fails() fail {
   registry.registry.mint(
     service,
+    fee_authorization,
     outref(9),
     registry.Publish {
       collection: policy,
@@ -1273,6 +1304,7 @@ test registry_transfer_invalid_new_owner_fails() fail {
   let datum: Data = registry_record()
   registry.registry.spend(
     service,
+    fee_authorization,
     outref(9),
     Some(datum),
     registry.Transfer { new_owner: #"01", new_owner_stake: None },
@@ -1355,4 +1387,127 @@ test ask_buy_ignores_unrelated_malformed_datum() {
     reference_script: None,
   }
   spend_ask(Transaction { ..tx, outputs: [unrelated, ..tx.outputs] })
+}
+
+fn without_service(tx: Transaction) -> Transaction {
+  Transaction {
+    ..tx,
+    outputs: list.filter(
+      tx.outputs,
+      fn(output) {
+        when output.datum is {
+          InlineDatum(raw) -> raw != settlement.service_tag()
+          _ -> True
+        }
+      },
+    ),
+  }
+}
+
+test holder_waiver_requires_dedicated_signer_and_preserves_settlement() {
+  let waived = without_service(buy_tx())
+  let authorized = Transaction {
+    ..waived,
+    extra_signatories: [buyer, fee_authorization],
+  }
+  !spend_ask(waived) && spend_ask(authorized) && !spend_ask(
+    Transaction { ..authorized, extra_signatories: [fee_authorization] },
+  ) && !spend_ask(
+    Transaction {
+      ..authorized,
+      outputs: list.filter(
+        authorized.outputs,
+        fn(output) {
+          output.address.payment_credential != address.VerificationKey(seller)
+        },
+      ),
+    },
+  )
+}
+
+test holder_one_ada_requires_signer_and_rejects_duplicate_markers() {
+  let tx = buy_tx()
+  let discounted = Transaction {
+    ..tx,
+    outputs: list.map(
+      tx.outputs,
+      fn(output) {
+        when output.datum is {
+          InlineDatum(raw) ->
+            if raw == settlement.service_tag() {
+              Output { ..output, value: assets.from_lovelace(1_000_000) }
+            } else {
+              output
+            }
+          _ -> output
+        }
+      },
+    ),
+  }
+  let authorized = Transaction {
+    ..discounted,
+    extra_signatories: [buyer, fee_authorization],
+  }
+  !spend_ask(discounted) && spend_ask(authorized) && !spend_ask(
+    Transaction {
+      ..authorized,
+      outputs: [service_output(outref(0)), ..authorized.outputs],
+    },
+  )
+}
+
+test holder_waiver_never_replaces_bid_refund_or_owner_signer() {
+  let tx = Transaction {
+    ..transaction.placeholder,
+    inputs: [bid_input()],
+    extra_signatories: [buyer, fee_authorization],
+    outputs: [payment(outref(1), settlement.Refund, buyer, None, 100_000_000)],
+  }
+  bid.bid.spend(
+    service,
+    fee_authorization,
+    ask_hash,
+    registry_hash,
+    Some(bid_datum()),
+    bids.Cancel,
+    outref(1),
+    tx,
+  ) && !bid.bid.spend(
+    service,
+    fee_authorization,
+    ask_hash,
+    registry_hash,
+    Some(bid_datum()),
+    bids.Cancel,
+    outref(1),
+    Transaction { ..tx, outputs: [] },
+  )
+}
+
+test holder_waiver_covers_registry_spend_but_never_owner_authorization() {
+  let waived = without_service(update_registry_tx())
+  let authorized = Transaction {
+    ..waived,
+    extra_signatories: [owner, fee_authorization],
+  }
+  !update_registry(waived) && update_registry(authorized)
+}
+
+test holder_waiver_covers_bid_accept_but_never_missing_owner_settlement() {
+  let waived = without_service(accept_tx())
+  let authorized = Transaction {
+    ..waived,
+    extra_signatories: [seller, fee_authorization],
+  }
+  !accept_bid(waived) && accept_bid(authorized) && !accept_bid(
+    Transaction {
+      ..authorized,
+      outputs: list.filter(
+        authorized.outputs,
+        fn(output) {
+          output.address.payment_credential != address.VerificationKey(seller)
+        },
+      ),
+    },
+  )
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
@@ -18,6 +19,7 @@ import (
 
 func (s *Server) publicConfig(r *http.Request) (any, error) {
 	c := s.Config.Public
+	c.Benefits = config.HolderBenefits(c.Network)
 	c.TradingAvailable = false
 	if c.Release != nil {
 		if err := cardano.VerifyRelease(c.Release); err != nil {
@@ -30,7 +32,7 @@ func (s *Server) publicConfig(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.TradingAvailable = available
+		c.TradingAvailable = available && s.Authorizer != nil
 	}
 	return c, nil
 }

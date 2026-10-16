@@ -13,13 +13,15 @@ import { outputReference } from "./plutus-data.ts";
 import type { NetworkId } from "./network.ts";
 
 /** Offline compiler application. No seed is invented, reserved, signed or spent. */
-export function compileRelease(network: NetworkId, seed: string, id: string): ContractRelease {
+export function compileRelease(network: NetworkId, seed: string, id: string, feeAuthorizationKeyHash?: string, legacy = false): ContractRelease {
+  if (!legacy && (!/^[a-f0-9]{56}$/.test(feeAuthorizationKeyHash ?? "") || feeAuthorizationKeyHash === KeyHash.toHex(paymentKeyHash(SERVICE_ADDRESS)))) throw new Error("Supply a dedicated --fee-authorization-key-hash from the operator KMS Ed25519 public key.");
   const match = /^([a-f0-9]{64})#([0-9]+)$/.exec(seed);
   if (!match || Number(match[2]) > 65535 || !/^[a-zA-Z0-9._-]{1,80}$/.test(id)) throw new Error("Supply an explicit release ID and valid operator-controlled seed outref.");
   const work = mkdtempSync(join(tmpdir(), "aggro-release-"));
-  const blueprint = resolve(dirname(fileURLToPath(import.meta.url)), "../../contracts/plutus.json");
+  const blueprint = resolve(dirname(fileURLToPath(import.meta.url)), legacy ? "../../contracts/archive/legacy-v1-plutus.json" : "../../contracts/plutus.json");
   const scripts: ContractRelease["scripts"] = {} as ContractRelease["scripts"];
   const service = KeyHash.toBytes(paymentKeyHash(SERVICE_ADDRESS));
+  const parameters = legacy ? [service] : [service, KeyHash.toBytes(KeyHash.fromHex(feeAuthorizationKeyHash!))];
   function apply(name: "registry" | "ask" | "bid", params: Data.Data[]) {
     let input = blueprint;
     for (const [index, param] of params.entries()) {
@@ -37,10 +39,10 @@ export function compileRelease(network: NetworkId, seed: string, id: string): Co
     return new Uint8Array(Buffer.from(row.hash, "hex"));
   }
   try {
-    const registry = apply("registry", [service, outputReference({ txHash: match[1]!, index: Number(match[2]) })]);
-    const ask = apply("ask", [service, registry]);
-    apply("bid", [service, ask, registry]);
-    const release = { id, network, seed, blueprintSha256: createHash("sha256").update(readFileSync(blueprint)).digest("hex"), serviceAddress: serviceAddressForNetwork(network), scripts };
+    const registry = apply("registry", [...parameters, outputReference({ txHash: match[1]!, index: Number(match[2]) })]);
+    const ask = apply("ask", [...parameters, registry]);
+    apply("bid", [...parameters, ask, registry]);
+    const release = { id, network, seed, blueprintSha256: createHash("sha256").update(readFileSync(blueprint)).digest("hex"), serviceAddress: serviceAddressForNetwork(network, !legacy), ...(legacy ? {} : { feeAuthorizationKeyHash: feeAuthorizationKeyHash!, serviceFeeVersion: "holder-v1" as const }), scripts };
     verifyContractRelease(release, network);
     return release;
   } finally { rmSync(work, { recursive: true, force: true }); }
@@ -50,7 +52,7 @@ export function compileRelease(network: NetworkId, seed: string, id: string): Co
  * release again using Aiken, including its blueprint, seed and service key. */
 export function verifyDerivedRelease(release: ContractRelease): void {
   if (!release || !["mainnet","preprod","preview"].includes(release.network)) throw new Error("Invalid contract release network.");
-  const derived = compileRelease(release.network as NetworkId,release.seed,release.id);
+  const derived = compileRelease(release.network as NetworkId,release.seed,release.id,release.feeAuthorizationKeyHash,release.serviceFeeVersion === undefined);
   if (!isDeepStrictEqual(derived,release)) throw new Error("Contract release differs from the Aiken-derived reviewed blueprint and parameters.");
 }
 
@@ -62,8 +64,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.info("Contract release rederived with Aiken.");
   } else {
   const network = options.network as NetworkId;
-  if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --output packages/contracts/releases/mainnet.json");
-  const release = compileRelease(network, options.seed, options.id);
+  if (!["mainnet", "preprod", "preview"].includes(network) || !options.seed || !options.id || !options.output) throw new Error("Usage: --network mainnet --seed HASH#INDEX --id v1 --fee-authorization-key-hash KEYHASH --output packages/contracts/releases/mainnet-v2.json");
+  const release = compileRelease(network, options.seed, options.id, options["fee-authorization-key-hash"]);
   // pnpm's filtered exec runs from packages/tx; documented outputs are repo-relative.
   const output = resolve(dirname(fileURLToPath(import.meta.url)), "../../..", options.output);
   if (existsSync(output)) {

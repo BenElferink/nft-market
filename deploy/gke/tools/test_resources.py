@@ -65,7 +65,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(pg["storage"], {"size": "200Gi", "storageClass": "premium-rwo"})
         self.assertEqual(pg["bootstrap"]["initdb"]["owner"], "aggro_migrator")
         for role in pg["managed"]["roles"]:
-            self.assertIn(role["name"], {"aggro_api", "aggro_indexer"})
+            self.assertIn(role["name"], {"aggro_api", "aggro_indexer", "aggro_authorizer"})
             for field in ["superuser", "createdb", "createrole"]:
                 self.assertFalse(role[field])
         pooler = self.find("Pooler", "aggro-pooler")["spec"]
@@ -193,6 +193,26 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(spec["enableSuperuserAccess"])
         self.assertEqual(spec["serviceAccountTemplate"]["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], "aggro-pg-restore@ben-gcloud.iam.gserviceaccount.com")
         self.assertEqual(resources.infrastructure(self.a), original, "recovery must not mutate the primary definition")
+
+
+    def test_holder_authorizer_is_private_pinned_and_separately_credentialed(self):
+        a=arguments(contract_release=json.dumps({'serviceFeeVersion':'holder-v1'}))
+        objects=resources.applications(a)
+        authorizer=next(o for o in objects if o['kind']=='Deployment' and o['metadata']['name']=='fee-authorizer')
+        pod=authorizer['spec']['template']['spec'];container=pod['containers'][0]
+        self.assertEqual(pod['serviceAccountName'],'fee-authorizer')
+        self.assertEqual(container['args'],['fee-authorizer'])
+        self.assertEqual(container['image'],a.image)
+        self.assertIn({'secretRef':{'name':'backend-fee-authorizer'}},container['envFrom'])
+        self.assertIn({'name':'fee-authorizer-tls','secret':{'secretName':'fee-authorizer-tls','defaultMode':292}},pod['volumes'])
+        api=resources.pod(a,'api','public');self.assertIn({'name':'fee-authorizer-ca','configMap':{'name':'fee-authorizer-ca'}},api['volumes'])
+        self.assertNotIn('fee-authorizer-tls',json.dumps(api))
+        svc=next(o for o in objects if o['kind']=='Service' and o['metadata']['name']=='fee-authorizer')
+        self.assertEqual(svc['spec']['type'],'ClusterIP')
+        self.assertFalse(any(o['metadata']['name']=='fee-authorizer' for o in resources.applications(arguments())))
+        policy=next(o for o in self.infra if o['kind']=='NetworkPolicy' and o['metadata']['name']=='fee-authorizer-ingress')
+        self.assertEqual(policy['spec']['ingress'][0]['from'][0]['podSelector']['matchLabels'],{'app':'api'})
+        self.assertNotIn('fee-authorizer',json.dumps(next(o for o in self.infra if o['kind']=='HTTPRoute')))
 
 
 if __name__ == "__main__":

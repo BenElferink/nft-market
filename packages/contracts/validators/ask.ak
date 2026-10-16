@@ -74,7 +74,11 @@ fn continuing_ask(
   list.length(matches) == 1
 }
 
-validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
+validator ask(
+  service: VerificationKeyHash,
+  fee_authorization: VerificationKeyHash,
+  registry_hash: ScriptHash,
+) {
   spend(
     datum: Option<AskDatum>,
     redeemer: AskRedeemer,
@@ -82,31 +86,33 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
     self: Transaction,
   ) {
     expect Some(datum) = datum
-    let AskDatum {
-      seller,
-      policy_id,
-      asset_name,
-      price,
-      stake,
-      max_royalty_bps,
-      ..
-    } = datum
+    let
+        AskDatum {
+          seller,
+          policy_id,
+          asset_name,
+          price,
+          stake,
+          max_royalty_bps,
+          ..
+        }
+      = datum
     let spent = own_input(self, own_ref)
     let qty = assets.quantity_of(spent.output.value, policy_id, asset_name)
     let deposit = assets.lovelace_of(spent.output.value)
 
     when redeemer is {
       Cancel ->
-        signed_by(self, seller) && fees.service_paid(
-          self.outputs,
+        signed_by(self, seller) && fees.service_authorized(
+          self,
           service,
-          own_ref,
+          fee_authorization,
         )
       Update { new_price } ->
-        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(qty) && fees.service_paid(
-          self.outputs,
+        signed_by(self, seller) && new_price > 0 && aggro_assets.ask_qty_ok(qty) && fees.service_authorized(
+          self,
           service,
-          own_ref,
+          fee_authorization,
         ) && continuing_ask(
           self,
           own_ref,
@@ -159,7 +165,11 @@ validator ask(service: VerificationKeyHash, registry_hash: ScriptHash) {
             qty,
             spent.output.value,
             service,
-            fees.tx_service_fee,
+            if list.has(self.extra_signatories, fee_authorization) {
+              0
+            } else {
+              fees.tx_service_fee
+            },
           ),
         }
       }

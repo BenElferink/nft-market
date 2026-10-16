@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { publicAPI } from "@/lib/public-api";
 import {
@@ -376,9 +377,10 @@ function CartDrawer({
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
           {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);fee.refresh();}}>Refresh service fee and review again</button> : null}
-          {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Verify your wallet or choose base fees</Link> : null}
+          {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
+          {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
           {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
-          {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}</p> : null}
+          {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
           {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
               {networkError ?? activeRoyaltyError ?? intentError ?? submitError ?? fee.error}
@@ -410,6 +412,7 @@ function CartDrawer({
                     setSubmitError(result.message);
                     return;
                   }
+                  if (result.status === "ok") refreshWalletBenefits();
                   toast.ok(result.message);
                   hideIntentListings(reviewed);
                   cart.clear();

@@ -308,9 +308,9 @@ it("routes fee verification recovery to Discounts and closes the cart", async ()
   const { publicAPI } = await import("@/lib/public-api");
   vi.spyOn(publicAPI, "loyaltyQuote").mockRejectedValueOnce(new Error("Verify wallet ownership"));
   await addToCart([alpha], "addr_buyer");
-  const link = await screen.findByRole("link", { name: "Verify your wallet or choose base fees" });
+  const link = await screen.findByRole("link", { name: "Manage fee verification and holder benefits" });
   expect(link).toHaveAttribute("href", "/discounts");
   link.addEventListener("click", event => event.preventDefault());
   fireEvent.click(link);
-  await waitFor(() => expect(screen.queryByRole("link", { name: "Verify your wallet or choose base fees" })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Manage fee verification and holder benefits" })).not.toBeInTheDocument());
 });

@@ -156,6 +156,7 @@ fn seller_placeholder(input: Input) -> VerificationKeyHash {
 
 validator bid(
   service: VerificationKeyHash,
+  fee_authorization: VerificationKeyHash,
   ask_hash: ScriptHash,
   registry_hash: ScriptHash,
 ) {
@@ -168,7 +169,7 @@ validator bid(
     expect Some(BidDatum { offeror, amount, kind, stake }) = datum
     let spent = own_input(self, own_ref)
     let locked = assets.lovelace_of(spent.output.value)
-    let service_ok = fees.service_paid(self.outputs, service, own_ref)
+    let service_ok = fees.service_authorized(self, service, fee_authorization)
     let refunded = settlement.refunded_in_full(
       self.outputs,
       own_ref,
@@ -203,7 +204,7 @@ validator bid(
             accept_ok(
               amount,
               locked,
-              fees.service_paid(self.outputs, service, own_ref),
+              fees.service_authorized(self, service, fee_authorization),
               settlement.nft_with_tag(
                 self.outputs,
                 own_ref,

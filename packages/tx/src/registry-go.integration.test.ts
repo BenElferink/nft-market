@@ -19,7 +19,7 @@ import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 const seed = "11".repeat(32), policy = "aa".repeat(28), metadata = "99".repeat(32);
 const protocol = { minFeeA: 44, minFeeB: 155381, maxTxSize: 16384, maxValSize: 5000, keyDeposit: "2000000", poolDeposit: "500000000", drepDeposit: "500000000", govActionDeposit: "100000000000", priceMem: 0.0577, priceStep: 0.0000721, maxTxExMem: "14000000", maxTxExSteps: "10000000000", coinsPerUtxoByte: "4310", collateralPercentage: 150, maxCollateralInputs: 3, minFeeRefScriptCostPerByte: 15, costModels: { PlutusV1: { "0": 1 }, PlutusV2: { "0": 1 }, PlutusV3: { "0": 1 } } };
-beforeAll(() => { privateFixture.releases.mainnet = compileRelease("mainnet", "01".repeat(32) + "#0", "private-registry-signature-fixture"); }, 60000);
+beforeAll(() => { privateFixture.releases.mainnet = compileRelease("mainnet", "01".repeat(32) + "#0", "private-registry-signature-fixture", undefined, true); }, 60000);
 afterEach(() => vi.useRealTimers());
 function fixture(action: RegistryBuildAction["action"], payerSeed = seed) {
  const release = privateFixture.releases.mainnet!;

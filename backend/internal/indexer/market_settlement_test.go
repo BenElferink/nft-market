@@ -359,3 +359,54 @@ func TestSharedTransactionServiceMarkerPreservesIndependentSaleRoles(t *testing.
 		})
 	}
 }
+
+// Accounting consumes successful canonical spending evidence. The pinned new
+// script enforces authorization; accounting must retain zero/one-fee sales while
+// still requiring independent seller/NFT roles. Legacy behavior is tested above.
+func TestHolderReleaseZeroOneFeesPreserveSaleAccounting(t *testing.T) {
+	raw, err := os.ReadFile("../../../packages/tx/test-fixtures/holder-releases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releases map[string]config.Release
+	if err = json.Unmarshal(raw, &releases); err != nil {
+		t.Fatal(err)
+	}
+	release := releases["mainnet"]
+	if err = cardano.VerifyRelease(&release); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{Provider: &provider.Client{Config: config.Config{Public: config.Public{Network: "mainnet", Release: &release}}}}
+	buyer, _ := cardano.FromKeys(strings.Repeat("22", 28), "", "mainnet")
+	seller, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
+	input := marketMatch(t, "41", 0, strings.Repeat("b", 64))
+	input.Address = release.Scripts["ask"].Address
+	input.Spent.Redeemer = cborHex(t, cbor.Tag{Number: 123, Content: []any{bytes.Repeat([]byte{0x22}, 28), cbor.Tag{Number: 122, Content: []any{}}}})
+	for _, mode := range []string{"zero", "one", "duplicate-service", "wrong-service", "under-one", "missing-seller", "missing-nft"} {
+		t.Run(mode, func(t *testing.T) {
+			outputs := []provider.Match{taggedMatch(t, input, 0, 0, seller, "12000000", nil), taggedMatch(t, input, 1, 3, buyer, "2000000", map[string]json.Number{strings.Repeat("a", 56) + ".41": "1"})}
+			if mode != "zero" && mode != "missing-seller" && mode != "missing-nft" {
+				outputs = append(outputs, taggedMatch(t, input, 2, 5, release.ServiceAddress, "1000000", nil))
+			}
+			switch mode {
+			case "duplicate-service":
+				extra := outputs[2]
+				extra.Index = 3
+				outputs = append(outputs, extra)
+			case "wrong-service":
+				outputs[2].Address = buyer
+			case "under-one":
+				outputs[2].Value.Coins = "999999"
+			case "missing-seller":
+				outputs = outputs[1:]
+			case "missing-nft":
+				outputs = outputs[:1]
+			}
+			got, e := engine.spendEvidence(context.Background(), input, "aggro", outputs)
+			want := mode == "zero" || mode == "one"
+			if e != nil || (got.Action == "buy") != want {
+				t.Fatalf("mode=%s evidence=%+v err=%v", mode, got, e)
+			}
+		})
+	}
+}

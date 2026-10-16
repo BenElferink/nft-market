@@ -22,6 +22,7 @@ import (
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/media"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -37,11 +38,12 @@ type Server struct {
 	searches    atomic.Int32
 	sitemaps    atomic.Int32
 
-	DB       *store.DB
-	Provider *provider.Client
-	Media    media.Service
-	Config   config.Config
-	Engine   *indexer.Engine
+	Authorizer feeauthorizer.Caller
+	DB         *store.DB
+	Provider   *provider.Client
+	Media      media.Service
+	Config     config.Config
+	Engine     *indexer.Engine
 }
 type publicError struct {
 	Status  int
@@ -88,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /loyalty/verify", s.wrap(s.loyaltyVerify, 10))
 	mux.HandleFunc("POST /loyalty/summary", s.wrap(s.loyaltySummary, 60))
 	mux.HandleFunc("POST /loyalty/quote", s.wrap(s.loyaltyQuote, 20))
+	mux.HandleFunc("POST /loyalty/holder/challenge", s.wrap(s.holderChallenge, 10))
+	mux.HandleFunc("POST /loyalty/holder/verify", s.wrap(s.holderVerify, 10))
 	mux.HandleFunc("POST /transactions/validate", s.wrap(s.validateTransaction, 20))
 	mux.HandleFunc("POST /transactions/submit", s.wrap(s.submitTransaction, 10))
 	mux.HandleFunc("POST /registry/validate", s.wrap(s.validateRegistry, 10))

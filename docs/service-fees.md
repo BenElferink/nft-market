@@ -1,166 +1,224 @@
-# Aggro service fees and wallet loyalty
+# Aggro service fees and wallet benefits
 
-Aggro quotes a flat service fee for each supported transaction it builds and
-submits. One verified wallet identity shares a lifetime progress counter across
-single-asset and batch transactions within one network and loyalty program.
+Aggro quotes one service fee per supported transaction. One verified wallet
+identity shares a lifetime transaction counter within its network and program.
+Collection benefits apply after that transaction tier, once per eligible category.
+Network fees, royalties and refundable deposits remain separate.
 
-| Earlier stable qualifying transactions | One asset or operation | 2–10 assets |
-| --- | --- | --- |
-| 0–99 | 5 ADA | 25 ADA |
-| 100–199 | 4 ADA | 20 ADA |
-| 200–299 | 3 ADA | 15 ADA |
-| 300 or more | 2 ADA | 10 ADA |
+| Earlier stable qualifying transactions | No collection benefit | Bad Fox 3D | Two eligible categories (test configuration) |
+| --- | --- | --- | --- |
+| 0–99 | 5 / 25 ADA | 4 / 20 ADA | 3 / 15 ADA |
+| 100–199 | 4 / 20 ADA | 3 / 15 ADA | 2 / 10 ADA |
+| 200–299 | 3 / 15 ADA | 2 / 10 ADA | 1 / 5 ADA |
+| 300+ | 2 / 10 ADA | 1 / 5 ADA | 0 / 0 ADA |
 
-Transaction 100 pays the first rate; after it becomes stable, a newly quoted
-transaction can use the second rate. A ten-asset batch earns one transaction,
-not ten. Progress does not expire, and compatible contract releases keep the
-same program rather than resetting progress. The program starts at its explicit
-activation point; earlier history and other networks do not contribute.
+Amounts are **single operation / batch of 2–10 assets**. Each category deducts
+1 ADA from single-operation pricing and 5 ADA from batch pricing, clamped at zero.
+Multiple NFTs in one category do not multiply the benefit; duplicate policies or
+category IDs cannot stack. The only configured collection is **Bad Fox 3D** on
+mainnet, policy `8804474d85430846883b804375b26b17c563df2338ea9b46652c3164`.
+The code supports two categories, tested with synthetic policies. No second
+collection policy is configured or advertised. Adding one requires a separate
+reviewed operator release after mainnet launch.
 
-## Eligible actions and identities
+Transaction 100 pays the first rate; after it becomes stable, a new quote can use
+the second tier. A ten-asset batch earns one credit. Compatible releases keep the
+same lifetime program; collection transfers never reset transaction history.
+The explicit activation point starts with no historical credit and isolates networks.
 
-Successful fee-paying listings, purchases, offers, updates, cancellations,
-acceptances, rejections and registry operations qualify for their fee-paying
-initiator. Merely receiving a sale or NFT does not earn a second credit.
-Collection offers and registry publish/update/transfer/claim are single
-operations. Registry initialization is exempt. Foreign transaction capabilities
-remain disabled; this program does not enable additional venues.
+## Qualifying activity and identity
 
-An authenticated stake key groups its wallet addresses. A server nonce must be
-signed by that stake key: pairing another person's stake credential with a
-payment key never proves ownership. A genuinely stake-less enterprise wallet
-can instead prove its payment key. These identity classes are not merged.
-Unsupported stake ownership proofs allow base-price trading without granting
-discounts or creating a replacement payment account. Unverified transactions do
-not earn loyalty credit.
+Successful listings, purchases, offers, updates, cancellations, acceptances,
+rejections and fee-bearing registry operations qualify once for their initiator.
+A legitimately quoted **zero-service-fee** transaction also qualifies. Recipients
+receive no second credit. Collection offers and registry publish/update/transfer/
+claim use single-operation pricing; registry initialization remains exempt.
+Phase-two failures, expired unseen attempts and unverified actors earn no credit.
+Foreign transaction capabilities remain disabled.
 
-Ownership challenges expire after five minutes and are consumed atomically.
-They bind network, active payment address and signing credential. The resulting
-one-hour bearer session is stored hashed in PostgreSQL; the browser keeps its
-token only in memory, scoped to wallet and network. Transaction signatures must
-also authorize the active payment key. Wallet private keys stay in CIP-30.
+A stake-key signature establishes a stake identity. A stake credential embedded
+in an address never proves ownership. Stake-less enterprise wallets may instead
+prove a payment identity for lifetime loyalty; these counters are not merged.
+Collection benefits require a verified **stake identity** and payment-key control
+of the qualifying NFT. Enterprise-address NFT holdings qualify only through an
+explicit payment-control proof linked to that stake identity.
 
-## Connected-wallet discounts page
+Challenges are purpose-bound, single-use and expire after five minutes. The stake
+challenge binds the exact network and active payment address. Its bearer session
+lasts one hour, is stored hashed in PostgreSQL and stays in browser memory.
+A changed active payment context requires a fresh stake challenge. Separate
+payment challenges bind the session, network, actor, active payment and holding
+address. Payment-control receipts expire with the session; they prove control,
+not continuing ownership. Transaction signatures remain independently required.
+Unsupported proofs permit an explicit undiscounted continuation, without creating
+a replacement identity or resetting earned loyalty progress.
 
-The `/discounts` page groups wallet discount programs, beginning with transaction
-fee loyalty. It is available from the connected-wallet menu beside Favorites and
-from transaction confirmation. Disconnected visitors see a connect prompt; the
-fee breakdown mounts only for the active wallet. The page takes no wallet address
-parameter and is excluded from search indexing. Public wallet inventory pages do
-not show the breakdown.
+## Bounded ownership evidence
 
-Wallet or network changes reset the view and discard outstanding summary results.
-The page uses one compact pricing table with the current rate marked, alongside
-progress to the next discount and separate confirmed/pending counts. All tier
-prices remain visible in the table; current prices are not duplicated in cards.
-Ownership verification and indexing-health states remain explicit. Connection gates the UI;
-authenticated ownership proofs still control access to earned history at the API.
+The connected wallet discovers candidate UTxOs on demand through CIP-30. It
+reuses local data, applies byte/count limits and uses filtering/pagination only
+where supported. It sends at most one candidate and one backup per category,
+with a total limit of four outref/unit hints. Hints are short-lived (60 seconds
+for display discovery) and discarded when wallet/network context changes.
+Balances, addresses, references and decoded CBOR are untrusted inputs.
 
-## Quote, build, review and submission
+The private authorizer authenticates the canonical history checkpoint and acquires
+one current Ogmios ledger point to resolve all selected references. It verifies
+network, policy, quantity, key-controlled address and payment-control receipt.
+There is no new global holder index or recurring scan of wallet histories.
 
-The public OpenAPI contract describes four POST endpoints:
+NFT classification reuses canonical mint/supply accounting. The configured Fox
+native-script preimage hashes to the policy and closes minting at slot
+**144121491**. Coverage must include the complete canonical mint prefix through
+that cutoff and establish supply one. Unknown coverage/supply is unavailable;
+fungible units and CIP-68 reference/fungible labels are excluded. A future category
+must supply an equivalent reviewed minting guarantee and classification coverage.
+
+Only wallet-held NFTs qualify. Listed, escrowed, lent, datum-bearing and script-held
+assets do not. Prefer an unchanged qualifying UTxO as a reference input, which
+must remain unspent at execution. If mixed NFT/ADA funding requires spending it,
+the exact pre-owned NFT must return in ordinary change to the verified active
+wallet. This also applies when an operation spends a shared output containing an
+unrelated qualifying NFT: retain its proof NFT and unused incidental assets, and
+never collect or reference the same output twice. It cannot be collateral, minted/burned, transferred, listed or reused as
+seller, royalty, refund, NFT or owner settlement. Holder payment keys must sign
+even when evidence is referenced rather than spent.
+
+The quote excludes NFTs that the operation lists or sells; retaining another
+qualifying NFT may preserve the category. Buying a first Fox never discounts that
+purchase. The acquired NFT may benefit a subsequent transaction after current
+ledger verification. Changed evidence requires a new quote and renewed review;
+no silent NFT substitution or fee increase is permitted.
+
+## Quotes, authorization and stable credit
+
+The public API forwards these named operations to the private Go authorizer:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/loyalty/challenge` | Create a nonce for the wallet context |
-| `/loyalty/verify` | Verify the wallet's COSE proof and consume the nonce |
-| `/loyalty/summary` | Read authenticated stable/pending progress and indexing health |
-| `/loyalty/quote` | Quote one marketplace intent or registry operation |
+| `/loyalty/challenge`, `/loyalty/verify` | Establish the stake/payment loyalty identity |
+| `/loyalty/holder/challenge`, `/loyalty/holder/verify` | Prove control of an active/holding payment key |
+| `/loyalty/summary` | Authenticated stable/pending counts, health, personalized schedule and benefit presentation |
+| `/loyalty/quote` | Immutable price/evidence snapshot for one intent or registry operation |
+| `/transactions/validate`, `/transactions/submit` | Independently validate, authorize and dispatch marketplace transactions |
+| `/registry/validate`, `/registry/submit` | The equivalent registry flow, retaining initialization exemption |
 
-Quotes carry program/release/network, payment context, action, logical asset
-count, prior stable count, tier, exact lovelace amount and expiry. Wall-clock and
-slot expiry come from one authoritative current ledger-clock instant, so normal
-empty slots after the latest block do not shorten or invalidate a quote. Quotes
-expire after five minutes and also bound the transaction's expiry slot. The canonical
-operation fingerprint excludes presentation payouts, service quote metadata,
-funding inputs, change and network fees. Go independently checks the actual
-transaction against the fingerprinted operation and live ledger inputs.
+OpenAPI and the generated client define exact payloads. Quotes include program,
+release, network, action, logical asset count, stable count, tier, base/deduction/
+final lovelace amounts, configuration version, evidence, verification point and
+expiry. The authoritative clock supplies both five-minute wall-clock and slot
+bounds. The operation fingerprint excludes presentation, funding/change and
+network fees; actual ledger contents and settlement are independently checked.
+A quote binds atomically to one body hash. Identical validation is idempotent;
+ordinary tier advancement preserves a valid quote. Expired, revoked or ownership-
+invalid quotes require refresh and renewed review.
 
-The confirmation screen obtains its quote before construction and displays that
-exact service amount. The browser builder writes the quoted output and caps
-validity. Go checks the quote, transaction and displayed amounts, evaluates the
-body, then atomically binds the quote to its body hash. The same body can be
-revalidated; a different body needs another quote. Valid quotes retain their
-price across ordinary tier advancement. Expiry requires refreshing and reviewing
-again, never a silent amount change before signing.
+The public API cannot write proofs, sessions, quotes, candidates, authorization
+records, program configuration or earned credits. It may only forward requests
+and request one-way accounting suspension. The private authorizer owns these
+proof/quote/attribution writes; operator configuration and stable accounting keep
+separate privileged roles. Internal TLS, workload identity and scoped PostgreSQL
+roles protect the boundary. See [private authorizer operations](fee-authorizer.md).
 
-Submission repeats validation, verifies required payment/collateral witnesses,
-and persists a candidate before calling the provider. An unknown provider result
-retains the original body hash for recovery. It does not establish confirmation.
-Production endpoints require quotes; standalone transaction fixtures can exercise
-base pricing without a loyalty database.
+Before co-signing, Go validates operation, exact pricing, retention, ledger state,
+and every payer/holder/collateral/operation witness. Only the pinned authorization
+witness may be missing. A dedicated Cloud KMS PureEd25519 key signs the **raw
+32-byte Cardano body hash**, with key-version/public-key/CRC/signature checks.
+Builders reserve that witness. The authorizer checks final size and minimum
+network fee, including execution budgets and consumed reference scripts, then
+verifies the complete witness set. No arbitrary-hash HTTP signing route exists.
 
-## Contract and accounting boundaries
+A candidate and recoverable authorization claim precede KMS/provider dispatch;
+the final witness and exact signed bytes are durable before provider submission.
+Retries reuse the original body. A consumed-input retry of an already authorized
+body returns its original pending hash after wallet-signature authentication.
+Provider timeout is not confirmation. Disabling the signer blocks new signatures;
+it cannot revoke a body already signed within its bounded validity interval.
 
-All fee-paying contract branches require one transaction-wide inline service
-marker, `Constr(2, [])`, paid to the configured service payment key with at least
-2 ADA. Duplicate markers fail. A single NFT accepted through Ask and Bid shares
-this one fee. Seller, royalty, refund, NFT and owner payments remain separately
-bound to their spent reference and role. The service output cannot fulfill one
-of those roles.
+Stable credits are unique by program/network/hash. Every candidate is reconciled
+against successful canonical history, including creation-only and registry activity
+outside the public feed. Credits require the existing **2,160-slot stability**
+window. Candidate changes, credits and the stable cursor commit together. Rollback
+removes later credit, restores replayable candidates and suspends new pricing
+until reviewed recovery. Missing/unverifiable accounting is never presented as
+zero progress. Pending counts remain separate from earned progress.
 
-The exact 5/25 through 2/10 schedule is enforced by Aggro's service. The universal
-2 ADA contract floor is deliberately smaller than some service prices. Creation
-transactions execute no spending validator; direct submissions outside Aggro do
-not receive the service's exact pricing guarantee. Network fees, royalties and
-refundable deposits are separate charges and are not discounted by this program.
+## Contract releases
 
-Stable credits are keyed by program, network and transaction hash. The history
-indexer matches every submitted candidate before selective marketplace retention,
-including registry operations with no retained NFT output. Only successful
-transactions in the prefix at least 2,160 slots behind the tip earn credit;
-phase-two collateral failures, expired unseen attempts and unverified identities
-do not. Candidate updates, credits and the stable history cursor commit together.
+Legacy scripts retain their ordinary 2 ADA minimum path and original frozen
+blueprint. New `holder-v1` scripts add a release-pinned authorization key for
+1 ADA and zero-fee waivers. Positive fees use exactly one transaction-wide inline
+marker `Constr(2, [])`, at a compact enterprise address with the same treasury
+payment key. A displayed 1 ADA output must satisfy current minimum UTxO exactly;
+it is never padded. At zero the service output is omitted entirely.
 
-Summary data distinguishes stable credits from pending candidates and reports its
-watermark and health. New quotes require fresh accounting close to the stable
-tip. Quote issuance, production validation and submission reprove the exact
-history point. Unexpected rollback suspends pricing; a database row or provider
-acknowledgement alone is not canonical-chain evidence.
+Seller, royalty, refund, NFT and owner settlements remain independently tagged
+by spent reference/role. A single NFT involving both Ask and Bid pays once.
+Aggro enforces the exact personalized schedule on every supported build/submit
+path; ordinary contract minima alone do not implement those prices. Creation-only
+transactions still depend on Aggro enforcement. Direct external submissions do
+not receive Aggro's personalized pricing guarantee.
+
+Release generation requires an explicit authorization key and a new immutable
+manifest path. Existing installed manifests are not overwritten. Legacy positions
+need their original scripts and must migrate before unsupported lower pricing.
+Inspect actual deployments and positions before cutover; local tests establish
+neither deployment state nor mainnet readiness.
+
+## Connected-wallet experience
+
+`/discounts` is connected-wallet-only, linked beside Favorites and from transaction
+review. It takes no wallet-address parameter and is excluded from indexing.
+The compact four-tier table shows personalized prices, an applied-benefit label,
+rounded progress and separate confirmed/pending counts. Prices are not duplicated
+in cards. At the final transaction tier the page shows the lowest unlocked tier.
+
+An understated Bad Fox 3D section offers verification, View collection and
+**Buy lowest on Aggro**. Artwork uses verified collection metadata and existing
+fallbacks; empty metadata is not replaced by unrelated imagery. The suggested
+listing is supported, non-self-owned Aggro inventory; discovery is bounded to 100
+price-ordered candidates, and exhaustion is reported as unavailable rather than sold out; its price is not claimed to
+be an external marketplace floor. Buying opens the existing full-cost review and
+requires explicit confirmation. Stale/sold/self/unsupported listings never trigger
+an automatic replacement. First acquisition stays pending until confirmed and
+verified for a later transaction.
+
+Loading, disconnected, unsupported-proof, proof failure, unavailable indexing,
+expired evidence, maximum tier and sold-out states are explicit. Users can retry
+verification or explicitly continue without collection benefits at their loyalty
+rate. Wallet/network changes cancel stale work and discard quotes/summaries.
+Confirmed wallet actions invalidate ownership presentation. Keyboard focus,
+responsive layouts, themes and reduced motion are part of this flow.
 
 ## Operator activation and recovery
 
-Apply additive migration `007_loyalty.sql` through the normal migration job before
-starting the new API and indexer images. No enabled program is created by the
-migration. Existing databases must retain their migration history.
+Apply additive migrations 007–009 through the normal migration job. They do not
+activate a program or reset history. Provision the separate authorizer role,
+immutable release, TLS/IAM/KMS identity and classification coverage before cutover,
+following [the authorizer runbook](fee-authorizer.md). Preserve all lifetime credits.
+Keep trading disabled throughout deployment and verification.
 
-With trading still disabled, deploy matching reviewed API/indexer/browser code
-and the new immutable contract release. Verify the active release and any live
-positions first: old contract positions require their original scripts. Do not
-overwrite an installed manifest or invent a seed to make local configuration pass.
-
-Choose a program ID and the current authenticated stable history slot/block hash.
-Using the backend operator/migration database identity, run:
+For a new program, choose its explicit ID and current authenticated stable point:
 
 ```sh
 backend loyalty-activate PROGRAM_ID STABLE_SLOT STABLE_BLOCK_HASH
 ```
 
-This command proves the exact current cursor, locks it against advancement, and
-creates an enabled program at that point. Existing IDs and competing enabled
-programs are rejected. If the cursor advances during review, obtain and review
-the new point. Activation does not enable marketplace trading. Verify summaries,
-base quotes, registry exemption and representative full transaction lifecycles
-before the separate operator trading gate.
+The operator command proves and locks that exact cursor. Existing IDs and competing
+programs are rejected; compatible holder rollout keeps the existing program.
+Activation never enables trading. Review the pending-quote/candidate cutover and
+representative complete lifecycles before the separate production operator gate.
 
-After an unexpected stable rollback, stop affected writers and perform reviewed
-history recovery to a known common canonical prefix using the history recovery
-runbook. With that recovered cursor still at the reviewed point, run:
+After a rollback, stop affected writers and recover a reviewed common canonical
+prefix at or after activation. At that exact recovered cursor, run:
 
 ```sh
 backend loyalty-rewind PROGRAM_ID COMMON_STABLE_SLOT COMMON_STABLE_BLOCK_HASH
 ```
 
-The command requires the enabled suspended program, the authenticated recovered
-history cursor, and a point at or after immutable activation. It removes later
-credits, returns later confirmed candidates to pending, records the recovered
-watermark, and permits canonical replay. Resume history from this point so later
-matching candidates are credited once. Do not choose an arbitrary later tip as
-a substitute for identifying the common prefix. A rollback before activation
-requires a separate reviewed recovery; it cannot silently reset this program.
-
-Monitor program health, stable watermark lag, pending-candidate age, quote errors
-and confirmation failures. Maintain the distinction between implementation,
-local testing, deployment and verification in the deployed environment. Feature
-planning, audit results and release progress belong in Linear; this document
-describes the lasting policy and operator workflow.
+Later credits are removed, affected candidates become pending, and canonical replay
+can credit them once. Never substitute an arbitrary tip for a common prefix.
+Recovery before activation needs a separately reviewed plan. Monitor watermark
+lag, pending age, proof/quote failures, authorization claims, KMS errors and unknown
+provider outcomes. Track implementation, tests, deployment and deployed verification
+separately in Linear.

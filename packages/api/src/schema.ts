@@ -642,6 +642,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/loyalty/holder/challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** loyaltyPaymentChallenge */
+        post: operations["loyaltyPaymentChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/loyalty/holder/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** loyaltyPaymentVerify */
+        post: operations["loyaltyPaymentVerify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -938,6 +972,9 @@ export interface components {
                 bid: components["schemas"]["ReleaseScript"];
                 registry: components["schemas"]["ReleaseScript"];
             };
+            feeAuthorizationKeyHash?: string;
+            /** @enum {string} */
+            serviceFeeVersion?: "holder-v1";
         };
         PublicConfig: {
             /** @enum {string} */
@@ -947,6 +984,7 @@ export interface components {
             apiOrigin: string;
             release: components["schemas"]["ContractRelease"] | null;
             tradingAvailable: boolean;
+            benefits?: components["schemas"]["HolderBenefitsConfiguration"];
         };
         UTxO: {
             address: string;
@@ -998,6 +1036,8 @@ export interface components {
             changeAddress: string;
             addresses?: string[];
             stakeAddress?: string | null;
+            holderHints?: components["schemas"]["HolderHint"][];
+            holderOptOut?: boolean;
         };
         TransactionRequest: {
             cbor: string;
@@ -1105,6 +1145,15 @@ export interface components {
             confirmedCount: number;
             tier: number;
             identityVerified: boolean;
+            holderDiscountLovelace?: string;
+            holderCategories?: string[];
+            holderEvidence?: components["schemas"]["HolderEvidence"][];
+            benefitsConfigVersion?: string;
+            verificationPoint?: components["schemas"]["HolderVerificationPoint"] | null;
+            /** @enum {string} */
+            holderEligibility?: "eligible" | "not-held" | "proof-required" | "unavailable" | "opted-out" | "unverified";
+            baseServiceLovelace?: string;
+            feeAuthorizationKeyHash?: string;
         };
         LoyaltyChallenge: {
             challengeId: string;
@@ -1132,6 +1181,70 @@ export interface components {
             nextTier: number | null;
             nextFeeLovelace: string | null;
             nextBatchFeeLovelace: string | null;
+            holderDiscountLovelace?: string;
+            holderCategories?: string[];
+            holderEvidence?: components["schemas"]["HolderEvidence"][];
+            benefitsConfigVersion?: string;
+            verificationPoint?: components["schemas"]["HolderVerificationPoint"] | null;
+            /** @enum {string} */
+            holderEligibility?: "eligible" | "not-held" | "proof-required" | "unavailable" | "opted-out" | "unverified";
+            baseFeeLovelace?: string;
+            baseBatchFeeLovelace?: string;
+            holderBatchDiscountLovelace?: string;
+            benefitCategories?: components["schemas"]["BenefitCategory"][];
+            tiers?: components["schemas"]["LoyaltyTier"][];
+        };
+        HolderHint: {
+            outRef: components["schemas"]["UtxoRef"];
+            unit: string;
+        };
+        HolderEvidence: {
+            categoryId: string;
+            policyId: string;
+            unit: string;
+            outRef: components["schemas"]["UtxoRef"];
+            holderPaymentKey: string;
+            holderAddress: string;
+        };
+        HolderVerificationPoint: {
+            slot: string;
+            hash: string;
+        };
+        LoyaltyPaymentControl: {
+            receiptId: string;
+            holdingAddress: string;
+            activeChangeAddress: string;
+            expiresAt: string;
+        };
+        LoyaltyTier: {
+            tier: number;
+            minimumConfirmedCount: number;
+            singleLovelace: string;
+            batchLovelace: string;
+        };
+        BenefitCategory: {
+            id: string;
+            policyId: string;
+            title: string;
+            eligibility: string;
+            collection?: components["schemas"]["CollectionRecord"];
+            listing?: components["schemas"]["Listing"];
+            /** @enum {string} */
+            listingAvailability?: "available" | "none" | "unavailable";
+        };
+        HolderBenefitCategoryConfig: {
+            id: string;
+            policyId: string;
+            title: string;
+            nativeScript: string;
+            mintCutoffSlot: number;
+            singleDiscountLovelace: string;
+            batchDiscountLovelace: string;
+        };
+        HolderBenefitsConfiguration: {
+            network: string;
+            version: string;
+            categories: components["schemas"]["HolderBenefitCategoryConfig"][];
         };
     };
     responses: never;
@@ -4319,6 +4432,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeeQuote"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    loyaltyPaymentChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    wallet: components["schemas"]["Wallet"];
+                    sessionToken: string;
+                    address: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoyaltyChallenge"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    loyaltyPaymentVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    challengeId: string;
+                    signature: string;
+                    key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoyaltyPaymentControl"];
                 };
             };
             /** @description Rejected or temporarily unavailable */

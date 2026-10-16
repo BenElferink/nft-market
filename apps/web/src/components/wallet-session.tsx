@@ -34,6 +34,8 @@ import type { DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
 import { stakeAddressFrom } from "@/lib/cardano-address";
+import { clearHolderBenefits } from "@/lib/holder-benefits";
+import type { HolderHint } from "@/lib/holder-benefits";
 import { loyaltyKey } from "@/lib/loyalty";
 import { EMPTY_HELD_UNITS } from "@/lib/wallet-balance";
 
@@ -57,6 +59,7 @@ export type WalletSession = {
   submitRegistry: (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => Promise<{ txHash: string; pending?: boolean }>;
   signLoyaltyData?: (address: string, message: string, expectedIdentity?: string) => Promise<{ signature: string; key: string }>;
   canSignData?: boolean;
+  discoverHolderHints?: (signal?: AbortSignal) => Promise<HolderHint[]>;
   signPayload: (message: string) => Promise<{ signature: string; key: string }>;
   /** Chain the connect drawer is targeting. CIP-30 list only when this is live Cardano. */
   connectTarget: ChainId;
@@ -104,6 +107,7 @@ export function MockWalletSession({
   submitRegistry,
   signPayload,
   signLoyaltyData,
+  discoverHolderHints,
   children,
 }: {
   address?: string | null;
@@ -116,6 +120,7 @@ export function MockWalletSession({
   submitRegistry?: WalletSession["submitRegistry"];
   signLoyaltyData?: WalletSession["signLoyaltyData"];
   signPayload?: WalletSession["signPayload"];
+  discoverHolderHints?: WalletSession["discoverHolderHints"];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -160,13 +165,14 @@ export function MockWalletSession({
       submitRegistry: submitRegistry ?? GUEST.submitRegistry,
       signLoyaltyData,
       canSignData: Boolean(signLoyaltyData),
+      discoverHolderHints,
       signPayload:
         signPayload ??
         (async () => {
           throw new Error("Connect the collection owner wallet.");
         }),
     };
-  }, [address, addresses, chain, connectTarget, held, networkId, open, signLoyaltyData, signPayload, stakeAddress, submitIntent, submitRegistry]);
+  }, [address, addresses, chain, connectTarget, discoverHolderHints, held, networkId, open, signLoyaltyData, signPayload, stakeAddress, submitIntent, submitRegistry]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -181,6 +187,7 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   const [runtime, setRuntime] = useState<WalletSession | null>(null);
   const live = useRef<WalletSession | null>(null);
   const onSession = useCallback((next: WalletSession) => {
+    if (!live.current || loyaltyKey(live.current) !== loyaltyKey(next)) clearHolderBenefits();
     live.current = next;
     setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget", "canSignData"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
   }, []);
@@ -217,7 +224,7 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   }, []);
   const closeConnect = useCallback(() => (live.current ?? GUEST).closeConnect(), []);
   const connectWallet = useCallback((wallet: DisplayedWallet) => (live.current ?? GUEST).connectWallet(wallet), []);
-  const disconnect = useCallback(() => (live.current ?? GUEST).disconnect(), []);
+  const disconnect = useCallback(() => { clearHolderBenefits(); (live.current ?? GUEST).disconnect(); }, []);
   const setConnectTarget = useCallback((chain: ChainId) => (live.current ?? GUEST).setConnectTarget(chain), []);
   const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData]);
   return <WalletSessionContext.Provider value={value}>

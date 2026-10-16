@@ -23,6 +23,16 @@ func (c *check) transactionService(fallback *big.Int) error {
 	if c.serviceAmount != nil {
 		fee = c.serviceAmount
 	}
+	if fee.Sign() == 0 {
+		for _, out := range c.tx.Ledger.Outputs() {
+			ref, role, ok := tag(out)
+			if ok && ref == "transaction-service" && role == 5 {
+				return errors.New("zero service fee must omit service output")
+			}
+		}
+		c.summary.Service.SetInt64(0)
+		return nil
+	}
 	c.summary.Service.Set(fee)
 	return c.expectedOutput(c.s.Release.ServiceAddress, fee, map[string]*big.Int{}, func(out common.TransactionOutput) bool {
 		ref, role, ok := tag(out)
