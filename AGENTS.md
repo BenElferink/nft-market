@@ -6,8 +6,14 @@ standard unless it conflicts with the user's request.
 
 ## Documentation and work tracking
 
-- Use the [NFT Market Linear project](https://linear.app/yulegent/project/nft-market-923ba0f26fcb)
-  for current issues, handoffs, audit findings, worklogs and verification history.
+- Use the repository's mapped Linear team, **Aggro (NFT Market)**, as the
+  organizational boundary for issues and projects. Search that team's existing
+  projects before creating one; reuse a suitable feature project or create a
+  focused project for substantial work. Use the [project directory](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106)
+  to find the appropriate feature project. [Mainnet Launch Readiness](https://linear.app/yulegent/project/mainnet-launch-readiness-923ba0f26fcb)
+  owns cross-feature release acceptance and the separate operator activation
+  gate; it is not a catch-all for new features. Verify the team mapping if it
+  is unclear rather than creating or moving work to another team.
 - Keep source, tests, architecture/API/contract reference and deployment/operator
   runbooks in GitHub. Update those technical docs when behavior changes; do not
   create duplicate progress checklists or audit closure reports in the repository.
