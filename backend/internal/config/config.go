@@ -80,6 +80,9 @@ func Load() (Config, error) {
 		}
 	}
 	c.AllowedOrigins[c.Public.StorefrontOrigin] = true
+	if err := c.loadPreviewOrigins(); err != nil {
+		return c, err
+	}
 	if os.Getenv("ALLOW_LOCALHOST") == "true" {
 		c.AllowedOrigins["http://localhost:3000"] = true
 		c.AllowedOrigins["http://127.0.0.1:3000"] = true

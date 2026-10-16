@@ -130,6 +130,18 @@ class OperatorTests(unittest.TestCase):
                 else: self.assertNotIn(key, data)
         self.assertNotIn(media["MEDIA_DELIVERY_SIGNING_KEY"], output.getvalue() + str(execute.call_args_list))
 
+    def test_preview_origins_reach_only_api_without_media_configuration(self):
+        previews = '["https://reviewed-preview.vercel.app"]'
+        env = self.secret_env() | {"STOREFRONT_PREVIEW_ORIGINS": previews}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
+            operations.secret(self.a)
+        for secret in apply.call_args_list[1].args[1]:
+            data = secret["stringData"]
+            if secret["metadata"]["name"] == "backend-api":
+                self.assertEqual(data["STOREFRONT_PREVIEW_ORIGINS"], previews)
+            else:
+                self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
+
     def test_incomplete_media_signing_fails_before_mutation(self):
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | {"MEDIA_DELIVERY_ORIGIN": "https://media.example"}), patch.object(operations, "apply") as apply:
             with self.assertRaises(ValueError): operations.secret(self.a)

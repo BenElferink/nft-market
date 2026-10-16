@@ -9,6 +9,17 @@ environment settings. The secret loader puts its signing key, Worker origin and
 enabled gateway list in `backend-api` only, excluding indexers and migrations.
 The Worker and API share signing material; Vercel receives no signing secrets.
 
+Optional `STOREFRONT_PREVIEW_ORIGINS` is a JSON array of at most eight exact public
+HTTPS origins, for example `["https://aggro-preview-example.vercel.app"]`. Leave it
+unset or `[]` to disable preview access. Wildcards, private hosts, credentials,
+paths (including trailing slashes), queries and fragments are rejected. Use
+lowercase DNS hostnames; IP literals, explicit default port `:443` and zero-padded
+ports are rejected so each entry matches the browser's serialized Origin. The
+allowlist reaches `backend-api` only and does not change canonical
+`STOREFRONT_ORIGIN`, `/config` or trading status. Add only reviewed preview
+deployments and remove their entries after QA; unrelated Vercel origins receive
+no CORS access. Updating the Secret requires an API rollout to take effect.
+
 ## Prerequisites and order
 
 Install Go 1.27.2, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.
