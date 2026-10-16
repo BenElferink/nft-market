@@ -312,7 +312,14 @@ func RefreshCollection(ctx context.Context, tx pgx.Tx, policy string) error {
 	if e != nil {
 		return e
 	}
-	_, e = tx.Exec(ctx, `WITH stats AS(
+	return RefreshLockedCollection(ctx, tx, policy)
+}
+
+// RefreshLockedCollection aggregates a collection whose row already exists and
+// is locked by the caller for update in this same transaction. Callers without
+// that guarantee must use RefreshCollection instead.
+func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) error {
+	_, e := tx.Exec(ctx, `WITH stats AS(
       SELECT count(*) AS total,
        count(DISTINCT CASE WHEN left(lower(asset_name),8) IN ('000643b0','000de140','0014df10','001bc280') THEN substr(lower(asset_name),9) ELSE lower(asset_name) END) AS identities,
        count(*) FILTER(WHERE `+nftSQL+`) AS nfts,
