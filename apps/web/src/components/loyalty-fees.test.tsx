@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), challenge: vi.fn(), verify: vi.fn() }));
 vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltySummary: mocks.summary, loyaltyChallenge: mocks.challenge, loyaltyVerify: mocks.verify } }));
 import { MockWalletSession } from "./wallet-session";
@@ -9,16 +9,42 @@ beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary);
 afterEach(cleanup);
 function view(address:string|null="addr1mine", signLoyaltyData?: (address:string,message:string)=>Promise<{signature:string;key:string}>) { return <MockWalletSession address={address} networkId={1} chain="cardano" signLoyaltyData={signLoyaltyData}><LoyaltyFees /></MockWalletSession>; }
 describe("wallet loyalty fee history", () => {
-  it("shows the full fee ladder and a disconnected connect action", () => { render(view(null)); expect(screen.getByText("Connect to see your fees")).toBeInTheDocument(); for(const amount of ["5 ADA","4 ADA","3 ADA","2 ADA"]) expect(screen.getByText(amount)).toBeInTheDocument(); expect(mocks.summary).not.toHaveBeenCalled(); });
-  it("distinguishes stable and pending progress and unsupported identity proofs", async () => { render(view()); expect((await screen.findByText(/99/)).closest("p")).toHaveTextContent("99 stable confirmed transactions · 2 pending"); expect(screen.getByText("1 confirmed transaction to your next tier.")).toBeInTheDocument(); expect(screen.getByRole("progressbar")).toHaveAttribute("value","99"); expect(screen.getByText("0% reduction")).toBeInTheDocument(); expect(screen.getByText("4 ADA single")).toBeInTheDocument(); expect(screen.getByText("20 ADA batch")).toBeInTheDocument(); expect(screen.getByText(/This wallet does not support/)).toBeInTheDocument(); });
-  it("shows maximum tier and index delay", async () => { mocks.summary.mockResolvedValue({...summary,confirmedCount:300,tier:3,currentFeeLovelace:"2000000",health:"suspended"}); render(view()); expect(await screen.findByText(/Lowest fees unlocked/)).toBeInTheDocument(); expect(screen.queryByRole("progressbar")).not.toBeInTheDocument(); expect(screen.getByText(/Fee history is delayed/)).toBeInTheDocument(); });
+  it("shows the full fee ladder and a disconnected connect action", () => { render(view(null)); expect(screen.getByText("Connect to see your fees")).toBeInTheDocument(); for(const amount of ["5 ADA","4 ADA","3 ADA","2 ADA"]) expect(screen.getByRole("cell", {name:amount})).toBeInTheDocument(); expect(mocks.summary).not.toHaveBeenCalled(); });
+  it("distinguishes stable and pending progress and unsupported identity proofs", async () => { render(view()); expect(await screen.findByText(/confirmed transactions/, {selector:"p"})).toHaveTextContent("99 confirmed transactions · 2 pending"); expect(screen.getByText("1 more transaction")).toBeInTheDocument(); expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","99"); expect(screen.getByText("Base rate")).toBeInTheDocument(); expect(screen.queryByText(/Next fees:/)).not.toBeInTheDocument(); expect(screen.queryByLabelText("Your current service fees")).not.toBeInTheDocument(); expect(screen.getByText(/This wallet does not support/)).toBeInTheDocument(); });
+  it("does not present stale progress or an earned tier during index delay", async () => { mocks.summary.mockResolvedValue({...summary,confirmedCount:300,tier:3,identityVerified:true,currentFeeLovelace:"2000000",currentBatchFeeLovelace:"10000000",health:"suspended"}); render(view()); expect(await screen.findByText(/Fee history is delayed/)).toBeInTheDocument(); expect(screen.queryByRole("progressbar")).not.toBeInTheDocument(); expect(screen.queryByText("Your rate")).not.toBeInTheDocument(); expect(screen.queryByText("Lowest fees unlocked")).not.toBeInTheDocument(); });
   it("retries an API failure without displaying invented progress", async () => { mocks.summary.mockRejectedValueOnce(new Error("Indexer unavailable")); render(view()); expect(await screen.findByRole("alert")).toHaveTextContent("Indexer unavailable"); expect(screen.queryByRole("progressbar")).not.toBeInTheDocument(); fireEvent.click(screen.getByText("Retry fee history")); expect(await screen.findByRole("progressbar")).toBeInTheDocument(); });
   it("signs the exact challenge address and reuses the memory proof for history", async () => { const sign=vi.fn(async()=>({signature:"sig",key:"key"})); mocks.challenge.mockResolvedValue({challengeId:"id",address:"hex-address",message:"Review ownership",expiresAt:new Date(Date.now()+60000).toISOString()}); mocks.verify.mockResolvedValue({sessionToken:"token",expiresAt:new Date(Date.now()+3600000).toISOString()}); render(view("addr1proof",sign)); fireEvent.click(await screen.findByText("Verify wallet for discounts")); await waitFor(()=>expect(mocks.verify).toHaveBeenCalledWith({body:{challengeId:"id",signature:"sig",key:"key"}})); expect(sign).toHaveBeenCalledWith("hex-address","Review ownership",JSON.stringify(["mainnet",1,"addr1proof",null])); await waitFor(()=>expect(mocks.summary).toHaveBeenLastCalledWith({body:expect.objectContaining({sessionToken:"token"})})); });
-  it("discards delayed history when wallet identity changes", async () => { let resolve!:(v:typeof summary)=>void; mocks.summary.mockImplementationOnce(()=>new Promise(done=>{resolve=done;})); const {rerender}=render(view("addr1first")); await waitFor(()=>expect(mocks.summary).toHaveBeenCalledTimes(1)); rerender(view("addr1second")); expect(await screen.findByRole("progressbar")).toHaveAttribute("value","99"); resolve({...summary,confirmedCount:299}); await waitFor(()=>expect(screen.getByRole("progressbar")).toHaveAttribute("value","99")); });
+  it("discards delayed history when wallet identity changes", async () => { let resolve!:(v:typeof summary)=>void; mocks.summary.mockImplementationOnce(()=>new Promise(done=>{resolve=done;})); const {rerender}=render(view("addr1first")); await waitFor(()=>expect(mocks.summary).toHaveBeenCalledTimes(1)); rerender(view("addr1second")); expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow","99"); resolve({...summary,confirmedCount:299}); await waitFor(()=>expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","99")); });
 });
 
 it("allows an unsupported proof wallet to explicitly choose base fees after proof failure",async()=>{
  mocks.summary.mockRejectedValueOnce(new Error("Your fee identity proof expired."));render(view("addr1-base-choice"));
  expect(await screen.findByRole("alert")).toHaveTextContent("proof expired");expect(screen.queryByRole("button",{name:"Verify wallet again"})).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Use base fees (5 / 25 ADA)"}));await screen.findByRole("progressbar");expect(mocks.summary).toHaveBeenLastCalledWith({body:expect.objectContaining({sessionToken:undefined})});
+});
+
+it.each([
+  [0, "0–99", 5, 25, 0],
+  [100, "100–199", 4, 20, 20],
+  [200, "200–299", 3, 15, 40],
+  [300, "300+", 2, 10, 60],
+])("identifies the current fees once at %i confirmed transactions", async (count, range, single, batch, reduction) => {
+  mocks.summary.mockResolvedValue({ ...summary, identityVerified:true, confirmedCount:count, tier:Math.min(3,count/100), currentFeeLovelace:String(single*1_000_000), currentBatchFeeLovelace:String(batch*1_000_000), remainingToNextTier:count >= 300 ? null : 100 });
+  render(view());
+  const marker = await screen.findByText("Your rate");
+  const row = marker.closest("tr")!;
+  expect(row).toHaveAttribute("aria-current","true");
+  expect(within(row).getByText(range)).toBeInTheDocument();
+  expect(within(row).getByRole("cell",{name:`${single} ADA`})).toBeInTheDocument();
+  expect(within(row).getByRole("cell",{name:`${batch} ADA`})).toBeInTheDocument();
+  expect(screen.getAllByText("Your rate")).toHaveLength(1);
+  expect(screen.getByRole("table",{name:"Aggro service fee tiers"})).toBeInTheDocument();
+  if (count >= 300) {
+    expect(screen.getByText("Lowest fees unlocked")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  } else {
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","0");
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext","0 of 100 confirmed transactions in this tier");
+  }
+  expect(screen.getByText(reduction ? `${reduction}% lower fees` : "Base rate")).toBeInTheDocument();
 });

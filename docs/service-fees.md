@@ -50,8 +50,10 @@ parameter and is excluded from search indexing. Public wallet inventory pages do
 not show the breakdown.
 
 Wallet or network changes reset the view and discard outstanding summary results.
-The page shows the existing stable/pending counts, current and next prices,
-ownership verification and indexing-health states. Connection gates the UI;
+The page uses one compact pricing table with the current rate marked, alongside
+progress to the next discount and separate confirmed/pending counts. All tier
+prices remain visible in the table; current prices are not duplicated in cards.
+Ownership verification and indexing-health states remain explicit. Connection gates the UI;
 authenticated ownership proofs still control access to earned history at the API.
 
 ## Quote, build, review and submission

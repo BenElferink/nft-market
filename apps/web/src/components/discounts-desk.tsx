@@ -9,7 +9,7 @@ export function DiscountsDesk() {
   const session = useWalletSession();
 
   return (
-    <div className="space-y-5" data-testid="discounts-desk">
+    <div className="mx-auto max-w-3xl space-y-5" data-testid="discounts-desk">
       <PageIntro kicker="Wallet" title="Discounts">
         Your connected wallet’s discounts and progress on Aggro.
       </PageIntro>

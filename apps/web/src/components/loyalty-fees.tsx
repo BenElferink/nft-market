@@ -43,21 +43,103 @@ export function LoyaltyFees() {
     setResult({key:""});
     setRevision(value=>value+1);
   }
-  return <section id="aggro-fees" aria-labelledby="aggro-fees-title" className="glass space-y-4 rounded-2xl p-4 sm:p-5">
-    <div><h2 id="aggro-fees-title" className="text-lg font-semibold">Your Aggro fees</h2><p className="mt-1 text-sm text-muted">Every 100 confirmed qualifying transactions lowers your fees. Each batch counts once. Discounts apply to future transactions.</p></div>
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[[0,5,25],[100,4,20],[200,3,15],[300,2,10]].map(([threshold,fee,batch]) => <div key={threshold} className={`min-w-0 rounded-xl border p-3 ${summary && summary.confirmedCount >= threshold && (threshold === 300 || summary.confirmedCount < threshold + 100) ? "border-cardano" : "border-border"}`}><p className="text-xs text-muted">{threshold} transactions</p><p className="mt-1 font-semibold">{fee} ADA</p><p className="text-xs text-muted">{batch} ADA / 2–10 assets</p></div>)}</div>
-    {!session.isConnected ? <button className="btn-primary rounded-full px-4 py-2 text-sm" onClick={() => session.openConnect({chain:"cardano"})}>Connect to see your fees</button> : networkError ? <p role="alert" className="text-sm text-danger">{networkError}</p> : error ? <div><p role="alert" className="text-sm text-danger">{error}</p><button className="btn-ghost mt-2 px-3 py-2 text-sm" onClick={() => setRevision(value => value + 1)}>Retry fee history</button>{session.canSignData ? <button disabled={verifying} className="btn-primary ml-2 rounded-full px-3 py-2 text-sm" onClick={() => void verify()}>{verifying ? "Verifying…" : "Verify wallet again"}</button> : null}<p className="mt-2 text-sm text-muted">Your earned progress is preserved. You can explicitly use base fees for this session until you verify again.</p><button type="button" className="btn-ghost mt-2 px-3 py-2 text-sm" onClick={chooseBaseFees}>Use base fees (5 / 25 ADA)</button></div> : !summary ? <p role="status" className="text-sm text-muted">Loading your fee history…</p> : <div className="space-y-2 text-sm">
-      {summary.health === "healthy" ? <p><strong>{summary.confirmedCount}</strong> stable confirmed transactions · <strong>{summary.pendingCount}</strong> pending</p> : <p role="status">Confirmed history is temporarily unavailable. Progress will return when indexing is healthy.</p>}
-      <div className="grid grid-cols-2 gap-3" aria-label="Your current service fees">
-        <div className="rounded-xl border border-cardano/40 p-3"><p className="text-xs text-muted">Single transaction</p><p className="mt-1 text-2xl font-semibold">{Number(summary.currentFeeLovelace) / 1_000_000} ADA</p><p className="text-xs text-muted">1 asset</p></div>
-        <div className="rounded-xl border border-cardano/40 p-3"><p className="text-xs text-muted">Batch transaction</p><p className="mt-1 text-2xl font-semibold">{Number(summary.currentBatchFeeLovelace) / 1_000_000} ADA</p><p className="text-xs text-muted">2–10 assets</p></div>
+  const healthy = summary?.health === "healthy";
+  const current = !networkError && !error && healthy ? summary : undefined;
+  const tierProgress = current ? Math.min(100, current.confirmedCount % 100) : 0;
+  const reduction = current ? Math.round((1 - Number(current.currentFeeLovelace) / 5_000_000) * 100) : 0;
+
+  return (
+    <section id="aggro-fees" aria-labelledby="aggro-fees-title" className="glass overflow-hidden rounded-2xl">
+      <div className="space-y-5 p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="aggro-fees-title" className="text-lg font-semibold">Your Aggro fees</h2>
+            <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees.</p>
+          </div>
+          {current ? <span className="rounded-full bg-cardano/10 px-3 py-1 text-xs font-medium text-cardano">{reduction > 0 ? `${reduction}% lower fees` : "Base rate"}</span> : null}
+        </div>
+
+        {!session.isConnected ? (
+          <button type="button" className="btn-primary rounded-full px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect to see your fees</button>
+        ) : networkError ? (
+          <p role="alert" className="text-sm text-danger">{networkError}</p>
+        ) : error ? (
+          <div className="space-y-3 text-sm">
+            <p role="alert" className="text-danger">{error}</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-ghost px-3 py-2" onClick={() => setRevision(value => value + 1)}>Retry fee history</button>
+              {session.canSignData ? <button type="button" disabled={verifying} className="btn-primary rounded-full px-3 py-2" onClick={() => void verify()}>{verifying ? "Verifying…" : "Verify wallet again"}</button> : null}
+            </div>
+            <p className="text-muted">Your earned progress is preserved. You can explicitly use base fees for this session until you verify again.</p>
+            <button type="button" className="btn-ghost px-3 py-2" onClick={chooseBaseFees}>Use base fees (5 / 25 ADA)</button>
+          </div>
+        ) : !summary ? (
+          <p role="status" className="text-sm text-muted">Loading your fee history…</p>
+        ) : (
+          <div className="space-y-4">
+            {current ? (
+              <div className="space-y-3">
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-muted">{current.confirmedCount >= 300 ? "All discounts earned" : "Next discount"}</p>
+                    <h3 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
+                      {current.confirmedCount >= 300 ? "Lowest fees unlocked" : `${current.remainingToNextTier} more ${current.remainingToNextTier === 1 ? "transaction" : "transactions"}`}
+                    </h3>
+                  </div>
+                  {current.confirmedCount < 300 ? <span aria-hidden="true" className="shrink-0 text-sm tabular-nums text-muted"><strong className="text-foreground">{tierProgress}</strong> / 100</span> : null}
+                </div>
+                {current.confirmedCount < 300 ? (
+                  <div role="progressbar" aria-label="Progress to next fee tier" aria-valuemin={0} aria-valuemax={100} aria-valuenow={tierProgress} aria-valuetext={`${tierProgress} of 100 confirmed transactions in this tier`} className="h-3 overflow-hidden rounded-full bg-cardano/10 ring-1 ring-inset ring-cardano/15">
+                    <div className="h-full rounded-full bg-gradient-to-r from-cardano to-accent" style={{ width: `${tierProgress}%` }} />
+                  </div>
+                ) : null}
+                <p className="text-sm text-muted"><strong className="font-medium text-foreground">{current.confirmedCount}</strong> confirmed transactions <span aria-hidden="true" className="px-1">·</span> <span className="whitespace-nowrap">{current.pendingCount} pending</span></p>
+              </div>
+            ) : (
+              <p role="status" className="text-sm text-muted">Fee history is delayed or temporarily unavailable. Your earned progress is preserved.</p>
+            )}
+            {!summary.identityVerified ? (
+              <div className="space-y-2 text-sm">
+                <p className="text-muted">Verify wallet ownership to use your confirmed history.</p>
+                {session.canSignData ? <button type="button" disabled={verifying} onClick={() => void verify()} className="btn-primary rounded-full px-4 py-2">{verifying ? "Verifying…" : "Verify wallet for discounts"}</button> : <p className="text-muted">This wallet does not support identity proofs. Trading remains available at base fees.</p>}
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
-      <p>Current tier: <strong>{summary.tier}</strong> · <strong>{Math.round((1 - Number(summary.currentFeeLovelace) / 5_000_000) * 100)}% reduction</strong> from base fees</p>
-      {summary.nextFeeLovelace && summary.nextBatchFeeLovelace ? <p>Next fees: <strong>{Number(summary.nextFeeLovelace) / 1_000_000} ADA single</strong> · <strong>{Number(summary.nextBatchFeeLovelace) / 1_000_000} ADA batch</strong></p> : null}
-      {summary.confirmedCount >= 300 ? <p>Lowest fees unlocked</p> : summary.health === "healthy" ? <><progress className="h-2 w-full" aria-label="Progress to next fee tier" max={100} value={summary.confirmedCount % 100} /><p>{summary.remainingToNextTier} confirmed {summary.remainingToNextTier === 1 ? "transaction" : "transactions"} to your next tier.</p></> : null}
-      <p className="text-xs text-muted">Pending transactions count only after stable confirmation. Indexing and confirmation can delay progress.</p><button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => setRevision(value=>value+1)}>Refresh fee history</button>
-      {summary.health !== "healthy" ? <p role="status">Fee history is delayed or temporarily unavailable. Previously verified discounts are not silently replaced.</p> : null}
-      {!summary.identityVerified ? <><p className="text-muted">Verify wallet ownership to use your confirmed history.</p>{session.canSignData ? <button disabled={verifying} onClick={() => void verify()} className="btn-primary rounded-full px-4 py-2">{verifying ? "Verifying…" : "Verify wallet for discounts"}</button> : <p>This wallet does not support identity proofs. Trading remains available at base fees.</p>}</> : <p className="text-up">Wallet ownership verified</p>}
-    </div>}
-  </section>;
+
+      <table className="w-full table-fixed text-left text-sm">
+        <caption className="sr-only">Aggro service fee tiers</caption>
+        <thead className="border-y border-border bg-background/25 text-xs text-muted">
+          <tr>
+            <th scope="col" className="w-[44%] px-4 py-3 font-medium sm:px-6">Confirmed TXs</th>
+            <th scope="col" className="px-2 py-3 font-medium">1 asset</th>
+            <th scope="col" className="px-2 py-3 pr-4 font-medium sm:pr-6">2–10 assets</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {[[0, 5, 25], [100, 4, 20], [200, 3, 15], [300, 2, 10]].map(([threshold, single, batch]) => {
+            const active = current && current.confirmedCount >= threshold && (threshold === 300 || current.confirmedCount < threshold + 100);
+            return (
+              <tr key={threshold} aria-current={active ? "true" : undefined} className={active ? "bg-cardano/10" : undefined}>
+                <th scope="row" className="px-4 py-3.5 font-medium sm:px-6">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>{threshold === 300 ? "300+" : `${threshold}–${threshold + 99}`}</span>
+                    {active ? <span className="rounded-full bg-cardano px-2 py-0.5 text-[10px] font-semibold text-cardano-ink">Your rate</span> : null}
+                  </span>
+                </th>
+                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}>{active ? Number(current.currentFeeLovelace) / 1_000_000 : single} <span className="text-xs font-normal">ADA</span></td>
+                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}>{active ? Number(current.currentBatchFeeLovelace) / 1_000_000 : batch} <span className="text-xs font-normal">ADA</span></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-4 sm:px-6">
+        <p className="max-w-md text-xs leading-relaxed text-muted">Each batch counts once. Pending transactions count after stable confirmation. Discounts apply to future transactions.</p>
+        {session.isConnected && !networkError && summary && !error ? <button type="button" className="btn-ghost shrink-0 px-3 py-2 text-xs" onClick={() => setRevision(value => value + 1)}>Refresh fee history</button> : null}
+        {summary?.identityVerified && !networkError && !error ? <span className="sr-only">Wallet ownership verified</span> : null}
+      </div>
+    </section>
+  );
 }
