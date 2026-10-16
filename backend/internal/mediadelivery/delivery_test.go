@@ -1,16 +1,12 @@
 package mediadelivery
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/json"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 const sampleCID = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
@@ -72,45 +68,43 @@ func TestCIDValidation(t *testing.T) {
 	}
 }
 
-func TestSignedDescriptorProtocolAndStableDailyExpiry(t *testing.T) {
-	s := Signer{Origin: "https://images.example", KeyID: "test-1", Key: []byte(strings.Repeat("k", 32))}
-	now := time.Date(2026, 10, 16, 14, 5, 3, 0, time.UTC)
-	d := s.Describe("ipfs://"+sampleCID+"/art.png?filename=download.png", now)
+func TestProviderDescriptorsUseFixedSourceAndPresets(t *testing.T) {
+	builder := Builder{Provider: "wsrv", Gateways: []string{"https://custom.example/ipfs/"}}
+	original := "ipfs://" + sampleCID + "/Folder/art%20work%26name.png?filename=download.png"
+	d := builder.Describe(original)
 	if d == nil {
 		t.Fatal("missing descriptor")
 	}
-	u, err := url.Parse(d.Small)
-	if err != nil {
-		t.Fatal(err)
+	for _, test := range []struct{ raw, size string }{{d.Small, "384"}, {d.Large, "1024"}} {
+		u, err := url.Parse(test.raw)
+		if err != nil || u.Scheme != "https" || u.Host != "wsrv.nl" || u.Path != "/" {
+			t.Fatal(test.raw, err)
+		}
+		q := u.Query()
+		if q.Get("url") != "https://gateway.pinata.cloud/ipfs/"+sampleCID+"/Folder/art%20work%26name.png" {
+			t.Fatal("source escaped incorrectly", q)
+		}
+		if len(q) != 8 || q.Get("w") != test.size || q.Get("h") != test.size || q.Get("fit") != "inside" || !q.Has("we") || q.Get("output") != "webp" || q.Get("q") != "75" || q.Get("n") != "-1" {
+			t.Fatal("preset mismatch", q)
+		}
+		source, err := url.Parse(q.Get("url"))
+		if err != nil || source.Path != "/ipfs/"+sampleCID+"/Folder/art work&name.png" || source.RawQuery != "" {
+			t.Fatal("source URL mismatch", source, err)
+		}
 	}
-	parts := strings.Split(u.Query().Get("token"), ".")
-	if len(parts) != 2 || u.Path != "/v1/image" || u.Query().Get("preset") != "small" {
-		t.Fatal(d)
+	for _, raw := range []string{original, "https://custom.example/ipfs/" + sampleCID + "/Folder/art%20work%26name.png", "https://gateway.pinata.cloud/ipfs/" + sampleCID + "/Folder/art%20work%26name.png"} {
+		if got := builder.Describe(raw); got == nil || *got != *d {
+			t.Fatal("input gateway or filename fragmented descriptor", raw, got)
+		}
 	}
-	b, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil {
-		t.Fatal(err)
+	for _, provider := range []string{"", "unknown", "https://evil.example"} {
+		if got := (Builder{Provider: provider}).Describe(original); got != nil {
+			t.Fatal("disabled or unsupported provider emitted descriptor", got)
+		}
 	}
-	want := `{"v":1,"kid":"test-1","exp":1794700800,"cid":"` + sampleCID + `","path":"/art.png"}`
-	if string(b) != want {
-		t.Fatalf("wire payload mismatch\n%s\n%s", b, want)
-	}
-	mac := hmac.New(sha256.New, s.Key)
-	mac.Write(b)
-	if parts[1] != base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) {
-		t.Fatal("signature mismatch")
-	}
-	if !strings.HasSuffix(d.Large, "preset=large") {
-		t.Fatal("large preset missing")
-	}
-	if next := s.Describe("ipfs://"+sampleCID+"/art.png", now.Add(time.Hour)); *next != *d {
-		t.Fatal("filename query or same-day request fragmented cache")
-	}
-	if s.Describe("https://cdn.example/art.png", now) != nil || (Signer{}).Describe("ipfs://"+sampleCID, now) != nil {
-		t.Fatal("unsupported or disabled reference signed")
-	}
-	encoded, _ := json.Marshal(d)
-	if strings.Contains(string(encoded), strings.Repeat("k", 32)) {
-		t.Fatal("key leaked")
+	for _, raw := range []string{"https://cdn.example/art.png", "https://127.0.0.1/ipfs/" + sampleCID, "ipfs://" + sampleCID + "/%252e%252e/x"} {
+		if got := builder.Describe(raw); got != nil {
+			t.Fatal("unsafe identity described", raw, got)
+		}
 	}
 }

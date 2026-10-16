@@ -148,14 +148,16 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    media_keys={'MEDIA_DELIVERY_ORIGIN','MEDIA_DELIVERY_KEY_ID','MEDIA_DELIVERY_SIGNING_KEY','MEDIA_GATEWAYS'}
+    obsolete_media_keys={'MEDIA_DELIVERY_ORIGIN','MEDIA_DELIVERY_KEY_ID','MEDIA_DELIVERY_SIGNING_KEY'}
+    if any(env.get(k) for k in obsolete_media_keys): raise ValueError('Obsolete media Worker signing settings; remove them and use optional MEDIA_DELIVERY_PROVIDER=wsrv')
+    env={k:v for k,v in env.items() if k not in obsolete_media_keys}
+    media_keys={'MEDIA_DELIVERY_PROVIDER','MEDIA_GATEWAYS'}
     api_keys=media_keys | {'STOREFRONT_PREVIEW_ORIGINS'}
     allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD'} | api_keys
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']})!=3 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
-    signing=[env.get(k,'') for k in ['MEDIA_DELIVERY_ORIGIN','MEDIA_DELIVERY_KEY_ID','MEDIA_DELIVERY_SIGNING_KEY']]
-    if any(signing) and not all(signing): raise ValueError('Provide all media delivery signing settings or leave them all empty')
+    if env.get('MEDIA_DELIVERY_PROVIDER','') not in ('','wsrv'): raise ValueError('MEDIA_DELIVERY_PROVIDER must be empty (disabled) or wsrv')
     apply(a,resources.namespaces())
     objects=[]
     for role in ['migrator','indexer','api']:

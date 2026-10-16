@@ -6,6 +6,6 @@ Evolution transaction construction is lazy-loaded in the browser. Go validates a
 
 From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
 
-NFT images support optional signed CDN previews and bounded public IPFS fallback.
-See [media delivery](../../docs/media-delivery.md) for configuration, free limits,
+NFT images support optional no-account CDN previews and bounded public IPFS fallback.
+See [media delivery](../../docs/media-delivery.md) for configuration, provider limits,
 gateway qualification and rollout verification.

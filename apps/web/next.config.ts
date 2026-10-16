@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Catalog media uses direct browser delivery or catalog-signed edge previews.
+  // Catalog media uses direct browser delivery or optional public-provider previews.
   // Keep the billed arbitrary-CID Next optimizer endpoint disabled.
   images: { unoptimized: true },
   transpilePackages: ["@aggro/types", "@aggro/tx", "@aggro/api"],

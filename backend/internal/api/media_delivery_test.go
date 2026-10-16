@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/mediadelivery"
@@ -16,16 +16,24 @@ import (
 const deliveryCID = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
 
 func deliveryServer() *Server {
-	return &Server{Config: config.Config{MediaDeliveryOrigin: "https://images.example", MediaDeliveryKeyID: "key1", MediaDeliverySigningKey: []byte(strings.Repeat("k", 32))}}
+	return &Server{Config: config.Config{MediaDeliveryProvider: "wsrv"}}
 }
 
 func TestMediaDeliveryEnrichesNestedResponsesWithoutChangingOriginals(t *testing.T) {
 	image := "https://gateway.pinata.cloud/ipfs/" + deliveryCID
 	file := store.Document{"src": image + "/movie.mp4", "mime": "video/mp4"}
 	input := store.Document{"listings": []store.Document{{"image": image, "files": []any{file}}}, "collections": []any{store.Document{"logo": image, "banner": "https://cdn.example/banner.png"}}, "activity": []any{store.Document{"image": image, "collectionLogo": image}}, "collection": store.Document{"title": "Known"}, "latestMintImage": image}
-	out := deliveryServer().enrichMedia(input, time.Now()).(map[string]any)
+	out := deliveryServer().enrichMedia(input).(map[string]any)
 	listings := out["listings"].([]any)
 	listing := listings[0].(map[string]any)
+	descriptor, ok := listing["imageDelivery"].(*mediadelivery.Delivery)
+	if !ok {
+		t.Fatal("missing provider descriptor", listing)
+	}
+	parsed, err := url.Parse(descriptor.Small)
+	if err != nil || parsed.Host != "wsrv.nl" || parsed.Query().Get("url") != image {
+		t.Fatal("unexpected provider descriptor", descriptor, err)
+	}
 	if listing["image"] != image || listing["imageDelivery"] == nil {
 		t.Fatal(listing)
 	}
@@ -46,7 +54,7 @@ func TestMediaDeliveryEnrichesNestedResponsesWithoutChangingOriginals(t *testing
 	}
 }
 
-func TestMediaDeliveryBeforeProjectionAndNoArbitrarySigningEndpoint(t *testing.T) {
+func TestMediaDeliveryBeforeProjectionAndNoArbitraryDeliveryEndpoint(t *testing.T) {
 	s := deliveryServer()
 	r := httptest.NewRequest("GET", "https://api.aggro.pro/collections/cardano/policy/mint-image", nil)
 	r.Pattern = "GET /collections/{chain}/{policy}/mint-image"
@@ -60,14 +68,14 @@ func TestMediaDeliveryBeforeProjectionAndNoArbitrarySigningEndpoint(t *testing.T
 	w = httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "https://api.aggro.pro/v1/image?cid="+deliveryCID, nil))
 	if w.Code != 404 {
-		t.Fatal("API exposed an arbitrary signing endpoint", w.Code)
+		t.Fatal("API exposed an arbitrary delivery endpoint", w.Code)
 	}
 }
 
 func TestDisabledDeliveryRemovesUntrustedExistingDescriptors(t *testing.T) {
 	s := &Server{}
 	input := store.Document{"image": "ipfs://" + deliveryCID, "imageDelivery": store.Document{"small": "https://evil.example", "large": "https://evil.example"}}
-	out := s.enrichMedia(input, time.Now()).(map[string]any)
+	out := s.enrichMedia(input).(map[string]any)
 	if out["imageDelivery"] != nil || out["image"] != input["image"] {
 		t.Fatal(out)
 	}
@@ -75,9 +83,23 @@ func TestDisabledDeliveryRemovesUntrustedExistingDescriptors(t *testing.T) {
 
 func TestDeskLatestMintClearsStaleCollectionDescriptor(t *testing.T) {
 	input := store.Document{"collection": store.Document{"latestMintImage": "ipfs://" + deliveryCID}, "latestMintImage": ""}
-	out := deliveryServer().enrichMedia(input, time.Now()).(map[string]any)["collection"].(map[string]any)
+	out := deliveryServer().enrichMedia(input).(map[string]any)["collection"].(map[string]any)
 	if out["latestMintImage"] != "" || out["latestMintImageDelivery"] != nil {
 		t.Fatal(out)
+	}
+}
+
+func TestDeskLatestMintOverridesNestedIdentityAndDescriptor(t *testing.T) {
+	old := "ipfs://" + deliveryCID + "/old.png"
+	latest := "ipfs://" + deliveryCID + "/new.png"
+	input := store.Document{"collection": store.Document{"latestMintImage": old}, "latestMintImage": latest}
+	out := deliveryServer().enrichMedia(input).(map[string]any)
+	collection := out["collection"].(map[string]any)
+	if collection["latestMintImage"] != latest || *collection["latestMintImageDelivery"].(*mediadelivery.Delivery) != *out["latestMintImageDelivery"].(*mediadelivery.Delivery) {
+		t.Fatal(collection)
+	}
+	if input["collection"].(map[string]any)["latestMintImage"] != old {
+		t.Fatal("input collection mutated", input)
 	}
 }
 
@@ -90,7 +112,7 @@ func TestMediaDeliveryPreservesJSONNullValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		after, err := json.Marshal(deliveryServer().enrichMedia(input, time.Now()))
+		after, err := json.Marshal(deliveryServer().enrichMedia(input))
 		if err != nil || string(before) != string(after) {
 			t.Fatalf("JSON null changed: before=%s after=%s error=%v", before, after, err)
 		}

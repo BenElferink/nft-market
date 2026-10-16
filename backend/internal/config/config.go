@@ -48,8 +48,7 @@ type Config struct {
 	DatabaseURL, DatabaseCA, DatabaseServerName                     string
 	KupoURL, KupoKey, OgmiosURL, OgmiosKey, BlockfrostKey, KoiosURL string
 	MediaBucket, Listen, ADAUSDOverride                             string
-	MediaDeliveryOrigin, MediaDeliveryKeyID                         string
-	MediaDeliverySigningKey                                         []byte
+	MediaDeliveryProvider                                           string
 	RequestTimeout                                                  time.Duration
 	AllowedOrigins                                                  map[string]bool
 }

@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - apps/web/**
-      - apps/media-worker/**
       - packages/api/**
       - packages/types/**
       - packages/tx/**
@@ -27,7 +26,6 @@ on:
     branches: [main]
     paths:
       - apps/web/**
-      - apps/media-worker/**
       - packages/api/**
       - packages/types/**
       - packages/tx/**

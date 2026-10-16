@@ -1,18 +1,13 @@
-// Package mediadelivery signs bounded IPFS identities for the image edge service.
+// Package mediadelivery describes bounded IPFS identities for optional image delivery.
 // It never fetches, pins or stores media, and preserves all original references.
 package mediadelivery
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base32"
-	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"math/big"
 	"net/url"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -22,43 +17,32 @@ type Delivery struct {
 	Large string `json:"large"`
 }
 
-type Signer struct {
-	Origin   string
-	KeyID    string
-	Key      []byte
+// Builder emits stable descriptors only for the explicitly selected provider.
+// Gateway overrides affect accepted input identities, never the provider origin
+// or the fixed public source gateway used in generated URLs.
+type Builder struct {
+	Provider string
 	Gateways []string
 }
 
-type payload struct {
-	Version int    `json:"v"`
-	KeyID   string `json:"kid"`
-	Expires int64  `json:"exp"`
-	CID     string `json:"cid"`
-	Path    string `json:"path"`
-}
-
-func (s Signer) Describe(raw string, now time.Time) *Delivery {
-	if s.Origin == "" || s.KeyID == "" || len(s.Key) < 32 {
+func (b Builder) Describe(raw string) *Delivery {
+	if b.Provider != "wsrv" {
 		return nil
 	}
-	cid, path, ok := Parse(raw, s.Gateways...)
+	cid, path, ok := Parse(raw, b.Gateways...)
 	if !ok {
 		return nil
 	}
-	p := payload{1, s.KeyID, now.UTC().Truncate(24 * time.Hour).Add(30 * 24 * time.Hour).Unix(), cid, path}
-	b, err := json.Marshal(p)
-	if err != nil {
-		return nil
+	source := "https://gateway.pinata.cloud/ipfs/" + cid + path
+	describe := func(size string) string {
+		query := url.Values{"url": {source}, "w": {size}, "h": {size}, "fit": {"inside"}, "we": {""}, "output": {"webp"}, "q": {"75"}, "n": {"-1"}}
+		return "https://wsrv.nl/?" + query.Encode()
 	}
-	mac := hmac.New(sha256.New, s.Key)
-	mac.Write(b)
-	token := base64.RawURLEncoding.EncodeToString(b) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	base := s.Origin + "/v1/image?token=" + token + "&preset="
-	return &Delivery{base + "small", base + "large"}
+	return &Delivery{Small: describe("384"), Large: describe("1024")}
 }
 
 // Parse accepts only immutable IPFS identities. Gateway URLs must expose an
-// unambiguous /ipfs/ path or CID.ipfs host; no URL origin is signed or fetched.
+// unambiguous /ipfs/ path or CID.ipfs host; no input URL origin is forwarded to the provider or fetched.
 func Parse(raw string, gateways ...string) (string, string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 4096 || strings.ContainsAny(raw, "\\#") {
