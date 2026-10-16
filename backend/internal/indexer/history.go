@@ -177,45 +177,66 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 	for _, v := range e.Watch() {
 		watch[v.Address] = true
 	}
-	changed := map[string]bool{}
-	for ordinal, raw := range b.Transactions {
+	// Prefetch only this block's referenced retained outputs. Keep the map in
+	// ledger order below, adding new retained outputs and marking spends, so
+	// same-block dependencies need no additional database round-trips.
+	transactions := make([]historyTransaction, 0, len(b.Transactions))
+	refs := []string{}
+	seenRefs := map[string]bool{}
+	for _, raw := range b.Transactions {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		t, err := decodeHistoryTransaction(raw, b, e.Provider.Config.Public.Network)
 		if err != nil {
 			return err
 		}
-		refs := []string{}
+		transactions = append(transactions, t)
 		for _, ref := range t.Inputs {
-			refs = append(refs, ref.String())
+			key := ref.String()
+			if !seenRefs[key] {
+				refs = append(refs, key)
+				seenRefs[key] = true
+			}
 		}
+	}
+	knownOutputs := map[string]provider.Match{}
+	if len(refs) > 0 {
+		sort.Strings(refs)
 		rows, err := tx.Query(ctx, `SELECT body FROM chain_history_outputs WHERE outref=ANY($1::text[]) ORDER BY outref FOR UPDATE`, refs)
 		if err != nil {
 			return err
 		}
-		consumed := map[string]provider.Match{}
 		for rows.Next() {
 			var m provider.Match
 			if err = rows.Scan(&m); err != nil {
 				rows.Close()
 				return err
 			}
-			consumed[m.UTxO().Ref.String()] = m
+			knownOutputs[m.UTxO().Ref.String()] = m
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return err
 		}
-		relevant := len(consumed) > 0
+	}
+	changed := map[string]bool{}
+	for ordinal, t := range transactions {
+		var err error
+		relevant := false
 		for index, ref := range t.Inputs {
-			m, ok := consumed[ref.String()]
+			m, ok := knownOutputs[ref.String()]
 			if !ok {
 				continue
 			}
 			if m.Spent != nil {
 				return errors.New("history output consumed twice")
 			}
+			relevant = true
 			inputIndex := uint32(index)
 			m.Spent = &provider.MatchSpend{Point: provider.Point{Slot: b.Slot, Hash: b.Hash}, TxHash: t.ID, InputIndex: &inputIndex, Redeemer: t.Redeemers[index]}
+			knownOutputs[ref.String()] = m
 			if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m)); err != nil {
 				return err
 			}
@@ -248,6 +269,7 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_outputs(outref,transaction_id,output_index,address,created_slot,units,body) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`, m.UTxO().Ref.String(), m.TxHash, m.Index, m.Address, b.Slot, units, store.JSON(m)); err != nil {
 				return err
 			}
+			knownOutputs[m.UTxO().Ref.String()] = m
 		}
 		if relevant {
 			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs) VALUES($1,$2,$3::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs)); err != nil {
