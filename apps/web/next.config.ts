@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Catalog media is fetched by the browser. Disable the billed arbitrary-CID
-  // optimizer endpoint until a server-verified thumbnail allowlist exists.
+  // Catalog media uses direct browser delivery or catalog-signed edge previews.
+  // Keep the billed arbitrary-CID Next optimizer endpoint disabled.
   images: { unoptimized: true },
   transpilePackages: ["@aggro/types", "@aggro/tx", "@aggro/api"],
   allowedDevOrigins: ["127.0.0.1"],

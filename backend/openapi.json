@@ -984,6 +984,9 @@
                   "properties": {
                     "image": {
                       "type": "string"
+                    },
+                    "imageDelivery": {
+                      "$ref": "#/components/schemas/MediaDelivery"
                     }
                   },
                   "required": [
@@ -3834,6 +3837,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -3891,6 +3897,9 @@
             "items": {
               "$ref": "#/components/schemas/AssetTrait"
             }
+          },
+          "imageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -4063,6 +4072,18 @@
           },
           "revision": {
             "type": "integer"
+          },
+          "logoDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
+          },
+          "bannerDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
+          },
+          "latestMintImage": {
+            "type": "string"
+          },
+          "latestMintImageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -4105,6 +4126,9 @@
           },
           "collectionPolicyId": {
             "type": "string"
+          },
+          "imageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -4558,6 +4582,9 @@
           },
           "unit": {
             "type": "string"
+          },
+          "imageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -4787,6 +4814,9 @@
               "additionalProperties": false
             },
             "description": "Whole-collection facets for view=all; independent of current query."
+          },
+          "latestMintImageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -5054,6 +5084,12 @@
           },
           "tradingAvailable": {
             "type": "boolean"
+          },
+          "mediaGateways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -5493,6 +5529,9 @@
           },
           "image": {
             "type": "string"
+          },
+          "imageDelivery": {
+            "$ref": "#/components/schemas/MediaDelivery"
           }
         },
         "required": [
@@ -5655,6 +5694,22 @@
           "cbor",
           "wallet",
           "operation"
+        ],
+        "additionalProperties": false
+      },
+      "MediaDelivery": {
+        "type": "object",
+        "properties": {
+          "small": {
+            "type": "string"
+          },
+          "large": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "small",
+          "large"
         ],
         "additionalProperties": false
       }

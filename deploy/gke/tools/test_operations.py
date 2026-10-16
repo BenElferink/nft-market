@@ -117,6 +117,24 @@ class OperatorTests(unittest.TestCase):
             for value in env.values():
                 self.assertNotIn(value, str(argv))
 
+    def test_media_delivery_settings_reach_only_api_and_never_logs(self):
+        media = {"MEDIA_DELIVERY_ORIGIN": "https://media.example", "MEDIA_DELIVERY_KEY_ID": "v1", "MEDIA_DELIVERY_SIGNING_KEY": "c2lnbmluZy1rZXktbmV2ZXItcHJpbnQ", "MEDIA_GATEWAYS": '["https://gateway.pinata.cloud/ipfs/"]'}
+        env = self.secret_env() | media
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        for secret in secrets:
+            data = secret["stringData"]
+            for key, value in media.items():
+                if secret["metadata"]["name"] == "backend-api": self.assertEqual(data[key], value)
+                else: self.assertNotIn(key, data)
+        self.assertNotIn(media["MEDIA_DELIVERY_SIGNING_KEY"], output.getvalue() + str(execute.call_args_list))
+
+    def test_incomplete_media_signing_fails_before_mutation(self):
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | {"MEDIA_DELIVERY_ORIGIN": "https://media.example"}), patch.object(operations, "apply") as apply:
+            with self.assertRaises(ValueError): operations.secret(self.a)
+            apply.assert_not_called()
+
     def test_bad_credentials_or_unknown_env_keys_fail_before_mutation(self):
         variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}]
         for env in variants:

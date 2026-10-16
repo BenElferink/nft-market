@@ -2,8 +2,6 @@
 
 import Link from "next/link";
 import {
-  collectionMediaLocked,
-  collectionMediaRef,
   collectionPath,
   matchesChain,
 } from "@aggro/types";
@@ -21,6 +19,7 @@ import {
   type RankedViewMode,
 } from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
+import { collectionArt } from "@/lib/collection-art";
 
 function CollectionCarouselTile({
   row,
@@ -34,9 +33,7 @@ function CollectionCarouselTile({
   mintImage?: string;
 }) {
   const { collection } = row;
-  const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
-  const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);
-  const logo = collectionMediaRef(collection.logo, mintImage, mediaOptions);
+  const { banner, logo, bannerDelivery, logoDelivery } = collectionArt(collection, mintImage);
 
   return (
     <Link
@@ -49,6 +46,8 @@ function CollectionCarouselTile({
           seed={`${collection.policyId}-banner`}
           name={collection.title}
           image={banner}
+          delivery={bannerDelivery}
+          sizes="(max-width: 639px) 50vw, 280px"
           kind="banner"
         />
         <span className="absolute left-2 top-2 z-10">
@@ -69,6 +68,8 @@ function CollectionCarouselTile({
               seed={collection.policyId}
               name={`${collection.title} logo`}
               image={logo}
+              delivery={logoDelivery}
+              sizes="32px"
               kind="logo"
             />
           </div>
@@ -105,6 +106,7 @@ function CollectionListRow({
   mintImage?: string;
 }) {
   const { collection } = row;
+  const { logo, logoDelivery } = collectionArt(collection, mintImage);
 
   return (
     <Link
@@ -119,9 +121,9 @@ function CollectionListRow({
         <NftMedia
           seed={collection.policyId}
           name={`${collection.title} logo`}
-          image={collectionMediaRef(collection.logo, mintImage, {
-            mediaOwnerSet: collectionMediaLocked(collection),
-          })}
+          image={logo}
+          delivery={logoDelivery}
+          sizes="40px"
           kind="logo"
         />
       </span>

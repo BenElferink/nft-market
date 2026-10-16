@@ -597,6 +597,7 @@ export interface components {
             src: string;
             mime?: string;
             name?: string;
+            delivery?: components["schemas"]["MediaDelivery"];
         };
         Listing: {
             id: string;
@@ -613,6 +614,7 @@ export interface components {
             listedAt?: string;
             description?: string;
             traits?: components["schemas"]["AssetTrait"][];
+            imageDelivery?: components["schemas"]["MediaDelivery"];
         };
         Offer: {
             id: string;
@@ -663,6 +665,10 @@ export interface components {
             catalogRetryableErrors?: number;
             catalogGapParked?: boolean;
             revision?: number;
+            logoDelivery?: components["schemas"]["MediaDelivery"];
+            bannerDelivery?: components["schemas"]["MediaDelivery"];
+            latestMintImage?: string;
+            latestMintImageDelivery?: components["schemas"]["MediaDelivery"];
         };
         Sale: {
             id: string;
@@ -674,6 +680,7 @@ export interface components {
             priceLovelace: string;
             soldAt: string;
             collectionPolicyId: string;
+            imageDelivery?: components["schemas"]["MediaDelivery"];
         };
         Socials: components["schemas"]["CollectionRecord"]["socials"];
         /** @enum {string} */
@@ -774,6 +781,7 @@ export interface components {
             policyId?: string;
             image?: string;
             unit?: string;
+            imageDelivery?: components["schemas"]["MediaDelivery"];
         };
         RankedCollection: {
             collection: components["schemas"]["CollectionRecord"];
@@ -819,6 +827,7 @@ export interface components {
                 trait: string;
                 values: string[];
             }[];
+            latestMintImageDelivery?: components["schemas"]["MediaDelivery"];
         };
         AssetPage: {
             catalog: components["schemas"]["Catalog"];
@@ -877,6 +886,7 @@ export interface components {
             apiOrigin: string;
             release: components["schemas"]["ContractRelease"] | null;
             tradingAvailable: boolean;
+            mediaGateways?: string[];
         };
         UTxO: {
             address: string;
@@ -982,6 +992,7 @@ export interface components {
             decimals?: number;
             name: string;
             image?: string;
+            imageDelivery?: components["schemas"]["MediaDelivery"];
         };
         ReleaseScript: {
             cbor: string;
@@ -1018,6 +1029,10 @@ export interface components {
             bodyHash?: string;
             witnesses?: string;
             operation: components["schemas"]["RegistryOperation"];
+        };
+        MediaDelivery: {
+            small: string;
+            large: string;
         };
     };
     responses: never;
@@ -1744,6 +1759,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         image: string;
+                        imageDelivery?: components["schemas"]["MediaDelivery"];
                     };
                 };
             };

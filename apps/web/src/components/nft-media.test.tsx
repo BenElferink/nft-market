@@ -12,6 +12,7 @@ describe("NftMedia", () => {
       </div>,
     );
     expect(container.querySelector("video")).toHaveAttribute("src", "/demo/clip.webm");
+    expect(container.querySelector("video")).toHaveAttribute("preload", "metadata");
 
     rerender(
       <div className="relative h-40 w-40">
@@ -19,6 +20,7 @@ describe("NftMedia", () => {
       </div>,
     );
     expect(container.querySelector("audio")).toHaveAttribute("src", "/demo/tone.wav");
+    expect(container.querySelector("audio")).toHaveAttribute("preload", "metadata");
 
     rerender(
       <div className="relative h-40 w-40">
@@ -77,5 +79,16 @@ describe("NftMedia", () => {
     );
     expect(container.querySelector("video")).toBeNull();
     expect(container.textContent).toMatch(/video/i);
+  });
+
+  it("passes optimized image variants and priority into detail media", () => {
+    const delivery = { small: "https://images.example/small", large: "https://images.example/large" };
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    const { container } = render(<NftMedia seed="asset" name="Art" image={`ipfs://${cid}`} delivery={delivery} sizes="50vw" priority controls />);
+    expect(container.querySelector("img")).toHaveAttribute("src", delivery.large);
+    expect(container.querySelector("img")).toHaveAttribute("sizes", "50vw");
+    expect(container.querySelector("img")).toHaveAttribute("loading", "eager");
+    expect(container.querySelector("img")).toHaveAttribute("fetchpriority", "high");
+    expect(container.querySelector("img")).toHaveAttribute("srcset", `${delivery.small} 384w, ${delivery.large} 1024w`);
   });
 });

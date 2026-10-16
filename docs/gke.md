@@ -4,6 +4,11 @@ Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Art
 
 `public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 
+Optional [NFT media delivery](media-delivery.md) is configured through backend
+environment settings. The secret loader puts its signing key, Worker origin and
+enabled gateway list in `backend-api` only, excluding indexers and migrations.
+The Worker and API share signing material; Vercel receives no signing secrets.
+
 ## Prerequisites and order
 
 Install Go 1.27.2, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.

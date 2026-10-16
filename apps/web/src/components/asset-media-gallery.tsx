@@ -19,12 +19,15 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
               seed={listing.asset.unit}
               name={active.name ?? listing.name}
               image={active.src}
+              delivery={active.delivery}
+              sizes="(max-width: 767px) 100vw, 50vw"
+              priority
               mime={active.mime}
               fit="contain"
               controls
             />
           ) : (
-            <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} fit="contain" controls />
+            <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} delivery={listing.imageDelivery} sizes="(max-width: 767px) 100vw, 50vw" priority fit="contain" controls />
           )}
         </MediaWell>
       </div>
@@ -49,6 +52,8 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
                     seed={listing.asset.unit}
                     name={file.name ?? listing.name}
                     image={file.src}
+                    delivery={file.delivery}
+                    sizes="64px"
                     mime={file.mime}
                     fit="cover"
                     variant="thumb"

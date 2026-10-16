@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { MediaDelivery } from "@aggro/types";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
 import { MediaImage, MediaSkeleton } from "@/components/media-image";
@@ -80,6 +81,7 @@ function PendingVideo({
         playsInline
         controls={controls}
         poster={poster}
+        preload="metadata"
         onLoadedData={() => setReady(true)}
         onError={() => setReady(true)}
       />
@@ -137,6 +139,9 @@ export function NftMedia({
   fit = "cover",
   controls = false,
   variant = "thumb",
+  delivery,
+  sizes,
+  priority = false,
 }: {
   seed: string;
   name: string;
@@ -147,6 +152,9 @@ export function NftMedia({
   fit?: "cover" | "contain";
   controls?: boolean;
   variant?: "full" | "thumb";
+  delivery?: MediaDelivery;
+  sizes?: string;
+  priority?: boolean;
 }) {
   const poster = artPath(seed, kind);
   const src = mediaSrc(image, seed, kind);
@@ -185,7 +193,7 @@ export function NftMedia({
         <div className="absolute inset-0 z-[2] bg-black/45" />
         <div className="absolute inset-x-3 bottom-3 z-[2]">
           <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-white/80">Audio</p>
-          {controls ? <audio src={src} controls className="w-full" aria-label={name} /> : <KindBadge kind="audio" />}
+          {controls ? <audio src={src} controls preload="metadata" className="w-full" aria-label={name} /> : <KindBadge kind="audio" />}
         </div>
       </div>
     );
@@ -225,7 +233,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={src} alt={name} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} alt={name} delivery={delivery} sizes={sizes} priority={priority} detail={controls} interactive={controls} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };

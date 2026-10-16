@@ -1,0 +1,23 @@
+{
+  "name": "@aggro/media-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run --config vitest.config.ts --maxWorkers=2",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "build": "CLOUDFLARE_SEND_METRICS=false XDG_CONFIG_HOME=.wrangler WRANGLER_LOG_PATH=.wrangler/logs wrangler deploy --dry-run --outdir dist",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@aggro/types": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261016.1",
+    "eslint": "9.39.5",
+    "typescript-eslint": "8.71.2",
+    "wrangler": "4.151.1"
+  }
+}

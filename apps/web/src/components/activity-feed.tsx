@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { Venue } from "@aggro/types";
+import type { MediaDelivery, Venue } from "@aggro/types";
 import { matchesChain, matchesVenue } from "@aggro/types";
 import { MediaImage } from "@/components/media-image";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
@@ -47,20 +47,20 @@ const PAGE = 36;
 const ROW = 76;
 const MIN_HEIGHT = 240;
 
-function ActivityThumb({ image }: { image?: string }) {
-  const [failed, setFailed] = useState(false);
+function ActivityThumb({ image, delivery }: { image?: string; delivery?: MediaDelivery }) {
   return (
     <div
       data-testid="activity-thumb"
       aria-hidden="true"
       className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[color-mix(in_srgb,var(--foreground)_7%,var(--card))] ring-1 ring-inset ring-border"
     >
-      {image && !failed ? (
+      {image ? (
         <MediaImage
           src={image}
+          delivery={delivery}
+          sizes="40px"
           alt=""
           className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
         />
       ) : null}
     </div>
@@ -76,7 +76,7 @@ export function ActivityRow({
 }) {
   const body = (
     <>
-      {showMedia ? <ActivityThumb image={event.image} /> : null}
+      {showMedia ? <ActivityThumb image={event.image} delivery={event.imageDelivery} /> : null}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm">
           <span className={`kind-dot kind-${event.kind}`} />

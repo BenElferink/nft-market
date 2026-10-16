@@ -56,7 +56,7 @@ func TestCollectionAggregatesCIPIdentitiesNFTCountsMediaAndMintDates(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if Number(doc, "assetCount") != 3 || Number(doc, "nftCount") != 2 || Number(doc, "onChainAssetCount") != 5 || String(doc, "metadataStandard") != "cip-68" || String(doc, "title") != "Clay" || String(doc, "logo") != "ipfs://latest" || String(doc, "banner") != "ipfs://latest" {
+	if Number(doc, "assetCount") != 3 || Number(doc, "nftCount") != 2 || Number(doc, "onChainAssetCount") != 5 || String(doc, "metadataStandard") != "cip-68" || String(doc, "title") != "Clay" || String(doc, "logo") != "ipfs://latest" || String(doc, "banner") != "ipfs://latest" || String(doc, "latestMintImage") != "ipfs://latest" {
 		t.Fatalf("incorrect CIP catalog aggregate: %+v", doc)
 	}
 	if String(doc, "firstMintAt") != "2020-07-29T21:44:31.000Z" || String(doc, "lastMintAt") != "2020-07-29T21:44:56.000Z" {
@@ -105,7 +105,7 @@ func TestDerivedCollectionPreservesOwnerLocksAndHandlesMissingOrConflictingNames
 	catalogAsset(t, db, p, "03", "1", "Newest #3", "ipfs://newest", 4492802)
 	refresh(t, db, p)
 	doc, err = db.Collection(ctx, p)
-	if err != nil || String(doc, "title") != "Owner title" || String(doc, "logo") != "https://api.aggro.pro/media/owner" || String(doc, "banner") != "https://api.aggro.pro/media/banner" {
+	if err != nil || String(doc, "title") != "Owner title" || String(doc, "logo") != "https://api.aggro.pro/media/owner" || String(doc, "banner") != "https://api.aggro.pro/media/banner" || String(doc, "latestMintImage") != "ipfs://newest" {
 		t.Fatalf("derived refresh overwrote owner settings: %+v %v", doc, err)
 	}
 }

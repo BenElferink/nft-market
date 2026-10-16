@@ -148,19 +148,24 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD'}
+    media_keys={'MEDIA_DELIVERY_ORIGIN','MEDIA_DELIVERY_KEY_ID','MEDIA_DELIVERY_SIGNING_KEY','MEDIA_GATEWAYS'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD'} | media_keys
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']})!=3 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
+    signing=[env.get(k,'') for k in ['MEDIA_DELIVERY_ORIGIN','MEDIA_DELIVERY_KEY_ID','MEDIA_DELIVERY_SIGNING_KEY']]
+    if any(signing) and not all(signing): raise ValueError('Provide all media delivery signing settings or leave them all empty')
     apply(a,resources.namespaces())
     objects=[]
     for role in ['migrator','indexer','api']:
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
-    provider={k:v for k,v in env.items() if not k.startswith('DB_') and v}
+    provider={k:v for k,v in env.items() if not k.startswith('DB_') and k not in media_keys and v}
+    media={k:v for k,v in env.items() if k in media_keys and v}
     revisions={}
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
         data={**(provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
+        if command=='api': data.update(media)
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
     apply(a,objects,private=True)

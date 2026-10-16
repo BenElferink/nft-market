@@ -18,6 +18,9 @@ import (
 
 func (s *Server) publicConfig(r *http.Request) (any, error) {
 	c := s.Config.Public
+	if len(c.MediaGateways) == 0 {
+		c.MediaGateways = []string{"https://gateway.pinata.cloud/ipfs/"}
+	}
 	c.TradingAvailable = false
 	if c.Release != nil {
 		if err := cardano.VerifyRelease(c.Release); err != nil {

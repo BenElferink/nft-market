@@ -5,13 +5,13 @@
   "description": "Aggro - One feed. Buy • Sell • Offer • only on Aggro From every venue on Cardano - and Midnight coming soon.",
   "scripts": {
     "dev": "pnpm --filter web dev",
-    "build": "pnpm --filter web build",
+    "build": "pnpm --filter web build && pnpm media:build",
     "start": "pnpm --filter web start",
     "prepare": "husky",
-    "lint": "pnpm --filter web lint",
-    "typecheck": "tsc --noEmit -p packages/api && tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && pnpm --filter web exec next typegen && pnpm --filter web exec tsc --noEmit",
-    "test": "vitest run --maxWorkers=2",
-    "test:unit": "vitest run --maxWorkers=2 --exclude '**/*.integration.test.ts'",
+    "lint": "pnpm --filter web lint && pnpm media:lint",
+    "typecheck": "tsc --noEmit -p packages/api && tsc --noEmit -p packages/types && tsc --noEmit -p packages/tx && pnpm --filter web exec next typegen && pnpm --filter web exec tsc --noEmit && pnpm media:typecheck",
+    "test": "vitest run --maxWorkers=2 && pnpm media:test",
+    "test:unit": "vitest run --maxWorkers=2 --exclude '**/*.integration.test.ts' && pnpm media:test",
     "test:integration": "vitest run --maxWorkers=2 .integration.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config playwright.public-api.config.ts",
@@ -26,7 +26,11 @@
     "indexer:market": "go -C backend run ./cmd/backend market-indexer",
     "test:go": "go -C backend test -race ./...",
     "contracts:release": "pnpm --filter @aggro/tx exec tsx src/release-cli.ts",
-    "test:e2e:production": "playwright test --config playwright.production.config.ts"
+    "test:e2e:production": "playwright test --config playwright.production.config.ts",
+    "media:test": "pnpm --filter @aggro/media-worker test",
+    "media:lint": "pnpm --filter @aggro/media-worker lint",
+    "media:typecheck": "pnpm --filter @aggro/media-worker typecheck",
+    "media:build": "pnpm --filter @aggro/media-worker build"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.1",

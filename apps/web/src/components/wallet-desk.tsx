@@ -316,6 +316,8 @@ function WalletAsset({
             seed={holding.unit}
             name={holding.name}
             image={holding.image}
+            delivery={holding.imageDelivery}
+            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
           />
         </MediaWell>
       </Link>
@@ -499,6 +501,7 @@ function listingToHolding(listing: Listing): WalletHolding {
     assetName: listing.asset.assetName,
     name: listing.name,
     image: listing.image,
+    imageDelivery: listing.imageDelivery,
     quantity: listing.asset.quantity,
   };
 }

@@ -3,16 +3,15 @@
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { CollectionRecord } from "@aggro/types";
+import type { CollectionRecord, MediaDelivery } from "@aggro/types";
 import {
-  collectionMediaLocked,
-  collectionMediaRef,
   collectionNeedsMintImage,
   collectionPath,
 } from "@aggro/types";
 import { CollectionQuotes } from "@/components/collection-quotes";
 import { MediaWell, NftMedia } from "@/components/nft-media";
 import { ChainBadge } from "@/components/venue-badge";
+import { collectionArt } from "@/lib/collection-art";
 
 export function CollectionCard({
   collection,
@@ -24,10 +23,10 @@ export function CollectionCard({
   index?: number;
   showChain?: boolean;
 }) {
-  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string} | null>(null);
+  const [fetchedMint, setFetchedMint] = useState<{key:string; image:string; delivery?:MediaDelivery} | null>(null);
   const nodeRef = useRef<HTMLDivElement>(null);
   const key = `${collection.chain ?? "cardano"}:${collection.policyId}`;
-  const mintImage = latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
+  const mintImage = latestMintImage?.trim() || collection.latestMintImage?.trim() || (fetchedMint?.key === key ? fetchedMint.image : "");
   const needsMint = !mintImage && collectionNeedsMintImage(collection);
 
   useEffect(() => {
@@ -41,10 +40,10 @@ export function CollectionCard({
         if (!entries.some((entry) => entry.isIntersecting)) return;
         io.disconnect();
         void publicAPI.mintImage({ path: { chain: collection.chain ?? "cardano", policy: collection.policyId }, signal: controller.signal })
-          .then((body: { image?: string } | null) => {
+          .then((body: { image?: string; imageDelivery?: MediaDelivery } | null) => {
             const image =
               typeof body?.image === "string" ? body.image.trim() : "";
-            if (image && !cancelled) setFetchedMint({key,image});
+            if (image && !cancelled) setFetchedMint({key,image,delivery:body?.imageDelivery});
           })
           .catch(() => {});
       },
@@ -54,9 +53,8 @@ export function CollectionCard({
     return () => { cancelled = true; controller.abort(); io.disconnect(); };
   }, [needsMint, collection.policyId, collection.chain, key]);
 
-  const mediaOptions = { mediaOwnerSet: collectionMediaLocked(collection) };
-  const banner = collectionMediaRef(collection.banner, mintImage, mediaOptions);
-  const logo = collectionMediaRef(collection.logo, mintImage, mediaOptions);
+  const preview = fetchedMint?.key === key ? fetchedMint : null;
+  const { banner, logo, bannerDelivery, logoDelivery } = collectionArt(preview ? { ...collection, latestMintImage: preview.image, latestMintImageDelivery: preview.delivery } : collection, mintImage);
   return (
     <div ref={nodeRef} className="h-full">
       <Link
@@ -68,6 +66,8 @@ export function CollectionCard({
             seed={`${collection.policyId}-banner`}
             name={collection.title}
             image={banner}
+            delivery={bannerDelivery}
+            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
             kind="banner"
           />
           {showChain ? (
@@ -83,6 +83,8 @@ export function CollectionCard({
                 seed={collection.policyId}
                 name={`${collection.title} logo`}
                 image={logo}
+                delivery={logoDelivery}
+                sizes="32px"
                 kind="logo"
               />
             </div>
