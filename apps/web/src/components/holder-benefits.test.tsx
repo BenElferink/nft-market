@@ -6,8 +6,8 @@ import { HolderBenefits } from "./holder-benefits";
 import { MockWalletSession, type WalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
 import type { components } from "@aggro/api";
-const api = vi.hoisted(() => ({ stakeChallenge: vi.fn(), stakeVerify: vi.fn(), paymentChallenge: vi.fn(), paymentVerify: vi.fn(), quote: vi.fn() }));
-vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltyChallenge: api.stakeChallenge, loyaltyVerify: api.stakeVerify, loyaltyPaymentChallenge: api.paymentChallenge, loyaltyPaymentVerify: api.paymentVerify, loyaltyQuote: api.quote } }));
+const api = vi.hoisted(() => ({ stakeChallenge: vi.fn(), stakeVerify: vi.fn(), paymentChallenge: vi.fn(), paymentVerify: vi.fn(), quote: vi.fn(), summary: vi.fn() }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltyChallenge: api.stakeChallenge, loyaltyVerify: api.stakeVerify, loyaltyPaymentChallenge: api.paymentChallenge, loyaltyPaymentVerify: api.paymentVerify, loyaltyQuote: api.quote, loyaltySummary: api.summary } }));
 type Summary = components["schemas"]["LoyaltySummary"];
 const summary: Summary = { network:"mainnet",programId:"fees",identityVerified:true,confirmedCount:100,pendingCount:0,tier:1,currentFeeLovelace:"4000000",currentBatchFeeLovelace:"20000000",nextTier:2,nextFeeLovelace:"3000000",nextBatchFeeLovelace:"15000000",remainingToNextTier:100,health:"healthy",stableThroughSlot:"1",stableThroughHash:"aa",tiers:BASE_FEE_TIERS,benefitCategories:[{id:"bad-fox-3d",policyId:BAD_FOX_POLICY,title:"Bad Fox 3D",eligibility:"unverified"}] };
 const refresh = vi.fn();
@@ -15,9 +15,9 @@ const discover = vi.fn();
 const sign = vi.fn(async()=>({signature:"sig",key:"key"}));
 const wallet = {address:"addr1holder-ui",stakeAddress:null,networkId:1} as const;
 function view(data = summary, current = () => true, withProof = true, submitIntent?: WalletSession["submitIntent"]) { return <ToastProvider><MockWalletSession address={wallet.address} chain="cardano" networkId={1} signLoyaltyData={withProof ? sign : undefined} discoverHolderHints={discover} submitIntent={submitIntent}><HolderBenefits summary={data} onRefresh={refresh} isCurrent={current} /></MockWalletSession></ToastProvider>; }
-beforeEach(() => { vi.clearAllMocks();clearHolderBenefits();discover.mockResolvedValue([{outRef:{txHash:"aa".repeat(32),index:0},unit:BAD_FOX_POLICY+"01",address:"addr1enterprise-holder"}]);api.stakeChallenge.mockResolvedValue({challengeId:"stake",address:"stake-address",message:"Stake proof"});api.stakeVerify.mockResolvedValue({sessionToken:"token",expiresAt:new Date(Date.now()+3600000).toISOString()});api.paymentChallenge.mockImplementation(async({body})=>({challengeId:body.address,address:body.address,message:"Bind this holding address"}));api.paymentVerify.mockResolvedValue({receiptId:"receipt"}); });
+beforeEach(() => { vi.clearAllMocks();clearHolderBenefits();api.summary.mockResolvedValue(summary);discover.mockResolvedValue([{outRef:{txHash:"aa".repeat(32),index:0},unit:BAD_FOX_POLICY+"01",address:"addr1enterprise-holder"}]);api.stakeChallenge.mockResolvedValue({challengeId:"stake",address:"stake-address",message:"Stake proof"});api.stakeVerify.mockResolvedValue({sessionToken:"token",expiresAt:new Date(Date.now()+3600000).toISOString()});api.paymentChallenge.mockImplementation(async({body})=>({challengeId:body.address,address:body.address,message:"Bind this holding address"}));api.paymentVerify.mockResolvedValue({receiptId:"receipt"}); });
 afterEach(cleanup);
-it("only advertises the configured collection and neutral missing-art fallback", () => { render(view());expect(screen.getByText("BF3D")).toBeInTheDocument();expect(screen.queryByRole("img")).not.toBeInTheDocument();expect(screen.getByText(/Save 1 ADA/)).toHaveTextContent("5 ADA on a batch");expect(screen.queryByText(/Motorcycle/)).not.toBeInTheDocument();expect(screen.getByRole("button",{name:"Buy lowest on Aggro"})).toBeDisabled();expect(discover).not.toHaveBeenCalled(); });
+it("only advertises the configured collection and neutral missing-art fallback", () => { render(view());expect(screen.getByText("BF3D")).toBeInTheDocument();expect(screen.queryByRole("img")).not.toBeInTheDocument();expect(screen.getByText(/Save 1 ADA/)).toHaveTextContent("5 ADA per batch");expect(screen.queryByText(/Motorcycle/)).not.toBeInTheDocument();expect(screen.getByRole("button",{name:"Buy lowest on Aggro"})).toBeDisabled();expect(discover).not.toHaveBeenCalled(); });
 it("proves both active change and enterprise holding control only after explicit verification",async()=>{render(view());fireEvent.click(screen.getByRole("button",{name:"Verify holder benefit"}));await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(discover).toHaveBeenCalledTimes(1);expect(api.paymentChallenge.mock.calls.map(([arg])=>arg.body.address)).toEqual([wallet.address,"addr1enterprise-holder"]);expect(api.paymentVerify).toHaveBeenCalledTimes(2);expect(holderWalletFields(wallet)).toEqual({holderHints:[{outRef:{txHash:"aa".repeat(32),index:0},unit:BAD_FOX_POLICY+"01"}]});});
 it("never prompts for payment proofs or retains discovery after the wallet changes",async()=>{let done!:(value:unknown)=>void;discover.mockImplementationOnce(()=>new Promise(resolve=>{done=resolve;}));let current=true;render(view(summary,()=>current));fireEvent.click(screen.getByRole("button",{name:"Verify holder benefit"}));await waitFor(()=>expect(discover).toHaveBeenCalledTimes(1));current=false;done([{outRef:{txHash:"aa".repeat(32),index:0},unit:BAD_FOX_POLICY+"01",address:wallet.address}]);await Promise.resolve();expect(api.paymentChallenge).not.toHaveBeenCalled();expect(refresh).not.toHaveBeenCalled();expect(holderWalletFields(wallet)).toEqual({});});
 it("offers retry or explicit holder opt-out without clearing earned loyalty identity",async()=>{discover.mockRejectedValueOnce(new Error("Wallet response exceeded the verification limit."));render(view());fireEvent.click(screen.getByRole("button",{name:"Verify holder benefit"}));expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't verify holdings");expect(api.stakeChallenge).not.toHaveBeenCalled();fireEvent.click(screen.getByRole("button",{name:"Continue at loyalty fee without holder benefit"}));expect(holderWalletFields(wallet)).toEqual({holderOptOut:true});expect(refresh).toHaveBeenCalled();});
@@ -32,7 +32,7 @@ it("opens the authoritative listing for full-cost review without signing or choo
  await screen.findByText(/Current fee tier: 1/);
  expect(api.quote).toHaveBeenCalledWith({signal:expect.any(AbortSignal),body:expect.objectContaining({intent:expect.objectContaining({build:expect.objectContaining({action:"buy",listings:[listing]})})})});
  expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("42");expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("4");
- expect(sign).not.toHaveBeenCalled();expect(discover).not.toHaveBeenCalled();expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm Fox purchase");
+ expect(sign).not.toHaveBeenCalled();expect(discover).toHaveBeenCalledTimes(1);expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm Fox purchase");
  expect(submit).not.toHaveBeenCalled();fireEvent.click(screen.getByTestId("tx-confirm"));await screen.findByText("Fox purchase pending confirmation");expect(submit).toHaveBeenCalledTimes(1);fireEvent.click(screen.getByRole("button",{name:"Close drawer"}));expect(screen.getByText("Pending first acquisition")).toBeInTheDocument();expect(screen.getByRole("button",{name:"Buy lowest on Aggro"})).toBeDisabled();
 });
 it("discards a delayed payment challenge before signing when the wallet switches",async()=>{
@@ -45,7 +45,7 @@ it("discards a delayed payment challenge before signing when the wallet switches
 it("does not claim an applied benefit during an outage and shows a verified non-holder state",()=>{
  const category=summary.benefitCategories![0];
  const {rerender}=render(view({...summary,health:"suspended",benefitCategories:[{...category,eligibility:"eligible"}]}));expect(screen.getByText("Unavailable")).toBeInTheDocument();expect(screen.queryByText("Applied",{exact:true})).not.toBeInTheDocument();
- rerender(view({...summary,benefitCategories:[{...category,eligibility:"not-held"}]}));expect(screen.getByText("Not held")).toBeInTheDocument();expect(screen.getByText(/No eligible Fox was found/)).toBeInTheDocument();
+ rerender(view({...summary,benefitCategories:[{...category,eligibility:"not-held"}]}));expect(screen.getByText("Not held")).toBeInTheDocument();expect(screen.getByText("How savings work")).toBeInTheDocument();
 });
 it("aborts child verification on unmount even while the parent identity remains current",async()=>{
  let resolve!:(value:unknown)=>void;discover.mockImplementationOnce(()=>new Promise(done=>{resolve=done;}));
@@ -56,3 +56,21 @@ it("aborts child verification on unmount even while the parent identity remains 
 });
 
 it("distinguishes bounded listing discovery exhaustion from a sold-out collection",()=>{render(view({...summary,benefitCategories:[{...summary.benefitCategories![0],listingAvailability:"unavailable"}]}));expect(screen.getByText(/Couldn’t verify available listings/)).toBeInTheDocument();expect(screen.queryByText(/No supported non-self listing/)).not.toBeInTheDocument();expect(screen.getByRole("button",{name:"Buy lowest on Aggro"})).toBeDisabled();});
+
+it("reuses only freshly confirmed server payment control without another signing prompt", async () => {
+  api.summary.mockResolvedValue({ ...summary, holderEligibility: "eligible", holderEvidence: [{ holderAddress: "addr1enterprise-holder" }] });
+  render(view()); fireEvent.click(screen.getByRole("button", { name: "Verify holder benefit" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(api.summary).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), body: expect.objectContaining({ sessionToken: expect.any(String) }) });
+  expect(api.paymentChallenge).not.toHaveBeenCalled(); expect(api.paymentVerify).not.toHaveBeenCalled();
+});
+
+it("explicit verification re-enables discovery after choosing holder opt-out", async () => {
+  const { skipHolderBenefits } = await import("@/lib/holder-benefits");
+  skipHolderBenefits(wallet as WalletSession);
+  render(view({ ...summary, holderEligibility: "opted-out", benefitCategories: [{ ...summary.benefitCategories![0], eligibility: "opted-out" }] }));
+  fireEvent.click(screen.getByRole("button", { name: "Verify holder benefit" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(discover).toHaveBeenCalledTimes(1); expect(holderWalletFields(wallet)).toHaveProperty("holderHints");
+  expect(holderWalletFields(wallet)).not.toHaveProperty("holderOptOut");
+});

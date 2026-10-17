@@ -1,6 +1,6 @@
 "use client";
 
-import { refreshWalletBenefits, requireFreshHolderDiscovery, skipHolderBenefits } from "@/lib/holder-benefits";
+import { refreshWalletBenefits, ensureFreshHolderDiscovery, skipHolderBenefits } from "@/lib/holder-benefits";
 import { loyaltyKey, loyaltyToken, loyaltyWallet } from "@/lib/loyalty";
 import { useRef, useState } from "react";
 import type { components, Validation } from "@aggro/api";
@@ -54,8 +54,8 @@ function RegistryDraft({ policy }: { policy: string }) {
     try {
       const identity = loyaltyKey(session);
       const op = operation();
+      if (op.action !== "initialize") await ensureFreshHolderDiscovery(session);
       const wallet = loyaltyWallet(session);
-      if (op.action !== "initialize") requireFreshHolderDiscovery(session);
       const feeQuote = op.action === "initialize" ? undefined : await publicAPI.loyaltyQuote({ body: { wallet: loyaltyWallet(session), sessionToken: loyaltyToken(session), operation: op } });
       const built = await (await import("@/lib/browser-tx")).buildBrowserRegistryTransaction({ operation: op, ...wallet, feeQuote });
       const request: Request = { feeQuoteId: feeQuote?.id, operation: op, wallet, cbor: built.cbor, bodyHash: built.hash };
@@ -80,7 +80,7 @@ function RegistryDraft({ policy }: { policy: string }) {
           setPrepared(null);
           throw new Error("Previous transaction confirmed. Rebuild and review this operation.");
         }
-        refreshWalletBenefits();
+        refreshWalletBenefits(session);
         setSubmitted(entry.hash); setPrepared(null);
         return;
       }
@@ -91,7 +91,6 @@ function RegistryDraft({ policy }: { policy: string }) {
       const result = await session.submitRegistry(prepared.request, prepared.validation.confirmation.serviceLovelace);
       if (result.pending) {setOutcomePending(true);setSubmitted(result.txHash);return;}
       if (result.txHash !== prepared.validation.bodyHash) throw new Error("Submitted registry transaction hash changed.");
-      refreshWalletBenefits();
       setOutcomePending(false);
       setSubmitted(result.txHash); setPrepared(null);
     } catch (error) {
@@ -122,7 +121,7 @@ function RegistryDraft({ policy }: { policy: string }) {
       <button disabled={busy || outcomePending || Boolean(networkError)} className="btn-primary rounded-full px-4 py-2" type="submit">{busy ? "Working…" : "Build unsigned transaction"}</button>
     </form>
     {networkError || error ? <p className="text-sm text-danger" role="alert">{networkError ?? error}</p> : null}
-    {error && /holder|holdings/i.test(error) ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setPrepared(null); setError(null); }}>Continue at loyalty fee without holder benefit</button> : null}
+    {error && /holder|holdings|discovery/i.test(error) ? <><button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { refreshWalletBenefits(session); setError(null); }}>Retry holder discovery</button><button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setPrepared(null); setError(null); }}>Continue at loyalty fee without holder benefit</button></> : null}
     {prepared ? <div className="space-y-3 rounded-3xl border border-border p-5">
       <h2 className="font-semibold">Review {prepared.request.operation.action}</h2>
       <pre className="overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(prepared.request.operation, null, 2)}</pre>

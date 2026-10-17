@@ -15,7 +15,7 @@ export type SubmitIntentResult =
   | { status: "need-wallet" }
   | { status: "error"; message: string }
   | { status: "pending"; hash: string; message: string }
-  | { status: "ok"; message: string };
+  | { status: "ok"; message: string; hash?: string };
 
 export type Cip30SignApi = {
   signTx: (txCborHex: string, partialSign?: boolean) => Promise<string>;
@@ -117,7 +117,7 @@ export async function evaluateSubmit(opts: {
     if (pending) {
       if (await pendingConfirmed(pending, opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) {
         const request = pending.request as { intent?: TxIntent };
-        if (pending.kind==="market" && sameIntentAction(request.intent,opts.intent)) return { status: "ok", message: `${opts.intent.description} confirmed (${shortHash(pending.hash)}).` };
+        if (pending.kind==="market" && sameIntentAction(request.intent,opts.intent)) return { status: "ok", hash: pending.hash, message: `${opts.intent.description} confirmed (${shortHash(pending.hash)}).` };
         return {status:"error",message:"The previous transaction is confirmed. Review this action again."};
       }
       return {status:"pending",hash:pending.hash,message:pendingMessage(pending.hash)};
@@ -152,7 +152,7 @@ export async function evaluateSubmit(opts: {
     }); } catch (error) {
       if (definitiveRejection(error)) { forgetPending(changeAddress,entry.hash); throw error; }
       if (error instanceof Error && /body hash changed/.test(error.message)) throw error;
-      if (await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) return {status:"ok",message:`${opts.intent.description} confirmed (${shortHash(built.hash)}).`};
+      if (await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) return {status:"ok",hash:built.hash,message:`${opts.intent.description} confirmed (${shortHash(built.hash)}).`};
       return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
     }
     if (submitted.hash!==built.hash) throw new Error("Submitted transaction body hash changed.");
@@ -162,6 +162,7 @@ export async function evaluateSubmit(opts: {
     forgetPending(changeAddress,entry.hash);
     return {
       status: "ok",
+      hash: built.hash,
       message: `${opts.intent.description} submitted (${shortHash(submitted.hash || built.hash || "")}).`,
     };
   } catch (error) {

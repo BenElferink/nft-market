@@ -29,7 +29,7 @@ describe("Discounts page", () => {
   it("requests only the connected wallet and resets earned progress on wallet change", async () => {
     const { rerender } = render(view());
     expect(await screen.findByText("123")).toBeInTheDocument();
-    expect(mocks.summary).toHaveBeenLastCalledWith({ signal:expect.any(AbortSignal), body: { wallet: { changeAddress: "addr1mine", addresses: ["addr1mine"], stakeAddress: null }, sessionToken: undefined } });
+    expect(mocks.summary).toHaveBeenLastCalledWith({ signal:expect.any(AbortSignal), body: { wallet: { changeAddress: "addr1mine", addresses: ["addr1mine"], stakeAddress: null, holderHints: [] }, sessionToken: undefined } });
     mocks.summary.mockImplementationOnce(() => new Promise(() => {}));
     rerender(view("addr1other"));
     expect(screen.queryByText("123")).not.toBeInTheDocument();

@@ -34,7 +34,7 @@ import type { DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
 import { stakeAddressFrom } from "@/lib/cardano-address";
-import { clearHolderBenefits } from "@/lib/holder-benefits";
+import { clearHolderBenefits, watchWalletBenefits } from "@/lib/holder-benefits";
 import type { HolderHint } from "@/lib/holder-benefits";
 import { loyaltyKey } from "@/lib/loyalty";
 import { EMPTY_HELD_UNITS } from "@/lib/wallet-balance";
@@ -68,6 +68,7 @@ export type WalletSession = {
 
 export const WalletSessionContext = createContext<WalletSession | null>(null);
 
+const emptyDiscovery = async () => [];
 const GUEST: WalletSession = {
   open: false,
   openConnect: () => {},
@@ -165,7 +166,7 @@ export function MockWalletSession({
       submitRegistry: submitRegistry ?? GUEST.submitRegistry,
       signLoyaltyData,
       canSignData: Boolean(signLoyaltyData),
-      discoverHolderHints,
+      discoverHolderHints: discoverHolderHints ?? emptyDiscovery,
       signPayload:
         signPayload ??
         (async () => {
@@ -195,13 +196,13 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   const submitIntent = useCallback(async (intent: TxIntent): Promise<SubmitIntentResult> => {
     if (submitAttempt.current) return { status: "error", message: "A transaction is already awaiting wallet confirmation." };
     submitAttempt.current = true;
-    try { return await (live.current?.submitIntent(intent) ?? GUEST.submitIntent(intent)); }
+    try { const active = live.current ?? GUEST; const result = await active.submitIntent(intent); if ((result.status === "ok" || result.status === "pending") && result.hash && live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.hash, intent.build?.action === "buy" ? intent.build.listings.map(row => row.asset.policyId) : []); return result; }
     finally { submitAttempt.current = false; }
   }, []);
   const submitRegistry = useCallback(async (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => {
     if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
     submitAttempt.current = true;
-    try { return await (live.current?.submitRegistry(request, reviewedServiceLovelace) ?? GUEST.submitRegistry(request)); }
+    try { const active = live.current ?? GUEST; const result = await active.submitRegistry(request, reviewedServiceLovelace); if (live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.txHash); return result; }
     finally { submitAttempt.current = false; }
   }, []);
   const signPayload = useCallback(async (message: string) => {

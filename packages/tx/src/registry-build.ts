@@ -171,7 +171,7 @@ export async function buildUnsignedRegistryTx(opts: {
     if (nextPolicy != null && policyId >= nextPolicy) throw new Error("Collection must sort strictly before its predecessor's next policy; refresh the insertion point.");
     const published: RegistryDatumFields = {
       policyId, ownerVkh: serviceKey, royaltyBps: operation.royaltyBps, metadataHash,
-      ownerStake: stakeKeyHex(SERVICE_ADDRESS), nextPolicy,
+      ownerStake: stakeKeyHex(contractRelease(network).serviceAddress), nextPolicy,
     };
     createdDatum = registryDatum(published);
     builder = builder.mintAssets({ assets: Assets.fromHexStrings(registryPolicy, policyId, 1n, 0n),

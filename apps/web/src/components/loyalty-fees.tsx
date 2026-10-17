@@ -4,13 +4,15 @@ import { publicAPI } from "@/lib/public-api";
 import { useWalletSession } from "./wallet-session";
 import { loyaltyKey, loyaltyToken, loyaltyWallet, verifyLoyalty, forgetLoyaltyProof } from "@/lib/loyalty";
 import { HolderBenefits } from "./holder-benefits";
-import { BENEFITS_CHANGED } from "@/lib/holder-benefits";
+import { aggroServiceFee } from "@aggro/tx";
+import { BENEFITS_CHANGED, ensureFreshHolderDiscovery, refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { connectedNetworkError } from "@/lib/listing-access";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
 export function LoyaltyFees() {
   const session = useWalletSession();
   const key = loyaltyKey(session);
+  const discoverHolderHints = session.discoverHolderHints;
   const [result, setResult] = useState<{ key: string; data?: Summary; error?: string }>({ key: "" });
   const [revision, setRevision] = useState(0);
   useEffect(() => { const refresh = () => { setResult({ key: "" }); setRevision(value => value + 1); }; window.addEventListener(BENEFITS_CHANGED, refresh); return () => window.removeEventListener(BENEFITS_CHANGED, refresh); }, []);
@@ -27,14 +29,14 @@ export function LoyaltyFees() {
   const networkError = connectedNetworkError(session);
   useEffect(() => {
     if (!connected || networkError) return;
-    const snapshot = JSON.parse(identity);
+    const snapshot = { ...JSON.parse(identity), discoverHolderHints } as typeof session;
     let cancelled = false;
     const controller = new AbortController();
-    Promise.resolve().then(() => publicAPI.loyaltySummary({ body: { wallet: loyaltyWallet(snapshot), sessionToken: loyaltyToken(snapshot) }, signal: controller.signal }))
+    Promise.resolve().then(async () => { await ensureFreshHolderDiscovery(snapshot, controller.signal); return publicAPI.loyaltySummary({ body: { wallet: loyaltyWallet(snapshot), sessionToken: loyaltyToken(snapshot) }, signal: controller.signal }); })
       .then(data => { if (!cancelled) setResult({ key, data }); })
       .catch(error => { if (!cancelled) setResult({ key, error: error instanceof Error ? error.message : "Fee history is unavailable." }); });
     return () => { cancelled = true; controller.abort(); };
-  }, [key, revision, networkError, identity, connected]);
+  }, [key, revision, networkError, identity, connected, discoverHolderHints]);
   const summary = result.key === key ? result.data : undefined;
   const error = result.key === key ? result.error : undefined;
   async function verify() {
@@ -48,11 +50,15 @@ export function LoyaltyFees() {
   }
   function chooseBaseFees() {
     forgetLoyaltyProof(session);
+    skipHolderBenefits(session);
     setResult({key:""});
     setRevision(value=>value+1);
   }
   const validSchedule = summary?.tiers?.length === 4 && summary.tiers.every((tier, index) => tier.minimumConfirmedCount === index * 100 && /^[0-9]+$/.test(tier.singleLovelace) && /^[0-9]+$/.test(tier.batchLovelace));
-  const healthy = summary?.health === "healthy" && validSchedule;
+  const categoryCount = summary?.holderCategories?.length ?? 0;
+  const eligible = summary?.health === "healthy" && summary.identityVerified && summary.holderEligibility === "eligible" && categoryCount > 0 && categoryCount <= 2 && new Set(summary.holderCategories).size === categoryCount;
+  const consistentSchedule = validSchedule && summary!.tiers!.every(row => row.singleLovelace === aggroServiceFee(1, row.minimumConfirmedCount, eligible ? categoryCount : 0).toString() && row.batchLovelace === aggroServiceFee(2, row.minimumConfirmedCount, eligible ? categoryCount : 0).toString());
+  const healthy = summary?.health === "healthy" && consistentSchedule;
   const current = !networkError && !error && healthy ? summary : undefined;
   const tierProgress = current ? Math.min(100, current.confirmedCount % 100) : 0;
   const reduction = current ? Math.round((1 - Number(current.currentFeeLovelace) / 5_000_000) * 100) : 0;
@@ -76,11 +82,12 @@ export function LoyaltyFees() {
           <div className="space-y-3 text-sm">
             <p role="alert" className="text-danger">{error}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-ghost px-3 py-2" onClick={() => setRevision(value => value + 1)}>Retry fee history</button>
+              <button type="button" className="btn-ghost px-3 py-2" onClick={() => refreshWalletBenefits(session)}>Retry fee history</button>
               {session.canSignData ? <button type="button" disabled={verifying} className="btn-primary rounded-full px-3 py-2" onClick={() => void verify()}>{verifying ? "Verifying…" : "Verify wallet again"}</button> : null}
             </div>
             <p className="text-muted">Your earned progress is preserved. You can explicitly use base fees for this session until you verify again.</p>
             <button type="button" className="btn-ghost px-3 py-2" onClick={chooseBaseFees}>Use base fees (5 / 25 ADA)</button>
+            <button type="button" className="btn-ghost px-3 py-2" onClick={() => skipHolderBenefits(session)}>Continue at loyalty fee without holder benefit</button>
           </div>
         ) : !summary ? (
           <p role="status" className="text-sm text-muted">Loading your fee history…</p>
@@ -128,9 +135,9 @@ export function LoyaltyFees() {
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {(validSchedule ? summary?.tiers ?? [] : []).map(({ minimumConfirmedCount: threshold, singleLovelace, batchLovelace }) => {
-            const single = Number(singleLovelace) / 1_000_000;
-            const batch = Number(batchLovelace) / 1_000_000;
+          {(consistentSchedule ? summary?.tiers ?? [] : []).map(({ minimumConfirmedCount: threshold, singleLovelace, batchLovelace }) => {
+            const originalSingle = aggroServiceFee(1, threshold);
+            const originalBatch = aggroServiceFee(2, threshold);
             const active = current && current.confirmedCount >= threshold && (threshold === 300 || current.confirmedCount < threshold + 100);
             return (
               <tr key={threshold} aria-current={active ? "true" : undefined} className={active ? "bg-cardano/10" : undefined}>
@@ -140,8 +147,8 @@ export function LoyaltyFees() {
                     {active ? <span className="rounded-full bg-cardano px-2 py-0.5 text-[10px] font-semibold text-cardano-ink">Your rate</span> : null}
                   </span>
                 </th>
-                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}>{single} <span className="text-xs font-normal">ADA</span></td>
-                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}>{batch} <span className="text-xs font-normal">ADA</span></td>
+                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalSingle} final={BigInt(singleLovelace)} discounted={Boolean(healthy && eligible)} /></td>
+                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalBatch} final={BigInt(batchLovelace)} discounted={Boolean(healthy && eligible)} /></td>
               </tr>
             );
           })}
@@ -149,9 +156,19 @@ export function LoyaltyFees() {
       </table>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-4 sm:px-6">
         <p className="max-w-md text-xs leading-relaxed text-muted">Each batch counts once. Pending transactions count after stable confirmation. Discounts apply to future transactions.</p>
-        {session.isConnected && !networkError && summary && !error ? <button type="button" className="btn-ghost shrink-0 px-3 py-2 text-xs" onClick={() => setRevision(value => value + 1)}>Refresh fee history</button> : null}
+        {session.isConnected && !networkError && summary && !error ? <button type="button" className="btn-ghost shrink-0 px-3 py-2 text-xs" onClick={() => refreshWalletBenefits(session)}>Refresh fee history</button> : null}
         {summary?.identityVerified && !networkError && !error ? <span className="sr-only">Wallet ownership verified</span> : null}
       </div>
     </section>
   );
+}
+
+function TierPrice({ original, final, discounted }: { original: bigint; final: bigint; discounted: boolean }) {
+  const ada = (value: bigint) => String(Number(value) / 1_000_000);
+  const deduction = original - final;
+  if (!discounted || deduction <= 0n) return <>{ada(original)} <span className="text-xs font-normal">ADA</span></>;
+  return <span className="inline-flex max-w-full flex-col items-start gap-1" aria-label={`Original ${ada(original)} ADA, holder discount ${ada(deduction)} ADA, final ${ada(final)} ADA`}>
+    <span aria-hidden="true" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[11px] font-normal leading-tight"><s className="text-muted">{ada(original)} ADA</s><span className="whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-400">−{ada(deduction)} ADA</span></span>
+    <span aria-hidden="true" className="whitespace-nowrap font-semibold text-foreground">{ada(final)} <span className="text-xs font-normal">ADA</span></span>
+  </span>;
 }

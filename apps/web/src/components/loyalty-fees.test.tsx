@@ -49,3 +49,29 @@ it.each([
   }
   expect(screen.getByText(reduction ? `${reduction}% lower fees` : "Base rate")).toBeInTheDocument();
 });
+
+
+it.each([1, 2])("shows original, applied deduction and final prices for %i eligible categories", async categories => {
+  const ids = ["bad-fox-3d", "synthetic-second"].slice(0, categories);
+  mocks.summary.mockResolvedValue({ ...summary, identityVerified: true, holderEligibility: "eligible", holderCategories: ids, tiers: BASE_FEE_TIERS.map(row => ({ ...row, singleLovelace: String(Math.max(0, Number(row.singleLovelace) - categories * 1_000_000)), batchLovelace: String(Math.max(0, Number(row.batchLovelace) - categories * 5_000_000)) })) });
+  render(view()); await screen.findByText("Your rate");
+  expect(screen.getByLabelText(`Original 5 ADA, holder discount ${categories} ADA, final ${5-categories} ADA`)).toBeInTheDocument();
+  expect(screen.getByLabelText(`Original 25 ADA, holder discount ${categories*5} ADA, final ${25-categories*5} ADA`)).toBeInTheDocument();
+  if (categories === 2) expect(screen.getByLabelText("Original 2 ADA, holder discount 2 ADA, final 0 ADA")).toBeInTheDocument();
+});
+it.each(["suspended", "unverified", "opted-out"])("never advertises green deductions for %s eligibility", async state => {
+  mocks.summary.mockResolvedValue({ ...summary, health: state === "suspended" ? "suspended" : "healthy", identityVerified: state !== "unverified", holderEligibility: state, holderCategories: [] });
+  const { container } = render(view()); await screen.findByRole("table"); await waitFor(() => expect(mocks.summary).toHaveBeenCalled());
+  expect(container.querySelector("s")).not.toBeInTheDocument(); expect(screen.queryByLabelText(/holder discount/)).not.toBeInTheDocument();
+});
+
+it("explicit base fees also opt out of existing holder hints without changing earned progress", async () => {
+  const { saveHolderHints, holderWalletFields, clearHolderBenefits } = await import("@/lib/holder-benefits");
+  const wallet = { address: "addr1-base-holder", stakeAddress: null, networkId: 1 } as import("./wallet-session").WalletSession;
+  clearHolderBenefits(); saveHolderHints(wallet, [{ outRef: { txHash: "aa".repeat(32), index: 0 }, unit: "bb".repeat(28) + "01" }]);
+  mocks.summary.mockRejectedValueOnce(new Error("Your fee identity proof expired.")); render(view(wallet.address));
+  fireEvent.click(await screen.findByRole("button", { name: "Use base fees (5 / 25 ADA)" })); await screen.findByRole("progressbar");
+  expect(holderWalletFields(wallet)).toEqual({ holderOptOut: true });
+  expect(mocks.summary).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), body: expect.objectContaining({ sessionToken: undefined, wallet: expect.objectContaining({ holderOptOut: true }) }) });
+  clearHolderBenefits();
+});

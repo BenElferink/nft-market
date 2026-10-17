@@ -59,7 +59,9 @@ The connected wallet discovers candidate UTxOs on demand through CIP-30. It
 reuses local data, applies byte/count limits and uses filtering/pagination only
 where supported. It sends at most one candidate and one backup per category,
 with a total limit of four outref/unit hints. Hints are short-lived (60 seconds
-for display discovery) and discarded when wallet/network context changes.
+for display discovery) and discarded when wallet/network context changes. Summary
+and quote requests coalesce discovery with a 10-second deadline. Failed discovery
+requires retry or explicit opt-out; it cannot silently erase a selected benefit.
 Balances, addresses, references and decoded CBOR are untrusted inputs.
 
 The private authorizer authenticates the canonical history checkpoint and acquires
@@ -169,9 +171,9 @@ neither deployment state nor mainnet readiness.
 
 `/discounts` is connected-wallet-only, linked beside Favorites and from transaction
 review. It takes no wallet-address parameter and is excluded from indexing.
-The compact four-tier table shows personalized prices, an applied-benefit label,
-rounded progress and separate confirmed/pending counts. Prices are not duplicated
-in cards. At the final transaction tier the page shows the lowest unlocked tier.
+The compact four-tier table shows original loyalty prices, green applied holder
+deductions and final personalized fees, with an applied-benefit label, rounded
+progress and separate confirmed/pending counts. Prices are not duplicated in cards. At the final transaction tier the page shows the lowest unlocked tier.
 
 An understated Bad Fox 3D section offers verification, View collection and
 **Buy lowest on Aggro**. Artwork uses verified collection metadata and existing
@@ -187,7 +189,11 @@ Loading, disconnected, unsupported-proof, proof failure, unavailable indexing,
 expired evidence, maximum tier and sold-out states are explicit. Users can retry
 verification or explicitly continue without collection benefits at their loyalty
 rate. Wallet/network changes cancel stale work and discard quotes/summaries.
-Confirmed wallet actions invalidate ownership presentation. Keyboard focus,
+Submitted body hashes are observed until ledger confirmation before bounded
+rediscovery; provider acceptance alone cannot unlock a first-acquisition benefit.
+Discovery opens no signing prompt, and explicit holder verification reuses valid
+server proof receipts. Wallet changes cancel observers and stale discovery.
+Secondary holder explanations live in expandable help. Keyboard focus,
 responsive layouts, themes and reduced motion are part of this flow.
 
 ## Operator activation and recovery

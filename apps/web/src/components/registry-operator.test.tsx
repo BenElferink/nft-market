@@ -10,15 +10,15 @@ vi.mock("@/lib/site", () => ({ pageMetadata: vi.fn(async () => ({ title: "Regist
 
 import { rememberPending } from "@/lib/pending-transaction";
 import { RegistryOperator } from "./registry-operator";
-import { MockWalletSession } from "./wallet-session";
+import { MockWalletSession, type WalletSession } from "./wallet-session";
 import RegistryPage from "@/app/operator/registry/page";
 
 const policy = "a".repeat(56), secondPolicy = "b".repeat(56), hash = "1".repeat(64), metadata = "c".repeat(64);
 function validation(serviceLovelace = "0"): Validation {
   return { bodyHash: hash, expiresAtSlot: "400", requiredKeys: ["a".repeat(56)], confirmation: { serviceLovelace, sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } };
 }
-function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />) {
-  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry}>{content}</MockWalletSession>;
+function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />, discoverHolderHints?: WalletSession["discoverHolderHints"]) {
+  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry} discoverHolderHints={discoverHolderHints}>{content}</MockWalletSession>;
 }
 function choose(action: string) { fireEvent.change(screen.getByLabelText("Operation"), { target: { value: action } }); }
 function fill(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
@@ -156,4 +156,16 @@ it("requires a fresh review before signing an expired holder-aware registry quot
  render(view(SERVICE_ADDRESS,submit));choose("update");fill("Collection policy",policy);fill("Royalty basis points","500");fill("Metadata hash (32 bytes)",metadata);build();
  await screen.findByRole("heading",{name:"Review update"});expect(screen.getByText(/Holder benefits applied/)).toHaveTextContent("bad-fox-3d");
  fireEvent.click(screen.getByRole("button",{name:"Review in wallet and submit"}));expect(await screen.findByRole("alert")).toHaveTextContent("quote expired");expect(submit).not.toHaveBeenCalled();expect(screen.queryByRole("heading",{name:"Review update"})).not.toBeInTheDocument();
+});
+
+it.each(["retry", "opt-out"])("recovers a generic wallet discovery failure through explicit %s", async recovery => {
+  const { clearHolderBenefits } = await import("@/lib/holder-benefits"); clearHolderBenefits();
+  const discover = vi.fn().mockRejectedValueOnce(new Error("Wallet response unavailable")).mockResolvedValue([]);
+  render(view(SERVICE_ADDRESS, undefined, <RegistryOperator />, discover)); choose("update"); fill("Collection policy", policy); fill("Royalty basis points", "500"); fill("Metadata hash (32 bytes)", metadata); build();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't verify holdings. Wallet response unavailable"); expect(mocks.quote).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: recovery === "retry" ? "Retry holder discovery" : "Continue at loyalty fee without holder benefit" })); build();
+  await screen.findByRole("heading", { name: "Review update" });
+  expect(discover).toHaveBeenCalledTimes(recovery === "retry" ? 2 : 1);
+  if (recovery === "opt-out") expect(mocks.quote).toHaveBeenCalledWith({ body: expect.objectContaining({ wallet: expect.objectContaining({ holderOptOut: true }) }) });
+  clearHolderBenefits();
 });

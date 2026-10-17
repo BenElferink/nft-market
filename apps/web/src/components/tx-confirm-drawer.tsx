@@ -70,10 +70,10 @@ export function TxConfirmDrawer({
     if (intent && entry.kind === "market" && sameIntentAction((entry.request as { intent?: TxIntent }).intent, intent)) {
       toast.ok(`Transaction confirmed (${entry.hash}).`);
       hideIntentListings(intent);
-      refreshWalletBenefits();
+      refreshWalletBenefits(session);
       onClose();
     } else setError("Previous transaction confirmed. Review this action again.");
-  }, [intent, toast, onClose]);
+  }, [intent, toast, onClose, session]);
 
   const confirm = useCallback(async () => {
     if (!reviewed || attempt.current || networkError || tradingError) return;
@@ -101,7 +101,6 @@ export function TxConfirmDrawer({
       setPending(null);
       toast.ok(result.message);
       hideIntentListings(reviewed);
-      refreshWalletBenefits();
       onClose();
     } catch (cause) {
       if (cause instanceof ExpiredSubmissionError) setPending(null);
@@ -166,7 +165,7 @@ export function TxConfirmDrawer({
               {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
-          {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);fee.refresh();}}>Refresh service fee and review again</button> : null}
+          {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}>Refresh service fee and review again</button> : null}
           {quoteError ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
           <button
             type="button"

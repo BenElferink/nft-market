@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { Address, Assets, Data, KeyHash, Time, Transaction, TransactionHash, mainnet } from "@evolution-sdk/evolution";
+import { Address, Assets, Data, KeyHash, Mint, Time, Transaction, TransactionBody, TransactionHash, mainnet } from "@evolution-sdk/evolution";
 import type { PublicUTxO, ContractRelease } from "@aggro/api";
 import type { Offer, TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import { approvedReleases } from "./approved-release.ts";
 import holderReleases from "../test-fixtures/holder-releases.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import { buildUnsignedRegistryTx } from "./registry-build.ts";
-import { buildUnsignedTx } from "./build-tx.ts";
+import { buildUnsignedTx, finishTransaction } from "./build-tx.ts";
 import { applyFeeQuote, type FeeQuote, type HolderEvidence } from "./fees.ts";
 import { bidDatum, registryDatum } from "./plutus-data.ts";
 import { acceptOfferIntent, listIntent, offerIntent, rejectOfferIntent } from "./intents.ts";
@@ -26,10 +26,11 @@ function fixture(categories: number, cost = protocol.coinsPerUtxoByte, collatera
   const now = BigInt(Date.now()), slot = Time.unixTimeToSlot(now, mainnet.slotConfig);
   const quote: FeeQuote = { id: "synthetic-quote", programId: "synthetic", network: "mainnet", releaseId: holderReleases.mainnet.id, changeAddress: payer, action: "offer", assetCount: 1, confirmedCount: 300, tier: 3, serviceLovelace: (2_000_000n - BigInt(categories) * 1_000_000n).toString(), baseServiceLovelace: "2000000", holderDiscountLovelace: (BigInt(categories) * 1_000_000n).toString(), holderCategories: evidence.map(item => item.categoryId), holderEvidence: evidence, benefitsConfigVersion: "synthetic-v1", verificationPoint: { slot: slot.toString(), hash: "00".repeat(32) }, feeAuthorizationKeyHash: holderReleases.mainnet.feeAuthorizationKeyHash, expiresAt: new Date(Number(now + 300_000n)).toISOString(), expiresAtSlot: (slot + 300n).toString(), identityVerified: true };
   const api = { chainContext: async () => ({ network: "mainnet", slot: slot.toString(), blockSlot: slot.toString(), unixTimeMs: now.toString() }), protocol: async () => ({ ...protocol, coinsPerUtxoByte: cost, collateralPercentage }), evaluate: async (input: { body: { cbor: string } }) => Transaction.fromCBORHex(input.body.cbor).body.inputs.flatMap((ref, index) => ["99".repeat(32), "88".repeat(32)].includes(TransactionHash.toHex(ref.transactionId)) ? [{ tag: "spend", index, memory: "1000", cpu: "5000" }] : []), utxos: async (input: { body: { addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)) };
-  const build = () => buildUnsignedTx({ intent: applyFeeQuote(offerIntent("50000000", { kind: "collection", policyId: "77".repeat(28) }, { quantity: "1" }), quote), wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client: makePublicChainClient(api as unknown as PublicAPI, "mainnet") });
-  const buildRegistry = () => buildUnsignedRegistryTx({ operation: { action: "update", policyId: "77".repeat(28), royaltyBps: 0n, metadataHash: "01".repeat(32) }, feeQuote: { ...quote, action: "update" }, wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client: makePublicChainClient(api as unknown as PublicAPI, "mainnet") });
-  const buildIntent = (intent: TxIntent) => buildUnsignedTx({ intent: applyFeeQuote(intent, { ...quote, action: intent.build!.action }), wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client: makePublicChainClient(api as unknown as PublicAPI, "mainnet") });
-  return { rows, evidence, quote, build, buildRegistry, buildIntent };
+  const client = makePublicChainClient(api as unknown as PublicAPI, "mainnet");
+  const build = () => buildUnsignedTx({ intent: applyFeeQuote(offerIntent("50000000", { kind: "collection", policyId: "77".repeat(28) }, { quantity: "1" }), quote), wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client });
+  const buildRegistry = () => buildUnsignedRegistryTx({ operation: { action: "update", policyId: "77".repeat(28), royaltyBps: 0n, metadataHash: "01".repeat(32) }, feeQuote: { ...quote, action: "update" }, wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client });
+  const buildIntent = (intent: TxIntent) => buildUnsignedTx({ intent: applyFeeQuote(intent, { ...quote, action: intent.build!.action }), wallet: { changeAddress: payer, addresses: [payer, holder] }, network: "mainnet", client });
+  return { rows, evidence, quote, client, build, buildRegistry, buildIntent };
 }
 
 describe("holder quote construction with the real fee estimator", () => {
@@ -121,6 +122,18 @@ describe("holder quote construction with the real fee estimator", () => {
   it("rejects fallback collateral below the final network fee's protocol percentage", async () => {
     const f = fixture(1, protocol.coinsPerUtxoByte, 5000); f.rows[1]!.lovelace = "500000000"; f.rows[0]!.lovelace = "1000000";
     await expect(f.buildRegistry()).rejects.toThrow(/collateral.*actual fee/);
+  });
+  it.each([1n, -1n])("rejects a finished body that mints or burns the proof NFT (%s)", async quantity => {
+    const f = fixture(1), original = Transaction.fromCBORHex((await f.build()).cbor), proof = f.evidence[0]!;
+    const mint = Mint.fromCBORHex(`a1581c${proof.policyId}a14101${quantity === 1n ? "01" : "20"}`);
+    const altered = new Transaction.Transaction({ ...original, body: new TransactionBody.TransactionBody({ ...original.body, mint }) });
+    // Inject an adversarial finished body after balancing, exercising the final
+    // retention guard independently from coin-selection and ledger conservation.
+    const selected = {
+      addSigner() { return this; }, readFrom() { return this; }, setValidity() { return this; },
+      getPrograms() { return []; }, async build() { return { toTransaction: async () => altered }; },
+    };
+    await expect(finishTransaction(f.client, selected as unknown as Parameters<typeof finishTransaction>[1], { changeAddress: payer, addresses: [payer, holder], feeQuote: f.quote }, [])).rejects.toThrow(/cannot be minted/);
   });
   it("rejects one ADA when current protocol minimum requires more; never pads the quote", async () => {
     await expect(fixture(1, "10000").build()).rejects.toThrow(/minimum|UTxO/i);

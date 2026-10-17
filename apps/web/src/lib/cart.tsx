@@ -376,7 +376,7 @@ function CartDrawer({
           <FeeBreakdown intent={reviewed} collapsible={false} combine />
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);fee.refresh();}}>Refresh service fee and review again</button> : null}
+          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}>Refresh service fee and review again</button> : null}
           {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
           {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
           {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
@@ -412,7 +412,6 @@ function CartDrawer({
                     setSubmitError(result.message);
                     return;
                   }
-                  if (result.status === "ok") refreshWalletBenefits();
                   toast.ok(result.message);
                   hideIntentListings(reviewed);
                   cart.clear();

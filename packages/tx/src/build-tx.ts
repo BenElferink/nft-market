@@ -426,7 +426,7 @@ export async function finishTransaction(
   for (const item of evidence) {
     const matches = (input: { transactionId: TransactionHash.TransactionHash; index: bigint }) => TransactionHash.toHex(input.transactionId) === item.outRef.txHash && Number(input.index) === item.outRef.index;
     const spent = tx.body.inputs.some(matches), referenced = tx.body.referenceInputs?.some(matches) ?? false;
-    if (spent === referenced || tx.body.collateralInputs?.some(matches) || !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === item.holderPaymentKey) || (tx.body.mint && Mint.getByHex(tx.body.mint, item.policyId, item.unit.slice(56)) !== 0n)) fail("Holder evidence requires its holder signer and cannot be minted, collateral or both a reference and spend.");
+    if (spent === referenced || tx.body.collateralInputs?.some(matches) || !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === item.holderPaymentKey) || (tx.body.mint && (Mint.getByHex(tx.body.mint, item.policyId, item.unit.slice(56)) ?? 0n) !== 0n)) fail("Holder evidence requires its holder signer and cannot be minted, collateral or both a reference and spend.");
     if (spent) {
       const carrying = tx.body.outputs.filter(output => Assets.getByUnit(output.assets, item.unit) > 0n);
       if (carrying.length !== 1 || Assets.getByUnit(carrying[0]!.assets, item.unit) !== 1n || Address.toBech32(carrying[0]!.address) !== wallet.changeAddress || carrying[0]!.datumOption || carrying[0]!.scriptRef) fail("Spent holder NFT must return unchanged to ordinary active wallet change.");

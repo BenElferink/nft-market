@@ -43,6 +43,8 @@ test.describe("connected holder benefits (local actual-app fixture)", () => {
     await page.getByRole("button", { name: "Verify holder benefit" }).click();
     await expect(page.getByTestId("holder-benefits").getByText("Applied", { exact: true })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "0–99" })).toContainText("4 ADA");
+    await expect(page.getByLabel("Original 5 ADA, holder discount 1 ADA, final 4 ADA", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Original 25 ADA, holder discount 5 ADA, final 20 ADA", { exact: true })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "300+" })).toContainText("1 ADA");
   });
   test("sold out, self listings and stale quotes never choose a replacement", async ({ page, request }) => {
