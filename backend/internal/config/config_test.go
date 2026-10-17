@@ -165,64 +165,63 @@ func TestHistorySourceIsPrivateAndExplicit(t *testing.T) {
 	}
 }
 
-func TestPreviewOriginsExtendOnlyExactCORSOrigins(t *testing.T) {
+func TestFixedPreviewOriginRuleAndRetiredEnv(t *testing.T) {
 	cleanEnv(t)
-	for _, raw := range []string{"", "[]", `["https://qa.vercel.app","https://qa.example:8443"]`} {
+	for _, raw := range []string{"", `[]`, `["https://unrelated.example"]`, `not JSON`} {
 		t.Setenv("STOREFRONT_PREVIEW_ORIGINS", raw)
 		c, err := Load()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("retired environment setting affected Load: %v", err)
 		}
-		if c.Public.StorefrontOrigin != "https://aggro.pro" || c.Public.Release != nil || c.Public.TradingAvailable || !c.AllowedOrigins["https://aggro.pro"] {
-			t.Fatal("preview configuration changed canonical or trading configuration")
+		if c.Public.StorefrontOrigin != "https://aggro.pro" || c.Public.Release != nil || c.Public.TradingAvailable {
+			t.Fatal("preview rule changed canonical or trading configuration")
 		}
-		if c.AllowedOrigins["https://qa.vercel.app"] != strings.Contains(raw, "qa.vercel.app") {
-			t.Fatal("preview allowlist not applied")
+		for _, origin := range []string{
+			"https://aggro.pro",
+			"https://nft-market-git-codex-ipfs-media-delivery-yulegent.vercel.app",
+			"https://nft-market-89xtqjsko-yulegent.vercel.app",
+			"https://nft-market-git-codex-storefront-experience-yulegent.vercel.app",
+			"https://nft-market-main-yulegent.vercel.app",
+			"https://nft-market-fix--123-yulegent.vercel.app",
+			"https://nft-market-" + strings.Repeat("a", 43) + "-yulegent.vercel.app",
+		} {
+			if !c.AllowsOrigin(origin) {
+				t.Fatalf("expected origin admitted: %q", origin)
+			}
 		}
-		if c.AllowedOrigins["https://qa.vercel.app.evil.example"] || c.AllowedOrigins["https://unlisted.vercel.app"] {
-			t.Fatal("preview origin matched nonexact origin")
+		if c.AllowsOrigin("https://unrelated.example") || c.AllowedOrigins["https://nft-market-main-yulegent.vercel.app"] {
+			t.Fatal("retired environment setting extended exact allowlist")
 		}
-		public, _ := json.Marshal(c.Public)
-		if strings.Contains(string(public), "qa.vercel.app") {
-			t.Fatal("preview allowlist leaked into public configuration")
+		public, err := json.Marshal(c.Public)
+		if err != nil || strings.Contains(string(public), "vercel.app") || strings.Contains(string(public), "unrelated.example") {
+			t.Fatal("preview origin leaked into public configuration")
 		}
 	}
-	origins := make([]string, 8)
-	for i := range origins {
-		origins[i] = "https://preview" + string(rune('a'+i)) + ".example"
-	}
-	data, _ := json.Marshal(origins)
-	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(data))
-	if _, err := Load(); err != nil {
-		t.Fatalf("eight origins rejected: %v", err)
-	}
-	origins = append(origins, "https://ninth.example")
-	data, _ = json.Marshal(origins)
-	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(data))
-	if _, err := Load(); err == nil {
-		t.Fatal("nine origins accepted")
+	t.Setenv("ALLOW_LOCALHOST", "true")
+	c, err := Load()
+	if err != nil || !c.AllowsOrigin("http://localhost:3000") || !c.AllowsOrigin("http://127.0.0.1:3000") {
+		t.Fatal("explicit localhost origins unavailable")
 	}
 }
 
-func TestPreviewOriginsRejectUnsafeOrMalformedConfiguration(t *testing.T) {
-	for _, raw := range []string{`null`, `{}`, `"https://qa.example"`, `[1]`, `["https://qa.example"] trailing`, `["https://qa.example","https://qa.example"]`, strings.Repeat(" ", 4097) + `[]`} {
-		t.Run(raw[:min(len(raw), 80)], func(t *testing.T) {
-			cleanEnv(t)
-			t.Setenv("STOREFRONT_PREVIEW_ORIGINS", raw)
-			if _, err := Load(); err == nil {
-				t.Fatal("malformed preview configuration accepted")
-			}
-		})
-	}
-	for _, origin := range []string{"*", "https://*.vercel.app", "http://qa.example", "https://user:pass@qa.example", "https://qa.example/", "https://qa.example/path", "https://qa.example?", "https://qa.example?q=x", "https://qa.example#", "https://qa.example#x", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::1]", "https://[qa.example]", "https://QA.example", "https://qa.example:443", "https://qa.example:0443", "https://qa.example:08443", "https://0x7f.0x0.0x0.0x1", "https://8.8.8.8", "https://[2606:4700:4700::1111]", "https://[::ffff:127.0.0.1]", "https://127.1", "https://2130706433", "https://0x7f.1", "https://internal", "https://qa.local", "https://qa.localhost", "https://qa.internal", "https://bad_host.example", "https://-bad.example", "https://qa.example.", "https://qa.example:", "https://qa.example:0", "https://qa.example:65536", "https://qa.example:bad", "https://qa.example\\evil", " https://qa.example", "https://qa.example\n"} {
-		t.Run(origin, func(t *testing.T) {
-			cleanEnv(t)
-			raw, _ := json.Marshal([]string{origin})
-			t.Setenv("STOREFRONT_PREVIEW_ORIGINS", string(raw))
-			if _, err := Load(); err == nil {
-				t.Fatal("unsafe preview origin accepted")
-			}
-		})
+func TestFixedPreviewOriginRuleRejectsMalformedAndLookalikes(t *testing.T) {
+	c := Config{AllowedOrigins: map[string]bool{"https://aggro.pro": true}}
+	valid := "https://nft-market-main-yulegent.vercel.app"
+	for _, origin := range []string{
+		"", "null", "*", "https://unrelated.example", "https://nft-market--yulegent.vercel.app",
+		"https://nft-market--main-yulegent.vercel.app", "https://nft-market-main--yulegent.vercel.app",
+		"https://nft-market-" + strings.Repeat("a", 44) + "-yulegent.vercel.app",
+		"https://nft-market-main-yulegent.vercel.app.evil.example", "https://x.nft-market-main-yulegent.vercel.app",
+		"https://evil-nft-market-main-yulegent.vercel.app", "https://nft-market-main-yulegent.evil-vercel.app",
+		"https://nft-market-main-yulegent.vercel.app.", "https://nft-market-main-yulegent.vercel.app:443",
+		"http://nft-market-main-yulegent.vercel.app", "HTTPS://nft-market-main-yulegent.vercel.app",
+		"https://NFT-MARKET-main-yulegent.vercel.app", "https://nft-market-maïn-yulegent.vercel.app",
+		"https://user@" + strings.TrimPrefix(valid, "https://"), valid + "/", valid + "/path",
+		valid + "?query=1", valid + "#fragment", valid + " ", " " + valid, valid + "\n", valid + "\\evil",
+	} {
+		if c.AllowsOrigin(origin) {
+			t.Errorf("malformed or unrelated origin admitted: %q", origin)
+		}
 	}
 }
 

@@ -43,7 +43,7 @@ backend settings or delivery descriptors. Remove retired `MEDIA_GATEWAYS`,
 `MEDIA_DELIVERY_PROVIDER`, `MEDIA_DELIVERY_ORIGIN`, `MEDIA_DELIVERY_KEY_ID` and
 `MEDIA_DELIVERY_SIGNING_KEY` entries from operator env files. The secret loader
 rejects them as unsupported; old runtime environment entries do not activate a
-processor. Exact preview-origin CORS remains a separate API setting described in
+processor. The fixed NFT preview-origin policy is described in
 [GKE operations](gke.md).
 
 The simplified storefront is compatible with the previous API's original media

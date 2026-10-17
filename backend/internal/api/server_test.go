@@ -446,46 +446,114 @@ func TestCatalogReadsKeepMetadataPendingListingsAndStableDeskPages(t *testing.T)
 	}
 }
 
-func TestCORSConfiguredPreviewOriginsPreserveCanonicalAndRejectOtherDeployments(t *testing.T) {
+func TestCORSFixedPreviewOriginsPreserveCanonicalAndGateEveryMethod(t *testing.T) {
 	t.Setenv("STOREFRONT_ORIGIN", "https://aggro.pro")
-	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", `["https://reviewed-preview.vercel.app"]`)
+	t.Setenv("CONTRACT_RELEASE_FILE", "")
+	t.Setenv("NETWORK", "mainnet")
+	t.Setenv("STOREFRONT_PREVIEW_ORIGINS", `["https://unrelated.example"]`)
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Public.StorefrontOrigin != "https://aggro.pro" || cfg.Public.TradingAvailable || cfg.Public.Release != nil {
+		t.Fatal("preview rule changed public storefront identity or trading state")
+	}
 	s := Server{Config: cfg}
-	for _, origin := range []string{"https://aggro.pro", "https://reviewed-preview.vercel.app", "https://unlisted.vercel.app", "https://reviewed-preview.vercel.app.evil.example", "https://evil-reviewed-preview.vercel.app", "https://aggro.pro.evil.example"} {
-		for _, method := range []string{http.MethodGet, http.MethodOptions} {
-			t.Run(origin+method, func(t *testing.T) {
+	for _, c := range []struct {
+		origin  string
+		allowed bool
+	}{
+		{"https://aggro.pro", true},
+		{"https://nft-market-git-codex-ipfs-media-delivery-yulegent.vercel.app", true},
+		{"https://nft-market-89xtqjsko-yulegent.vercel.app", true},
+		{"https://nft-market-git-codex-storefront-experience-yulegent.vercel.app", true},
+		{"https://nft-market-git-main-yulegent.vercel.app", true},
+		{"https://nft-market-git-fix-123-yulegent.vercel.app", true},
+		{"https://nft-market-a1b2c3-yulegent.vercel.app", true},
+		{"https://unrelated.example", false},
+		{"https://nft-market--yulegent.vercel.app", false},
+		{"https://nft-market-main-yulegent.vercel.app.evil.example", false},
+		{"https://x.nft-market-main-yulegent.vercel.app", false},
+		{"https://nft-market-main-yulegent.vercel.app:443", false},
+		{"https://aggro.pro.evil.example", false},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodOptions, http.MethodPost, http.MethodPut} {
+			t.Run(c.origin+method, func(t *testing.T) {
 				reached := false
-				h := s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true; w.WriteHeader(http.StatusOK) }))
+				h := s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					reached = true
+					if method == http.MethodPost || method == http.MethodPut {
+						// The middleware leaves write authorization to the handler.
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					w.WriteHeader(http.StatusOK)
+				}))
 				r := httptest.NewRequest(method, "https://api.aggro.pro/config", nil)
-				r.Header.Set("Origin", origin)
+				r.Header.Set("Origin", c.origin)
 				if method == http.MethodOptions {
-					r.Header.Set("Access-Control-Request-Method", "GET")
+					r.Header.Set("Access-Control-Request-Method", "POST")
 				}
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, r)
-				allowed := origin == "https://aggro.pro" || origin == "https://reviewed-preview.vercel.app"
-				expected := http.StatusForbidden
-				if allowed {
-					expected = http.StatusOK
+				wantStatus := http.StatusForbidden
+				if c.allowed {
+					wantStatus = http.StatusOK
 					if method == http.MethodOptions {
-						expected = http.StatusNoContent
+						wantStatus = http.StatusNoContent
+					} else if method == http.MethodPost || method == http.MethodPut {
+						wantStatus = http.StatusUnauthorized
 					}
 				}
-				if w.Code != expected || reached != (allowed && method == http.MethodGet) {
-					t.Fatalf("status=%d reached=%v", w.Code, reached)
+				if w.Code != wantStatus || reached != (c.allowed && method != http.MethodOptions) {
+					t.Fatalf("status=%d reached=%v; want status=%d reached=%v", w.Code, reached, wantStatus, c.allowed && method != http.MethodOptions)
 				}
-				if allowed {
-					if w.Header().Get("Access-Control-Allow-Origin") != origin || w.Header().Get("Vary") != "Origin" {
-						t.Fatal("missing exact origin CORS response")
+				if c.allowed {
+					if w.Header().Get("Access-Control-Allow-Origin") != c.origin || w.Header().Get("Vary") != "Origin" {
+						t.Fatal("allowed origin was not reflected with Vary")
 					}
 				} else if w.Header().Get("Access-Control-Allow-Origin") != "" {
-					t.Fatal("unlisted origin received CORS access")
+					t.Fatal("rejected origin received CORS access")
 				}
 				if w.Header().Get("Access-Control-Allow-Credentials") != "" {
 					t.Fatal("credentialed CORS enabled")
+				}
+			})
+		}
+	}
+}
+
+func TestPreviewOriginStillRequiresOwnerProofForProtectedWrites(t *testing.T) {
+	s := Server{Config: config.Config{AllowedOrigins: map[string]bool{"https://aggro.pro": true}}}
+	policyID := strings.Repeat("a", 56)
+	for _, c := range []struct {
+		method, suffix, body string
+		operation            operation
+	}{
+		{http.MethodPost, "/resync", `{}`, s.resync},
+		{http.MethodPut, "", `{"twitter":"owner"}`, s.settings},
+	} {
+		for _, origin := range []string{"https://nft-market-89xtqjsko-yulegent.vercel.app", "https://unrelated.example"} {
+			t.Run(c.method+origin, func(t *testing.T) {
+				path := "https://api.aggro.pro/collections/cardano/" + policyID + c.suffix
+				r := httptest.NewRequest(c.method, path, strings.NewReader(c.body))
+				r.Header.Set("Origin", origin)
+				r.SetPathValue("chain", "cardano")
+				r.SetPathValue("policy", policyID)
+				w := httptest.NewRecorder()
+				s.middleware(s.wrap(c.operation, 0)).ServeHTTP(w, r)
+				wantStatus, wantError := http.StatusUnauthorized, "Owner signature expired. Sign again."
+				if origin == "https://unrelated.example" {
+					wantStatus, wantError = http.StatusForbidden, "Origin is not allowed."
+				}
+				var body struct {
+					Error string `json:"error"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if w.Code != wantStatus || body.Error != wantError {
+					t.Fatalf("status=%d error=%q; want status=%d error=%q", w.Code, body.Error, wantStatus, wantError)
 				}
 			})
 		}
