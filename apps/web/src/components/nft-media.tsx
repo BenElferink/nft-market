@@ -36,57 +36,69 @@ function Poster({ src, className = "" }: { src: string; className?: string }) {
   );
 }
 
-function videoLoadState(video: HTMLVideoElement | null): boolean {
-  return !!video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-}
-
-function PendingVideo({
-  src,
-  name,
-  className,
-  fill,
-  controls,
-  poster,
-}: {
+type PlaybackProps = {
   src: string;
   name: string;
   className: string;
   fill: string;
   controls: boolean;
   poster: string;
-}) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  mediaKind: "audio" | "video";
+};
+
+function NativeMediaAttempt({ src, name, className, fill, controls, poster, mediaKind, onFailure }: PlaybackProps & { onFailure: () => void }) {
+  const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [ready, setReady] = useState(false);
-  const [loadedSrc, setLoadedSrc] = useState(src);
-  if (src !== loadedSrc) {
-    setLoadedSrc(src);
-    setReady(false);
+  const alive = useRef(true);
+  const failed = useRef(false);
+
+  function fail() {
+    if (!alive.current || failed.current) return;
+    failed.current = true;
+    onFailure();
   }
 
   useLayoutEffect(() => {
-    if (videoLoadState(videoRef.current)) setReady(true);
-  }, [src]);
+    alive.current = true;
+    const media = mediaRef.current;
+    if (media?.error) fail();
+    else if (media && media.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setReady(true);
+    return () => { alive.current = false; };
+    // A keyed attempt owns exactly one native request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  const shared = {
+    ref: mediaRef,
+    src,
+    "aria-label": name,
+    controls,
+    preload: "metadata" as const,
+    onLoadedData: () => { if (alive.current && !failed.current) setReady(true); },
+    onError: fail,
+  };
   return (
     <>
-      <video
-        ref={videoRef}
-        src={src}
-        aria-label={name}
-        className={`${fill} bg-background ${className}`}
-        muted={!controls}
-        loop
-        autoPlay={!controls}
-        playsInline
-        controls={controls}
-        poster={poster}
-        preload="metadata"
-        onLoadedData={() => setReady(true)}
-        onError={() => setReady(true)}
-      />
+      {mediaKind === "video" ? <video {...shared} className={`${fill} bg-background ${className}`} muted={!controls} loop autoPlay={!controls} playsInline poster={poster} /> : <audio {...shared} className="w-full" />}
       {ready ? null : <MediaSkeleton />}
     </>
   );
+}
+
+function PlaybackSession(props: PlaybackProps & { onRetry: () => void }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return (
+    <div role="status" aria-label={`${props.name} unavailable`} className={`${props.mediaKind === "audio" ? "relative min-h-14" : "absolute inset-0"} z-[3] flex flex-wrap items-center justify-center gap-2 bg-black/75 p-2 text-xs text-white`}>
+      <span>Media unavailable</span>
+      {props.controls ? <button type="button" onClick={props.onRetry} className="underline">Retry media</button> : null}
+    </div>
+  );
+  return <NativeMediaAttempt {...props} onFailure={() => setFailed(true)} />;
+}
+
+function PendingPlayback(props: PlaybackProps) {
+  const [retry, setRetry] = useState(0);
+  return <PlaybackSession key={JSON.stringify([props.src, props.mediaKind, retry])} {...props} onRetry={() => setRetry(value => value + 1)} />;
 }
 
 function iframeLoadState(frame: HTMLIFrameElement | null): boolean {
@@ -101,28 +113,20 @@ function iframeLoadState(frame: HTMLIFrameElement | null): boolean {
 function PendingIframe({ src, name, className }: { src: string; name: string; className: string }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
-  const [loadedSrc, setLoadedSrc] = useState(src);
-  if (src !== loadedSrc) {
-    setLoadedSrc(src);
-    setReady(false);
-  }
+  const alive = useRef(true);
 
   useLayoutEffect(() => {
+    alive.current = true;
     if (iframeLoadState(frameRef.current)) setReady(true);
-  }, [src]);
+    return () => { alive.current = false; };
+  }, []);
 
   return (
     <>
-      <iframe
-        ref={frameRef}
-        src={src}
-        title={name}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
+      <iframe ref={frameRef} src={src} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer"
         className={`absolute inset-0 h-full w-full border-0 bg-background ${className}`}
-        onLoad={() => setReady(true)}
-        onError={() => setReady(true)}
-      />
+        onLoad={() => { if (alive.current) setReady(true); }}
+        onError={() => { if (alive.current) setReady(true); }} />
       {ready ? null : <MediaSkeleton />}
     </>
   );
@@ -174,7 +178,9 @@ export function NftMedia({
 
   if (mediaKind === "video") {
     return (
-      <PendingVideo
+      <PendingPlayback
+        key={JSON.stringify([image || src, mediaKind])}
+        mediaKind="video"
         src={src}
         name={name}
         className={className}
@@ -192,7 +198,7 @@ export function NftMedia({
         <div className="absolute inset-0 z-[2] bg-black/45" />
         <div className="absolute inset-x-3 bottom-3 z-[2]">
           <p className="mb-2 text-[11px] uppercase tracking-[0.16em] text-white/80">Audio</p>
-          {controls ? <audio src={src} controls preload="metadata" className="w-full" aria-label={name} /> : <KindBadge kind="audio" />}
+          {controls ? <PendingPlayback key={JSON.stringify([image || src, mediaKind])} src={src} name={name} className={className} fill={fill} controls={controls} poster={poster} mediaKind="audio" /> : <KindBadge kind="audio" />}
         </div>
       </div>
     );
@@ -200,7 +206,7 @@ export function NftMedia({
 
   if (mediaKind === "html") {
     if (controls) {
-      return <PendingIframe src={src} name={name} className={className} />;
+      return <PendingIframe key={image || src} src={src} name={name} className={className} />;
     }
     return (
       <div className={`absolute inset-0 ${className}`}>
@@ -217,13 +223,11 @@ export function NftMedia({
       <div className={`absolute inset-0 ${className}`}>
         <Poster src={poster} />
         <div className="absolute inset-0 z-[2] flex items-end bg-gradient-to-t from-black/70 to-transparent p-3">
-          {controls && mediaKind === "unknown" ? (
-            <a
-              href={src}
-              className="badge rounded-full border border-white/20 bg-black/40 px-2.5 text-[11px] uppercase tracking-[0.14em] text-white backdrop-blur"
-            >
-              Open file
-            </a>
+          {controls ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {mediaKind === "model" ? <KindBadge kind="model" /> : null}
+              <a href={src} className="badge rounded-full border border-white/20 bg-black/40 px-2.5 text-[11px] uppercase tracking-[0.14em] text-white backdrop-blur">Open file</a>
+            </div>
           ) : (
             <KindBadge kind={mediaKind} />
           )}

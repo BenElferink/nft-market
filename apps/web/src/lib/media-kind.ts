@@ -17,7 +17,7 @@ export function extensionOf(src: string): string {
 }
 
 export function classifyMedia(src: string | undefined, mime?: string): MediaKind {
-  const type = (mime ?? "").toLowerCase();
+  const type = (mime ?? "").trim().toLowerCase();
   if (type.startsWith("image/")) return "image";
   if (type.startsWith("video/")) return "video";
   if (type.startsWith("audio/")) return "audio";
@@ -30,7 +30,9 @@ export function classifyMedia(src: string | undefined, mime?: string): MediaKind
   if (AUDIO.has(ext)) return "audio";
   if (MODEL.has(ext)) return "model";
   if (HTML.has(ext)) return "html";
-  return src ? "image" : "unknown";
+  // Preserve extensionless artwork when metadata omits MIME, but expose an
+  // explicitly typed unsupported file as a downloadable file.
+  return type ? "unknown" : src ? "image" : "unknown";
 }
 
 export function mediaKindLabel(kind: MediaKind): string {

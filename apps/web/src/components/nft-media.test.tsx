@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { NftMedia } from "./nft-media";
 
-afterEach(cleanup);
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.aggro.pro"); });
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("NftMedia", () => {
   it.each([
@@ -105,10 +106,97 @@ describe("NftMedia", () => {
   it("passes the direct image source and priority into detail media", () => {
     const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
     const { container } = render(<NftMedia seed="asset" name="Art" image={`ipfs://${cid}`} sizes="50vw" priority controls />);
-    expect(container.querySelector("img")).toHaveAttribute("src", `https://gateway.pinata.cloud/ipfs/${cid}`);
+    expect(container.querySelector("img")).toHaveAttribute("src", `https://api.aggro.pro/ipfs/${cid}`);
     expect(container.querySelector("img")).toHaveAttribute("sizes", "50vw");
     expect(container.querySelector("img")).toHaveAttribute("loading", "eager");
     expect(container.querySelector("img")).toHaveAttribute("fetchpriority", "high");
     expect(container.querySelector("img")).not.toHaveAttribute("srcset");
+  });
+});
+
+const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+const apiMedia = `https://api.aggro.pro/ipfs/${mediaCid}`;
+
+describe("NftMedia API delivery", () => {
+  it.each(["audio", "video"] as const)("uses one API source for %s and retries it only after explicit action", kind => {
+    const { container, getByRole, queryByRole, rerender } = render(<NftMedia seed="u" name="Playback" image={`ipfs://${mediaCid}/media?filename=Art%20One`} mime={`${kind}/mp4`} controls />);
+    const primary = container.querySelector(kind)!;
+    expect(primary).toHaveAttribute("src", `${apiMedia}/media?filename=Art%20One`);
+    expect(primary).toHaveAttribute("preload", "metadata");
+    expect(primary).not.toHaveAttribute("crossorigin");
+    expect(primary.getAttribute("src")).not.toMatch(/pinata|token/i);
+    fireEvent.loadedData(primary);
+    fireEvent.error(primary);
+    expect(container.querySelector(kind)).toBeNull();
+    expect(getByRole("status", { name: "Playback unavailable" })).toBeInTheDocument();
+    fireEvent.click(getByRole("button", { name: "Retry media" }));
+    const retried = container.querySelector(kind)!;
+    expect(retried).not.toBe(primary);
+    expect(retried).toHaveAttribute("src", `${apiMedia}/media?filename=Art%20One`);
+    fireEvent.error(primary); fireEvent.loadedData(primary);
+    expect(container.querySelector(kind)).toBe(retried);
+    expect(queryByRole("status")).toBeNull();
+    rerender(<NftMedia seed="u" name="New playback" image="/replacement.mp4" mime={`${kind}/mp4`} controls />);
+    fireEvent.error(retried); fireEvent.loadedData(retried);
+    expect(container.querySelector(kind)).toHaveAttribute("src", "/replacement.mp4");
+    fireEvent.error(container.querySelector(kind)!);
+    expect(getByRole("status", { name: "New playback unavailable" })).toBeInTheDocument();
+  });
+
+  it("recognizes cached video data during mount", () => {
+    const ready = vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(HTMLMediaElement.HAVE_CURRENT_DATA);
+    try {
+      const { container } = render(<NftMedia seed="u" name="Cached clip" image="/cached.mp4" controls />);
+      expect(container.querySelector("video")).toHaveAttribute("src", "/cached.mp4");
+      expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    } finally { ready.mockRestore(); }
+  });
+
+  it("keeps a pending API video native until ready and clears pending state after terminal error", () => {
+    const { container, getByRole } = render(<NftMedia seed="u" name="Clip" image={`ipfs://${mediaCid}`} mime="video/mp4" controls />);
+    const primary = container.querySelector("video")!;
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
+    fireEvent.loadedData(primary);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    fireEvent.error(primary);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+    fireEvent.click(getByRole("button", { name: "Retry media" }));
+    fireEvent.loadedData(primary);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
+    fireEvent.loadedData(container.querySelector("video")!);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+  });
+
+  it("renders one isolated HTML API frame without client gateway controls", () => {
+    const { container, queryByRole, rerender } = render(<NftMedia seed="u" name="HTML" image={`ipfs://${mediaCid}/index.html?filename=Art%20One`} mime="text/html" controls />);
+    const primary = container.querySelector("iframe")!;
+    expect(primary).toHaveAttribute("src", `${apiMedia}/index.html?filename=Art%20One`);
+    expect(primary).toHaveAttribute("sandbox", "allow-scripts");
+    expect(primary).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(queryByRole("button")).toBeNull();
+    fireEvent.error(primary);
+    expect(container.querySelector("iframe")).toBe(primary);
+    rerender(<NftMedia seed="u" name="New HTML" image={`ipfs://${mediaCid}/new.html`} mime="text/html" controls />);
+    const replacement = container.querySelector("iframe")!;
+    expect(replacement).not.toBe(primary);
+    expect(replacement).toHaveAttribute("src", `${apiMedia}/new.html`);
+    fireEvent.load(primary);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeInTheDocument();
+    fireEvent.load(replacement);
+    expect(container.querySelector("[data-testid=media-skeleton]")).toBeNull();
+  });
+
+  it.each(["application/octet-stream", "model/gltf-binary"])("gives %s files one API link", mime => {
+    const { getAllByRole, getByRole, rerender } = render(<NftMedia seed="u" name="File" image={`ipfs://${mediaCid}/file.bin?filename=Art%20One`} mime={mime} controls />);
+    expect(getAllByRole("link")).toHaveLength(1);
+    expect(getByRole("link", { name: "Open file" })).toHaveAttribute("href", `${apiMedia}/file.bin?filename=Art%20One`);
+    rerender(<NftMedia seed="u" name="File" image="https://files.example/file.bin" mime={mime} controls />);
+    expect(getByRole("link", { name: "Open file" })).toHaveAttribute("href", "https://files.example/file.bin");
+  });
+
+  it.each(["audio/mpeg", "video/mp4", "text/html"])("never mounts thumbnail players or gateway controls for %s", mime => {
+    const { container, queryByRole } = render(<NftMedia seed="u" name="Thumb" image={`ipfs://${mediaCid}`} mime={mime} />);
+    expect(container.querySelector("audio, video, iframe")).toBeNull();
+    expect(queryByRole("button")).toBeNull();
   });
 });

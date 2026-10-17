@@ -18,6 +18,13 @@ describe("classifyMedia", () => {
     expect(extensionOf("https://a/b/c.mp4?foo=1#x")).toBe("mp4");
   });
 
+  it("uses explicit unsupported MIME for file actions while retaining recognized extensions", () => {
+    expect(classifyMedia("ipfs://Qm/file.bin", "application/octet-stream")).toBe("unknown");
+    expect(classifyMedia("/file.pdf", "application/pdf")).toBe("unknown");
+    expect(classifyMedia("/clip.mp4", "application/octet-stream")).toBe("video");
+    expect(classifyMedia("/art", "  ")).toBe("image");
+  });
+
   it("treats extensionless marketplace art as an image", () => {
     expect(classifyMedia("/api/art/seed?kind=token")).toBe("image");
   });

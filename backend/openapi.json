@@ -4445,6 +4445,145 @@
           }
         }
       }
+    },
+    "/ipfs/{content}": {
+      "get": {
+        "summary": "Stream public IPFS media through private-first gateway fallback",
+        "description": "One browser request. Fixed dedicated gateway first with backend-only PINATA_GATEWAY_TOKEN, public Pinata second without credentials. Failover occurs only before response bytes commit. Interactive content is sandboxed. At most 16 upstream transfers and 64 waiting requests per replica; 600 requests/minute per client IP.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content",
+            "required": true,
+            "description": "CIDv0 or canonical base32 CIDv1 followed by optional slash-separated, percent-encoded filename segments. No encoded separators or traversal.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2305
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "description": "Optional display filename; the only supported query parameter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "description": "Single byte range only. Entire object and response must fit 64 MiB.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Validated partial content",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid CID, encoded path or query"
+          },
+          "403": {
+            "description": "Origin rejected"
+          },
+          "416": {
+            "description": "Malformed or unsupported byte range"
+          },
+          "429": {
+            "description": "Media admission limit; Retry-After supplied"
+          },
+          "502": {
+            "description": "Both gateways unavailable or invalid upstream content"
+          },
+          "503": {
+            "description": "Admission service unavailable"
+          }
+        }
+      },
+      "head": {
+        "summary": "Inspect IPFS media without streaming its body",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "content",
+            "required": true,
+            "description": "CIDv0 or canonical base32 CIDv1 followed by optional slash-separated, percent-encoded filename segments. No encoded separators or traversal.",
+            "schema": {
+              "type": "string",
+              "maxLength": 2305
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "description": "Optional display filename; the only supported query parameter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "description": "Single byte range only. Entire object and response must fit 64 MiB.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed."
+          },
+          "206": {
+            "description": "Validated partial content"
+          },
+          "400": {
+            "description": "Invalid CID, encoded path or query"
+          },
+          "403": {
+            "description": "Origin rejected"
+          },
+          "416": {
+            "description": "Malformed or unsupported byte range"
+          },
+          "429": {
+            "description": "Media admission limit; Retry-After supplied"
+          },
+          "502": {
+            "description": "Both gateways unavailable or invalid upstream content"
+          },
+          "503": {
+            "description": "Admission service unavailable"
+          }
+        }
+      }
     }
   },
   "components": {

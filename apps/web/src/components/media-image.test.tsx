@@ -8,7 +8,7 @@ import { imageLoadState, MediaImage } from "./media-image";
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const source = `ipfs://${cid}/art.png`;
-const direct = `https://gateway.pinata.cloud/ipfs/${cid}/art.png`;
+const direct = `https://api.aggro.pro/ipfs/${cid}/art.png`;
 
 it("distinguishes pending, cached and broken native images", () => {
   expect(imageLoadState(null)).toBe("pending");
@@ -166,4 +166,18 @@ it.each(["ready", "failed"])("hydrates server HTML after an image is %s before h
     await act(async () => root?.unmount());
     container.remove();
   }
+});
+
+
+it("makes one API media request and shows stock on failure without client gateway attempts", () => {
+  const error = vi.fn();
+  render(<MediaImage src={source} alt="API artwork" onError={error} />);
+  const img = screen.getByRole("img");
+  expect(img).toHaveAttribute("src", direct);
+  expect(img).not.toHaveAttribute("crossorigin");
+  expect(img.getAttribute("src")).not.toMatch(/pinata|token|key/i);
+  fireEvent.error(img);
+  expect(screen.getByRole("status").querySelector("img")).toHaveAttribute("src", "/art/token.svg");
+  fireEvent.load(img); fireEvent.error(img);
+  expect(error).toHaveBeenCalledOnce();
 });

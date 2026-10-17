@@ -11,7 +11,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
   const active = files[Math.min(index, Math.max(files.length - 1, 0))];
 
   return (
-    <div className="space-y-3" data-testid="asset-media-gallery">
+    <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">
       <div className="glass overflow-hidden rounded-[1.6rem]" data-testid="asset-media">
         <MediaWell className="bg-card">
           {active ? (

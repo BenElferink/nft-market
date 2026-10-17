@@ -11,7 +11,8 @@ export function contentSecurityPolicy(nonce: string, api: string, development = 
     // still nonce-only. Avoid a style nonce overriding the required attribute rule.
     "style-src 'self' 'unsafe-inline'",
     `connect-src 'self' ${origin.origin}${development ? " ws://localhost:* ws://127.0.0.1:*" : ""}`,
-    "img-src 'self' https: data: blob:", "media-src 'self' https: blob:",
+    `img-src 'self' https: data: blob: ${origin.origin}`, `media-src 'self' https: blob: ${origin.origin}`,
+    `frame-src 'self' ${origin.origin}`,
     "font-src 'self'", "object-src 'none'", "base-uri 'self'",
     "form-action 'self'", "frame-ancestors 'none'",
     ...(development ? [] : ["upgrade-insecure-requests"]),

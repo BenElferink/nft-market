@@ -1,70 +1,116 @@
 # NFT media delivery
 
-NFT images load directly in the browser. IPFS references use the existing public
-Pinata gateway; ordinary HTTPS URLs and private owner uploads keep their original
-source. No new account, payment setup, image optimizer, NFT image bucket, pinning
-node or schema migration is required. Arbitrary Next.js optimization stays disabled.
+Valid IPFS media loads through one public API request:
+`GET /ipfs/{CID}/{encoded path}?filename=...`. The API tries
+`moccasin-impressive-constrictor-229.mypinata.cloud` first, using its backend-only
+Gateway Key, then `gateway.pinata.cloud` without credentials. Ordinary HTTPS,
+Arweave and approved private owner uploads retain their sources. Existing stored
+metadata and API media fields remain compatible; no database migration is needed.
+Arbitrary Next.js optimization stays disabled.
 
-## Browser loading and fallback
+## Browser behavior
 
-Every image has its real `src` in the initial server HTML. Cards, logos and gallery
-thumbnails use native `loading="lazy"`; the main detail image uses `loading="eager"`
-and `fetchPriority="high"`. The browser controls scheduling, connection reuse,
-cache reuse and lazy-loading distance. After hydration, pending images show a
-decorative shimmer until they load or fail. A DOM check skips the overlay for
-already-loaded images. The skeleton never gates requests, and server-rendered
-artwork can appear before hydration or with JavaScript disabled.
+Every image has its API `src` in the initial server HTML. Cards, logos and gallery
+thumbnails use native lazy loading; detail artwork uses eager loading and high
+fetch priority. The browser controls request scheduling and cache reuse. Pending
+images show a decorative skeleton after hydration; already-loaded images remain
+visible. Sources are discoverable with JavaScript disabled. There is no client
+provider queue, gateway switching, probe, background retry or timeout.
 
-There is no JavaScript media queue, media visibility observer, provider cooldown,
-proxy attempt, automatic retry or application deadline. Scrolling and elapsed time
-do not remove an unfinished image's source. Slow successful images may finish
-rather than being replaced after a fixed timeout. This removes application delays;
-it does not reduce original file size or guarantee public gateway performance.
+A failed API image request shows local token, logo or banner artwork. Hydration
+also recovers failures that occurred before handlers attached. Detail views keep
+keyboard-usable Retry media and Open original actions; retry repeats the same
+API URL. Cards and thumbnails contain no nested controls. Source changes and
+retries isolate late events. Failed stock artwork hides without another retry.
 
-A real image error shows the existing local token, logo or banner stock artwork.
-Hydration checks also recover errors that happened before React attached its
-handlers. The fallback has an accessible unavailable status without visible error
-text. Detail views retain keyboard-usable Retry media and Open original actions;
-cards and gallery thumbnails contain no nested controls. Only an explicit retry
-starts another attempt. Source changes and retries have separate sessions, so
-late events cannot affect a replacement image. A failed stock image is hidden
-without recursively retrying or invoking the original error handler again.
+Audio/video use one API URL, native metadata preload and explicit retry after a
+terminal error. Non-image thumbnails remain stock previews with a type badge.
+HTML uses a sandboxed iframe; files and models expose a single API file link.
+HTML scripts/styles/fonts and relative IPFS assets can use the same bounded
+endpoint. The sandbox permits scripts but never same-origin privileges. Proxy
+responses enforce CSP and nosniff, strip cookies and provider headers, and keep
+provider credentials private. Sandboxed HTML's opaque `Origin: null` is admitted
+only for valid GET/HEAD IPFS media; it does not grant access to other API routes.
 
-Known collection latest-mint images are shared directly in desk responses rather
-than looked up again by the card. Missing collection artwork can still request a
-mint image when near the viewport. This metadata lookup is separate from native
-image loading. Existing owner media locks, HTML sandboxing and audio/video preload
-policies remain in place; non-image previews do not start media players.
+The storefront CSP permits images/media from the configured API origin (including
+loopback in development) and frames only from self and that API origin. Existing
+owner media locks and near-viewport mint-metadata lookup remain separate from
+image loading. Known latest-mint artwork continues to flow directly in desk data.
 
-## Configuration and compatibility
+## API bounds and failure behavior
 
-Vercel still needs only its public API URL and network. There are no media-specific
-backend settings or delivery descriptors. Remove retired `MEDIA_GATEWAYS`,
-`MEDIA_DELIVERY_PROVIDER`, `MEDIA_DELIVERY_ORIGIN`, `MEDIA_DELIVERY_KEY_ID` and
-`MEDIA_DELIVERY_SIGNING_KEY` entries from operator env files. The secret loader
-rejects them as unsupported; old runtime environment entries do not activate a
-processor. The fixed NFT preview-origin policy is described in
-[GKE operations](gke.md).
+The route accepts a valid CIDv0 or canonical base32 CIDv1, safe encoded path
+segments and one optional nonempty `filename` query. Arbitrary URLs, gateway
+selection, client tokens, traversal, encoded separators and control characters
+are rejected. The upstream hosts are fixed; redirects are not followed. Browser
+headers, cookies and credentials are not forwarded. Only the dedicated request
+receives `x-pinata-gateway-token`.
 
-The simplified storefront is compatible with the previous API's original media
-fields and ignores extra delivery metadata. Roll out the frontend preview
-independently; use the API-only immutable release procedure for backend cleanup.
-Preserve the current contract release, trading state, indexers and database.
+Each replica permits 16 upstream transfers and 64 waiting requests, with
+context-aware queue cancellation and 600 requests/minute per client IP. The
+existing API request deadline is 25 seconds; private and public attempts have
+8-second and 15-second budgets. The endpoint supports GET/HEAD and a single byte
+range, with a 64 MiB total-object/response limit. It streams with bounded buffers;
+it does not download whole objects into memory or resize images. HEAD responses
+omit unproven zero content lengths reported by upstream gateways; positive
+representation lengths are retained.
+
+Failures before response headers/body commit can advance to public Pinata,
+including 429, 403, network errors, redirects, invalid MIME/length and early body
+failures. A missing Gateway Key skips the private attempt. After streaming starts,
+a truncation or timeout aborts the transfer; bytes from different providers are
+never combined. The browser then handles the failed media request. A syntactically
+valid upstream-unsatisfied range can end in a generic gateway failure; malformed
+or multipart ranges return 416 locally.
+
+Successful responses use `Cache-Control: public, max-age=300` and always vary by
+Origin, allowing browser/intermediary reuse. Errors are generic and not cached.
+Both providers are Pinata; this does not provide independent outage protection or
+guarantee a speed gain. Public gateways and Pinata's free allowance remain best
+effort. Streaming also consumes the existing GKE API's bandwidth and resources.
+
+## Configuration and rollout
+
+Vercel still needs only `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_NETWORK`. Never put
+the Gateway Key in a `NEXT_PUBLIC_` variable, browser URL, repository file or public
+config response. Set optional `PINATA_GATEWAY_TOKEN` in the backend operator env
+file; the Secret loader scopes it only to `public/backend-api`, not indexers or
+migration jobs. Use a Pinata Gateway Key, never an account API JWT.
+
+Under Pinata **Access Controls → Gateway Keys**, create the key on the existing
+free account. Host Origin/IP grants are unnecessary for backend key access and
+must not remain as alternative access paths when key-only delivery is intended.
+Pinata lists free access controls with 10GB monthly bandwidth and 10,000 requests;
+verify [current pricing](https://pinata.cloud/pricing) before account changes. Keep
+the account free: no upgrades, paid overages, automatic pinning or new storage.
+
+Retired `MEDIA_GATEWAYS` and `MEDIA_DELIVERY_*` settings remain unsupported.
+The fixed NFT preview-origin policy is described in [GKE operations](gke.md). Apply the API image
+and its narrowly scoped Secret update before the storefront rollout, preserving
+contract release, trading state, indexers and database. The general Secret loader
+can roll other workloads; use a reviewed API-only rollout for an existing cluster.
+No schema migration or new infrastructure is required.
 
 ## Verification
 
-Test pending skeletons clearing on load/error, cached-image recovery, native
-`src` in SSR, eager detail/lazy thumbnails, images loading with
-JavaScript disabled, slow requests surviving beyond the former deadlines,
-actual errors, stock-art failure, explicit keyboard retry and gallery/source races.
-Check collection/activity/wallet/listing siblings and 320/768/1440 layouts for
-clipping or nested controls. Keep video/HTML security regressions in coverage.
+Cover CID/path/query parity, fixed targets, key confinement, private-first success,
+public failover and both-fail responses; include HEAD/ranges, MIME/HTML sandbox,
+redirects, limits, queued cancellation and post-header truncation. Verify no-Origin
+and allowed-Origin cache headers, opaque HTML media access, and rejected origins
+on other routes. Test Secret scoping and unchanged public config.
 
-Inspect the final Vercel commit and rendered browser behavior. When comparing
-performance, separate page/API latency, image request start and image completion;
-control cache/network/viewport conditions. Native scheduling removes our queue
-but cannot make an unavailable CID or an 11MB original fast. Do not claim CDN
-resizing or a measured speed gain from fixture tests.
+Browser checks cover one API source with no direct Pinata requests or tokens,
+SSR/no-JavaScript delivery, skeletons, cached/prehydration failures, explicit
+keyboard retry, stock failures, gallery/source races, audio/video states and
+HTML/file previews. Check collection/activity/wallet/listing siblings and
+320/768/1440 layouts for clipping and nested controls. A mocked browser response
+does not establish live provider availability or production deployment.
+
+Verify an unpinned CID with only the upstream key header, then verify the deployed
+API's successful bytes and final storefront commit. Measure API latency, media
+request start and completion separately; compare equivalent cache/network/viewport
+conditions. Do not infer performance improvement from fixture tests. Record work
+history and measurements in Linear.
 
 `node scripts/benchmark-media.mjs /path/to/samples.json > /tmp/media.csv` can measure
 sequential direct downloads with discarded bytes. Samples contain an `id` and an

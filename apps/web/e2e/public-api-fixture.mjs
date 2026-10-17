@@ -25,6 +25,8 @@ const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: 
 let failures = [];
 let largeCatalog = false;
 let mediaEnabled = false;
+let mediaFilenameQuery = false;
+let mediaInteractiveIpfs = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
 
@@ -35,8 +37,14 @@ function mediaResponse(value) {
   function decorate(item) {
     if (!item || typeof item !== "object") return;
     if (item.asset?.unit === mediaUnit && item.name === "Alpha" && Array.isArray(item.files)) {
-      item.image = `ipfs://${mediaCid}/one.png`;
+      const query = mediaFilenameQuery ? "?filename=Art%20One.png" : "";
+      item.image = `ipfs://${mediaCid}/one.png${query}`;
       item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
+      if (mediaInteractiveIpfs) {
+        item.files[1] = { src: `ipfs://${mediaCid}/interactive.html`, mime: "text/html", name: "Interactive" };
+        item.files.push({ src: `ipfs://${mediaCid}/model.glb`, mime: "model/gltf-binary", name: "Model" });
+        item.files.push({ src: `ipfs://${mediaCid}/file.bin`, mime: "application/octet-stream", name: "File" });
+      }
     }
     for (const nested of Object.values(item)) decorate(nested);
   }
@@ -131,7 +139,10 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { large: largeCatalog });
     }
     if (path === "/__fixture/media" && req.method === "POST") {
-      mediaEnabled = (await body(req)).enabled === true;
+      const input = await body(req);
+      mediaEnabled = input.enabled === true;
+      mediaFilenameQuery = mediaEnabled && input.filenameQuery === true;
+      mediaInteractiveIpfs = mediaEnabled && input.interactiveIpfs === true;
       return send(res, 200, { enabled: mediaEnabled });
     }
     if (failures.some(prefix => path.startsWith(prefix))) return send(res, 503, { error: "Public API fixture is temporarily unavailable." });
