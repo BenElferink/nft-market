@@ -10,6 +10,7 @@ Registry operations are available at `/operator/registry`; collection settings u
 
 From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
 
-NFT images use native browser loading and local stock artwork after an image
-error. See [media delivery](../../docs/media-delivery.md) for behavior and
-verification. No media-specific service configuration is required.
+NFT images use native browser loading through the public API. The API tries
+private Pinata first, then public Pinata; final failures show local stock artwork. See [media delivery](../../docs/media-delivery.md) for behavior and
+verification. The Gateway Key is configured only in the backend; the storefront
+still needs only its API URL and network.

@@ -1,3 +1,4 @@
+import { browserGatewayUrl } from "@/lib/ipfs-gateway";
 import {
   aggroStockPath,
   parseIpfsReference,
@@ -40,7 +41,7 @@ export function mediaSrc(
       image.startsWith("/") ||
       parseIpfsReference(image))
   ) {
-    return rewriteMediaUrl(image);
+    return parseIpfsReference(image) ? browserGatewayUrl(image) : rewriteMediaUrl(image);
   }
   return artPath(seed, kind);
 }

@@ -1,5 +1,6 @@
-/** Public ipfs.io sunset on 2026-09-21 and now answers 429. */
-const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+import { DEDICATED_IPFS_GATEWAY, PUBLIC_IPFS_GATEWAY, parseIpfsReference } from "./ipfs";
+
+const IPFS_GATEWAY = PUBLIC_IPFS_GATEWAY;
 
 const IPFS_GATEWAY_HOSTS = new Set([
   "ipfs.io",
@@ -8,6 +9,7 @@ const IPFS_GATEWAY_HOSTS = new Set([
   "cloudflare-ipfs.com",
   "w3s.link",
   "gateway.pinata.cloud",
+  new URL(DEDICATED_IPFS_GATEWAY).hostname,
 ]);
 
 /** Flatten CIP-25 chunked strings. */
@@ -27,6 +29,9 @@ function ipfsContentPath(raw: string): string | null {
   try {
     const url = new URL(raw);
     if (!IPFS_GATEWAY_HOSTS.has(url.hostname.toLowerCase())) return null;
+    // The newly supported dedicated host must not launder unsafe references
+    // into public URLs that would become eligible for gateway failover later.
+    if (url.hostname === new URL(DEDICATED_IPFS_GATEWAY).hostname && !parseIpfsReference(raw)) return null;
     const marker = "/ipfs/";
     const idx = url.pathname.toLowerCase().indexOf(marker);
     if (idx < 0) return null;
