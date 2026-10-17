@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -58,10 +59,15 @@ func MediaURL(v any) string {
 	if err != nil || u.User != nil || u.Host == "" || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") {
 		return ""
 	}
-	known := map[string]bool{"ipfs.io": true, "dweb.link": true, "nftstorage.link": true, "cloudflare-ipfs.com": true, "w3s.link": true, "gateway.pinata.cloud": true}
+	known := map[string]bool{"ipfs.io": true, "dweb.link": true, "nftstorage.link": true, "cloudflare-ipfs.com": true, "w3s.link": true, "gateway.pinata.cloud": true, "moccasin-impressive-constrictor-229.mypinata.cloud": true}
+	if strings.EqualFold(u.Hostname(), "moccasin-impressive-constrictor-229.mypinata.cloud") && !safeDedicatedMediaURL(raw, u) {
+		return raw
+	}
 	if known[strings.ToLower(u.Hostname())] {
-		if i := strings.Index(strings.ToLower(u.Path), "/ipfs/"); i >= 0 {
-			content = u.Path[i+6:]
+		// EscapedPath preserves encoded filenames and separators from metadata.
+		path := u.EscapedPath()
+		if i := strings.Index(strings.ToLower(path), "/ipfs/"); i >= 0 {
+			content = path[i+6:]
 			if u.RawQuery != "" {
 				content += "?" + u.RawQuery
 			}
@@ -69,6 +75,43 @@ func MediaURL(v any) string {
 		}
 	}
 	return raw
+}
+
+// Dedicated references retain their original URL when unsafe: normalization
+// must not erase a rejected path's provenance before browser candidate checks.
+// Existing public-gateway compatibility normalization remains permissive.
+func safeDedicatedMediaURL(raw string, u *url.URL) bool {
+	path := u.EscapedPath()
+	if len(raw) > 4096 || !strings.EqualFold(u.Host, u.Hostname()) || strings.Contains(raw, "#") || !strings.HasPrefix(path, "/ipfs/") || len(path) > 2048 {
+		return false
+	}
+	for _, r := range raw {
+		if r <= 32 || r == 127 || r == '\\' {
+			return false
+		}
+	}
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/ipfs/"), "/") {
+		decoded := segment
+		valid := false
+		for i := 0; i < 5; i++ {
+			if decoded == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, "/\\") || strings.ContainsFunc(decoded, unicode.IsControl) {
+				return false
+			}
+			if !strings.Contains(decoded, "%") {
+				valid = true
+				break
+			}
+			next, err := url.PathUnescape(decoded)
+			if err != nil || !utf8.ValidString(next) {
+				return false
+			}
+			decoded = next
+		}
+		if !valid {
+			return false
+		}
+	}
+	return true
 }
 
 func mapOf(v any) store.Document {

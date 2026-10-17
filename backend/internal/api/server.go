@@ -42,6 +42,7 @@ type Server struct {
 	DB         *store.DB
 	Provider   *provider.Client
 	Media      media.Service
+	IPFS       *media.IPFSProxy
 	Config     config.Config
 	Engine     *indexer.Engine
 }
@@ -58,6 +59,11 @@ type operation func(*http.Request) (any, error)
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	ipfs := s.IPFS
+	if ipfs == nil {
+		ipfs = &media.IPFSProxy{Token: s.Config.PinataGatewayToken}
+	}
+	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
 	mux.HandleFunc("GET /health/ready", s.wrap(func(r *http.Request) (any, error) {
 		if err := s.DB.Pool.Ping(r.Context()); err != nil {
@@ -153,16 +159,19 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.EscapedPath(), "/ipfs/") {
+			w.Header().Set("Vary", "Origin")
+		}
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if !s.Config.AllowsOrigin(origin) {
+			if !s.Config.AllowsOrigin(origin) && !sandboxedIPFSRead(r) {
 				respond(w, 403, store.Document{"error": "Origin is not allowed."})
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Upload-Chain, X-Upload-Policy, X-Upload-Kind, X-Upload-Hash, X-Upload-Timestamp, X-Upload-Signature, X-Upload-Key")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Range, X-Upload-Chain, X-Upload-Policy, X-Upload-Kind, X-Upload-Hash, X-Upload-Timestamp, X-Upload-Signature, X-Upload-Key")
 		}
 		if r.Method == "OPTIONS" {
 			w.Header().Set("Access-Control-Max-Age", "600")
