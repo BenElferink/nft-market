@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -165,7 +166,8 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 	intersection := mapOf(r["intersection"])
 	if store.Number(intersection, "slot") != p.Slot || store.String(intersection, "id") != p.Hash {
 		e.discardHistoryProof()
-		return p, errors.New("history point is no longer on the verified chain; isolated replay required")
+		suspensionErr := loyalty.Suspend(ctx, e.DB, e.Provider.Config.Public.Network)
+		return p, errors.Join(errors.New("history point is no longer on the verified chain; isolated replay required"), suspensionErr)
 	}
 	return p, nil
 }
@@ -179,6 +181,20 @@ func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) er
 // Discovery defers only collection aggregation, preserving every block's ordered
 // ledger writes, asset projection and invalidation inside its fenced transaction.
 func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b Block, refreshPolicies map[string]bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	successful, failed := []string{}, []string{}
+	for _, raw := range b.Transactions {
+		if store.String(raw, "spends") == "inputs" {
+			successful = append(successful, store.String(raw, "id"))
+		} else {
+			failed = append(failed, store.String(raw, "id"))
+		}
+	}
+	if err := loyalty.ObserveStable(ctx, tx, e.Provider.Config.Public.Network, b.Slot, b.Hash, successful, failed); err != nil {
+		return err
+	}
 	watch := map[string]bool{}
 	for _, v := range e.Watch() {
 		watch[v.Address] = true
@@ -518,4 +534,13 @@ func (e *Engine) historyCursor(ctx context.Context) (height, slot int64, hash st
 		err = fmt.Errorf("history watch set changed; isolated replay required")
 	}
 	return
+}
+
+// HistoryPoint proves the retained stable cursor is still on the canonical
+// chain before external consumers rely on its accounting watermark.
+func (e *Engine) HistoryPoint(ctx context.Context) (provider.Point, error) {
+	if !e.historyEnabled() {
+		return provider.Point{}, errors.New("stable history is disabled")
+	}
+	return e.historyPoint(ctx)
 }

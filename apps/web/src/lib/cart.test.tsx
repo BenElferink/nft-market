@@ -1,3 +1,6 @@
+import { beforeEach } from "vitest";
+import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
+beforeEach(mockBaseLoyalty);
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -102,10 +105,10 @@ describe("cart breakdown", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳4.4");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("addr_hero");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳92");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳95");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳83.6");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Seller 1% tax");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳2");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳5");
   });
 
   it("applies each collection's royalty across two collections", async () => {
@@ -118,8 +121,8 @@ describe("cart breakdown", () => {
     expect(preview).not.toHaveTextContent("₳83.6");
     expect(preview).toHaveTextContent("₳5.5");
     expect(preview).not.toHaveTextContent("Seller 1% tax");
-    expect(preview).toHaveTextContent("₳10");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳157");
+    expect(preview).toHaveTextContent("₳25");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳172");
   });
 
   it("disables signing while a missing royalty loads, then reports a failed lookup", async () => {
@@ -150,7 +153,7 @@ describe("cart breakdown", () => {
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Collections royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳157");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳172");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳143");
   });
@@ -169,7 +172,7 @@ describe("cart breakdown", () => {
     expect(screen.queryByTestId("cart-drawer")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
-    expect(screen.getAllByTestId("tx-breakdown-total")[0]).toHaveTextContent("₳92");
+    expect(screen.getAllByTestId("tx-breakdown-total")[0]).toHaveTextContent("₳95");
     expect(screen.getAllByTestId("add-to-cart").every((button) => button.textContent?.includes("Remove from cart"))).toBe(
       true,
     );
@@ -299,4 +302,15 @@ describe("cart breakdown", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /cart, 1 items/i })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /remove from cart/i })).toBeInTheDocument();
   });
+});
+
+it("routes fee verification recovery to Discounts and closes the cart", async () => {
+  const { publicAPI } = await import("@/lib/public-api");
+  vi.spyOn(publicAPI, "loyaltyQuote").mockRejectedValueOnce(new Error("Verify wallet ownership"));
+  await addToCart([alpha], "addr_buyer");
+  const link = await screen.findByRole("link", { name: "Manage fee verification and holder benefits" });
+  expect(link).toHaveAttribute("href", "/discounts");
+  link.addEventListener("click", event => event.preventDefault());
+  fireEvent.click(link);
+  await waitFor(() => expect(screen.queryByRole("link", { name: "Manage fee verification and holder benefits" })).not.toBeInTheDocument());
 });

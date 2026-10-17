@@ -286,7 +286,9 @@ func newOwnershipFixture(t *testing.T, db *store.DB, enterprise bool) *ownership
 	}))
 	t.Cleanup(upstream.Close)
 	c := config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073, Release: release, APIOrigin: "https://api.aggro.pro", StorefrontOrigin: "https://aggro.pro"}, KupoURL: upstream.URL + "/kupo", OgmiosURL: upstream.URL + "/ogmios", AllowedOrigins: map[string]bool{"https://aggro.pro": true}}
-	f.server = &Server{DB: db, Provider: provider.New(c), Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}}
+	f.server = &Server{Authorizer: feeCallerFunc(func(context.Context, string, any) (json.RawMessage, error) {
+		return nil, errors.New("fixture has no stable accounting")
+	}), DB: db, Provider: provider.New(c), Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}}
 	return f
 }
 func (f *ownershipFixture) ownerDetails() (string, string, ed25519.PrivateKey) {

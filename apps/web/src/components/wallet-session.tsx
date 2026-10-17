@@ -34,6 +34,9 @@ import type { DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
 import { stakeAddressFrom } from "@/lib/cardano-address";
+import { clearHolderBenefits, watchWalletBenefits } from "@/lib/holder-benefits";
+import type { HolderHint } from "@/lib/holder-benefits";
+import { loyaltyKey } from "@/lib/loyalty";
 import { EMPTY_HELD_UNITS } from "@/lib/wallet-balance";
 
 export type WalletSession = {
@@ -53,7 +56,10 @@ export type WalletSession = {
   displayName: string | null;
   disconnect: () => void;
   submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
-  submitRegistry: (request: components["schemas"]["RegistryRequest"]) => Promise<{ txHash: string; pending?: boolean }>;
+  submitRegistry: (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => Promise<{ txHash: string; pending?: boolean }>;
+  signLoyaltyData?: (address: string, message: string, expectedIdentity?: string) => Promise<{ signature: string; key: string }>;
+  canSignData?: boolean;
+  discoverHolderHints?: (signal?: AbortSignal) => Promise<HolderHint[]>;
   signPayload: (message: string) => Promise<{ signature: string; key: string }>;
   /** Chain the connect drawer is targeting. CIP-30 list only when this is live Cardano. */
   connectTarget: ChainId;
@@ -62,6 +68,7 @@ export type WalletSession = {
 
 export const WalletSessionContext = createContext<WalletSession | null>(null);
 
+const emptyDiscovery = async () => [];
 const GUEST: WalletSession = {
   open: false,
   openConnect: () => {},
@@ -100,6 +107,8 @@ export function MockWalletSession({
   submitIntent,
   submitRegistry,
   signPayload,
+  signLoyaltyData,
+  discoverHolderHints,
   children,
 }: {
   address?: string | null;
@@ -110,7 +119,9 @@ export function MockWalletSession({
   heldUnits?: readonly string[];
   submitIntent?: WalletSession["submitIntent"];
   submitRegistry?: WalletSession["submitRegistry"];
+  signLoyaltyData?: WalletSession["signLoyaltyData"];
   signPayload?: WalletSession["signPayload"];
+  discoverHolderHints?: WalletSession["discoverHolderHints"];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -153,13 +164,16 @@ export function MockWalletSession({
             stakeAddress: stake,
           })),
       submitRegistry: submitRegistry ?? GUEST.submitRegistry,
+      signLoyaltyData,
+      canSignData: Boolean(signLoyaltyData),
+      discoverHolderHints: discoverHolderHints ?? emptyDiscovery,
       signPayload:
         signPayload ??
         (async () => {
           throw new Error("Connect the collection owner wallet.");
         }),
     };
-  }, [address, addresses, chain, connectTarget, held, networkId, open, signPayload, stakeAddress, submitIntent, submitRegistry]);
+  }, [address, addresses, chain, connectTarget, discoverHolderHints, held, networkId, open, signLoyaltyData, signPayload, stakeAddress, submitIntent, submitRegistry]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -174,20 +188,21 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   const [runtime, setRuntime] = useState<WalletSession | null>(null);
   const live = useRef<WalletSession | null>(null);
   const onSession = useCallback((next: WalletSession) => {
+    if (!live.current || loyaltyKey(live.current) !== loyaltyKey(next)) clearHolderBenefits();
     live.current = next;
-    setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
+    setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget", "canSignData"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
   }, []);
   const submitAttempt = useRef(false);
   const submitIntent = useCallback(async (intent: TxIntent): Promise<SubmitIntentResult> => {
     if (submitAttempt.current) return { status: "error", message: "A transaction is already awaiting wallet confirmation." };
     submitAttempt.current = true;
-    try { return await (live.current?.submitIntent(intent) ?? GUEST.submitIntent(intent)); }
+    try { const active = live.current ?? GUEST; const result = await active.submitIntent(intent); if ((result.status === "ok" || result.status === "pending") && result.hash && live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.hash, intent.build?.action === "buy" ? intent.build.listings.map(row => row.asset.policyId) : []); return result; }
     finally { submitAttempt.current = false; }
   }, []);
-  const submitRegistry = useCallback(async (request: components["schemas"]["RegistryRequest"]) => {
+  const submitRegistry = useCallback(async (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => {
     if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
     submitAttempt.current = true;
-    try { return await (live.current?.submitRegistry(request) ?? GUEST.submitRegistry(request)); }
+    try { const active = live.current ?? GUEST; const result = await active.submitRegistry(request, reviewedServiceLovelace); if (live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.txHash); return result; }
     finally { submitAttempt.current = false; }
   }, []);
   const signPayload = useCallback(async (message: string) => {
@@ -196,14 +211,23 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
     try { return await (live.current?.signPayload(message) ?? GUEST.signPayload(message)); }
     finally { submitAttempt.current = false; }
   }, []);
+  const signLoyaltyData = useCallback(async (address: string, message: string, expectedIdentity?: string) => {
+    if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
+    submitAttempt.current = true;
+    try {
+      if (!live.current?.signLoyaltyData) throw new Error("This wallet does not support identity proofs.");
+      if (expectedIdentity && loyaltyKey(live.current) !== expectedIdentity) throw new Error("The wallet changed. Verify the current wallet again.");
+      return await live.current.signLoyaltyData(address, message, expectedIdentity);
+    } finally { submitAttempt.current = false; }
+  }, []);
   const openConnect = useCallback((opts?: { chain?: ChainId }) => {
     setRequest((current) => ({ chain: opts?.chain ?? DEFAULT_CHAIN, id: (current?.id ?? 0) + 1 }));
   }, []);
   const closeConnect = useCallback(() => (live.current ?? GUEST).closeConnect(), []);
   const connectWallet = useCallback((wallet: DisplayedWallet) => (live.current ?? GUEST).connectWallet(wallet), []);
-  const disconnect = useCallback(() => (live.current ?? GUEST).disconnect(), []);
+  const disconnect = useCallback(() => { clearHolderBenefits(); (live.current ?? GUEST).disconnect(); }, []);
   const setConnectTarget = useCallback((chain: ChainId) => (live.current ?? GUEST).setConnectTarget(chain), []);
-  const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload]);
+  const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData]);
   return <WalletSessionContext.Provider value={value}>
     {children}
     {request ? <WalletRuntime request={request} onSession={onSession} /> : null}
@@ -233,15 +257,20 @@ export function WalletButton() {
   const [menu, setMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number; container: Element } | null>(null);
 
   const placeMenu = useCallback(() => {
     const node = wrapRef.current;
     if (!node) return;
     const box = node.getBoundingClientRect();
+    // Mobile navigation traps focus in a dialog. Keep the menu in that scope;
+    // its backdrop filter also makes fixed positioning relative to the dialog.
+    const container = node.closest('[role="dialog"]') ?? document.body;
+    const dialog = container === document.body ? null : container.getBoundingClientRect();
     setMenuPos({
-      top: box.bottom + 6,
-      right: Math.max(8, window.innerWidth - box.right),
+      container,
+      top: box.bottom - (dialog?.top ?? 0) + 6,
+      right: Math.max(8, (dialog?.right ?? window.innerWidth) - box.right),
     });
   }, []);
 
@@ -321,6 +350,14 @@ export function WalletButton() {
                   >
                     Favorites
                   </Link>
+                  <Link
+                    href="/discounts"
+                    role="menuitem"
+                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    onClick={() => setMenu(false)}
+                  >
+                    Discounts
+                  </Link>
                   <button
                     type="button"
                     role="menuitem"
@@ -334,7 +371,7 @@ export function WalletButton() {
                   </button>
                 </div>
               </div>,
-              document.body,
+              menuPos.container,
             )
           : null}
       </div>

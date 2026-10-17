@@ -3,11 +3,13 @@ use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
 use cardano/address.{VerificationKey, from_verification_key}
 use cardano/assets
-use cardano/transaction.{InlineDatum, NoDatum, Output, OutputReference}
+use cardano/transaction.{
+  InlineDatum, NoDatum, Output, OutputReference, Transaction,
+}
 
 pub const lovelace_per_ada: Int = 1_000_000
 
-/// Each spent Aggro script requires its own tagged service payment.
+/// Ordinary transaction-wide floor; only the pinned authorization key can waive it.
 pub const tx_service_fee: Int = 2_000_000
 
 pub fn royalty_amount(price: Int, royalty_bps: Int) -> Int {
@@ -48,14 +50,45 @@ pub fn paid_to_key(
   )
 }
 
-/// The outref and Service role prevent a payment from covering two spends or
-/// counting as a seller, refund, owner, or royalty payment.
+/// One transaction-wide marker may cover all Aggro spends, while distinct
+/// settlement tags keep seller, refund, owner, and royalty payments separate.
 pub fn service_paid(
   outputs: List<Output>,
   pkh: VerificationKeyHash,
-  own_ref: OutputReference,
+  _own_ref: OutputReference,
 ) -> Bool {
-  settlement.service_with_tag(outputs, own_ref, pkh, tx_service_fee)
+  settlement.service_with_tag(outputs, pkh, tx_service_fee)
+}
+
+/// Only the separately pinned authorization key can waive the universal floor.
+/// The authorizer attests the exact off-chain quote; settlement checks stay independent.
+pub fn service_authorized(
+  self: Transaction,
+  pkh: VerificationKeyHash,
+  authorization: VerificationKeyHash,
+) -> Bool {
+  let authorized = list.has(self.extra_signatories, authorization)
+  let markers = list.filter(
+    self.outputs,
+    fn(output) {
+      when output.datum is {
+        InlineDatum(raw) -> raw == settlement.service_tag()
+        _ -> False
+      }
+    },
+  )
+  when markers is {
+    [] -> authorized
+    [output] ->
+      output.address == from_verification_key(pkh) && list.is_empty(
+        assets.flatten(assets.without_lovelace(output.value)),
+      ) && assets.lovelace_of(output.value) >= if authorized {
+        1_000_000
+      } else {
+        tx_service_fee
+      }
+    _ -> False
+  }
 }
 
 test sale_service_is_two_ada() {
@@ -97,7 +130,7 @@ test royalty_zero_skips_a_zero_output() {
   royalty_amount(88_000_000, 0) == 0
 }
 
-test service_fee_is_bound_to_one_spent_outref() {
+test service_fee_is_unique_and_shared_across_spent_outrefs() {
   let key: VerificationKeyHash = #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   let own = OutputReference {
     transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -107,15 +140,44 @@ test service_fee_is_bound_to_one_spent_outref() {
   let tagged = Output {
     address: from_verification_key(key),
     value: assets.from_lovelace(tx_service_fee),
-    datum: InlineDatum(
-      settlement.PayTag { spent: own, role: settlement.Service },
-    ),
+    datum: InlineDatum(settlement.service_tag()),
     reference_script: None,
   }
   let bare = Output { ..tagged, datum: NoDatum }
-  service_paid([tagged], key, own) && !service_paid([tagged], key, other) && !service_paid(
-    [bare],
+  service_paid([tagged], key, own) && service_paid([tagged], key, other) && !service_paid(
+    [tagged, tagged],
     key,
     own,
-  )
+  ) && !service_paid([bare], key, own)
+}
+
+test service_fee_rejects_legacy_roles_wrong_key_underpayment_and_duplicate_markers() {
+  let key: VerificationKeyHash = #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  let wrong: VerificationKeyHash = #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  let own = OutputReference {
+    transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    output_index: 0,
+  }
+  let tagged = Output {
+    address: from_verification_key(key),
+    value: assets.from_lovelace(tx_service_fee),
+    datum: InlineDatum(settlement.service_tag()),
+    reference_script: None,
+  }
+  let legacy = Output {
+    ..tagged,
+    datum: InlineDatum(
+      settlement.PayTag { spent: own, role: settlement.Service },
+    ),
+  }
+  let underpaid = Output {
+    ..tagged,
+    value: assets.from_lovelace(tx_service_fee - 1),
+  }
+  let wrong_output = Output { ..tagged, address: from_verification_key(wrong) }
+  !service_paid([legacy], key, own) && !service_paid([underpaid], key, own) && !service_paid(
+    [wrong_output],
+    key,
+    own,
+  ) && !service_paid([tagged, wrong_output], key, own)
 }

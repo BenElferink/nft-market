@@ -3761,6 +3761,690 @@
           }
         }
       }
+    },
+    "/loyalty/challenge": {
+      "post": {
+        "operationId": "loyaltyChallenge",
+        "summary": "loyaltyChallenge",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallet": {
+                    "$ref": "#/components/schemas/Wallet"
+                  }
+                },
+                "required": [
+                  "wallet"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loyalty/verify": {
+      "post": {
+        "operationId": "loyaltyVerify",
+        "summary": "loyaltyVerify",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltySession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "challengeId",
+                  "signature",
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loyalty/summary": {
+      "post": {
+        "operationId": "loyaltySummary",
+        "summary": "loyaltySummary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltySummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallet": {
+                    "$ref": "#/components/schemas/Wallet"
+                  },
+                  "sessionToken": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "wallet"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loyalty/quote": {
+      "post": {
+        "operationId": "loyaltyQuote",
+        "summary": "loyaltyQuote",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeeQuote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallet": {
+                    "$ref": "#/components/schemas/Wallet"
+                  },
+                  "sessionToken": {
+                    "type": "string"
+                  },
+                  "intent": {
+                    "$ref": "#/components/schemas/TxIntent"
+                  },
+                  "operation": {
+                    "$ref": "#/components/schemas/RegistryOperation"
+                  }
+                },
+                "required": [
+                  "wallet"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loyalty/holder/challenge": {
+      "post": {
+        "operationId": "loyaltyPaymentChallenge",
+        "summary": "loyaltyPaymentChallenge",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallet": {
+                    "$ref": "#/components/schemas/Wallet"
+                  },
+                  "sessionToken": {
+                    "type": "string"
+                  },
+                  "address": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "wallet",
+                  "sessionToken",
+                  "address"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loyalty/holder/verify": {
+      "post": {
+        "operationId": "loyaltyPaymentVerify",
+        "summary": "loyaltyPaymentVerify",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoyaltyPaymentControl"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeId": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "challengeId",
+                  "signature",
+                  "key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4474,6 +5158,9 @@
           },
           "build": {
             "$ref": "#/components/schemas/TxBuildSpec"
+          },
+          "feeQuote": {
+            "$ref": "#/components/schemas/FeeQuote"
           }
         },
         "required": [
@@ -5013,6 +5700,15 @@
               "registry"
             ],
             "additionalProperties": false
+          },
+          "feeAuthorizationKeyHash": {
+            "type": "string"
+          },
+          "serviceFeeVersion": {
+            "type": "string",
+            "enum": [
+              "holder-v1"
+            ]
           }
         },
         "required": [
@@ -5057,6 +5753,9 @@
           },
           "tradingAvailable": {
             "type": "boolean"
+          },
+          "benefits": {
+            "$ref": "#/components/schemas/HolderBenefitsConfiguration"
           }
         },
         "required": [
@@ -5278,6 +5977,16 @@
               "string",
               "null"
             ]
+          },
+          "holderHints": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "$ref": "#/components/schemas/HolderHint"
+            }
+          },
+          "holderOptOut": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5301,6 +6010,9 @@
             "type": "string"
           },
           "witnesses": {
+            "type": "string"
+          },
+          "feeQuoteId": {
             "type": "string"
           }
         },
@@ -5652,6 +6364,9 @@
           },
           "operation": {
             "$ref": "#/components/schemas/RegistryOperation"
+          },
+          "feeQuoteId": {
+            "type": "string"
           }
         },
         "required": [
@@ -5660,6 +6375,497 @@
           "operation"
         ],
         "additionalProperties": false
+      },
+      "FeeQuote": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "programId": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "releaseId": {
+            "type": "string"
+          },
+          "changeAddress": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "serviceLovelace": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "expiresAtSlot": {
+            "type": "string"
+          },
+          "assetCount": {
+            "type": "integer"
+          },
+          "confirmedCount": {
+            "type": "integer"
+          },
+          "tier": {
+            "type": "integer"
+          },
+          "identityVerified": {
+            "type": "boolean"
+          },
+          "holderDiscountLovelace": {
+            "type": "string"
+          },
+          "holderCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "holderEvidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HolderEvidence"
+            }
+          },
+          "benefitsConfigVersion": {
+            "type": "string"
+          },
+          "verificationPoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HolderVerificationPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "holderEligibility": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "not-held",
+              "proof-required",
+              "unavailable",
+              "opted-out",
+              "unverified"
+            ]
+          },
+          "baseServiceLovelace": {
+            "type": "string"
+          },
+          "feeAuthorizationKeyHash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "programId",
+          "network",
+          "releaseId",
+          "changeAddress",
+          "action",
+          "serviceLovelace",
+          "expiresAt",
+          "expiresAtSlot",
+          "assetCount",
+          "confirmedCount",
+          "tier",
+          "identityVerified"
+        ],
+        "additionalProperties": false
+      },
+      "LoyaltyChallenge": {
+        "type": "object",
+        "properties": {
+          "challengeId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challengeId",
+          "message",
+          "address",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "LoyaltySession": {
+        "type": "object",
+        "properties": {
+          "sessionToken": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionToken",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "LoyaltySummary": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "programId": {
+            "type": "string"
+          },
+          "currentFeeLovelace": {
+            "type": "string"
+          },
+          "currentBatchFeeLovelace": {
+            "type": "string"
+          },
+          "health": {
+            "type": "string"
+          },
+          "stableThroughSlot": {
+            "type": "string"
+          },
+          "stableThroughHash": {
+            "type": "string"
+          },
+          "confirmedCount": {
+            "type": "integer"
+          },
+          "pendingCount": {
+            "type": "integer"
+          },
+          "tier": {
+            "type": "integer"
+          },
+          "remainingToNextTier": {
+            "type": "integer"
+          },
+          "identityVerified": {
+            "type": "boolean"
+          },
+          "nextTier": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nextFeeLovelace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextBatchFeeLovelace": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "holderDiscountLovelace": {
+            "type": "string"
+          },
+          "holderCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "holderEvidence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HolderEvidence"
+            }
+          },
+          "benefitsConfigVersion": {
+            "type": "string"
+          },
+          "verificationPoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HolderVerificationPoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "holderEligibility": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "not-held",
+              "proof-required",
+              "unavailable",
+              "opted-out",
+              "unverified"
+            ]
+          },
+          "baseFeeLovelace": {
+            "type": "string"
+          },
+          "baseBatchFeeLovelace": {
+            "type": "string"
+          },
+          "holderBatchDiscountLovelace": {
+            "type": "string"
+          },
+          "benefitCategories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BenefitCategory"
+            }
+          },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoyaltyTier"
+            }
+          }
+        },
+        "required": [
+          "network",
+          "programId",
+          "currentFeeLovelace",
+          "currentBatchFeeLovelace",
+          "health",
+          "stableThroughSlot",
+          "stableThroughHash",
+          "confirmedCount",
+          "pendingCount",
+          "tier",
+          "remainingToNextTier",
+          "identityVerified",
+          "nextTier",
+          "nextFeeLovelace",
+          "nextBatchFeeLovelace"
+        ],
+        "additionalProperties": false
+      },
+      "HolderHint": {
+        "type": "object",
+        "properties": {
+          "outRef": {
+            "$ref": "#/components/schemas/UtxoRef"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outRef",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "HolderEvidence": {
+        "type": "object",
+        "properties": {
+          "categoryId": {
+            "type": "string"
+          },
+          "policyId": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "outRef": {
+            "$ref": "#/components/schemas/UtxoRef"
+          },
+          "holderPaymentKey": {
+            "type": "string"
+          },
+          "holderAddress": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "categoryId",
+          "policyId",
+          "unit",
+          "outRef",
+          "holderPaymentKey",
+          "holderAddress"
+        ],
+        "additionalProperties": false
+      },
+      "HolderVerificationPoint": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "hash"
+        ],
+        "additionalProperties": false
+      },
+      "LoyaltyPaymentControl": {
+        "type": "object",
+        "properties": {
+          "receiptId": {
+            "type": "string"
+          },
+          "holdingAddress": {
+            "type": "string"
+          },
+          "activeChangeAddress": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "receiptId",
+          "holdingAddress",
+          "activeChangeAddress",
+          "expiresAt"
+        ],
+        "additionalProperties": false
+      },
+      "LoyaltyTier": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "type": "integer"
+          },
+          "minimumConfirmedCount": {
+            "type": "integer"
+          },
+          "singleLovelace": {
+            "type": "string"
+          },
+          "batchLovelace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "minimumConfirmedCount",
+          "singleLovelace",
+          "batchLovelace"
+        ],
+        "additionalProperties": false
+      },
+      "BenefitCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "policyId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "eligibility": {
+            "type": "string"
+          },
+          "collection": {
+            "$ref": "#/components/schemas/CollectionRecord"
+          },
+          "listing": {
+            "$ref": "#/components/schemas/Listing"
+          },
+          "listingAvailability": {
+            "type": "string",
+            "enum": [
+              "available",
+              "none",
+              "unavailable"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "policyId",
+          "title",
+          "eligibility"
+        ],
+        "additionalProperties": false
+      },
+      "HolderBenefitCategoryConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "policyId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "nativeScript": {
+            "type": "string"
+          },
+          "mintCutoffSlot": {
+            "type": "integer"
+          },
+          "singleDiscountLovelace": {
+            "type": "string"
+          },
+          "batchDiscountLovelace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "policyId",
+          "title",
+          "nativeScript",
+          "mintCutoffSlot",
+          "singleDiscountLovelace",
+          "batchDiscountLovelace"
+        ]
+      },
+      "HolderBenefitsConfiguration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HolderBenefitCategoryConfig"
+            }
+          }
+        },
+        "required": [
+          "network",
+          "version",
+          "categories"
+        ]
       }
     }
   }

@@ -3,30 +3,31 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { Validation } from "@aggro/api";
 import { SERVICE_ADDRESS } from "@aggro/types";
 
-const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn(), status: vi.fn() }));
+const mocks = vi.hoisted(() => ({ build: vi.fn(), validate: vi.fn(), status: vi.fn(), quote: vi.fn() }));
 vi.mock("@/lib/browser-tx", () => ({ buildBrowserRegistryTransaction: mocks.build }));
-vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate, transactionStatus: mocks.status } }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { validateRegistry: mocks.validate, transactionStatus: mocks.status, loyaltyQuote: mocks.quote } }));
 vi.mock("@/lib/site", () => ({ pageMetadata: vi.fn(async () => ({ title: "Registry operator" })) }));
 
 import { rememberPending } from "@/lib/pending-transaction";
 import { RegistryOperator } from "./registry-operator";
-import { MockWalletSession } from "./wallet-session";
+import { MockWalletSession, type WalletSession } from "./wallet-session";
 import RegistryPage from "@/app/operator/registry/page";
 
 const policy = "a".repeat(56), secondPolicy = "b".repeat(56), hash = "1".repeat(64), metadata = "c".repeat(64);
 function validation(serviceLovelace = "0"): Validation {
   return { bodyHash: hash, expiresAtSlot: "400", requiredKeys: ["a".repeat(56)], confirmation: { serviceLovelace, sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } };
 }
-function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />) {
-  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry}>{content}</MockWalletSession>;
+function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />, discoverHolderHints?: WalletSession["discoverHolderHints"]) {
+  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry} discoverHolderHints={discoverHolderHints}>{content}</MockWalletSession>;
 }
 function choose(action: string) { fireEvent.change(screen.getByLabelText("Operation"), { target: { value: action } }); }
 function fill(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
 function build() { fireEvent.click(screen.getByRole("button", { name: "Build unsigned transaction" })); }
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.quote.mockResolvedValue({id:"quote-registry",serviceLovelace:"5000000"});
   mocks.build.mockResolvedValue({ cbor: "aabb", hash });
-  mocks.validate.mockImplementation(async ({ body }) => validation(body.operation.action === "initialize" ? "0" : "2000000"));
+  mocks.validate.mockImplementation(async ({ body }) => validation(body.operation.action === "initialize" ? "0" : "5000000"));
 });
 afterEach(cleanup);
 
@@ -101,8 +102,7 @@ describe("registry operator fields and reviewed wallet actions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Registry inputs changed");
     expect(submit).not.toHaveBeenCalled();
     rerender(view(null, submit));
-    fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("The wallet changed");
+    expect(screen.queryByRole("button", { name: "Review in wallet and submit" })).not.toBeInTheDocument();
     expect(submit).not.toHaveBeenCalled();
   });
 
@@ -149,4 +149,23 @@ it("checks pending registry status without revalidating or opening the wallet ag
  await waitFor(()=>expect(mocks.status).toHaveBeenCalledTimes(2));
  expect(await screen.findByRole("status")).toHaveTextContent("Submitted: "+hash);
  expect(submit).toHaveBeenCalledTimes(1);expect(mocks.validate).toHaveBeenCalledTimes(2);
+});
+it("requires a fresh review before signing an expired holder-aware registry quote",async()=>{
+ const submit=vi.fn(async()=>({txHash:hash}));
+ mocks.quote.mockResolvedValue({id:"expired",serviceLovelace:"5000000",tier:1,holderCategories:["bad-fox-3d"],expiresAt:new Date(Date.now()-1).toISOString()});
+ render(view(SERVICE_ADDRESS,submit));choose("update");fill("Collection policy",policy);fill("Royalty basis points","500");fill("Metadata hash (32 bytes)",metadata);build();
+ await screen.findByRole("heading",{name:"Review update"});expect(screen.getByText(/Holder benefits applied/)).toHaveTextContent("bad-fox-3d");
+ fireEvent.click(screen.getByRole("button",{name:"Review in wallet and submit"}));expect(await screen.findByRole("alert")).toHaveTextContent("quote expired");expect(submit).not.toHaveBeenCalled();expect(screen.queryByRole("heading",{name:"Review update"})).not.toBeInTheDocument();
+});
+
+it.each(["retry", "opt-out"])("recovers a generic wallet discovery failure through explicit %s", async recovery => {
+  const { clearHolderBenefits } = await import("@/lib/holder-benefits"); clearHolderBenefits();
+  const discover = vi.fn().mockRejectedValueOnce(new Error("Wallet response unavailable")).mockResolvedValue([]);
+  render(view(SERVICE_ADDRESS, undefined, <RegistryOperator />, discover)); choose("update"); fill("Collection policy", policy); fill("Royalty basis points", "500"); fill("Metadata hash (32 bytes)", metadata); build();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't verify holdings. Wallet response unavailable"); expect(mocks.quote).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: recovery === "retry" ? "Retry holder discovery" : "Continue at loyalty fee without holder benefit" })); build();
+  await screen.findByRole("heading", { name: "Review update" });
+  expect(discover).toHaveBeenCalledTimes(recovery === "retry" ? 2 : 1);
+  if (recovery === "opt-out") expect(mocks.quote).toHaveBeenCalledWith({ body: expect.objectContaining({ wallet: expect.objectContaining({ holderOptOut: true }) }) });
+  clearHolderBenefits();
 });

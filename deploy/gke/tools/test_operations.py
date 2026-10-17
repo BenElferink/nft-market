@@ -76,7 +76,7 @@ class OperatorTests(unittest.TestCase):
                     operations.verify_context(self.a)
 
     def secret_env(self):
-        return {"KUPO_URL": "https://kupo.example", "KUPO_API_KEY": "$(never-execute)", "OGMIOS_URL": "https://ogmios.example", "OGMIOS_API_KEY": "`never-execute`", "DB_MIGRATOR_PASSWORD": "mig/@'$(secret)" * 3, "DB_INDEXER_PASSWORD": "index:/@?#&secret" * 3, "DB_API_PASSWORD": "api:/@?#'secret" * 3}
+        return {"KUPO_URL": "https://kupo.example", "KUPO_API_KEY": "$(never-execute)", "OGMIOS_URL": "https://ogmios.example", "OGMIOS_API_KEY": "`never-execute`", "DB_MIGRATOR_PASSWORD": "mig/@'$(secret)" * 3, "DB_INDEXER_PASSWORD": "index:/@?#&secret" * 3, "DB_API_PASSWORD": "api:/@?#'secret" * 3,"DB_AUTHORIZER_PASSWORD":"authorizer:/@?#secret"*3}
 
     def test_secrets_are_namespace_scoped_url_encoded_and_never_in_argv(self):
         env = self.secret_env()
@@ -84,14 +84,14 @@ class OperatorTests(unittest.TestCase):
             operations.secret(self.a)
         secrets = apply.call_args_list[1].args[1]
         self.assertTrue(apply.call_args_list[1].kwargs["private"])
-        self.assertEqual(len(secrets), 7)
-        for role in ['migrator', 'indexer', 'api']:
+        self.assertEqual(len(secrets), 9)
+        for role in ['migrator', 'indexer', 'api', 'authorizer']:
             secret = next(v for v in secrets if v['metadata']['name'] == 'aggro-db-' + role)
             self.assertEqual(secret['metadata']['namespace'], 'postgres')
             self.assertEqual(secret['metadata']['labels']['cnpg.io/reload'], 'true')
             self.assertEqual(secret['type'], 'kubernetes.io/basic-auth')
             self.assertEqual(secret['stringData']['username'], 'aggro_' + role)
-        for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc")]:
+        for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc"),("fee-authorizer","cardano","authorizer","aggro-pooler.postgres.svc")]:
             secret = next(v for v in secrets if v["metadata"]["name"] == "backend-" + command)
             self.assertEqual(secret["metadata"]["namespace"], ns)
             uri = urlparse(secret["stringData"]["DATABASE_URL"])
@@ -108,7 +108,7 @@ class OperatorTests(unittest.TestCase):
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
             operations.secret(self.a)
         patches = [call.args[0] for call in execute.call_args_list if "patch" in call.args[0]]
-        self.assertEqual(len(patches), 3)
+        self.assertEqual(len(patches), 4)
         for argv in patches:
             body = json.loads(argv[argv.index("-p") + 1])
             revision = body["spec"]["template"]["metadata"]["annotations"]["aggro.pro/secret-revision"]
@@ -116,6 +116,22 @@ class OperatorTests(unittest.TestCase):
             self.assertIn(self.a.context, argv)
             for value in env.values():
                 self.assertNotIn(value, str(argv))
+
+    def test_fee_authorizer_key_reference_is_private_after_preview_cutover(self):
+        key_version = "projects/fixture/locations/global/keyRings/fees/cryptoKeys/authorizer/cryptoKeyVersions/1"
+        env = self.secret_env() | {"FEE_AUTHORIZER_KMS_KEY_VERSION": key_version}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        self.assertEqual(len(secrets), 9)
+        for secret in secrets:
+            data = secret["stringData"]
+            if secret["metadata"]["name"] == "backend-fee-authorizer":
+                self.assertEqual(data["FEE_AUTHORIZER_KMS_KEY_VERSION"], key_version)
+                self.assertIn("aggro_authorizer:", data["DATABASE_URL"])
+            else:
+                self.assertNotIn("FEE_AUTHORIZER_KMS_KEY_VERSION", data)
+            self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
 
     def test_retired_preview_origins_fail_before_mutation(self):
         for value in ["", "[]", '["https://reviewed-preview.vercel.app"]', "malformed"]:
@@ -375,7 +391,7 @@ class OperatorTests(unittest.TestCase):
             self.assertFalse(any(value["kind"] == "ConfigMap" for call in apply.call_args_list for value in call.args[1]))
 
     def test_migrate_waits_for_completion_and_dns_compatible_job_name(self):
-        with patch.object(operations, "metadata_cutover_fence") as fence, patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("2")), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "metadata_cutover_fence") as fence, patch.object(operations, "ca_config"), patch.object(operations.time, "time", return_value=123), patch.object(operations, "apply") as apply, patch.object(operations, "wait_job") as wait, patch.object(operations, "value", return_value={"items": [{"metadata": {"name": "aggro-pg-1"}}]}), patch.object(operations, "run", return_value=result("3")), contextlib.redirect_stdout(io.StringIO()):
             operations.migrate(arguments(version="v0.1.0-rc1"))
         fence.assert_called_once()
         name = apply.call_args.args[1][0]["metadata"]["name"]

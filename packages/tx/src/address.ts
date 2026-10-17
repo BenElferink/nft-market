@@ -141,6 +141,15 @@ export function stakeCredentialHex(address?: string | null): string | null {
   return bytesToHex(decoded.bytes.subarray(1, 29));
 }
 
+/** CIP-30 signData takes raw address bytes as hexadecimal. */
+export function cardanoBech32ToHex(address: string): string {
+  const decoded = decodeBech32(address);
+  if (!decoded || !["addr", "addr_test", "stake", "stake_test"].includes(decoded.hrp)) throw new Error("Invalid Cardano bech32 address.");
+  const hex = bytesToHex(decoded.bytes);
+  if (cardanoHexToBech32(hex) !== address.toLowerCase()) throw new Error("Invalid Cardano address bytes.");
+  return hex;
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
   for (const value of bytes) out += value.toString(16).padStart(2, "0");

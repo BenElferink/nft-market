@@ -58,3 +58,8 @@ it("polls repeatedly without signing while a signed submission remains ambiguous
  expect(status).toHaveBeenCalledTimes(2);expect(submit).toHaveBeenCalledTimes(1);
  expect(sessionStorage.getItem("aggro.pending.v1:addr_buyer")).toBeNull();
 });
+
+it("links the connected wallet fee review to Discounts", () => {
+  review(vi.fn());
+  expect(screen.getByRole("link", { name: "Your Aggro fees and progress" })).toHaveAttribute("href", "/discounts");
+});

@@ -122,6 +122,9 @@ func output(t *testing.T, address string, coins uint64, unit string, quantity ui
 }
 func txInput(t *testing.T, r cardano.Ref) []any { return []any{decodeHex(t, r.TxHash), r.Index} }
 func payTag(t *testing.T, r cardano.Ref, role uint64) cbor.Tag {
+	if role == 5 {
+		return constr(2)
+	}
 	return constr(0, constr(0, decodeHex(t, r.TxHash), uint64(r.Index)), constr(role))
 }
 
@@ -165,9 +168,9 @@ func newFixture(t *testing.T) *fixture {
 	p.rows = append(p.rows, record)
 
 	ask := constr(0, decodeHex(t, vkh), decodeHex(t, unit[:56]), decodeHex(t, unit[56:]), uint64(50000000), constr(1), constr(1), uint64(0))
-	outputs := []any{output(t, release.Scripts["ask"].Address, 2000000, unit, 1, ask), output(t, serviceAddress, 2000000, "", 0, constr(1)), output(t, wallet, 15800000, "", 0, nil)}
+	outputs := []any{output(t, release.Scripts["ask"].Address, 2000000, unit, 1, ask), output(t, serviceAddress, 5000000, "", 0, constr(2)), output(t, wallet, 12800000, "", 0, nil)}
 	body := map[uint64]any{0: cbor.Tag{Number: 258, Content: []any{txInput(t, input.Ref)}}, 1: outputs, 2: uint64(200000), 3: uint64(400), 8: uint64(100), 14: cbor.Tag{Number: 258, Content: [][]byte{decodeHex(t, vkh)}}}
-	request := Request{Intent: Intent{Kind: "list", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: serviceAddress, Lovelace: "2000000", Label: "Aggro service fee"}, {Address: wallet, Lovelace: "50000000", Label: "Ask"}}, Build: &Build{Action: "list", Items: []Item{{Unit: unit, Price: "50000000", Quantity: "1"}}}}, Wallet: Wallet{ChangeAddress: wallet}}
+	request := Request{Intent: Intent{Kind: "list", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: serviceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: wallet, Lovelace: "50000000", Label: "Ask"}}, Build: &Build{Action: "list", Items: []Item{{Unit: unit, Price: "50000000", Quantity: "1"}}}}, Wallet: Wallet{ChangeAddress: wallet}}
 	f := &fixture{service: Service{Provider: p, Release: release, Network: "mainnet"}, request: request, provider: p, key: key, body: body, outputs: outputs, unit: unit, wallet: wallet}
 	f.refresh(t)
 	return f
@@ -193,7 +196,7 @@ func TestValidateAndSubmitPrivateListingFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if validation.Confirmation.Service != "2000000" || validation.Confirmation.Ask != "50000000" || validation.ExpiresAtSlot != "400" || len(validation.RequiredKeys) != 1 {
+	if validation.Confirmation.Service != "5000000" || validation.Confirmation.Ask != "50000000" || validation.ExpiresAtSlot != "400" || len(validation.RequiredKeys) != 1 {
 		t.Fatalf("wrong confirmation: %#v", validation)
 	}
 	f.sign(t, f.key)
@@ -314,13 +317,13 @@ func newBuyFixture(t *testing.T) *fixture {
 	registry := cardano.UTxO{Ref: cardano.Ref{TxHash: strings.Repeat("ef", 32), Index: 0}, Address: f.service.Release.Scripts["registry"].Address, Lovelace: "2000000", Assets: []cardano.Asset{{Unit: f.service.Release.Scripts["registry"].Hash + f.unit[:56], Quantity: "1"}}, DatumType: "inline", Datum: hex.EncodeToString(enc(t, constr(0, decodeHex(t, f.unit[:56]), decodeHex(t, sellerKey), uint64(0), bytes.Repeat([]byte{0xff}, 32), constr(1), constr(1))))}
 	collateral := cardano.UTxO{Ref: cardano.Ref{TxHash: strings.Repeat("77", 32), Index: 0}, Address: f.wallet, Lovelace: "5000000"}
 	f.provider.rows = append(f.provider.rows, ask, registry, collateral)
-	f.outputs = []any{output(t, seller, 52000000, "", 0, payTag(t, ask.Ref, 0)), output(t, f.wallet, 2000000, f.unit, 1, payTag(t, ask.Ref, 3)), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, ask.Ref, 5)), output(t, f.wallet, 35800000, "", 0, nil)}
+	f.outputs = []any{output(t, seller, 52000000, "", 0, payTag(t, ask.Ref, 0)), output(t, f.wallet, 2000000, f.unit, 1, payTag(t, ask.Ref, 3)), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, ask.Ref, 5)), output(t, f.wallet, 32800000, "", 0, nil)}
 	f.body[0] = cbor.Tag{Number: 258, Content: []any{txInput(t, f.provider.rows[0].Ref), txInput(t, ask.Ref)}}
 	f.body[18] = cbor.Tag{Number: 258, Content: []any{txInput(t, registry.Ref)}}
 	f.body[13] = cbor.Tag{Number: 258, Content: []any{txInput(t, collateral.Ref)}}
 	f.body[17] = uint64(5000000)
 	listing := Listing{Venue: "aggro", Chain: "cardano", UTxO: ask.Ref, Asset: Asset{PolicyID: f.unit[:56], Name: f.unit[56:], Unit: f.unit, Quantity: "1"}, Price: "50000000", PolicyID: f.unit[:56], Seller: seller}
-	f.request.Intent = Intent{Kind: "buy", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "2000000", Label: "Aggro service fee"}, {Address: seller, Lovelace: "50000000", Label: "Seller"}, {Address: f.wallet, Lovelace: "2000000", Label: "ADA with your NFT"}}, Build: &Build{Action: "buy", Listings: []Listing{listing}}}
+	f.request.Intent = Intent{Kind: "buy", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: seller, Lovelace: "50000000", Label: "Seller"}, {Address: f.wallet, Lovelace: "2000000", Label: "ADA with your NFT"}}, Build: &Build{Action: "buy", Listings: []Listing{listing}}}
 	f.refresh(t)
 	return f
 }
@@ -330,7 +333,7 @@ func TestValidateBuyFromLiveAskAndRegistry(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if v.Confirmation.Seller != "50000000" || v.Confirmation.Service != "2000000" || v.Confirmation.NFTDeposit != "2000000" || v.Confirmation.Royalty != "0" {
+	if v.Confirmation.Seller != "50000000" || v.Confirmation.Service != "5000000" || v.Confirmation.NFTDeposit != "2000000" || v.Confirmation.Royalty != "0" {
 		t.Fatalf("incorrect sale summary: %#v", v)
 	}
 	f.sign(t, f.key)
@@ -397,9 +400,9 @@ func newOwnerAskFixture(t *testing.T, action string) *fixture {
 	f.request.Intent.Build.Listings[0].Seller = f.wallet
 	f.request.Intent.Kind = action
 	f.request.Intent.Build.Action = action
-	f.request.Intent.Payouts = []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "2000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "50000000", Label: "Ask"}}
+	f.request.Intent.Payouts = []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "50000000", Label: "Ask"}}
 	if action == "unlist" {
-		f.outputs = []any{output(t, f.wallet, 2000000, f.unit, 1, nil), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, a.Ref, 5)), output(t, f.wallet, 17800000, "", 0, nil)}
+		f.outputs = []any{output(t, f.wallet, 2000000, f.unit, 1, nil), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, a.Ref, 5)), output(t, f.wallet, 14800000, "", 0, nil)}
 	} else {
 		f.request.Intent.Build.Listing = &f.request.Intent.Build.Listings[0]
 		f.request.Intent.Build.Listings = nil
@@ -407,7 +410,7 @@ func newOwnerAskFixture(t *testing.T, action string) *fixture {
 		f.request.Intent.Payouts[1].Lovelace = "75000000"
 		f.request.Intent.Payouts[1].Label = "New ask"
 		datum := constr(0, decodeHex(t, sellerKey), decodeHex(t, f.unit[:56]), decodeHex(t, f.unit[56:]), uint64(75000000), constr(1), constr(0, constr(0, decodeHex(t, a.TxHash), uint64(a.Index))), uint64(0))
-		f.outputs = []any{output(t, a.Address, 2000000, f.unit, 1, datum), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, a.Ref, 5)), output(t, f.wallet, 17800000, "", 0, nil)}
+		f.outputs = []any{output(t, a.Address, 2000000, f.unit, 1, datum), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, a.Ref, 5)), output(t, f.wallet, 14800000, "", 0, nil)}
 	}
 	f.refresh(t)
 	return f
@@ -417,8 +420,8 @@ func newOfferFixture(t *testing.T) *fixture {
 	f.provider.rows[0].Assets = nil
 	key := cardano.KeyHash(f.key.Public().(ed25519.PublicKey))
 	bid := constr(0, decodeHex(t, key), uint64(10000000), constr(1, decodeHex(t, f.unit[:56])), constr(1))
-	f.outputs = []any{output(t, f.service.Release.Scripts["bid"].Address, 10000000, "", 0, bid), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, constr(1)), output(t, f.wallet, 7800000, "", 0, nil)}
-	f.request.Intent = Intent{Kind: "offer", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "2000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "10000000", Label: "Seller"}}, Build: &Build{Action: "offer", Target: &Target{Kind: "collection", PolicyID: f.unit[:56]}, Amount: "10000000"}}
+	f.outputs = []any{output(t, f.service.Release.Scripts["bid"].Address, 10000000, "", 0, bid), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, constr(2)), output(t, f.wallet, 4800000, "", 0, nil)}
+	f.request.Intent = Intent{Kind: "offer", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "10000000", Label: "Seller"}}, Build: &Build{Action: "offer", Target: &Target{Kind: "collection", PolicyID: f.unit[:56]}, Amount: "10000000"}}
 	f.refresh(t)
 	return f
 }
@@ -432,8 +435,8 @@ func newCancelOfferFixture(t *testing.T) *fixture {
 	bid.Lovelace = "10000000"
 	bid.Datum = hex.EncodeToString(enc(t, constr(0, decodeHex(t, key), uint64(10000000), constr(1, decodeHex(t, f.unit[:56])), constr(1))))
 	delete(f.body, 18)
-	f.outputs = []any{output(t, f.wallet, 10000000, "", 0, payTag(t, bid.Ref, 2)), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 17800000, "", 0, nil)}
-	f.request.Intent = Intent{Kind: "cancel-offer", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "2000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "10000000", Label: "Returned to you"}}, Build: &Build{Action: "cancel-offer", Offer: &Offer{Venue: "aggro", Chain: "cardano", UTxO: bid.Ref, Kind: "collection", PolicyID: f.unit[:56], Amount: "10000000", Offeror: f.wallet}}}
+	f.outputs = []any{output(t, f.wallet, 10000000, "", 0, payTag(t, bid.Ref, 2)), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 14800000, "", 0, nil)}
+	f.request.Intent = Intent{Kind: "cancel-offer", Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "5000000", Label: "Aggro service fee"}, {Address: f.wallet, Lovelace: "10000000", Label: "Returned to you"}}, Build: &Build{Action: "cancel-offer", Offer: &Offer{Venue: "aggro", Chain: "cardano", UTxO: bid.Ref, Kind: "collection", PolicyID: f.unit[:56], Amount: "10000000", Offeror: f.wallet}}}
 	f.refresh(t)
 	return f
 }
@@ -452,14 +455,14 @@ func newBidSettlementFixture(t *testing.T, action string) *fixture {
 	bid.Assets = nil
 	bid.Datum = hex.EncodeToString(enc(t, constr(0, decodeHex(t, offerorKey), uint64(50000000), constr(0, decodeHex(t, f.unit[:56]), decodeHex(t, f.unit[56:])), constr(1))))
 	offer := &Offer{Venue: "aggro", Chain: "cardano", UTxO: bid.Ref, Kind: "asset", PolicyID: f.unit[:56], Name: f.unit[56:], Amount: "50000000", Offeror: offeror}
-	payouts := []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "2000000", Label: "Aggro service fee"}}
+	payouts := []Payout{{Address: f.service.Release.ServiceAddress, Lovelace: "5000000", Label: "Aggro service fee"}}
 	if action == "accept-offer" {
-		f.outputs = []any{output(t, f.wallet, 50000000, "", 0, payTag(t, bid.Ref, 4)), output(t, offeror, 2000000, f.unit, 1, payTag(t, bid.Ref, 3)), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 15800000, "", 0, nil)}
+		f.outputs = []any{output(t, f.wallet, 50000000, "", 0, payTag(t, bid.Ref, 4)), output(t, offeror, 2000000, f.unit, 1, payTag(t, bid.Ref, 3)), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 12800000, "", 0, nil)}
 		payouts = append(payouts, Payout{Address: f.wallet, Lovelace: "50000000", Label: "Seller"})
 		payouts = append(payouts, Payout{Address: offeror, Lovelace: "2000000", Label: "ADA with the offeror's NFT"})
 	} else {
 		delete(f.body, 18)
-		f.outputs = []any{output(t, offeror, 50000000, "", 0, payTag(t, bid.Ref, 2)), output(t, f.service.Release.ServiceAddress, 2000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 17800000, f.unit, 1, nil)}
+		f.outputs = []any{output(t, offeror, 50000000, "", 0, payTag(t, bid.Ref, 2)), output(t, f.service.Release.ServiceAddress, 5000000, "", 0, payTag(t, bid.Ref, 5)), output(t, f.wallet, 14800000, f.unit, 1, nil)}
 		payouts = append(payouts, Payout{Address: offeror, Lovelace: "50000000", Label: "Returned to offeror"})
 	}
 	f.request.Intent = Intent{Kind: action, Venue: "aggro", Chain: "cardano", AggroService: true, Payouts: payouts, Build: &Build{Action: action, Offer: offer}}
@@ -712,13 +715,14 @@ func TestListingRejectsExcessUnconfirmedDeposit(t *testing.T) {
 }
 func TestBulkListingRequiresMinimumBatchServiceFee(t *testing.T) {
 	f := newFixture(t)
+	f.provider.rows[0].Lovelace = "40000000"
 	otherUnit := f.unit[:56] + "42"
 	f.provider.rows[0].Assets = append(f.provider.rows[0].Assets, cardano.Asset{Unit: otherUnit, Quantity: "1"})
 	key := cardano.KeyHash(f.key.Public().(ed25519.PublicKey))
 	datum := constr(0, decodeHex(t, key), decodeHex(t, otherUnit[:56]), decodeHex(t, otherUnit[56:]), uint64(60000000), constr(1), constr(1), uint64(0))
-	f.outputs = []any{f.outputs[0], output(t, f.service.Release.Scripts["ask"].Address, 2000000, otherUnit, 1, datum), output(t, f.service.Release.ServiceAddress, 10000000, "", 0, constr(1)), output(t, f.wallet, 5800000, "", 0, nil)}
+	f.outputs = []any{f.outputs[0], output(t, f.service.Release.Scripts["ask"].Address, 2000000, otherUnit, 1, datum), output(t, f.service.Release.ServiceAddress, 25000000, "", 0, constr(2)), output(t, f.wallet, 10800000, "", 0, nil)}
 	f.request.Intent.Build.Items = append(f.request.Intent.Build.Items, Item{Unit: otherUnit, Price: "60000000", Quantity: "1"})
-	f.request.Intent.Payouts[0].Lovelace = "10000000"
+	f.request.Intent.Payouts[0].Lovelace = "25000000"
 	f.request.Intent.Payouts[1].Lovelace = "110000000"
 	f.request.Intent.Payouts[1].Label = "Asks"
 	f.refresh(t)
@@ -726,11 +730,11 @@ func TestBulkListingRequiresMinimumBatchServiceFee(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if v.Confirmation.Service != "10000000" || v.Confirmation.Ask != "110000000" {
+	if v.Confirmation.Service != "25000000" || v.Confirmation.Ask != "110000000" {
 		t.Fatalf("bulk confirmation differs: %#v", v.Confirmation)
 	}
 	f.outputs[2].(map[uint64]any)[1] = uint64(4000000)
-	f.outputs[3].(map[uint64]any)[1] = uint64(11800000)
+	f.outputs[3].(map[uint64]any)[1] = uint64(31800000)
 	f.request.Intent.Payouts[0].Lovelace = "4000000"
 	f.refresh(t)
 	if _, e = f.service.Validate(context.Background(), f.request); e == nil {

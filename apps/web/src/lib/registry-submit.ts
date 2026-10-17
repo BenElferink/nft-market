@@ -6,6 +6,7 @@ import { pendingTransaction, rememberPending, forgetPending, pendingConfirmed, d
 type Request = components["schemas"]["RegistryRequest"];
 export async function submitRegistryTransaction(input: {
   request: Request;
+  reviewedServiceLovelace?: string;
   address: string | null;
   addresses: string[];
   networkId: Cip30NetworkId | null;
@@ -29,8 +30,8 @@ export async function submitRegistryTransaction(input: {
     return {txHash:pending.hash,pending:true};
   }
   const validated = await (input.validate ?? (body => publicAPI.validateRegistry({ body })))(request);
-  const expectedFee = request.operation.action === "initialize" ? "0" : "2000000";
-  if (validated.bodyHash !== request.bodyHash || !validated.requiredKeys.length || !/^[0-9]+$/.test(validated.expiresAtSlot) || validated.confirmation.serviceLovelace !== expectedFee) throw new Error("Registry validation differs from the reviewed browser transaction.");
+  const feeValid = request.operation.action === "initialize" ? validated.confirmation.serviceLovelace === "0" : Boolean(request.feeQuoteId) && Boolean(input.reviewedServiceLovelace) && validated.confirmation.serviceLovelace === input.reviewedServiceLovelace;
+  if (validated.bodyHash !== request.bodyHash || !validated.requiredKeys.length || !/^[0-9]+$/.test(validated.expiresAtSlot) || !feeValid) throw new Error("Registry validation differs from the reviewed browser transaction.");
   const witnesses = await input.signTx(request.cbor, true);
   const signed = {...request,witnesses};
   const entry = {kind:"registry" as const, hash:request.bodyHash!,wallet:input.address,request:signed};

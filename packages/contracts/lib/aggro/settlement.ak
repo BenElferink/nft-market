@@ -73,13 +73,29 @@ pub fn paid_with_tag(
 
 /// The service parameter fixes its payment key; its base-address stake is
 /// deployment configuration. Either stake form is controlled by that key.
+/// One transaction-wide service marker is distinct from every spent-input tag.
+/// It is constructor 2 with no fields and must occur exactly once.
+pub fn service_tag() -> Data {
+  builtin.constr_data(2, [])
+}
+
 pub fn service_with_tag(
   outputs: List<Output>,
-  own_ref: OutputReference,
   pkh: VerificationKeyHash,
   min_lovelace: Int,
 ) -> Bool {
-  when role_outputs(outputs, own_ref, Service) is {
+  let tag = service_tag()
+  when
+    list.filter(
+      outputs,
+      fn(output) {
+        when output.datum is {
+          InlineDatum(raw) -> raw == tag
+          _ -> False
+        }
+      },
+    )
+  is {
     [output] ->
       output.address.payment_credential == address.VerificationKey(pkh) && assets.lovelace_of(
         output.value,
@@ -163,89 +179,100 @@ pub fn sale_with_tags(
   service_minimum: Int,
 ) -> Bool {
   let expected_ref: Data = own_ref
+  let service_marker = service_tag()
   let selected = list.foldl(
     outputs,
     SaleOutputs { seller: [], royalty: [], nft: [], service: [] },
     fn(output, result) {
       when output.datum is {
         InlineDatum(raw) ->
-          builtin.choose_data(
-            raw,
-            {
-              let Pair(constructor, fields) = builtin.un_constr_data(raw)
-              if constructor == 0 {
-                when fields is {
-                  [reference, ..rest] ->
-                    if reference == expected_ref {
-                      when rest is {
-                        [role] ->
-                          builtin.choose_data(
-                            role,
-                            {
-                              let Pair(role_index, role_fields) = builtin.un_constr_data(
-                                role,
-                              )
-                              if list.is_empty(role_fields) {
-                                when role_index is {
-                                  0 ->
-                                    SaleOutputs {
-                                      ..result,
-                                      seller: [output, ..result.seller],
-                                    }
-                                  1 ->
-                                    SaleOutputs {
-                                      ..result,
-                                      royalty: [output, ..result.royalty],
-                                    }
-                                  3 ->
-                                    SaleOutputs {
-                                      ..result,
-                                      nft: [output, ..result.nft],
-                                    }
-                                  5 ->
-                                    SaleOutputs {
-                                      ..result,
-                                      service: [output, ..result.service],
-                                    }
-                                  _ -> result
+          if raw == service_marker {
+            SaleOutputs { ..result, service: [output, ..result.service] }
+          } else {
+            builtin.choose_data(
+              raw,
+              {
+                let Pair(constructor, fields) = builtin.un_constr_data(raw)
+                if constructor == 0 {
+                  when fields is {
+                    [reference, ..rest] ->
+                      if reference == expected_ref {
+                        when rest is {
+                          [role] ->
+                            builtin.choose_data(
+                              role,
+                              {
+                                let Pair(role_index, role_fields) = builtin.un_constr_data(
+                                  role,
+                                )
+                                if list.is_empty(role_fields) {
+                                  when role_index is {
+                                    0 ->
+                                      SaleOutputs {
+                                        ..result,
+                                        seller: [output, ..result.seller],
+                                      }
+                                    1 ->
+                                      SaleOutputs {
+                                        ..result,
+                                        royalty: [output, ..result.royalty],
+                                      }
+                                    3 ->
+                                      SaleOutputs {
+                                        ..result,
+                                        nft: [output, ..result.nft],
+                                      }
+                                    _ -> result
+                                  }
+                                } else {
+                                  result
                                 }
-                              } else {
-                                result
-                              }
-                            },
-                            result,
-                            result,
-                            result,
-                            result,
-                          )
-                        _ -> result
+                              },
+                              result,
+                              result,
+                              result,
+                              result,
+                            )
+                          _ -> result
+                        }
+                      } else {
+                        result
                       }
-                    } else {
-                      result
-                    }
-                  _ -> result
+                    _ -> result
+                  }
+                } else {
+                  result
                 }
-              } else {
-                result
-              }
-            },
-            result,
-            result,
-            result,
-            result,
-          )
+              },
+              result,
+              result,
+              result,
+              result,
+            )
+          }
         _ -> result
       }
     },
   )
-  when (selected.seller, selected.nft, selected.service) is {
-    ([paid], [delivered], [fee]) -> and {
+  let service_ok = when selected.service is {
+    [] -> service_minimum == 0
+    [fee] ->
+      fee.address == address.from_verification_key(service) && assets.lovelace_of(
+        fee.value,
+      ) >= if service_minimum == 0 {
+        1_000_000
+      } else {
+        service_minimum
+      }
+    _ -> False
+  }
+  when (selected.seller, selected.nft) is {
+    ([paid], [delivered]) -> and {
         paid.address == expected_address(seller, seller_stake),
         assets.lovelace_of(paid.value) >= seller_minimum,
         delivered.address == expected_address(buyer, buyer_stake),
         assets.quantity_of(delivered.value, policy, name) == quantity,
-        fee.address.payment_credential == address.VerificationKey(service),
-        assets.lovelace_of(fee.value) >= service_minimum,
+        service_ok,
         if royalty_minimum > 0 {
           when selected.royalty is {
             [royalty] ->

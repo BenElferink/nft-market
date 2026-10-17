@@ -6,6 +6,8 @@ import { buildUnsignedTx, type BuildWallet } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
 import { buyIntent, updatePriceIntent, offerIntent, acceptOfferIntent, listIntent, unlistIntent } from "./intents.ts";
 import { aggroScripts, addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
+import { applyFeeQuote, type FeeQuote } from "./fees.ts";
+import releases from "../test-fixtures/releases.json";
 import { askDatum, bidDatum, registryDatum, PayRole } from "./plutus-data.ts";
 
 const policy = "ab".repeat(28), name = "01", unit = `${policy}${name}`;
@@ -60,6 +62,7 @@ function fixture(price = 100_000_000n, bps = 500n) {
 }
 
 function tagged(tx: Transaction.Transaction, role: number) {
+  if (role === PayRole.Service) return tx.body.outputs.filter(output => { const data = output.datumOption?._tag === "InlineDatum" ? output.datumOption.data : null; return data instanceof Data.Constr && data.index === 2n && data.fields.length === 0; });
   return tx.body.outputs.filter((output) => { const data = output.datumOption?._tag === "InlineDatum" ? output.datumOption.data : null; return data instanceof Data.Constr && data.fields[1] instanceof Data.Constr && data.fields[1].index === BigInt(role); });
 }
 
@@ -73,7 +76,7 @@ describe("finished market transaction settlement", () => {
     expect(Address.toBech32(tagged(tx, PayRole.Royalty)[0]!.address)).toBe(owner);
     expect(tagged(tx, PayRole.Service)).toHaveLength(1);
     expect(Assets.lovelaceOf(tagged(tx, PayRole.Nft)[0]!.assets)).toBe(2_000_000n);
-    expect(buyIntent([row], { bps: 500n, address: owner }).payouts.reduce((sum, row) => sum + BigInt(row.lovelace), 0n)).toBe(104_000_000n);
+    expect(buyIntent([row], { bps: 500n, address: owner }).payouts.reduce((sum, row) => sum + BigInt(row.lovelace), 0n)).toBe(107_000_000n);
     expect(tx.body.ttl).toBeDefined();
   }, 20_000);
 
@@ -99,13 +102,13 @@ describe("finished market transaction settlement", () => {
     await expect(buildUnsignedTx({ client: f.client, wallet: { ...wallet, addresses: [seller] }, network: "mainnet", intent: buyIntent([row], 500n, owner) })).rejects.toThrow(/every wallet address/);
   });
 
-  it("creates a list with an explicit 2 ADA service output", async () => {
+  it("creates a list with an explicit 5 ADA service output", async () => {
     const f = fixture();
     const nft = utxo("04", buyer, Assets.fromHexStrings(policy, name, 1n, 2_000_000n));
     vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address)===aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash,nft]);
     const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: listIntent([{ name: "One", unit, priceLovelace: "100000000", quantity: "1" }]) });
     const tx = Transaction.fromCBORHex(built.cbor);
-    expect(tx.body.outputs.some((output) => Assets.lovelaceOf(output.assets) === 2_000_000n && output.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(output.address.paymentCredential) === paymentKeyHashHex(SERVICE_ADDRESS))).toBe(true);
+    expect(tx.body.outputs.some((output) => Assets.lovelaceOf(output.assets) === 5_000_000n && output.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(output.address.paymentCredential) === paymentKeyHashHex(SERVICE_ADDRESS))).toBe(true);
   });
 
   it("decodes a collection accept and excludes sibling NFTs from balancing", async () => {
@@ -147,4 +150,17 @@ describe("finished market transaction settlement", () => {
 it("rejects price updates whose live royalty cannot meet the settlement minimum",async()=>{
  const f=fixture(100000000n,500n);
  await expect(buildUnsignedTx({client:f.client,wallet,network:"mainnet",intent:updatePriceIntent(row,"1000000")})).rejects.toThrow(/minimum UTxO/);
+});
+
+
+it("uses a bound loyalty quote and limits the finished transaction TTL", async () => {
+  const f = fixture();
+  const expiresAt = new Date(Date.now() + 30_000).toISOString();
+  const quote: FeeQuote = { id: "quoted", programId: "program", network: "mainnet", releaseId: releases.mainnet.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: 300, tier: 3, serviceLovelace: "2000000", expiresAt, expiresAtSlot: String(Math.ceil(Date.parse(expiresAt)/1000)), identityVerified: true };
+  const intent = applyFeeQuote(buyIntent([row], { bps: 500n, address: owner }), quote);
+  const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
+  expect(tagged(tx, PayRole.Service)).toHaveLength(1);
+  expect(Assets.lovelaceOf(tagged(tx, PayRole.Service)[0]!.assets)).toBe(2_000_000n);
+  expect(tx.body.ttl).toBeLessThanOrEqual(BigInt(quote.expiresAtSlot));
+  await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: { ...intent, feeQuote: { ...quote, action: "list" } } })).rejects.toThrow(/action differs/);
 });

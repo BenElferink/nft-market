@@ -1,3 +1,6 @@
+import { beforeEach } from "vitest";
+import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
+beforeEach(mockBaseLoyalty);
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { CollectionDesk } from "./collection-desk";
@@ -191,10 +194,10 @@ describe("CollectionDesk", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "35" } });
     fireEvent.click(screen.getByRole("button", { name: "Offer" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳37");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳40");
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/any nft under this policy/i);
   });
 
@@ -227,7 +230,7 @@ describe("CollectionDesk", () => {
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-receive")).toHaveTextContent("₳33.25");
-    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳6");
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳7");
   });
 
   it("lets a wallet that holds an unlisted policy NFT fill a collection bid after a buy", async () => {
@@ -257,7 +260,7 @@ describe("CollectionDesk", () => {
   it("opens the buy checkout drawer from an asset card", async () => {
     renderDesk([], [listing()]);
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
-    await waitFor(() => expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument());
+    await screen.findByTestId("fee-breakdown");
     expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm buy");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");

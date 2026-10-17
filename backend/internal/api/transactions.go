@@ -1,12 +1,25 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
 	"net/http"
 	"regexp"
 )
+
+// Cached quotes cannot outlive an undetected stable-prefix rollback. Reprove
+// the exact history point on each production validation/submission request.
+func (s *Server) verifyFeeAccounting(ctx context.Context) error {
+	if s.Engine == nil {
+		return unavailable("Stable fee accounting verification is unavailable.")
+	}
+	if _, err := s.Engine.HistoryPoint(ctx); err != nil {
+		return unavailable("Stable fee accounting verification is unavailable.")
+	}
+	return nil
+}
 
 func submissionResponse(hash string, err error) (any, error) {
 	var pending *transactions.PendingSubmissionError
@@ -27,77 +40,36 @@ func transactionError(err error) error {
 	return invalid("Transaction validation failed. Refresh the market and rebuild before signing.")
 }
 func (s *Server) validateTransaction(r *http.Request) (any, error) {
-	var body transactions.Request
-	if err := readJSON(r, &body, 300000); err != nil {
-		return nil, err
+	var b transactions.Request
+	if e := readJSON(r, &b, 300000); e != nil {
+		return nil, e
 	}
-	if body.Witnesses != "" {
+	if b.Witnesses != "" {
 		return nil, invalid("Wallet witnesses belong only on the submission endpoint.")
 	}
-	if err := s.verify(r.Context()); err != nil {
-		return nil, err
-	}
-	initialized, err := s.registryInitialized(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	if !initialized {
-		return nil, unavailable("Aggro trading is unavailable until its registry is initialized.")
-	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
-	result, err := service.Validate(r.Context(), body)
-	if err != nil {
-		return nil, transactionError(err)
-	}
-	return result, nil
+	return s.forwardFee(r, "/transactions/validate", b)
 }
 func (s *Server) submitTransaction(r *http.Request) (any, error) {
-	var body transactions.Request
-	if err := readJSON(r, &body, 360000); err != nil {
-		return nil, err
+	var b transactions.Request
+	if e := readJSON(r, &b, 360000); e != nil {
+		return nil, e
 	}
-	if err := s.verify(r.Context()); err != nil {
-		return nil, err
-	}
-	initialized, err := s.registryInitialized(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	if !initialized {
-		return nil, unavailable("Aggro trading is unavailable until its registry is initialized.")
-	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
-	hash, err := service.Submit(r.Context(), body)
-	return submissionResponse(hash, err)
+	return s.forwardFee(r, "/transactions/submit", b)
 }
-
 func (s *Server) validateRegistry(r *http.Request) (any, error) {
-	var body transactions.RegistryRequest
-	if err := readJSON(r, &body, 300000); err != nil {
-		return nil, err
+	var b transactions.RegistryRequest
+	if e := readJSON(r, &b, 300000); e != nil {
+		return nil, e
 	}
-	if body.Witnesses != "" {
+	if b.Witnesses != "" {
 		return nil, invalid("Wallet witnesses belong only on the submission endpoint.")
 	}
-	if err := s.verify(r.Context()); err != nil {
-		return nil, err
-	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
-	result, err := service.ValidateRegistry(r.Context(), body)
-	if err != nil {
-		return nil, transactionError(err)
-	}
-	return result, nil
+	return s.forwardFee(r, "/registry/validate", b)
 }
 func (s *Server) submitRegistry(r *http.Request) (any, error) {
-	var body transactions.RegistryRequest
-	if err := readJSON(r, &body, 360000); err != nil {
-		return nil, err
+	var b transactions.RegistryRequest
+	if e := readJSON(r, &b, 360000); e != nil {
+		return nil, e
 	}
-	if err := s.verify(r.Context()); err != nil {
-		return nil, err
-	}
-	service := transactions.Service{Provider: s.Provider, Release: s.Config.Public.Release, Network: s.Config.Public.Network}
-	hash, err := service.SubmitRegistry(r.Context(), body)
-	return submissionResponse(hash, err)
+	return s.forwardFee(r, "/registry/submit", b)
 }

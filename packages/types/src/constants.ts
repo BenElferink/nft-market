@@ -8,16 +8,19 @@ export const MARKET_IS_LIVE = false;
 export const LOVELACE_PER_ADA = 1_000_000n;
 
 /**
- * Flat service fee on a single-asset Aggro spend (list, buy, offer, …).
- * Each spent Aggro script requires its own outref-tagged output of this amount.
+ * Base service fee on a single-asset Aggro transaction before loyalty discounts.
+ * Paid in one transaction-wide output, including when Ask and Bid share an NFT.
  */
-export const TX_SERVICE_FEE = 2_000_000n;
+export const TX_SERVICE_FEE = 5_000_000n;
+
+/** Universal contract minimum, independent of loyalty tier and script-input count. */
+export const MIN_TX_SERVICE_FEE = 2_000_000n;
 
 /** ADA carried by each delivered asset output, owned by its recipient. */
 export const NFT_OUTPUT_LOVELACE = 2_000_000n;
 
-/** Bulk policy minimum. Trades still pay at least TX_SERVICE_FEE per spent script. */
-export const BULK_TX_SERVICE_FEE = 10_000_000n;
+/** Base fee for a transaction containing 2–10 assets, before loyalty discounts. */
+export const BULK_TX_SERVICE_FEE = 25_000_000n;
 
 /** Compile-time payout and default registry owner. Not an env var - must match the Aiken `service` parameter. */
 export const SERVICE_ADDRESS =

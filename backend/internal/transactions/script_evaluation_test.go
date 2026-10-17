@@ -1,6 +1,7 @@
 package transactions
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -123,11 +124,32 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 	inputs := script.SortInputs(tx.Ledger.Inputs())
 	results := []provider.Evaluation{}
 	for key, value := range tx.Ledger.Witnesses().Redeemers().Iter() {
-		if key.Tag != common.RedeemerTagSpend {
-			t.Fatal("fixture evaluator supports spend redeemers only")
+		var purpose script.ScriptPurpose
+		tag := "spend"
+		switch key.Tag {
+		case common.RedeemerTagSpend:
+			if int(key.Index) >= len(inputs) {
+				t.Fatal("spend index outside fixture inputs")
+			}
+			u := byRef[inputs[key.Index].String()]
+			if u.Output == nil || u.Output.Datum() == nil {
+				t.Fatal("fixture spending datum missing")
+			}
+			purpose = script.ScriptPurposeSpending{Input: u, Datum: u.Output.Datum().Data}
+		case common.RedeemerTagMint:
+			tag = "mint"
+			if tx.Ledger.AssetMint() == nil {
+				t.Fatal("fixture mint missing")
+			}
+			policies := tx.Ledger.AssetMint().Policies()
+			sort.Slice(policies, func(i, j int) bool { return bytes.Compare(policies[i].Bytes(), policies[j].Bytes()) < 0 })
+			if int(key.Index) >= len(policies) {
+				t.Fatal("mint index outside fixture policies")
+			}
+			purpose = script.ScriptPurposeMinting{PolicyId: policies[key.Index]}
+		default:
+			t.Fatal("fixture evaluator supports spend and mint redeemers only")
 		}
-		u := byRef[inputs[key.Index].String()]
-		purpose := script.ScriptPurposeSpending{Input: u, Datum: u.Output.Datum().Data}
 		redeemer := script.Redeemer{Tag: key.Tag, Index: key.Index, Data: data.Normalize(value.Data.Data), ExUnits: value.ExUnits}
 		scriptCtx := script.NewScriptContextV3(info, redeemer, purpose)
 		program, ok := scripts[purpose.ScriptHash()].(common.PlutusV3Script)
@@ -136,11 +158,16 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 		}
 		units, err := program.Evaluate(scriptCtx.ToPlutusData(), common.ExUnits{Memory: 100_000_000, Steps: 100_000_000_000}, ctx)
 		if err != nil {
-			t.Fatalf("compiled spend %d rejected: %v", key.Index, err)
+			t.Fatalf("compiled %s %d rejected: %v", tag, key.Index, err)
 		}
-		results = append(results, provider.Evaluation{Tag: "spend", Index: int64(key.Index), Memory: strconv.FormatInt(units.Memory, 10), CPU: strconv.FormatInt(units.Steps, 10)})
+		results = append(results, provider.Evaluation{Tag: tag, Index: int64(key.Index), Memory: strconv.FormatInt(units.Memory, 10), CPU: strconv.FormatInt(units.Steps, 10)})
 	}
-	sort.Slice(results, func(i, j int) bool { return results[i].Index < results[j].Index })
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Tag != results[j].Tag {
+			return results[i].Tag < results[j].Tag
+		}
+		return results[i].Index < results[j].Index
+	})
 	result, err := json.Marshal(results)
 	if err != nil {
 		t.Fatal(err)

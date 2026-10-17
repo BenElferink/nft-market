@@ -96,6 +96,9 @@ func TestHistoryPullByteBoundaryAndFailures(t *testing.T) {
 			if err == nil || len(got.blocks) != 0 {
 				t.Fatal("partial failed pull escaped", got, err)
 			}
+			if kind == "rollback" && !errors.Is(err, errHistoryRollback) {
+				t.Fatal("rollback classification lost", err)
+			}
 		})
 	}
 }

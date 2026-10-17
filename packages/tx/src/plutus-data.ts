@@ -137,6 +137,9 @@ export const cnftioRedeemer = {
   cancel: () => constr(0, []),
 };
 
+/** Distinct transaction-wide service marker; never reused for seller or royalty payments. */
+export function serviceTag(): Data.Constr { return constr(2, []); }
+
 /** Binds a payment to the spent outref so another script input cannot reuse it. */
 export function payTag(txHash: string, outputIndex: number, role: number): Data.Constr {
   if (!/^[a-fA-F0-9]{64}$/.test(txHash) || !Number.isInteger(outputIndex) || outputIndex < 0 || outputIndex > 65535 || !Number.isInteger(role) || role < 0 || role > 5) {

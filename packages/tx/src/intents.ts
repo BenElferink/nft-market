@@ -421,7 +421,7 @@ export function rejectOfferIntent(
     aggroService: offer.venue === "aggro",
     payouts: [
       pay(offer.offeror, amount, "Returned to offeror", "info"),
-      ...(offer.venue === "aggro" ? [servicePay(opts?.listing ? 2n * TX_SERVICE_FEE : TX_SERVICE_FEE)] : []),
+      ...(offer.venue === "aggro" ? [servicePay()] : []),
     ],
     notes: [
       "Returned to the offeror",
@@ -454,7 +454,7 @@ export function acceptOfferIntent(
     payouts: [
       ...saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }),
       ...(offer.venue === "aggro" ? [pay(offer.offeror, 2_000_000n, "ADA with the offeror's NFT", "debit")] : []),
-      ...(offer.venue === "aggro" ? [servicePay(opts?.listing ? 2n * TX_SERVICE_FEE : TX_SERVICE_FEE)] : []),
+      ...(offer.venue === "aggro" ? [servicePay()] : []),
     ],
     notes: [
       "NFT goes to the offeror",

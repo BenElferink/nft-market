@@ -9,11 +9,11 @@ function validation(serviceLovelace = "0"): Validation {
   return { bodyHash: hash, expiresAtSlot: "400", requiredKeys: ["a".repeat(56)], confirmation: { serviceLovelace, sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } };
 }
 function fixture(operation: Request["operation"] = { action: "initialize" }) {
-  const request: Request = { operation, wallet: { changeAddress: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS] }, cbor: "aabb", bodyHash: hash };
-  const validate = vi.fn(async () => validation(operation.action === "initialize" ? "0" : "2000000"));
+  const request: Request = { feeQuoteId: operation.action === "initialize" ? undefined : "quote-registry", operation, wallet: { changeAddress: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS] }, cbor: "aabb", bodyHash: hash };
+  const validate = vi.fn(async () => validation(operation.action === "initialize" ? "0" : "5000000"));
   const signTx = vi.fn(async () => "cafe");
   const submit = vi.fn(async () => ({ txHash: hash }));
-  const input: Parameters<typeof submitRegistryTransaction>[0] = { request, address: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS], networkId: 1, validate, signTx, submit };
+  const input: Parameters<typeof submitRegistryTransaction>[0] = { request, reviewedServiceLovelace: operation.action === "initialize" ? "0" : "5000000", address: SERVICE_ADDRESS, addresses: [SERVICE_ADDRESS], networkId: 1, validate, signTx, submit };
   return { request, validate, signTx, submit, input };
 }
 afterEach(() => { vi.unstubAllEnvs(); sessionStorage.clear(); vi.restoreAllMocks(); });
@@ -34,7 +34,7 @@ describe("registry wallet transaction submission boundary", () => {
     expect(f.request.witnesses).toBeUndefined();
   });
 
-  it("requires the fixed service fee for a collection operation", async () => {
+  it("requires a quoted service fee for a collection operation", async () => {
     const f = fixture({ action: "update", policyId: "a".repeat(56), royaltyBps: "500", metadataHash: "b".repeat(64) });
     expect(await submitRegistryTransaction(f.input)).toEqual({ txHash: hash });
     f.validate.mockResolvedValue(validation("0"));
@@ -98,4 +98,11 @@ describe("registry signed submission recovery",()=>{
   expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submit).toHaveBeenCalledTimes(1);expect(f.validate).toHaveBeenCalledTimes(1);
   expect(f.input.transactionStatus).toHaveBeenCalledWith(hash);
  });
+});
+
+it("rejects another valid ladder fee when it differs from the exact reviewed fee",async()=>{
+ const f=fixture({action:"transfer",policyId:"aa".repeat(28),newOwnerAddress:SERVICE_ADDRESS});
+ f.validate.mockResolvedValue(validation("4000000"));
+ await expect(submitRegistryTransaction(f.input)).rejects.toThrow("reviewed browser transaction");
+ expect(f.signTx).not.toHaveBeenCalled();
 });

@@ -16,8 +16,8 @@ describe("TypeScript fees stay locked to the Aiken validator", () => {
     expect(feesAk).toMatch(/pub const lovelace_per_ada: Int = 1_000_000/);
     expect(feesAk).toMatch(/pub const tx_service_fee: Int = 2_000_000/);
     expect(feesAk).not.toMatch(/percent_fee/);
-    expect(TX_SERVICE_FEE).toBe(2n * ADA);
-    expect(BULK_TX_SERVICE_FEE).toBe(10n * ADA);
+    expect(TX_SERVICE_FEE).toBe(5n * ADA);
+    expect(BULK_TX_SERVICE_FEE).toBe(25n * ADA);
     expect(aggroServiceFee(1)).toBe(TX_SERVICE_FEE);
     expect(aggroServiceFee(2)).toBe(BULK_TX_SERVICE_FEE);
   });
@@ -104,7 +104,7 @@ describe("Ask quantity classification stays locked to Aiken", () => {
     expect(askAk).toMatch(/royalty.registry_for/);
     expect(askAk).toMatch(/settlement.sale_with_tags/);
     expect(askAk).toMatch(/seller_gets \+ deposit/);
-    expect(askAk).toMatch(/fees.service_paid/);
+    expect(askAk).toMatch(/fees.service_authorized/);
     expect(askAk).toMatch(/aggro_assets.ask_qty_ok\(qty\)/);
     expect(askAk).toMatch(/assets.quantity_of\(spent.output.value, policy_id, asset_name\)/);
   });

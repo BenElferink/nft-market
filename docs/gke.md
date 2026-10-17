@@ -2,7 +2,7 @@
 
 Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. Infrastructure provisioning is separate from application rollout.
 
-`public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
+`public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments plus the private holder-fee authorizer for a reviewed `holder-v1` release. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 
 [NFT media delivery](media-delivery.md) uses native browser image loading and
 local stock artwork after an image error. No media optimizer, gateway-pool
@@ -305,13 +305,13 @@ estimates do not prove realized savings.
 
 ## Backend secrets
 
-Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and three distinct database passwords. This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
+Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and four distinct database passwords (including the private fee authorizer). This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
 
 ```bash
 make secrets ENV_FILE=deploy/gke/.env.local
 ```
 
-API, indexer and migrator credentials are different. Migrator Secrets contain only the database connection; provider keys are sent only to the API/indexers. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API and indexers connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials.
+API, authorizer, indexer and migrator credentials are different. Migrator Secrets contain only the database connection; provider keys are sent only to the API, authorizer and indexers. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API and indexers connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials.
 
 Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
 
@@ -431,3 +431,5 @@ Keep it stopped after migration until the new schema-bound restore succeeds and
 the fixed immutable image is selected. Do not manually restart a SQL005 writer or
 reuse its rollback record. See [metadata prefix repair](ogmios-history.md#metadata-representation-and-prefix-repair)
 for the separate checkpoint, completeness gate and preservation guarantees.
+
+The holder-fee release also requires the [private fee-authorizer runbook](fee-authorizer.md): separate Workload Identity/KMS IAM, internal TLS, scoped DB role and reviewed classification/cutover. Generated holder deployments remain behind the existing trading activation gate.

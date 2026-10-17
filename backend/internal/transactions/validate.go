@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
@@ -29,6 +30,7 @@ type check struct {
 	usedOutputs    map[int]bool
 	summary        amounts
 	protocol       provider.Protocol
+	serviceAmount  *big.Int
 }
 
 func paymentKey(raw, network string) (string, error) {
@@ -105,8 +107,8 @@ func tag(out common.TransactionOutput) (string, int64, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	if i == 1 && len(f) == 0 {
-		return "surplus", 5, true
+	if i == 2 && len(f) == 0 {
+		return "transaction-service", 5, true
 	}
 	parsed, err := cardano.DecodePayTag(v)
 	if err != nil {
@@ -139,7 +141,19 @@ func (c *check) tagged(u cardano.UTxO, role int64, address string, coins *big.In
 		return ok && r == u.Ref.String() && k == role
 	})
 }
+
+// The fee key has only the authorization role. Its later body signature must
+// never fill a wallet funding, collateral, holder or operation-owner role.
+func (c *check) walletRole(key string) error {
+	if c.s.Release.ServiceFeeVersion == "holder-v1" && key == c.s.Release.FeeAuthorizationKeyHash {
+		return errors.New("fee authorization key cannot control a wallet or operation role")
+	}
+	return nil
+}
 func (c *check) requireSigner(key string) error {
+	if err := c.walletRole(key); err != nil {
+		return err
+	}
 	if !c.walletKeys[key] {
 		return errors.New("connected wallet cannot authorize the operation")
 	}
@@ -237,6 +251,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		if err != nil {
 			return result, err
 		}
+		if err = c.walletRole(key); err != nil {
+			return result, err
+		}
 		c.walletKeys[key] = true
 	}
 	var body map[uint64]cbor.RawMessage
@@ -279,6 +296,42 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	}
 	if t.TTL() <= uint64(tip) || t.TTL() > uint64(tip+420) || t.ValidityIntervalStart() > uint64(tip+30) || t.TTL()-t.ValidityIntervalStart() > 420 {
 		return result, errors.New("transaction validity interval is expired or unbounded")
+	}
+	var holderQuote loyalty.ValidatedQuote
+	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+		quote, err := s.feeQuote(ctx, r, registryOperation, "", t.TTL())
+		if err != nil {
+			return result, err
+		}
+		holderQuote = quote
+		c.serviceAmount, err = amount(quote.ServiceLovelace)
+		if err != nil {
+			return result, errors.New("invalid authoritative service quote")
+		}
+		if s.Release.ServiceFeeVersion == "holder-v1" {
+			if quote.FeeAuthorizationKeyHash != s.Release.FeeAuthorizationKeyHash || !cardano.Policy.MatchString(quote.FeeAuthorizationKeyHash) {
+				return result, errors.New("quote authorization release differs")
+			}
+			found := false
+			for _, key := range t.RequiredSigners() {
+				if key.String() == quote.FeeAuthorizationKeyHash {
+					found = true
+				}
+			}
+			if !found {
+				return result, errors.New("pinned fee authorization signer missing from body")
+			}
+			c.required[quote.FeeAuthorizationKeyHash] = true
+		} else if len(quote.HolderEvidence) > 0 || c.serviceAmount.Cmp(twoADA) < 0 {
+			return result, errors.New("legacy positions require migration for lower service pricing")
+		}
+		payer, err := paymentKey(r.Wallet.ChangeAddress, s.Network)
+		if err != nil {
+			return result, err
+		}
+		if err = c.requireSigner(payer); err != nil {
+			return result, err
+		}
 	}
 	p, err := s.Provider.Protocol(ctx)
 	if err != nil {
@@ -338,6 +391,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	for _, in := range t.ReferenceInputs() {
 		c.reference[ref(in).String()] = all[ref(in).String()]
 	}
+	if err = c.bindHolderInputs(holderQuote); err != nil {
+		return result, err
+	}
 	for _, out := range common.TransactionOutputsAndCollateralReturn(t) {
 		if out.ScriptRef() != nil && registryOperation == nil {
 			return result, errors.New("market outputs cannot publish reference scripts")
@@ -367,11 +423,17 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if err != nil {
 		return result, err
 	}
+	if err = c.checkHolderRetention(holderQuote); err != nil {
+		return result, err
+	}
 	for _, u := range c.inputs {
 		if _, err := paymentKey(u.Address, s.Network); err == nil {
 			key, _ := paymentKey(u.Address, s.Network)
 			if !c.walletKeys[key] {
 				return result, errors.New("transaction consumes another wallet's input")
+			}
+			if err = c.walletRole(key); err != nil {
+				return result, err
 			}
 			c.required[key] = true
 		} else if !c.scriptInputs[u.Ref.String()] {
@@ -387,7 +449,7 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		}
 	}
 	for _, u := range c.reference {
-		if u.Address != s.Release.Scripts["registry"].Address || !c.usedReferences[u.Ref.String()] {
+		if !c.usedReferences[u.Ref.String()] {
 			return result, errors.New("unexpected reference input")
 		}
 	}
@@ -404,6 +466,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	}
 	if _, err = s.Provider.Evaluate(ctx, r.CBOR); err != nil {
 		return result, errors.New("transaction evaluation failed")
+	}
+	if _, err = s.feeQuote(ctx, r, registryOperation, tx.Hash, t.TTL()); err != nil {
+		return result, err
 	}
 	keys := []string{}
 	for key := range c.required {
@@ -457,6 +522,9 @@ func (c *check) collateral(all map[string]cardano.UTxO) error {
 		key, err := paymentKey(u.Address, c.s.Network)
 		if err != nil || !c.walletKeys[key] {
 			return errors.New("collateral must be wallet-controlled")
+		}
+		if err = c.walletRole(key); err != nil {
+			return err
 		}
 		for unit, quantity := range inputAssets(u) {
 			if returnedAssets[unit] == nil {
@@ -553,9 +621,26 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	}
 	validation, err := s.validate(ctx, r, registryOperation)
 	if err != nil {
+		recovered, recoveryErr := s.recoverAuthorized(ctx, r)
+		if recoveryErr != nil {
+			return "", recoveryErr
+		}
+		if recovered {
+			return "", &PendingSubmissionError{Hash: r.BodyHash}
+		}
 		return "", err
 	}
-	signed, tx, err := cardano.MergeWitnesses(r.CBOR, r.Witnesses)
+	missingAuth := ""
+	if s.Release.ServiceFeeVersion == "holder-v1" && s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+		missingAuth = s.Release.FeeAuthorizationKeyHash
+	}
+	var signed string
+	var tx *cardano.Transaction
+	if missingAuth != "" {
+		signed, tx, err = cardano.MergeWitnessesBeforeAuthorization(r.CBOR, r.Witnesses, missingAuth)
+	} else {
+		signed, tx, err = cardano.MergeWitnesses(r.CBOR, r.Witnesses)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -567,7 +652,7 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 		present[cardano.KeyHash(w.Vkey)] = true
 	}
 	for _, key := range validation.RequiredKeys {
-		if !present[key] {
+		if !present[key] && key != missingAuth {
 			return "", errors.New("wallet input or collateral signature is missing")
 		}
 	}
@@ -578,12 +663,34 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	if len(signed)/2 > int(protocol.MaxTxSize) {
 		return "", errors.New("signed transaction exceeds the protocol size limit")
 	}
+	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+		quote, err := s.feeQuote(ctx, r, registryOperation, tx.Hash, tx.Ledger.TTL())
+		if err != nil {
+			return "", err
+		}
+		// This durable write follows every signature/body check and precedes the
+		// first possible dispatch. A provider timeout never erases attribution.
+		if err = s.Loyalty.RecordCandidate(ctx, quote, tx.Hash); err != nil {
+			return "", err
+		}
+	}
+	if missingAuth != "" {
+		signed, err = s.authorizeBody(ctx, r, registryOperation, signed, tx, protocol)
+		if err != nil {
+			return "", err
+		}
+	} else if err = s.checkSignedFee(ctx, tx, signed, protocol); err != nil {
+		return "", err
+	}
 	hash, err := s.Provider.Submit(ctx, signed)
 	if err != nil {
 		return "", &PendingSubmissionError{Hash: tx.Hash}
 	}
 	if !strings.EqualFold(hash, tx.Hash) {
 		return "", &PendingSubmissionError{Hash: tx.Hash}
+	}
+	if missingAuth != "" {
+		_, _ = s.Loyalty.DB.Pool.Exec(ctx, `UPDATE fee_authorizations SET state='submitted',updated_at=clock_timestamp() WHERE network=$1 AND body_hash=$2 AND state='authorized'`, s.Network, tx.Hash)
 	}
 	return hash, nil
 }

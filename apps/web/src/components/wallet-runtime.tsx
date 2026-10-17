@@ -2,6 +2,7 @@
 import { useExtensions, useWallet } from "@ada-anvil/weld/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, MARKET_IS_LIVE, type ChainId, type TxIntent } from "@aggro/types";
+import { discoverConfiguredHolderHints } from "@/lib/configured-holder-discovery";
 import type { Cip30NetworkId } from "@aggro/tx";
 import { WeldGate } from "@/components/weld-provider";
 import { WalletSessionContext, useWalletSession, WalletIcon, type WalletSession } from "@/components/wallet-session";
@@ -10,7 +11,7 @@ import { ConnectChainPicker } from "@/components/chain-filter";
 import { useDisplayedWallets, type DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { submitRegistryTransaction } from "@/lib/registry-submit";
 import { evaluateSubmit } from "@/lib/submit-intent";
-import { cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
+import { cardanoBech32ToHex, cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
 import { EMPTY_HELD_UNITS, nftUnitsFromBalance } from "@/lib/wallet-balance";
 import { useClientReady } from "@/lib/use-client-ready";
 
@@ -156,10 +157,10 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
     [cardano.handler, sessionSlice, cip30Addresses],
   );
 
-  const submitRegistry = useCallback<WalletSession["submitRegistry"]>(async (request) => {
+  const submitRegistry = useCallback<WalletSession["submitRegistry"]>(async (request, reviewedServiceLovelace) => {
     const api = cardano.handler?.enabledApi;
     if (!sessionSlice.isConnected || !api || !cip30Addresses || cip30Addresses.change !== sessionSlice.address || cip30Addresses.error) throw new Error(cip30Addresses?.error ?? "Connect the operator wallet and wait for its addresses to load.");
-    return submitRegistryTransaction({ request, ...sessionSlice, signTx: (cbor, partial) => api.signTx(cbor, partial) });
+    return submitRegistryTransaction({ request, reviewedServiceLovelace, ...sessionSlice, signTx: (cbor, partial) => api.signTx(cbor, partial) });
   }, [cardano.handler, sessionSlice, cip30Addresses]);
 
   const signPayload = useCallback(
@@ -179,6 +180,19 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
     [cardano.handler, sessionSlice.address, sessionSlice.stakeAddress],
   );
 
+  const signLoyaltyData = useCallback(async (address: string, message: string) => {
+    const api = cardano.handler?.enabledApi as { signData?: (address: string, payload: string) => Promise<{ signature: string; key: string }> } | undefined;
+    if (!api?.signData) throw new Error("This wallet does not support identity proofs. Base fees remain available.");
+    const payload = Array.from(new TextEncoder().encode(message), byte => byte.toString(16).padStart(2, "0")).join("");
+    return api.signData(cardanoBech32ToHex(address), payload);
+  }, [cardano.handler]);
+  const discoverHolderHints = useCallback(async (signal?: AbortSignal) => {
+    const api = cardano.handler?.enabledApi;
+    if (!sessionSlice.isConnected || !api) throw new Error("Connect your wallet to verify holdings.");
+    return discoverConfiguredHolderHints(() => api.getUtxos(), signal);
+  }, [cardano.handler, sessionSlice.isConnected]);
+  const canSignData = Boolean((cardano.handler?.enabledApi as { signData?: unknown } | undefined)?.signData);
+
   const value = useMemo<WalletSession>(
     () => ({
       open,
@@ -190,6 +204,9 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       submitIntent,
       submitRegistry,
       signPayload,
+      signLoyaltyData,
+      canSignData,
+      discoverHolderHints,
       connectTarget,
       setConnectTarget,
       ...sessionSlice,
@@ -206,6 +223,9 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       submitIntent,
       submitRegistry,
       signPayload,
+      signLoyaltyData,
+      canSignData,
+      discoverHolderHints,
       connectTarget,
       setConnectTarget,
       sessionSlice,

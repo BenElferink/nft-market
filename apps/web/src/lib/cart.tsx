@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
+import { useFeeQuote } from "@/lib/use-fee-quote";
 import { publicAPI } from "@/lib/public-api";
 import {
   createContext,
@@ -333,6 +336,8 @@ function CartDrawer({
       intentError = error instanceof Error ? error.message : "This cart cannot be signed.";
     }
   }
+  const fee = useFeeQuote(intent, cart.open);
+  const reviewed = fee.intent;
   const identity = sessionIdentity(session);
   const ownItem = cart.items.some((item) =>
     identitySameAccount(identity, item.seller),
@@ -367,20 +372,25 @@ function CartDrawer({
       )}
       {cart.items.length > 0 ? (
         <div className="mt-4 space-y-3">
-          {intent ? (
-          <FeeBreakdown intent={intent} collapsible={false} combine />
+          {reviewed ? (
+          <FeeBreakdown intent={reviewed} collapsible={false} combine />
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {networkError || activeRoyaltyError || intentError || submitError ? (
+          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}>Refresh service fee and review again</button> : null}
+          {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
+          {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
+          {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
+          {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
+          {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
-              {networkError ?? activeRoyaltyError ?? intentError ?? submitError}
+              {networkError ?? activeRoyaltyError ?? intentError ?? submitError ?? fee.error}
             </p>
           ) : null}
           <button
             type="button"
             data-testid="cart-sign"
             className="btn-primary w-full rounded-full px-4 py-2 text-sm"
-            disabled={submitting || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem}
+            disabled={submitting || fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem}
             onClick={() => {
               if (attempt.current || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
               attempt.current = true;
@@ -392,8 +402,8 @@ function CartDrawer({
                     setSubmitError("Remove your own listings from the cart first.");
                     return;
                   }
-                  if (!intent) return;
-                  const result = await session.submitIntent(intent);
+                  if (!reviewed) return;
+                  const result = await session.submitIntent(reviewed);
                   if (result.status === "need-wallet") {
                     session.openConnect({ chain: "cardano" });
                     return;
@@ -403,7 +413,7 @@ function CartDrawer({
                     return;
                   }
                   toast.ok(result.message);
-                  hideIntentListings(intent);
+                  hideIntentListings(reviewed);
                   cart.clear();
                   cart.setOpen(false);
                 } finally {

@@ -36,6 +36,19 @@ Failed phase-2
 transactions consume collateral only and cannot produce ordinary listings or mint
 supply; collateral-return indices retain their actual ledger positions.
 
+Loyalty accounting shares this stable history commit. Validated, wallet-signed
+submission candidates are persisted before provider dispatch; ingestion matches
+all transaction hashes before selective output retention. A successful matching
+transaction earns at most one credit for its verified actor and configured
+network/program, including fee-paying registry actions with no retained output.
+Collateral-only failures and unverified identities earn no credit. No transaction
+before the explicit program activation point is imported into the counter.
+Quote issuance requires a freshly authenticated history cursor, a healthy program
+watermark updated within five minutes, and a watermark at most 300 slots behind
+the 2,160-slot stability ceiling. An unexpected rollback suspends quotes until
+reviewed operator recovery. Accounting rows and the history cursor advance or
+roll back together; transaction retries and replay cannot duplicate credits.
+
 Within each block, ingestion decodes every transaction and fetches referenced
 retained outputs in one ordered, locked read. Blocks without inputs skip that
 read. A block-local map follows transaction order, adding retained outputs as

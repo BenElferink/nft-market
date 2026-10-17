@@ -63,8 +63,8 @@ export function stakeKeyHex(bech32: string): string | null {
   return KeyHash.toHex(stake);
 }
 
-export function serviceAddressForNetwork(network: NetworkId): string {
-  return addressFromPaymentStake(paymentKeyHashHex(SERVICE_ADDRESS),stakeKeyHex(SERVICE_ADDRESS),network);
+export function serviceAddressForNetwork(network: NetworkId, holderRelease = approvedReleases[network]?.serviceFeeVersion === "holder-v1"): string {
+  return addressFromPaymentStake(paymentKeyHashHex(SERVICE_ADDRESS),holderRelease ? null : stakeKeyHex(SERVICE_ADDRESS),network);
 }
 
 /** Decode a CIP-19 address from raw header+payload bytes. */
@@ -115,7 +115,9 @@ export function registrySeed(network: NetworkId, release = contractRelease(netwo
 
 export function verifyContractRelease(release: ContractRelease, network: NetworkId): AggroScripts {
   registrySeed(network, release);
-  if (release.serviceAddress !== serviceAddressForNetwork(network)) throw new Error("Contract release service identity does not match this storefront.");
+  if (release.serviceAddress !== serviceAddressForNetwork(network, release.serviceFeeVersion === "holder-v1")) throw new Error("Contract release service identity does not match this storefront.");
+  if (release.serviceFeeVersion !== undefined && (release.serviceFeeVersion !== "holder-v1" || !/^[a-f0-9]{56}$/.test(release.feeAuthorizationKeyHash ?? "") || release.feeAuthorizationKeyHash === paymentKeyHashHex(SERVICE_ADDRESS))) throw new Error("Invalid dedicated fee authorization key.");
+  if (release.feeAuthorizationKeyHash && release.serviceFeeVersion !== "holder-v1") throw new Error("Fee authorization key requires a holder release.");
   const decoded = Object.fromEntries((["ask", "bid", "registry"] as const).map(name => {
     const record = release.scripts[name]!;
     if (!record || record.language !== "PlutusV3" || !/^(?:[a-f0-9]{2})+$/.test(record.cbor)) throw new Error("Invalid contract release script.");
@@ -135,7 +137,7 @@ export function aggroScripts(network: NetworkId, release = contractRelease(netwo
 /** Compare every immutable field with the storefront's approved release. */
 export function assertApprovedRelease(release: ContractRelease, network: NetworkId): AggroScripts {
   const approved = contractRelease(network);
-  for (const key of ["id", "network", "seed", "blueprintSha256", "serviceAddress"] as const) {
+  for (const key of ["id", "network", "seed", "blueprintSha256", "serviceAddress", "feeAuthorizationKeyHash", "serviceFeeVersion"] as const) {
     if (release[key] !== approved[key]) throw new Error("The API contract release does not match this storefront release.");
   }
   for (const name of ["ask", "bid", "registry"] as const) {

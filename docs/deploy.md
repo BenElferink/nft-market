@@ -36,7 +36,14 @@ Do not publish a storefront claiming active trading before the operator release 
 
 ## Browser signing boundary
 
-The builder lazily loads Evolution through public Promise/Effect provider interfaces over the Go API. It verifies the versioned release and live protocol/network context, then constructs unsigned CBOR with exact tagged payouts, service fees, minimum UTxO, collateral and finite validity. Go resolves current ledger inputs, checks the actual transaction against intent, evaluates it and returns the body hash plus confirmation amounts. The browser compares those before CIP-30 `signTx`.
+The builder lazily loads Evolution through public Promise/Effect provider interfaces over the Go API. It verifies the versioned release and live protocol/network context, then constructs unsigned CBOR with exact tagged payouts, service fees, minimum UTxO, collateral and finite validity. The private Go fee authorizer resolves current ledger inputs, checks the actual transaction against intent and holder retention, evaluates it and returns the body hash plus confirmation amounts. The browser compares those before CIP-30 `signTx`.
+
+Fee-paying market and registry operations require a five-minute server quote
+before final review. Apply the additive loyalty migration and activate an explicit
+program at an authenticated stable history point before enabling trading. The
+API database role needs the migration's read grant on `chain_history_cursor`.
+See [service fees and loyalty](service-fees.md) for rates, ownership proofs,
+immutable activation, rollback/replay and the separate operator trading gate.
 
 Submission sends the original unsigned CBOR and wallet witnesses to Go. Go accepts key signatures only, verifies signatures and required keys, revalidates freshness/expiry and submits without changing the body. Neither Vercel nor the wallet's `submitTx` is the submission provider. Shared wallet latches prevent simultaneous signing attempts.
 
@@ -59,3 +66,5 @@ and [engineering handoff index](https://linear.app/yulegent/document/engineering
 owns cross-feature release acceptance and the separate operator activation gate.
 These runbook requirements do not authorize seed funding, initialization,
 signing/submission or trading enablement.
+
+Holder pricing requires the coordinated immutable `holder-v1` release and [private authorizer setup](fee-authorizer.md). Additive migrations preserve lifetime counters while removing public API writes to fee records; do not deploy the restricted API without its private dependency. Zero fees omit the service output; one ADA is exact at the enterprise treasury address. Production activation remains a separate operator action.

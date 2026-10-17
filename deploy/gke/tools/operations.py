@@ -148,24 +148,25 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
-    if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
-    if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']})!=3 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
+    if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
+    if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
     apply(a,resources.namespaces())
     objects=[]
-    for role in ['migrator','indexer','api']:
+    for role in ['migrator','indexer','api','authorizer']:
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
-    provider={k:v for k,v in env.items() if not k.startswith('DB_') and v}
+    provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and v}
     revisions={}
-    for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api')]:
+    for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
         data={**(provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
+        if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
     apply(a,objects,private=True)
     # The annotation is only an opaque hash; actual secret values never appear in args/logs.
-    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
+    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano'),('fee-authorizer','cardano')]:
         exists=run(kc(a,'get','deployment',command,'-n',ns,'-o','name'),check=False)
         if exists.returncode==0:
             patch=json.dumps({'spec':{'template':{'metadata':{'annotations':{'aggro.pro/secret-revision':revisions[command]}}}}})
@@ -257,8 +258,8 @@ def migrate(a):
     while time.monotonic()<deadline:
         pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
         if len(pods)==1:
-            check=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',"SELECT count(*) FROM pg_roles WHERE rolname IN ('aggro_api','aggro_indexer') AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole"),check=False)
-            if check.returncode==0 and check.stdout.strip()=='2': break
+            check=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',"SELECT count(*) FROM pg_roles WHERE rolname IN ('aggro_api','aggro_indexer','aggro_authorizer') AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole"),check=False)
+            if check.returncode==0 and check.stdout.strip()=='3': break
         time.sleep(3)
     else: raise ValueError('Scoped managed database roles are not ready for baseline grants')
     metadata_cutover_fence(a)

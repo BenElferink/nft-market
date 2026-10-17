@@ -21,15 +21,16 @@ type RegistryOperation struct {
 	Predecessor *cardano.Ref `json:"predecessor,omitempty"`
 }
 type RegistryRequest struct {
-	CBOR      string            `json:"cbor"`
-	BodyHash  string            `json:"bodyHash,omitempty"`
-	Witnesses string            `json:"witnesses,omitempty"`
-	Wallet    Wallet            `json:"wallet"`
-	Operation RegistryOperation `json:"operation"`
+	FeeQuoteID string            `json:"feeQuoteId,omitempty"`
+	CBOR       string            `json:"cbor"`
+	BodyHash   string            `json:"bodyHash,omitempty"`
+	Witnesses  string            `json:"witnesses,omitempty"`
+	Wallet     Wallet            `json:"wallet"`
+	Operation  RegistryOperation `json:"operation"`
 }
 
 func (r RegistryRequest) transaction() Request {
-	return Request{CBOR: r.CBOR, BodyHash: r.BodyHash, Witnesses: r.Witnesses, Wallet: r.Wallet}
+	return Request{FeeQuoteID: r.FeeQuoteID, CBOR: r.CBOR, BodyHash: r.BodyHash, Witnesses: r.Witnesses, Wallet: r.Wallet}
 }
 func (s Service) ValidateRegistry(ctx context.Context, r RegistryRequest) (Validation, error) {
 	return s.validate(ctx, r.transaction(), &r.Operation)
@@ -88,8 +89,10 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 	if action != "initialize" && !cardano.Policy.MatchString(op.Policy) {
 		return errors.New("invalid collection policy")
 	}
-	if len(c.reference) != 0 {
-		return errors.New("registry actions cannot add reference inputs")
+	for id := range c.reference {
+		if !c.usedReferences[id] {
+			return errors.New("registry actions cannot add unrelated reference inputs")
+		}
 	}
 	expectedMint := map[string]*big.Int{}
 	mintedName := ""
@@ -207,6 +210,9 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 				if err != nil || owner == current.Owner {
 					return errors.New("transfer must name a different payment key on this network")
 				}
+				if err = c.walletRole(owner); err != nil {
+					return err
+				}
 				if action == "claim" {
 					if current.Owner != serviceKey {
 						return errors.New("collection is no longer service-owned")
@@ -227,10 +233,9 @@ func (c *check) registrySettlement(ctx context.Context, op RegistryOperation) er
 		if err != nil {
 			return err
 		}
-		if err = c.tagged(input, 5, release.ServiceAddress, twoADA, map[string]*big.Int{}); err != nil {
+		if err = c.transactionService(serviceFee(1)); err != nil {
 			return err
 		}
-		c.summary.Service.Set(twoADA)
 	}
 	if mintedName != "" {
 		expectedMint[policy+mintedName] = big.NewInt(1)

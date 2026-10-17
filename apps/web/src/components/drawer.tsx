@@ -1,7 +1,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { X } from "lucide-react";
 
 export function Drawer({
@@ -16,6 +16,7 @@ export function Drawer({
   wide = false,
   elevated = false,
   fill = false,
+  returnFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,6 +29,7 @@ export function Drawer({
   wide?: boolean;
   elevated?: boolean;
   fill?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -36,6 +38,7 @@ export function Drawer({
           className={`drawer-scrim fixed inset-0 ${elevated ? "z-[88]" : "z-[85]"} bg-black/45 backdrop-blur-sm`}
         />
         <Dialog.Content
+          onCloseAutoFocus={returnFocusRef ? event => { if (returnFocusRef.current) { event.preventDefault(); returnFocusRef.current.focus(); } } : undefined}
           aria-modal="true"
           data-testid={testId}
           className={`drawer-panel fixed inset-y-0 right-0 ${elevated ? "z-[92]" : "z-[90]"} flex ${wide ? "w-[min(100%,42rem)]" : "w-[min(100%,28rem)]"} flex-col border-l border-border shadow-[0_12px_36px_-24px_rgba(0,0,0,0.32)] focus:outline-none`}
