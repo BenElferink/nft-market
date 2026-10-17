@@ -106,6 +106,20 @@ class OperatorTests(unittest.TestCase):
         for value in env.values():
             self.assertNotIn(value, visible)
 
+    def test_gateway_token_is_only_in_public_api_secret(self):
+        env = self.secret_env() | {"PINATA_GATEWAY_TOKEN": "gateway-only-fixture-key"}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        for secret in secrets:
+            data = secret["stringData"]
+            if secret["metadata"]["name"] == "backend-api":
+                self.assertEqual(data["PINATA_GATEWAY_TOKEN"], env["PINATA_GATEWAY_TOKEN"])
+                self.assertEqual(secret["metadata"]["namespace"], "public")
+            else:
+                self.assertNotIn("PINATA_GATEWAY_TOKEN", data)
+        self.assertNotIn(env["PINATA_GATEWAY_TOKEN"], output.getvalue() + str(execute.call_args_list))
+
     def test_password_rotation_rolls_workloads_with_opaque_hash_only(self):
         env = self.secret_env()
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):

@@ -233,7 +233,7 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
@@ -245,7 +245,8 @@ def secret(a):
     revisions={}
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
-        data={**(provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
+        scoped_provider={k:v for k,v in provider.items() if k!='PINATA_GATEWAY_TOKEN' or command=='api'}
+        data={**(scoped_provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
         if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))

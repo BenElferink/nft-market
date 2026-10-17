@@ -676,6 +676,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ipfs/{content}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream public IPFS media through private-first gateway fallback
+         * @description One browser request. Fixed dedicated gateway first with backend-only PINATA_GATEWAY_TOKEN, public Pinata second without credentials. Failover occurs only before response bytes commit. Interactive content is sandboxed. At most 16 upstream transfers and 64 waiting requests per replica; 600 requests/minute per client IP.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Optional display filename; the only supported query parameter. */
+                    filename?: string;
+                };
+                header?: {
+                    /** @description Single byte range only. Entire object and response must fit 64 MiB. */
+                    Range?: string;
+                };
+                path: {
+                    /** @description CIDv0 or canonical base32 CIDv1 followed by optional slash-separated, percent-encoded filename segments. No encoded separators or traversal. */
+                    content: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "*/*": string;
+                    };
+                };
+                /** @description Validated partial content */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "*/*": string;
+                    };
+                };
+                /** @description Invalid CID, encoded path or query */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Origin rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or unsupported byte range */
+                416: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Media admission limit; Retry-After supplied */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Both gateways unavailable or invalid upstream content */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Admission service unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /** Inspect IPFS media without streaming its body */
+        head: {
+            parameters: {
+                query?: {
+                    /** @description Optional display filename; the only supported query parameter. */
+                    filename?: string;
+                };
+                header?: {
+                    /** @description Single byte range only. Entire object and response must fit 64 MiB. */
+                    Range?: string;
+                };
+                path: {
+                    /** @description CIDv0 or canonical base32 CIDv1 followed by optional slash-separated, percent-encoded filename segments. No encoded separators or traversal. */
+                    content: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Validated partial content */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid CID, encoded path or query */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Origin rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or unsupported byte range */
+                416: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Media admission limit; Retry-After supplied */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Both gateways unavailable or invalid upstream content */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Admission service unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
