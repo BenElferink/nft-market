@@ -51,7 +51,9 @@ context-aware queue cancellation and 600 requests/minute per client IP. The
 existing API request deadline is 25 seconds; private and public attempts have
 8-second and 15-second budgets. The endpoint supports GET/HEAD and a single byte
 range, with a 64 MiB total-object/response limit. It streams with bounded buffers;
-it does not download whole objects into memory or resize images.
+it does not download whole objects into memory or resize images. HEAD responses
+omit unproven zero content lengths reported by upstream gateways; positive
+representation lengths are retained.
 
 Failures before response headers/body commit can advance to public Pinata,
 including 429, 403, network errors, redirects, invalid MIME/length and early body
