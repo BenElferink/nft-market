@@ -24,7 +24,7 @@ request is required during the production build.
 
 ## Release order
 
-1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and exact-origin CORS.
+1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
 2. Freeze the operator-controlled mainnet [contract release](../packages/contracts/README.md), install that public manifest in GKE and version the same manifest before building the storefront. Aggro trading remains unavailable until initialization is verified. The seed outref is a public one-shot script parameter, not a repeating environment variable.
 3. Run Go race and real PostgreSQL tests, decoder/query parity, browser construction→Go validation→mocked signing→submission, existing Aiken regressions, literal Secret/deployment tests and both image architectures. Verify signed-write tampering, stale ownership, invalid CBOR/witnesses, network mismatch, rate limits and private media permissions.
 4. Run lint, typechecks, generated-contract drift checks and the storefront production build using only the two variables. Exercise all flows at 320/768/1440 widths, keyboard navigation, loading/empty/error states and API outages. Captured API browser fixtures are useful regression evidence but do not replace the deployed Go API pass.
