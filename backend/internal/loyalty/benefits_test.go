@@ -2,8 +2,10 @@ package loyalty
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -298,5 +300,143 @@ func TestListingPresentationDistinguishesExhaustionFromEmpty(t *testing.T) {
 	got, err = s.presentBenefits(ctx, "mainnet", w, HolderPricing{})
 	if err != nil || got[0].ListingAvailability != "available" || got[0].Listing == nil {
 		t.Fatalf("enterprise seller with NULL stake excluded %+v %v", got, err)
+	}
+}
+
+func TestPaymentOnlyIdentityCannotAcquireHolderPricing(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	w, k := wallet(t, false)
+	session := verifyWallet(t, s, w, k)
+	activate(t, s)
+	w, ledger := seedHolder(t, s, w)
+	s.Ledger = ledger
+	s.FeeAuthorizationKeyHash = strings.Repeat("d", 56)
+	controlWallet(t, s, w, session)
+	actor, verified, err := s.actor(ctx, "mainnet", w, session)
+	if err != nil || !verified || !strings.HasPrefix(actor, "payment:") {
+		t.Fatal("payment identity not verified", actor, verified, err)
+	}
+	// A payment-only identity retains earned loyalty progress independently of holder eligibility.
+	for _, statement := range []string{
+		`INSERT INTO loyalty_quotes(id,program_id,network,release_id,payment_address,actor,identity_verified,action,asset_count,operation_fingerprint,confirmed_count,tier,service_lovelace,expires_at,expires_at_slot,body_hash) SELECT 'history-'||i,'launch1','mainnet','r1',$1,$2,true,'list',1,'history',0,0,5000000,now()+interval '1 hour',500,repeat(md5('payment-history-'||i),2) FROM generate_series(1,100)i`,
+		`INSERT INTO loyalty_candidates(network,body_hash,program_id,quote_id,actor,identity_verified,action,expires_at_slot,status,stable_slot,stable_hash) SELECT network,body_hash,program_id,id,actor,true,action,500,'confirmed',100,repeat('a',64) FROM loyalty_quotes WHERE id LIKE 'history-%'`,
+		`INSERT INTO loyalty_credits SELECT program_id,network,body_hash,actor,100,repeat('a',64) FROM loyalty_candidates WHERE quote_id LIKE 'history-%'`,
+	} {
+		var err error
+		if strings.Contains(statement, "$1") {
+			_, err = s.DB.Pool.Exec(ctx, statement, w.ChangeAddress, actor)
+		} else {
+			_, err = s.DB.Pool.Exec(ctx, statement)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("summary", func(t *testing.T) {
+		summary, err := s.Summary(ctx, "mainnet", w, session)
+		if err != nil || !summary.IdentityVerified || summary.ConfirmedCount != 100 || summary.HolderEligibility != "unverified" || len(summary.HolderCategories) != 0 || len(summary.HolderEvidence) != 0 || summary.HolderDiscountLovelace != "0" || summary.HolderBatchDiscountLovelace != "0" || summary.CurrentFeeLovelace != "4000000" || summary.CurrentBatchFeeLovelace != "20000000" {
+			t.Fatal("payment proof acquired holder pricing or lost loyalty progress", summary, err)
+		}
+	})
+	fp, _ := Fingerprint(map[string]any{"action": "list"})
+	for _, assets := range []int{1, 2} {
+		t.Run(strconv.Itoa(assets), func(t *testing.T) {
+			if _, err := s.Quote(ctx, "mainnet", "r1", w, session, "list", fp, assets, 101); !errors.Is(err, ErrUnavailable) {
+				t.Fatal("selected unsupported benefit did not require explicit opt-out", err)
+			}
+			optedOut := w
+			optedOut.HolderOptOut = true
+			q, err := s.Quote(ctx, "mainnet", "r1", optedOut, session, "list", fp, assets, 101)
+			_, expected := Fee(100, assets)
+			if err != nil || !q.IdentityVerified || q.ConfirmedCount != 100 || q.HolderEligibility != "opted-out" || len(q.HolderCategories) != 0 || len(q.HolderEvidence) != 0 || q.HolderDiscountLovelace != "0" || q.ServiceLovelace != strconv.FormatInt(expected, 10) {
+				t.Fatal("payment-only holder quote", q, err)
+			}
+			if _, err = s.ValidateQuote(ctx, q.ID, "mainnet", "r1", w.ChangeAddress, fp, assets, "", 200); err != nil {
+				t.Fatal("undiscounted payment identity quote rejected", err)
+			}
+		})
+	}
+	if ledger.calls != 0 {
+		t.Fatal("ineligible payment actor performed holder ledger work", ledger.calls)
+	}
+}
+
+func TestStakeIdentityCanLinkEnterpriseHoldings(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	w, k := wallet(t, true)
+	session := verifyWallet(t, s, w, k)
+	activate(t, s)
+	w, ledger := seedHolder(t, s, w)
+	s.Ledger = ledger
+	s.FeeAuthorizationKeyHash = strings.Repeat("d", 56)
+	holdingKey := key(3)
+	holding, err := cardano.FromKeys(cardano.KeyHash(holdingKey.Public().(ed25519.PublicKey)), "", "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger.outputs[0].Address = holding
+	controlWallet(t, s, w, session)
+	challenge, err := s.PaymentChallenge(ctx, "mainnet", w, session, holding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, pub := proof(t, challenge.Message, challenge.Address, holdingKey)
+	if _, err = s.VerifyPayment(ctx, "mainnet", challenge.ChallengeID, sig, pub); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := s.Summary(ctx, "mainnet", w, session)
+	if err != nil || summary.HolderEligibility != "eligible" || len(summary.HolderCategories) != 1 || summary.HolderDiscountLovelace != "1000000" || summary.HolderBatchDiscountLovelace != "5000000" {
+		t.Fatal("stake-linked enterprise holding did not qualify", summary, err)
+	}
+	fp, _ := Fingerprint(map[string]any{"action": "list"})
+	for _, assets := range []int{1, 2} {
+		q, err := s.Quote(ctx, "mainnet", "r1", w, session, "list", fp, assets, 101)
+		_, expected, discount := HolderFee(0, assets, 1)
+		if err != nil || q.ServiceLovelace != strconv.FormatInt(expected, 10) || q.HolderDiscountLovelace != strconv.FormatInt(discount, 10) || len(q.HolderEvidence) != 1 || q.HolderEvidence[0].HolderAddress != holding {
+			t.Fatal("stake-linked enterprise quote", q, err)
+		}
+		if _, err = s.ValidateQuote(ctx, q.ID, "mainnet", "r1", w.ChangeAddress, fp, assets, strings.Repeat(strconv.Itoa(assets), 64), 200); err != nil {
+			t.Fatal("stake-linked enterprise quote rejected", err)
+		}
+	}
+}
+
+func TestExistingPaymentOnlyHolderQuoteCannotRevalidate(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	w, k := wallet(t, false)
+	session := verifyWallet(t, s, w, k)
+	activate(t, s)
+	w, ledger := seedHolder(t, s, w)
+	s.Ledger = ledger
+	s.FeeAuthorizationKeyHash = strings.Repeat("d", 56)
+	controlWallet(t, s, w, session)
+	fp, _ := Fingerprint(map[string]any{"action": "list"})
+	w.HolderOptOut = true
+	q, err := s.Quote(ctx, "mainnet", "r1", w, session, "list", fp, 1, 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Preserve a snapshot equivalent to one issued by the vulnerable evaluator,
+	// including genuine payment receipts and eligible, currently owned NFT evidence.
+	q.HolderPricing = HolderPricing{HolderDiscountLovelace: "1000000", HolderCategories: []string{"bad-fox-3d"}, HolderEvidence: []HolderEvidence{{CategoryID: "bad-fox-3d", PolicyID: config.BadFoxPolicy, Unit: w.HolderHints[0].Unit, OutRef: w.HolderHints[0].OutRef, HolderPaymentKey: cardano.KeyHash(key(1).Public().(ed25519.PublicKey)), HolderAddress: w.ChangeAddress}}, BenefitsConfigVersion: s.benefitConfig("mainnet").Version, HolderEligibility: "eligible", ActiveChangeControl: true, SessionHash: digest(session)}
+	q.ServiceLovelace = "4000000"
+	if _, err = s.DB.Pool.Exec(ctx, `UPDATE loyalty_quotes SET service_lovelace=4000000,holder_snapshot=$2::jsonb WHERE id=$1`, q.ID, snapshotJSON(q)); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"", strings.Repeat("b", 64)} {
+		if _, err = s.ValidateQuote(ctx, q.ID, "mainnet", "r1", w.ChangeAddress, fp, 1, body, 200); !errors.Is(err, ErrInvalid) {
+			t.Fatal("stored payment-only discounted quote revalidated", body, err)
+		}
+	}
+	if ledger.calls != 0 {
+		t.Fatal("ineligible stored actor performed holder ledger work", ledger.calls)
+	}
+	var unbound bool
+	if err = s.DB.Pool.QueryRow(ctx, `SELECT body_hash IS NULL FROM loyalty_quotes WHERE id=$1`, q.ID).Scan(&unbound); err != nil || !unbound {
+		t.Fatal("rejected discounted quote bound a body", unbound, err)
 	}
 }

@@ -18,7 +18,7 @@ function validation(serviceLovelace = "0"): Validation {
   return { bodyHash: hash, expiresAtSlot: "400", requiredKeys: ["a".repeat(56)], confirmation: { serviceLovelace, sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } };
 }
 function view(address: string | null = SERVICE_ADDRESS, submitRegistry = vi.fn(async () => ({ txHash: hash })), content = <RegistryOperator />, discoverHolderHints?: WalletSession["discoverHolderHints"]) {
-  return <MockWalletSession address={address} networkId={1} chain="cardano" submitRegistry={submitRegistry} discoverHolderHints={discoverHolderHints}>{content}</MockWalletSession>;
+  return <MockWalletSession address={address} stakeAddress={discoverHolderHints ? "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7" : undefined} networkId={1} chain="cardano" submitRegistry={submitRegistry} discoverHolderHints={discoverHolderHints}>{content}</MockWalletSession>;
 }
 function choose(action: string) { fireEvent.change(screen.getByLabelText("Operation"), { target: { value: action } }); }
 function fill(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }

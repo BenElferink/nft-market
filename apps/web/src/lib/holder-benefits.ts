@@ -13,7 +13,7 @@ export const BENEFITS_CHANGED = "aggro-benefits-changed";
 const changed = () => window.dispatchEvent(new Event(BENEFITS_CHANGED));
 export function holderWalletFields(session: Pick<WalletSession, "address" | "stakeAddress" | "networkId">) {
   const found = hints.get(loyaltyKey(session));
-  return found?.optedOut ? { holderOptOut: true } : found && (found.expires > 0 || found.hints.length) ? { holderHints: found.hints.map(({ outRef, unit }) => ({ outRef, unit })) } : {};
+  return found?.optedOut ? { holderOptOut: true } : session.stakeAddress && found && (found.expires > 0 || found.hints.length) ? { holderHints: found.hints.map(({ outRef, unit }) => ({ outRef, unit })) } : {};
 }
 export function discardHolderHints(session: WalletSession) { const key = loyaltyKey(session); hints.get(key)?.controller?.abort(); hints.delete(key); }
 export function discoveredHolderHints(session: WalletSession): HolderHint[] { return hints.get(loyaltyKey(session))?.hints ?? []; }
@@ -43,12 +43,15 @@ export function refreshWalletBenefits(session: WalletSession, notify = true) {
   if (notify) changed();
 }
 export function requireFreshHolderDiscovery(session: Pick<WalletSession, "address" | "stakeAddress" | "networkId">) {
+  if (!session.stakeAddress) return;
   const found = hints.get(loyaltyKey(session));
   if (found && !found.optedOut && (found.error || found.expires <= Date.now())) throw new Error(found.error ?? "Holder discovery expired. Verify holdings again or explicitly continue without the holder benefit at your loyalty fee.");
 }
 /** Coalesce summary/quote reads. Cancelling the last reader also cancels the shared discovery. */
 export async function ensureFreshHolderDiscovery(session: WalletSession, signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException("Holder verification cancelled.", "AbortError");
+  // Payment identities keep loyalty pricing, but cannot qualify for holder savings.
+  if (!session.stakeAddress) return;
   const key = loyaltyKey(session);
   let found = hints.get(key);
   if (found?.optedOut || found && found.expires > Date.now()) return;

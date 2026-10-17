@@ -67,6 +67,12 @@ invoke only `suspend_loyalty_program(network)`, which cannot reactivate a progra
 The authorizer has no configuration/credit mutation privilege. Indexer and operator
 retain their separate accounting/configuration duties.
 
+Apply migration 010 as well: it grants the indexer execution of the existing
+one-way `suspend_loyalty_program(text)` helper for rollback/regression handling.
+It adds no table privileges and leaves other roles' grants unchanged. Migration
+007 already gives the trusted indexer accounting role direct program `UPDATE`
+authority; migration 010 neither expands nor removes that existing authority.
+
 Pause trading and affected writers for the reviewed rollout. Inspect actual installed
 releases and positions first. Preserve old immutable manifests/blueprint and migrate
 legacy positions before they receive unsupported lower prices. Deploy the matching

@@ -56,7 +56,7 @@ export function LoyaltyFees() {
   }
   const validSchedule = summary?.tiers?.length === 4 && summary.tiers.every((tier, index) => tier.minimumConfirmedCount === index * 100 && /^[0-9]+$/.test(tier.singleLovelace) && /^[0-9]+$/.test(tier.batchLovelace));
   const categoryCount = summary?.holderCategories?.length ?? 0;
-  const eligible = summary?.health === "healthy" && summary.identityVerified && summary.holderEligibility === "eligible" && categoryCount > 0 && categoryCount <= 2 && new Set(summary.holderCategories).size === categoryCount;
+  const eligible = Boolean(session.stakeAddress) && summary?.health === "healthy" && summary.identityVerified && summary.holderEligibility === "eligible" && categoryCount > 0 && categoryCount <= 2 && new Set(summary.holderCategories).size === categoryCount;
   const consistentSchedule = validSchedule && summary!.tiers!.every(row => row.singleLovelace === aggroServiceFee(1, row.minimumConfirmedCount, eligible ? categoryCount : 0).toString() && row.batchLovelace === aggroServiceFee(2, row.minimumConfirmedCount, eligible ? categoryCount : 0).toString());
   const healthy = summary?.health === "healthy" && consistentSchedule;
   const current = !networkError && !error && healthy ? summary : undefined;

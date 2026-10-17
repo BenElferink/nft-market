@@ -8,7 +8,7 @@ import { LoyaltyFees } from "./loyalty-fees";
 const summary = { tiers: BASE_FEE_TIERS, benefitCategories: [], network:"mainnet", programId:"fees-v1", identityVerified:false, confirmedCount:99, pendingCount:2, tier:0, currentFeeLovelace:"5000000",currentBatchFeeLovelace:"25000000",nextBatchFeeLovelace:"20000000", nextTier:1, nextFeeLovelace:"4000000", remainingToNextTier:1, health:"healthy", stableThroughSlot:"100", stableThroughHash:"aa" };
 beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary); });
 afterEach(cleanup);
-function view(address:string|null="addr1mine", signLoyaltyData?: (address:string,message:string)=>Promise<{signature:string;key:string}>) { return <MockWalletSession address={address} networkId={1} chain="cardano" signLoyaltyData={signLoyaltyData}><LoyaltyFees /></MockWalletSession>; }
+function view(address:string|null="addr1mine", signLoyaltyData?: (address:string,message:string)=>Promise<{signature:string;key:string}>, stakeAddress?: string) { return <MockWalletSession address={address} stakeAddress={stakeAddress} networkId={1} chain="cardano" signLoyaltyData={signLoyaltyData}><LoyaltyFees /></MockWalletSession>; }
 describe("wallet loyalty fee history", () => {
   it("does not invent a personalized schedule before connecting", () => { render(view(null)); expect(screen.getByText("Connect to see your fees")).toBeInTheDocument(); expect(screen.queryByRole("cell")).not.toBeInTheDocument(); expect(mocks.summary).not.toHaveBeenCalled(); });
   it("distinguishes stable and pending progress and unsupported identity proofs", async () => { render(view()); expect(await screen.findByText(/confirmed transactions/, {selector:"p"})).toHaveTextContent("99 confirmed transactions · 2 pending"); expect(screen.getByText("1 more transaction")).toBeInTheDocument(); expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","99"); expect(screen.getByText("Base rate")).toBeInTheDocument(); expect(screen.queryByText(/Next fees:/)).not.toBeInTheDocument(); expect(screen.queryByLabelText("Your current service fees")).not.toBeInTheDocument(); expect(screen.getByText(/This wallet does not support/)).toBeInTheDocument(); });
@@ -54,7 +54,7 @@ it.each([
 it.each([1, 2])("shows original, applied deduction and final prices for %i eligible categories", async categories => {
   const ids = ["bad-fox-3d", "synthetic-second"].slice(0, categories);
   mocks.summary.mockResolvedValue({ ...summary, identityVerified: true, holderEligibility: "eligible", holderCategories: ids, tiers: BASE_FEE_TIERS.map(row => ({ ...row, singleLovelace: String(Math.max(0, Number(row.singleLovelace) - categories * 1_000_000)), batchLovelace: String(Math.max(0, Number(row.batchLovelace) - categories * 5_000_000)) })) });
-  render(view()); await screen.findByText("Your rate");
+  render(view(undefined, undefined, "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7")); await screen.findByText("Your rate");
   expect(screen.getByLabelText(`Original 5 ADA, holder discount ${categories} ADA, final ${5-categories} ADA`)).toBeInTheDocument();
   expect(screen.getByLabelText(`Original 25 ADA, holder discount ${categories*5} ADA, final ${25-categories*5} ADA`)).toBeInTheDocument();
   if (categories === 2) expect(screen.getByLabelText("Original 2 ADA, holder discount 2 ADA, final 0 ADA")).toBeInTheDocument();
@@ -74,4 +74,23 @@ it("explicit base fees also opt out of existing holder hints without changing ea
   expect(holderWalletFields(wallet)).toEqual({ holderOptOut: true });
   expect(mocks.summary).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal), body: expect.objectContaining({ sessionToken: undefined, wallet: expect.objectContaining({ holderOptOut: true }) }) });
   clearHolderBenefits();
+});
+
+it("keeps payment-only loyalty pricing and never renders stale eligible holder deductions", async () => {
+  mocks.summary.mockResolvedValue({...summary,identityVerified:true,confirmedCount:100,tier:1,currentFeeLovelace:"4000000",currentBatchFeeLovelace:"20000000",holderEligibility:"eligible",holderCategories:["bad-fox-3d"]});
+  const {container} = render(view());
+  await screen.findByText("Your rate");
+  expect(screen.getByText(/confirmed transactions/, {selector:"p"})).toHaveTextContent("100 confirmed transactions");
+  expect(screen.queryByLabelText(/holder discount/)).not.toBeInTheDocument();
+  expect(container.querySelector("s")).not.toBeInTheDocument();
+  expect(screen.getByRole("cell",{name:"4 ADA"})).toBeInTheDocument();
+});
+
+it("withholds an old holder-discounted schedule for a payment-only wallet", async () => {
+  mocks.summary.mockResolvedValue({...summary,identityVerified:true,holderEligibility:"eligible",holderCategories:["bad-fox-3d"],tiers:BASE_FEE_TIERS.map(row=>({...row,singleLovelace:String(Number(row.singleLovelace)-1_000_000),batchLovelace:String(Number(row.batchLovelace)-5_000_000)}))});
+  const {container} = render(view());
+  await screen.findByText(/Fee history is delayed/);
+  expect(screen.queryByLabelText(/holder discount/)).not.toBeInTheDocument();
+  expect(container.querySelector("s")).not.toBeInTheDocument();
+  expect(screen.queryByText("Your rate")).not.toBeInTheDocument();
 });

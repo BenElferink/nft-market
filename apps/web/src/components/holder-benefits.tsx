@@ -13,7 +13,12 @@ import { TxConfirmDrawer } from "./tx-confirm-drawer";
 import { MediaImage } from "./media-image";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
-export function HolderBenefits({ summary, onRefresh, isCurrent }: { summary: Summary; onRefresh: () => void; isCurrent: () => boolean }) {
+type Props = { summary: Summary; onRefresh: () => void; isCurrent: () => boolean };
+export function HolderBenefits(props: Props) {
+  const session = useWalletSession();
+  return <WalletHolderBenefits key={loyaltyKey(session)} {...props} />;
+}
+function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
   const session = useWalletSession();
   const buyButton = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLDivElement>(null);
@@ -28,12 +33,14 @@ export function HolderBenefits({ summary, onRefresh, isCurrent }: { summary: Sum
   const waitingForAcquisition = acquisitionPending || holderAcquisitionPending(session, BAD_FOX_POLICY);
   const category = summary.benefitCategories?.find(row => row.policyId === BAD_FOX_POLICY);
   if (!category) return null;
-  const applied = summary.health === "healthy" && category.eligibility === "eligible";
+  // A stake address is only a prerequisite; the server still proves identity and ownership.
+  const hasStakeAddress = Boolean(session.stakeAddress);
+  const applied = hasStakeAddress && summary.identityVerified && summary.health === "healthy" && category.eligibility === "eligible";
   const unavailable = summary.health !== "healthy" || category.eligibility === "unavailable";
   const listing = category.listing;
   const access = listing ? listingAccess({ listing, connectedAddress: session.address, connectedStake: session.stakeAddress, connectedAddresses: session.addresses, connectedChain: session.connectedChain }) : null;
   async function verify() {
-    if (attempt.current) return;
+    if (attempt.current || !hasStakeAddress || !isCurrent()) return;
     attempt.current = true;
     const controller = new AbortController();
     verificationAbort.current = controller;
@@ -71,21 +78,22 @@ export function HolderBenefits({ summary, onRefresh, isCurrent }: { summary: Sum
       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background text-xs text-muted" aria-label="Bad Fox 3D collection">
         {category.collection?.logo && category.collection.logo !== failedLogo ? <MediaImage src={category.collection.logo} alt="Bad Fox 3D" onError={() => setFailedLogo(category.collection?.logo)} className="h-full w-full object-cover" /> : <span aria-hidden="true">BF3D</span>}
       </div>
-      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${error ? "bg-danger/10 text-danger" : applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400" : "bg-cardano/10 text-cardano"}`}>{applied && !error ? <Check className="h-3 w-3" aria-hidden="true" /> : null}{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</span></div>
+      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${error ? "bg-danger/10 text-danger" : applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400" : "bg-cardano/10 text-cardano"}`}>{applied && !error ? <Check className="h-3 w-3" aria-hidden="true" /> : null}{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</span></div>
         <p className="mt-1 text-sm text-muted">Save 1 ADA per single or 5 ADA per batch.</p>
       </div>
     </div>
     {unavailable ? <p role="status" className="text-sm text-muted">Holder verification or fee accounting is temporarily unavailable.</p> : null}
+    {!hasStakeAddress ? <p role="status" className="text-sm text-muted">Holder savings require a verified stake identity. Your payment-identity loyalty fees and progress still apply.</p> : null}
     {error ? <p role="alert" className="break-words text-sm text-danger">Couldn&apos;t verify holdings. {error}</p> : null}
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      {!unavailable ? <button type="button" className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 font-medium ${applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400 hover:bg-up/20" : "btn-primary"}`} disabled={busy} onClick={() => void verify()}>{busy || applied ? <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}{busy ? "Verifying…" : error ? "Retry holder verification" : applied ? "Refresh holder verification" : "Verify holder benefit"}</button> : null}
+      {!unavailable && hasStakeAddress ? <button type="button" className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 font-medium ${applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400 hover:bg-up/20" : "btn-primary"}`} disabled={busy} onClick={() => void verify()}>{busy || applied ? <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}{busy ? "Verifying…" : error ? "Retry holder verification" : applied ? "Refresh holder verification" : "Verify holder benefit"}</button> : null}
       {error ? <button type="button" className="btn-ghost px-3 py-2" onClick={() => { skipHolderBenefits(session); setError(undefined); onRefresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
       <Link className="btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-2" href={collectionPath(BAD_FOX_POLICY, "cardano")}>View collection<ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
       <button ref={buyButton} type="button" className="btn-secondary inline-flex items-center gap-1.5 rounded-full px-3 py-2" disabled={busy || waitingForAcquisition || unavailable || !listing || !access?.canBuy || listing.venue !== "aggro"} onClick={() => { if (listing && access?.canBuy && listing.venue === "aggro") setPending(buyIntent([listing], collectionRoyalty(listing, category.collection ? [category.collection] : []))); }}><ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />Buy lowest on Aggro</button>
     </div>
     {waitingForAcquisition && !applied ? <p role="status" className="text-xs text-muted">Your Fox purchase is pending confirmation. The holder benefit is not applied yet.</p> : null}
     {!listing ? <p className="text-xs text-muted">{category.listingAvailability === "unavailable" ? "Couldn’t verify available listings. Retry fee history or view the collection." : "No supported non-self listing is available on Aggro right now."}</p> : listing.venue !== "aggro" ? <p className="text-xs text-muted">This listing is not supported for buying on Aggro.</p> : !access?.canBuy ? <p className="text-xs text-muted">{access?.ownAccount ? "This listing belongs to your wallet." : access?.buyDisabledReason ?? "This listing is not available to buy."}</p> : null}
-    <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">How savings work</summary><p className="mt-2 max-w-lg">Ownership is checked for each quote. More Foxes do not multiply savings. Your first purchase unlocks savings after confirmation, on a later transaction.</p></details>
+    <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">How savings work</summary><p className="mt-2 max-w-lg">Ownership is checked for each quote. More Foxes do not multiply savings. With a verified stake identity, your first purchase unlocks savings after confirmation, on a later transaction.</p></details>
     <TxConfirmDrawer open={Boolean(pending)} intent={pending} confirmLabel="Confirm Fox purchase" returnFocusRef={waitingForAcquisition ? section : buyButton} onPending={() => setAcquisitionPending(true)} onClose={() => { setPending(null); }} />
   </div>;
 }

@@ -23,6 +23,13 @@ async function openMarket(page: Page, path: string) {
   await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
 }
 
+// These disconnected-wallet previews use the initial single-operation rate.
+// Seller amounts, royalties and refundable NFT ADA remain separate.
+async function expectBaseSingleFee(page: Page) {
+  await expect(page.getByTestId("fee-breakdown").locator("li").filter({ hasText: "Aggro service fee" }))
+    .toHaveText("Aggro service fee₳5");
+}
+
 async function expectFeedFillsDrawer(host: Locator) {
   const feed = host.getByTestId("activity-feed");
   const drawerBox = await host.boundingBox();
@@ -219,10 +226,11 @@ test("listing opens on the asset route", async ({ page }) => {
     breakdown.indexOf("Aggro service fee"),
   );
   await expect(page.getByTestId("tx-breakdown-total")).toBeVisible();
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳92");
+  await expectBaseSingleFee(page);
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳95");
   await expect(
     page.getByTestId("tx-breakdown-total").getByTestId("usd-hint"),
-  ).toHaveText("($46.00)");
+  ).toHaveText("($47.50)");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳4.4");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳83.6");
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳2");
@@ -400,7 +408,8 @@ test("collection page shows assets first, offers on demand", async ({
   await expect(page.getByTestId("fee-breakdown")).toContainText(
     "Collection royalties",
   );
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳37");
+  await expectBaseSingleFee(page);
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳40");
   await page
     .getByTestId("tx-confirm-drawer")
     .getByRole("button", { name: "Close" })
@@ -462,7 +471,8 @@ test("asset page lets anyone except the holder place a per-asset offer", async (
   await expect(page.getByTestId("fee-breakdown")).toContainText(
     "Collection royalties",
   );
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳12");
+  await expectBaseSingleFee(page);
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳15");
   await expect(page.getByTestId("tx-confirm-notes")).toContainText(
     "Lock ₳10 until accepted",
   );
@@ -675,10 +685,11 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
     "Collections royalties",
   );
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳4.4");
-  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳92");
+  await expectBaseSingleFee(page);
+  await expect(page.getByTestId("tx-breakdown-total")).toContainText("₳95");
   await expect(
     page.getByTestId("tx-breakdown-total").getByTestId("usd-hint"),
-  ).toHaveText("($46.00)");
+  ).toHaveText("($47.50)");
 });
 
 test("desks keep venue badges and chain badges", async ({ page }) => {
