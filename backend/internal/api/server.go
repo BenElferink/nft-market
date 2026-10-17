@@ -155,7 +155,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if !s.Config.AllowedOrigins[origin] {
+			if !s.Config.AllowsOrigin(origin) {
 				respond(w, 403, store.Document{"error": "Origin is not allowed."})
 				return
 			}

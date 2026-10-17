@@ -117,17 +117,29 @@ class OperatorTests(unittest.TestCase):
             for value in env.values():
                 self.assertNotIn(value, str(argv))
 
-    def test_preview_origins_reach_only_api_without_media_configuration(self):
-        previews = '["https://reviewed-preview.vercel.app"]'
-        env = self.secret_env() | {"STOREFRONT_PREVIEW_ORIGINS": previews}
+    def test_fee_authorizer_key_reference_is_private_after_preview_cutover(self):
+        key_version = "projects/fixture/locations/global/keyRings/fees/cryptoKeys/authorizer/cryptoKeyVersions/1"
+        env = self.secret_env() | {"FEE_AUTHORIZER_KMS_KEY_VERSION": key_version}
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
             operations.secret(self.a)
-        for secret in apply.call_args_list[1].args[1]:
+        secrets = apply.call_args_list[1].args[1]
+        self.assertEqual(len(secrets), 9)
+        for secret in secrets:
             data = secret["stringData"]
-            if secret["metadata"]["name"] == "backend-api":
-                self.assertEqual(data["STOREFRONT_PREVIEW_ORIGINS"], previews)
+            if secret["metadata"]["name"] == "backend-fee-authorizer":
+                self.assertEqual(data["FEE_AUTHORIZER_KMS_KEY_VERSION"], key_version)
+                self.assertIn("aggro_authorizer:", data["DATABASE_URL"])
             else:
-                self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
+                self.assertNotIn("FEE_AUTHORIZER_KMS_KEY_VERSION", data)
+            self.assertNotIn("STOREFRONT_PREVIEW_ORIGINS", data)
+
+    def test_retired_preview_origins_fail_before_mutation(self):
+        for value in ["", "[]", '["https://reviewed-preview.vercel.app"]', "malformed"]:
+            with self.subTest(value=value), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=self.secret_env() | {"STOREFRONT_PREVIEW_ORIGINS": value}), patch.object(operations, "apply") as apply, patch.object(operations, "run") as execute:
+                with self.assertRaisesRegex(ValueError, "Unsupported backend env keys: STOREFRONT_PREVIEW_ORIGINS"):
+                    operations.secret(self.a)
+                apply.assert_not_called()
+                execute.assert_not_called()
 
     def test_retired_media_settings_fail_before_mutation(self):
         for key in ["MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY"]:

@@ -11,16 +11,36 @@ Remove retired `MEDIA_GATEWAYS` and `MEDIA_DELIVERY_*` entries from operator env
 files; the secret loader rejects these unsupported settings. Older API env
 entries do not enable media processing in the simplified runtime.
 
-Optional `STOREFRONT_PREVIEW_ORIGINS` is a JSON array of at most eight exact public
-HTTPS origins, for example `["https://aggro-preview-example.vercel.app"]`. Leave it
-unset or `[]` to disable preview access. Wildcards, private hosts, credentials,
-paths (including trailing slashes), queries and fragments are rejected. Use
-lowercase DNS hostnames; IP literals, explicit default port `:443` and zero-padded
-ports are rejected so each entry matches the browser's serialized Origin. The
-allowlist reaches `backend-api` only and does not change canonical
-`STOREFRONT_ORIGIN`, `/config` or trading status. Add only reviewed preview
-deployments and remove their entries after QA; unrelated Vercel origins receive
-no CORS access. Updating the Secret requires an API rollout to take effect.
+The API allows its exact canonical storefront origin, explicitly enabled local
+development origins, and the fixed preview pattern
+`https://nft-market-*-yulegent.vercel.app`. The middle must contain 1–43 lowercase
+ASCII letters, digits or hyphens, start and end with a letter or digit, and keep
+the complete first DNS label within 63 characters. Ports (including `:443`),
+credentials, paths/trailing slashes, queries, fragments, nested subdomains and
+noncanonical origins are rejected. Branch and deployment URLs matching this rule
+need no Secret patch or API restart. Other project names and differently
+truncated Vercel URLs remain denied; see [Vercel generated URLs](https://vercel.com/docs/deployments/generated-urls).
+
+This is a hostname naming rule, not ownership verification or authentication.
+Every matching origin can read public API responses and attempt writes; wallet
+proofs, signatures, rate limits and trading gates still apply. The origin gate
+applies to all API routes when `Origin` is present. Requests without `Origin`
+retain their existing behavior. Allowed responses reflect the exact request
+origin with `Vary: Origin`; credentialed CORS is not enabled. Canonical
+`STOREFRONT_ORIGIN`, `/config`, contract release and trading status are unchanged.
+
+`STOREFRONT_PREVIEW_ORIGINS` is retired with no replacement setting or opt-out
+flag. Remove it from operator env files before using the secret loader, which
+rejects the key before any mutation. New runtime images ignore leftover values.
+For a separately authorized migration, capture the old immutable API image and
+the exact legacy Secret field for rollback, then roll out only the new API image
+while retaining the field. Verify readiness, existing previews, a matching
+preview absent from the old list, and rejected origins before conditionally
+removing only that field from `public/backend-api`. Do not use the general secret
+loader for this targeted cleanup: it also updates credentials and rolls other
+workloads. Rollback must restore the captured field before rolling back the API
+image; otherwise restarted old replicas lose preview access. This change needs
+no indexer, database, fee or trading-activation rollout.
 
 ## Prerequisites and order
 
