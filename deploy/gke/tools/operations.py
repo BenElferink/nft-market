@@ -206,10 +206,12 @@ def image_reference(a):
     if any(record.get(k)!=getattr(a,k) for k in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']): raise ValueError('Release deployment configuration differs; use the arguments recorded for this version')
     if 'images' in record:
         images=record['images']
-        if not isinstance(images,dict) or set(images)!=set(IMAGE_SERVICES): raise ValueError('Release must contain all three service image digests')
+        extra=set(images)-set(IMAGE_SERVICES) if isinstance(images,dict) else set()
+        if not isinstance(images,dict) or set(IMAGE_SERVICES)-set(images) or extra-{'admin-console'}: raise ValueError('Release must contain all three service image digests')
         for service,image in images.items():
             if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/'+service)+r'@sha256:[a-f0-9]{64}',image): raise ValueError('Service image must be a digest in its selected repository')
-        a.images=images
+        a.images={service:images[service] for service in IMAGE_SERVICES}
+        if 'admin-console' in images: a.images['admin-console']=images['admin-console']
         a.image=images['public-api']
     else:
         # Older immutable records remain usable for a compatible rollback.
@@ -233,26 +235,31 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','DB_CONSOLE_PASSWORD','CONSOLE_PASSWORD','CONSOLE_JWT_SECRET','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
+    db_passwords=['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','DB_CONSOLE_PASSWORD']
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
-    if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
-    if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
+    if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','CONSOLE_PASSWORD','CONSOLE_JWT_SECRET',*db_passwords]): raise ValueError('Missing required provider URL, database role credential, or console secret')
+    if len({env[k] for k in db_passwords})!=len(db_passwords) or any(len(env[k])<24 for k in db_passwords): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
+    if len(env['CONSOLE_PASSWORD'])<24 or len(env['CONSOLE_JWT_SECRET'])<24 or env['CONSOLE_PASSWORD']==env['CONSOLE_JWT_SECRET']: raise ValueError('Use a distinct console password and JWT secret of at least 24 characters')
     apply(a,resources.namespaces())
     objects=[]
-    for role in ['migrator','indexer','api','authorizer']:
+    for role in ['migrator','indexer','api','authorizer','console']:
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
-    provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and v}
+    provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and not k.startswith('CONSOLE_') and v}
     revisions={}
-    for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
+    for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer'),('admin','console','console')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
         scoped_provider={k:v for k,v in provider.items() if k!='PINATA_GATEWAY_TOKEN' or command=='api'}
         data={**(scoped_provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
         if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
+        if command=='admin':
+            data['CONSOLE_PASSWORD']=env['CONSOLE_PASSWORD']
+            data['CONSOLE_JWT_SECRET']=env['CONSOLE_JWT_SECRET']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
     apply(a,objects,private=True)
     # The annotation is only an opaque hash; actual secret values never appear in args/logs.
-    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano'),('fee-authorizer','cardano')]:
+    for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano'),('fee-authorizer','cardano'),('admin','console')]:
         exists=run(kc(a,'get','deployment',command,'-n',ns,'-o','name'),check=False)
         if exists.returncode==0:
             patch=json.dumps({'spec':{'template':{'metadata':{'annotations':{'aggro.pro/secret-revision':revisions[command]}}}}})
@@ -551,8 +558,19 @@ def configure_webhook_firewall(a):
     run(gc(a,'compute','firewall-rules',action,rule,*flags,'--no-disabled','--allow=tcp:9443','--source-ranges',','.join(masters[0]['sourceRanges']),'--target-tags',','.join(masters[0]['targetTags'])))
 
 
+def ensure_certificate_map_entry(a, name, host):
+    # Same describe-or-create sequence as the API certificate. The shared map
+    # already exists; this only adds one hostname entry.
+    if run(gc(a,'certificate-manager','dns-authorizations','describe',name,'--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','dns-authorizations','create',name,'--domain',host,'--location=global'))
+    if run(gc(a,'certificate-manager','certificates','describe',name,'--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','certificates','create',name,'--domains',host,'--dns-authorizations='+name,'--location=global'))
+    if run(gc(a,'certificate-manager','maps','entries','describe',name,'--map=aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','maps','entries','create',name,'--map=aggro-api','--hostname',host,'--certificates='+name,'--location=global'))
+
+
 def bootstrap(a):
-    for service in ['container.googleapis.com','artifactregistry.googleapis.com','iamcredentials.googleapis.com','storage.googleapis.com','certificatemanager.googleapis.com']:
+    for service in ['container.googleapis.com','artifactregistry.googleapis.com','iamcredentials.googleapis.com','storage.googleapis.com','certificatemanager.googleapis.com','monitoring.googleapis.com']:
         run(gc(a,'services','enable',service))
     # Private nodes need explicit outbound NAT to reach managed chain providers.
     if run(gc(a,'compute','networks','describe','aggro','--format=json'),check=False).returncode:
@@ -568,7 +586,7 @@ def bootstrap(a):
         run(gc(a,'container','clusters','create-auto',a.cluster,'--region',a.region,'--release-channel=regular','--enable-private-nodes','--network=aggro','--subnetwork=aggro','--cluster-secondary-range-name=pods','--services-secondary-range-name=services'))
     run(gc(a,'container','clusters','update',a.cluster,'--region',a.region,'--gateway-api=standard'))
     configure_webhook_firewall(a)
-    for name in ['aggro-media','aggro-pg-backup','aggro-pg-restore']:
+    for name in ['aggro-media','aggro-pg-backup','aggro-pg-restore','aggro-console']:
         email=f'{name}@{a.project}.iam.gserviceaccount.com'
         if run(gc(a,'iam','service-accounts','describe',email),check=False).returncode: run(gc(a,'iam','service-accounts','create',name))
     for bucket,account,ksa,role in [(a.media_bucket,'aggro-media','public/api','roles/storage.objectUser'),(a.backup_bucket,'aggro-pg-backup','postgres/aggro-pg','roles/storage.objectAdmin')]:
@@ -583,21 +601,20 @@ def bootstrap(a):
     # storage.buckets.get, so grant metadata read only on this backup bucket.
     for account in ['aggro-pg-backup','aggro-pg-restore']:
         run(gc(a,'storage','buckets','add-iam-policy-binding','gs://'+a.backup_bucket,'--member',f'serviceAccount:{account}@{a.project}.iam.gserviceaccount.com','--role','roles/storage.legacyBucketReader'))
+    run(gc(a,'projects','add-iam-policy-binding',a.project,'--member',f'serviceAccount:aggro-console@{a.project}.iam.gserviceaccount.com','--role','roles/monitoring.viewer','--condition=None'))
+    run(gc(a,'iam','service-accounts','add-iam-policy-binding',f'aggro-console@{a.project}.iam.gserviceaccount.com','--member',f'serviceAccount:{a.project}.svc.id.goog[console/console]','--role','roles/iam.workloadIdentityUser'))
     run(gc(a,'artifacts','repositories','update',a.registry.rsplit('/',1)[1],'--location',a.region,'--immutable-tags'))
     if run(gc(a,'compute','addresses','describe','aggro-api','--global','--format=json'),check=False).returncode: run(gc(a,'compute','addresses','create','aggro-api','--global'))
-    # DNS authorization can be created before the API certificate becomes active.
-    if run(gc(a,'certificate-manager','dns-authorizations','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
-        run(gc(a,'certificate-manager','dns-authorizations','create','aggro-api','--domain',a.api_host,'--location=global'))
-    if run(gc(a,'certificate-manager','certificates','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
-        run(gc(a,'certificate-manager','certificates','create','aggro-api','--domains',a.api_host,'--dns-authorizations=aggro-api','--location=global'))
+    # DNS authorization can be created before either certificate becomes active.
     if run(gc(a,'certificate-manager','maps','describe','aggro-api','--location=global','--format=json'),check=False).returncode:
         run(gc(a,'certificate-manager','maps','create','aggro-api','--location=global'))
-    if run(gc(a,'certificate-manager','maps','entries','describe','aggro-api','--map=aggro-api','--location=global','--format=json'),check=False).returncode:
-        run(gc(a,'certificate-manager','maps','entries','create','aggro-api','--map=aggro-api','--hostname',a.api_host,'--certificates=aggro-api','--location=global'))
+    ensure_certificate_map_entry(a,'aggro-api',a.api_host)
+    ensure_certificate_map_entry(a,'aggro-console',a.console_host)
     print('Infrastructure provisioned. DNS records needed:')
-    dns=value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-api','--location=global','--format=json'))['dnsResourceRecord']
+    api_dns=value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-api','--location=global','--format=json'))['dnsResourceRecord']
+    console_dns=value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-console','--location=global','--format=json'))['dnsResourceRecord']
     address=value(gc(a,'compute','addresses','describe','aggro-api','--global','--format=json'))['address']
-    print(json.dumps({'apiARecord':{'name':a.api_host,'address':address},'certificateAuthorization':dns},indent=2))
+    print(json.dumps({'apiARecord':{'name':a.api_host,'address':address},'certificateAuthorization':api_dns,'consoleARecord':{'name':a.console_host,'address':address},'consoleCertificateAuthorization':console_dns},indent=2))
 
 
 def client_operator_manifest(a):
@@ -637,15 +654,15 @@ def install_operators(a, profile, include_cnpg=False):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','deploy-console','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
     parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
     parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
-    for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
+    for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','console-host':'console.aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
-    for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
+    for name in ['project','region','cluster','api_host','storefront_host','console_host','media_bucket','backup_bucket']:
         if not re.fullmatch(r'[a-z0-9][a-z0-9.-]*',getattr(a,name)): raise ValueError('Invalid deployment identifier '+name)
     if a.release_path:
         release=json.loads(Path(a.release_path).read_text())
@@ -659,7 +676,7 @@ def main():
         if shutil.which('docker'): run(['docker','info','--format','{{.ServerVersion}}'])
         if missing: raise ValueError('Install listed tooling before deployment')
     elif c=='infra-plan':
-        print(json.dumps({'project':a.project,'cluster':a.cluster,'region':a.region,'autopilot':True,'namespaces':['public','cardano','postgres'],'privateBuckets':[a.media_bucket,a.backup_bucket],'postgres':{'instances':1,'version':16,'storage':a.db_size,'recoveryRetention':'14d'},'apiHost':a.api_host,'operatorPins':{'cnpg':CNPG,'barman':BARMAN,'certManager':CERT_MANAGER},'provisionsBillableResources':True},indent=2))
+        print(json.dumps({'project':a.project,'cluster':a.cluster,'region':a.region,'autopilot':True,'namespaces':['public','cardano','postgres','console'],'privateBuckets':[a.media_bucket,a.backup_bucket],'postgres':{'instances':1,'version':16,'storage':a.db_size,'recoveryRetention':'14d'},'apiHost':a.api_host,'consoleHost':a.console_host,'operatorPins':{'cnpg':CNPG,'barman':BARMAN,'certManager':CERT_MANAGER},'provisionsBillableResources':True},indent=2))
     elif c=='infra-bootstrap': bootstrap(a)
     elif c=='gke-credentials': run(gc(a,'container','clusters','get-credentials',a.cluster,'--region',a.region));verify_context(a);print('Verified '+a.context)
     elif c=='operator-resource-report':
@@ -677,7 +694,7 @@ def main():
         install_operators(a,profile,include_cnpg=c=='deploy-infra')
         if c=='deploy-operators': return
         secret(a);apply(a,resources.infrastructure(a))
-        run(kc(a,'wait','--for=condition=Ready','cluster/aggro-pg','-n','postgres','--timeout=1200s'));ca_config(a)
+        run(kc(a,'wait','--for=condition=Ready','cluster/aggro-pg','-n','postgres','--timeout=1200s'));ca_config(a,('public','cardano','postgres','console'))
     elif c in ['image-build','image-push','release']:
         release_file(a)
         if a.platform not in ['linux/amd64','linux/arm64'] or set(a.platforms.split(','))!={'linux/amd64','linux/arm64'}: raise ValueError('Use amd64/arm64; published releases must contain both')
@@ -752,6 +769,17 @@ def main():
             run(kc(a,'rollout','status','deployment/'+command,'-n',ns,'--timeout=600s'))
         if scope!='indexers': wait_public_api(a)
         print('Applied compatible immutable '+a.version+'; no SQL or data was reversed')
+    elif c=='deploy-console':
+        import replay
+        verify_context(a);record=image_reference(a)
+        replay.guard(sys.modules[__name__],a)
+        if 'admin-console' not in a.images: raise ValueError('Release has no admin-console digest')
+        schema_compatible(a,record)
+        apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap' and v['metadata'].get('namespace')=='console'])
+        ca_config(a,('console',))
+        apply(a,resources.applications(a,'console'))
+        run(kc(a,'rollout','status','deployment/admin','-n','console','--timeout=600s'))
+        print('Applied admin-console '+a.version)
     elif c=='backup-check': backup_check(a)
     elif c=='restore-check': restore_check(a)
     elif c=='status':

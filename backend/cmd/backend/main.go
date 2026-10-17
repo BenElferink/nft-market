@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/api"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
@@ -34,7 +35,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
+		return errors.New("usage: backend api|admin|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -178,6 +179,27 @@ func run() error {
 		// Outlive the Gateway's 600s backend keepalive. Pod preStop allows
 		// endpoint removal/draining before SIGTERM; shutdown finishes in-flight
 		// 25s operations before the Pod's 100s termination deadline.
+		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 620 * time.Second, MaxHeaderBytes: 32768}
+		done := make(chan error, 1)
+		go func() { done <- server.ListenAndServe() }()
+		select {
+		case err = <-done:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			return server.Shutdown(shutdown)
+		}
+	case "admin":
+		settings, err := admin.LoadSettings()
+		if err != nil {
+			return err
+		}
+		service := admin.New(db, p, c, settings)
+		service.Start(ctx)
 		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 620 * time.Second, MaxHeaderBytes: 32768}
 		done := make(chan error, 1)
 		go func() { done <- server.ListenAndServe() }()

@@ -1,8 +1,8 @@
 # Go backend on GKE Autopilot
 
-Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. Infrastructure provisioning is separate from application rollout.
+Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. An optional `/admin-console` image is recorded beside those three for [`deploy-console`](console.md). Infrastructure provisioning is separate from application rollout.
 
-`public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments plus the private holder-fee authorizer for a reviewed `holder-v1` release. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
+`public` contains the Go API exposed through an HTTPS GKE Gateway at `api.aggro.pro`. `cardano` contains separate chain and market indexer Deployments plus the private holder-fee authorizer for a reviewed `holder-v1` release. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address. `console` contains the read-only owner console. Its listener is on the same `aggro-api` Gateway address, with hostname `console.aggro.pro`. That hostname serves traffic only after DNS, the managed certificate, and [`deploy-console`](console.md) are applied.
 
 [NFT media delivery](media-delivery.md) uses native browser image loading and
 local stock artwork after an image error. No media optimizer, gateway-pool
@@ -58,7 +58,7 @@ make deploy-infra ENV_FILE=deploy/gke/.env.local
 
 `gke-credentials` selects and verifies `gke_ben-gcloud_us-central1_aggro`. Every deployment, secret, status, backup and restore target requires that explicitly selected context and verifies its endpoint/CA against the named Autopilot cluster. It refuses another context. Override `PROJECT`, `REGION`, `CLUSTER` and `CONTEXT` together when targeting another cluster.
 
-`deploy-infra` installs the pinned dependencies, applies backend Secrets, initializes PostgreSQL and distributes its public CA certificate. Application images and indexing do not start at this stage. Provisioning prints the exact API A record and certificate authorization CNAME; configure these at the authoritative DNS provider. TLS readiness requires propagated DNS and an active managed certificate.
+`deploy-infra` installs the pinned dependencies, applies backend Secrets, initializes PostgreSQL and distributes its public CA certificate. Application images and indexing do not start at this stage. `infra-bootstrap` also creates the console DNS authorization, certificate, and cert-map entry, plus the `aggro-console` monitoring identity. Provisioning prints the API and console A records, both aimed at the Gateway address, and the certificate authorization CNAMEs for `api.aggro.pro` and `console.aggro.pro`. Configure those records at the authoritative DNS provider as part of an explicit rollout. TLS readiness requires propagated DNS and an active managed certificate. Printing the console record does not publish `console.aggro.pro`.
 
 ## Operator resources and measured sizing
 
@@ -305,15 +305,15 @@ estimates do not prove realized savings.
 
 ## Backend secrets
 
-Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and four distinct database passwords (including the private fee authorizer). This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
+Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and five distinct database passwords (`DB_MIGRATOR_PASSWORD`, `DB_INDEXER_PASSWORD`, `DB_API_PASSWORD`, `DB_AUTHORIZER_PASSWORD`, and `DB_CONSOLE_PASSWORD`). Also set `CONSOLE_PASSWORD` and `CONSOLE_JWT_SECRET`, each at least 24 characters and distinct from each other. This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
 
 ```bash
 make secrets ENV_FILE=deploy/gke/.env.local
 ```
 
-API, authorizer, indexer and migrator credentials are different. Migrator Secrets contain only the database connection; provider keys are sent only to the API, authorizer and indexers. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API and indexers connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials.
+API, authorizer, indexer, migrator, and console credentials are different. The migrator Secret contains only the database connection. Provider keys are copied to the API, authorizer, indexers, and console so the console can read the Ogmios tip. `PINATA_GATEWAY_TOKEN` stays on the API. `CONSOLE_PASSWORD` and `CONSOLE_JWT_SECRET` are copied only into `console/backend-admin`. `DB_CONSOLE_PASSWORD` is the password for database role `aggro_console`. `make secrets` and `make deploy` require those console keys in the env file; creating the Secret does not start the console. Passwords are percent-encoded in database URLs. Changes roll affected workloads through opaque revision annotations. The API, indexers, and console connect to the internal pooler; migrations use the direct primary connection. PostgreSQL TLS verifies both the CA and expected hostname. Workload Identity provides GCS access; there are no service-account JSON credentials. The console identity is `aggro-console` with `roles/monitoring.viewer`. See [owner console](console.md).
 
-Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege, with a read-only root filesystem and no mounted Kubernetes API token.
+Media identity can access its private media bucket; backup identity can archive into its private backup bucket; restore identity has read-only access to backup objects. Uniform bucket access and public-access prevention are enabled. Namespace NetworkPolicies allow explicit DNS, identity metadata, database/operator and Gateway paths. HTTPS egress permits public IPv4 destinations with private/link-local ranges excluded; it is not a provider-hostname allowlist. Go containers run without privilege and with a read-only root filesystem. The API, indexers, fee authorizer, and migrator do not mount a Kubernetes API token. The console admin pod mounts the `console` ServiceAccount token for read-only get and list of pods, deployments, nodes, persistent volume claims, and metrics. That token cannot read Secrets or write cluster objects.
 
 Database role Secrets carry `cnpg.io/reload: "true"` so CloudNativePG reconciles password updates immediately. After rotation, verify the affected deployment finishes its rollout; readiness from older pods alone does not establish that the new credential works. See [CloudNativePG password management](https://cloudnative-pg.io/docs/1.30/declarative_role_management/#password-management).
 
@@ -327,10 +327,11 @@ make release VERSION=v0.1.0
 make deploy VERSION=v0.1.0 ENV_FILE=deploy/gke/.env.local
 make deploy-indexers VERSION=v0.1.0
 make deploy-api VERSION=v0.1.0
+make deploy-console VERSION=v0.1.0
 make status
 ```
 
-Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds all three service targets in `backend/Dockerfile`, sharing the Go compiler and runtime layers. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing all three images, deployment configuration, embedded SQL checksums and the optional public contract release. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
+Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds the three required service targets in `backend/Dockerfile` (`public-api`, `cardano-chain-indexer`, and `cardano-market-indexer`), sharing the Go compiler and runtime layers. The `admin-console` target is optional and those commands do not build it. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each required service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing those three images, deployment configuration, embedded SQL checksums and the optional public contract release. The same record may also include `images.admin-console`. `make deploy-console` rolls out only that extra digest. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
 ### Build health, cache verification and recovery
 
@@ -362,9 +363,7 @@ operational artifacts, separate from immutable release records.
 
 If a build times out or loses its connection, no release record is written.
 Terminating the local CLI does not prove that remote BuildKit work has stopped.
-Inspect the builder and the registry's three version tags before retrying. A
-failed attempt may have pushed some images: do not overwrite tags, invent a
-release record or deploy an incomplete set. Preserve the logs and use a fresh
+Inspect the builder and the registry's three required version tags before retrying. The optional `admin-console` tag is outside that publish. A failed attempt may have pushed some images: do not overwrite tags, invent a release record or deploy an incomplete set. Preserve the logs and use a fresh
 version for the next complete publication. Do not automatically restart Docker,
 prune shared caches or change resource limits as a recovery step.
 
@@ -382,11 +381,11 @@ The verification builder is removed afterwards; existing builders and workloads
 are preserved. Run this check after changing the Dockerfile or cache policy;
 ordinary unit tests do not establish actual BuildKit cache behavior.
 
-`make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. Indexer rollout requires the restore proof to belong to the current primary database UID and exact transactional migration schema. A migration or restore failure blocks backfill.
+`make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. It does not start the console. Indexer rollout requires the restore proof to belong to the current primary database UID and exact transactional migration schema. A migration or restore failure blocks backfill. After that Job has applied `011_console.sql` and the release record includes an `admin-console` digest, `make deploy-console` checks those checksums and starts the admin Deployment. It does not run SQL and it does not roll the API or indexers. `make status` lists `public`, `cardano`, and `postgres`; inspect namespace `console` separately. See [owner console](console.md).
 
 API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute and health policy to reconcile, then verify `/health/ready` and `/config` through the public HTTPS hostname. Certificate validation, mainnet identity, configured origins and the exact contract release must match. Ready Pods alone do not establish public availability; Gateway fallback errors remain a failed deployment until routing converges.
 
-All three published images use one private source snapshot. The release record includes its `backendSourceSHA256`; any backend or Dockerfile change during publication prevents recording a deployable release. Local env files and key files are excluded from the snapshot.
+All three required images use one private source snapshot. The optional `admin-console` image is a separate Dockerfile target; the three-image record omits it unless that digest was added. The release record includes its `backendSourceSHA256`; any backend or Dockerfile change during publication prevents recording a deployable release. Local env files and key files are excluded from the snapshot.
 
 The fresh baseline is `backend/migrations/001_init.sql`. Once data collection begins, use additive migration files. Transactional migration IDs and checksums are immutable; session advisory locking serializes runners. Concurrent index files run separately after those transactions; each runner executes them again with `IF NOT EXISTS` and repairs invalid indexes. They have no separate per-file checksum/completion ledger. Never rewrite an already applied baseline or reset a production schema. The audit follow-up adds `002_queue_recovery.sql`, `003_search.sql`, `004_market_volume.sql` and concurrent access-path indexes; run the migration Job before rolling these images. Queue recovery metadata is internal and additive. Existing version records remain immutable: after the schema changes, prove any older-image compatibility in a new record before rollback.
 

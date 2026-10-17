@@ -1,6 +1,6 @@
 # Aggro
 
-Cardano NFT storefront at `aggro.pro`. Next.js renders on Vercel; three Go images run the public API, Cardano chain indexer and Cardano market indexer on GKE. They share one Go module; the public API image also provides migrations and operator commands. Wallet transaction construction uses Evolution's public `makeTxBuilder` API in the browser, loaded when a transaction starts. CIP-30 signing stays in the wallet.
+Cardano NFT storefront at `aggro.pro`. Next.js renders on Vercel; three Go images run the public API, Cardano chain indexer and Cardano market indexer on GKE. They share one Go module; the public API image also provides migrations and operator commands. An optional `admin-console` image serves the owner console from the same cluster. The required release record still holds the three service images. `console.aggro.pro` stays offline until an explicit rollout. The runbook is [docs/console.md](docs/console.md). Wallet transaction construction uses Evolution's public `makeTxBuilder` API in the browser, loaded when a transaction starts. CIP-30 signing stays in the wallet.
 
 Vercel needs exactly two user-managed variables:
 
@@ -24,6 +24,7 @@ Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is 
 | Path | Responsibility |
 | --- | --- |
 | `apps/web` | Next.js SSR/SEO, catalog UI, wallet connection and signing |
+| `apps/console` | Static owner console, served by the Go `admin` command |
 | `backend` | Go REST API, indexing, persistence, queues, media and transaction validation |
 | `packages/api` | Generated OpenAPI TypeScript contracts/client |
 | `packages/types` | Shared presentation/domain helpers and generated wire aliases |
@@ -68,6 +69,6 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 
-See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md).
+See [deployment](docs/deploy.md), [GKE operations](docs/gke.md), [owner console](docs/console.md), [indexing](docs/indexer-pipelines.md) and [contract release workflow](packages/contracts/README.md).
 
 Work knowledge, current tasks, audit evidence and progress records live in the **Aggro (NFT Market)** Linear team; use its [project directory](https://linear.app/yulegent/document/aggro-project-directory-and-organization-record-5530c931d106) to find focused feature projects. The [engineering handoff and evidence index](https://linear.app/yulegent/document/engineering-handoff-and-evidence-index-284651b93400) links current work and the archived audit/checklist records. Keep source, tests, architecture/API/contract reference and deployment runbooks in this repository; record work tracking and handoffs in Linear.

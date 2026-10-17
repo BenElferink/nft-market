@@ -19,13 +19,18 @@ exclusively to GKE. Storefront reads/writes use the generated `@aggro/api` clien
 One `backend/Dockerfile` builds separate `public-api`, `cardano-chain-indexer`
 and `cardano-market-indexer` images from a shared Go module. The API image also
 provides migrations, queue kicks and read-only chain/release checks. API runs in `public`,
-indexers in `cardano`, PostgreSQL/pooler/migrations/backups in `postgres`.
+indexers in `cardano`, PostgreSQL/pooler/migrations/backups in `postgres`, and the
+owner console in `console` after `deploy-console`.
 Private GCS media and backups use separate Workload Identities. Media bytes are
 served through `/media/{id}` with approved object generations in PostgreSQL.
 
 Use the Makefile interfaces. Buildx supports amd64 and arm64; publishing an
 explicit version resolves all three immutable digests into an ignored, secret-free
-release record. Infrastructure provisioning is separate from application rollout.
+release record. An optional `admin-console` digest may sit beside those three.
+`make release` does not build it. `make deploy-console` rolls that digest alone.
+`console.aggro.pro` shares the API Gateway address and stays offline until DNS,
+certificates, secrets, and that rollout are explicitly applied. Runbook:
+[owner console](../../../docs/console.md). Infrastructure provisioning is separate from application rollout.
 Every privileged cluster action verifies the selected GKE context, endpoint and
 CA. Parse `deploy/gke/.env.local` literally; never source it or print its values.
 Secret updates are namespace/service scoped and roll affected workloads.

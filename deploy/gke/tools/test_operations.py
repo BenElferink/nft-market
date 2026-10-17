@@ -79,7 +79,7 @@ class OperatorTests(unittest.TestCase):
                     operations.verify_context(self.a)
 
     def secret_env(self):
-        return {"KUPO_URL": "https://kupo.example", "KUPO_API_KEY": "$(never-execute)", "OGMIOS_URL": "https://ogmios.example", "OGMIOS_API_KEY": "`never-execute`", "DB_MIGRATOR_PASSWORD": "mig/@'$(secret)" * 3, "DB_INDEXER_PASSWORD": "index:/@?#&secret" * 3, "DB_API_PASSWORD": "api:/@?#'secret" * 3,"DB_AUTHORIZER_PASSWORD":"authorizer:/@?#secret"*3}
+        return {"KUPO_URL": "https://kupo.example", "KUPO_API_KEY": "$(never-execute)", "OGMIOS_URL": "https://ogmios.example", "OGMIOS_API_KEY": "`never-execute`", "DB_MIGRATOR_PASSWORD": "mig/@'$(secret)" * 3, "DB_INDEXER_PASSWORD": "index:/@?#&secret" * 3, "DB_API_PASSWORD": "api:/@?#'secret" * 3,"DB_AUTHORIZER_PASSWORD":"authorizer:/@?#secret"*3,"DB_CONSOLE_PASSWORD":"console-db:/@?#secret"*2,"CONSOLE_PASSWORD":"console-owner-password-value","CONSOLE_JWT_SECRET":"console-jwt-signing-secret!!"}
 
     def test_secrets_are_namespace_scoped_url_encoded_and_never_in_argv(self):
         env = self.secret_env()
@@ -87,14 +87,14 @@ class OperatorTests(unittest.TestCase):
             operations.secret(self.a)
         secrets = apply.call_args_list[1].args[1]
         self.assertTrue(apply.call_args_list[1].kwargs["private"])
-        self.assertEqual(len(secrets), 9)
-        for role in ['migrator', 'indexer', 'api', 'authorizer']:
+        self.assertEqual(len(secrets), 11)
+        for role in ['migrator', 'indexer', 'api', 'authorizer', 'console']:
             secret = next(v for v in secrets if v['metadata']['name'] == 'aggro-db-' + role)
             self.assertEqual(secret['metadata']['namespace'], 'postgres')
             self.assertEqual(secret['metadata']['labels']['cnpg.io/reload'], 'true')
             self.assertEqual(secret['type'], 'kubernetes.io/basic-auth')
             self.assertEqual(secret['stringData']['username'], 'aggro_' + role)
-        for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc"),("fee-authorizer","cardano","authorizer","aggro-pooler.postgres.svc")]:
+        for command, ns, role, host in [("migrator", "postgres", "migrator", "aggro-pg-rw.postgres.svc"), ("chain-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("market-indexer", "cardano", "indexer", "aggro-pooler.postgres.svc"), ("api", "public", "api", "aggro-pooler.postgres.svc"),("fee-authorizer","cardano","authorizer","aggro-pooler.postgres.svc"),("admin","console","console","aggro-pooler.postgres.svc")]:
             secret = next(v for v in secrets if v["metadata"]["name"] == "backend-" + command)
             self.assertEqual(secret["metadata"]["namespace"], ns)
             uri = urlparse(secret["stringData"]["DATABASE_URL"])
@@ -102,6 +102,18 @@ class OperatorTests(unittest.TestCase):
             self.assertEqual(unquote(uri.password), env["DB_" + role.upper() + "_PASSWORD"])
             if role == "migrator":
                 self.assertEqual(set(secret["stringData"]), {"DATABASE_URL"})
+        admin = next(v for v in secrets if v["metadata"]["name"] == "backend-admin")
+        indexer = next(v for v in secrets if v["metadata"]["name"] == "backend-chain-indexer")
+        self.assertEqual(admin["metadata"]["namespace"], "console")
+        self.assertEqual(admin["stringData"]["CONSOLE_PASSWORD"], env["CONSOLE_PASSWORD"])
+        self.assertEqual(admin["stringData"]["CONSOLE_JWT_SECRET"], env["CONSOLE_JWT_SECRET"])
+        self.assertEqual(set(indexer["stringData"]) - {"DATABASE_URL"}, set(admin["stringData"]) - {"DATABASE_URL", "CONSOLE_PASSWORD", "CONSOLE_JWT_SECRET"})
+        self.assertNotIn("PINATA_GATEWAY_TOKEN", admin["stringData"])
+        self.assertNotIn("FEE_AUTHORIZER_KMS_KEY_VERSION", admin["stringData"])
+        for secret in secrets:
+            if secret["metadata"]["name"] != "backend-admin":
+                self.assertNotIn("CONSOLE_PASSWORD", secret["stringData"])
+                self.assertNotIn("CONSOLE_JWT_SECRET", secret["stringData"])
         visible = output.getvalue() + str(execute.call_args_list)
         for value in env.values():
             self.assertNotIn(value, visible)
@@ -125,7 +137,8 @@ class OperatorTests(unittest.TestCase):
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
             operations.secret(self.a)
         patches = [call.args[0] for call in execute.call_args_list if "patch" in call.args[0]]
-        self.assertEqual(len(patches), 4)
+        self.assertEqual(len(patches), 5)
+        self.assertTrue(any("admin" in argv and "console" in argv for argv in patches))
         for argv in patches:
             body = json.loads(argv[argv.index("-p") + 1])
             revision = body["spec"]["template"]["metadata"]["annotations"]["aggro.pro/secret-revision"]
@@ -140,7 +153,7 @@ class OperatorTests(unittest.TestCase):
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)):
             operations.secret(self.a)
         secrets = apply.call_args_list[1].args[1]
-        self.assertEqual(len(secrets), 9)
+        self.assertEqual(len(secrets), 11)
         for secret in secrets:
             data = secret["stringData"]
             if secret["metadata"]["name"] == "backend-fee-authorizer":
@@ -165,7 +178,7 @@ class OperatorTests(unittest.TestCase):
                 apply.assert_not_called()
 
     def test_bad_credentials_or_unknown_env_keys_fail_before_mutation(self):
-        variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}]
+        variants = [self.secret_env() | {"DATABASE_URL": "forbidden"}, self.secret_env() | {"KUPO_URL": ""}, self.secret_env() | {"DB_API_PASSWORD": "short"}, self.secret_env() | {"DB_API_PASSWORD": self.secret_env()["DB_INDEXER_PASSWORD"]}, self.secret_env() | {"CONSOLE_PASSWORD": "short"}, self.secret_env() | {"CONSOLE_JWT_SECRET": self.secret_env()["CONSOLE_PASSWORD"]}]
         for env in variants:
             with self.subTest(keys=set(env)), patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply:
                 with self.assertRaises(ValueError):
@@ -332,6 +345,33 @@ class OperatorTests(unittest.TestCase):
                         self.assertEqual(self.a.image,images['public-api'])
                     else:
                         with self.assertRaises(ValueError):operations.image_reference(self.a)
+
+    def test_release_accepts_three_images_without_admin_console_and_rejects_missing_public_api(self):
+        record={key:getattr(self.a,key) for key in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
+        legacy=self.a.image
+        images={service:self.a.registry+'/'+service+'@sha256:'+'b'*64 for service in operations.IMAGE_SERVICES}
+        admin=self.a.registry+'/admin-console@sha256:'+'c'*64
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'release.json'
+            path.write_text(json.dumps(record|{'images':images}))
+            with patch.object(operations,'release_file',return_value=path):
+                operations.image_reference(self.a)
+            self.assertEqual(set(self.a.images),set(operations.IMAGE_SERVICES))
+            self.assertNotIn('admin-console',self.a.images)
+            path.write_text(json.dumps(record|{'image':legacy}))
+            with patch.object(operations,'release_file',return_value=path):
+                operations.image_reference(self.a)
+            self.assertNotIn('admin-console',self.a.images)
+            path.write_text(json.dumps(record|{'images':images|{'admin-console':admin}}))
+            with patch.object(operations,'release_file',return_value=path):
+                operations.image_reference(self.a)
+            self.assertEqual(self.a.images['admin-console'],admin)
+            self.assertEqual(self.a.image,images['public-api'])
+            missing=dict(images)
+            del missing['public-api']
+            path.write_text(json.dumps(record|{'images':missing|{'admin-console':admin}}))
+            with patch.object(operations,'release_file',return_value=path),self.assertRaises(ValueError):
+                operations.image_reference(self.a)
 
     def test_publish_detects_changed_concurrent_sql_and_does_not_record_release(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -558,6 +598,53 @@ class OperatorTests(unittest.TestCase):
                 self.assertNotIn("secret", events)
                 self.assertTrue(any(obj["kind"] == "ConfigMap" and obj["metadata"]["name"] == "contract-release" for obj in applied))
 
+    def test_deploy_console_rejects_a_release_without_its_digest_before_mutation(self):
+        import replay
+        def image(a):
+            a.image=self.a.image
+            a.images={service:self.a.image for service in operations.IMAGE_SERVICES}
+            return {'migrations':{'001_init.sql':'checksum'}}
+        with patch.object(operations,'verify_context'),patch.object(operations,'image_reference',side_effect=image),patch.object(replay,'guard') as guard,patch.object(operations,'schema_compatible') as schema,patch.object(operations,'apply') as apply,patch.object(operations,'run') as execute:
+            with self.assertRaisesRegex(ValueError,'admin-console'):
+                self.invoke('deploy-console')
+        guard.assert_called_once()
+        schema.assert_not_called()
+        apply.assert_not_called()
+        execute.assert_not_called()
+
+    def test_deploy_console_rolls_only_the_admin_digest(self):
+        import replay
+        digest=self.a.registry+'/admin-console@sha256:'+'c'*64
+        events=[]
+        def image(a):
+            a.image=self.a.image
+            a.images={service:self.a.image for service in operations.IMAGE_SERVICES}
+            a.images['admin-console']=digest
+            a.contract_release=None
+            return {'migrations':{'001_init.sql':'checksum'}}
+        def record(name):
+            def call(*args,**kwargs):
+                events.append(name if name!='apply' else args[1])
+            return call
+        with patch.object(operations,'verify_context'),patch.object(operations,'image_reference',side_effect=image),patch.object(replay,'guard'),patch.object(operations,'schema_compatible',side_effect=record('schema')),patch.object(operations,'apply',side_effect=record('apply')),patch.object(operations,'ca_config',side_effect=lambda a,namespaces=('public','cardano','postgres'): events.append(('ca',tuple(namespaces)))),patch.object(operations,'run',side_effect=lambda argv,**kwargs: events.append(argv) or result()):
+            self.invoke('deploy-console')
+        self.assertEqual(events[0],'schema')
+        self.assertEqual(events[2],('ca',('console',)))
+        applied=[obj for event in events if isinstance(event,list) and event and isinstance(event[0],dict) for obj in event]
+        self.assertEqual({obj['metadata']['namespace'] for obj in applied},{'console'})
+        deployment=next(obj for obj in applied if obj['kind']=='Deployment')
+        container=deployment['spec']['template']['spec']['containers'][0]
+        self.assertEqual(deployment['metadata']['name'],'admin')
+        self.assertEqual(container['image'],digest)
+        self.assertEqual(container['args'],['admin'])
+        self.assertTrue(deployment['spec']['template']['spec']['automountServiceAccountToken'])
+        self.assertFalse(any(obj['kind']=='Deployment' and obj['metadata']['name']!='admin' for obj in applied))
+        rollout=next(event for event in events if isinstance(event,list) and event and event[0]=='kubectl')
+        self.assertIn('deployment/admin',rollout)
+        self.assertIn('console',rollout)
+        self.assertNotIn('deployment/api',rollout)
+        self.assertNotIn('deployment/chain-indexer',str(events))
+
     def test_rejected_release_never_mutates_cluster_config_or_workloads(self):
         for command in ['rollback','deploy-indexers']:
             for gate in ["schema_compatible", "require_restore"]:
@@ -575,8 +662,13 @@ class OperatorTests(unittest.TestCase):
         def execute(argv, **kwargs):
             return result(returncode=1 if "describe" in argv else 0)
         cluster, rules, _ = WebhookFirewallTests.legacy_fixture()
-        with patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations, "value", side_effect=[cluster, rules, {"dnsResourceRecord": {}}, {"address": "34.1.2.3"}]), contextlib.redirect_stdout(io.StringIO()):
+        with patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations, "value", side_effect=[cluster, rules, {"dnsResourceRecord": {"name": "api.example"}}, {"dnsResourceRecord": {"name": "console.example"}}, {"address": "198.51.100.23"}]), contextlib.redirect_stdout(io.StringIO()) as output:
             operations.bootstrap(self.a)
+        instructions = json.loads(output.getvalue().split("DNS records needed:\n", 1)[1])
+        self.assertEqual(instructions["apiARecord"], {"name": "api.aggro.pro", "address": "198.51.100.23"})
+        self.assertEqual(instructions["consoleARecord"], {"name": "console.aggro.pro", "address": "198.51.100.23"})
+        self.assertEqual(instructions["certificateAuthorization"]["name"], "api.example")
+        self.assertEqual(instructions["consoleCertificateAuthorization"]["name"], "console.example")
         argv = [call.args[0] for call in calls.call_args_list]
         cluster_index = next(i for i, call in enumerate(argv) if "create-auto" in call)
         nat_index = next(i for i, call in enumerate(argv) if "nats" in call and "create" in call)
@@ -597,13 +689,25 @@ class OperatorTests(unittest.TestCase):
         for call in argv:
             self.assertIn("--project", call)
         self.assertTrue(any("--immutable-tags" in call for call in argv))
+        joined=[' '.join(call) for call in argv]
+        self.assertTrue(any('dns-authorizations create aggro-console' in call and '--domain console.aggro.pro' in call for call in joined))
+        self.assertTrue(any('certificates create aggro-console' in call and '--dns-authorizations=aggro-console' in call for call in joined))
+        self.assertTrue(any('maps entries create aggro-console' in call and '--map=aggro-api' in call and '--hostname console.aggro.pro' in call for call in joined))
+        self.assertTrue(any('maps entries create aggro-api' in call and '--hostname api.aggro.pro' in call for call in joined))
+        self.assertFalse(any('maps create aggro-console' in call for call in joined))
+        self.assertTrue(any('roles/monitoring.viewer' in call and 'serviceAccount:aggro-console@ben-gcloud.iam.gserviceaccount.com' in call for call in joined))
+        self.assertTrue(any('svc.id.goog[console/console]' in call and 'roles/iam.workloadIdentityUser' in call for call in joined))
+        self.assertFalse(any('aggro-console' in call and 'storage' in call for call in joined))
+        self.assertFalse(any('roles/owner' in call or 'roles/editor' in call or 'roles/cloudsql.admin' in call for call in joined))
 
     def test_infrastructure_plan_never_invokes_cloud_or_reads_secrets(self):
         with patch.object(operations, "read_env") as read, patch.object(operations.sys, "argv", ["operations.py", "infra-plan"]), contextlib.redirect_stdout(io.StringIO()) as output:
             operations.main()
         read.assert_not_called()
         plan = json.loads(output.getvalue())
-        self.assertEqual(plan["namespaces"], ["public", "cardano", "postgres"])
+        self.assertEqual(plan["namespaces"], ["public", "cardano", "postgres", "console"])
+        self.assertEqual(plan["consoleHost"], "console.aggro.pro")
+        self.assertEqual(plan["apiHost"], "api.aggro.pro")
         self.assertEqual(plan["operatorPins"], {"cnpg": "1.30.1", "barman": "0.15.1", "certManager": "1.21.2"})
 
 

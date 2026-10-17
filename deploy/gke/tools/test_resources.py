@@ -11,7 +11,7 @@ def arguments(**overrides):
     values = dict(project="ben-gcloud", region="us-central1", cluster="aggro",
                   context="gke_ben-gcloud_us-central1_aggro", version="v0.1.0",
                   registry="us-central1-docker.pkg.dev/ben-gcloud/nft-market",
-                  api_host="api.aggro.pro", storefront_host="aggro.pro",
+                  api_host="api.aggro.pro", storefront_host="aggro.pro", console_host="console.aggro.pro",
                   media_bucket="ben-gcloud-nft-market-media", backup_bucket="ben-gcloud-nft-market-pg-backups",
                   db_size="200Gi", image="us-central1-docker.pkg.dev/ben-gcloud/nft-market/backend@sha256:" + "a" * 64,
                   gateway_ip="34.1.2.3", control_plane_cidr="172.16.0.0/28", contract_release=None,
@@ -47,12 +47,12 @@ class ManifestTests(unittest.TestCase):
 
     def test_namespace_scopes_and_no_secret_material(self):
         all_objects = self.infra + resources.applications(self.a)
-        self.assertEqual({v["metadata"]["name"] for v in all_objects if v["kind"] == "Namespace"}, {"public", "cardano", "postgres"})
+        self.assertEqual({v["metadata"]["name"] for v in all_objects if v["kind"] == "Namespace"}, {"public", "cardano", "postgres", "console"})
         for value in all_objects:
             with self.subTest(kind=value["kind"], name=value["metadata"]["name"]):
                 self.assertNotEqual(value["kind"], "Secret")
-                if value["kind"] != "Namespace":
-                    self.assertIn(value["metadata"]["namespace"], {"public", "cardano", "postgres"})
+                if value["kind"] not in {"Namespace", "ClusterRole", "ClusterRoleBinding"}:
+                    self.assertIn(value["metadata"]["namespace"], {"public", "cardano", "postgres", "console"})
         for namespace in resources.namespaces():
             self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
         self.assertNotIn("DATABASE_URL", json.dumps(all_objects))
@@ -64,10 +64,10 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(pg["enableSuperuserAccess"])
         self.assertEqual(pg["storage"], {"size": "200Gi", "storageClass": "premium-rwo"})
         self.assertEqual(pg["bootstrap"]["initdb"]["owner"], "aggro_migrator")
-        for role in pg["managed"]["roles"]:
-            self.assertIn(role["name"], {"aggro_api", "aggro_indexer", "aggro_authorizer"})
-            for field in ["superuser", "createdb", "createrole"]:
-                self.assertFalse(role[field])
+        roles = {role["name"]: role for role in pg["managed"]["roles"]}
+        self.assertEqual(set(roles), {"aggro_api", "aggro_indexer", "aggro_authorizer", "aggro_console"})
+        for name, secret_name in [("aggro_api", "aggro-db-api"), ("aggro_indexer", "aggro-db-indexer"), ("aggro_authorizer", "aggro-db-authorizer"), ("aggro_console", "aggro-db-console")]:
+            self.assertEqual(roles[name], {"name": name, "ensure": "present", "login": True, "superuser": False, "createdb": False, "createrole": False, "passwordSecret": {"name": secret_name}})
         pooler = self.find("Pooler", "aggro-pooler")["spec"]
         self.assertEqual(pooler["pgbouncer"]["poolMode"], "transaction")
         self.assertEqual(pooler["serviceTemplate"]["spec"]["type"], "ClusterIP")
@@ -77,7 +77,7 @@ class ManifestTests(unittest.TestCase):
         pg = self.find("Cluster", "aggro-pg")["spec"]
         self.assertEqual(pg["postgresql"]["pg_hba"], ["hostnossl all all 0.0.0.0/0 reject", "hostnossl all all ::/0 reject"])
         self.assertIn("aggro-pooler.postgres.svc", pg["certificates"]["serverAltDNSNames"])
-        for ns in ["public", "cardano", "postgres"]:
+        for ns in ["public", "cardano", "postgres", "console"]:
             config = self.find("ConfigMap", "backend-config", ns)["data"]
             self.assertEqual(config["DATABASE_SSL_CA_FILE"], "/db-ca/ca.crt")
             self.assertEqual(config["DATABASE_SSL_SERVERNAME"], "aggro-pg-rw.postgres.svc")
@@ -96,7 +96,7 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", json.dumps(self.infra))
 
     def test_network_denies_then_allows_only_explicit_ports(self):
-        for ns in ["public", "cardano", "postgres"]:
+        for ns in ["public", "cardano", "postgres", "console"]:
             deny = self.find("NetworkPolicy", "default-deny", ns)["spec"]
             self.assertEqual(deny, {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]})
             dns = self.find("NetworkPolicy", "dns", ns)["spec"]["egress"]
@@ -112,7 +112,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual({peer["ipBlock"]["cidr"] for rule in gateway["ingress"] for peer in rule["from"]}, {"35.191.0.0/16", "130.211.0.0/22"})
 
     def test_local_dns_and_workload_identity_ports_have_exact_link_local_targets(self):
-        for ns in ["public", "cardano", "postgres"]:
+        for ns in ["public", "cardano", "postgres", "console"]:
             with self.subTest(namespace=ns):
                 dns = self.find("NetworkPolicy", "dns", ns)["spec"]
                 self.assertEqual(dns["policyTypes"], ["Egress"])
@@ -137,14 +137,16 @@ class ManifestTests(unittest.TestCase):
 
     def test_narrow_dns_identity_repair_selection_contains_only_six_policies_and_objectstore(self):
         selected = [value for value in self.infra if value["kind"] == "NetworkPolicy" and value["metadata"]["name"] in {"dns", "https-and-identity"} or value["kind"] == "ObjectStore" and value["metadata"]["name"] == "aggro-backups"]
-        self.assertEqual(len(selected), 7)
-        self.assertEqual({(value["metadata"]["namespace"], value["metadata"]["name"]) for value in selected if value["kind"] == "NetworkPolicy"}, {(ns, name) for ns in ["public", "cardano", "postgres"] for name in ["dns", "https-and-identity"]})
+        namespaces = ["public", "cardano", "postgres", "console"]
+        self.assertEqual(len(selected), len(namespaces) * 2 + 1)
+        self.assertEqual({(value["metadata"]["namespace"], value["metadata"]["name"]) for value in selected if value["kind"] == "NetworkPolicy"}, {(ns, name) for ns in namespaces for name in ["dns", "https-and-identity"]})
         self.assertEqual({value["kind"] for value in selected}, {"NetworkPolicy", "ObjectStore"})
 
     def test_gateway_https_exact_host_and_private_backend(self):
         gateway = self.find("Gateway", "api", "public")
         self.assertEqual(gateway["metadata"]["annotations"]["networking.gke.io/certmap"], "aggro-api")
-        self.assertEqual(gateway["spec"]["listeners"], [{"name": "https", "protocol": "HTTPS", "port": 443, "hostname": "api.aggro.pro", "allowedRoutes": {"namespaces": {"from": "Same"}}}])
+        self.assertEqual(gateway["spec"]["listeners"][0], {"name": "https", "protocol": "HTTPS", "port": 443, "hostname": "api.aggro.pro", "allowedRoutes": {"namespaces": {"from": "Same"}}})
+        self.assertEqual(gateway["spec"]["addresses"], [{"type": "NamedAddress", "value": "aggro-api"}])
         route = self.find("HTTPRoute", "api", "public")["spec"]
         self.assertEqual(route["hostnames"], ["api.aggro.pro"])
         app = resources.applications(self.a)
@@ -213,6 +215,76 @@ class ManifestTests(unittest.TestCase):
         policy=next(o for o in self.infra if o['kind']=='NetworkPolicy' and o['metadata']['name']=='fee-authorizer-ingress')
         self.assertEqual(policy['spec']['ingress'][0]['from'][0]['podSelector']['matchLabels'],{'app':'api'})
         self.assertNotIn('fee-authorizer',json.dumps(next(o for o in self.infra if o['kind']=='HTTPRoute')))
+
+    def test_console_route_rbac_and_role_do_not_widen_api_or_indexers(self):
+        gateway = self.find("Gateway", "api", "public")
+        self.assertEqual(gateway["metadata"]["annotations"]["networking.gke.io/certmap"], "aggro-api")
+        self.assertEqual(gateway["spec"]["listeners"][1], {
+            "name": "console", "protocol": "HTTPS", "port": 443, "hostname": "console.aggro.pro",
+            "allowedRoutes": {"namespaces": {"from": "Selector", "selector": {"matchLabels": {"kubernetes.io/metadata.name": "console"}}}},
+        })
+        route = self.find("HTTPRoute", "admin", "console")
+        self.assertEqual(route["spec"]["hostnames"], ["console.aggro.pro"])
+        self.assertEqual(route["spec"]["parentRefs"], [{"name": "api", "namespace": "public", "sectionName": "console"}])
+        self.assertEqual(route["spec"]["rules"], [{"backendRefs": [{"name": "admin", "port": 8080}]}])
+        grant = self.find("ReferenceGrant", "console", "public")
+        self.assertEqual(grant["apiVersion"], "gateway.networking.k8s.io/v1beta1")
+        self.assertEqual(grant["spec"], {
+            "from": [{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "namespace": "console"}],
+            "to": [{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "api"}],
+        })
+        role = self.find("ClusterRole", "console", None)
+        allowed = set()
+        for rule in role["rules"]:
+            self.assertEqual(set(rule["verbs"]), {"get", "list"})
+            allowed.update((group, name) for group in rule["apiGroups"] for name in rule["resources"])
+        self.assertEqual(allowed, {
+            ("", "pods"), ("", "nodes"), ("", "persistentvolumeclaims"), ("", "namespaces"),
+            ("apps", "deployments"), ("apps", "replicasets"),
+            ("metrics.k8s.io", "pods"), ("metrics.k8s.io", "nodes"),
+        })
+        self.assertNotIn("secrets", json.dumps(role))
+        binding = self.find("ClusterRoleBinding", "console", None)
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": "console", "namespace": "console"}])
+        self.assertEqual(binding["roleRef"], {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "console"})
+        account = self.find("ServiceAccount", "console", "console")
+        self.assertEqual(account["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], "aggro-console@ben-gcloud.iam.gserviceaccount.com")
+        db = self.find("NetworkPolicy", "database-ingress")["spec"]["ingress"]
+        self.assertEqual({peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] for peer in db[0]["from"]}, {"public", "cardano", "postgres", "console"})
+        self.assertEqual(db[0]["ports"], [{"protocol": "TCP", "port": 5432}])
+        self.assertEqual(self.find("NetworkPolicy", "database-egress", "console")["spec"]["egress"], [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "postgres"}}}], "ports": [{"protocol": "TCP", "port": 5432}]}])
+        self.assertEqual(self.find("NetworkPolicy", "kube-api", "console")["spec"]["egress"], [{"to": [{"ipBlock": {"cidr": "172.16.0.0/28"}}], "ports": [{"protocol": "TCP", "port": 443}]}])
+        self.assertFalse(any(value["kind"] == "NetworkPolicy" and value["metadata"]["name"] == "kube-api" and value["metadata"].get("namespace") != "console" for value in self.infra))
+        console_ingress = self.find("NetworkPolicy", "gateway-ingress", "console")["spec"]
+        self.assertEqual(console_ingress["podSelector"], {"matchLabels": {"app": "admin"}})
+        self.assertEqual({peer["ipBlock"]["cidr"] for rule in console_ingress["ingress"] for peer in rule["from"]}, {"35.191.0.0/16", "130.211.0.0/22"})
+        self.assertNotIn("MEDIA_BUCKET", self.find("ConfigMap", "backend-config", "console")["data"])
+        self.assertIn("MEDIA_BUCKET", self.find("ConfigMap", "backend-config", "public")["data"])
+        digest = self.a.registry + "/admin-console@sha256:" + "c" * 64
+        console = resources.applications(arguments(images={"admin-console": digest}), "console")
+        self.assertEqual({value["metadata"]["namespace"] for value in console}, {"console"})
+        deployment = next(value for value in console if value["kind"] == "Deployment")
+        spec = deployment["spec"]["template"]["spec"]
+        container = spec["containers"][0]
+        self.assertEqual(deployment["spec"]["replicas"], 1)
+        self.assertEqual(container["args"], ["admin"])
+        self.assertEqual(container["image"], digest)
+        self.assertEqual(container["resources"], {"requests": {"cpu": "500m", "memory": "1Gi"}, "limits": {"cpu": "500m", "memory": "1Gi"}})
+        self.assertEqual(container["livenessProbe"]["httpGet"]["path"], "/health/live")
+        self.assertEqual(container["readinessProbe"]["httpGet"]["path"], "/health/ready")
+        self.assertEqual(container["securityContext"], resources.pod(self.a, "api", "public")["containers"][0]["securityContext"])
+        self.assertTrue(spec["automountServiceAccountToken"])
+        self.assertEqual(spec["serviceAccountName"], "console")
+        self.assertEqual(next(value for value in console if value["kind"] == "Service")["spec"]["type"], "ClusterIP")
+        self.assertEqual(next(value for value in console if value["kind"] == "HealthCheckPolicy")["spec"]["default"]["config"]["httpHealthCheck"]["requestPath"], "/health/ready")
+        self.assertEqual(next(value for value in console if value["kind"] == "PodDisruptionBudget")["spec"], {"maxUnavailable": 1, "selector": {"matchLabels": {"app": "admin"}}})
+        for command, namespace in [("api", "public"), ("chain-indexer", "cardano"), ("market-indexer", "cardano"), ("migrate", "postgres")]:
+            self.assertFalse(resources.pod(self.a, command, namespace)["automountServiceAccountToken"])
+        self.assertFalse(any(value["metadata"]["name"] == "admin" for value in resources.applications(self.a)))
+        self.assertFalse(any(value["metadata"]["name"] == "admin" for value in resources.applications(self.a, "api")))
+        self.assertFalse(any(value["metadata"]["name"] == "admin" for value in resources.applications(self.a, "indexers")))
+        with self.assertRaisesRegex(ValueError, "admin-console"):
+            resources.pod(self.a, "admin", "console")
 
 
 if __name__ == "__main__":
