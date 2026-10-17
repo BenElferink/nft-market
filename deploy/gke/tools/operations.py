@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -26,6 +27,8 @@ CNPG='1.30.1'
 BARMAN='0.15.1'
 CERT_MANAGER='1.21.2'
 IMAGE_SERVICES=('public-api','cardano-chain-indexer','cardano-market-indexer')
+DOCKER_PREFLIGHT_TIMEOUT=30
+REGISTRY_TIMEOUT=60
 CONTEXT_IGNORE=shutil.ignore_patterns('.git','node_modules','.next','.env*','*.pem','*.key')
 
 
@@ -43,6 +46,88 @@ def run(args, data=None, private=False, check=True, timeout=None):
 
 def value(args,timeout=None):
     return json.loads(run(args,timeout=timeout).stdout)
+
+
+def stop_process_group(process,with_pipes=False):
+    for signum in (signal.SIGTERM,signal.SIGKILL):
+        try:
+            os.killpg(process.pid,signum)
+        except ProcessLookupError:
+            pass
+        try:
+            if with_pipes: process.communicate(timeout=5)
+            else: process.wait(timeout=5)
+            if signum==signal.SIGTERM:
+                # The CLI may exit before children that closed their pipes.
+                try:
+                    os.killpg(process.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            return
+        except subprocess.TimeoutExpired:
+            continue
+    raise RuntimeError('Could not stop command process group after timeout')
+
+
+def run_docker_preflight_command(argv,timeout=DOCKER_PREFLIGHT_TIMEOUT):
+    process=subprocess.Popen(argv,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+    try:
+        stdout,stderr=process.communicate(timeout=timeout)
+    except BaseException as error:
+        stop_process_group(process,with_pipes=True)
+        if isinstance(error,subprocess.TimeoutExpired):
+            raise RuntimeError('Docker preflight timed out: '+' '.join(argv[:2])) from None
+        raise
+    if process.returncode:
+        raise RuntimeError('Docker preflight failed: '+' '.join(argv[:2]))
+    return subprocess.CompletedProcess(argv,process.returncode,stdout,stderr)
+
+
+def docker_build_preflight():
+    # Both checks must finish before registry/auth operations can begin.
+    for argv in (['docker','info','--format','{{.ServerVersion}}'],
+                 ['docker','buildx','inspect','--bootstrap']):
+        try:
+            run_docker_preflight_command(argv,timeout=DOCKER_PREFLIGHT_TIMEOUT)
+        except (RuntimeError,OSError) as error:
+            raise RuntimeError('Docker build preflight failed; start Docker Desktop, wait for BuildKit, then retry: '+str(error)) from error
+
+
+def build_log_dir(version):
+    parent=ROOT/'deploy/build-logs'
+    parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    path=parent/(version+'-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+uuid.uuid4().hex[:8])
+    path.mkdir(mode=0o700)
+    return path
+
+
+def run_image_build(argv,service,log_path,timeout,pushed=False):
+    # Docker build output has no secret inputs; keep even failed logs private to
+    # the local user so failed, long-running builds remain diagnosable.
+    start=time.monotonic()
+    descriptor=os.open(log_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(descriptor,'w',encoding='utf-8') as log:
+        print(f'Building {service}; {timeout}s deadline; log: {log_path}',flush=True)
+        process=subprocess.Popen(argv,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        try:
+            while True:
+                remaining=timeout-(time.monotonic()-start)
+                if remaining<=0: raise subprocess.TimeoutExpired(argv,timeout)
+                try:
+                    code=process.wait(timeout=min(30,remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    print(f'Building {service}: {int(time.monotonic()-start)}s elapsed; log: {log_path}',flush=True)
+        except BaseException as error:
+            stop_process_group(process)
+            if isinstance(error,subprocess.TimeoutExpired):
+                recovery=' Check all service tags in the registry before choosing a new version; Docker daemon work may continue after the CLI stops.' if pushed else ''
+                raise RuntimeError(f'{service} build exceeded {timeout}s; log: {log_path}.{recovery}') from None
+            raise
+    if code:
+        recovery=' Check all service tags in the registry before choosing a new version; a partial push may exist.' if pushed else ''
+        raise RuntimeError(f'{service} build failed (exit {code}); log: {log_path}.{recovery}')
+    print(f'Built {service} in {int(time.monotonic()-start)}s; log: {log_path}',flush=True)
 
 
 def gc(a,*args): return ['gcloud',*args,'--project',a.project,'--quiet']
@@ -556,6 +641,7 @@ def main():
     parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
+    parser.add_argument('--build-timeout-seconds',type=int,default=1800)
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
@@ -594,18 +680,25 @@ def main():
     elif c in ['image-build','image-push','release']:
         release_file(a)
         if a.platform not in ['linux/amd64','linux/arm64'] or set(a.platforms.split(','))!={'linux/amd64','linux/arm64'}: raise ValueError('Use amd64/arm64; published releases must contain both')
+        if not 0<a.build_timeout_seconds<=86400: raise ValueError('BUILD_TIMEOUT_SECONDS must be a positive integer at most 86400')
         refs={service:a.registry+'/'+service+':'+a.version for service in IMAGE_SERVICES}
+        docker_build_preflight()
         if c=='image-build':
+            logs=build_log_dir(a.version)
             for service,ref in refs.items():
-                run(['docker','buildx','build','--platform',a.platform,'--file','backend/Dockerfile','--target',service,'--tag',ref,'--load','.'])
+                run_image_build(['docker','buildx','build','--progress=plain','--platform',a.platform,'--file','backend/Dockerfile','--target',service,'--tag',ref,'--load','.'],service,logs/(service+'.log'),a.build_timeout_seconds)
                 print('Built '+ref)
             return
         for ref in refs.values():
-            if run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False).returncode==0: raise ValueError('Published service version exists; choose a new immutable VERSION')
-        run(gc(a,'auth','configure-docker',a.registry.split('/')[0]))
+            probe=run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False,timeout=REGISTRY_TIMEOUT)
+            if probe.returncode==0: raise ValueError('Published service version exists; choose a new immutable VERSION')
+            if not re.search(r'\bNOT_FOUND\b',probe.stderr+' '+probe.stdout):
+                raise RuntimeError('Unable to verify whether image tag exists; check registry access before publishing: '+ref)
+        run(gc(a,'auth','configure-docker',a.registry.split('/')[0]),timeout=REGISTRY_TIMEOUT)
         before=embedded_checksums()
         source=backend_source_checksums()
         images={}
+        logs=build_log_dir(a.version)
         # Each target uses the same private snapshot, so parallel editor work
         # cannot create a mixed-source release across separate Docker builds.
         with tempfile.TemporaryDirectory(prefix='aggro-service-build-') as temporary:
@@ -614,10 +707,13 @@ def main():
             if (ROOT/'.dockerignore').exists(): shutil.copy2(ROOT/'.dockerignore',context/'.dockerignore')
             if backend_source_checksums(context)!=source: raise ValueError('Backend sources changed while preparing image context; publish again from a stable tree')
             for service,ref in refs.items():
-                run(['docker','buildx','build','--platform',a.platforms,'--file',str(context/'backend/Dockerfile'),'--target',service,'--tag',ref,'--push',str(context)])
-                published=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'))
-                immutable=published['image_summary']['digest']
-                if not isinstance(immutable,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Registry did not return an immutable image digest')
+                run_image_build(['docker','buildx','build','--progress=plain','--platform',a.platforms,'--file',str(context/'backend/Dockerfile'),'--target',service,'--tag',ref,'--push',str(context)],service,logs/(service+'.log'),a.build_timeout_seconds,pushed=True)
+                try:
+                    published=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),timeout=REGISTRY_TIMEOUT)
+                    immutable=published['image_summary']['digest']
+                except (RuntimeError,KeyError,TypeError,ValueError) as error:
+                    raise RuntimeError('Could not confirm published image digest; check all service tags in the registry before choosing a new version: '+ref) from error
+                if not isinstance(immutable,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Registry did not return an immutable image digest; check all service tags before choosing a new version: '+ref)
                 images[service]=a.registry+'/'+service+'@'+immutable
         if embedded_checksums()!=before: raise ValueError('Migration sources changed during image build; publish a new version from a stable tree')
         if backend_source_checksums()!=source: raise ValueError('Backend sources changed during image build; publish a new version from a stable tree')

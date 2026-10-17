@@ -25,6 +25,9 @@ class OperatorTests(unittest.TestCase):
         self.process = patch.object(operations.subprocess, "run", side_effect=AssertionError("unexpected real subprocess"))
         self.process.start()
         self.addCleanup(self.process.stop)
+        self.preflight=patch.object(operations,'run_docker_preflight_command',return_value=result())
+        self.preflight_calls=self.preflight.start()
+        self.addCleanup(self.preflight.stop)
         self.a = arguments()
 
     def invoke(self, command, *args):
@@ -189,14 +192,19 @@ class OperatorTests(unittest.TestCase):
 
     def test_local_build_loads_one_supported_architecture(self):
         for arch in ["linux/amd64", "linux/arm64"]:
-            with self.subTest(arch=arch), patch.object(operations, "run", return_value=result()) as execute:
+            self.preflight_calls.reset_mock()
+            with self.subTest(arch=arch), patch.object(operations, "run", return_value=result()) as execute, patch.object(operations,"run_image_build") as build, patch.object(operations,'build_log_dir',return_value=Path('/tmp/fixture-build-logs')):
                 self.invoke("image-build", "--platform", arch)
-            argv = execute.call_args.args[0]
-            self.assertEqual(execute.call_count,3)
-            self.assertEqual({call.args[0][call.args[0].index('--target')+1] for call in execute.call_args_list},set(operations.IMAGE_SERVICES))
+            execute.assert_not_called()
+            self.assertEqual([call.args[0][:2] for call in self.preflight_calls.call_args_list],[['docker','info'],['docker','buildx']])
+            self.assertTrue(all(call.kwargs['timeout']==30 for call in self.preflight_calls.call_args_list))
+            self.assertEqual(build.call_count,3)
+            self.assertEqual({call.args[1] for call in build.call_args_list},set(operations.IMAGE_SERVICES))
+            argv=build.call_args.args[0]
             self.assertEqual(argv[argv.index("--platform") + 1], arch)
             self.assertIn("--load", argv)
             self.assertNotIn("--push", argv)
+            self.assertIn("--progress=plain",argv)
         with patch.object(operations, "run") as execute, self.assertRaises(ValueError):
             self.invoke("image-build", "--platform", "linux/386")
         execute.assert_not_called()
@@ -205,9 +213,49 @@ class OperatorTests(unittest.TestCase):
         with patch.object(operations, "run", return_value=result()) as execute, self.assertRaises(ValueError):
             self.invoke("release")
         self.assertEqual(execute.call_count, 1)
+        self.assertEqual(execute.call_args.args[0][0],'gcloud')
+        self.assertEqual(self.preflight_calls.call_count,2)
         with patch.object(operations, "run") as execute, self.assertRaises(ValueError):
             self.invoke("release", "--platforms", "linux/amd64")
         execute.assert_not_called()
+
+    def test_build_timeout_is_validated_before_docker_or_registry_access(self):
+        for timeout in ['0','-1','86401']:
+            with self.subTest(timeout=timeout),patch.object(operations,'run') as execute,self.assertRaises(ValueError):
+                self.invoke('release','--build-timeout-seconds',timeout)
+            execute.assert_not_called()
+
+    def test_docker_preflight_failure_prevents_registry_access_and_logs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for failure_at in [0,1]:
+                calls=[]
+                def preflight(argv,**kwargs):
+                    calls.append(argv)
+                    if len(calls)==failure_at+1: raise RuntimeError('daemon unavailable')
+                    return result()
+                with self.subTest(failure_at=failure_at),patch.object(operations,'ROOT',root),patch.object(operations,'run') as execute,patch.object(operations,'run_docker_preflight_command',side_effect=preflight),patch.object(operations,'run_image_build') as build,self.assertRaisesRegex(RuntimeError,'Docker build preflight failed'):
+                    self.invoke('release')
+                self.assertTrue(all(argv[0]=='docker' for argv in calls))
+                self.assertEqual(len(calls),failure_at+1)
+                execute.assert_not_called()
+                build.assert_not_called()
+                self.assertFalse((root/'deploy/build-logs').exists())
+                self.assertFalse((root/'deploy/releases/v0.1.0.json').exists())
+
+    def test_registry_probe_requires_confirmed_not_found_before_auth(self):
+        for stderr in ['PERMISSION_DENIED: no access','connection timed out']:
+            with self.subTest(stderr=stderr),tempfile.TemporaryDirectory() as temp:
+                root=Path(temp)
+                def execute(argv,**kwargs):
+                    if 'describe' in argv: return result(returncode=1,stderr=stderr)
+                    return result()
+                with patch.object(operations,'ROOT',root),patch.object(operations,'run',side_effect=execute) as calls,patch.object(operations,'run_image_build') as build,self.assertRaisesRegex(RuntimeError,'Unable to verify whether image tag exists'):
+                    self.invoke('release')
+                self.assertEqual(len(calls.call_args_list),1)
+                self.assertNotIn('auth',str(calls.call_args_list))
+                build.assert_not_called()
+                self.assertFalse((root/'deploy/releases/v0.1.0.json').exists())
 
     def test_publish_records_multiarch_digest_without_secret_values(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -215,18 +263,45 @@ class OperatorTests(unittest.TestCase):
             (root / "backend/migrations").mkdir(parents=True)
             (root / "backend/migrations/001_init.sql").write_text("SELECT 1;")
             def execute(argv, **kwargs):
-                return result(returncode=1 if "describe" in argv else 0)
-            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}):
+                return result(returncode=1 if "describe" in argv else 0,stderr='NOT_FOUND: image' if 'describe' in argv else '')
+            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute) as calls, patch.object(operations,"run_image_build") as builds, patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}) as readback:
                 self.invoke("release")
-            build = next(call.args[0] for call in calls.call_args_list if call.args[0][0] == "docker")
-            self.assertEqual(build[build.index("--platform") + 1], "linux/amd64,linux/arm64")
-            self.assertIn("--push", build)
-            self.assertNotIn("--load", build)
+            self.assertEqual([call.args[0][:2] for call in self.preflight_calls.call_args_list],[['docker','info'],['docker','buildx']])
+            self.assertEqual(builds.call_count,3)
+            self.assertEqual({call.args[1] for call in builds.call_args_list},set(operations.IMAGE_SERVICES))
+            for call in builds.call_args_list:
+                build=call.args[0]
+                self.assertEqual(build[build.index("--platform") + 1], "linux/amd64,linux/arm64")
+                self.assertIn("--push", build)
+                self.assertNotIn("--load", build)
+                self.assertIn("--progress=plain",build)
+                self.assertEqual(call.args[3],1800)
+                self.assertTrue(call.kwargs['pushed'])
+                self.assertEqual(call.args[2].parent.parent,root/'deploy/build-logs')
             record = json.loads((root / "deploy/releases/v0.1.0.json").read_text())
             self.assertEqual(record["images"],{service:self.a.registry+'/'+service+'@sha256:'+'b'*64 for service in operations.IMAGE_SERVICES})
-            self.assertEqual(len([call for call in calls.call_args_list if call.args[0][0]=='docker']),3)
+            self.assertEqual(len([call for call in calls.call_args_list if call.args[0][0]=='docker']),0)
+            self.assertTrue(all(call.kwargs.get('timeout')==60 for call in calls.call_args_list))
+            self.assertEqual(readback.call_count,3)
+            self.assertTrue(all(call.kwargs.get('timeout')==60 for call in readback.call_args_list))
             self.assertIn("001_init.sql", record["migrations"])
             self.assertNotIn("DATABASE_URL", json.dumps(record))
+
+    def test_failed_or_timed_out_publish_keeps_log_without_release_record(self):
+        for failure in ['EOF','timed out']:
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as temp:
+                root=Path(temp)
+                (root/'backend/migrations').mkdir(parents=True)
+                (root/'backend/migrations/001_init.sql').write_text('SELECT 1;')
+                def execute(argv,**kwargs): return result(returncode=1 if 'describe' in argv else 0,stderr='NOT_FOUND: image' if 'describe' in argv else '')
+                def fail_build(argv,service,path,timeout,**kwargs):
+                    path.write_text(failure+'\n')
+                    raise RuntimeError(failure)
+                with patch.object(operations,'ROOT',root),patch.object(operations,'run',side_effect=execute),patch.object(operations,'run_image_build',side_effect=fail_build),patch.object(operations,'value') as readback,self.assertRaisesRegex(RuntimeError,failure):
+                    self.invoke('release')
+                self.assertEqual(len(list((root/'deploy/build-logs').glob('*/public-api.log'))),1)
+                self.assertFalse((root/'deploy/releases/v0.1.0.json').exists())
+                readback.assert_not_called()
 
     def test_service_release_requires_all_images_in_their_exact_repositories(self):
         record={key:getattr(self.a,key) for key in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']}
@@ -251,10 +326,10 @@ class OperatorTests(unittest.TestCase):
             sql.parent.mkdir(parents=True)
             sql.write_text("CREATE INDEX CONCURRENTLY old;")
             def execute(argv, **kwargs):
-                if argv[0] == "docker":
-                    sql.write_text("CREATE INDEX CONCURRENTLY changed;")
-                return result(returncode=1 if "describe" in argv else 0)
-            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute), patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}), self.assertRaises(ValueError):
+                return result(returncode=1 if "describe" in argv else 0,stderr='NOT_FOUND: image' if 'describe' in argv else '')
+            def build(argv,service,path,timeout,**kwargs):
+                sql.write_text("CREATE INDEX CONCURRENTLY changed;")
+            with patch.object(operations, "ROOT", root), patch.object(operations, "run", side_effect=execute),patch.object(operations,'run_image_build',side_effect=build), patch.object(operations, "value", return_value={"image_summary": {"digest": "sha256:" + "b" * 64}}), self.assertRaises(ValueError):
                 self.invoke("release")
             self.assertFalse((root / "deploy/releases/v0.1.0.json").exists())
 
@@ -270,7 +345,8 @@ class OperatorTests(unittest.TestCase):
                 self.assertEqual(set(operations.embedded_checksums()), {"001_init.sql", "concurrent/offers.sql"})
 
     def test_publish_rejects_invalid_digest_without_recording_release(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(operations, "ROOT", Path(temp)), patch.object(operations, "run", return_value=result(returncode=1)), patch.object(operations, "value", return_value={"image_summary": {"digest": "latest"}}), self.assertRaises(ValueError):
+        def execute(argv,**kwargs): return result(returncode=1 if 'describe' in argv else 0,stderr='NOT_FOUND: image' if 'describe' in argv else '')
+        with tempfile.TemporaryDirectory() as temp, patch.object(operations, "ROOT", Path(temp)), patch.object(operations, "run", side_effect=execute),patch.object(operations,'run_image_build'), patch.object(operations, "value", return_value={"image_summary": {"digest": "latest"}}), self.assertRaises(ValueError):
             (Path(temp)/'backend').mkdir()
             self.invoke("release")
         self.assertFalse((Path(temp) / "deploy/releases/v0.1.0.json").exists())
@@ -284,15 +360,14 @@ class OperatorTests(unittest.TestCase):
             (root/'backend/.env.private').write_text('private credential')
             (root/'backend/operator.key').write_text('private key')
             contexts=[];versions=[]
-            def execute(argv,**kwargs):
-                if argv[0]=='docker':
-                    context=Path(argv[-1]);contexts.append(context)
-                    versions.append((context/'backend/main.go').read_text())
-                    self.assertFalse((context/'backend/.env.private').exists())
-                    self.assertFalse((context/'backend/operator.key').exists())
-                    source.write_text('version-B')
-                return result(returncode=1 if 'describe' in argv else 0)
-            with patch.object(operations,'ROOT',root),patch.object(operations,'run',side_effect=execute),patch.object(operations,'value',return_value={'image_summary':{'digest':'sha256:'+'b'*64}}),self.assertRaisesRegex(ValueError,'Backend sources changed'):
+            def execute(argv,**kwargs): return result(returncode=1 if 'describe' in argv else 0,stderr='NOT_FOUND: image' if 'describe' in argv else '')
+            def build(argv,service,path,timeout,**kwargs):
+                context=Path(argv[-1]);contexts.append(context)
+                versions.append((context/'backend/main.go').read_text())
+                self.assertFalse((context/'backend/.env.private').exists())
+                self.assertFalse((context/'backend/operator.key').exists())
+                source.write_text('version-B')
+            with patch.object(operations,'ROOT',root),patch.object(operations,'run',side_effect=execute),patch.object(operations,'run_image_build',side_effect=build),patch.object(operations,'value',return_value={'image_summary':{'digest':'sha256:'+'b'*64}}),self.assertRaisesRegex(ValueError,'Backend sources changed'):
                 self.invoke('release')
             self.assertEqual(versions,['version-A']*3)
             self.assertEqual(len(set(contexts)),1)

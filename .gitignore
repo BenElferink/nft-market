@@ -23,4 +23,5 @@ apps/web/next-env.d.ts
 
 # Local secret-free image release records and Python caches
 deploy/releases/
+deploy/build-logs/
 **/__pycache__/

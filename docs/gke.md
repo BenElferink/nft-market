@@ -332,6 +332,56 @@ make status
 
 Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds all three service targets in `backend/Dockerfile`, sharing the Go compiler and runtime layers. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing all three images, deployment configuration, embedded SQL checksums and the optional public contract release. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
+### Build health, cache verification and recovery
+
+The dependency-download and compile steps mount the same Go module cache;
+compilation also retains its Go build cache. These caches belong to the selected
+BuildKit builder. Keep that builder and Docker Desktop running through compile,
+export and publication. Restarting Desktop, changing its resource settings or
+pruning the builder during a release can interrupt the build and discard useful
+cache. A new builder or garbage-collected cache still requires cold downloads.
+See [Docker cache mounts](https://docs.docker.com/build/cache/optimize/#use-cache-mounts).
+
+Image commands check the Docker daemon and selected builder with separate
+30-second deadlines before consulting or mutating registry state. Registry
+lookups and Docker credential-helper configuration have 60-second deadlines;
+only a confirmed missing tag allows publication. Each service build has a finite
+deadline, defaulting to 1,800 seconds. Set an explicit positive
+integer from 1 to 86,400 when a slower machine needs a different budget:
+
+```bash
+make release VERSION=v0.1.0 BUILD_TIMEOUT_SECONDS=2400
+```
+
+Plain BuildKit output is retained under an attempt-specific
+`deploy/build-logs/` directory, including failed or timed-out attempts. The command
+prints the log path and periodic elapsed-time updates. Use the step timings to
+separate dependency download, compilation, image export and registry push; total
+wall time alone does not identify the slow phase. Build logs are local ignored
+operational artifacts, separate from immutable release records.
+
+If a build times out or loses its connection, no release record is written.
+Terminating the local CLI does not prove that remote BuildKit work has stopped.
+Inspect the builder and the registry's three version tags before retrying. A
+failed attempt may have pushed some images: do not overwrite tags, invent a
+release record or deploy an incomplete set. Preserve the logs and use a fresh
+version for the next complete publication. Do not automatically restart Docker,
+prune shared caches or change resource limits as a recovery step.
+
+For a deliberate cache regression check, run the opt-in verification script on
+an available Docker host:
+
+```bash
+python3 deploy/gke/tools/verify_docker_cache.py --output-dir /tmp/backend-cache-check
+```
+
+It uses an isolated temporary builder and backend source snapshot, checks cold,
+warm and source-changed builds for both supported architectures, and inspects
+runtime image contents. It does not publish release tags or deploy workloads.
+The verification builder is removed afterwards; existing builders and workloads
+are preserved. Run this check after changing the Dockerfile or cache policy;
+ordinary unit tests do not establish actual BuildKit cache behavior.
+
 `make deploy` applies Secrets/config, waits for scoped PostgreSQL roles, runs a unique migration Job and awaits success. It then performs the first backup and isolated restore if no proof exists, checks schema/image compatibility and only then starts API/indexers. Indexer rollout requires the restore proof to belong to the current primary database UID and exact transactional migration schema. A migration or restore failure blocks backfill.
 
 API rollout and rollback also wait up to ten minutes for the Gateway, HTTPRoute and health policy to reconcile, then verify `/health/ready` and `/config` through the public HTTPS hostname. Certificate validation, mainnet identity, configured origins and the exact contract release must match. Ready Pods alone do not establish public availability; Gateway fallback errors remain a failed deployment until routing converges.
