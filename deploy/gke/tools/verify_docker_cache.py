@@ -58,6 +58,9 @@ def step_times(log):
             match = re.match(r"#(\d+) DONE ([\d.]+)s", line)
             if match and names.get(match[1]) in {"download", "compile", "export"}:
                 durations[names[match[1]]] = float(match[2])
+            match = re.match(r"#(\d+) CACHED", line)
+            if match and names.get(match[1]) in {"download", "compile", "export"}:
+                durations[names[match[1]]] = 0.0
     return durations
 
 
@@ -87,6 +90,14 @@ def safe_snapshot(root, context):
             raise RuntimeError("Backend snapshot cannot contain symlinks")
     if dockerignore.exists():
         shutil.copy2(dockerignore, context / ".dockerignore")
+
+
+def build_command(builder, platform, dockerfile, artifact, context, cache_key):
+    # A changed build arg reruns both RUN steps without clearing cache mounts.
+    return ["docker", "buildx", "build", "--builder", builder, "--platform", platform,
+            "--progress=plain", "--provenance=false", "--sbom=false",
+            "--build-arg", f"CACHE_VERIFY_RUN={cache_key}", "--file", str(dockerfile),
+            "--target", "public-api", "--output", f"type=oci,dest={artifact}", str(context)]
 
 
 def read_oci(path, machine):
@@ -155,6 +166,8 @@ def main():
         instrumented = source.replace("go build -trimpath", "GOPROXY=off go build -x -trimpath")
         instrumented = instrumented.replace("RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build", "RUN --network=none --mount=type=cache,target=/go/pkg/mod,id=" + builder + "-mod --mount=type=cache,target=/root/.cache/go-build,id=" + builder + "-build")
         instrumented = instrumented.replace(DOWNLOAD, "RUN --mount=type=cache,target=/go/pkg/mod,id=" + builder + "-mod go mod download")
+        instrumented = instrumented.replace("RUN --mount=type=cache,target=/go/pkg/mod,id=" + builder + "-mod go mod download", "ARG CACHE_VERIFY_RUN\nRUN --mount=type=cache,target=/go/pkg/mod,id=" + builder + "-mod : \"$CACHE_VERIFY_RUN\" && go mod download")
+        instrumented = instrumented.replace(" CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH", " : \"$CACHE_VERIFY_RUN\" && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH")
         (context / "backend/Dockerfile").write_text(instrumented)
         created = False
         try:
@@ -171,9 +184,8 @@ def main():
                         main_go = context / "backend/cmd/backend/main.go"
                         main_go.write_text(main_go.read_text() + "\n// Cache regression source change.\n")
                     artifact = output / f"{arch}-{phase}.oci.tar"
-                    argv = ["docker", "buildx", "build", "--builder", builder, "--platform", platform,
-                            "--progress=plain", "--no-cache", "--provenance=false", "--sbom=false", "--file", str(context / "backend/Dockerfile"),
-                            "--target", "public-api", "--output", f"type=oci,dest={artifact}", str(context)]
+                    cache_key = f"{arch}-warm" if phase == "changed" else f"{arch}-{phase}"
+                    argv = build_command(builder, platform, context / "backend/Dockerfile", artifact, context, cache_key)
                     build_log = output / f"{arch}-{phase}.log"
                     code, wall = run(argv, build_log, args.timeout)
                     if code:
@@ -194,9 +206,7 @@ def main():
                 # offline compile check even after the download cache is hot.
                 control = instrumented.replace("RUN --network=none --mount=type=cache,target=/go/pkg/mod,id=" + builder + "-mod ", "RUN --network=none ")
                 (context / "backend/Dockerfile").write_text(control)
-                argv = ["docker", "buildx", "build", "--builder", builder, "--platform", platform,
-                        "--progress=plain", "--no-cache", "--provenance=false", "--sbom=false", "--file", str(context / "backend/Dockerfile"),
-                        "--target", "public-api", "--output", "type=oci,dest=" + str(output / f"{arch}-control.oci.tar"), str(context)]
+                argv = build_command(builder, platform, context / "backend/Dockerfile", output / f"{arch}-control.oci.tar", context, f"{arch}-warm")
                 control_log = output / f"{arch}-control.log"
                 print(f"Starting {arch} missing-mount negative control; log: {control_log}", flush=True)
                 code, wall = run(argv, control_log, args.timeout)

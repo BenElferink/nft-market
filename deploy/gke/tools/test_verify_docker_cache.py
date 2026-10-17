@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify_docker_cache import compile_count, safe_snapshot, step_times
+from verify_docker_cache import build_command, compile_count, safe_snapshot, step_times
 
 
 class DockerCacheVerifierTests(unittest.TestCase):
@@ -47,6 +47,18 @@ class DockerCacheVerifierTests(unittest.TestCase):
                            "#9 DONE 4.2s\n#10 exporting to oci image format\n#10 DONE 1.0s\n")
             self.assertEqual(step_times(log), {"download": 2.1, "compile": 4.2, "export": 1.0})
             self.assertEqual(compile_count(log), 1)
+            log.write_text("#7 [build 3/5] RUN go mod download\n#7 CACHED\n"
+                           "#9 [build 5/5] RUN go build\n#9 DONE 3.0s\n"
+                           "#10 exporting to oci image format\n#10 DONE 1.0s\n")
+            self.assertEqual(step_times(log), {"download": 0.0, "compile": 3.0, "export": 1.0})
+
+    def test_build_arg_invalidates_layers_without_eviction(self):
+        argv_cold = build_command("builder", "linux/amd64", Path("Dockerfile"), Path("cold.oci"), Path("context"), "amd64-cold")
+        argv_warm = build_command("builder", "linux/amd64", Path("Dockerfile"), Path("warm.oci"), Path("context"), "amd64-warm")
+        self.assertNotIn("--no-cache", argv_cold)
+        self.assertNotIn("--no-cache", argv_warm)
+        self.assertEqual(argv_cold[argv_cold.index("--build-arg") + 1], "CACHE_VERIFY_RUN=amd64-cold")
+        self.assertEqual(argv_warm[argv_warm.index("--build-arg") + 1], "CACHE_VERIFY_RUN=amd64-warm")
 
 
 if __name__ == "__main__":
