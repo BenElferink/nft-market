@@ -260,7 +260,9 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer response.Body.Close()
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	if response.ContentLength >= 0 {
+	// Some gateways report zero for HEAD even when GET returns a nonempty
+	// representation. Omit that unproven length rather than cache it as empty.
+	if response.ContentLength >= 0 && (r.Method != http.MethodHead || response.ContentLength > 0) {
 		w.Header().Set("Content-Length", strconv.FormatInt(response.ContentLength, 10))
 	}
 	if contentRange != "" {

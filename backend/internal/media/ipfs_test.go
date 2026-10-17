@@ -208,6 +208,75 @@ func TestIPFSRangesAndHEAD(t *testing.T) {
 		}
 	}
 }
+
+// Exercise both HTTP hops: a fabricated RoundTripper response does not reproduce
+// net/http's HEAD length handling or the downstream server's header generation.
+func TestIPFSHEADLengthOverHTTP(t *testing.T) {
+	for _, length := range []string{"", "0", "6"} {
+		t.Run("upstream-length-"+length, func(t *testing.T) {
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "image/png")
+				if r.Method == http.MethodHead {
+					if length != "" {
+						w.Header().Set("Content-Length", length)
+					}
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+					return
+				}
+				_, _ = io.WriteString(w, "pixels")
+			}))
+			defer upstream.Close()
+			transport := &http.Transport{}
+			defer transport.CloseIdleConnections()
+			proxy := &IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+				local := r.Clone(r.Context())
+				local.URL.Scheme = "http"
+				local.URL.Host = upstream.Listener.Addr().String()
+				return transport.RoundTrip(local)
+			})}
+			server := httptest.NewServer(proxy)
+			defer server.Close()
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				req, err := http.NewRequest(method, server.URL+"/ipfs/"+testIPFSCID, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response, err := server.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(response.Body)
+				response.Body.Close()
+				if err != nil || response.StatusCode != http.StatusOK {
+					t.Fatalf("%s response: status=%d, read error=%v", method, response.StatusCode, err)
+				}
+				if method == http.MethodGet {
+					if string(body) != "pixels" || response.Header.Get("Content-Length") != "6" {
+						t.Fatalf("GET lost the nonempty representation: body=%q, headers=%v", body, response.Header)
+					}
+					continue
+				}
+				if len(body) != 0 {
+					t.Fatal("HEAD returned a body")
+				}
+				expectedLength := ""
+				if length == "6" {
+					expectedLength = "6"
+				}
+				if got := response.Header.Get("Content-Length"); got != expectedLength {
+					t.Fatalf("HEAD length=%q, want %q for upstream length %q", got, expectedLength, length)
+				}
+			}
+			if got := calls.Load(); got != 2 {
+				t.Fatalf("GET and HEAD used %d upstream requests; expected one each", got)
+			}
+		})
+	}
+}
+
 func TestIPFSRejectsMismatchedUpstreamRangeAndAllowsMedia(t *testing.T) {
 	for _, contentRange := range []string{"bytes 0-1/5", "bytes 2-4/67108865", "bytes 2-4/*", "bytes 2-4/5 x"} {
 		p := IPFSProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
