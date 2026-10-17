@@ -198,11 +198,16 @@ responsive layouts, themes and reduced motion are part of this flow.
 
 ## Operator activation and recovery
 
-Apply additive migrations 007–009 through the normal migration job. They do not
+Apply additive migrations 007–010 through the normal migration job. They do not
 activate a program or reset history. Provision the separate authorizer role,
 immutable release, TLS/IAM/KMS identity and classification coverage before cutover,
 following [the authorizer runbook](fee-authorizer.md). Preserve all lifetime credits.
 Keep trading disabled throughout deployment and verification.
+
+Migration 010 lets the indexer invoke the existing one-way accounting suspension
+helper when canonical history fails. It adds no table privileges or reactivation
+operation. The indexer's existing migration-007 accounting `UPDATE` grants remain;
+this grant does not redesign that trusted accounting role.
 
 For a new program, choose its explicit ID and current authenticated stable point:
 

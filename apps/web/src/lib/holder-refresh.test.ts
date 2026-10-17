@@ -4,7 +4,7 @@ const api = vi.hoisted(() => ({ status: vi.fn() }));
 vi.mock("./public-api", () => ({ publicAPI: { transactionStatus: api.status } }));
 import { clearHolderBenefits, ensureFreshHolderDiscovery, holderAcquisitionPending, holderWalletFields, refreshWalletBenefits, saveHolderHints, skipHolderBenefits, watchWalletBenefits } from "./holder-benefits";
 const row = (index: number) => ({ outRef: { txHash: "aa".repeat(32), index }, unit: "bb".repeat(28) + "01", address: "addr1held" });
-const wallet = (discoverHolderHints?: WalletSession["discoverHolderHints"]) => ({ address: "addr1refresh", stakeAddress: null, networkId: 1, discoverHolderHints } as WalletSession);
+const wallet = (discoverHolderHints?: WalletSession["discoverHolderHints"]) => ({ address: "addr1refresh", stakeAddress: "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7", networkId: 1, discoverHolderHints } as WalletSession);
 afterEach(() => { clearHolderBenefits(); vi.useRealTimers(); vi.clearAllMocks(); });
 it("replaces spent hints on the next quote read and coalesces concurrent summary discovery", async () => {
   let resolve!: (rows: ReturnType<typeof row>[]) => void;
@@ -63,4 +63,13 @@ it("a substituted confirmation hash cannot refresh acquisition hints", async () 
   api.status.mockResolvedValue({ confirmed: true, txHash: "dd".repeat(32) });
   watchWalletBenefits(session, "cc".repeat(32)); await vi.advanceTimersByTimeAsync(5000);
   expect(discover).not.toHaveBeenCalled();
+});
+
+it("never discovers payment-only holdings, even with stale hints and repeated reads", async () => {
+  const discover = vi.fn().mockRejectedValue(new Error("Wallet discovery must not run"));
+  const session = {...wallet(discover),stakeAddress:null};
+  saveHolderHints(session,[row(0)]); refreshWalletBenefits(session);
+  await expect(ensureFreshHolderDiscovery(session)).resolves.toBeUndefined();
+  await expect(ensureFreshHolderDiscovery(session)).resolves.toBeUndefined();
+  expect(discover).not.toHaveBeenCalled(); expect(holderWalletFields(session)).toEqual({});
 });

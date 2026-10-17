@@ -229,7 +229,9 @@ func (s Service) evaluateHolders(ctx context.Context, network string, w Wallet, 
 	if len(w.HolderHints) == 0 {
 		return out, nil
 	}
-	if !verified {
+	// Payment-only identities retain loyalty progress, but holder pricing requires
+	// stake ownership even when payment control and NFT ownership are proven.
+	if !verified || !strings.HasPrefix(actor, "stake:") {
 		return emptyPricing(b, "unverified"), nil
 	}
 	categories := map[string]config.BenefitCategory{}
@@ -432,7 +434,20 @@ func (s Service) revalidateHolderSnapshot(ctx context.Context, q store.Querier, 
 	if len(stored.HolderCategories) == 0 {
 		return nil
 	}
-	if !stored.ActiveChangeControl || stored.SessionHash == "" || s.Ledger == nil {
+	if !stored.IdentityVerified || !stored.ActiveChangeControl || stored.SessionHash == "" || s.Ledger == nil {
+		return ErrInvalid
+	}
+	// Recheck the authenticated identity for persisted quotes too: a discounted
+	// snapshot issued before the stake-only guard must not survive a deployment.
+	var actor string
+	err := q.QueryRow(ctx, `SELECT actor FROM loyalty_sessions WHERE token_hash=$1 AND network=$2 AND payment_address=$3 AND expires_at>clock_timestamp()`, stored.SessionHash, network, active).Scan(&actor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(actor, "stake:") {
 		return ErrInvalid
 	}
 	refs := []cardano.Ref{}
