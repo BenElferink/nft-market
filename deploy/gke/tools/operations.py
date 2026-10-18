@@ -494,7 +494,15 @@ def cleanup_restore(a,name,run_id,created_uid=None):
     print('Temporary restore cluster, volumes and identity binding removed: '+name)
 
 
+def restore_timeout_seconds(a):
+    timeout=getattr(a,'restore_timeout_seconds',3600)
+    if not isinstance(timeout,int) or isinstance(timeout,bool) or not 0<timeout<=86400:
+        raise ValueError('RESTORE_TIMEOUT_SECONDS must be a positive integer at most 86400')
+    return timeout
+
+
 def restore_check(a):
+    timeout=restore_timeout_seconds(a)
     verify_context(a)
     backup=backup_check(a)
     run_id=uuid.uuid4().hex
@@ -508,7 +516,7 @@ def restore_check(a):
         # Creation must never overwrite an existing recovery or primary Cluster.
         created=json.loads(run(kc(a,'create','-f','-','-o','json'),data=json.dumps(cluster)).stdout)
         created_uid=created['metadata']['uid']
-        run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres','--timeout=1200s'))
+        run(kc(a,'wait','--for=condition=Ready','cluster/'+name,'-n','postgres',f'--timeout={timeout}s'))
         pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster='+name+',cnpg.io/instanceRole=primary','-o','json'))['items']
         if len(pods)!=1: raise ValueError('Restore primary missing')
         query="SELECT current_setting('server_version_num')::integer / 10000, (SELECT count(*) FROM schema_migrations), (SELECT count(*) FROM assets), (SELECT count(*) FROM listings)"
@@ -671,8 +679,11 @@ def main():
     parser.add_argument('--replay-slot',default='')
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
     parser.add_argument('--backup-timeout-seconds',type=int,default=7200)
+    parser.add_argument('--restore-timeout-seconds',type=int,default=3600)
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
+    # Reject an invalid recovery budget before any command can mutate resources.
+    restore_timeout_seconds(a)
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
         if not re.fullmatch(r'[a-z0-9][a-z0-9.-]*',getattr(a,name)): raise ValueError('Invalid deployment identifier '+name)
     if a.release_path:

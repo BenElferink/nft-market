@@ -525,7 +525,7 @@ for the separate checkpoint, completeness gate and preservation guarantees.
 
 The holder-fee release also requires the [private fee-authorizer runbook](fee-authorizer.md): separate Workload Identity/KMS IAM, internal TLS, scoped DB role and reviewed classification/cutover. Generated holder deployments remain behind the existing trading activation gate.
 
-### Backup wait budget
+### Backup and restore wait budgets
 
 `make backup-check` and the backup stage of `make restore-check` use a two-hour
 wait budget, configurable with `BACKUP_TIMEOUT_SECONDS` (positive seconds, at most
@@ -533,3 +533,12 @@ wait budget, configurable with `BACKUP_TIMEOUT_SECONDS` (positive seconds, at mo
 cancel the server-side backup: inspect that same Backup's phase before starting
 another. A completed backup and exact-schema isolated restore remain required;
 longer waits do not relax either gate or change backup resources.
+
+The isolated recovery readiness wait defaults to one hour. Configure it with
+`make restore-check RESTORE_TIMEOUT_SECONDS=7200` or the direct operator CLI
+`--restore-timeout-seconds 7200`. Positive integer values from 1 through 86,400
+are accepted; invalid values fail before any backup or resource mutation. This
+budget covers recovery Cluster readiness only; backup waiting retains its
+separate `BACKUP_TIMEOUT_SECONDS=7200` default and cleanup retains its own bounded
+wait. A readiness timeout still runs recovery cleanup and cannot publish a
+verified-restore proof; schema, source UID and cleanup gates remain required.

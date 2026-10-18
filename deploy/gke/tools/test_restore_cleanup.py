@@ -25,6 +25,27 @@ class RestoreCleanupTests(unittest.TestCase):
         self.process=patch.object(operations.subprocess,'run',side_effect=AssertionError('unexpected real subprocess'))
         self.process.start();self.addCleanup(self.process.stop)
 
+    def test_invalid_restore_timeout_fails_before_backup_or_resource_access(self):
+        for timeout in [0,-1,86401,True,False,'3600',1.5,None]:
+            self.a.restore_timeout_seconds=timeout
+            with self.subTest(timeout=timeout),patch.object(operations,'verify_context') as verify,patch.object(operations,'backup_check') as backup,patch.object(operations,'run') as execute,patch.object(operations,'apply') as apply,patch.object(operations,'cleanup_restore') as cleanup,self.assertRaisesRegex(ValueError,'RESTORE_TIMEOUT_SECONDS'):
+                operations.restore_check(self.a)
+            for operation in [verify,backup,execute,apply,cleanup]: operation.assert_not_called()
+
+    def test_default_and_boundary_restore_readiness_budgets_preserve_failure_cleanup(self):
+        for timeout in [None,1,86400]:
+            if timeout is not None: self.a.restore_timeout_seconds=timeout
+            elif hasattr(self.a,'restore_timeout_seconds'): del self.a.restore_timeout_seconds
+            def execute(argv,**kwargs):
+                if 'wait' in argv: raise RuntimeError('readiness deadline exceeded')
+                return result(json.dumps({'metadata':{'uid':'created-uid'}}) if 'create' in argv else '')
+            with self.subTest(timeout=timeout),patch.object(operations,'verify_context'),patch.object(operations,'backup_check',return_value='backup'),patch.object(operations.time,'time',return_value=123),patch.object(operations.uuid,'uuid4',return_value=SimpleNamespace(hex=self.run_id)),patch.object(operations,'run',side_effect=execute) as run,patch.object(operations,'cleanup_restore') as cleanup,patch.object(operations,'apply') as apply,self.assertRaisesRegex(RuntimeError,'readiness deadline exceeded'):
+                operations.restore_check(self.a)
+            wait=next(call.args[0] for call in run.call_args_list if 'wait' in call.args[0])
+            self.assertEqual(wait[-1],f'--timeout={3600 if timeout is None else timeout}s')
+            cleanup.assert_called_once_with(self.a,self.name,self.run_id,'created-uid')
+            apply.assert_not_called()
+
     def test_cleanup_uses_uid_precondition_waits_for_volumes_and_removes_only_exact_member(self):
         retained=copy.deepcopy(self.volume);retained['spec']['claimRef']['name']=self.name+'-1'
         reads=[{'items':[self.claim]},self.volume,{'items':[self.claim]},{'items':[retained]},{'items':[]},{'items':[]},self.policy]
