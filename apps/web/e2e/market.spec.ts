@@ -587,7 +587,7 @@ test("inventory lives on the wallet menu, not the header nav", async ({
     page.locator("header").getByRole("link", { name: "Inventory" }),
   ).toHaveCount(0);
   await openMarket(page, "/inventory");
-  await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Inventory", exact: true })).toBeVisible();
   await page.locator("main").getByRole("button", { name: "Connect" }).click();
   await expect(page.getByTestId("wallet-modal")).toBeVisible();
 });

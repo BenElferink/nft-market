@@ -224,7 +224,7 @@ test.describe("rare desks and overflow", () => {
     const drawer = page.getByTestId("asset-filters-drawer");
     await expect(drawer.getByRole("button", { name: "Clear" })).toBeDisabled();
     await expect(drawer.getByRole("button", { name: "Done" })).toHaveClass(/btn-primary/);
-    await expect(drawer.getByText("Attributes")).toHaveCSS("text-transform", "uppercase");
+    await expect(drawer.getByRole("heading", { name: "Filters", exact: true })).toBeVisible();
   });
 
   test("USD hints never wrap next to ADA", async ({ page }) => {

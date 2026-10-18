@@ -142,7 +142,7 @@ test.describe("page geometry", () => {
 
   test("inventory idle state is a connect desk, not a header item", async ({ page }) => {
     await openDesign(page, "/inventory");
-    await expect(page.getByRole("heading", { name: "Inventory" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory", exact: true })).toBeVisible();
     await expect(page.getByTestId("chain-filter")).toHaveCount(0);
     await expect(page.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     await expect(page.locator("main").getByRole("button", { name: "Connect" })).toHaveClass(/btn-primary/);
