@@ -33,7 +33,7 @@ Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is 
 
 ## Development and verification
 
-Use Node 22.22.1 or a later Node 22 release, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
+Use Node 24.21.0 or a later Node 24 release, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -54,7 +54,7 @@ With that same isolated database and Go available, `pnpm test:e2e:go` runs the s
 
 `pnpm typecheck` generates Next route types (`next typegen`) before checking the storefront, so it works on a fresh clone. `pnpm test:unit` runs every Vitest suite except `*.integration.test.ts`; `pnpm test:integration` runs only those, which shell out to `go test` and the Aiken CLI.
 
-CI is split by concern under `.github/workflows`, each triggered only by the paths it covers. Jobs use `ubuntu-24.04`; action releases are pinned by commit and use Node 24 internally, while workspace commands retain Node 22. Review runner-image changes explicitly and resolve new action pins from their official release tags:
+CI is split by concern under `.github/workflows`, each triggered only by the paths it covers. Jobs use `ubuntu-24.04`; action releases are pinned by commit and use Node 24 internally, and workspace commands use the Node 24 engine declared in `package.json`. Review runner-image changes explicitly and resolve new action pins from their official release tags:
 
 | Workflow | Runs |
 | --- | --- |
