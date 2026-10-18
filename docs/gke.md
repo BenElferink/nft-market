@@ -417,6 +417,33 @@ does not replace the required explicit rollback compatibility record.
 
 PostgreSQL starts with one instance and continuous WAL archiving, a five-minute archive timeout, daily backups and 14-day recovery retention. Monitor archival status as well as the scheduled backup object.
 
+Full database backups use LZ4 compression; WAL archives retain gzip compression.
+This reduces compression CPU work for future full backups without increasing
+CPU or memory reservations. Measure backup duration and archive size against
+comparable database sizes; faster compression can produce larger objects and
+does not guarantee a particular speedup. The pinned Barman Cloud 0.15.1 sidecar
+[includes LZ4 support](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/containers/sidecar-requirements.in).
+
+Changing only `ObjectStore.spec.configuration.data.compression` affects the next
+backup, not a backup already running. The plugin reads the ObjectStore when
+starting a backup and caches it for ten seconds; wait at least 15 seconds after
+an authorized configuration update before starting the next backup. This field
+does not change the generated Pod specification, so a PostgreSQL restart is not
+expected. Verify the primary Pod UID and restart count remain unchanged, WAL
+archiving continues, and the next backup command uses `--lz4`. Keep sidecar and
+PostgreSQL CPU/memory settings unchanged for this compression adjustment. See
+the pinned [backup handler](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/backup.go)
+and [cache implementation](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/internal/client/client.go).
+
+Existing gzip backups remain usable alongside new LZ4 backups. Barman loads
+`backup.info` for backup metadata and automatically detects each archive's
+compression from its filename (`.tar.gz` or `.tar.lz4`), independently of the
+current ObjectStore compression setting. Before accepting a compression change,
+verify isolated recovery of an identified old gzip backup and a completed new
+LZ4 backup, including required WAL replay, schema/data checks and recovery
+cleanup. Record the exact backup IDs and restore provenance in Linear. See the
+pinned [Barman catalog and extraction implementation](https://github.com/EnterpriseDB/barman/blob/release/3.20.1/src/barman/cloud.py).
+
 ```bash
 make backup-check
 make restore-check
