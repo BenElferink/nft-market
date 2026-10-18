@@ -102,7 +102,7 @@ func TestHistoryMetadataMigrationFreezesOnlyExistingPrefix(t *testing.T) {
 			if _, err := e.DB.Pool.Exec(ctx, `UPDATE collections SET assets_complete=true,body=body||'{"assetsComplete":true}'::jsonb; INSERT INTO assets(chain,unit,policy_id,quantity,complete,body) VALUES('cardano','unit','policy','1',true,'{"complete":true}')`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.DB.Pool.Exec(ctx, `DROP TABLE chain_metadata_repair; ALTER TABLE chain_history_assets DROP COLUMN metadata_positions`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `DROP SCHEMA console_observe CASCADE; DROP TABLE chain_metadata_repair; ALTER TABLE chain_history_assets DROP COLUMN metadata_positions`); err != nil {
 				t.Fatal(err)
 			}
 			sql, err := migrations.Files.ReadFile("006_history_metadata.sql")

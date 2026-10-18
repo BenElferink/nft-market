@@ -231,5 +231,78 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn('fee-authorizer',json.dumps(next(o for o in self.infra if o['kind']=='HTTPRoute')))
 
 
+class ConsoleManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.a=arguments(console_host='console.aggro.pro',console_namespaces=resources.CONSOLE_DEFAULT_NAMESPACES,console_ogmios_cidrs='8.8.8.8/32',console_image='registry/admin-console@sha256:'+'c'*64)
+        self.infra=resources.console_infrastructure(self.a)
+
+    def test_explicit_console_scope_and_no_ordinary_activation(self):
+        ordinary=resources.infrastructure(self.a)+resources.applications(self.a)
+        self.assertNotIn('console', {o['metadata'].get('namespace') for o in ordinary})
+        self.assertNotIn('console-https',json.dumps(ordinary))
+        for value in ['', 'public,public', ',public', ','.join('namespace'+str(i) for i in range(9))]:
+            with self.assertRaises(ValueError): resources.console_infrastructure(arguments(console_namespaces=value))
+        self.assertNotIn('Secret',{o['kind'] for o in self.infra})
+        cluster_role=next(o for o in self.infra if o['kind']=='ClusterRole')
+        self.assertEqual(cluster_role['rules'],[{'apiGroups':[''],'resources':['nodes'],'verbs':['get','list']},{'apiGroups':['metrics.k8s.io'],'resources':['nodes'],'verbs':['get','list']}])
+        binding=next(o for o in self.infra if o['kind']=='ClusterRoleBinding')
+        self.assertEqual(binding['subjects'],[{'kind':'ServiceAccount','name':'admin-collector','namespace':'console'}])
+        gateway=resources.console_gateway(self.a)
+        listener=gateway['spec']['listeners'][0]
+        self.assertEqual(listener['hostname'],'console.aggro.pro')
+        self.assertEqual(listener['allowedRoutes']['namespaces']['from'],'Selector')
+
+    def test_web_no_token_or_google_iam_collector_only_namespaced_reads(self):
+        apps=resources.console_applications(self.a)
+        for deployment in [o for o in apps if o['kind']=='Deployment']:
+            name=deployment['metadata']['name'];pod=deployment['spec']['template']['spec'];container=pod['containers'][0]
+            self.assertEqual(pod['automountServiceAccountToken'],name=='admin-collector')
+            self.assertEqual(container['image'],self.a.console_image)
+            self.assertEqual(container['args'],[name])
+            self.assertEqual(container['resources']['requests'],{'cpu':'250m','memory':'512Mi'})
+            self.assertTrue(container['securityContext']['readOnlyRootFilesystem'])
+            self.assertEqual(container['envFrom'],[{'configMapRef':{'name':'console-config'}},{'secretRef':{'name':'backend-'+name}}])
+        self.assertNotIn('iam.gke.io',json.dumps(self.infra))
+        for role in [o for o in self.infra if o['kind']=='Role']:
+            self.assertIn(role['metadata']['namespace'],resources.CONSOLE_DEFAULT_NAMESPACES.split(','))
+            for rule in role['rules']:
+                self.assertEqual(rule['verbs'],['get','list'])
+                self.assertFalse(set(rule['resources']) & {'secrets','pods/log','pods/exec','nodes','nodes/proxy'})
+        for binding in [o for o in self.infra if o['kind']=='RoleBinding']:
+            self.assertEqual(binding['subjects'],[{'kind':'ServiceAccount','name':'admin-collector','namespace':'console'}])
+
+    def test_network_default_deny_and_no_web_provider_or_metadata_path(self):
+        policies=[o for o in self.infra if o['kind']=='NetworkPolicy' and o['metadata']['namespace']=='console']
+        deny=next(o for o in policies if o['metadata']['name']=='default-deny')
+        self.assertEqual(deny['spec'],{'podSelector':{},'policyTypes':['Ingress','Egress']})
+        for policy in policies:
+            spec=policy['spec']
+            if 'egress' in spec:
+                ports={p['port'] for rule in spec['egress'] for p in rule['ports']}
+                if ports & {443,9187}: self.assertEqual(spec['podSelector'],{'matchLabels':{'app':'admin-collector'}})
+        self.assertNotIn('169.254.169.254',json.dumps(policies))
+        self.assertNotIn('0.0.0.0/0',json.dumps(policies))
+        self.assertFalse(any(o['kind']=='Service' and o['metadata']['name']=='admin-collector' for o in resources.console_applications(self.a)))
+        for invalid in ['0.0.0.0/0','10.0.0.0/8','169.254.169.254/32','::/0']:
+            with self.assertRaises(ValueError): resources.console_infrastructure(arguments(console_ogmios_cidrs=invalid))
+
+    def test_console_config_is_minimal_and_origin_is_stored(self):
+        config=next(o['data'] for o in self.infra if o['kind']=='ConfigMap')
+        self.assertEqual(config['CONSOLE_ORIGIN'],'https://console.aggro.pro')
+        self.assertEqual(config['CONSOLE_DEV_LOOPBACK'],'false')
+        self.assertEqual(config['CONSOLE_ASSET_DIR'],'/app/console')
+        self.assertFalse(set(config) & {'OGMIOS_URL','KUPO_URL','GOOGLE_CLOUD_PROJECT','MEDIA_BUCKET'})
+
+
+    def test_console_migrator_does_not_inherit_contract_or_provider_config(self):
+        a=arguments(console_migration=True,contract_release='{"serviceFeeVersion":"holder-v1"}')
+        pod=resources.migration(a,'console-migrate-test')['spec']['template']['spec']
+        container=pod['containers'][0]
+        self.assertEqual(container['envFrom'],[{'secretRef':{'name':'backend-migrator'}}])
+        self.assertEqual({v['name'] for v in container['env']},{'NETWORK','DATABASE_SSL_CA_FILE','DATABASE_SSL_SERVERNAME'})
+        self.assertEqual(pod['volumes'],[{'name':'db-ca','configMap':{'name':'database-ca'}}])
+        self.assertNotIn('contract-release',json.dumps(pod))
+
+
 if __name__ == "__main__":
     unittest.main()

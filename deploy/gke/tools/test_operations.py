@@ -1051,6 +1051,91 @@ class WebhookFirewallTests(unittest.TestCase):
                 self.configure(self.legacy_fixture(), existing)
 
 
+
+class ConsoleOperatorTests(unittest.TestCase):
+    setUp=OperatorTests.setUp
+    secret_env=OperatorTests.secret_env
+    def console_args(self):
+        return arguments(console_host='console.aggro.pro',console_namespaces=operations.resources.CONSOLE_DEFAULT_NAMESPACES,console_ogmios_cidrs='8.8.8.8/32')
+
+    def test_ordinary_secret_ignores_console_config_without_distributing_it(self):
+        env=self.secret_env() | {'CONSOLE_PASSWORD_HASH':'$argon2id$v=19$literal','DB_CONSOLE_WEB_PASSWORD':'web'*12,'DB_CONSOLE_COLLECTOR_PASSWORD':'collector'*6}
+        with patch.object(operations,'verify_context'),patch.object(operations,'read_env',return_value=env),patch.object(operations,'apply') as apply,patch.object(operations,'run',return_value=result(returncode=1)),contextlib.redirect_stdout(io.StringIO()):
+            operations.secret(self.a)
+        objects=apply.call_args_list[1].args[1]
+        self.assertNotIn('console', {o['metadata']['namespace'] for o in objects})
+        for item in objects:
+            self.assertFalse(any(k.startswith('CONSOLE_') or 'CONSOLE' in k for k in item['stringData']))
+            self.assertNotIn(env['CONSOLE_PASSWORD_HASH'],item['stringData'].values())
+
+    def test_console_secret_recipients_are_minimal_literal_and_encoded(self):
+        a=self.console_args();env=self.secret_env() | {'CONSOLE_PASSWORD_HASH':'$argon2id$v=19$literal$(never-execute)','DB_CONSOLE_WEB_PASSWORD':"web/@'$(never-execute)"*3,'DB_CONSOLE_COLLECTOR_PASSWORD':'collector:/@?#secret'*3}
+        def execute(argv,**kwargs):
+            if 'secret' in argv and 'get' in argv: return result(json.dumps({'metadata':{'resourceVersion':'7'}}))
+            return result(returncode=1)
+        with patch.object(operations,'verify_context'),patch.object(operations,'read_env',return_value=env),patch.object(operations,'apply') as apply,patch.object(operations,'run',side_effect=execute) as run,contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.console_secret(a)
+        objects=apply.call_args.args[1]
+        web=next(o['stringData'] for o in objects if o['metadata']['name']=='backend-admin')
+        collector=next(o['stringData'] for o in objects if o['metadata']['name']=='backend-admin-collector')
+        self.assertEqual(set(web),{'DATABASE_URL','CONSOLE_PASSWORD_HASH'})
+        self.assertEqual(set(collector),{'DATABASE_URL','OGMIOS_URL','OGMIOS_API_KEY'})
+        self.assertEqual(web['CONSOLE_PASSWORD_HASH'],env['CONSOLE_PASSWORD_HASH'])
+        for role,data in [('WEB',web),('COLLECTOR',collector)]:
+            uri=urlparse(data['DATABASE_URL'])
+            self.assertEqual(uri.username,'aggro_console_'+role.lower())
+            self.assertEqual(unquote(uri.password),env['DB_CONSOLE_'+role+'_PASSWORD'])
+        visible=output.getvalue()+str([call.args for call in run.call_args_list])
+        for key in ['CONSOLE_PASSWORD_HASH','DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD','OGMIOS_API_KEY']:
+            self.assertNotIn(env[key],visible)
+        replacements=[call for call in run.call_args_list if 'replace' in call.args[0]]
+        self.assertEqual(len(replacements),2)
+        for call in replacements:
+            self.assertTrue(call.kwargs['private'])
+            self.assertEqual(json.loads(call.kwargs['data'])['metadata']['resourceVersion'],'7')
+
+    def test_console_roles_patch_preserves_existing_roles(self):
+        a=self.console_args();existing=[{'name':'aggro_api'}]
+        with patch.object(operations,'value',return_value={'metadata':{'resourceVersion':'9'},'spec':{'managed':{'roles':existing}}}),patch.object(operations,'run',return_value=result()) as run:
+            operations.console_database_roles(a)
+        edits=json.loads(run.call_args.args[0][-1])
+        self.assertEqual(edits[0],{'op':'test','path':'/metadata/resourceVersion','value':'9'})
+        self.assertEqual({e['value']['name'] for e in edits[1:]},{'aggro_console_web','aggro_console_collector'})
+        self.assertTrue(all(e['path']=='/spec/managed/roles/-' for e in edits[1:]))
+
+    def test_console_record_does_not_change_three_image_contract(self):
+        a=self.console_args();self.assertEqual(len(operations.IMAGE_SERVICES),3)
+        self.assertEqual(operations.console_release_file(a).name,'console-v0.1.0.json')
+        record={k:getattr(a,k) for k in ['project','region','cluster','console_host','console_namespaces','console_ogmios_cidrs']}
+        record['images']={'admin-console':a.registry+'/admin-console@sha256:'+'a'*64}
+        with patch.object(Path,'read_text',return_value=json.dumps(record)):
+            operations.console_image_reference(a)
+        self.assertEqual(a.console_image,record['images']['admin-console'])
+        record['images']['admin-console']=a.registry+'/admin-console:latest'
+        with patch.object(Path,'read_text',return_value=json.dumps(record)),self.assertRaises(ValueError): operations.console_image_reference(a)
+
+
+    def test_console_migrate_reconciles_late_roles_with_migrator_job(self):
+        a=self.console_args();a.command='console-migrate';a.console_image=a.registry+'/admin-console@sha256:'+'a'*64
+        with patch.object(operations,'console_image_reference',return_value={}),patch.object(operations,'verify_context'),patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result('2')),patch.object(operations,'migrate') as migrate,patch.object(operations,'apply') as apply,patch.object(operations,'wait_job') as wait:
+            operations.console_execute(a)
+        migrate.assert_called_once_with(a)
+        job=apply.call_args.args[1][0];pod=job['spec']['template']['spec']
+        self.assertEqual(pod['serviceAccountName'],'migrator')
+        self.assertFalse(pod['automountServiceAccountToken'])
+        self.assertEqual(pod['containers'][0]['args'],['console-grants'])
+        self.assertEqual(pod['containers'][0]['image'],a.console_image)
+        self.assertIn({'secretRef':{'name':'backend-migrator'}},pod['containers'][0]['envFrom'])
+        wait.assert_called_once()
+
+
+    def test_console_secret_rejects_non_https_port_before_mutation(self):
+        env=self.secret_env() | {'CONSOLE_PASSWORD_HASH':'$argon2id$v=19$literal','DB_CONSOLE_WEB_PASSWORD':'web'*12,'DB_CONSOLE_COLLECTOR_PASSWORD':'collector'*6}
+        for url in ['https://ogmios.example:9443','https://ogmios.example:0','https://ogmios.example:invalid','https://ogmios.example:65536']:
+            with self.subTest(url=url),patch.object(operations,'verify_context'),patch.object(operations,'read_env',return_value=env | {'OGMIOS_URL':url}),patch.object(operations,'apply') as apply,self.assertRaisesRegex(ValueError,'HTTPS port 443'):
+                operations.console_secret(self.console_args())
+            apply.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -62,7 +62,7 @@ func integrationDB(t *testing.T) (*DB, string) {
 	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
 		t.Fatalf("unsafe integration connection: database=%q host=%q error=%v", name, host, err)
 	}
-	if _, err = conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
+	if _, err = conn.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
 		t.Fatal(err)
 	}
 	return db, raw
@@ -122,7 +122,7 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 			counts[id]++
 		}
 	}
-	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || counts["007_loyalty"] != 1 || counts["008_holder_benefits"] != 1 || counts["009_authorizer_recovery"] != 1 || counts["010_indexer_loyalty_suspension"] != 1 || counts["012_datum_repair"] != 1 || counts["013_blockfrost_budget"] != 1 || len(counts) != 12 {
+	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || counts["007_loyalty"] != 1 || counts["008_holder_benefits"] != 1 || counts["009_authorizer_recovery"] != 1 || counts["010_indexer_loyalty_suspension"] != 1 || counts["012_datum_repair"] != 1 || counts["013_blockfrost_budget"] != 1 || counts["014_console_auth"] != 1 || counts["015_console_observations"] != 1 || len(counts) != 14 {
 		t.Fatalf("concurrent migrations must each apply once: %v", counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
@@ -169,7 +169,7 @@ func TestMigrationWorksAsSchemaOwnerAndServicesCannotAlterHistory(t *testing.T) 
 	created := []string{}
 	t.Cleanup(func() {
 		admin.Pool.Exec(ctx, "REVOKE CREATE ON DATABASE aggro_go_ci FROM aggro_qa_schema_owner")
-		if _, err := admin.Pool.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
+		if _, err := admin.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
 			t.Error(err)
 			return
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/admin"
 	"github.com/benelferink/nft-market/backend/internal/api"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/config"
@@ -34,10 +35,15 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend api|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
+		return errors.New("usage: backend admin|admin-collector|console-password-hash|console-grants|api|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	command := os.Args[1]
+	switch command {
+	case "admin", "admin-collector", "console-password-hash", "console-grants":
+		return admin.Run(ctx, command)
+	}
 	c, err := config.Load()
 	if err != nil {
 		return err
@@ -47,7 +53,6 @@ func run() error {
 			return err
 		}
 	}
-	command := os.Args[1]
 	if command == "verify-release" {
 		if c.Public.Release == nil {
 			return errors.New("CONTRACT_RELEASE_FILE is required")

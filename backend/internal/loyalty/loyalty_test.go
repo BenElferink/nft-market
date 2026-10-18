@@ -106,7 +106,7 @@ func fixture(t *testing.T, beforeMigrate ...func(*store.DB)) Service {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, `SELECT pg_advisory_unlock(714903518)`); conn.Release(); db.Close() })
-	if _, e = db.Pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); e != nil {
+	if _, e = db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); e != nil {
 		t.Fatal(e)
 	}
 	for _, setup := range beforeMigrate {

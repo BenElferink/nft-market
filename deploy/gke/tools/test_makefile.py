@@ -83,5 +83,16 @@ class MakefileTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index('--operator-previous-snapshot')+1],filename)
 
 
+    def test_console_targets_keep_literal_allowlist_and_own_scope(self):
+        for command in ['console-render','console-bootstrap','console-infra','console-secrets','console-image-build','console-image-push','console-release','console-migrate','deploy-console']:
+            value="8.8.8.8/32'; printf injected; #"
+            with self.subTest(command=command):
+                result=subprocess.run(['make','--no-print-directory','--dry-run',command,'VERSION=v1.2.3','CONSOLE_OGMIOS_CIDRS='+value],cwd=ROOT,text=True,capture_output=True,check=True)
+                argv=shlex.split(result.stdout.strip())
+                self.assertEqual(argv[2],command)
+                self.assertEqual(argv[argv.index('--console-ogmios-cidrs')+1],value)
+                self.assertEqual(argv[argv.index('--console-host')+1],'console.aggro.pro')
+
+
 if __name__ == "__main__":
     unittest.main()

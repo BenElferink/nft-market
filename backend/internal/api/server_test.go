@@ -69,7 +69,7 @@ func integrationDB(t *testing.T) *store.DB {
 	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
 		t.Fatalf("unsafe connection database=%q host=%q error=%v", name, host, err)
 	}
-	if _, err = conn.Exec(ctx, "DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
+	if _, err = conn.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Migrate(ctx); err != nil {
