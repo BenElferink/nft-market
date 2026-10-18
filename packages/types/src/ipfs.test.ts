@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { DEFAULT_IPFS_GATEWAYS, DEDICATED_IPFS_GATEWAY, PUBLIC_IPFS_GATEWAY, ipfsGatewayUrl, isValidIpfsCid, parseIpfsReference, validIpfsGateway, validateIpfsPath } from "./ipfs";
+import { DEFAULT_IPFS_GATEWAYS, LEGACY_IPFS_GATEWAY, PUBLIC_IPFS_GATEWAY, ipfsGatewayUrl, isValidIpfsCid, parseIpfsReference, validIpfsGateway, validateIpfsPath } from "./ipfs";
 
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const v1 = "bafybeib4trbt4hllidmbfdejktimmwczhvcuskzkdh23zigd5x5b4zohm4";
 
 describe("IPFS content identity", () => {
-  it("uses private then public upstream delivery and recognizes only the exact dedicated host", () => {
-    expect(DEFAULT_IPFS_GATEWAYS).toEqual([DEDICATED_IPFS_GATEWAY, PUBLIC_IPFS_GATEWAY]);
-    expect(parseIpfsReference(`${DEDICATED_IPFS_GATEWAY}${cid}/art%20one.png`)).toEqual({ cid, path: "/art%20one.png" });
-    expect(ipfsGatewayUrl({ cid, path: "" })).toBe(`${DEDICATED_IPFS_GATEWAY}${cid}`);
+  it("uses only public delivery and recognizes the exact legacy host", () => {
+    expect(DEFAULT_IPFS_GATEWAYS).toEqual([PUBLIC_IPFS_GATEWAY]);
+    expect(parseIpfsReference(`${LEGACY_IPFS_GATEWAY}${cid}/art%20one.png`)).toEqual({ cid, path: "/art%20one.png" });
+    expect(ipfsGatewayUrl({ cid, path: "" })).toBe(`${PUBLIC_IPFS_GATEWAY}${cid}`);
     expect(parseIpfsReference(`https://unrelated.mypinata.cloud/ipfs/${cid}`)).toBeNull();
     expect(parseIpfsReference(`https://moccasin-impressive-constrictor-229.mypinata.cloud.evil.example/ipfs/${cid}`)).toBeNull();
   });

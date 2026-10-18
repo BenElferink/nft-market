@@ -314,6 +314,11 @@ estimates do not prove realized savings.
 
 ## Backend secrets
 
+IPFS media uses only the free public gateway without credentials. Remove retired
+`PINATA_GATEWAY_TOKEN` from operator env files; the Secret loader rejects it and
+removes stale copies from backend Secrets before rolling workloads. See
+[media delivery](media-delivery.md).
+
 Create `deploy/gke/.env.local` from `backend.env.example`, restrict it to mode 0600 and fill the managed mainnet provider endpoints/keys and four distinct database passwords (including the private fee authorizer). This ignored file is parsed as literal data: no shell sourcing, expansion, command substitution or interpolation. Duplicate keys and malformed lines fail. No secret values are printed.
 
 ```bash

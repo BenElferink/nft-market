@@ -2,10 +2,18 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { artPath, mediaSrc } from "./art";
 import nextConfig from "../../next.config";
+import { LEGACY_IPFS_GATEWAY } from "@aggro/types";
 
 const renderArtSvg = (_seed: string, kind: string) => readFileSync(`apps/web/public/art/${kind}.svg`, "utf8");
 
 describe("stock art", () => {
+  it("uses stock artwork for rejected retired gateway URLs", () => {
+    const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
+    for (const source of [`${LEGACY_IPFS_GATEWAY}${cid}/../art.png`, `${LEGACY_IPFS_GATEWAY}invalid`]) {
+      expect(mediaSrc(source, "asset")).toBe("/art/token.svg");
+      expect(mediaSrc(source, "collection", "logo")).toBe("/art/logo.svg");
+    }
+  });
   it("disables arbitrary-CID server optimization while preserving direct media", () => {
     expect(nextConfig.images?.unoptimized).toBe(true);
     expect(mediaSrc("ipfs://test", "test")).toBe("https://gateway.pinata.cloud/ipfs/test");

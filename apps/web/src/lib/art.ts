@@ -41,7 +41,7 @@ export function mediaSrc(
       image.startsWith("/") ||
       parseIpfsReference(image))
   ) {
-    return parseIpfsReference(image) ? browserGatewayUrl(image) : rewriteMediaUrl(image);
+    return (parseIpfsReference(image) ? browserGatewayUrl(image) : rewriteMediaUrl(image)) || artPath(seed, kind);
   }
   return artPath(seed, kind);
 }

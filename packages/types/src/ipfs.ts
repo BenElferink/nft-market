@@ -2,10 +2,11 @@
 export interface IpfsReference { cid: string; path: string }
 
 export const PUBLIC_IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
-export const DEDICATED_IPFS_GATEWAY = "https://moccasin-impressive-constrictor-229.mypinata.cloud/ipfs/";
-/** Preferred upstream order; storefront delivery is through the public API. */
-export const DEFAULT_IPFS_GATEWAYS: readonly string[] = [DEDICATED_IPFS_GATEWAY, PUBLIC_IPFS_GATEWAY];
-const KNOWN_HOSTS = new Set(["ipfs.io", "dweb.link", "nftstorage.link", "cloudflare-ipfs.com", "w3s.link", ...DEFAULT_IPFS_GATEWAYS.map(base => new URL(base).hostname)]);
+/** Recognition only: stored URLs from the retired gateway must normalize safely. */
+export const LEGACY_IPFS_GATEWAY = "https://moccasin-impressive-constrictor-229.mypinata.cloud/ipfs/";
+/** Public-only delivery; storefront requests still use the public API. */
+export const DEFAULT_IPFS_GATEWAYS: readonly string[] = [PUBLIC_IPFS_GATEWAY];
+const KNOWN_HOSTS = new Set(["ipfs.io", "dweb.link", "nftstorage.link", "cloudflare-ipfs.com", "w3s.link", new URL(LEGACY_IPFS_GATEWAY).hostname, ...DEFAULT_IPFS_GATEWAYS.map(base => new URL(base).hostname)]);
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 function base58Bytes(text: string): number[] | null {
@@ -109,7 +110,7 @@ export function parseIpfsReference(source: string, gateways: readonly string[] =
     let url: URL;
     try { url = new URL(raw); } catch { return null; }
     if (url.username || url.password || url.port) return null;
-    if (url.hostname === new URL(DEDICATED_IPFS_GATEWAY).hostname && match[1].toLowerCase() !== url.hostname) return null;
+    if (url.hostname === new URL(LEGACY_IPFS_GATEWAY).hostname && match[1].toLowerCase() !== url.hostname) return null;
     const hosts = new Set([...KNOWN_HOSTS, ...gateways.filter(validIpfsGateway).map(g => new URL(g).hostname)]);
     const subdomain = url.hostname.match(/^([^.]+)\.ipfs\.(.+)$/);
     if (subdomain && hosts.has(subdomain[2])) content = subdomain[1] + match[2];
