@@ -1,7 +1,8 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import type { ReactNode, RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
+import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 
 export function Drawer({
@@ -31,6 +32,7 @@ export function Drawer({
   fill?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  const previousFocus = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <Dialog.Portal>
@@ -38,7 +40,16 @@ export function Drawer({
           className={`drawer-scrim fixed inset-0 ${elevated ? "z-[88]" : "z-[85]"} bg-black/45 backdrop-blur-sm`}
         />
         <Dialog.Content
-          onCloseAutoFocus={returnFocusRef ? event => { if (returnFocusRef.current) { event.preventDefault(); returnFocusRef.current.focus(); } } : undefined}
+          onOpenAutoFocus={() => {
+            previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          }}
+          onCloseAutoFocus={event => {
+            const target = returnFocusRef?.current ?? previousFocus.current;
+            if (target?.isConnected) {
+              event.preventDefault();
+              target.focus();
+            }
+          }}
           aria-modal="true"
           data-testid={testId}
           className={`drawer-panel fixed inset-y-0 right-0 ${elevated ? "z-[92]" : "z-[90]"} flex ${wide ? "w-[min(100%,42rem)]" : "w-[min(100%,28rem)]"} flex-col border-l border-border shadow-[0_12px_36px_-24px_rgba(0,0,0,0.32)] focus:outline-none`}
@@ -54,14 +65,14 @@ export function Drawer({
               </Dialog.Title>
             </div>
             <Dialog.Close asChild>
-              <button
+              <Button
                 type="button"
-                className="btn-ghost h-9 rounded-full px-3 text-sm"
+                className="h-9 rounded-full px-3 text-sm"
                 aria-label="Close drawer"
               >
                 <X aria-hidden="true" />
                 Close
-              </button>
+              </Button>
             </Dialog.Close>
           </div>
           <div className="drawer-body flex min-h-0 flex-1 flex-col overflow-hidden backdrop-blur-[28px]">

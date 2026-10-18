@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Listing, TxIntent } from "@aggro/types";
 import { AssetMarketControls } from "./asset-market-controls";
 import { MockWalletSession } from "./wallet-session";
@@ -27,6 +27,12 @@ const listing: Listing = {
 const intent = { kind: "buy", venue: "jpg-v3", description: "Buy", payouts: [], notes: [] } as TxIntent;
 
 describe("AssetMarketControls", () => {
+  it("describes unsupported venue trading without mislabeling a listed asset", () => {
+    render(<AssetMarketControls listing={listing} listed />);
+    expect(screen.getByTestId("asset-venue-unavailable")).toHaveTextContent("Listed on JPG Store.");
+    expect(screen.queryByTestId("asset-unlisted")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
+  });
   it("keeps an unlisted asset quiet for a guest", () => {
     render(
       <ToastProvider>
@@ -47,7 +53,23 @@ describe("AssetMarketControls", () => {
       </ToastProvider>,
     );
     expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
-    expect(screen.getByLabelText("List price")).toBeInTheDocument();
+    const price = screen.getByLabelText("List price");
+    expect(price).toBeInTheDocument();
+    expect(screen.getByText("Choose a list price to review pricing and fees.")).toHaveClass("text-muted");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(price).not.toHaveAttribute("aria-invalid");
+    fireEvent.blur(price);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount.");
+    expect(price).toHaveAttribute("aria-invalid", "true");
+    expect(price).toHaveAttribute("aria-describedby", screen.getByRole("alert").id);
+    fireEvent.change(price, { target: { value: "12" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "List" })).toBeEnabled();
+    fireEvent.change(price, { target: { value: "abc" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/up to 6 decimals/i);
+    expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
+    fireEvent.change(price, { target: { value: "" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount.");
     expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
   });

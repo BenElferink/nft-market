@@ -19,56 +19,31 @@ import {
 } from "./design-lock";
 
 test.describe("page geometry", () => {
-  test("home shows One feed, the venue banner, and chain badges", async ({ page }) => {
+  test("home leads with a collection market and retains listing badges", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
     await waitForLiveListings(page);
-    const hero = page.getByRole("heading", { name: /one feed/i });
-    const banner = page.getByTestId("hero-venue-banner");
-    await expect(hero).toBeVisible();
-    await expect(banner).toBeVisible();
-    await expect(banner.getByText("Aggro").first()).toBeVisible();
-    await expect(banner.getByText("Midnight coming soon").first()).toBeVisible();
-    const heroBox = await hero.boundingBox();
-    const bannerBox = await banner.boundingBox();
-    const stats = page.getByText("24h volume", { exact: true });
-    const statsBox = await stats.boundingBox();
-    expect(heroBox && bannerBox && statsBox).toBeTruthy();
-    expect(bannerBox!.y).toBeGreaterThan(heroBox!.y);
-    expect(statsBox!.y).toBeGreaterThan(bannerBox!.y);
-    await expect(page.getByTestId("collection-discovery").getByTestId("chain-list-quote").first()).toBeVisible();
-    await expect(page.getByTestId("collection-discovery").getByTestId("chain-list-quote").first()).toHaveAttribute(
-      "data-chain",
-      "cardano",
-    );
-    await openFilterDrawer(page, "top-sold");
+    const market = page.getByTestId("home-market");
+    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
+    await expect(market.getByRole("list", { name: "24h collection rankings" })).toBeVisible();
+    await expect(market.getByRole("list", { name: "24h top sales" })).toBeVisible();
+    await expect(market.getByTestId("chain-filter-cardano")).toHaveText("Cardano");
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
-    await page.getByRole("button", { name: "Close drawer" }).click();
     await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
-    await expect(page.locator("header").getByRole("link", { name: "Lend" })).toHaveCount(0);
-    await expect(page.locator("header").getByRole("link", { name: "Inventory" })).toHaveCount(0);
-    const card = page.getByTestId("listing-card").first();
-    await expect(card).toHaveCSS("overflow", "hidden");
-    const radius = await card.evaluate((el) => getComputedStyle(el).borderRadius);
-    expect(Number.parseFloat(radius)).toBeGreaterThanOrEqual(14);
-    const name = card.locator("a").nth(1);
+    const card = page.getByTestId("market-listing-row").first();
+    const name = card.getByRole("link").nth(1);
     await expect(name).toHaveCSS("text-overflow", "ellipsis");
-    const badges = card.getByTestId("listing-badges");
-    await expect(badges).toHaveAttribute("data-stacked", "true");
-    const cardBox = await card.boundingBox();
-    const badgeBox = await badges.boundingBox();
-    expect(cardBox && badgeBox).toBeTruthy();
-    expect(badgeBox!.x).toBeGreaterThan(cardBox!.x + cardBox!.width / 2);
-    const sale = page.getByTestId("sale-card").first();
-    const rank = sale.getByText("#1");
-    const saleBadges = sale.getByTestId("listing-badges");
-    const rankBox = await rank.boundingBox();
-    const saleBadgeBox = await saleBadges.boundingBox();
-    expect(rankBox && saleBadgeBox).toBeTruthy();
-    expect(rankBox!.x).toBeLessThan(saleBadgeBox!.x);
-    await expect(page.getByTestId("sale-card").first().getByTestId("sale-sold-at")).toBeVisible();
+    const badge = card.getByTestId("venue-badge");
+    await expect(badge).toBeVisible();
+    const cardBox = (await card.boundingBox())!;
+    const badgeBox = (await badge.boundingBox())!;
+    const artBox = (await card.getByRole("img").boundingBox())!;
+    expect(artBox.width).toBeLessThanOrEqual(40);
+    expect(artBox.height).toBeLessThanOrEqual(40);
+    expect(badgeBox.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
   });
 
   test("collections catalog is a search-first desk with chain filters", async ({ page }) => {
@@ -97,6 +72,11 @@ test.describe("page geometry", () => {
     const titleBox = await title.boundingBox();
     expect(mediaBox && titleBox).toBeTruthy();
     expect(mediaBox!.x).toBeLessThan(titleBox!.x);
+    const marketBox = await page.getByTestId("asset-market").boundingBox();
+    expect(marketBox).toBeTruthy();
+    expect(marketBox!.x).toBeGreaterThan(mediaBox!.x);
+    expect(marketBox!.y + marketBox!.height).toBeLessThanOrEqual(800);
+    expect(await page.getByTestId("asset-listing").count()).toBe(1);
     await expect(page.getByTestId("asset-owner")).toHaveCSS("font-family", /mono/);
     await expect(page.getByTestId("asset-ask")).toContainText("₳88");
     await expect(page.getByTestId("asset-ask").getByTestId("usd-hint")).toHaveText("($44.00)");
@@ -113,6 +93,7 @@ test.describe("page geometry", () => {
     expect(ownerBox && identityBox && traitsBox).toBeTruthy();
     expect(identityBox!.y).toBeGreaterThan(ownerBox!.y);
     expect(traitsBox!.y).toBeGreaterThan(identityBox!.y);
+    expect(traitsBox!.y).toBeGreaterThan(marketBox!.y);
   });
 
   test("JPG listings still let you offer on Aggro", async ({ page }) => {
@@ -129,7 +110,7 @@ test.describe("page geometry", () => {
   test("fungible assets stay excluded from listings and 404 on asset pages", async ({ page }) => {
     await openDesign(page, "/");
     await waitForLiveListings(page);
-    const dust = page.getByTestId("listing-card").filter({ hasText: "Ion Dust" });
+    const dust = page.getByTestId("market-listing-row").filter({ hasText: "Ion Dust" });
     await expect(dust).toHaveCount(0);
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);
@@ -197,11 +178,14 @@ test.describe("page geometry", () => {
     await expectCartRedirect(page);
   });
 
-  test("footer stays a single row of Market + Collections on desktop", async ({ page }) => {
+  test("footer keeps four canonical destinations accessible on desktop", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDesign(page, "/");
-    const nav = page.locator("footer nav");
-    await expect(nav.getByRole("link")).toHaveCount(2);
+    const nav = page.getByRole("contentinfo").getByRole("navigation", { name: "Footer" });
+    await expect(nav.getByRole("link")).toHaveCount(4);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+      await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
+    }
     await expect(nav.getByRole("link", { name: "Market" })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Collections" })).toBeVisible();
   });

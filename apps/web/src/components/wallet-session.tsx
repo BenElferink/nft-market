@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -252,10 +253,13 @@ export function WalletIcon({ src }: { src?: string }) {
   );
 }
 
-export function WalletButton() {
+export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
   const session = useWalletSession();
   const [menu, setMenu] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const initialFocus = useRef<"first" | "last">("first");
+  const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; right: number; container: Element } | null>(null);
 
@@ -283,47 +287,84 @@ export function WalletButton() {
       setMenu(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(false);
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(false);
+      triggerRef.current?.focus();
     };
     document.addEventListener("mousedown", onDoc);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", placeMenu);
     window.addEventListener("scroll", placeMenu, true);
     return () => {
       document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", placeMenu);
       window.removeEventListener("scroll", placeMenu, true);
     };
   }, [menu, placeMenu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    if (items?.length) items[initialFocus.current === "last" ? items.length - 1 : 0].focus();
+  }, [menu]);
 
   if (session.isConnected) {
     return (
       <div ref={wrapRef} className="relative z-[1]">
         <button
           type="button"
+          ref={triggerRef}
           data-testid="wallet-button"
           className="header-control btn-ghost h-9 rounded-full px-3 text-sm"
           aria-expanded={menu}
           aria-haspopup="menu"
+          aria-controls={menu ? menuId : undefined}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            initialFocus.current = event.key === "ArrowUp" ? "last" : "first";
+            placeMenu();
+            setMenu(true);
+          }}
+          aria-label={compact ? `Wallet: ${session.displayName ?? "Connected"}, ${shortAddr(session.address ?? "")}` : undefined}
+          data-compact={compact || undefined}
           onClick={() => {
             if (menu) {
               setMenu(false);
               return;
             }
+            initialFocus.current = "first";
             placeMenu();
             setMenu(true);
           }}
         >
           <span className="header-wallet-dot inline-block h-2 w-2 rounded-full bg-cardano pulse-dot" />
-          {session.displayName} • {shortAddr(session.address ?? "")}
+          <span className={compact ? "header-wallet-label" : undefined}>{session.displayName} • {shortAddr(session.address ?? "")}</span>
+          {compact ? <WalletGlyphMark className="header-wallet-icon size-4" /> : null}
         </button>
         {menu && menuPos
           ? createPortal(
               <div
                 ref={menuRef}
                 data-testid="wallet-menu"
+                id={menuId}
                 role="menu"
+                aria-label="Wallet"
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null) && !wrapRef.current?.contains(event.relatedTarget as Node | null)) setMenu(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Tab") { setMenu(false); triggerRef.current?.focus(); return; }
+                  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+                  const index = items.indexOf(document.activeElement as HTMLElement);
+                  const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                  items[next]?.focus();
+                }}
                 style={{ top: menuPos.top, right: menuPos.right }}
                 className="glass-strong fixed z-[90] min-w-[11rem] overflow-hidden rounded-2xl py-1 shadow-lg"
               >
@@ -337,6 +378,7 @@ export function WalletButton() {
                           : "/inventory"
                     }
                     role="menuitem"
+                    tabIndex={-1}
                     className="block px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
@@ -345,6 +387,7 @@ export function WalletButton() {
                   <Link
                     href="/favorites"
                     role="menuitem"
+                    tabIndex={-1}
                     className="block px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
@@ -353,6 +396,7 @@ export function WalletButton() {
                   <Link
                     href="/discounts"
                     role="menuitem"
+                    tabIndex={-1}
                     className="block px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
@@ -361,6 +405,7 @@ export function WalletButton() {
                   <button
                     type="button"
                     role="menuitem"
+                    tabIndex={-1}
                     className="block w-full px-3 py-2 text-left text-sm hover:bg-background/60"
                     onClick={() => {
                       setMenu(false);
@@ -382,12 +427,14 @@ export function WalletButton() {
     <button
       type="button"
       data-testid="wallet-button"
+      data-compact={compact || undefined}
+      aria-label={compact ? "Connect wallet" : undefined}
       className="header-control btn-primary h-9 rounded-full px-3.5 text-sm"
       onClick={() => session.openConnect()}
       disabled={session.isConnecting ? true : undefined}
     >
       <WalletGlyphMark />
-      <span>Connect</span>
+      <span className={compact ? "header-wallet-label" : undefined}>Connect</span>
     </button>
   );
 }

@@ -1,3 +1,5 @@
+import * as recovery from "./pending-transaction";
+import * as spentListings from "./spent-listings";
 import { beforeEach } from "vitest";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 beforeEach(mockBaseLoyalty);
@@ -10,7 +12,7 @@ import { ToastProvider } from "@/components/toast";
 import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const alpha: Listing = {
   id: "aggro:ask:1",
@@ -78,7 +80,7 @@ async function addToCart(
   address?: string,
   submitIntent?: (intent: TxIntent) => Promise<SubmitIntentResult>,
 ) {
-  render(
+  const view = render(
     wrap(
       listings.map((item) => <AddToCart key={item.id} listing={item} />),
       address,
@@ -96,6 +98,7 @@ async function addToCart(
   expect(screen.queryByTestId("cart-drawer")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
   await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
+  return view;
 }
 
 describe("cart breakdown", () => {
@@ -313,4 +316,170 @@ it("routes fee verification recovery to Discounts and closes the cart", async ()
   link.addEventListener("click", event => event.preventDefault());
   fireEvent.click(link);
   await waitFor(() => expect(screen.queryByRole("link", { name: "Manage fee verification and holder benefits" })).not.toBeInTheDocument());
+});
+
+
+it("preserves pending checkout and retries only the saved signature", async () => {
+  const hash = "d".repeat(64);
+  const confirmed = vi.spyOn(recovery, "pendingConfirmed").mockResolvedValue(false);
+  const retry = vi.spyOn(recovery, "retryPending").mockResolvedValue("Original signed transaction resent. Waiting for confirmation.");
+  const hide = vi.spyOn(spentListings, "hideIntentListings");
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00", witnesses: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash));
+  expect(screen.getByTestId("cart-pending")).toHaveTextContent("do not sign a replacement");
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(hide).not.toHaveBeenCalled();
+  expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status");
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(confirmed).toHaveBeenCalledOnce());
+  expect(submit).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Retry previous signed transaction" }));
+  await waitFor(() => expect(retry).toHaveBeenCalledOnce());
+  expect(retry.mock.calls[0][0]).toEqual(recovery.pendingTransaction("addr_buyer"));
+  expect(submit).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it("removes a confirmed signed purchase and closes the cart", async () => {
+  const hash = "e".repeat(64);
+  vi.spyOn(recovery, "pendingConfirmed").mockImplementation(async (entry) => {
+    recovery.forgetPending(entry.wallet, entry.hash);
+    return true;
+  });
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status"));
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.queryByTestId("cart-drawer")).not.toBeInTheDocument());
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toBe("[]");
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("restores recovery after remount and retains unrelated additions after confirmation", async () => {
+  const hash = "f".repeat(64);
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  cleanup();
+  vi.spyOn(recovery, "pendingConfirmed").mockImplementation(async (entry) => {
+    recovery.forgetPending(entry.wallet, entry.hash); return true;
+  });
+  render(wrap(<AddToCart listing={relic} />, "addr_buyer", submit));
+  fireEvent.click(screen.getByTestId("add-to-cart"));
+  fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+  await waitFor(() => expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status"));
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(localStorage.getItem(CART_STORAGE_KEY)).not.toContain(alpha.id));
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(relic.id);
+  expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("keeps ambiguous retry failures recoverable and releases only on proven expiry", async () => {
+  const hash = "a".repeat(64);
+  const confirmed = vi.spyOn(recovery, "pendingConfirmed").mockResolvedValue(false);
+  vi.spyOn(recovery, "retryPending").mockRejectedValue(new Error("Inputs already spent; ledger status is still unknown."));
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  fireEvent.click(screen.getByRole("button", { name: "Retry previous signed transaction" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Inputs already spent"));
+  expect(recovery.pendingTransaction("addr_buyer")?.hash).toBe(hash);
+  expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status");
+  confirmed.mockImplementationOnce(async (entry) => {
+    recovery.forgetPending(entry.wallet, entry.hash);
+    throw new recovery.ExpiredSubmissionError();
+  });
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("expired with all inputs still unspent"));
+  expect(screen.queryByTestId("cart-pending")).not.toBeInTheDocument();
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(submit).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("cart-sign")).toHaveTextContent("Sign bulk buy");
+});
+
+
+it("ignores a previous wallet's late confirmation after a switch", async () => {
+  const hash = "b".repeat(64);
+  let resolveStatus!: (confirmed: boolean) => void;
+  const status = new Promise<boolean>((resolve) => { resolveStatus = resolve; });
+  vi.spyOn(recovery, "pendingConfirmed").mockImplementation(() => status);
+  const hide = vi.spyOn(spentListings, "hideIntentListings");
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  const view = await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  view.rerender(wrap(<AddToCart listing={alpha} />, "addr_other", submit));
+  await waitFor(() => expect(screen.queryByTestId("cart-pending")).not.toBeInTheDocument());
+  resolveStatus(true);
+  await waitFor(() => expect(screen.getByTestId("cart-sign")).not.toBeDisabled());
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(hide).not.toHaveBeenCalled();
+  expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("ignores a stale signature retry even when the same wallet reconnects", async () => {
+  const hash = "c".repeat(64);
+  let resolveRetry!: (message: string) => void;
+  const retry = new Promise<string>((resolve) => { resolveRetry = resolve; });
+  vi.spyOn(recovery, "retryPending").mockImplementation(() => retry);
+  const submit = vi.fn(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent, cbor: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  const view = await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  fireEvent.click(screen.getByRole("button", { name: "Retry previous signed transaction" }));
+  view.rerender(wrap(<AddToCart listing={alpha} />, "addr_other", submit));
+  view.rerender(wrap(<AddToCart listing={alpha} />, "addr_buyer", submit));
+  await screen.findByTestId("cart-pending");
+  resolveRetry("Stale retry message must not be applied");
+  await waitFor(() => expect(screen.getByTestId("cart-sign")).not.toBeDisabled());
+  expect(screen.getByTestId("cart-pending")).not.toHaveTextContent("Stale retry message");
+  expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash);
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+
+it("retains listings added by another tab while a successful checkout is in flight", async () => {
+  let resolveSubmit!: (result: SubmitIntentResult) => void;
+  const result = new Promise<SubmitIntentResult>((resolve) => { resolveSubmit = resolve; });
+  const submit = vi.fn(() => result);
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  const expanded = JSON.stringify([alpha, relic]);
+  localStorage.setItem(CART_STORAGE_KEY, expanded);
+  window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: expanded }));
+  await waitFor(() => expect(screen.getByTestId("cart-drawer")).toHaveTextContent("Relic #1"));
+  resolveSubmit({ status: "ok", message: "Bought Alpha" });
+  await waitFor(() => expect(localStorage.getItem(CART_STORAGE_KEY)).not.toContain(alpha.id));
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(relic.id);
+  expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+  expect(submit).toHaveBeenCalledOnce();
 });

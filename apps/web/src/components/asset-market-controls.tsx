@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { Tag } from "lucide-react";
+import { useId, useState } from "react";
 import type { Listing, TxIntent } from "@aggro/types";
-import { chainCurrencySymbol } from "@aggro/types";
+import { CHAIN_LABEL, VENUE_LABEL, chainCurrencySymbol } from "@aggro/types";
 import { listIntent } from "@aggro/tx";
 import { ListingDesk } from "@/components/listing-desk";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
@@ -13,8 +14,11 @@ import { parseAdaAmount } from "@/lib/sanitize";
 
 function ListForm({ listing }: { listing: Listing }) {
   const [ada, setAda] = useState("");
+  const [touched, setTouched] = useState(false);
+  const amountHelpId = useId();
   const [pending, setPending] = useState<TxIntent | null>(null);
   const parsed = parseAdaAmount(ada);
+  const amountError = touched && "error" in parsed ? parsed.error : null;
   const canPrice = "lovelace" in parsed;
 
   return (
@@ -28,12 +32,15 @@ function ListForm({ listing }: { listing: Listing }) {
             className="w-full rounded-xl border border-border bg-background/50 px-3 py-2 text-sm text-foreground"
             value={ada}
             aria-label="List price"
-            onChange={(event) => setAda(event.target.value)}
+            onChange={(event) => { setAda(event.target.value); setTouched(true); }}
+            onBlur={() => setTouched(true)}
+            aria-invalid={amountError ? true : undefined}
+            aria-describedby={amountError || !touched ? amountHelpId : undefined}
             inputMode="decimal"
           />
         </span>
       </label>
-      {"error" in parsed ? <p className="text-xs text-danger">{parsed.error}</p> : null}
+      {amountError ? <p id={amountHelpId} role="alert" className="text-xs text-danger">{amountError}</p> : !touched ? <p id={amountHelpId} className="text-xs text-muted">Choose a list price to review pricing and fees.</p> : null}
       <button
         type="button"
         className="btn-primary px-5 py-2.5 text-sm"
@@ -53,7 +60,7 @@ function ListForm({ listing }: { listing: Listing }) {
           );
         }}
       >
-        List
+        <Tag className="size-4 shrink-0" aria-hidden="true" />List
       </button>
       <TxConfirmDrawer
         open={pending !== null}
@@ -94,6 +101,15 @@ export function AssetMarketControls({
         migrate={migrate}
         preferMigrate={preferMigrate}
       />
+    );
+  }
+  if (listed) {
+    return (
+      <p role="status" className="max-w-sm text-sm leading-relaxed text-muted" data-testid="asset-venue-unavailable">
+        Listed on {VENUE_LABEL[listing.venue]}. {access.buyDisabledReason ?? (access.reason === "soon"
+          ? `${CHAIN_LABEL[access.chain]} trading is coming soon.`
+          : "Trading controls are currently unavailable. Refresh the listing to try again.")}
+      </p>
     );
   }
   return (

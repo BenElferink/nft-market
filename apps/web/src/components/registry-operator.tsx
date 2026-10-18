@@ -1,8 +1,10 @@
 "use client";
 
+import { PageIntro } from "@/components/page-intro";
+import { ShieldCheck } from "lucide-react";
 import { refreshWalletBenefits, ensureFreshHolderDiscovery, skipHolderBenefits } from "@/lib/holder-benefits";
 import { loyaltyKey, loyaltyToken, loyaltyWallet } from "@/lib/loyalty";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { components, Validation } from "@aggro/api";
 import { pendingTransaction, pendingConfirmed, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
 import { publicAPI } from "@/lib/public-api";
@@ -14,7 +16,8 @@ type Request = components["schemas"]["RegistryRequest"];
 type Prepared = { identity: string; request: Request; validation: Validation; feeQuote?: components["schemas"]["FeeQuote"] };
 
 export function RegistryOperator({ policy = "" }: { policy?: string }) {
-  return <RegistryDraft key={policy} policy={policy} />;
+  const session = useWalletSession();
+  return <RegistryDraft key={JSON.stringify([policy, session.isConnected, session.connectedChain, loyaltyKey(session)])} policy={policy} />;
 }
 
 function RegistryDraft({ policy }: { policy: string }) {
@@ -31,6 +34,11 @@ function RegistryDraft({ policy }: { policy: string }) {
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [outcomePending,setOutcomePending] = useState(false);
   const pending = useRef(false);
+  const active = useRef(true);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const networkError = connectedNetworkError(session);
   const prepared = storedPrepared?.identity === loyaltyKey(session) ? storedPrepared : null;
 
@@ -55,15 +63,19 @@ function RegistryDraft({ policy }: { policy: string }) {
       const identity = loyaltyKey(session);
       const op = operation();
       if (op.action !== "initialize") await ensureFreshHolderDiscovery(session);
+      if (!active.current) return;
       const wallet = loyaltyWallet(session);
       const feeQuote = op.action === "initialize" ? undefined : await publicAPI.loyaltyQuote({ body: { wallet: loyaltyWallet(session), sessionToken: loyaltyToken(session), operation: op } });
+      if (!active.current) return;
       const built = await (await import("@/lib/browser-tx")).buildBrowserRegistryTransaction({ operation: op, ...wallet, feeQuote });
+      if (!active.current) return;
       const request: Request = { feeQuoteId: feeQuote?.id, operation: op, wallet, cbor: built.cbor, bodyHash: built.hash };
       const validation = await publicAPI.validateRegistry({ body: request });
+      if (!active.current) return;
       if (validation.bodyHash !== built.hash || !validation.requiredKeys.length || validation.confirmation.serviceLovelace !== (feeQuote?.serviceLovelace ?? "0")) throw new Error("Registry validation differs from the reviewed browser transaction.");
       setPrepared({ identity, request, validation, feeQuote });
-    } catch (error) { setError(error instanceof Error ? error.message : "Registry transaction could not be built."); }
-    finally { pending.current = false; setBusy(false); }
+    } catch (error) { if (active.current) setError(error instanceof Error ? error.message : "Registry transaction could not be built."); }
+    finally { if (active.current) { pending.current = false; setBusy(false); } }
   }
   async function sign() {
     if (!prepared || pending.current || networkError) return;
@@ -74,7 +86,7 @@ function RegistryDraft({ policy }: { policy: string }) {
       if (outcomePending) {
         const entry = pendingTransaction(session.address);
         if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
-        if (!await pendingConfirmed(entry)) return;
+        if (!await pendingConfirmed(entry) || !active.current) return;
         setOutcomePending(false);
         if (entry.kind !== "registry" || entry.hash !== prepared.request.bodyHash) {
           setPrepared(null);
@@ -86,18 +98,21 @@ function RegistryDraft({ policy }: { policy: string }) {
       }
       // Revalidate freshly immediately before CIP-30; stale predecessors expire.
       const validation = await publicAPI.validateRegistry({ body: prepared.request });
+      if (!active.current) return;
       if (validation.bodyHash !== prepared.validation.bodyHash || JSON.stringify(validation.confirmation) !== JSON.stringify(prepared.validation.confirmation)) throw new Error("Registry inputs changed. Rebuild and review again.");
       // signPayload is for CMS proofs; registry spends use the wallet transaction API.
       const result = await session.submitRegistry(prepared.request, prepared.validation.confirmation.serviceLovelace);
+      if (!active.current) return;
       if (result.pending) {setOutcomePending(true);setSubmitted(result.txHash);return;}
       if (result.txHash !== prepared.validation.bodyHash) throw new Error("Submitted registry transaction hash changed.");
       setOutcomePending(false);
       setSubmitted(result.txHash); setPrepared(null);
     } catch (error) {
+      if (!active.current) return;
       if (error instanceof ExpiredSubmissionError) { setOutcomePending(false); setPrepared(null); setSubmitted(null); }
       setError(error instanceof Error ? error.message : "Registry transaction was rejected.");
     }
-    finally { pending.current = false; setBusy(false); }
+    finally { if (active.current) { pending.current = false; setBusy(false); } }
   }
   async function retrySigned() {
     if (pending.current || !session.address) return;
@@ -106,13 +121,14 @@ function RegistryDraft({ policy }: { policy: string }) {
       const entry = pendingTransaction(session.address);
       if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
       await retryPending(entry);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
-    finally { pending.current = false; setBusy(false); }
+    } catch (cause) { if (active.current) setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
+    finally { if (active.current) { pending.current = false; setBusy(false); } }
   }
 
   return <section className="mx-auto max-w-3xl space-y-5">
-    <div><h1 className="text-2xl font-semibold">Registry operator</h1><p className="mt-2 text-sm text-muted">Initialize the frozen release, publish a collection, or update its on-chain ownership and royalties. Your wallet reviews and signs each transaction.</p></div>
-    <form onSubmit={prepare} className="space-y-4 rounded-3xl border border-border p-5">
+    <PageIntro kicker="Operator" title="Registry operator">Initialize the frozen release, publish a collection, or update its on-chain ownership and royalties. Your wallet reviews and signs each transaction.</PageIntro>
+    <p className="flex items-start gap-2 rounded-xl border border-border bg-card p-3 text-sm text-muted"><ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />Build first, review the operation and fees, then approve in your wallet.</p>
+    <form aria-label="Registry operation" onSubmit={prepare} className="glass space-y-4 rounded-3xl border border-border p-5">
       <label className="block text-sm">Operation<select value={action} disabled={busy || outcomePending} onChange={e => { setAction(e.target.value as Operation["action"]); setPrepared(null); }} className="mt-1 w-full rounded-xl border border-border bg-background p-2">{["initialize", "publish", "update", "transfer", "claim"].map(name => <option key={name} value={name}>{name}</option>)}</select></label>
       {action !== "initialize" ? <RegistryField label="Collection policy" value={policyId} onChange={value => { setPolicy(value); setPrepared(null); }} busy={busy || outcomePending} /> : null}
       {action === "publish" || action === "update" ? <><RegistryField label="Royalty basis points" value={royaltyBps} onChange={value => { setRoyalty(value); setPrepared(null); }} busy={busy || outcomePending} /><RegistryField label="Metadata hash (32 bytes)" value={metadataHash} onChange={value => { setMetadata(value); setPrepared(null); }} busy={busy || outcomePending} /></> : null}
@@ -131,7 +147,7 @@ function RegistryDraft({ policy }: { policy: string }) {
       <details><summary className="cursor-pointer text-sm">Unsigned CBOR</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{prepared.request.cbor}</pre></details>
       <button disabled={busy || Boolean(networkError)} onClick={() => void sign()} type="button" className="btn-primary rounded-full px-4 py-2">{outcomePending ? "Check transaction status" : "Review in wallet and submit"}</button>
     </div> : null}
-    {outcomePending ? <button type="button" className="btn-secondary rounded-full px-4 py-2" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button> : null}
+    {outcomePending ? <button type="button" className="btn-ghost rounded-full px-4 py-2" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button> : null}
     {submitted ? <p role="status" className="break-all text-sm text-up">{outcomePending ? "Pending" : "Submitted"}: {submitted}. {outcomePending ? "Check status again without another signature." : "Wait for ledger confirmation before continuing."}</p> : null}
   </section>;
 }

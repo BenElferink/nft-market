@@ -12,7 +12,7 @@ export function AssetMediaGallery({ listing }: { listing: Listing }) {
 
   return (
     <div className="min-w-0 w-full space-y-3" data-testid="asset-media-gallery">
-      <div className="glass overflow-hidden rounded-[1.6rem]" data-testid="asset-media">
+      <div className="surface-panel overflow-hidden" data-testid="asset-media">
         <MediaWell className="bg-card">
           {active ? (
             <NftMedia

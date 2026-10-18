@@ -1,5 +1,7 @@
 "use client";
 
+import { X } from "lucide-react";
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type ToastTone = "error" | "ok";
@@ -97,12 +99,7 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
         aria-label="Dismiss"
         onClick={() => onDismiss(toast.id)}
       >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M3.2 3.2a.75.75 0 0 1 1.06 0L8 6.94l3.74-3.74a.75.75 0 1 1 1.06 1.06L9.06 8l3.74 3.74a.75.75 0 1 1-1.06 1.06L8 9.06l-3.74 3.74a.75.75 0 1 1-1.06-1.06L6.94 8 3.2 4.26a.75.75 0 0 1 0-1.06z"
-          />
-        </svg>
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
       </button>
     </div>
   );

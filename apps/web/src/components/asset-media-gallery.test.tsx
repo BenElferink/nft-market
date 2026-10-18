@@ -22,9 +22,9 @@ const listing: Listing = {
 };
 
 describe("AssetMediaGallery", () => {
-  it("hides thumbs for a single file and uses a 1.6rem glass well", () => {
+  it("hides thumbs for a single file and uses the shared media surface", () => {
     render(<AssetMediaGallery listing={listing} />);
-    expect(screen.getByTestId("asset-media")).toHaveClass("glass", "rounded-[1.6rem]");
+    expect(screen.getByTestId("asset-media")).toHaveClass("surface-panel");
     expect(screen.queryByTestId("asset-media-thumbs")).not.toBeInTheDocument();
   });
 

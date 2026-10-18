@@ -1,5 +1,7 @@
 "use client";
 
+import { Wallet } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { PageIntro } from "@/components/page-intro";
@@ -27,11 +29,11 @@ export default function InventoryRedirectPage() {
         Connect a Cardano wallet to open its listed and unlisted assets.
       </PageIntro>
       {session.isConnected ? (
-        <p className="text-sm text-muted">Opening wallet…</p>
+        <p role="status" className="text-sm text-muted">Opening wallet…</p>
       ) : (
-        <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>
-          Connect
-        </button>
+        <EmptyState icon={<Wallet className="h-5 w-5" />} title="Make room for your collection" action={
+          <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>Connect</button>
+        }>View your NFTs, manage active listings, and choose what to list next.</EmptyState>
       )}
     </div>
   );

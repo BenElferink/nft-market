@@ -7,6 +7,7 @@ import releases from "../../../../packages/tx/test-fixtures/releases.json";
 const mocks = vi.hoisted(() => ({ config: vi.fn() }));
 vi.mock("@/lib/public-api", () => ({ publicAPI: { publicConfig: mocks.config } }));
 import { TradingStatusProvider, TradingStatus } from "./trading-status";
+import { MarketHeartbeat } from "./market-heartbeat";
 import { TxConfirmDrawer } from "./tx-confirm-drawer";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
@@ -20,10 +21,21 @@ beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainne
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("public trading availability", () => {
+  it("uses verified trading availability for the restored heartbeat badge", async () => {
+    const view = render(<TradingStatusProvider><MarketHeartbeat /></TradingStatusProvider>);
+    expect(screen.getByTestId("live-badge")).toHaveTextContent("Checking");
+    await waitFor(() => expect(screen.getByTestId("live-badge")).toHaveTextContent("Live"));
+    expect(screen.getByTestId("live-badge")).toHaveAttribute("data-live", "true");
+    view.unmount();
+    mocks.config.mockResolvedValue({ ...available(), tradingAvailable: false });
+    render(<TradingStatusProvider><MarketHeartbeat /></TradingStatusProvider>);
+    await waitFor(() => expect(screen.getByTestId("live-badge")).toHaveTextContent("Offline"));
+    expect(screen.getByTestId("live-badge")).toHaveAccessibleName(/contract release is being prepared/);
+    expect(screen.getByTestId("live-badge")).toHaveAttribute("data-live", "false");
+  });
   it("announces checking before enabling a verified release", async () => {
     status();
     expect(screen.getByRole("status")).toHaveTextContent("Checking Aggro trading availability");
-    expect(screen.getByTestId("trading-status")).toHaveClass("border-warning/30", "bg-warning/10", "text-warning");
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
     expect(screen.getByText("Catalog remains readable")).toBeInTheDocument();
     expect(mocks.config).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });

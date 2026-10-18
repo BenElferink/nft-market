@@ -97,7 +97,7 @@ describe("WalletDesk", () => {
     expect(await screen.findByTestId("fee-breakdown")).toHaveTextContent("Ask");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳5");
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
-    fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute(
       "href",
@@ -126,7 +126,7 @@ describe("WalletDesk", () => {
         </MockWalletSession>
       </ToastProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: /unlisted/i }));
+    fireEvent.click(await screen.findByRole("tab", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });
@@ -179,7 +179,7 @@ describe("WalletDesk", () => {
     const unit = `${"b".repeat(56)}48656c64`;
     mockHoldings([{ unit, policyId: "b".repeat(56), assetName: "48656c64", quantity: "1" }]);
     render(<ToastProvider><MockWalletSession address="addr1mine" chain="cardano" networkId={1} heldUnits={[unit]}><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute("href", `/asset/cardano/${unit}`);
     const call = vi.mocked(fetch).mock.calls.find(([url]) => new URL(String(url)).pathname.endsWith("/holdings"));
@@ -191,7 +191,7 @@ describe("WalletDesk", () => {
   it("shows a lookup failure rather than a successful empty holdings state", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":"Holdings unavailable."}', { status: 503, headers: { "content-type": "application/json" } })));
     render(<ToastProvider><MockWalletSession><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
-    fireEvent.click(screen.getByRole("button", { name: /unlisted/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     await waitFor(() => expect(screen.getByText("Wallet lookup failed.")).toBeInTheDocument());
     expect(screen.queryByText("No unlisted NFTs found in this wallet.")).not.toBeInTheDocument();
   });

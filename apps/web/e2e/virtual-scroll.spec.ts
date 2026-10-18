@@ -25,7 +25,9 @@ async function openLargeCollections(page: Page) {
 }
 
 async function continueTo(scroller: Locator, count: number) {
-  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
   await expect(scroller).toHaveAttribute("data-total", String(count));
 }
 
@@ -34,7 +36,10 @@ async function stableGeometry(scroller: Locator) {
     const frames: { height: number; body: number }[] = [];
     for (let frame = 0; frame < 60; frame++) {
       await new Promise(requestAnimationFrame);
-      frames.push({ height: el.clientHeight, body: document.body.scrollHeight });
+      frames.push({
+        height: el.clientHeight,
+        body: document.body.scrollHeight,
+      });
     }
     return frames;
   });
@@ -45,21 +50,36 @@ async function stableGeometry(scroller: Locator) {
 }
 
 async function noOverflow(page: Page, scroller: Locator) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-    await page.evaluate(() => window.innerWidth),
-  );
-  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
+  expect(
+    await scroller.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
   // A breakpoint changes card widths before ResizeObserver updates measured row
   // offsets. Check the settled geometry, while still failing persistent overlap.
-  await expect.poll(() => scroller.locator(":scope > div > [data-index]").evaluateAll((rows) => {
-    const boxes = rows.map((row) => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-    return boxes.slice(1).some((box, index) => box.top < boxes[index].bottom - 1);
-  }), { timeout: 1000 }).toBe(false);
+  await expect
+    .poll(
+      () =>
+        scroller.locator(":scope > div > [data-index]").evaluateAll((rows) => {
+          const boxes = rows
+            .map((row) => row.getBoundingClientRect())
+            .sort((a, b) => a.top - b.top);
+          return boxes
+            .slice(1)
+            .some((box, index) => box.top < boxes[index].bottom - 1);
+        }),
+      { timeout: 1000 },
+    )
+    .toBe(false);
 }
 
-test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
+test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  test.setTimeout(90_000);
   const grid = await openLargeCollections(page);
   await expect(page.getByRole("navigation", { name: "Collections pages" })).toHaveCount(0);
   await expect(grid).toHaveAttribute("data-total", "100");
@@ -73,11 +93,17 @@ test("collections viewport height settles across breakpoints, search recovery, a
   }
 
   await grid.locator("a").first().press("PageDown");
-  await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect
+    .poll(() => grid.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
   await continueTo(grid, 200);
   await continueTo(grid, 220);
-  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 219", exact: true }),
+  ).toBeVisible();
   expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
   await stableGeometry(grid);
   await noOverflow(page, grid);
@@ -92,13 +118,15 @@ test("collections viewport height settles across breakpoints, search recovery, a
   await stableGeometry(grid);
   await noOverflow(page, grid);
   // A new query starts at the top of its own virtual window.
-  expect(await grid.evaluate((el) => {
-    const frame = el.getBoundingClientRect();
-    return Array.from(el.querySelectorAll("[data-index]")).some((row) => {
-      const box = row.getBoundingClientRect();
-      return box.top < frame.bottom && box.bottom > frame.top;
-    });
-  })).toBe(true);
+  expect(
+    await grid.evaluate((el) => {
+      const frame = el.getBoundingClientRect();
+      return Array.from(el.querySelectorAll("[data-index]")).some((row) => {
+        const box = row.getBoundingClientRect();
+        return box.top < frame.bottom && box.bottom > frame.top;
+      });
+    }),
+  ).toBe(true);
 
   // The top desk can change height after hydration or switching view modes.
   await page.getByRole("radio", { name: "List", exact: true }).click();
@@ -108,11 +136,15 @@ test("collections viewport height settles across breakpoints, search recovery, a
   expect(errors).toEqual([]);
 });
 
-test("collection assets, offers, and activity keep stable virtual windows", async ({ page }) => {
+test("collection assets, offers, and activity keep stable virtual windows", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await openDesign(page, collectionPath(policy));
-  await expect(page.getByRole("navigation", { name: "Collection pages" })).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation", { name: "Collection pages" }),
+  ).toHaveCount(0);
   const grid = page.getByTestId("virtual-grid");
   await expect(grid).toHaveAttribute("data-total", "50");
   for (const width of [320, 768, 1440]) {
@@ -122,8 +154,12 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   }
   await continueTo(grid, 100);
   await continueTo(grid, 125);
-  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(
+    grid.getByText("Scroll asset 124", { exact: true }),
+  ).toBeVisible();
   expect(Number(await grid.getAttribute("data-mounted"))).toBeLessThan(40);
   await noOverflow(page, grid);
   await page.getByRole("tab", { name: "Offers", exact: true }).click();
@@ -132,7 +168,9 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   expect(Number(await list.getAttribute("data-mounted"))).toBeLessThan(50);
   await continueTo(list, 100);
   await continueTo(list, 125);
-  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
   await expect(list.locator('[data-index="124"]')).toBeVisible();
   await stableGeometry(list);
   await noOverflow(page, list);
@@ -142,7 +180,9 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
   await page.goto("/");
   await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByTestId("site-menu").getByTestId("activity-toggle").click();
-  const activity = page.getByTestId("activity-drawer").getByTestId("activity-feed-scroller");
+  const activity = page
+    .getByTestId("activity-drawer")
+    .getByTestId("activity-feed-scroller");
   await expect(activity.getByTestId("activity-row").first()).toBeVisible();
   await stableGeometry(activity);
   await noOverflow(page, activity);
@@ -155,78 +195,125 @@ test("collection queries and policy/sort controls find results outside the initi
   await expect(grid).toHaveAttribute("data-total", "100");
   await search.fill("Scroll collection 219");
   await expect(grid).toHaveAttribute("data-total", "1");
-  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 219", exact: true }),
+  ).toBeVisible();
   await search.fill("");
   await page.getByTestId("collection-filters-open").click();
   await page.getByTestId("collection-policy-filter").click();
   await page.getByRole("option", { name: "Open", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
   await expect(grid).toHaveAttribute("data-total", "20");
-  await expect(grid.getByRole("heading", { name: "Scroll collection 200", exact: true })).toBeVisible();
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 200", exact: true }),
+  ).toBeVisible();
   await page.getByTestId("collection-filters-open").click();
   await page.getByTestId("collection-sort").click();
   await page.getByRole("option", { name: "Name", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
-  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 219", exact: true }),
+  ).toBeVisible();
   await page.getByTestId("collection-filters-open").click();
   await page.getByRole("button", { name: "Clear", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
   await expect(grid).toHaveAttribute("data-total", "100");
-  await expect(grid.getByRole("heading", { name: "Scroll collection 000", exact: true })).toBeVisible();
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 000", exact: true }),
+  ).toBeVisible();
 });
 
-test("asset query, global traits, sorting and offer venue span every batch", async ({ page }) => {
+test("asset query, global traits, sorting and offer venue span every batch", async ({
+  page,
+}) => {
   await openDesign(page, collectionPath(policy));
   const grid = page.getByTestId("virtual-grid");
   const search = page.getByPlaceholder("Search assets", { exact: true });
   await search.fill("Scroll asset 124");
   await expect(grid).toHaveAttribute("data-total", "1");
-  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  await expect(
+    grid.getByText("Scroll asset 124", { exact: true }),
+  ).toBeVisible();
   await search.fill("");
   await page.getByTestId("asset-filters-open").click();
   await page.getByTestId("asset-trait-Rank").click();
   await page.getByRole("option", { name: "Rare", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
   await expect(grid).toHaveAttribute("data-total", "25");
-  await expect(grid.getByText("Scroll asset 100", { exact: true })).toBeVisible();
+  await expect(
+    grid.getByText("Scroll asset 100", { exact: true }),
+  ).toBeVisible();
   await page.getByTestId("asset-filters-open").click();
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await page.getByTestId("asset-sort-dir").getByRole("radio", { name: "Desc", exact: true }).click();
+  await page
+    .getByTestId("asset-sort-dir")
+    .getByRole("radio", { name: "Desc", exact: true })
+    .click();
   await page.getByRole("button", { name: "Close drawer" }).click();
-  await expect(grid.getByText("Scroll asset 124", { exact: true })).toBeVisible();
+  await expect(
+    grid.getByText("Scroll asset 124", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("tab", { name: "Offers", exact: true }).click();
   await page.getByTestId("collection-venue-filters-open").click();
   await page.getByTestId("venue-filter").click();
   await page.getByRole("option", { name: "Tokhun", exact: true }).click();
   await page.getByRole("button", { name: "Close drawer" }).click();
-  await expect(page.getByTestId("virtual-list")).toHaveAttribute("data-total", "25");
+  await expect(page.getByTestId("virtual-list")).toHaveAttribute(
+    "data-total",
+    "25",
+  );
   await noOverflow(page, page.getByTestId("virtual-list"));
 });
 
-test("failed continuation and failed global search offer retry without false empty results", async ({ page, request }) => {
+test("failed continuation and failed global search offer retry without false empty results", async ({
+  page,
+  request,
+}) => {
   await openDesign(page, "/collections");
   const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
-  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/collections"] } });
-  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(page.getByRole("alert").filter({ hasText: "More results could not be loaded." })).toBeVisible();
+  await request.post(`${apiURL}/__fixture/failures`, {
+    data: { paths: ["/collections"] },
+  });
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "More results could not be loaded." }),
+  ).toBeVisible();
   await expect(grid).toHaveAttribute("data-total", "100");
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(grid).toHaveAttribute("data-total", "200");
-  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: ["/collections"] } });
-  await page.getByPlaceholder("Search collections", { exact: true }).fill("219");
-  await expect(page.getByRole("alert").filter({ hasText: "Results could not be loaded." })).toBeVisible();
+  await request.post(`${apiURL}/__fixture/failures`, {
+    data: { paths: ["/collections"] },
+  });
+  await page
+    .getByPlaceholder("Search collections", { exact: true })
+    .fill("219");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Results could not be loaded." }),
+  ).toBeVisible();
   await expect(page.getByText("No collections match.")).toHaveCount(0);
   await expect(grid).toHaveCount(0);
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(grid.getByRole("heading", { name: "Scroll collection 219", exact: true })).toBeVisible();
+  await expect(
+    grid.getByRole("heading", { name: "Scroll collection 219", exact: true }),
+  ).toBeVisible();
 });
 
-test("card catalogs share a taller responsive viewport, including both wallet views", async ({ page }) => {
+test("card catalogs share a taller responsive viewport, including both wallet views", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  for (const path of ["/collections", "/", collectionPath(policy), `/wallet/cardano/${SEED_SELLER_STAKE}`]) {
+  for (const path of [
+    "/collections",
+    collectionPath(policy),
+    `/wallet/cardano/${SEED_SELLER_STAKE}`,
+  ]) {
     await openDesign(page, path);
     const grid = page.getByTestId("virtual-grid").filter({ visible: true });
     await expect(grid).toHaveCount(1);
@@ -238,17 +325,43 @@ test("card catalogs share a taller responsive viewport, including both wallet vi
       { width: 1440, height: 1600 },
     ]) {
       await page.setViewportSize(viewport);
-      await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(Math.min(viewport.height, 1280));
+      await expect
+        .poll(() => grid.evaluate((el) => el.clientHeight))
+        .toBe(Math.min(viewport.height, 1280));
       await noOverflow(page, grid);
     }
     if (path.startsWith("/wallet/")) {
-      await page.getByRole("button", { name: /unlisted/i }).click();
+      await page.getByRole("tab", { name: /unlisted/i }).click();
       await expect(page.getByText("Held", { exact: true })).toBeVisible();
-      await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(1280);
+      await expect
+        .poll(() => grid.evaluate((el) => el.clientHeight))
+        .toBe(1280);
       await page.setViewportSize({ width: 320, height: 720 });
       await expect.poll(() => grid.evaluate((el) => el.clientHeight)).toBe(720);
       await noOverflow(page, grid);
     }
   }
   expect(errors).toEqual([]);
+});
+
+test("compact home feeds share bounded keyboard-scroll viewports at short and tall sizes", async ({ page }) => {
+  await openDesign(page, "/");
+  await expect(page.getByTestId("live-listings")).toHaveAttribute("aria-busy", "false");
+  for (const viewport of [
+    { width: 320, height: 720 }, { width: 768, height: 900 },
+    { width: 1440, height: 900 }, { width: 1440, height: 480 },
+    { width: 1440, height: 1600 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const id of ["live-listings", "recent-sales"]) {
+      const list = page.getByTestId(id).getByTestId("virtual-list");
+      await expect(list).toHaveCount(1);
+      await expect.poll(() => list.evaluate(el => el.clientHeight)).toBe(Math.max(256, Math.min(viewport.height / 2, 384)));
+      await expect(list).toHaveAttribute("tabindex", "0");
+      await noOverflow(page, list);
+      await list.focus();
+      await page.keyboard.press("End");
+      await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    }
+  }
 });

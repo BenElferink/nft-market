@@ -70,9 +70,9 @@ describe("GlobalSearch", () => {
     const results = screen.getByTestId("global-search-results");
     expect(results).toHaveClass("rounded-2xl");
     expect(results.className).toContain("z-[70]");
-    expect(screen.getByRole("link", { name: /alpha/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /alpha/i })).toBeInTheDocument();
     expect(screen.getByText("Asset")).toHaveClass("uppercase", "text-muted");
-    expect(screen.getByRole("link", { name: /alpha/i }).querySelector("span")).toHaveClass("truncate");
+    expect(screen.getByRole("option", { name: /alpha/i }).querySelector("span")).toHaveClass("truncate");
   });
 
   it("shows searching until a successful empty result", async () => {
@@ -81,14 +81,14 @@ describe("GlobalSearch", () => {
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: "zzzz-no-hit" } });
     expect(screen.getByTestId("global-search-results")).toHaveTextContent("Searching…");
     await waitFor(() => expect(screen.getByTestId("global-search-results")).toHaveTextContent("No matches."));
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
   it("labels a collection hit separately from an asset", () => {
     renderSearch();
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: "heroes" } });
     expect(screen.getByText("Collection")).toHaveClass("uppercase", "text-muted");
-    expect(screen.getByRole("link", { name: /aggro heroes/i })).toHaveAttribute(
+    expect(screen.getByRole("option", { name: /aggro heroes/i })).toHaveAttribute(
       "href",
       `/collections/cardano/${policy}`,
     );
@@ -138,15 +138,15 @@ describe("GlobalSearch", () => {
       </CatalogViewProvider>,
     );
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: otherPolicy } });
-    await waitFor(() => expect(screen.getByRole("link", { name: /far policy/i })).toBeInTheDocument());
-    expect(screen.getByRole("link", { name: /far policy/i })).toHaveAttribute(
+    await waitFor(() => expect(screen.getByRole("option", { name: /far policy/i })).toBeInTheDocument());
+    expect(screen.getByRole("option", { name: /far policy/i })).toHaveAttribute(
       "href",
       `/collections/cardano/${otherPolicy}`,
     );
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: unit } });
-    await waitFor(() => expect(screen.getByRole("link", { name: /far asset/i })).toBeInTheDocument());
-    expect(screen.getByRole("link", { name: /far asset/i })).toHaveAttribute("href", `/asset/cardano/${unit}`);
-    expect(screen.queryByRole("link", { name: /far policy/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("option", { name: /far asset/i })).toBeInTheDocument());
+    expect(screen.getByRole("option", { name: /far asset/i })).toHaveAttribute("href", `/asset/cardano/${unit}`);
+    expect(screen.queryByRole("option", { name: /far policy/i })).not.toBeInTheDocument();
   });
 
   it("shows a failure when search errors instead of no matches", async () => {
@@ -163,4 +163,55 @@ describe("GlobalSearch", () => {
     await waitFor(() => expect(screen.getByText("Search failed.")).toBeInTheDocument());
     expect(screen.queryByText("No matches.")).not.toBeInTheDocument();
   });
+});
+
+it("keeps input focus while navigating options and clears with an accessible control", () => {
+  renderSearch();
+  const field = screen.getByRole("combobox");
+  field.focus();
+  fireEvent.change(field, { target: { value: "alpha" } });
+  expect(field).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("listbox").id).toBe(field.getAttribute("aria-controls"));
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  const option = screen.getByRole("option", { name: /alpha/i });
+  expect(option).toHaveAttribute("aria-selected", "true");
+  expect(field).toHaveAttribute("aria-activedescendant", option.id);
+  expect(field).toHaveFocus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(field).toHaveFocus();
+  expect(field).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(field).toHaveValue("");
+  expect(field).toHaveFocus();
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
+it("allows retrying a failed lookup without changing the query", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response("{}", { status: 503, headers: { "content-type": "application/json" } }))
+    .mockResolvedValueOnce(new Response("[]", { headers: { "content-type": "application/json" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  renderSearch();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "missing" } });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.getByTestId("global-search-results")).toHaveTextContent("No matches."));
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("status")).toHaveTextContent("0 search results available");
+});
+
+it("activates the highlighted option with Enter and notifies the enclosing drawer", async () => {
+  const onNavigate = vi.fn();
+  render(<CatalogViewProvider listings={listings} collections={collections}><GlobalSearch onNavigate={onNavigate} autoFocus /></CatalogViewProvider>);
+  const field = screen.getByRole("combobox");
+  expect(field).toHaveFocus();
+  fireEvent.change(field, { target: { value: "alpha" } });
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1 search results available"));
+  const option = screen.getByRole("option", { name: /alpha/i });
+  option.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(field).toHaveAttribute("aria-activedescendant", option.id);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onNavigate).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });

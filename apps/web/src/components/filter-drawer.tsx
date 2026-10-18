@@ -1,23 +1,13 @@
 "use client";
 
+import { SlidersHorizontal } from "lucide-react";
+import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import type { ReactNode } from "react";
 import { Drawer } from "@/components/drawer";
+import { IconButton } from "@/components/ui/button";
 
 export function FilterIcon({ className = "h-[1.125rem] w-[1.125rem]" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M4 6h16M7 12h10M10 18h4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <circle cx="6" cy="6" r="1.75" fill="currentColor" />
-      <circle cx="14" cy="12" r="1.75" fill="currentColor" />
-      <circle cx="11" cy="18" r="1.75" fill="currentColor" />
-    </svg>
-  );
+  return <SlidersHorizontal className={className} aria-hidden="true" />;
 }
 
 export function FilterButton({
@@ -32,11 +22,10 @@ export function FilterButton({
   label?: string;
 }) {
   return (
-    <button
-      type="button"
-      className="btn-ghost relative shrink-0 rounded-full p-2.5"
+    <IconButton
+      className="relative"
       data-testid={testId}
-      aria-label={activeCount > 0 ? `${label}, ${activeCount} active` : label}
+      label={activeCount > 0 ? `${label}, ${activeCount} active` : label}
       aria-haspopup="dialog"
       onClick={onClick}
     >
@@ -46,7 +35,7 @@ export function FilterButton({
           {activeCount}
         </span>
       ) : null}
-    </button>
+    </IconButton>
   );
 }
 
@@ -85,13 +74,14 @@ export function TimeRangeFilter<T extends number>({
 }) {
   return (
     <FilterField label={label}>
-      <div className={stackedSegClass} role="radiogroup" aria-label={label} data-testid={testId}>
+      <div className={stackedSegClass} role="radiogroup" onKeyDown={choiceKeyboard} aria-label={label} data-testid={testId}>
         {TIME_RANGES.map((item) => (
           <button
             key={item.days}
             type="button"
             role="radio"
             aria-checked={value === item.days}
+            tabIndex={value === item.days ? 0 : -1}
             data-active={value === item.days}
             onClick={() => onChange(item.days as T)}
           >

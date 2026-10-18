@@ -101,14 +101,22 @@ for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) t
     expect(new URL(route.request().url()).searchParams.has("pinataGatewayToken")).toBe(false);
     await image(route);
   });
+  let displayed = page.locator(`img[src="${url}"]`).first();
   if (surface === "asset") await open(page);
   else {
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
     await waitForHomeDesks(page);
     await waitForLiveListings(page);
+    // Alpha is an older ask outside the initial virtual window. Find it through
+    // the same panel search a visitor uses before inspecting its media request.
+    await page.getByRole("searchbox", { name: "Search live listings", exact: true }).fill("Alpha");
+    const row = page.getByTestId("live-listings").getByTestId("market-listing-row");
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("Alpha");
+    displayed = row.getByRole("img", { name: "Alpha", exact: true });
   }
-  const displayed = page.locator(`img[src="${url}"]`).first();
+  await expect(displayed).toHaveAttribute("src", url);
   await displayed.scrollIntoViewIfNeeded();
   await expect(displayed).not.toHaveAttribute("crossorigin");
   await expect.poll(() => displayed.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0)).toBe(true);
@@ -194,7 +202,7 @@ for (const width of [320, 768, 1440]) test(`media visual QA captures home and as
   await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   await waitForHomeDesks(page);
   await waitForLiveListings(page);
-  await expect(page.getByTestId("listing-card").first().locator("img")).toHaveAttribute("loading", "lazy");
+  await expect(page.getByTestId("market-listing-row").first().locator("img")).toHaveAttribute("loading", "lazy");
   await noOverflow(page);
   await page.screenshot({ path: test.info().outputPath(`home-${width}.png`), fullPage: true, animations: "disabled" });
   await open(page);

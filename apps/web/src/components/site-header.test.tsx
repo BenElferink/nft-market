@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
+import { ActivityDrawer } from "./activity-drawer";
 import { SiteHeader } from "./site-header";
 import { CartProvider } from "@/lib/cart";
 import { CatalogViewProvider } from "@/lib/catalog-view";
@@ -23,6 +24,7 @@ function renderHeader() {
         <CartProvider>
           <CatalogViewProvider>
             <SiteHeader />
+            <ActivityDrawer />
           </CatalogViewProvider>
         </CartProvider>
       </ToastProvider>
@@ -31,7 +33,7 @@ function renderHeader() {
 }
 
 describe("SiteHeader", () => {
-  it("keeps the wordmark in the bar and puts the rest in a Menu drawer", () => {
+  it("keeps essential actions in the bar and appearance preferences in the menu", () => {
     renderHeader();
     const header = screen.getByRole("banner");
     expect(header).toHaveClass("site-header");
@@ -41,7 +43,9 @@ describe("SiteHeader", () => {
     expect(screen.queryByRole("link", { name: "Lend" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Inventory" })).not.toBeInTheDocument();
     const menu = screen.getByRole("button", { name: "Menu" });
-    expect(menu).toHaveClass("lg:hidden");
+    expect(screen.getByRole("button", { name: "Search", exact: true })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByTestId("wallet-button")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cart", exact: true })).toBeInTheDocument();
     expect(menu).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("site-menu")).not.toBeInTheDocument();
     fireEvent.click(menu);
@@ -49,17 +53,69 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     const drawer = within(screen.getByTestId("site-menu"));
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
-    expect(drawer.getByTestId("global-search")).toBeInTheDocument();
-    expect(drawer.getByTestId("wallet-button")).toBeInTheDocument();
-    expect(drawer.getByRole("button", { name: "Cart" })).toBeInTheDocument();
-    expect(drawer.getByTestId("wallet-button")).toHaveClass("header-control", "rounded-full");
-    expect(drawer.getByRole("button", { name: "Cart" })).toHaveClass("header-control", "rounded-full");
-    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-full");
+    expect(drawer.getByRole("button", { name: /interactive ambience/i })).toBeInTheDocument();
+    expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-[var(--radius-control)]");
   });
 
-  it("paints the active Market pill on glass-strong", () => {
+  it("marks the active Market destination", () => {
     renderHeader();
     expect(screen.getByRole("link", { name: "Market" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Collections" })).toHaveClass("text-muted");
   });
+});
+
+
+it("returns Activity to the persistent Menu trigger after its transient launcher unmounts", async () => {
+  renderHeader();
+  const menu = screen.getByRole("button", { name: "Menu" });
+  fireEvent.click(menu, { button: 0, detail: 1 });
+  const transient = within(screen.getByTestId("site-menu")).getByTestId("activity-toggle");
+  fireEvent.click(transient, { button: 0, detail: 1 });
+  await waitFor(() => expect(screen.queryByTestId("site-menu")).not.toBeInTheDocument());
+  expect(transient.isConnected).toBe(false);
+  expect(screen.getByTestId("activity-drawer")).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByTestId("activity-drawer")).not.toBeInTheDocument());
+  await waitFor(() => expect(menu).toHaveFocus());
+});
+
+it("returns desktop Activity to its own actual invoker without native pointer focus", async () => {
+  renderHeader();
+  const activity = screen.getByTestId("activity-toggle");
+  expect(activity).not.toHaveFocus();
+  fireEvent.click(activity, { button: 0, detail: 1 });
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(activity).toHaveFocus());
+});
+
+
+it("shares destination glyphs between desktop and menu navigation", () => {
+  renderHeader();
+  const desktop = within(screen.getByRole("navigation", { name: "Main navigation" }));
+  const market = desktop.getByRole("link", { name: "Market" });
+  const collections = desktop.getByRole("link", { name: "Collections" });
+  expect(market.querySelector("svg")).toHaveClass("lucide-compass");
+  expect(collections.querySelector("svg")).toHaveClass("lucide-grid-2x2");
+  expect(market.firstElementChild).toHaveClass("items-center", "gap-2");
+  const menu = screen.getByRole("button", { name: "Menu" });
+  expect(menu).toHaveClass("size-11", "rounded-[var(--radius-control)]");
+  expect(screen.getByRole("button", { name: "Search", exact: true })).toHaveClass("size-11");
+  fireEvent.click(menu);
+  const drawer = within(screen.getByRole("navigation", { name: "Menu navigation" }));
+  expect(drawer.getByRole("link", { name: "Market" }).querySelector("svg")).toHaveClass("lucide-compass");
+  expect(drawer.getByRole("link", { name: "Collections" }).querySelector("svg")).toHaveClass("lucide-grid-2x2");
+});
+
+
+it("opens compact search and returns keyboard focus to its persistent trigger", async () => {
+  renderHeader();
+  const search = screen.getByRole("button", { name: "Search", exact: true });
+  fireEvent.click(search, { button: 0, detail: 1 });
+  expect(search).toHaveAttribute("aria-expanded", "true");
+  const dialog = screen.getByTestId("site-search");
+  await waitFor(() => expect(within(dialog).getByRole("combobox")).toHaveFocus());
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByTestId("site-search")).not.toBeInTheDocument());
+  await waitFor(() => expect(search).toHaveFocus());
+  expect(search).toHaveAttribute("aria-expanded", "false");
 });

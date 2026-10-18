@@ -36,7 +36,7 @@ describe("brand marks", () => {
     rerender(<CartGlyph />);
     expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     rerender(<WalletGlyphMark />);
-    expect(container.querySelector("circle")).toBeTruthy();
+    expect(container.querySelector("svg")).toHaveClass("lucide-wallet");
     rerender(<XGlyph />);
     expect(container.querySelector("path")).toHaveAttribute("fill", "currentColor");
   });

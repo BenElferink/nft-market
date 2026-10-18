@@ -136,7 +136,7 @@ export function CollectionExplorer({
   collections,
   mintImages = {},
   title = "All collections",
-  description = "Search and sort the full catalog.",
+  description = "",
   hasMore,
 }: {
   collections: CollectionRecord[];

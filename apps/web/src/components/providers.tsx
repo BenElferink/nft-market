@@ -12,6 +12,7 @@ import { ToastProvider } from "@/components/toast";
 import { CatalogViewProvider } from "@/lib/catalog-view";
 import { ActivityDrawer } from "@/components/activity-drawer";
 import { AdaUsdProvider } from "@/components/ada-usd";
+import { PointerActionFocus } from "@/components/ui/pointer-action-focus";
 import { TradingStatusProvider } from "@/components/trading-status";
 
 function ensureMatchMedia(): void {
@@ -54,8 +55,8 @@ export function Providers({
       defaultTheme="system"
       enableSystem
       storageKey={THEME_STORAGE_KEY}
-      disableTransitionOnChange
     >
+        <PointerActionFocus />
         <TradingStatusProvider><WalletSessionProvider restoreWallet={restoreWallet}>
           <BrandOrbs />
           <ToastProvider>

@@ -1,5 +1,7 @@
 "use client";
 
+import { RefreshCw, ArrowRight, Wallet, ShoppingBag, LoaderCircle, SearchCheck } from "lucide-react";
+
 import Link from "next/link";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { useFeeQuote } from "@/lib/use-fee-quote";
@@ -7,14 +9,16 @@ import { publicAPI } from "@/lib/public-api";
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { CollectionRecord, Listing } from "@aggro/types";
+import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { CartGlyph } from "@/components/brand-marks";
@@ -26,6 +30,7 @@ import { useWalletSession } from "@/components/wallet-session";
 import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { hideIntentListings } from "@/lib/spent-listings";
+import { pendingTransaction, pendingConfirmed, pendingMessage, retryPending, ExpiredSubmissionError, type PendingTransaction } from "@/lib/pending-transaction";
 import { useClientReady } from "@/lib/use-client-ready";
 
 export const CART_STORAGE_KEY = "aggro-cart";
@@ -285,6 +290,18 @@ function CartDrawer({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const attempt = useRef(false);
+  const liveIdentity = useRef({ wallet: session.address, generation: 0 });
+  useLayoutEffect(() => {
+    liveIdentity.current = { wallet: session.address, generation: liveIdentity.current.generation + 1 };
+  }, [session.address]);
+  const [pendingNotice, setPendingNotice] = useState<{ wallet: string; message: string } | null>(null);
+  const [seenAddress, setSeenAddress] = useState(session.address);
+  if (seenAddress !== session.address) {
+    setSeenAddress(session.address);
+    setPendingNotice(null);
+    setSubmitError(null);
+  }
+  const pending = pendingNotice?.wallet === session.address ? pendingNotice.message : null;
   const [royaltyError, setRoyaltyError] = useState<string | null>(null);
   const [extra, setExtra] = useState<
     readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[]
@@ -352,6 +369,88 @@ function CartDrawer({
     !intentError && !activeRoyaltyError && missingPolicies.length === 0 &&
     cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
 
+  const finishPurchase = useCallback((signedIntent: TxIntent, message: string) => {
+    if (signedIntent.build?.action !== "buy" || !Array.isArray(signedIntent.build.listings)) {
+      setSubmitError("Previous transaction completed. Review your cart again.");
+      return;
+    }
+    const purchased = new Set(signedIntent.build.listings.map((listing) => listing.id));
+    hideIntentListings(signedIntent);
+    const remaining = getCartSnapshot().filter((listing) => !purchased.has(listing.id));
+    commitCart(remaining);
+    toast.ok(message);
+    refreshWalletBenefits(session);
+    if (remaining.length === 0) cart.setOpen(false);
+  }, [cart, session, toast]);
+
+  const finishPending = useCallback((entry: PendingTransaction, generation: number) => {
+    if (entry.wallet !== liveIdentity.current.wallet || generation !== liveIdentity.current.generation) return;
+    setPendingNotice(null);
+    const signedIntent = (entry.request as { intent?: TxIntent }).intent;
+    if (entry.kind === "market" && signedIntent?.build?.action === "buy") {
+      finishPurchase(signedIntent, `Transaction confirmed (${entry.hash}).`);
+    } else setSubmitError("Previous transaction confirmed. Review your cart again.");
+  }, [finishPurchase]);
+
+  // Restore saved recovery when the cart is reopened or the active wallet changes.
+  useEffect(() => {
+    if (!cart.open || !session.address) return;
+    let cancelled = false;
+    const wallet = session.address;
+    const generation = liveIdentity.current.generation;
+    void Promise.resolve().then(() => {
+      if (cancelled || generation !== liveIdentity.current.generation) return;
+      try {
+        const entry = pendingTransaction(wallet);
+        if (entry) setPendingNotice({ wallet, message: pendingMessage(entry.hash) });
+        else setPendingNotice(null);
+      } catch (cause) {
+        setSubmitError(cause instanceof Error ? cause.message : "Transaction recovery is unavailable.");
+      }
+    });
+    return () => { cancelled = true; };
+  }, [cart.open, session.address]);
+
+  useEffect(() => {
+    if (!pending || submitting || !cart.open || !session.address) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const wallet = session.address;
+    const generation = liveIdentity.current.generation;
+    async function poll() {
+      try {
+        const entry = pendingTransaction(wallet);
+        if (entry && await pendingConfirmed(entry) && !cancelled) { finishPending(entry, generation); return; }
+      } catch (cause) {
+        if (cause instanceof ExpiredSubmissionError && !cancelled && generation === liveIdentity.current.generation) {
+          setPendingNotice(null); setSubmitError(cause.message); return;
+        }
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), 5000);
+    }
+    timer = setTimeout(() => void poll(), 5000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [pending, submitting, cart.open, session.address, finishPending]);
+
+  async function recoverSigned(resend: boolean) {
+    if (attempt.current || !session.address) return;
+    const wallet = session.address;
+    const generation = liveIdentity.current.generation;
+    attempt.current = true; setSubmitting(true); setSubmitError(null);
+    try {
+      const entry = pendingTransaction(wallet);
+      if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
+      if (resend) {
+        const message = await retryPending(entry);
+        if (generation === liveIdentity.current.generation) setPendingNotice({ wallet, message });
+      } else if (await pendingConfirmed(entry)) finishPending(entry, generation);
+    } catch (cause) {
+      if (generation !== liveIdentity.current.generation) return;
+      if (cause instanceof ExpiredSubmissionError) setPendingNotice(null);
+      setSubmitError(cause instanceof Error ? cause.message : "Transaction recovery is unavailable.");
+    } finally { attempt.current = false; setSubmitting(false); }
+  }
+
   return (
     <Drawer
       open={cart.open}
@@ -370,15 +469,19 @@ function CartDrawer({
           ))}
         </div>
       )}
-      {cart.items.length > 0 ? (
+      {cart.items.length > 0 || pending ? (
         <div className="mt-4 space-y-3">
+          {pending ? <>
+            <p role="status" data-testid="cart-pending" className="break-all text-sm text-muted">{pending}</p>
+            <button type="button" className="btn-ghost w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</button>
+          </> : null}
           {reviewed ? (
           <FeeBreakdown intent={reviewed} collapsible={false} combine />
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}>Refresh service fee and review again</button> : null}
+          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</button> : null}
           {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
-          {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
+          {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</button> : null}
           {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
           {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
           {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
@@ -390,9 +493,11 @@ function CartDrawer({
             type="button"
             data-testid="cart-sign"
             className="btn-primary w-full rounded-full px-4 py-2 text-sm"
-            disabled={submitting || fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem}
+            disabled={submitting || (!pending && (fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem))}
             onClick={() => {
+              if (pending) { void recoverSigned(false); return; }
               if (attempt.current || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
+              const generation = liveIdentity.current.generation;
               attempt.current = true;
               void (async () => {
                 setSubmitting(true);
@@ -404,6 +509,7 @@ function CartDrawer({
                   }
                   if (!reviewed) return;
                   const result = await session.submitIntent(reviewed);
+                  if (generation !== liveIdentity.current.generation) return;
                   if (result.status === "need-wallet") {
                     session.openConnect({ chain: "cardano" });
                     return;
@@ -412,10 +518,14 @@ function CartDrawer({
                     setSubmitError(result.message);
                     return;
                   }
-                  toast.ok(result.message);
-                  hideIntentListings(reviewed);
-                  cart.clear();
-                  cart.setOpen(false);
+                  if (result.status === "pending") {
+                    if (session.address) setPendingNotice({ wallet: session.address, message: result.message });
+                    return;
+                  }
+                  finishPurchase(reviewed, result.message);
+                } catch (cause) {
+                  if (generation !== liveIdentity.current.generation) return;
+                  setSubmitError(cause instanceof Error ? cause.message : "Checkout failed.");
                 } finally {
                   attempt.current = false;
                   setSubmitting(false);
@@ -423,8 +533,11 @@ function CartDrawer({
               })();
             }}
           >
+            {submitting ? <LoaderCircle className="size-4 shrink-0" aria-hidden="true" /> : pending ? <SearchCheck className="size-4 shrink-0" aria-hidden="true" /> : canSign ? <ShoppingBag className="size-4 shrink-0" aria-hidden="true" /> : <Wallet className="size-4 shrink-0" aria-hidden="true" />}
             {submitting
               ? "Signing…"
+              : pending
+                ? "Check transaction status"
               : networkError
                 ? "Wrong network"
                 : canSign

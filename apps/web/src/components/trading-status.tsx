@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { approvedReleases } from "@aggro/tx/approved-release";
 import { readAppNetwork } from "@aggro/tx";
 import { publicAPI } from "@/lib/public-api";
+import { TradingContext, useTradingUnavailable } from "@/components/trading-context";
 
-const TradingContext = createContext<string | null>(null);
-export function useTradingUnavailable() { return useContext(TradingContext); }
+export { useTradingUnavailable } from "@/components/trading-context";
 
 export function TradingStatusProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState<string | null>("Checking Aggro trading availability…");
@@ -35,5 +35,5 @@ export function TradingStatusProvider({ children }: { children: ReactNode }) {
 
 export function TradingStatus() {
   const message = useTradingUnavailable();
-  return message ? <p role="status" data-testid="trading-status" className="mb-5 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning">{message}</p> : null;
+  return message ? <p role="status" data-testid="trading-status" className="market-glass market-glass-warning mb-5 rounded-2xl border border-warning/30 p-3 text-sm text-warning">{message}</p> : null;
 }

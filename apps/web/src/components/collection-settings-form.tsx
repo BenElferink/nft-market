@@ -190,6 +190,7 @@ function CollectionSettingsBody({
   return (
     <OwnerGate ownerStakeKey={state.ownerStakeKey || state.ownerAddress} twitter={state.twitter}>
       <form data-testid="collection-settings" className="space-y-4" onSubmit={onSubmit}>
+        <p className="rounded-xl border border-border bg-card p-3 text-sm leading-relaxed text-muted">Shape how collectors discover your collection. Profile changes require an ownership signature; on-chain ownership and royalties are managed separately in the registry.</p>
         <Field label="Title" value={state.title} onChange={(title) => setState({ ...state, title })} />
         <label className="block text-sm">
           Description
@@ -244,8 +245,8 @@ function CollectionSettingsBody({
         </label>
         <Field label="Discord" value={state.discord ?? ""} onChange={(discord) => setState({ ...state, discord })} />
         <Field label="Website" value={state.website ?? ""} onChange={(website) => setState({ ...state, website })} />
-        {error ? <p className="text-sm text-danger">{error}</p> : null}
-        {saved ? <p className="text-sm text-up">Saved.</p> : null}
+        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+        {saved ? <p role="status" className="text-sm text-up">Saved.</p> : null}
         <button type="submit" disabled={saving || uploading !== null} className="btn-primary px-4 py-2 text-sm">
           Save collection
         </button>

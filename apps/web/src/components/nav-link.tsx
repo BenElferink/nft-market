@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 function NavLinkLabel({ children }: { children: ReactNode }) {
   const { pending } = useLinkStatus();
   return (
-    <span className="inline-flex" aria-busy={pending || undefined} data-pending={pending || undefined}>
+    <span className="inline-flex items-center gap-2" aria-busy={pending || undefined} data-pending={pending || undefined}>
       {children}
     </span>
   );
@@ -32,9 +32,9 @@ export function NavLink({
       prefetch
       aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`nav-link rounded-full px-3 py-1.5 ${
+      className={`nav-link nav-tab inline-flex min-h-11 items-center rounded-[var(--radius-control)] px-3 py-2 ${
         active
-          ? "bg-[var(--glass-strong)] text-foreground shadow-[inset_0_1px_0_var(--glass-shine)]"
+          ? "text-foreground"
           : "text-muted hover:text-foreground"
       } ${className}`}
     >
@@ -62,7 +62,7 @@ export function NavDrawerLink({
       prefetch
       aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`nav-link rounded-lg px-3 py-2 text-sm ${
+      className={`nav-link inline-flex min-h-11 items-center rounded-[var(--radius-control)] px-3 py-2 text-sm ${
         active ? "bg-[var(--glass-strong)] text-foreground" : "hover:bg-card"
       } ${className}`}
     >

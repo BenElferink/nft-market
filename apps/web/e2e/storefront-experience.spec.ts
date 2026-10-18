@@ -1,0 +1,898 @@
+import {
+  expect,
+  test,
+  type Page,
+  type APIRequestContext,
+} from "@playwright/test";
+const api = `http://127.0.0.1:${process.env.QA_API_PORT ?? 44121}`;
+const policy = "a".repeat(56),
+  unit = policy + "416c706861";
+const asset = `/asset/cardano/${unit}`,
+  collection = `/collections/cardano/${policy}`;
+const owner =
+  "addr1q9knw3lmvlpsvemjpgmkqkwtkzv8wueggf9aavvzyt2akpw7nsavexls6g59x007aucn2etqp2q4rd0929z2ukcn78fslm56p9";
+type Role =
+  "guest" | "buyer" | "owner" | "holder" | "wrong-network" | "no-proof";
+async function scenario(
+  request: APIRequestContext,
+  value: Record<string, unknown> = {},
+) {
+  expect(
+    (await request.post(`${api}/__qa/scenario`, { data: value })).ok(),
+  ).toBe(true);
+}
+async function prepare(
+  page: Page,
+  role: Role = "buyer",
+  theme: "light" | "dark" | "system" = "dark",
+  width = 1440,
+) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.emulateMedia({
+    colorScheme: theme === "system" ? "light" : theme,
+    reducedMotion: "reduce",
+  });
+  await page.addInitScript(
+    ({ role, theme }) => {
+      localStorage.setItem("aggro_qa_role", role);
+      localStorage.setItem("aggro_theme", theme);
+    },
+    { role, theme },
+  );
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    // Safari upgrades even loopback HTTP subresources under this directive.
+    // Adapt only the test transport; retain nonces and every other CSP rule.
+    // Real production uses HTTPS; production CSP verification runs separately.
+    if (
+      page.context().browser()?.browserType().name() === "webkit" &&
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      route.request().resourceType() === "document"
+    ) {
+      const response = await route.fetch();
+      const headers = response.headers();
+      if (headers["content-security-policy"])
+        headers["content-security-policy"] = headers[
+          "content-security-policy"
+        ].replace(/upgrade-insecure-requests;?/g, "");
+      return route.fulfill({ response, headers });
+    }
+    return ["127.0.0.1", "localhost"].includes(url.hostname) ||
+      ["data:", "blob:"].includes(url.protocol)
+      ? route.continue()
+      : route.abort();
+  });
+}
+async function open(page: Page, path: string) {
+  await page.goto(path, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", {
+    timeout: 60_000,
+  });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-qa-role",
+    /guest|buyer|owner|holder|wrong-network|no-proof/,
+  );
+}
+async function fits(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+}
+async function reviewBuy(page: Page) {
+  await open(page, asset);
+  await page
+    .getByTestId("listing-actions")
+    .getByRole("button", { name: "Buy", exact: true })
+    .click();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  await expect(drawer.getByTestId("fee-breakdown")).toBeVisible();
+  await expect(drawer.getByTestId("tx-confirm")).toBeEnabled();
+  return drawer;
+}
+test.beforeEach(async ({ request }) => scenario(request));
+test.afterEach(async ({ request }) => {
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter(
+      (row: { kind: string }) => row.kind === "blocked-network-write",
+    ),
+    "UI must not contact a real chain or unsupported write boundary",
+  ).toEqual([]);
+});
+const routes = [
+  { name: "market", path: "/", role: "guest" },
+  { name: "collections", path: "/collections", role: "guest" },
+  { name: "collection", path: collection, role: "buyer" },
+  { name: "asset", path: asset, role: "buyer" },
+  { name: "wallet", path: `/wallet/cardano/${owner}`, role: "owner" },
+  { name: "inventory", path: "/inventory", role: "holder" },
+  { name: "favorites", path: "/favorites", role: "guest" },
+  { name: "discounts", path: "/discounts", role: "buyer" },
+  { name: "operator", path: "/operator/registry", role: "owner" },
+] as const;
+for (const route of routes)
+  for (const width of [320, 1440])
+    for (const theme of ["light", "dark"] as const) {
+      test(`${route.name}: ${width}px ${theme} renders without overflow`, async ({
+        page,
+      }) => {
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        await prepare(page, route.role, theme, width);
+        await open(page, route.path);
+        await expect(
+          page.getByRole("heading", { name: "Not found", exact: true }),
+        ).toHaveCount(0);
+        const headings: Record<string, RegExp> = {
+          collections: /collections/i,
+          collection: /Aggro Heroes/i,
+          asset: /Alpha/i,
+          favorites: /Favorites/i,
+          discounts: /Discounts/i,
+          operator: /Registry operator/i,
+        };
+        if (route.name === "wallet" || route.name === "inventory") {
+          await expect(
+            page.getByRole("tablist", { name: "Wallet inventory" }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("tab", { name: /listed/i }).first(),
+          ).toBeVisible();
+          if (route.name === "inventory")
+            await expect(page).toHaveURL(/\/wallet\/cardano\//);
+        } else if (route.name === "market") {
+          await expect(page.getByTestId("home-market").getByRole("heading", { level: 1 })).toBeVisible();
+        } else
+          await expect(
+            page.getByRole("heading", { name: headings[route.name] }).first(),
+          ).toBeVisible();
+        await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+        if (route.name === "discounts")
+          await expect(
+            page.getByRole("table", { name: "Aggro service fee tiers" }),
+          ).toBeVisible();
+        await fits(page);
+        await page.screenshot({
+          path: test.info().outputPath(`${route.name}-${width}-${theme}.png`),
+          fullPage: false,
+          animations: "disabled",
+          timeout: 10_000,
+        });
+        expect(errors).toEqual([]);
+      });
+    }
+test("buyer reviews exact fees and fake confirmation clears the action", async ({
+  page,
+  request,
+}) => {
+  await prepare(page);
+  const drawer = await reviewBuy(page);
+  await expect(drawer).toContainText("Aggro service fee");
+  await expect(drawer).toContainText("Collection royalties");
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer).toBeHidden();
+  await expect(
+    page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
+  ).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toEqual([{ kind: "fake-submit", action: "buy" }]);
+});
+test("rejected approval keeps review open with actionable error", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { outcome: "error" });
+  await prepare(page);
+  const drawer = await reviewBuy(page);
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer.getByRole("alert")).toContainText("QA wallet rejected");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByTestId("tx-confirm")).toBeEnabled();
+});
+test("pending check and explicit retry reuse the stored fake transaction without another wallet attempt", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { outcome: "pending" });
+  await prepare(page);
+  const drawer = await reviewBuy(page);
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer.getByRole("status")).toContainText(
+    "do not sign a replacement",
+  );
+  await drawer
+    .getByRole("button", { name: "Check transaction status" })
+    .click();
+  await drawer
+    .getByRole("button", { name: "Retry previous signed transaction" })
+    .click();
+  await expect(drawer.getByRole("status")).toContainText("resent");
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toHaveLength(1);
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-retry"),
+  ).toHaveLength(1);
+});
+test("quote failure blocks confirmation rather than inventing a fee", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { quoteError: true });
+  await prepare(page);
+  await open(page, asset);
+  await page
+    .getByTestId("listing-actions")
+    .getByRole("button", { name: "Buy", exact: true })
+    .click();
+  await expect(page.getByTestId("tx-confirm-error")).toContainText("expired");
+  await expect(page.getByTestId("tx-confirm")).toBeDisabled();
+});
+test("owner sees unlist and buyer controls are absent", async ({ page }) => {
+  await prepare(page, "owner");
+  await open(page, asset);
+  const actions = page.getByTestId("listing-actions");
+  await expect(
+    actions.getByRole("button", { name: "Unlist", exact: true }),
+  ).toBeVisible();
+  await expect(
+    actions.getByRole("button", { name: "Buy", exact: true }),
+  ).toHaveCount(0);
+  await actions.getByRole("button", { name: "Unlist", exact: true }).click();
+  await expect(
+    page.getByTestId("tx-confirm-drawer").getByTestId("fee-breakdown"),
+  ).toBeVisible();
+});
+test("holder validates list price and reviews list without buyer controls", async ({
+  page,
+}) => {
+  await prepare(page, "holder");
+  await open(page, asset);
+  const form = page.getByTestId("asset-list");
+  await expect(
+    form.getByRole("button", { name: "List", exact: true }),
+  ).toBeDisabled();
+  await form.getByRole("textbox", { name: "List price" }).fill("-1");
+  await expect(
+    form.getByRole("button", { name: "List", exact: true }),
+  ).toBeDisabled();
+  await form.getByRole("textbox", { name: "List price" }).fill("100");
+  await form.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByTestId("tx-confirm-drawer")).toContainText(
+    "Confirm list",
+  );
+});
+test("wrong network blocks trading and hides personalized discounts", async ({
+  page,
+}) => {
+  await prepare(page, "wrong-network");
+  await open(page, "/discounts");
+  await expect(
+    page.locator('[role="alert"]:not(#__next-route-announcer__)'),
+  ).toContainText(/network|mainnet/i);
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await open(page, asset);
+  const actions = page.getByTestId("listing-actions");
+  await expect(
+    actions.getByRole("button", { name: "Buy", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    actions.getByRole("button", { name: "Buy", exact: true }),
+  ).toHaveAttribute("title", /mainnet/i);
+  await expect(actions.getByTestId("add-to-cart")).toBeDisabled();
+});
+for (const count of [99, 100, 199, 200, 299, 300])
+  test(`discount threshold ${count} uses authoritative schedule`, async ({
+    page,
+    request,
+  }) => {
+    await scenario(request, { count });
+    await prepare(page);
+    await open(page, "/discounts");
+    await expect(
+      page.getByText(`${count} confirmed transactions`, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("row").filter({ hasText: "Your rate" }),
+    ).toHaveCount(1);
+    if (count < 300)
+      await expect(page.getByRole("progressbar")).toHaveAttribute(
+        "aria-valuenow",
+        String(count % 100),
+      );
+    else await expect(page.getByText("Lowest fees unlocked")).toBeVisible();
+  });
+test("disconnected discounts request no personal history and connect is actionable", async ({
+  page,
+}) => {
+  await prepare(page, "guest");
+  const personal: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/loyalty/summary")) personal.push(req.url());
+  });
+  await open(page, "/discounts");
+  await expect(
+    page.getByRole("button", { name: "Connect to see your discounts" }),
+  ).toBeVisible();
+  expect(personal).toEqual([]);
+  await page
+    .getByRole("button", { name: "Connect to see your discounts" })
+    .click();
+  await expect(page.getByRole("progressbar")).toBeVisible();
+});
+test("unsupported identity proof is explicit and retains base fees", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { verified: false });
+  await prepare(page, "no-proof");
+  await open(page, "/discounts");
+  await expect(
+    page.getByText(
+      "This wallet does not support identity proofs. Trading remains available at base fees.",
+    ),
+  ).toBeVisible();
+});
+test("holder verification applies benefit and full-cost acquisition review never submits", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { verified: true });
+  await prepare(page);
+  await open(page, "/discounts");
+  const benefit = page.getByTestId("holder-benefits");
+  await benefit.getByRole("button", { name: "Buy lowest on Aggro" }).click();
+  await expect(page.getByTestId("fee-breakdown")).toContainText("42");
+  await page.keyboard.press("Escape");
+  await expect(
+    benefit.getByRole("button", { name: "Buy lowest on Aggro" }),
+  ).toBeFocused();
+  await benefit.getByRole("button", { name: "Verify holder benefit" }).click();
+  await expect(benefit.getByText("Applied", { exact: true })).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toHaveLength(0);
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-proof").length,
+  ).toBeGreaterThan(0);
+});
+test("suspended history and API error never advertise earned discounts", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, {
+    health: "suspended",
+    count: 300,
+    holder: "eligible",
+  });
+  await prepare(page);
+  await open(page, "/discounts");
+  await expect(page.getByText(/Fee history is delayed/)).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByText("Your rate", { exact: true })).toHaveCount(0);
+  await scenario(request, { loyaltyError: true });
+  await page.reload();
+  await expect(
+    page.locator('[role="alert"]:not(#__next-route-announcer__)'),
+  ).toContainText("QA fee history unavailable");
+  await expect(
+    page.getByRole("button", { name: "Retry fee history" }),
+  ).toBeVisible();
+  await scenario(request);
+  await page.getByRole("button", { name: "Retry fee history" }).click();
+  await expect(page.getByRole("progressbar")).toBeVisible();
+});
+test("collection filters, tabs, activity and settings remain separate keyboard journeys", async ({
+  page,
+}) => {
+  await prepare(page);
+  await open(page, collection);
+  await page.getByTestId("asset-filters-open").click();
+  await expect(page.getByTestId("asset-filters-drawer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("asset-filters-open")).toBeFocused();
+  await page.getByRole("tab", { name: /offers/i }).click();
+  await expect(page.getByRole("tab", { name: /offers/i })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByTestId("collection-settings-open").click();
+  await expect(page.getByTestId("owner-gate")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await fits(page);
+});
+test("catalog failure retries and distinguishes unavailable from recovered not-found", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { data: "error" });
+  await prepare(page, "guest");
+  await open(page, `/collections/cardano/${"e".repeat(56)}`);
+  await expect(
+    page.getByRole("button", { name: /try again|retry/i }).first(),
+  ).toBeVisible();
+  await scenario(request);
+  await page
+    .getByRole("button", { name: /try again|retry/i })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Not found", exact: true }),
+  ).toBeVisible();
+});
+
+test("ambient canvas is event driven and respects appearance, visibility and motion preferences", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await open(page, "/");
+  const canvas = page.getByTestId("ambient-canvas");
+  await expect(canvas).toHaveAttribute("data-motion", "interactive");
+  await expect(canvas).toHaveAttribute("aria-hidden", "true");
+  await expect(canvas).toHaveCSS("pointer-events", "none");
+  await page.mouse.move(700, 400);
+  await expect(canvas).toHaveAttribute("data-active", "true");
+  await expect(canvas).toHaveAttribute("data-active", "false", {
+    timeout: 3000,
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(canvas).toHaveAttribute("data-motion", "static");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(canvas).toHaveAttribute("data-motion", "interactive");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(canvas).toHaveAttribute("data-motion", "static");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Menu", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Interactive ambience/i }).click();
+  await expect(canvas).toHaveAttribute("data-motion", "static");
+  await page.reload();
+  await expect(canvas).toHaveAttribute("data-motion", "static");
+});
+test("mobile search autofocus and wallet keyboard menu retain focus and fit the screen", async ({
+  page,
+}) => {
+  await prepare(page, "buyer", "light", 320);
+  await open(page, "/");
+  await page
+    .getByRole("button", { name: /search/i })
+    .first()
+    .click();
+  const input = page.getByRole("combobox");
+  await expect(input).toBeFocused();
+  await input.fill("Alpha");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  const trigger = page.locator("header").getByTestId("wallet-button");
+  await trigger.focus();
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "Wallet" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem").last()).toBeFocused();
+  const box = await menu.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(321);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await fits(page);
+});
+
+test("buyer offer validates input and submits only the reviewed fake intent", async ({
+  page,
+  request,
+}) => {
+  await prepare(page);
+  await open(page, asset);
+  const form = page.getByTestId("offer-form");
+  const amount = form.getByRole("textbox", { name: "Amount" });
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await amount.fill("-1");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(
+    form.getByRole("button", { name: "Offer", exact: true }),
+  ).toBeDisabled();
+  await amount.fill("50");
+  await form.getByRole("button", { name: "Offer", exact: true }).click();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  await expect(drawer.getByTestId("fee-breakdown")).toBeVisible();
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer).toBeHidden();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toEqual([{ kind: "fake-submit", action: "offer" }]);
+});
+test("cart batches two Aggro listings with one authoritative service fee", async ({
+  page,
+  request,
+}) => {
+  await prepare(page);
+  for (const hex of ["416c706861", "44656c7461"]) {
+    await open(page, `/asset/cardano/${policy}${hex}`);
+    await page
+      .getByTestId("listing-actions")
+      .getByTestId("add-to-cart")
+      .click();
+  }
+  await page.locator("header").getByRole("button", { name: /^Cart/ }).click();
+  const drawer = page.getByTestId("cart-drawer");
+  await expect(drawer.getByTestId("fee-breakdown")).toContainText("25");
+  await expect(drawer.getByTestId("cart-sign")).toBeEnabled();
+  await drawer.getByTestId("cart-sign").click();
+  await expect(drawer).toBeHidden();
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Cart", exact: true })
+    .click();
+  await expect(drawer.getByText(/Nothing here yet/)).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toEqual([{ kind: "fake-submit", action: "buy" }]);
+});
+test("holder accepts and rejects offers with full review at mobile width", async ({
+  page,
+}) => {
+  await prepare(page, "holder", "dark", 320);
+  await open(page, asset);
+  const row = page
+    .getByTestId("asset-offer")
+    .filter({ has: page.getByRole("button", { name: "Accept", exact: true }) })
+    .first();
+  await row.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.getByTestId("confirm-asset-unit")).toContainText(unit);
+  await expect(page.getByTestId("tx-confirm")).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await row.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(page.getByTestId("tx-confirm-drawer")).toContainText(
+    "Confirm reject",
+  );
+  await page.keyboard.press("Escape");
+  await fits(page);
+});
+test("operator operation variants expose required fields and reject invalid policies before any chain request", async ({
+  page,
+}) => {
+  await prepare(page, "owner");
+  await open(page, "/operator/registry");
+  const operation = page.getByRole("combobox", { name: "Operation" });
+  for (const action of ["publish", "update", "transfer", "claim"]) {
+    await operation.selectOption(action);
+    await expect(
+      page.getByRole("textbox", { name: "Collection policy", exact: true }),
+    ).toBeVisible();
+    if (action === "publish" || action === "update")
+      await expect(
+        page.getByRole("textbox", {
+          name: "Metadata hash (32 bytes)",
+          exact: true,
+        }),
+      ).toBeVisible();
+    else
+      await expect(
+        page.getByRole("textbox", {
+          name: "New owner payment address",
+          exact: true,
+        }),
+      ).toBeVisible();
+  }
+  await page
+    .getByRole("textbox", { name: "Collection policy", exact: true })
+    .fill("bad");
+  await page
+    .getByRole("textbox", { name: "New owner payment address", exact: true })
+    .fill(owner);
+  await page
+    .getByRole("button", { name: "Build unsigned transaction" })
+    .click();
+  await expect(
+    page.locator('[role="alert"]:not(#__next-route-announcer__)'),
+  ).toContainText("28-byte collection policy");
+});
+
+for (const width of [639, 640, 641, 1023, 1024, 1025, 1279, 1280, 1281])
+  test(`breakpoint boundary ${width}px retains controls and system theme`, async ({
+    page,
+  }) => {
+    await prepare(page, "buyer", "system", width);
+    await open(page, "/");
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await fits(page);
+    await expect(
+      page.locator("header").getByTestId("wallet-button"),
+    ).toBeVisible();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    await fits(page);
+  });
+test("short-screen appearance menu scrolls and restores its trigger", async ({
+  page,
+}) => {
+  await prepare(page, "buyer", "light", 390);
+  await page.setViewportSize({ width: 390, height: 480 });
+  await open(page, "/");
+  const trigger = page
+    .locator("header")
+    .getByRole("button", { name: "Menu", exact: true });
+  await trigger.click();
+  const appearance = page.getByRole("button", { name: /Interactive ambience/ });
+  await appearance.scrollIntoViewIfNeeded();
+  await expect(appearance).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await fits(page);
+});
+test("200 percent text sizing preserves navigation and asset review", async ({
+  page,
+}) => {
+  await prepare(page, "buyer", "dark", 768);
+  await open(page, asset);
+  await page.addStyleTag({ content: "html{font-size:200% !important}" });
+  await expect(
+    page.getByRole("heading", { name: "Alpha", exact: true }),
+  ).toBeVisible();
+  await fits(page);
+  await page
+    .getByTestId("listing-actions")
+    .getByRole("button", { name: "Buy", exact: true })
+    .click();
+  await expect(page.getByTestId("fee-breakdown")).toBeVisible();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  expect(
+    await drawer.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+  ).toBe(true);
+});
+test("long on-chain labels wrap without losing the asset market at mobile width", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { longLabels: true });
+  await prepare(page, "buyer", "light", 320);
+  await open(page, asset);
+  await expect(
+    page.getByRole("heading", { name: /Alpha A long collectible title/ }),
+  ).toBeVisible();
+  await fits(page);
+  const title = page.locator("main h1");
+  expect(
+    await title.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+  ).toBe(true);
+  await expect(
+    page
+      .getByTestId("listing-actions")
+      .getByRole("button", { name: "Buy", exact: true }),
+  ).toBeVisible();
+});
+test("pending cart retains items and offers status and identical retry without a second wallet attempt", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { outcome: "pending" });
+  await prepare(page);
+  await open(page, asset);
+  await page.getByTestId("listing-actions").getByTestId("add-to-cart").click();
+  await page.locator("header").getByRole("button", { name: /^Cart/ }).click();
+  const drawer = page.getByTestId("cart-drawer");
+  await drawer.getByTestId("cart-sign").click();
+  await expect(drawer.getByTestId("cart-pending")).toContainText(
+    "do not sign a replacement",
+  );
+  await expect(drawer.getByTestId("listing-card")).toHaveCount(1);
+  await drawer
+    .getByRole("button", { name: "Check transaction status" })
+    .click();
+  await drawer
+    .getByRole("button", { name: "Retry previous signed transaction" })
+    .click();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toHaveLength(1);
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-retry"),
+  ).toHaveLength(1);
+  await expect(drawer).toBeVisible();
+  await expect(
+    page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
+  ).toHaveCount(0);
+});
+
+test("favorites persist, recover from API errors and open full-cost review without signing", async ({
+  page,
+  request,
+}) => {
+  await prepare(page);
+  await open(page, asset);
+  await page.getByTestId("asset-favorite").click();
+  await page.reload();
+  await expect(page.getByTestId("asset-favorite")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await open(page, "/favorites");
+  const card = page.getByTestId("listing-card");
+  await expect(card).toContainText("Alpha");
+  await card.getByRole("button", { name: "Buy", exact: true }).click();
+  await expect(
+    page.getByTestId("tx-confirm-drawer").getByTestId("fee-breakdown"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await scenario(request, { data: "error" });
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Favorites are unavailable" }),
+  ).toBeVisible();
+  await scenario(request);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(card).toContainText("Alpha");
+  await open(page, asset);
+  await page.getByTestId("asset-favorite").click();
+  await open(page, "/favorites");
+  await expect(
+    page.getByRole("heading", { name: "Start your shortlist" }),
+  ).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toHaveLength(0);
+});
+
+test("mobile Menu Activity handoff restores the persistent Menu trigger", async ({
+  page,
+}) => {
+  await prepare(page, "buyer", "light", 320);
+  await open(page, "/");
+  const trigger = page
+    .locator("header")
+    .getByRole("button", { name: "Menu", exact: true });
+  await trigger.click();
+  await page
+    .getByTestId("site-menu")
+    .getByRole("button", { name: "Activity", exact: true })
+    .click();
+  const drawer = page.getByTestId("activity-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(page.getByTestId("site-menu")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await fits(page);
+});
+
+test("transaction recovery follows the active wallet without requesting another signature", async ({
+  page,
+  request,
+}) => {
+  await scenario(request, { outcome: "pending" });
+  await prepare(page);
+  const drawer = await reviewBuy(page);
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer.getByRole("status")).toContainText(
+    "do not sign a replacement",
+  );
+  await page.evaluate(() => {
+    localStorage.setItem("aggro_qa_role", "guest");
+    window.dispatchEvent(new Event("aggro-qa-role"));
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-qa-role", "guest");
+  await expect(
+    drawer.getByRole("button", { name: "Check transaction status" }),
+  ).toHaveCount(0);
+  await expect(
+    drawer.getByRole("button", { name: "Retry previous signed transaction" }),
+  ).toHaveCount(0);
+  await expect(drawer.getByRole("status")).toHaveCount(0);
+  await page.evaluate(() => {
+    localStorage.setItem("aggro_qa_role", "buyer");
+    window.dispatchEvent(new Event("aggro-qa-role"));
+  });
+  await expect(
+    drawer.getByRole("button", { name: "Check transaction status" }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: "Retry previous signed transaction" }),
+  ).toBeVisible();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(
+    events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+  ).toHaveLength(1);
+  await expect(
+    page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
+  ).toHaveCount(0);
+});
+
+test.describe("touchscreen navigation", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`390px ${theme} native taps preserve search, cart and appearance journeys`, async ({
+      page,
+      request,
+    }) => {
+      await prepare(page, "buyer", theme, 390);
+      await open(page, "/");
+      expect(
+        await page.evaluate(() => navigator.maxTouchPoints),
+      ).toBeGreaterThan(0);
+      const header = page.locator("header");
+      await header.getByRole("button", { name: "Search", exact: true }).tap();
+      const search = page.getByTestId("site-search");
+      const input = search.getByRole("combobox");
+      await expect(input).toBeFocused();
+      await input.fill("Alpha");
+      await search.getByRole("option", { name: /Alpha/ }).tap();
+      await expect(page).toHaveURL(new RegExp(`${asset}$`));
+      await expect(
+        page.getByRole("heading", { name: "Alpha", exact: true }),
+      ).toBeVisible();
+      await expect(search).toBeHidden();
+
+      const cartTrigger = header.getByRole("button", {
+        name: "Cart",
+        exact: true,
+      });
+      await cartTrigger.tap();
+      const cart = page.getByTestId("cart-drawer");
+      await expect(cart).toBeVisible();
+      await expect(cart.getByText(/Nothing here yet/)).toBeVisible();
+      await cart.getByRole("button", { name: "Close drawer", exact: true }).tap();
+      await expect(cart).toBeHidden();
+      await expect(cartTrigger).toBeFocused();
+
+      const menuTrigger = header.getByRole("button", {
+        name: "Menu",
+        exact: true,
+      });
+      await menuTrigger.tap();
+      const menu = page.getByTestId("site-menu");
+      const ambience = menu.getByRole("button", {
+        name: /Interactive ambience/,
+      });
+      const before = await ambience.getAttribute("aria-pressed");
+      await ambience.tap();
+      await expect(ambience).toHaveAttribute(
+        "aria-pressed",
+        before === "true" ? "false" : "true",
+      );
+      await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+      expect(
+        await menu.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+      ).toBe(true);
+      await menu.getByRole("button", { name: "Close drawer", exact: true }).tap();
+      await expect(menu).toBeHidden();
+      await expect(menuTrigger).toBeFocused();
+      await fits(page);
+      expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth + 1),
+      ).toBe(true);
+      const events = await (await request.get(`${api}/__qa/events`)).json();
+      expect(
+        events.filter((row: { kind: string }) => row.kind === "fake-submit"),
+      ).toHaveLength(0);
+    });
+  }
+});

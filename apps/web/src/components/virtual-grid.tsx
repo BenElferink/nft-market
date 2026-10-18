@@ -133,6 +133,7 @@ export function VirtualList<T>({
   empty,
   height = LIST_HEIGHT,
   onEndReached,
+  label,
 }: {
   items: T[];
   getKey: (item: T) => string;
@@ -141,6 +142,7 @@ export function VirtualList<T>({
   empty?: ReactNode;
   height?: string;
   onEndReached?: () => void;
+  label?: string;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- @tanstack/react-virtual
@@ -166,6 +168,9 @@ export function VirtualList<T>({
     <div
       ref={scrollerRef}
       data-testid="virtual-list"
+      role={label ? "region" : undefined}
+      aria-label={label}
+      tabIndex={label ? 0 : undefined}
       data-total={items.length}
       data-mounted={virtualRows.length}
       className="overflow-y-auto overflow-x-hidden [overflow-anchor:none]"

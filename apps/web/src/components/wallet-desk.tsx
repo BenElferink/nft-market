@@ -1,5 +1,9 @@
 "use client";
 
+import { Tag, PackageMinus, Pencil, ArrowRightLeft, ShoppingBag, HandCoins } from "lucide-react";
+
+import { Tabs, TabPanel } from "@/components/ui/tabs";
+
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -177,24 +181,12 @@ export function WalletDesk({
       <p className="break-all font-mono text-xs text-muted" title={address}>
         {address}
       </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="seg">
-          <button
-            type="button"
-            data-active={tab === "listed"}
-            onClick={() => setTab("listed")}
-          >
-            Listed {compactNumber(inventory.listed.length)}
-          </button>
-          <button
-            type="button"
-            data-active={tab === "unlisted"}
-            onClick={() => setTab("unlisted")}
-          >
-            Unlisted {compactNumber(inventory.unlisted.length)}
-          </button>
-        </div>
-      </div>
+      <Tabs id="wallet-inventory" label="Wallet inventory" value={tab} onChange={setTab} className="seg" options={[
+        { value: "listed", label: `Listed ${compactNumber(inventory.listed.length)}` },
+        { value: "unlisted", label: `Unlisted ${compactNumber(inventory.unlisted.length)}` },
+      ]} />
+      {(["listed", "unlisted"] as const).map((panel) => <TabPanel key={panel} id="wallet-inventory" value={panel} selectedValue={tab}>
+      {panel === tab ? <>
       {networkError ? <p className="text-sm text-danger">{networkError}</p> : null}
       {lookup === "no-indexer" || lookup === "chain-soon" ? (
         tab === "unlisted" ? (
@@ -229,6 +221,8 @@ export function WalletDesk({
           />
         )}
       />
+      </> : null}
+      </TabPanel>)}
     </div>
   );
 }
@@ -384,7 +378,7 @@ function WalletAsset({
                 );
               }}
             >
-              List
+              <Tag className="size-3.5 shrink-0" aria-hidden="true" />List
             </button>
           ) : null}
           {canUnlist && listing ? (
@@ -393,7 +387,7 @@ function WalletAsset({
               className="btn-ghost px-2.5 py-1 text-xs"
               onClick={() => setPending(unlistIntent([listing]))}
             >
-              Unlist
+              <PackageMinus className="size-3.5 shrink-0" aria-hidden="true" />Unlist
             </button>
           ) : null}
           {canUpdatePrice && listing ? (
@@ -408,7 +402,7 @@ function WalletAsset({
                 );
               }}
             >
-              Update price
+              <Pencil className="size-3.5 shrink-0" aria-hidden="true" />Update price
             </button>
           ) : null}
           {canMigrate && listing ? (
@@ -418,7 +412,7 @@ function WalletAsset({
               title={migrateHint(listing.venue)}
               onClick={() => setPending(migrateIntent(listing))}
             >
-              Migrate to Aggro
+              <ArrowRightLeft className="size-3.5 shrink-0" aria-hidden="true" />Migrate to Aggro
             </button>
           ) : null}
           {canBuy && listing ? (
@@ -427,7 +421,7 @@ function WalletAsset({
                 href={assetHref}
                 className="btn-primary px-2.5 py-1 text-xs"
               >
-                Buy
+                <ShoppingBag className="size-3.5 shrink-0" aria-hidden="true" />Buy
               </Link>
               <AddToCart listing={listing} />
             </>
@@ -478,6 +472,7 @@ function WalletAsset({
                 );
               }}
             >
+              <HandCoins className="size-3.5 shrink-0" aria-hidden="true" />
               {session.isConnected ? "Offer" : "Connect to offer"}
             </button>
           ) : null}

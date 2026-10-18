@@ -2,6 +2,11 @@ import { ProTag } from "@/components/pro-tag";
 
 export { ProTag };
 
+/** Shared brand actions; text labels remain meaningful without their colors. */
+export function SiteActions({ className = "", showSuffix = true }: { className?: string; showSuffix?: boolean }) {
+  return <span className={className}><span className="text-up">Buy</span><span className="text-muted"> · </span><span className="text-down">Sell</span><span className="text-muted"> · </span><span className="text-accent">Offer</span>{showSuffix ? <span className="text-muted"> · only on Aggro</span> : null}</span>;
+}
+
 const CREST =
   "M16 5.9L23.7 22.4L22.15 24.15H9.85L8.3 22.4Z M16 11.2L19.15 18.5H12.85Z";
 const CREST_RIGHT = "M16 5.9L23.7 22.4L22.15 24.15H16Z M16 11.2L19.15 18.5H16Z";
@@ -54,7 +59,7 @@ export function AggroMark({
       />
       <path
         className={animated ? "aggro-mark-core" : undefined}
-        fill="#6d4aff"
+        fill="var(--accent)"
         fillOpacity="0.28"
         d="M16 13.85L17.4 15.7 16 17.55 14.6 15.7Z"
       />
@@ -70,27 +75,9 @@ export function Wordmark({ className = "" }: { className?: string }) {
         <span className="text-[17px] font-semibold tracking-[-0.04em]">
           Aggro
         </span>
+        {" "}
         <ProTag />
       </span>
-    </span>
-  );
-}
-
-export function SiteActions({
-  className = "",
-  showSuffix = true,
-}: {
-  className?: string;
-  showSuffix?: boolean;
-}) {
-  return (
-    <span className={className}>
-      <span className="text-up">Buy</span>
-      <span className="text-muted"> • </span>
-      <span className="text-down">Sell</span>
-      <span className="text-muted"> • </span>
-      <span className="text-accent">Offer</span>
-      {showSuffix ? <span className="text-muted"> • only on Aggro</span> : null}
     </span>
   );
 }

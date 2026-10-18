@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useRef, useState } from "react";
+import { PointerActionFocus } from "@/components/ui/pointer-action-focus";
 import { Drawer } from "./drawer";
 
 afterEach(cleanup);
@@ -81,4 +83,67 @@ describe("Drawer", () => {
     );
     expect(screen.getByTestId("feed-child").parentElement).toHaveClass("flex-1", "overflow-hidden");
   });
+});
+
+function ControlledDrawers({ explicit = false, nested = false }: { explicit?: boolean; nested?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [childOpen, setChildOpen] = useState(false);
+  const alternate = useRef<HTMLButtonElement>(null);
+  return <>
+    <button type="button" onClick={() => setOpen(true)}>Open parent</button>
+    <button type="button" ref={alternate}>Return here</button>
+    <Drawer open={open} onClose={() => setOpen(false)} title="Parent" testId="parent" returnFocusRef={explicit ? alternate : undefined}>
+      {nested ? <button type="button" onClick={() => setChildOpen(true)}>Open child</button> : "Parent content"}
+      <Drawer open={childOpen} onClose={() => setChildOpen(false)} title="Child" testId="child">Child content</Drawer>
+    </Drawer>
+  </>;
+}
+
+it("restores the focused launcher for a controlled drawer without Dialog.Trigger", async () => {
+  render(<ControlledDrawers />);
+  const launcher = screen.getByRole("button", { name: "Open parent" });
+  launcher.focus();
+  fireEvent.click(launcher);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(launcher).toHaveFocus());
+});
+
+it("prefers an explicit return target over the launcher", async () => {
+  render(<ControlledDrawers explicit />);
+  const launcher = screen.getByRole("button", { name: "Open parent" });
+  launcher.focus();
+  fireEvent.click(launcher);
+  fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Return here" })).toHaveFocus());
+});
+
+it("restores nested drawer focus inside the parent before returning to the page", async () => {
+  render(<ControlledDrawers nested />);
+  const launcher = screen.getByRole("button", { name: "Open parent" });
+  launcher.focus();
+  fireEvent.click(launcher);
+  const childLauncher = screen.getByRole("button", { name: "Open child" });
+  childLauncher.focus();
+  fireEvent.click(childLauncher);
+  fireEvent.click(within(screen.getByTestId("child")).getByRole("button", { name: "Close drawer" }));
+  await waitFor(() => expect(childLauncher).toHaveFocus());
+  expect(screen.getByTestId("parent")).toBeInTheDocument();
+  fireEvent.click(within(screen.getByTestId("parent")).getByRole("button", { name: "Close drawer" }));
+  await waitFor(() => expect(launcher).toHaveFocus());
+});
+
+
+it("restores Safari pointer-invoked drawers without requiring native button focus", async () => {
+  render(<><PointerActionFocus /><ControlledDrawers nested /></>);
+  const launcher = screen.getByRole("button", { name: "Open parent" });
+  expect(launcher).not.toHaveFocus();
+  fireEvent.click(launcher, { button: 0, detail: 1 });
+  const childLauncher = screen.getByRole("button", { name: "Open child" });
+  fireEvent.click(childLauncher, { button: 0, detail: 1 });
+  fireEvent.click(within(screen.getByTestId("child")).getByRole("button", { name: "Close drawer" }), { button: 0, detail: 1 });
+  await waitFor(() => expect(childLauncher).toHaveFocus());
+  fireEvent.click(within(screen.getByTestId("parent")).getByRole("button", { name: "Close drawer" }), { button: 0, detail: 1 });
+  await waitFor(() => expect(launcher).toHaveFocus());
 });

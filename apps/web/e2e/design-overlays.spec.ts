@@ -1,19 +1,40 @@
 import { test, expect } from "@playwright/test";
-import { UNIT_ALPHA, assetPath, collectionPath, openDesign } from "./design-lock";
+import {
+  UNIT_ALPHA,
+  assetPath,
+  collectionPath,
+  openDesign,
+} from "./design-lock";
 
 test.describe("overlays", () => {
-  test("connect drawer targets Cardano and disables reserved UTXO chains", async ({ page }) => {
+  test("connect drawer targets Cardano and disables reserved UTXO chains", async ({
+    page,
+  }) => {
     await openDesign(page, "/");
-    await page.getByRole("button", { name: /^connect$/i }).click();
+    await page
+      .locator("header")
+      .getByTestId("wallet-button")
+      .filter({ visible: true })
+      .click();
     const modal = page.getByTestId("wallet-modal");
     await expect(modal).toBeVisible();
     const box = await modal.boundingBox();
     expect(box?.width).toBeGreaterThan(240);
     await expect(page.getByTestId("wallet-chain-picker")).toHaveClass(/seg/);
-    await expect(page.getByTestId("wallet-chain-picker").getByRole("radio", { name: "All" })).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId("wallet-chain-picker")
+        .getByRole("radio", { name: "All" }),
+    ).toHaveCount(0);
     await expect(page.getByTestId("wallet-chain-cardano")).toBeVisible();
-    await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute("data-active", "true");
+    await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(page.getByTestId("wallet-chain-cardano")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
     await expect(page.getByTestId("wallet-chain-midnight")).toBeDisabled();
     await expect(page.getByTestId("wallet-chain-midnight")).toBeDisabled();
     await expect(page.getByTestId("wallet-native-needed")).toHaveCount(0);
@@ -22,7 +43,10 @@ test.describe("overlays", () => {
 
   test("empty cart drawer copy sits in a 28rem panel", async ({ page }) => {
     await openDesign(page, "/");
-    await page.locator("header").getByRole("button", { name: /^cart$/i }).click();
+    await page
+      .locator("header")
+      .getByRole("button", { name: /^cart$/i })
+      .click();
     const drawer = page.getByTestId("cart-drawer");
     await expect(drawer).toBeVisible();
     await expect(drawer).toHaveCSS("position", "fixed");
@@ -48,12 +72,16 @@ test.describe("overlays", () => {
     await expect(drawer.getByTestId("event-ago").first()).toBeVisible();
   });
 
-  test("search results float under the field and close on outside click", async ({ page }) => {
+  test("search results float under the field and close on outside click", async ({
+    page,
+  }) => {
     await openDesign(page, "/");
     const field = page.getByTestId("global-search");
     await field.fill("zzzz-no-hit");
     const results = page.getByTestId("global-search-results");
-    await expect(results).toContainText("No matches.");
+    await expect(results).toContainText(
+      "No matches. Try a collection name or asset ID.",
+    );
     const fieldBox = await field.boundingBox();
     const resultsBox = await results.boundingBox();
     expect(fieldBox && resultsBox).toBeTruthy();
@@ -63,14 +91,19 @@ test.describe("overlays", () => {
     await expect(results).toHaveCount(0);
   });
 
-  test("toasts pin to the top right and do not open the cart", async ({ page }) => {
+  test("toasts pin to the top right and do not open the cart", async ({
+    page,
+  }) => {
     await openDesign(page, "/");
+    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
     await page
-      .getByTestId("listing-card")
+      .getByTestId("market-listing-row")
       .filter({ hasText: "Alpha" })
       .getByRole("button", { name: /add to cart/i })
       .click();
-    const toast = page.getByTestId("toast").filter({ hasText: /added alpha to cart/i });
+    const toast = page
+      .getByTestId("toast")
+      .filter({ hasText: /added alpha to cart/i });
     await expect(toast).toBeVisible();
     await expect(toast).toHaveAttribute("data-tone", "ok");
     await expect(toast).toHaveClass(/toast-card/);
@@ -84,20 +117,36 @@ test.describe("overlays", () => {
     await expect(page.getByTestId("cart-drawer")).toHaveCount(0);
   });
 
-  test("buy confirm drawer lists seller then royalties then Aggro", async ({ page }) => {
+  test("buy confirm drawer lists seller then royalties then Aggro", async ({
+    page,
+  }) => {
     await openDesign(page, assetPath(UNIT_ALPHA));
-    await page.getByTestId("listing-actions").getByRole("button", { name: "Buy" }).click();
+    await page
+      .getByTestId("listing-actions")
+      .getByRole("button", { name: "Buy" })
+      .click();
     const drawer = page.getByTestId("tx-confirm-drawer");
     await expect(drawer).toBeVisible();
     const text = (await page.getByTestId("fee-breakdown").textContent()) ?? "";
-    expect(text.indexOf("Seller")).toBeLessThan(text.indexOf("Collection royalties"));
-    expect(text.indexOf("Collection royalties")).toBeLessThan(text.indexOf("Aggro service fee"));
-    await expect(page.getByTestId("tx-breakdown-total").getByTestId("usd-hint")).toBeVisible();
-    await page.getByTestId("tx-confirm-drawer").getByRole("button", { name: "Close" }).click();
+    expect(text.indexOf("Seller")).toBeLessThan(
+      text.indexOf("Collection royalties"),
+    );
+    expect(text.indexOf("Collection royalties")).toBeLessThan(
+      text.indexOf("Aggro service fee"),
+    );
+    await expect(
+      page.getByTestId("tx-breakdown-total").getByTestId("usd-hint"),
+    ).toBeVisible();
+    await page
+      .getByTestId("tx-confirm-drawer")
+      .getByRole("button", { name: "Close" })
+      .click();
     await expect(drawer).toHaveCount(0);
   });
 
-  test("collection filters and settings stack as drawers over the desk", async ({ page }) => {
+  test("collection filters and settings stack as drawers over the desk", async ({
+    page,
+  }) => {
     await openDesign(page, collectionPath("a".repeat(56)));
     await page.getByTestId("asset-filters-open").click();
     const filters = page.getByTestId("asset-filters-drawer");
@@ -116,7 +165,9 @@ test.describe("overlays", () => {
     );
   });
 
-  test("header search hit titles truncate instead of expanding the menu", async ({ page }) => {
+  test("header search hit titles truncate instead of expanding the menu", async ({
+    page,
+  }) => {
     await openDesign(page, "/");
     await page.getByTestId("global-search").fill("Aggro Heroes");
     const results = page.getByTestId("global-search-results");

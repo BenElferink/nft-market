@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect } from "react";
+import { Activity } from "lucide-react";
+import { useEffect, type RefObject } from "react";
 import { usePathname } from "next/navigation";
 import { ActivityFeed } from "@/components/activity-feed";
 import { Drawer } from "@/components/drawer";
 import { useCatalogView } from "@/lib/catalog-view";
 
 export function ActivityDrawer() {
-  const { activityOpen, closeActivity, events } = useCatalogView();
+  const { activityOpen, closeActivity, activityReturnFocusRef, events } = useCatalogView();
   const pathname = usePathname();
   useEffect(() => {
     closeActivity();
@@ -16,6 +17,7 @@ export function ActivityDrawer() {
     <Drawer
       open={activityOpen}
       onClose={closeActivity}
+      returnFocusRef={activityReturnFocusRef}
       title="Activity"
       testId="activity-drawer"
       wide
@@ -35,10 +37,12 @@ export function ActivityToggle({
   className,
   children = "Activity",
   onClick,
+  returnFocusRef,
 }: {
   className?: string;
   children?: string;
   onClick?: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const { activityOpen, toggleActivity } = useCatalogView();
   return (
@@ -46,12 +50,14 @@ export function ActivityToggle({
       type="button"
       data-testid="activity-toggle"
       aria-expanded={activityOpen}
-      className={className}
-      onClick={() => {
-        toggleActivity();
+      aria-haspopup="dialog"
+      className={`inline-flex items-center gap-2 ${className ?? ""}`}
+      onClick={(event) => {
+        toggleActivity(returnFocusRef?.current ?? event.currentTarget);
         onClick?.();
       }}
     >
+      <Activity className="size-4 shrink-0" aria-hidden="true" />
       {children}
     </button>
   );

@@ -25,7 +25,7 @@ function listing(seller: string, chain: Listing["chain"] = "cardano"): Listing {
   };
 }
 
-function renderDesk(address: string | null, seller: string, chain: Listing["chain"] = "cardano") {
+function renderDesk(address: string | null, seller: string, chain: Listing["chain"] = "cardano", failFirst = false) {
   if (address) {
     const book = toggleFavorite({}, address, { chain: chain ?? "cardano", unit }, 1);
     window.localStorage.setItem("aggro-favorites", JSON.stringify(book));
@@ -34,6 +34,7 @@ function renderDesk(address: string | null, seller: string, chain: Listing["chai
     "fetch",
     vi.fn(async () => new Response(JSON.stringify({ listings: [listing(seller, chain)], collections: [] }), { headers: { "content-type": "application/json" } })),
   );
+  if (failFirst) vi.mocked(fetch).mockRejectedValueOnce(new Error("API unavailable"));
   return render(
     <ToastProvider>
       <CartProvider>
@@ -74,6 +75,14 @@ describe("FavoritesDesk", () => {
     );
     expect(screen.getByText("No favorites yet. Open an asset and tap the heart.")).toBeInTheDocument();
     expect(screen.queryByText("Loading favorites…")).not.toBeInTheDocument();
+  });
+
+  it("recovers a failed favorites request without reconnecting", async () => {
+    renderDesk("addr_buyer", "addr_seller", "cardano", true);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load favorites.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Spoopy")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows buy and cart when the wallet can purchase the listing", async () => {

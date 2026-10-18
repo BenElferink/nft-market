@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { Heart, Wallet, RefreshCw } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { publicAPI } from "@/lib/public-api";
 import { useEffect, useState } from "react";
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
@@ -30,6 +33,7 @@ export function FavoritesDesk() {
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [payload, setPayload] = useState<FavoritesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const [pending, setPending] = useState<Listing | null>(null);
   const requestKey = items.map((item) => `${item.chain}:${item.unit}`).join("|");
 
@@ -52,7 +56,7 @@ export function FavoritesDesk() {
     return () => {
       cancelled = true;
     };
-  }, [session.isConnected, items, requestKey]);
+  }, [session.isConnected, items, requestKey, retry]);
 
   const ready = session.isConnected && items.length > 0 && loadedKey === requestKey;
   const listings = ready ? (payload?.listings ?? []) : null;
@@ -74,34 +78,31 @@ export function FavoritesDesk() {
       <PageIntro kicker="Wallet" title="Favorites">
         Assets this wallet has marked with a heart.
       </PageIntro>
-      {session.isConnected ? null : (
-        <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>
-          Connect
-        </button>
-      )}
-      {session.isConnected && error ? <p className="text-sm text-danger">{error}</p> : null}
-      {ready && !error && cards.length > 0 && cards.length < items.length ? <p role="status" className="text-sm text-muted">Some saved favorites could not be resolved. Try again shortly.</p> : null}
-      {session.isConnected && !error ? (
-        cards.length === 0 ? (
-          <p className="text-sm text-muted">
-            {items.length === 0
-              ? "No favorites yet. Open an asset and tap the heart."
-              : listings == null
-                ? "Loading favorites…"
-                : "Saved favorites could not be resolved. Try again shortly."}
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="favorites-grid">
-            {cards.map((listing) => (
-              <ListingCard
-                key={`${listing.chain ?? "cardano"}:${listing.asset.unit}`}
-                listing={listing}
-                onBuy={setPending}
-              />
-            ))}
-          </div>
-        )
-      ) : null}
+      {!session.isConnected ? (
+        <EmptyState icon={<Wallet className="h-5 w-5" />} title="Keep your next find close" action={
+          <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>Connect</button>
+        }>
+          Connect your wallet to open its saved favorites.
+        </EmptyState>
+      ) : ready && error ? (
+        <div role="alert">
+          <EmptyState icon={<Heart className="h-5 w-5" />} title="Favorites are unavailable" action={
+            <button type="button" className="btn-ghost inline-flex items-center gap-2 px-4 py-2 text-sm" onClick={() => { setError(null); setLoadedKey(null); setRetry(value => value + 1); }}>
+              <RefreshCw aria-hidden="true" className="h-4 w-4" />Try again
+            </button>
+          }>{error}</EmptyState>
+        </div>
+      ) : cards.length === 0 ? (
+        items.length > 0 && listings == null ? <p role="status" className="text-sm text-muted">Loading favorites…</p> :
+        <EmptyState icon={<Heart className="h-5 w-5" />} title={items.length === 0 ? "Start your shortlist" : "No available favorites"} action={
+          <Link href="/collections" className="btn-ghost px-4 py-2 text-sm">Explore collections</Link>
+        }>{items.length === 0 ? "No favorites yet. Open an asset and tap the heart." : "Saved favorites could not be resolved. Try again shortly."}</EmptyState>
+      ) : <>
+        {ready && cards.length < items.length ? <p role="status" className="text-sm text-muted">Some saved favorites could not be resolved. Try again shortly.</p> : null}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="favorites-grid">
+          {cards.map((listing) => <ListingCard key={`${listing.chain ?? "cardano"}:${listing.asset.unit}`} listing={listing} onBuy={setPending} />)}
+        </div>
+      </>}
       <TxConfirmDrawer
         open={pending !== null}
         onClose={() => setPending(null)}

@@ -1,0 +1,11 @@
+{
+  "extends": "../../apps/web/tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": [
+    "../../apps/web/e2e/fixtures/mock-wallet.tsx",
+    "../../apps/web/e2e/fixtures/mock-trading.tsx",
+    "../../apps/web/e2e/storefront-experience.spec.ts",
+    "../../playwright.storefront-qa.config.ts"
+  ],
+  "exclude": ["../../node_modules"]
+}

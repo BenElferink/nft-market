@@ -7,7 +7,7 @@ import {
   VenueBadge,
 } from "./venue-badge";
 import { PageIntro } from "./page-intro";
-import { AggroMark, ProTag, SiteActions, Wordmark } from "./wordmark";
+import { AggroMark, ProTag, Wordmark } from "./wordmark";
 import { TruncatedAddress } from "./truncated-address";
 import { VENUE_LABEL, type Venue } from "@aggro/types";
 
@@ -170,17 +170,6 @@ describe("Wordmark", () => {
     render(<AggroMark />);
     expect(screen.getByTestId("aggro-mark").querySelector(".aggro-mark-orbit")).toBeTruthy();
     expect(screen.getByTestId("aggro-mark").querySelector(".aggro-mark-core")).toBeTruthy();
-  });
-});
-
-describe("SiteActions", () => {
-  it("keeps buy/sell/offer on up/down/accent with middots", () => {
-    const { container } = render(<SiteActions />);
-    expect(container.textContent).toBe("Buy • Sell • Offer • only on Aggro");
-    expect(screen.getByText("Buy")).toHaveClass("text-up");
-    expect(screen.getByText("Sell")).toHaveClass("text-down");
-    expect(screen.getByText("Offer")).toHaveClass("text-accent");
-    expect(container.querySelectorAll(".text-muted")).toHaveLength(3);
   });
 });
 

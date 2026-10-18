@@ -106,3 +106,25 @@ describe("WalletIcon", () => {
     expect(container.querySelector("svg")).toBeInTheDocument();
   });
 });
+
+it("opens the wallet menu from the keyboard, navigates and returns focus on Escape", () => {
+  render(<MockWalletSession address="addr_test1qz0" chain="cardano"><WalletButton compact /></MockWalletSession>);
+  const trigger = screen.getByTestId("wallet-button");
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const inventory = screen.getByRole("menuitem", { name: "Inventory" });
+  expect(inventory).toHaveFocus();
+  expect(screen.getByRole("menu").id).toBe(trigger.getAttribute("aria-controls"));
+  fireEvent.keyDown(inventory, { key: "End" });
+  const disconnect = screen.getByRole("menuitem", { name: "Disconnect" });
+  expect(disconnect).toHaveFocus();
+  fireEvent.keyDown(disconnect, { key: "ArrowDown" });
+  expect(inventory).toHaveFocus();
+  fireEvent.keyDown(inventory, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.keyDown(trigger, { key: "ArrowUp" });
+  expect(screen.getByRole("menuitem", { name: "Disconnect" })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "Disconnect" }), { key: "Tab" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});

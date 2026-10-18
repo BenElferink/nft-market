@@ -1,100 +1,40 @@
-import {
-  loadLatestMintImages,
-  loadShellCatalog,
-} from "@/lib/catalog-loaders";
-import { compactNumber, formatAda } from "@aggro/tx";
-import { SITE_HEADLINE } from "@aggro/types";
-import { HeroIntro } from "@/components/hero-intro";
-import { HeroBand } from "@/components/hero-band";
-import { HeroVenueBanner } from "@/components/hero-venue-banner";
-import { TopCollectionsDesk } from "@/components/top-collections-desk";
-import { HomeLiveListings } from "@/components/home-live-listings";
+import { UnavailableState } from "@/components/ui/unavailable-state";
+import { loadCollections, loadLatestMintImages, loadShellCatalog } from "@/lib/catalog-loaders";
+import { HomeMarket } from "@/components/home-market";
+import { HomeActivityFeeds } from "@/components/home-activity-feeds";
 import { HomePageFeeds } from "@/components/home-page-feeds";
-import { TopSoldDesk } from "@/components/top-sold-desk";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const catalog = await loadShellCatalog();
-  if (catalog.loadError) return <div role="alert" className="glass rounded-2xl p-6 text-danger">The market could not be loaded. Refresh and try again.</div>;
-  const collections = catalog.collections;
-  const windows = catalog.topSold ?? { 1: [], 7: [], 30: [], 90: [] };
+  if (catalog.loadError) return <UnavailableState title="The market could not be loaded" />;
+  let collections = catalog.collections;
+  let catalogUnavailable = false;
+  // The compact home payload can omit catalog rows even when collections exist.
+  // Fetch one existing catalog page only when the home rows cannot supply fallback.
+  if (collections.length === 0 && catalog.collectionCount !== 0) {
+    try { collections = await loadCollections(10, { sort: "volume", dir: "desc" }); }
+    catch { catalogUnavailable = true; }
+  }
   const collectionWindows = catalog.topCollections ?? { 1: [], 7: [], 30: [], 90: [] };
-  const offerTvlLovelace =
-    catalog.offerTvlLovelace ?? "0";
-  const volume24hLovelace =
-    catalog.volume24hLovelace ?? "0";
+  // Keep provider lookups scoped to ranked art. Catalog fallback reuses available
+  // collection artwork or NftMedia stock artwork when no image is known.
+  const mintImages = await loadLatestMintImages([
+    ...Object.values(collectionWindows).flatMap(rows => rows.map(row => row.collection)),
+  ]);
 
-  const mintImages = await loadLatestMintImages(
-    Object.values(collectionWindows).flatMap((rows) =>
-      rows.map((row) => row.collection),
-    ),
-  );
-
-  const listingCount = catalog.listingCount ?? catalog.listings.length;
-  const collectionCount = catalog.collectionCount ?? collections.length;
+  // This dynamic server route serializes one time boundary for consistent hydration.
+  // eslint-disable-next-line react-hooks/purity
+  const asOf = Date.now();
 
   return (
-    <div className="space-y-8">
-      <HeroBand>
-        <HeroIntro headline={SITE_HEADLINE} />
-
-        <HeroVenueBanner />
-
-        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <div className="home-stat rounded-xl border px-3 py-2">
-            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              24h volume
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular">
-              {formatAda(volume24hLovelace)}
-            </dd>
-          </div>
-          <div
-            className="home-stat rounded-xl border px-3 py-2"
-          >
-            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Offer TVL
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular">
-              {formatAda(offerTvlLovelace)}
-            </dd>
-          </div>
-          <div className="home-stat rounded-xl border px-3 py-2">
-            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Listings
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular">
-              {compactNumber(listingCount)}
-            </dd>
-          </div>
-          <div
-            className="home-stat rounded-xl border px-3 py-2"
-          >
-            <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Collections
-            </dt>
-            <dd className="mt-0.5 text-sm font-semibold tabular">
-              {compactNumber(collectionCount)}
-            </dd>
-          </div>
-        </dl>
-      </HeroBand>
-
+    <div className="space-y-5">
       <HomePageFeeds>
-        <TopSoldDesk windows={windows} />
-
-        <TopCollectionsDesk
-          windows={collectionWindows}
-          mintImages={mintImages}
-          defaultView="list"
-          showAllLink
-          testId="collection-discovery"
-          filterTestIdPrefix="home-collections"
-          listTestId="home-collections-list"
-        />
-
-        <HomeLiveListings />
+        <HomeMarket salesWindows={catalog.topSold ?? { 1: [], 7: [], 30: [], 90: [] }} windows={collectionWindows} collections={collections} mintImages={mintImages} catalogUnavailable={catalogUnavailable}
+          stats={{ volume24hLovelace: catalog.volume24hLovelace ?? null, offerTvlLovelace: catalog.offerTvlLovelace ?? null,
+            listingCount: catalog.listingCount ?? null, collectionCount: catalog.collectionCount ?? null }} />
+        <HomeActivityFeeds sales={catalog.sales} asOf={asOf} />
       </HomePageFeeds>
     </div>
   );

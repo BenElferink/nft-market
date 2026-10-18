@@ -94,7 +94,7 @@ describe("CollectionQuotes", () => {
       />,
     );
     const quotes = screen.getByTestId("collection-quotes");
-    expect(quotes).toHaveClass("justify-between");
+    expect(quotes).toHaveClass("grid", "grid-cols-2");
     const assets = quotes.querySelector("[data-quote=assets]") as HTMLElement;
     expect(assets.querySelectorAll("p")).toHaveLength(2);
     expect(assets).toHaveTextContent("3");

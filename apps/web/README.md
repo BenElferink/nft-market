@@ -9,8 +9,16 @@ Holder savings require a verified stake identity, including when a linked enterp
 Registry operations are available at `/operator/registry`; collection settings use owner-signed CMS proofs. Aggro trading is unavailable until the immutable mainnet release is initialized. Foreign venue spending stays disabled.
 
 From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
+`pnpm test:e2e` starts the local Next.js development server by default;
+`PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` builds with webpack and
+runs the same fixture browser suite against `next start`, as CI does.
 
 NFT images use native browser loading through the public API. The API tries
-private Pinata first, then public Pinata; final failures show local stock artwork. See [media delivery](../../docs/media-delivery.md) for behavior and
-verification. The Gateway Key is configured only in the backend; the storefront
-still needs only its API URL and network.
+private Pinata first, then public Pinata; final failures show local stock artwork.
+See [media delivery](../../docs/media-delivery.md) for behavior and verification.
+The Gateway Key is configured only in the backend; the storefront still needs
+only its API URL and network.
+
+See [storefront design and interaction](../../docs/storefront-design.md) for shared
+visual tokens, keyboard controls, reduced-motion behavior, and the isolated local
+UI QA harness.
