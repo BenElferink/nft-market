@@ -19,15 +19,13 @@ import (
 	"unicode/utf8"
 )
 
-const ipfsUpstream = "https://moccasin-impressive-constrictor-229.mypinata.cloud/ipfs/"
 const publicIPFSUpstream = "https://gateway.pinata.cloud/ipfs/"
 const maxIPFSBytes int64 = 64 << 20
 const ipfsSandbox = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src https: data: blob:; media-src https: blob:; font-src https: data:; connect-src https:; object-src 'none'; base-uri 'none'; form-action 'none'"
 
-// IPFSProxy tries the fixed private gateway, then the fixed public gateway.
+// IPFSProxy streams from the fixed public gateway without provider credentials.
 // Client credentials, hosts, cookies and upstream errors never cross this boundary.
 type IPFSProxy struct {
-	Token     string
 	Transport http.RoundTripper
 	active    atomic.Int32
 	slotsOnce sync.Once
@@ -229,29 +227,7 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		content += "?" + r.URL.RawQuery
 	}
-	var response *http.Response
-	var first []byte
-	var mediaType, contentRange string
-	var cancel context.CancelFunc
-	var err error
-	type attempt struct {
-		base, token string
-		timeout     time.Duration
-	}
-	attempts := []attempt{}
-	if p.Token != "" {
-		attempts = append(attempts, attempt{ipfsUpstream, p.Token, 8 * time.Second})
-	}
-	attempts = append(attempts, attempt{publicIPFSUpstream, "", 15 * time.Second})
-	for _, attempt := range attempts {
-		response, first, mediaType, contentRange, cancel, err = p.prepare(r, requested, attempt.base+content, attempt.token, attempt.timeout)
-		if err == nil {
-			break
-		}
-		if r.Context().Err() != nil {
-			break
-		}
-	}
+	response, first, mediaType, contentRange, cancel, err := p.prepare(r, requested, content, 15*time.Second)
 	if err != nil {
 		ipfsError(w, r, 502)
 		return
@@ -271,7 +247,7 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if response.Header.Get("Accept-Ranges") == "bytes" {
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
-	if etag := response.Header.Get("ETag"); validIPFSETag(etag) && (p.Token == "" || !strings.Contains(etag, p.Token)) {
+	if etag := response.Header.Get("ETag"); validIPFSETag(etag) {
 		w.Header().Set("ETag", etag)
 	}
 	w.WriteHeader(response.StatusCode)
@@ -300,9 +276,8 @@ func (p *IPFSProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// prepare never commits client headers. Failed attempts close their body and
-// context before sequential fallback; only the dedicated request gets a key.
-func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, target, token string, timeout time.Duration) (response *http.Response, first []byte, mediaType, contentRange string, cancel context.CancelFunc, err error) {
+// prepare never commits client headers. Failures close the body and context.
+func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, content string, timeout time.Duration) (response *http.Response, first []byte, mediaType, contentRange string, cancel context.CancelFunc, err error) {
 	ctx, stop := context.WithTimeout(r.Context(), timeout)
 	cancel = stop
 	defer func() {
@@ -313,13 +288,10 @@ func (p *IPFSProxy) prepare(r *http.Request, requested ipfsRange, target, token 
 			stop()
 		}
 	}()
-	upstream, e := http.NewRequestWithContext(ctx, r.Method, target, nil)
+	upstream, e := http.NewRequestWithContext(ctx, r.Method, publicIPFSUpstream+content, nil)
 	if e != nil {
 		err = e
 		return
-	}
-	if token != "" {
-		upstream.Header.Set("x-pinata-gateway-token", token)
 	}
 	upstream.Header.Set("Accept-Encoding", "identity")
 	if value := r.Header.Get("Range"); value != "" {

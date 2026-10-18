@@ -13,11 +13,10 @@ From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm te
 `PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` builds with webpack and
 runs the same fixture browser suite against `next start`, as CI does.
 
-NFT images use native browser loading through the public API. The API tries
-private Pinata first, then public Pinata; final failures show local stock artwork.
+NFT images use native browser loading through the public API. The API uses
+public Pinata only, without credentials; final failures show local stock artwork.
 See [media delivery](../../docs/media-delivery.md) for behavior and verification.
-The Gateway Key is configured only in the backend; the storefront still needs
-only its API URL and network.
+The storefront needs only its API URL and network.
 
 See [storefront design and interaction](../../docs/storefront-design.md) for shared
 visual tokens, keyboard controls, reduced-motion behavior, and the isolated local

@@ -18,6 +18,9 @@ func TestIPFSRouteAdmissionAndHEAD(t *testing.T) {
 	calls := 0
 	s := Server{Config: config.Config{AllowedOrigins: map[string]bool{"https://aggro.pro": true}}, IPFS: &media.IPFSProxy{Transport: ipfsAPITransport(func(r *http.Request) (*http.Response, error) {
 		calls++
+		if r.URL.Host != "gateway.pinata.cloud" || r.Header.Get("x-pinata-gateway-token") != "" {
+			t.Fatal("API did not use credential-free public gateway")
+		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/png"}}, ContentLength: 1, Body: io.NopCloser(strings.NewReader("x"))}, nil
 	})}}
 	handler := s.Handler()
