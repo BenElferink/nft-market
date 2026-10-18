@@ -665,7 +665,7 @@ def install_operators(a, profile, include_cnpg=False):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
-    parser.add_argument('--operator-resource-profile',default=str(operator_resources.BASELINE_PATH))
+    parser.add_argument('--operator-resource-profile',default=str(operator_resources.DEFAULT_PATH))
     parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')

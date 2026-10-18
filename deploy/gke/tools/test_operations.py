@@ -748,7 +748,8 @@ class OperatorResourceInstallTests(unittest.TestCase):
         import replay
         import operator_resources
         from test_operator_resources import barman_fixture, live_barman_fixture
-        baseline=operator_resources.load_profile()
+        baseline=operator_resources.load_profile(operator_resources.BASELINE_PATH)
+        production=operator_resources.load_profile()
         reviewed=copy.deepcopy(baseline)
         reviewed['name']='reviewed-profile'
         for i,component in enumerate(operator_resources.COMPONENTS,1):
@@ -757,7 +758,9 @@ class OperatorResourceInstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'reviewed profile.json'
             path.write_text(json.dumps(reviewed))
-            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),
+                                  (['--operator-resource-profile',str(operator_resources.BASELINE_PATH)],baseline),
+                                  ([],production)]:
                 self.read.return_value=live_barman_fixture(expected)
                 with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
                     self.invoke('deploy-operators',*args)

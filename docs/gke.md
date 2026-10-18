@@ -62,14 +62,21 @@ make deploy-infra ENV_FILE=deploy/gke/.env.local
 
 ## Operator resources and measured sizing
 
-Operator install and upgrade use `deploy/gke/operator-resources/baseline.json`
-unless `OPERATOR_RESOURCE_PROFILE` selects a reviewed replacement. The baseline
-explicitly preserves the observed Autopilot allocation for each of cert-manager's
-controller, cainjector and webhook, and the Barman Cloud operator: requests of
-`500m` CPU, `2Gi` memory and `1Gi` ephemeral storage, with an ephemeral-storage
-limit of `1Gi`. CPU and memory limits remain unset, matching the admitted
-baseline. This makes existing reservations reproducible; it does not establish
-measured peak requirements or savings. cert-manager's three component resource
+Operator install and upgrade default to `deploy/gke/operator-resources/production.json`
+in Make, the direct operations CLI and the profile loader. This managed profile
+requests `100m` CPU and `256Mi` memory for the Barman Cloud controller, preserving
+`250m` CPU and `512Mi` memory for each of cert-manager's controller, cainjector
+and webhook. Every component requests `1Gi` ephemeral storage with a matching
+limit; CPU and memory limits remain unset. The PostgreSQL Barman sidecar remains
+separately configured at `250m` CPU and `512Mi` memory, including its existing
+limits. A controller-only sizing rollout must not apply the ObjectStore or roll
+PostgreSQL.
+
+`OPERATOR_RESOURCE_PROFILE` (or `--operator-resource-profile` for the direct CLI)
+explicitly selects another profile. The frozen `baseline.json` retains `500m`
+CPU and `2Gi` memory for all four operators as an explicit rollback input.
+Profile values make reservations reproducible; they do not establish measured
+peak requirements or realized savings. cert-manager's three component resource
 settings persist in Helm values; Barman's Deployment resources are inserted into
 the pinned upstream manifest before it is applied.
 
@@ -250,7 +257,9 @@ cannot be below requests. A supplied ephemeral-storage limit must equal its
 request. Preserve the baseline file and create a separate
 reviewed profile with the evidence and headroom rationale recorded in Linear.
 Keep that selected profile available for every subsequent infrastructure upgrade;
-omitting the override restores the baseline. Parsing validates structure and
+omitting the override selects the checked-in production profile. Use upgrade
+tooling from a revision containing this profile and the matching defaults; older
+revisions can restore their older allocations. Parsing validates structure and
 quantities; only live admission establishes the cluster's resulting resources.
 
 Do not run the following rollout commands during an active scheduled watch.

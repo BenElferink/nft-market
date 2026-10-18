@@ -56,6 +56,15 @@ class MakefileTests(unittest.TestCase):
             self.assertEqual(argv[2], target)
             self.assertEqual(argv[argv.index('--operator-resource-profile') + 1], filename)
 
+    def test_operator_targets_default_to_persistent_production_resource_profile(self):
+        for target in ['deploy-infra', 'deploy-operators', 'operator-resource-report']:
+            with self.subTest(target=target):
+                result = subprocess.run(['make', '--no-print-directory', '--dry-run', target], cwd=ROOT,
+                                        text=True, capture_output=True, check=True)
+                argv = shlex.split(result.stdout.strip())
+                self.assertEqual(argv[argv.index('--operator-resource-profile') + 1],
+                                 'deploy/gke/operator-resources/production.json')
+
     def test_operator_lease_previous_snapshot_is_a_literal_path_argument(self):
         for filename in ["/tmp/operator's prior; snapshot.json", '/tmp/`printf injected`.json']:
             with self.subTest(filename=filename):

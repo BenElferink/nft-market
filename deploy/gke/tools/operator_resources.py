@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 BASELINE_PATH = Path(__file__).resolve().parents[1] / 'operator-resources/baseline.json'
+DEFAULT_PATH = Path(__file__).resolve().parents[1] / 'operator-resources/production.json'
 COMPONENTS = ('certManagerController', 'certManagerCainjector', 'certManagerWebhook', 'barmanCloud')
 RESOURCE_KEYS = {'cpu', 'memory', 'ephemeral-storage'}
 
@@ -74,7 +75,7 @@ def unique_object(pairs):
 
 
 def load_profile(path=None):
-    selected = BASELINE_PATH if path is None else Path(path)
+    selected = DEFAULT_PATH if path is None else Path(path)
     try:
         profile = json.loads(selected.read_text(), object_pairs_hook=unique_object)
     except (OSError, json.JSONDecodeError) as error:

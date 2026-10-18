@@ -19,7 +19,7 @@ DB_SIZE ?= 200Gi
 CONTRACT_RELEASE ?=
 REPLAY_ID ?=
 REPLAY_SLOT ?=
-OPERATOR_RESOURCE_PROFILE ?= deploy/gke/operator-resources/baseline.json
+OPERATOR_RESOURCE_PROFILE ?= deploy/gke/operator-resources/production.json
 OPERATOR_PREVIOUS_SNAPSHOT ?=
 PYTHON ?= python3
 

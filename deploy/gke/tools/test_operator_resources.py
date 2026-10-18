@@ -25,13 +25,34 @@ def live_barman_fixture(profile=None):
 
 class ResourceProfileTests(unittest.TestCase):
     def setUp(self):
-        self.baseline = profiles.load_profile()
+        self.baseline = profiles.load_profile(profiles.BASELINE_PATH)
 
-    def test_default_preserves_all_four_admitted_resources_without_cpu_memory_caps(self):
+    def test_explicit_baseline_preserves_all_four_original_admitted_resources_without_cpu_memory_caps(self):
         self.assertEqual(set(self.baseline['resources']), set(profiles.COMPONENTS))
         for resources in self.baseline['resources'].values():
             self.assertEqual(resources, {'requests': {'cpu': '500m', 'memory': '2Gi', 'ephemeral-storage': '1Gi'},
                                          'limits': {'ephemeral-storage': '1Gi'}})
+
+    def test_default_production_profile_preserves_cert_manager_and_reduces_only_barman_controller(self):
+        profile = profiles.load_profile()
+        self.assertEqual(profile, profiles.load_profile(profiles.DEFAULT_PATH))
+        self.assertEqual(profile['name'], 'production')
+        self.assertEqual(set(profile['resources']), set(profiles.COMPONENTS))
+        for component in profiles.COMPONENTS:
+            with self.subTest(component=component):
+                cpu, memory = ('100m', '256Mi') if component == 'barmanCloud' else ('250m', '512Mi')
+                self.assertEqual(profile['resources'][component], {
+                    'requests': {'cpu': cpu, 'memory': memory, 'ephemeral-storage': '1Gi'},
+                    'limits': {'ephemeral-storage': '1Gi'}})
+        values = profiles.helm_values(profile)
+        self.assertEqual(values['resources'], profile['resources']['certManagerController'])
+        self.assertEqual(values['cainjector']['resources'], profile['resources']['certManagerCainjector'])
+        self.assertEqual(values['webhook']['resources'], profile['resources']['certManagerWebhook'])
+        rendered = profiles.barman_manifest(barman_fixture(), profile)
+        self.assertEqual(rendered['items'][1]['spec']['template']['spec']['containers'][0]['resources'],
+                         profile['resources']['barmanCloud'])
+        self.assertEqual(profiles.barman_resource_patch(live_barman_fixture(self.baseline), profile)[-1]['value'],
+                         profile['resources']['barmanCloud'])
 
     def test_explicit_profile_changes_each_component_independently_and_is_not_mutated(self):
         profile = copy.deepcopy(self.baseline)
@@ -133,7 +154,7 @@ class ResourceProfileTests(unittest.TestCase):
                 profiles.parse_manifest(invalid)
 
     def test_barman_reconciliation_removes_caps_owned_by_other_managers(self):
-        deployment = live_barman_fixture()
+        deployment = live_barman_fixture(self.baseline)
         container = deployment['spec']['template']['spec']['containers'][0]
         container['resources']['limits'].update(cpu='1', memory='4Gi')
         container['env'] = [{'name': 'RETAIN', 'value': 'unchanged'}]
@@ -151,7 +172,7 @@ class ResourceProfileTests(unittest.TestCase):
         self.assertEqual(deployment, original)
 
     def test_barman_reconciliation_accepts_fresh_absent_resources_and_skips_exact_match(self):
-        deployment = live_barman_fixture()
+        deployment = live_barman_fixture(self.baseline)
         self.assertEqual(profiles.barman_resource_patch(deployment, self.baseline), [])
         del deployment['spec']['template']['spec']['containers'][0]['resources']
         patch = profiles.barman_resource_patch(deployment, self.baseline)

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "production",
+  "resources": {
+    "certManagerController": {
+      "requests": {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "certManagerCainjector": {
+      "requests": {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "certManagerWebhook": {
+      "requests": {"cpu": "250m", "memory": "512Mi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    },
+    "barmanCloud": {
+      "requests": {"cpu": "100m", "memory": "256Mi", "ephemeral-storage": "1Gi"},
+      "limits": {"ephemeral-storage": "1Gi"}
+    }
+  }
+}
