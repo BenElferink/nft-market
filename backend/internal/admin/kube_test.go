@@ -203,3 +203,85 @@ func TestPipelineProgressKeepsAcceptedAndCoveredSeparate(t *testing.T) {
 		t.Fatal("missing history became zero", data)
 	}
 }
+
+func TestKubernetesExporterDiscoveryOnlyTargetsCNPGInstances(t *testing.T) {
+	client := testKube(t, func(r *http.Request) string {
+		if r.URL.Path != "/api/v1/namespaces/postgres/pods" {
+			return `{"items":[]}`
+		}
+		return `{"items":[
+   {"metadata":{"name":"aggro-pg-1","namespace":"postgres","labels":{"cnpg.io/cluster":"aggro-pg","cnpg.io/podRole":"instance"},"ownerReferences":[{"kind":"Cluster","name":"aggro-pg","controller":true}]},"spec":{"containers":[{"name":"postgres","image":"postgres:16","ports":[{"name":"metrics","containerPort":9187}]}]},"status":{"phase":"Running","podIP":"10.80.0.2"}},
+   {"metadata":{"name":"aggro-pg-pooler-rw-abc","namespace":"postgres","labels":{"cnpg.io/cluster":"aggro-pg","cnpg.io/podRole":"pooler"},"ownerReferences":[{"kind":"ReplicaSet","name":"aggro-pg-pooler-rw","controller":true}]},"spec":{"containers":[{"name":"pgbouncer","image":"pgbouncer:1","ports":[{"name":"metrics","containerPort":9127}]}]},"status":{"phase":"Running","podIP":"10.80.0.3"}},
+   {"metadata":{"name":"missing-role","namespace":"postgres","labels":{"cnpg.io/cluster":"aggro-pg"}},"spec":{"containers":[{"name":"postgres"}]},"status":{"phase":"Running","podIP":"10.80.0.4"}},
+   {"metadata":{"name":"stopped-instance","namespace":"postgres","labels":{"cnpg.io/cluster":"aggro-pg","cnpg.io/podRole":"instance"}},"spec":{"containers":[{"name":"postgres"}]},"status":{"phase":"Failed","podIP":"10.80.0.5"}},
+   {"metadata":{"name":"invalid-ip-instance","namespace":"postgres","labels":{"cnpg.io/cluster":"aggro-pg","cnpg.io/podRole":"instance"}},"spec":{"containers":[{"name":"postgres"}]},"status":{"phase":"Running","podIP":"not-an-ip"}},
+   {"metadata":{"name":"missing-cluster","namespace":"postgres","labels":{"cnpg.io/podRole":"instance"}},"spec":{"containers":[{"name":"postgres"}]},"status":{"phase":"Running","podIP":"10.80.0.6"}}
+  ]}`
+	})
+	client.namespace = "postgres"
+	data, targets, _, _, err := collectKubernetesNamespace(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 || targets[0].pod != "postgres/aggro-pg-1" || targets[0].ip != "10.80.0.2" {
+		t.Fatalf("only running CNPG instances may become PostgreSQL exporter targets: %+v", targets)
+	}
+	if len(data.Pods) != 6 {
+		t.Fatalf("exporter selection changed pod inventory: %+v", data.Pods)
+	}
+	foundPooler := false
+	for _, pod := range data.Pods {
+		if pod.Name == "aggro-pg-pooler-rw-abc" {
+			foundPooler = pod.OwnerKind == "ReplicaSet" && pod.OwnerName == "aggro-pg-pooler-rw" && len(pod.Containers) == 1 && pod.Containers[0].Name == "pgbouncer"
+		}
+	}
+	if !foundPooler {
+		t.Fatal("pooler workload inventory or owner attribution was lost")
+	}
+	foundPoolerWorkload := false
+	for _, workload := range data.Workloads {
+		if workload.Kind == "ReplicaSet" && workload.Name == "aggro-pg-pooler-rw" && workload.Namespace == "postgres" && workload.Pods == 1 {
+			foundPoolerWorkload = true
+		}
+	}
+	if !foundPoolerWorkload {
+		t.Fatal("pooler was removed from the workload inventory")
+	}
+}
+
+func TestHistoryAggregateUsesOnlyActivePodResources(t *testing.T) {
+	pod := func(phase string, cpu, memory any, ready bool, restarts float64) any {
+		return map[string]any{"phase": phase, "ready": ready, "restarts": restarts, "containers": []any{map[string]any{"cpuCores": cpu, "memoryBytes": memory}}}
+	}
+	number := func(value float64) *float64 { return &value }
+	for _, test := range []struct {
+		name        string
+		data        map[string]any
+		cpu, memory *float64
+		pods, ready int
+		restarts    float64
+	}{
+		{name: "terminal metrics omitted or retained", data: map[string]any{"pods": []any{pod("Running", .25, float64(128), true, 1), pod("Succeeded", nil, nil, false, 2), pod("Failed", float64(9), float64(4096), false, 3)}}, cpu: number(.25), memory: number(128), pods: 3, ready: 1, restarts: 6},
+		{name: "missing active CPU stays unknown", data: map[string]any{"pods": []any{pod("Running", nil, float64(128), true, 0), pod("Succeeded", float64(9), float64(4096), false, 0)}}, memory: number(128), pods: 2, ready: 1},
+		{name: "pending pods still require metrics", data: map[string]any{"pods": []any{pod("Pending", nil, nil, false, 0)}}, pods: 1},
+		{name: "unknown phase is not terminal", data: map[string]any{"pods": []any{pod("Unknown", nil, nil, false, 0)}}, pods: 1},
+		{name: "only terminal pods have zero active usage", data: map[string]any{"pods": []any{pod("Succeeded", nil, nil, false, 2), pod("Failed", float64(9), float64(4096), false, 3)}}, cpu: number(0), memory: number(0), pods: 2, restarts: 5},
+		{name: "known empty inventory has zero usage", data: map[string]any{"pods": []any{}}, cpu: number(0), memory: number(0)},
+		{name: "missing inventory remains unknown", data: map[string]any{}},
+		{name: "unmeasured active pod does not disappear from totals", data: map[string]any{"pods": []any{pod("Running", .25, float64(128), true, 0), map[string]any{"phase": "Running", "containers": []any{}}}}, pods: 2, ready: 1},
+		{name: "active pod missing container measurements remains unknown", data: map[string]any{"pods": []any{map[string]any{"phase": "Running", "containers": []any{}}}}, pods: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := historyAggregate("kubernetes", test.data)
+			for key, want := range map[string]*float64{"cpuCores": test.cpu, "memoryBytes": test.memory} {
+				actual, ok := got[key].(*float64)
+				if !ok || (want == nil) != (actual == nil) || (want != nil && *actual != *want) {
+					t.Fatalf("%s=%v, want %v", key, actual, want)
+				}
+			}
+			if got["pods"] != test.pods || got["readyPods"] != test.ready || got["restarts"] != test.restarts {
+				t.Fatalf("inventory counts changed: %+v", got)
+			}
+		})
+	}
+}

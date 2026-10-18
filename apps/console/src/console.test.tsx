@@ -52,17 +52,132 @@ describe("evidence semantics", () => {
     expect(screen.getByText("0")).toBeInTheDocument();
     expect(format(Number.NaN)).toBe("Unknown");
   });
-  it("does not understate resource totals when a workload lacks metrics", () => {
+  const activeContainer = {
+    cpuCores: 0.25,
+    memoryBytes: 128 * 1024 * 1024,
+    cpuRequestCores: 0.5,
+    cpuLimitCores: 1,
+    memoryRequestBytes: 256 * 1024 * 1024,
+    memoryLimitBytes: 512 * 1024 * 1024,
+  };
+  const podFixture = {
+    workloads: [
+      { name: "active-owner", pods: 1, cpuCores: 999 },
+      { name: "zero-replica-controller", pods: 0, cpuCores: null },
+      { name: "completed-migration", pods: 1, cpuCores: null },
+    ],
+    pods: [
+      {
+        name: "active-pod",
+        phase: "Running",
+        ready: true,
+        containers: [activeContainer],
+      },
+      {
+        name: "migration-job",
+        phase: "Succeeded",
+        ready: false,
+        containers: [{ cpuCores: null }],
+      },
+      {
+        name: "failed-job",
+        phase: "Failed",
+        ready: false,
+        containers: [{ ...activeContainer, cpuCores: 50 }],
+      },
+    ],
+  };
+  it("totals active pod containers once and excludes terminal jobs and empty controllers", () => {
+    expect(workloadTotals(podFixture)).toEqual({
+      ...activeContainer,
+      pods: 3,
+      readyPods: 1,
+    });
+  });
+  it("preserves unknown active metrics, real zero and missing versus empty inventory", () => {
+    const incomplete = workloadTotals({
+      pods: [
+        {
+          phase: "Running",
+          containers: [
+            activeContainer,
+            { ...activeContainer, cpuCores: null, memoryRequestBytes: null },
+          ],
+        },
+      ],
+    });
+    expect(incomplete.cpuCores).toBeNull();
+    expect(incomplete.memoryRequestBytes).toBeNull();
+    expect(incomplete.memoryBytes).toBe(activeContainer.memoryBytes * 2);
+    expect(incomplete.cpuLimitCores).toBe(2);
     expect(
-      workloadTotals({ workloads: [{ cpuCores: 1 }, { cpuCores: null }] })
-        .cpuCores,
+      workloadTotals({
+        pods: [
+          {
+            phase: "Pending",
+            containers: [{ ...activeContainer, cpuCores: 0, memoryBytes: 0 }],
+          },
+        ],
+      }),
+    ).toMatchObject({ cpuCores: 0, memoryBytes: 0 });
+    expect(workloadTotals({}).cpuCores).toBeNull();
+    expect(workloadTotals({ pods: [] })).toEqual({
+      cpuCores: 0,
+      memoryBytes: 0,
+      cpuRequestCores: 0,
+      cpuLimitCores: 0,
+      memoryRequestBytes: 0,
+      memoryLimitBytes: 0,
+      pods: 0,
+      readyPods: 0,
+    });
+    expect(
+      workloadTotals({
+        pods: [
+          { phase: "Succeeded", containers: [] },
+          { phase: "Failed", containers: null },
+        ],
+      }).cpuCores,
+    ).toBe(0);
+    expect(
+      workloadTotals({ pods: [{ phase: "Running", containers: [] }] }).cpuCores,
     ).toBeNull();
     expect(
-      workloadTotals({ workloads: [{ cpuCores: 0 }, { cpuCores: 2 }] })
-        .cpuCores,
-    ).toBe(2);
-    expect(workloadTotals({ workloads: [] }).cpuCores).toBeNull();
+      workloadTotals({ pods: [{ phase: "Pending" }] }).memoryBytes,
+    ).toBeNull();
   });
+  it.each(["overview", "infrastructure"] as const)(
+    "renders active-container resource totals on %s",
+    async (name) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string) =>
+          input.includes("history")
+            ? json({ points: [] })
+            : name === "overview"
+              ? json({
+                  data: {
+                    infrastructure: observation(podFixture),
+                    pipeline: observation({}),
+                  },
+                })
+              : json(observation(podFixture)),
+        ),
+      );
+      wrap(<Screen name={name} />, `/${name}`);
+      const cpu = await screen.findByText("CPU / requested");
+      expect(cpu.closest("article")).toHaveTextContent("0.25 cores");
+      expect(cpu.closest("article")).toHaveTextContent(
+        "0.5 cores requested · active containers",
+      );
+      expect(
+        screen.getByText("Memory / requested").closest("article"),
+      ).toHaveTextContent("128 MiB");
+      expect(
+        screen.getByText("Memory / requested").closest("article"),
+      ).toHaveTextContent("256 MiB requested · active containers");
+    },
+  );
   it("preserves stale last-good evidence and its reason", () => {
     render(
       <Observation

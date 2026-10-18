@@ -181,8 +181,16 @@ export function Screen({ name }: { name: ScreenName }) {
   );
 }
 export function workloadTotals(data: RecordData) {
-  const workloads = rows(data.workloads);
   const pods = rows(data.pods);
+  const activePods = pods.filter(
+    (pod) => pod.phase !== "Succeeded" && pod.phase !== "Failed",
+  );
+  const containers = activePods.flatMap((pod) => rows(pod.containers));
+  const completeInventory =
+    Array.isArray(data.pods) &&
+    activePods.every(
+      (pod) => Array.isArray(pod.containers) && pod.containers.length > 0,
+    );
   const result: RecordData = {};
   for (const key of [
     "cpuCores",
@@ -192,9 +200,9 @@ export function workloadTotals(data: RecordData) {
     "memoryRequestBytes",
     "memoryLimitBytes",
   ]) {
-    const values = workloads.map((workload) => numeric(workload[key]));
+    const values = containers.map((container) => numeric(container[key]));
     result[key] =
-      values.length && values.every((value) => value !== null)
+      completeInventory && values.every((value) => value !== null)
         ? values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
         : null;
   }
@@ -357,7 +365,8 @@ function Overview({ data, filter }: { data: RecordData; filter: string }) {
           field="cpuCores"
           hint={
             <>
-              {format(totals.cpuRequestCores, "cpuCores")} requested
+              {format(totals.cpuRequestCores, "cpuCores")} requested · active
+              containers
               <Coverage value={infra} />
             </>
           }
@@ -368,7 +377,8 @@ function Overview({ data, filter }: { data: RecordData; filter: string }) {
           field="memoryBytes"
           hint={
             <>
-              {format(totals.memoryRequestBytes, "memoryBytes")} requested
+              {format(totals.memoryRequestBytes, "memoryBytes")} requested ·
+              active containers
               <Coverage value={infra} />
             </>
           }
@@ -481,7 +491,8 @@ function Infrastructure({
           field="cpuCores"
           hint={
             <>
-              {format(totals.cpuRequestCores, "cpuCores")} requested
+              {format(totals.cpuRequestCores, "cpuCores")} requested · active
+              containers
               <Coverage value={observation} />
             </>
           }
@@ -492,7 +503,8 @@ function Infrastructure({
           field="memoryBytes"
           hint={
             <>
-              {format(totals.memoryRequestBytes, "memoryBytes")} requested
+              {format(totals.memoryRequestBytes, "memoryBytes")} requested ·
+              active containers
               <Coverage value={observation} />
             </>
           }
@@ -502,7 +514,7 @@ function Infrastructure({
           value={totals.readyPods}
           hint={
             <>
-              {format(totals.pods)} observed pods
+              {format(totals.pods)} observed pods · full inventory
               <Coverage value={observation} />
             </>
           }

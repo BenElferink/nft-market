@@ -431,8 +431,9 @@ func collectKubernetesNamespace(ctx context.Context, c *kubeClient) (KubernetesD
 			w.Ready++
 		}
 		addWorkloadResources(w, row.Containers)
-		// Only live, CNPG-labelled, same-namespace pod IPs can become fixed-port targets.
-		if p.Metadata.Labels["cnpg.io/cluster"] != "" && p.Status.Phase == "Running" && net.ParseIP(p.Status.PodIP) != nil {
+		// Only live CNPG instances expose the fixed-port PostgreSQL exporter;
+		// poolers share the cluster label but expose a different exporter.
+		if p.Metadata.Labels["cnpg.io/cluster"] != "" && p.Metadata.Labels["cnpg.io/podRole"] == "instance" && p.Status.Phase == "Running" && net.ParseIP(p.Status.PodIP) != nil {
 			targets = append(targets, exporterTarget{c.namespace + "/" + p.Metadata.Name, p.Status.PodIP})
 		}
 	}

@@ -216,6 +216,7 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		ready := 0
 		restarts := 0.0
 		cpus, mems := []*float64{}, []*float64{}
+		activePods := 0
 		for _, item := range array("pods") {
 			p, _ := item.(map[string]any)
 			if p["ready"] == true {
@@ -223,7 +224,17 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 			}
 			n, _ := p["restarts"].(float64)
 			restarts += n
+			// Terminal pods remain inventory evidence, but no longer consume
+			// application resources or require a current metrics sample.
+			if p["phase"] == "Succeeded" || p["phase"] == "Failed" {
+				continue
+			}
+			activePods++
 			containers, _ := p["containers"].([]any)
+			if len(containers) == 0 {
+				cpus = append(cpus, nil)
+				mems = append(mems, nil)
+			}
 			for _, item := range containers {
 				c, _ := item.(map[string]any)
 				cpu, cpuOK := c["cpuCores"].(float64)
@@ -239,6 +250,13 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 					mems = append(mems, nil)
 				}
 			}
+		}
+		// A known empty active pod set has zero usage. Missing inventory or
+		// an active pod without container measurements must remain unknown.
+		if _, knownPods := data["pods"].([]any); knownPods && activePods == 0 {
+			zero := 0.0
+			cpus = append(cpus, &zero)
+			mems = append(mems, &zero)
 		}
 		out["readyPods"] = ready
 		out["restarts"] = restarts

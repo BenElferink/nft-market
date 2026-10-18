@@ -26,7 +26,11 @@ fails startup rather than serving a placeholder page.
   administration or resource writes. A separate narrow ClusterRole grants only
   `get`/`list` of core nodes and Metrics API nodes to the collector, for node
   capacity and actual usage. It grants no node subresources. Node totals remain
-  distinct from workload requests and limits. Cloud Monitoring is unsupported;
+  distinct from workload requests and limits. Resource summaries and history count
+  each nonterminal Pod container once; completed/failed Pods remain in inventory
+  but do not inflate current usage or reservations. Missing active metrics remain
+  unavailable. Only running CNPG instance Pods are PostgreSQL exporter targets;
+  pooler Pods remain visible in inventory. Cloud Monitoring is unsupported;
   no Monitoring API identity or IAM binding is provisioned.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
   console authentication; `015` adds safe views, collected observations and
