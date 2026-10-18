@@ -2,18 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import {
+  Menu,
+  Search,
+  SlidersHorizontal,
+} from "lucide-react";
 import { NavDrawerLink, NavLink } from "@/components/nav-link";
-import { BurgerGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
 import { Wordmark } from "@/components/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { WalletButton } from "@/components/wallet-button";
 import { CartLink } from "@/lib/cart";
-import { NAV } from "@/lib/nav";
+import { NAV, PERSONAL_NAV } from "@/lib/nav";
 import { GlobalSearch } from "@/components/global-search";
 import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
+import { AppearanceSwitch } from "@/components/appearance";
+import { IconButton } from "@/components/ui/button";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 
 function navActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -24,56 +31,94 @@ export function SiteHeader() {
   const pathname = usePathname();
   const [seenPathname, setSeenPathname] = useState(pathname);
   const [open, setOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLButtonElement>(null);
 
   if (pathname !== seenPathname) {
     setSeenPathname(pathname);
     setOpen(false);
+    setSearchOpen(false);
   }
 
   return (
-    <header data-ready={ready ? "true" : "false"} className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150">
-      <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-2.5">
+    <header
+      data-ready={ready ? "true" : "false"}
+      className="site-header bg-[var(--glass)] backdrop-blur-2xl backdrop-saturate-150"
+    >
+      <div className="header-inner mx-auto flex max-w-7xl items-center gap-2 px-4 py-3 lg:gap-4">
         <Link href="/" prefetch className="nav-link shrink-0">
           <Wordmark />
         </Link>
 
-        <nav className="hidden items-center gap-0.5 text-sm lg:flex">
+        <nav
+          aria-label="Main navigation"
+          className="hidden items-center gap-0.5 text-sm lg:flex"
+        >
           {NAV.map((item) => (
-            <NavLink key={item.href} href={item.href} active={navActive(pathname, item.href)}>
+            <NavLink
+              key={item.href}
+              href={item.href}
+              active={navActive(pathname, item.href)}
+            >
+              <item.icon className="size-4 shrink-0" aria-hidden="true" />
               {item.label}
             </NavLink>
           ))}
-          <ActivityToggle className="rounded-full px-3 py-1.5 text-sm text-muted hover:text-foreground" />
+          <ActivityToggle className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-sm text-muted hover:text-foreground" />
         </nav>
         <GlobalSearch className="relative hidden min-w-0 flex-1 lg:block lg:max-w-md" />
-        <div className="ml-auto hidden items-center gap-1.5 lg:flex">
+        <div className="header-actions ml-auto flex items-center gap-1 lg:gap-2">
+          <IconButton
+            ref={searchRef}
+            label="Search"
+            aria-expanded={searchOpen}
+            aria-haspopup="dialog"
+            className="header-control lg:hidden"
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search className="size-[18px]" aria-hidden="true" />
+          </IconButton>
           <CartLink />
-          <ThemeToggle />
-          <WalletButton />
+          <div className="hidden xl:block">
+            <ThemeToggle />
+          </div>
+          <WalletButton compact />
+          <IconButton
+            ref={menuRef}
+            type="button"
+            className="header-control"
+            aria-expanded={open}
+            label="Menu"
+            aria-haspopup="dialog"
+            onClick={() => setOpen((value) => !value)}
+          >
+            <Menu className="size-[18px]" aria-hidden="true" />
+          </IconButton>
         </div>
-        <button
-          type="button"
-          className="btn-ghost ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center p-0 lg:hidden"
-          aria-expanded={open}
-          aria-label="Menu"
-          onClick={() => setOpen((value) => !value)}
-        >
-          <BurgerGlyph />
-        </button>
       </div>
       <Drawer
         open={open}
         onClose={() => setOpen(false)}
         title="Menu"
         testId="site-menu"
+        returnFocusRef={menuRef}
       >
         <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <CartLink onOpen={() => setOpen(false)} />
+          <section aria-labelledby="appearance-heading" className="space-y-3 border-b border-border pb-4">
+            <h2 id="appearance-heading" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted">
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              Appearance
+            </h2>
             <ThemeToggle />
-            <WalletButton />
-          </div>
-          <nav className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <AppearanceSwitch />
+              <InfoTooltip label="About ambience">
+                Cryptic fragments shift and ripple with your pointer. Reduced-motion preferences always take priority.
+              </InfoTooltip>
+            </div>
+          </section>
+          <nav aria-label="Menu navigation" className="flex flex-col gap-1">
             {NAV.map((item) => (
               <NavDrawerLink
                 key={item.href}
@@ -81,16 +126,38 @@ export function SiteHeader() {
                 active={navActive(pathname, item.href)}
                 onClick={() => setOpen(false)}
               >
+                <item.icon className="size-4 shrink-0" aria-hidden="true" />
                 {item.label}
               </NavDrawerLink>
             ))}
             <ActivityToggle
-              className="rounded-lg px-3 py-2 text-left text-sm hover:bg-card"
+              returnFocusRef={menuRef}
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-left text-sm hover:bg-card"
               onClick={() => setOpen(false)}
             />
+            {PERSONAL_NAV.map(item => <NavDrawerLink key={item.href}
+              href={item.href}
+              active={navActive(pathname, item.href)}
+              onClick={() => setOpen(false)}
+            >
+              <item.icon className="size-4 shrink-0" aria-hidden="true" />
+              {item.label}
+            </NavDrawerLink>)}
           </nav>
-          <GlobalSearch className="relative w-full" />
         </div>
+      </Drawer>
+      <Drawer
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        title="Search Aggro"
+        testId="site-search"
+        returnFocusRef={searchRef}
+      >
+        <GlobalSearch
+          className="relative w-full"
+          autoFocus
+          onNavigate={() => setSearchOpen(false)}
+        />
       </Drawer>
     </header>
   );

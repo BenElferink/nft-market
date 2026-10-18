@@ -7,7 +7,7 @@ import {
   VenueBadge,
 } from "./venue-badge";
 import { PageIntro } from "./page-intro";
-import { AggroMark, ProTag, SiteActions, Wordmark } from "./wordmark";
+import { AggroMark, ProTag, Wordmark } from "./wordmark";
 import { TruncatedAddress } from "./truncated-address";
 import { VENUE_LABEL, type Venue } from "@aggro/types";
 
@@ -128,18 +128,16 @@ describe("ListingBadges", () => {
 });
 
 describe("PageIntro", () => {
-  it("uses the accent kicker and can omit it", () => {
+  it("keeps one concise heading with optional explanation and badge", () => {
     const { rerender } = render(
-      <PageIntro kicker="Catalog" title="Collections">
+      <PageIntro title="Collections">
         Browse desks.
       </PageIntro>,
     );
-    expect(screen.getByText("Catalog")).toHaveClass("text-accent", "uppercase", "text-[11px]");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Collections");
     expect(screen.getByText("Browse desks.")).toHaveClass("text-muted");
 
     rerender(<PageIntro title="Inventory" badge={<span data-testid="intro-badge">Cardano</span>} />);
-    expect(screen.queryByText("Catalog")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Inventory");
     expect(screen.getByTestId("intro-badge")).toHaveTextContent("Cardano");
   });
@@ -170,17 +168,6 @@ describe("Wordmark", () => {
     render(<AggroMark />);
     expect(screen.getByTestId("aggro-mark").querySelector(".aggro-mark-orbit")).toBeTruthy();
     expect(screen.getByTestId("aggro-mark").querySelector(".aggro-mark-core")).toBeTruthy();
-  });
-});
-
-describe("SiteActions", () => {
-  it("keeps buy/sell/offer on up/down/accent with middots", () => {
-    const { container } = render(<SiteActions />);
-    expect(container.textContent).toBe("Buy • Sell • Offer • only on Aggro");
-    expect(screen.getByText("Buy")).toHaveClass("text-up");
-    expect(screen.getByText("Sell")).toHaveClass("text-down");
-    expect(screen.getByText("Offer")).toHaveClass("text-accent");
-    expect(container.querySelectorAll(".text-muted")).toHaveLength(3);
   });
 });
 

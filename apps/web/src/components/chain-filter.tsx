@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { ChainId } from "@aggro/types";
 import { CHAIN_LABEL, CHAIN_ORDER, isChainLive } from "@aggro/types";
+import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { ChainMark } from "@/components/brand-marks";
 import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
 import { useWalletSession } from "@/components/wallet-session";
@@ -76,11 +77,13 @@ export function ChainFilter({
   className?: string;
   stacked?: boolean;
 }) {
+  const focusValue = value && isChainLive(value) ? value : showAll ? "all" : CHAIN_ORDER.find(isChainLive);
   const tid = (id: "all" | ChainId) => optionTestId?.(id) ?? `${testId}-${id}`;
   const seg = (
     <div
       className={stacked ? stackedSegClass : className}
       role="radiogroup"
+      onKeyDown={choiceKeyboard}
       aria-label={label}
       data-testid={testId}
     >
@@ -89,6 +92,7 @@ export function ChainFilter({
           type="button"
           role="radio"
           aria-checked={!value}
+          tabIndex={focusValue === "all" ? 0 : -1}
           data-active={!value}
           data-testid={tid("all")}
           onClick={() => onChange(undefined)}
@@ -105,6 +109,7 @@ export function ChainFilter({
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={focusValue === chain ? 0 : -1}
             data-active={selected}
             data-testid={tid(chain)}
             disabled={!live}

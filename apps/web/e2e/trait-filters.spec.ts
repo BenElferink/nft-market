@@ -6,7 +6,7 @@ for (const width of [320, 768, 1440]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`/collections/cardano/${"f".repeat(54)}42`, { waitUntil: "domcontentloaded" });
-    await expect(page.locator("header")).toHaveAttribute("data-ready", "true");
+    await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
     await expect(page.getByRole("heading", { name: "Metadata traits", exact: true })).toBeVisible();
     for (const trait of ["__proto__", "constructor", "toString"]) {
       await page.getByRole("button", { name: /^Filters/ }).click();

@@ -89,7 +89,7 @@ export function OfferDepthChart({
   }, [plot]);
 
   return (
-    <section data-testid="offer-depth-chart" className="glass flex min-h-[20rem] flex-col rounded-[1.6rem] p-4">
+    <section data-testid="offer-depth-chart" className="glass flex min-h-[16rem] flex-col p-3 sm:p-4">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div>
           <p className="text-[11px] uppercase tracking-[0.18em] text-muted">Depth</p>

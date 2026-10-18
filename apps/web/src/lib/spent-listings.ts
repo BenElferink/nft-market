@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from "react";
 import type { TxBuildSpec, TxIntent } from "@aggro/types";
 
-const hidden = new Set<string>();
+let hidden: ReadonlySet<string> = new Set<string>();
+const EMPTY_HIDDEN: ReadonlySet<string> = new Set<string>();
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -37,7 +38,7 @@ export function listingIdsInIntent(intent: TxIntent): string[] {
 export function hideIntentListings(intent: TxIntent): void {
   const ids = listingIdsInIntent(intent);
   if (ids.length === 0) return;
-  for (const id of ids) hidden.add(id);
+  hidden = new Set([...hidden, ...ids]);
   emit();
 }
 
@@ -54,4 +55,9 @@ export function useListingSpent(id: string): boolean {
     () => hidden.has(id),
     () => false,
   );
+}
+
+/** Stable immutable snapshot for result counts and virtualized collections. */
+export function useSpentListingIds(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribe, () => hidden, () => EMPTY_HIDDEN);
 }

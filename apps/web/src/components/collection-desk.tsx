@@ -1,5 +1,7 @@
 "use client";
 
+import { Tabs, TabPanel } from "@/components/ui/tabs";
+import { Activity, Grid2X2, HandCoins } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
 import { matchesVenue } from "@aggro/types";
@@ -146,8 +148,8 @@ export function CollectionDesk({
 
   return (
     <div className="space-y-5">
-      <section className="glass overflow-hidden rounded-[1.6rem]">
-        <div className="relative h-28 overflow-hidden sm:h-36">
+      <section className="surface-panel collection-profile relative overflow-hidden">
+        <div className="relative h-32 overflow-hidden sm:h-40 lg:h-44">
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
@@ -157,26 +159,29 @@ export function CollectionDesk({
             kind="banner"
           />
         </div>
-        <div className="flex flex-wrap items-start justify-between gap-3 px-4 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="relative -mt-10 h-14 w-14 overflow-hidden rounded-2xl border border-border bg-card shadow-lg">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <div className="relative -mt-10 h-16 w-16 shrink-0 overflow-hidden rounded-[var(--radius-control)] border-4 border-card bg-card shadow-sm sm:h-18 sm:w-18">
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
                 image={collectionArt(collection, latestMintImage).logo}
-                sizes="56px"
+                sizes="80px"
                 kind="logo"
               />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-semibold tracking-tight">
+                <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">
                   {collection.title}
                 </h1>
                 <ChainBadge chain={collection.chain} />
               </div>
               {collection.description ? (
-                <p className="mt-1 max-w-xl text-sm text-muted">{collection.description}</p>
+                <details className="mt-2 max-w-xl text-sm text-muted">
+                  <summary className="w-fit cursor-pointer text-foreground">About this collection</summary>
+                  <p className="mt-2 whitespace-pre-line break-words leading-relaxed">{collection.description}</p>
+                </details>
               ) : null}
               <div className="mt-2 flex min-w-0 items-center gap-2">
                 <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
@@ -197,7 +202,7 @@ export function CollectionDesk({
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="absolute right-4 top-4 flex items-center gap-2">
             {collection.socials.twitter && !isDefaultCollectionTwitter(collection.socials.twitter) ? (
               <a
                 className="btn-ghost p-2"
@@ -229,43 +234,31 @@ export function CollectionDesk({
             />
           </div>
         </div>
-        <div className="px-4 pb-4">
+        <div className="border-t border-border p-3 sm:p-4">
           <CollectionQuotes collection={collection} size="header" />
         </div>
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="seg seg-accent">
-          {(
-            [
-              ["assets", "Assets"],
-              ["offers", "Offers"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id && !activityOpen}
-              data-active={tab === id && !activityOpen}
-              onClick={() => {
-                setActivityOpen(false);
-                setFiltersOpen(false);
-                setTab(id);
-              }}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs id="collection-market" label="Collection market" value={tab} onChange={(value) => {
+            setActivityOpen(false);
+            setFiltersOpen(false);
+            setTab(value);
+          }} className="seg seg-accent" options={[
+            { value: "assets", label: <><Grid2X2 aria-hidden="true" className="h-4 w-4" />Assets</> },
+            { value: "offers", label: <><HandCoins aria-hidden="true" className="h-4 w-4" />Offers</> },
+          ]} />
           <button
             type="button"
+            className="btn-ghost inline-flex items-center gap-2 px-3 py-2 text-sm"
             data-testid="collection-activity-open"
             data-active={activityOpen}
             aria-expanded={activityOpen}
             aria-haspopup="dialog"
             onClick={() => setActivityOpen((open) => !open)}
           >
-            Activity
+            <Activity aria-hidden="true" className="h-4 w-4" />Activity
           </button>
         </div>
         <FilterButton
@@ -287,6 +280,7 @@ export function CollectionDesk({
         </FilterDrawer>
       )}
 
+      <TabPanel id="collection-market" value="assets" selectedValue={tab}>
       {tab === "assets" ? (
         <AssetExplorer
           listings={infinite ? listings : filteredListings}
@@ -301,6 +295,9 @@ export function CollectionDesk({
         />
       ) : null}
 
+      </TabPanel>
+
+      <TabPanel id="collection-market" value="offers" selectedValue={tab}>
       {tab === "offers" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
@@ -343,7 +340,7 @@ export function CollectionDesk({
                 return (
                   <div
                     data-testid="offer-row"
-                    className="glass mb-2 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm"
+                    className="glass mb-2 flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
                   >
                     <span className="flex min-w-0 flex-wrap items-baseline gap-2">
                       <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
@@ -385,6 +382,8 @@ export function CollectionDesk({
         </div>
       ) : null}
 
+      </TabPanel>
+
       <TxConfirmDrawer
         open={pending !== null}
         onClose={() => setPending(null)}
@@ -395,8 +394,7 @@ export function CollectionDesk({
       <Drawer
         open={activityOpen}
         onClose={() => setActivityOpen(false)}
-        title="Activity"
-        kicker={collection.title}
+        title={`${collection.title} activity`}
         testId="collection-activity-drawer"
         wide
         fill

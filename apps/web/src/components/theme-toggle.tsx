@@ -1,5 +1,6 @@
 "use client";
 
+import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore } from "react";
 import { resolveTheme, THEME_STORAGE_KEY, type ThemePreference } from "@aggro/types";
@@ -57,8 +58,9 @@ export function ThemeToggle() {
   return (
     <div
       role="radiogroup"
+      onKeyDown={choiceKeyboard}
       aria-label="Color mode"
-      className="theme-toggle-control inline-flex rounded-full border border-border bg-[var(--glass)] p-0.5 text-xs backdrop-blur-xl"
+      className="theme-toggle-control inline-flex rounded-[var(--radius-control)] border border-border bg-[var(--glass)] p-0.5 text-xs backdrop-blur-xl"
     >
       {OPTIONS.map((opt) => {
         const selected = current === opt.id;
@@ -68,8 +70,9 @@ export function ThemeToggle() {
             type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
             data-theme-option={opt.id}
-            className={`rounded-full px-2.5 py-1 ${
+            className={`rounded-[var(--radius-control)] px-2.5 py-1 ${
               selected ? "bg-accent font-medium text-accent-ink" : "text-muted hover:text-foreground"
             }`}
             onClick={() => {

@@ -141,3 +141,14 @@ describe("ConnectChainPicker", () => {
     expect(screen.getByTestId("wallet-chain-cardano")).toHaveAttribute("data-active", "false");
   });
 });
+
+it("keeps an enabled entry point when a reserved chain is selected", () => {
+  render(<PickerHost initial="midnight" />);
+  const cardano = screen.getByTestId("wallet-chain-cardano");
+  expect(cardano).toHaveAttribute("tabindex", "0");
+  cardano.focus();
+  fireEvent.keyDown(cardano, { key: "ArrowRight" });
+  expect(cardano).toHaveFocus();
+  expect(cardano).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByTestId("wallet-chain-midnight")).toHaveAttribute("tabindex", "-1");
+});

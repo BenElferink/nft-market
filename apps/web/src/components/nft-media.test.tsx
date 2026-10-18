@@ -6,6 +6,13 @@ beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.aggro.pro"); }
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("NftMedia", () => {
+  it("keeps the critical banner eager while allowing native decode scheduling", () => {
+    const { getByRole } = render(<NftMedia seed="collection" name="Collection banner" image="/banner.png" kind="banner" priority />);
+    expect(getByRole("img")).toHaveAttribute("src", "/banner.png");
+    expect(getByRole("img")).toHaveAttribute("loading", "eager");
+    expect(getByRole("img")).toHaveAttribute("fetchpriority", "high");
+    expect(getByRole("img")).toHaveAttribute("decoding", "auto");
+  });
   it.each([
     { kind: "logo" as const, stock: "logo" },
     { compact: true, stock: "token" },

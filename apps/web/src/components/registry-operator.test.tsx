@@ -169,3 +169,35 @@ it.each(["retry", "opt-out"])("recovers a generic wallet discovery failure throu
   if (recovery === "opt-out") expect(mocks.quote).toHaveBeenCalledWith({ body: expect.objectContaining({ wallet: expect.objectContaining({ holderOptOut: true }) }) });
   clearHolderBenefits();
 });
+
+it("discards prepared registry state and late validation before signing across an away-and-back switch", async () => {
+  const submit = vi.fn(async () => ({ txHash: hash }));
+  const { rerender } = render(view(SERVICE_ADDRESS, submit));
+  build();
+  await screen.findByRole("heading", { name: "Review initialize" });
+  let resolve!: (value: Validation) => void;
+  mocks.validate.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
+  rerender(view("addr_other", submit));
+  rerender(view(SERVICE_ADDRESS, submit));
+  await act(async () => { resolve(validation()); });
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.queryByRole("heading", { name: "Review initialize" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build unsigned transaction" })).toBeEnabled();
+});
+
+it("ignores an old registry submission result after switching away and back", async () => {
+  let resolve!: (value: { txHash: string; pending?: boolean }) => void;
+  const submit = vi.fn(() => new Promise<{ txHash: string; pending?: boolean }>(done => { resolve = done; }));
+  const { rerender } = render(view(SERVICE_ADDRESS, submit));
+  build();
+  await screen.findByRole("heading", { name: "Review initialize" });
+  fireEvent.click(screen.getByRole("button", { name: "Review in wallet and submit" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  rerender(view("addr_other", submit));
+  rerender(view(SERVICE_ADDRESS, submit));
+  await act(async () => { resolve({ txHash: hash, pending: true }); });
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry previous signed transaction" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Build unsigned transaction" })).toBeEnabled();
+});

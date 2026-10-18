@@ -8,21 +8,24 @@ describe("FilterButton", () => {
   it("opens the drawer and shows an active count badge", async () => {
     const onClose = vi.fn();
     const onClear = vi.fn();
+    const onOpen = vi.fn();
     render(
       <>
-        <FilterButton onClick={() => {}} activeCount={2} testId="test-filters-open" />
+        <FilterButton onClick={onOpen} activeCount={2} testId="test-filters-open" />
         <FilterDrawer open onClose={onClose} onClear={onClear} clearDisabled={false} testId="test-filters-drawer">
           <p>Filter body</p>
         </FilterDrawer>
       </>,
     );
     const button = screen.getByTestId("test-filters-open");
-    expect(button).toHaveClass("btn-ghost", "rounded-full");
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
     expect(button).toHaveAttribute("aria-label", "Filters, 2 active");
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("test-filters-drawer")).toBeInTheDocument();
     expect(screen.getByText("Filter body")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-ghost", "rounded-full");
-    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-full");
+    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-ghost", "rounded-[var(--radius-control)]");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-[var(--radius-control)]");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClear).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -45,7 +48,7 @@ describe("FilterDrawer", () => {
       </FilterDrawer>,
     );
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-full");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-[var(--radius-control)]");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });

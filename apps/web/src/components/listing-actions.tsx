@@ -1,5 +1,7 @@
 "use client";
 
+import { ShoppingBag, PackageMinus, ArrowRightLeft, Wallet } from "lucide-react";
+
 import { useState } from "react";
 import type { Listing, TxIntent } from "@aggro/types";
 import { CHAIN_LABEL, isChainLive } from "@aggro/types";
@@ -59,7 +61,7 @@ export function ListingActions({
     return (
       <div className="space-y-2" data-testid="listing-actions">
         <button type="button" className="btn-primary px-5 py-2.5 text-sm" onClick={connect}>
-          Connect {CHAIN_LABEL[access.chain]} wallet
+          <Wallet className="size-4 shrink-0" aria-hidden="true" />Connect {CHAIN_LABEL[access.chain]} wallet
         </button>
         <p className="text-xs text-muted">{chainConnectHint(access.chain)}</p>
       </div>
@@ -71,7 +73,7 @@ export function ListingActions({
       <div className="flex flex-wrap gap-2" data-testid="listing-actions">
         {access.canUnlist ? (
           <button type="button" className="btn-primary px-5 py-2.5 text-sm" onClick={() => setAction("unlist")}>
-            Unlist
+            <PackageMinus className="size-4 shrink-0" aria-hidden="true" />Unlist
           </button>
         ) : null}
         {access.canMigrate && migrate ? (
@@ -81,7 +83,7 @@ export function ListingActions({
             onClick={() => setAction("migrate")}
             title={migrateHint(listing.venue)}
           >
-            Migrate to Aggro
+            <ArrowRightLeft className="size-4 shrink-0" aria-hidden="true" />Migrate to Aggro
           </button>
         ) : null}
         {drawer}
@@ -98,7 +100,7 @@ export function ListingActions({
         disabled={!access.canBuy}
         title={access.buyDisabledReason}
       >
-        Buy
+        <ShoppingBag className="size-4 shrink-0" aria-hidden="true" />Buy
       </button>
       <AddToCart listing={listing} size="desk" disabled={!access.canCart} />
       {drawer}

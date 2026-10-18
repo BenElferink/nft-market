@@ -19,7 +19,7 @@ import {
 } from "@/components/ranked-desk";
 import type { FeedRange } from "@/components/home-feed-filters";
 
-function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
+export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
   return (
     <Link
       href={assetPath(sale.asset.unit, sale.chain)}
@@ -28,11 +28,11 @@ function SaleTile({ sale, rank }: { sale: Sale; rank: number }) {
     >
       <div className="relative aspect-square">
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="(max-width: 639px) 50vw, 280px" />
-        <span className="absolute left-2 top-2 z-10">
+        {rank !== undefined ? <span className="absolute left-2 top-2 z-10">
           <Badge size="s" variant="accent" className="tabular">
             #{rank}
           </Badge>
-        </span>
+        </span> : null}
         <span className="absolute right-2 top-2 z-10 max-w-[70%]">
           <ListingBadges venue={sale.venue} chain={sale.chain} quantity={sale.asset.quantity} stacked />
         </span>
@@ -69,7 +69,7 @@ function SaleListRow({
     <Link
       href={assetPath(sale.asset.unit, sale.chain)}
       data-testid="sale-row"
-      className="market-list-row flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
+      className="market-list-row grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-3 transition-colors hover:bg-background/40 sm:flex sm:gap-3 sm:px-4"
     >
       <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>
         {rank}
@@ -78,14 +78,14 @@ function SaleListRow({
         <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="40px" compact />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block min-w-0 truncate text-sm font-medium">
+        <span data-testid="sale-row-title" className="block min-w-0 truncate text-sm font-medium">
           {sale.name}
         </span>
         <span data-testid="sale-vendor" className="text-[11px] text-muted">
           {VENUE_LABEL[sale.venue]}
         </span>
       </span>
-      <div className="flex shrink-0 items-stretch gap-1.5">
+      <div className="col-span-2 col-start-2 flex min-w-0 items-stretch gap-1.5 sm:shrink-0">
         <div className="market-quotes sale-quote-group sale-quote-group-compact">
           <SalePriceQuote
             priceLovelace={sale.priceLovelace}

@@ -35,6 +35,25 @@ function renderForm(
 }
 
 describe("OfferForm", () => {
+  it("guides pristine amounts and announces invalid edited or cleared amounts", () => {
+    renderForm();
+    const input = screen.getByLabelText("Amount");
+    expect(screen.getByText("Enter an offer amount to review pricing and fees.")).toHaveClass("text-muted");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByRole("button", { name: "Offer" })).toBeDisabled();
+    fireEvent.blur(input);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount.");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAttribute("aria-describedby", screen.getByRole("alert").id);
+    fireEvent.change(input, { target: { value: "10" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Offer" })).toBeEnabled();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter an amount.");
+    expect(screen.getByRole("button", { name: "Offer" })).toBeDisabled();
+  });
+
   it("places a collection bid without an asset toggle", async () => {
     renderForm();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
@@ -118,7 +137,7 @@ describe("OfferForm", () => {
     expect(screen.getByTestId("offer-form")).toHaveClass("glass", "rounded-2xl");
     expect(screen.getByText("₳")).toHaveClass("shrink-0");
     expect(screen.getByRole("button", { name: "Offer" })).toHaveClass("btn-primary", "shrink-0");
-    expect(screen.getByLabelText("Amount")).toHaveClass("rounded-2xl");
+    expect(screen.getByLabelText("Amount")).toHaveAttribute("inputmode", "decimal");
   });
 
   it("prefixes the amount with the chain currency symbol", () => {

@@ -1,5 +1,8 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { Wallet } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { PageIntro } from "@/components/page-intro";
@@ -18,20 +21,17 @@ export default function InventoryRedirectPage() {
   }, [router, session.address, session.stakeAddress]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageIntro
-        kicker="Wallet"
         title="Inventory"
         badge={<ChainBadge chain={deskChain} />}
-      >
-        Connect a Cardano wallet to open its listed and unlisted assets.
-      </PageIntro>
+      />
       {session.isConnected ? (
-        <p className="text-sm text-muted">Opening wallet…</p>
+        <p role="status" className="text-sm text-muted">Opening wallet…</p>
       ) : (
-        <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>
-          Connect
-        </button>
+        <EmptyState icon={<Wallet className="h-5 w-5" />} title="Connect to view inventory" action={
+          <Button variant="primary" type="button" className="px-4 py-2 text-sm" onClick={() => session.openConnect()}>Connect</Button>
+        }>View your NFTs, manage active listings, and choose what to list next.</EmptyState>
       )}
     </div>
   );

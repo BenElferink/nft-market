@@ -63,3 +63,98 @@ it("links the connected wallet fee review to Discounts", () => {
   review(vi.fn());
   expect(screen.getByRole("link", { name: "Your Aggro fees and progress" })).toHaveAttribute("href", "/discounts");
 });
+
+function scopedReview(address: string | null, submit: (intent: TxIntent) => Promise<SubmitIntentResult>, onClose = () => {}, open = true) {
+  return <ToastProvider><MockWalletSession address={address} chain={address ? "cardano" : null} networkId={address ? 1 : null} submitIntent={submit}><TxConfirmDrawer open={open} onClose={onClose} intent={intent} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>;
+}
+function saveRecovery(wallet = "addr_buyer") {
+  rememberPending({ kind: "market", wallet, hash: "11".repeat(32), request: { intent, cbor: "00", witnesses: "00" } });
+}
+
+it("scopes pending recovery to its wallet and restores it after closing or reconnecting", async () => {
+  sessionStorage.clear();
+  saveRecovery();
+  const submit = vi.fn();
+  const { rerender } = render(scopedReview("addr_buyer", submit));
+  await screen.findByRole("button", { name: "Check transaction status" });
+  rerender(scopedReview("addr_other", submit));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Check transaction status" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Retry previous signed transaction" })).not.toBeInTheDocument();
+  rerender(scopedReview("addr_buyer", submit));
+  await screen.findByRole("button", { name: "Check transaction status" });
+  rerender(scopedReview("addr_buyer", submit, undefined, false));
+  rerender(scopedReview("addr_buyer", submit));
+  await screen.findByRole("button", { name: "Check transaction status" });
+  expect(submit).not.toHaveBeenCalled();
+  sessionStorage.clear();
+});
+
+it("ignores an old submit error after switching away and back to the same wallet", async () => {
+  sessionStorage.clear();
+  let resolve!: (result: SubmitIntentResult) => void;
+  const submit = vi.fn(() => new Promise<SubmitIntentResult>(done => { resolve = done; }));
+  const { rerender } = render(scopedReview("addr_buyer", submit));
+  fireEvent.click(screen.getByTestId("tx-confirm"));
+  rerender(scopedReview("addr_other", submit));
+  rerender(scopedReview("addr_buyer", submit));
+  await act(async () => { resolve({ status: "error", message: "Old wallet rejected" }); });
+  expect(screen.queryByText("Old wallet rejected")).not.toBeInTheDocument();
+  expect(screen.getByTestId("tx-confirm")).toBeEnabled();
+});
+
+it("ignores an old retry response and preserves the reconnected wallet recovery", async () => {
+  sessionStorage.clear();
+  saveRecovery();
+  let resolve!: (result: { txHash: string; pending: boolean }) => void;
+  vi.spyOn(publicAPI, "submitTransaction").mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const submit = vi.fn();
+  const { rerender } = render(scopedReview("addr_buyer", submit));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry previous signed transaction" }));
+  rerender(scopedReview("addr_other", submit));
+  rerender(scopedReview("addr_buyer", submit));
+  await screen.findByRole("button", { name: "Check transaction status" });
+  await act(async () => { resolve({ txHash: "11".repeat(32), pending: true }); });
+  expect(screen.queryByText(/Signed transaction resent/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Check transaction status" })).toBeEnabled();
+  expect(sessionStorage.getItem("aggro.pending.v1:addr_buyer")).not.toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  sessionStorage.clear();
+});
+
+it("does not close a new wallet review after an old explicit status request resolves", async () => {
+  sessionStorage.clear();
+  saveRecovery();
+  let resolve!: (result: { confirmed: boolean }) => void;
+  vi.spyOn(publicAPI, "transactionStatus").mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const close = vi.fn();
+  const submit = vi.fn();
+  const { rerender } = render(scopedReview("addr_buyer", submit, close));
+  fireEvent.click(await screen.findByRole("button", { name: "Check transaction status" }));
+  rerender(scopedReview("addr_other", submit, close));
+  await act(async () => { resolve({ confirmed: true }); });
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByTestId("tx-confirm-drawer")).toBeInTheDocument();
+  expect(screen.getByTestId("tx-confirm")).toBeEnabled();
+  sessionStorage.clear();
+});
+
+it("clears transient errors when an externally closed drawer reopens", async () => {
+  sessionStorage.clear();
+  const submit = vi.fn(async () => ({ status: "error", message: "Review failed" }) as SubmitIntentResult);
+  const { rerender } = render(scopedReview("addr_buyer", submit));
+  fireEvent.click(screen.getByTestId("tx-confirm"));
+  await screen.findByTestId("tx-confirm-error");
+  rerender(scopedReview("addr_buyer", submit, undefined, false));
+  rerender(scopedReview("addr_buyer", submit));
+  await waitFor(() => expect(screen.queryByTestId("tx-confirm-error")).not.toBeInTheDocument());
+});
+
+it("does not offer another signature when restored recovery is malformed", async () => {
+  sessionStorage.setItem("aggro.pending.v1:addr_buyer", "invalid-json");
+  const submit = vi.fn();
+  render(scopedReview("addr_buyer", submit));
+  fireEvent.click(await screen.findByRole("button", { name: "Check transaction status" }));
+  await screen.findByTestId("tx-confirm-error");
+  expect(submit).not.toHaveBeenCalled();
+  sessionStorage.clear();
+});

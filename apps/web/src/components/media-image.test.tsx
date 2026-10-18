@@ -30,10 +30,11 @@ describe("native media loading", () => {
     expect(thumb).toContain('loading="lazy"');
     expect(thumb).not.toContain("opacity");
     expect(thumb).not.toContain("media-skeleton");
-    const hero = renderToStaticMarkup(<MediaImage src={source} alt="Hero" priority />);
+    const hero = renderToStaticMarkup(<MediaImage src={source} alt="Hero" priority decoding="auto" />);
     expect(hero).toContain(`src="${direct}"`);
     expect(hero).toContain('loading="eager"');
     expect(hero).toContain('fetchPriority="high"');
+    expect(hero).toContain('decoding="auto"');
   });
 
   it("gives every image its source immediately without a six-request queue", () => {
@@ -184,4 +185,16 @@ it("makes one API media request and shows stock on failure without client gatewa
   expect(screen.getByRole("status").querySelector("img")).toHaveAttribute("src", "/art/token.svg");
   fireEvent.load(img); fireEvent.error(img);
   expect(error).toHaveBeenCalledOnce();
+});
+
+it("uses the configured API origin for IPFS loading and explicit recovery", () => {
+  vi.stubEnv("NEXT_PUBLIC_API_URL", "http://127.0.0.1:43110/backend/");
+  const configured = `http://127.0.0.1:43110/ipfs/${cid}/art.png`;
+  expect(renderToStaticMarkup(<MediaImage src={source} alt="Configured artwork" />)).toContain(`src="${configured}"`);
+  render(<MediaImage src={source} alt="Configured artwork" interactive />);
+  expect(screen.getByRole("img")).toHaveAttribute("src", configured);
+  fireEvent.error(screen.getByRole("img"));
+  expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute("href", configured);
+  fireEvent.click(screen.getByRole("button", { name: "Retry media" }));
+  expect(screen.getByRole("img")).toHaveAttribute("src", configured);
 });

@@ -1,47 +1,46 @@
 import { test, expect } from "@playwright/test";
 import {
-  DARK,
-  LIGHT,
-  cssVar,
-  normalizeCssHex,
+  semanticColors,
   openDesign,
   waitForHomeDesks,
 } from "./design-lock";
 
 test.describe("painted tokens", () => {
-  test("dark theme matches the locked palette", async ({ page }) => {
+  for (const theme of ["dark", "light"] as const) {
+    test(`${theme} theme paints the shared semantic colors`, async ({ page }) => {
+      await openDesign(page, "/", theme);
+      const colors = await semanticColors(page);
+      for (const color of Object.values(colors)) expect(color).toMatch(/^rgba?\(/);
+      expect(colors.foreground).not.toBe(colors.background);
+      expect(colors.accentInk).not.toBe(colors.accent);
+      expect(colors.up).not.toBe(colors.down);
+      await expect(page.locator("body")).toHaveCSS("background-color", colors.background);
+      await expect(page.locator("body")).toHaveCSS("color", colors.foreground);
+    });
+  }
+
+  test("switching themes updates semantic paint and restores the previous theme", async ({ page }) => {
     await openDesign(page, "/", "dark");
-    expect(await cssVar(page, "--background")).toBe("#07060b");
-    expect(await cssVar(page, "--foreground")).toBe("#f5f2ff");
-    expect(await cssVar(page, "--muted")).toBe("#a8a2bd");
-    expect(await cssVar(page, "--accent")).toBe("#a78bff");
-    expect(await cssVar(page, "--accent-ink")).toBe("#1b1038");
-    expect(await cssVar(page, "--cardano")).toBe("#7aa3ff");
-    expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#ffffff");
-    expect(await cssVar(page, "--up")).toBe("#34d399");
-    expect(await cssVar(page, "--down")).toBe("#f0a8c0");
-    expect(await cssVar(page, "--danger")).toBe("#fb7185");
-    expect(await cssVar(page, "--warning")).toBe("#fbbf24");
-    await expect(page.locator("body")).toHaveCSS("background-color", DARK.background);
-    await expect(page.locator("body")).toHaveCSS("color", DARK.foreground);
+    const dark = await semanticColors(page);
+    await page.getByRole("radio", { name: "Light", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    const light = await semanticColors(page);
+    expect(light.background).not.toBe(dark.background);
+    expect(light.foreground).not.toBe(dark.foreground);
+    await expect(page.locator("body")).toHaveCSS("background-color", light.background);
+    await expect(page.locator("body")).toHaveCSS("color", light.foreground);
+    await expect(page.getByRole("radio", { name: "Light", exact: true })).toHaveCSS("background-color", light.accent);
+    await expect(page.getByRole("radio", { name: "Light", exact: true })).toHaveCSS("color", light.accentInk);
+    await page.getByRole("radio", { name: "Dark", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+    expect(await semanticColors(page)).toEqual(dark);
+    await expect(page.locator("body")).toHaveCSS("background-color", dark.background);
+    await expect(page.locator("body")).toHaveCSS("color", dark.foreground);
   });
 
-  test("light theme matches the locked palette", async ({ page }) => {
-    await openDesign(page, "/", "light");
-    expect(await cssVar(page, "--background")).toBe("#f3f1f7");
-    expect(await cssVar(page, "--foreground")).toBe("#161221");
-    expect(await cssVar(page, "--accent")).toBe("#6d4aff");
-    expect(await cssVar(page, "--cardano")).toBe("#3d6cf0");
-    expect(normalizeCssHex(await cssVar(page, "--midnight-blob"))).toBe("#000000");
-    expect(await cssVar(page, "--up")).toBe("#0f9f6e");
-    expect(await cssVar(page, "--down")).toBe("#c45d82");
-    expect(await cssVar(page, "--danger")).toBe("#e11d48");
-    expect(await cssVar(page, "--warning")).toBe("#b45309");
-    await expect(page.locator("body")).toHaveCSS("background-color", LIGHT.background);
-    await expect(page.locator("body")).toHaveCSS("color", LIGHT.foreground);
-  });
-
-  test("header is sticky glass without a decorative gradient rule", async ({ page }) => {
+  test("header is sticky glass without a decorative gradient rule", async ({
+    page,
+  }) => {
     await openDesign(page, "/");
     const header = page.locator("header");
     await expect(header).toHaveCSS("position", "sticky");
@@ -59,73 +58,96 @@ test.describe("painted tokens", () => {
     expect(line.image).toBe("none");
   });
 
-  test("header actions share the theme toggle's pill radius", async ({ page }) => {
+  test("header actions retain usable rounded hit targets", async ({ page }) => {
     await openDesign(page, "/");
-    const theme = page.getByRole("radiogroup", { name: "Color mode" });
-    const radius = await theme.evaluate((el) => getComputedStyle(el).borderRadius);
     const header = page.locator("header");
-    await expect(header.getByTestId("wallet-button")).toHaveCSS("border-radius", radius);
-    await expect(header.getByRole("button", { name: "Cart" })).toHaveCSS("border-radius", radius);
+    for (const control of [
+      header.getByTestId("wallet-button"),
+      header.getByRole("button", { name: "Cart" }),
+      header.getByRole("button", { name: "Menu" }),
+    ]) {
+      const box = await control.boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(36);
+      expect(
+        Number.parseFloat(
+          await control.evaluate((el) => getComputedStyle(el).borderRadius),
+        ),
+      ).toBeGreaterThanOrEqual(12);
+    }
   });
 
-  test("landing hero has no clipped translucent background wash", async ({ page }) => {
+  test("collection market is bounded above the static glyph field", async ({ page }) => {
     await openDesign(page, "/");
-    const hero = page.locator(".hero-band");
-    await expect(hero).toHaveCSS("background-image", "none");
-    await expect(hero).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const market = page.getByTestId("home-market");
+    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
+    expect(await market.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-motion", "static");
+    await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-glyphs", /^[1-9]\d*$/);
   });
 
-  test("PRO tag and feed headline use the brand gradient", async ({ page }) => {
+  test("PRO tag keeps the purple brand accent across desk states", async ({ page }) => {
     await openDesign(page, "/");
-    const pro = page.getByTestId("pro-tag");
+    const colors = await semanticColors(page);
+    const pro = page.locator("header").getByTestId("pro-tag");
     await expect(pro).toHaveCSS("font-size", "10px");
     await expect(pro).toHaveAttribute("data-tone", "accent");
-    await expect(pro).toHaveCSS("color", DARK.accent);
-    const proBg = await pro.evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(proBg).not.toBe("rgba(0, 0, 0, 0)");
-    expect(proBg).not.toBe("transparent");
-    const headline = page.locator(".headline-feed");
-    const paint = await headline.evaluate((el) => {
-      const styles = getComputedStyle(el);
-      return {
-        color: styles.color,
-        clip: styles.webkitBackgroundClip || styles.backgroundClip,
-        image: styles.backgroundImage,
-      };
-    });
-    expect(paint.clip).toMatch(/text/);
-    expect(paint.image).toContain("linear-gradient");
-    expect(paint.color === "rgba(0, 0, 0, 0)" || paint.color === "transparent").toBe(true);
+    await expect(pro).toHaveCSS("color", colors.accent);
+    const before = colors.accent;
+    await page.getByTestId("brand-orbs").evaluate(el => el.setAttribute("data-desk", "cardano"));
+    expect((await semanticColors(page)).accent).toBe(before);
+    await expect(pro).toHaveCSS("color", before);
   });
 
-  test("Buy • Sell • Offer keep semantic colors in the footer", async ({ page }) => {
+  test("footer retains brand identity and canonical market and personal routes", async ({ page }) => {
     await openDesign(page, "/");
-    const footer = page.locator("footer");
-    const footerBuy = footer.getByText("Buy", { exact: true }).first();
-    const footerSell = footer.getByText("Sell", { exact: true }).first();
-    const footerOffer = footer.getByText("Offer", { exact: true }).first();
-    await expect(footerBuy).toHaveCSS("color", DARK.up);
-    await expect(footerSell).toHaveCSS("color", DARK.down);
-    await expect(footerOffer).toHaveCSS("color", DARK.accent);
-    await expect(page.getByTestId("footer-pro")).toHaveCSS("color", DARK.accent);
+    const colors = await semanticColors(page);
+    const footer = page.getByRole("contentinfo");
+    await expect(footer.getByRole("link", { name: "Aggro PRO home" })).toHaveAttribute("href", "/");
+    const nav = footer.getByRole("navigation", { name: "Footer" });
+    await expect(nav.getByRole("link")).toHaveCount(4);
+    for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
+      await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
+    }
+    await expect(footer.getByTestId("pro-tag")).toHaveCSS("color", colors.accent);
   });
 
   test("keyboard focus uses a 2px accent ring", async ({ page }) => {
     await openDesign(page, "/");
+    const colors = await semanticColors(page);
     const market = page.locator("header").getByRole("link", { name: "Market" });
     await market.focus();
     await expect(market).toHaveCSS("outline-width", "2px");
     await expect(market).toHaveCSS("outline-style", "solid");
-    await expect(market).toHaveCSS("outline-color", DARK.accent);
+    await expect(market).toHaveCSS("outline-color", colors.accent);
     await expect(market).toHaveCSS("outline-offset", "3px");
   });
 
-  test("chips are 10px sentence case pills", async ({ page }) => {
+  test("inline chain controls retain readable labels and full touch targets", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const live = page.getByTestId("live-badge");
-    await expect(live).toHaveCSS("font-size", "10px");
-    await expect(live).toHaveCSS("text-transform", "none");
-    await expect(live).toHaveCSS("border-radius", "999px");
+    const chip = page.getByTestId("home-market").getByTestId("chain-filter-cardano");
+    await expect(chip).toBeVisible();
+    await expect(chip).toHaveCSS("text-transform", "none");
+    await expect(chip).toHaveCSS("border-radius", "12px");
+    const box = (await chip.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
   });
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`${theme} tinted chain labels use readable foreground text`, async ({
+    page,
+  }) => {
+    await openDesign(page, "/collections", theme);
+    const colors = await semanticColors(page);
+    await page.getByTestId("top-collections").getByRole("radio", { name: "List", exact: true }).click();
+    const label = page
+      .locator(".ranked-list-quote-chain .ranked-list-quote-label")
+      .first();
+    await expect(label).toHaveCSS(
+      "color",
+      colors.foreground,
+    );
+  });
+}

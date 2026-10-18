@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { HandCoins } from "lucide-react";
+
+import { useId, useMemo, useState } from "react";
 import type { ChainId } from "@aggro/types";
 import { chainCurrencySymbol } from "@aggro/types";
 import { offerIntent, type SaleRoyalty } from "@aggro/tx";
@@ -38,8 +40,11 @@ export function OfferForm({
   const isAsset = Boolean(assetName);
   const isOwner = Boolean(ownerAddress && identitySameAccount(sessionIdentity(session), ownerAddress));
   const [ada, setAda] = useState("");
+  const [touched, setTouched] = useState(false);
+  const amountHelpId = useId();
   const [open, setOpen] = useState(false);
   const parsed = parseAdaAmount(ada);
+  const amountError = touched && "error" in parsed && !disabled ? parsed.error : null;
   const lovelace = "lovelace" in parsed ? parsed.lovelace : 0n;
   const intent = useMemo(() => {
     if (disabled || isOwner || lovelace <= 0n) return null;
@@ -89,6 +94,7 @@ export function OfferForm({
         className="glass rounded-2xl p-4"
         onSubmit={(event) => {
           event.preventDefault();
+          setTouched(true);
           if (!canReview) return;
           setOpen(true);
         }}
@@ -102,9 +108,12 @@ export function OfferForm({
           </span>
           <input
             aria-label="Amount"
-            className="min-w-0 flex-1 rounded-2xl border border-border bg-background/50 px-3 py-2 outline-none"
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2 outline-none"
             value={ada}
-            onChange={(event) => setAda(event.target.value)}
+            onChange={(event) => { setAda(event.target.value); setTouched(true); }}
+            onBlur={() => setTouched(true)}
+            aria-invalid={amountError ? true : undefined}
+            aria-describedby={!disabled && (amountError || !touched) ? amountHelpId : undefined}
             inputMode="decimal"
             disabled={disabled}
           />
@@ -114,7 +123,7 @@ export function OfferForm({
             disabled={!canReview}
             title={networkError ?? (disabled ? disabledReason : undefined)}
           >
-            Offer
+            <HandCoins className="size-4 shrink-0" aria-hidden="true" />Offer
           </button>
         </div>
         {networkError ? <p role="alert" className="mt-1 text-sm text-danger">{networkError}</p> : null}
@@ -123,7 +132,7 @@ export function OfferForm({
             {disabledReason}
           </p>
         ) : null}
-        {"error" in parsed && !disabled ? <p className="mt-1 text-sm text-danger">{parsed.error}</p> : null}
+        {amountError ? <p id={amountHelpId} role="alert" className="mt-1 text-sm text-danger">{amountError}</p> : !touched && !disabled ? <p id={amountHelpId} className="mt-2 text-xs text-muted">Enter an offer amount to review pricing and fees.</p> : null}
       </form>
       <TxConfirmDrawer
         open={open && Boolean(intent)}

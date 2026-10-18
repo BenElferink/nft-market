@@ -136,7 +136,7 @@ export function CollectionExplorer({
   collections,
   mintImages = {},
   title = "All collections",
-  description = "Search and sort the full catalog.",
+  description = "",
   hasMore,
 }: {
   collections: CollectionRecord[];
@@ -361,7 +361,6 @@ export function AssetExplorer({
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         title="Filters"
-        kicker={facets.length > 0 ? "Attributes" : undefined}
         testId="asset-filters-drawer"
         clearDisabled={activeFilters === 0}
         onClear={clearFilters}

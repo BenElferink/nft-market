@@ -2,6 +2,7 @@
 
 import type { ChainId } from "@aggro/types";
 import { useWalletSession } from "@/components/wallet-session";
+import { AmbientField } from "@/components/ambient-field";
 
 export function brandDesk(
   isConnected: boolean,
@@ -13,7 +14,6 @@ export function brandDesk(
 export function BrandOrbs() {
   const { isConnected, connectedChain } = useWalletSession();
   const desk = brandDesk(isConnected, connectedChain);
-  const guest = desk === "guest";
 
   return (
     <div
@@ -23,18 +23,7 @@ export function BrandOrbs() {
       aria-hidden="true"
       suppressHydrationWarning
     >
-      <span className="brand-orb" data-orb="1" />
-      <span className="brand-orb" data-orb="2" />
-      <span className="brand-orb" data-orb="3" />
-      <span className="brand-orb" data-orb="4" />
-      {!guest ? (
-        <>
-          <span className="brand-orb-mark" data-mark="1" />
-          <span className="brand-orb-mark" data-mark="2" />
-          <span className="brand-orb-mark" data-mark="3" />
-          <span className="brand-orb-mark" data-mark="4" />
-        </>
-      ) : null}
+      <AmbientField />
     </div>
   );
 }

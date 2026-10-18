@@ -268,17 +268,31 @@ describe("CollectionDesk", () => {
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
   });
 
-  it("overlaps the logo on a 1.6rem glass header and keeps the policy id from wrapping", () => {
+  it("overlaps the logo on the shared collection surface and keeps the policy id from wrapping", () => {
     renderDesk([]);
     expect(screen.getByRole("heading", { name: "Aggro Heroes" }).closest("section")).toHaveClass(
-      "glass",
-      "rounded-[1.6rem]",
+      "surface-panel",
+      "collection-profile",
     );
     const idNode = screen.getByTitle(policy);
     expect(idNode.tagName).toBe("CODE");
     expect(idNode).toHaveClass("truncate", "font-mono");
     expect(screen.getByRole("tab", { name: "Assets" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Assets" }).parentElement).toHaveClass("seg-accent");
+  });
+
+  it("links panels to tabs and switches with arrow keys", () => {
+    renderDesk([]);
+    const assets = screen.getByRole("tab", { name: "Assets" });
+    const offers = screen.getByRole("tab", { name: "Offers" });
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("id", assets.getAttribute("aria-controls"));
+    assets.focus();
+    fireEvent.keyDown(assets, { key: "ArrowRight" });
+    expect(offers).toHaveFocus();
+    expect(offers).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", offers.id);
+    fireEvent.click(screen.getByTestId("collection-activity-open"));
+    expect(offers).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows empty offer copy until an amount is entered", () => {

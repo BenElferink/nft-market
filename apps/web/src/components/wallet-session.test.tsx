@@ -12,9 +12,9 @@ describe("WalletButton", () => {
       </MockWalletSession>,
     );
     fireEvent.click(screen.getByTestId("wallet-button"));
-    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-ghost", "header-control", "rounded-full");
+    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-ghost", "header-control", "rounded-[var(--radius-control)]");
     const menu = screen.getByTestId("wallet-menu");
-    expect(menu).toHaveClass("glass-strong", "fixed", "z-[90]", "rounded-2xl");
+    expect(menu).toHaveClass("glass-strong", "fixed", "z-[90]", "rounded-[var(--radius-control)]");
     expect(menu).toBeInTheDocument();
     expect(menu.parentElement).toBe(document.body);
     expect(screen.getByRole("menuitem", { name: "Inventory" })).toHaveAttribute("href", "/wallet/cardano/addr_test1qz0");
@@ -48,7 +48,7 @@ describe("WalletButton", () => {
         <WalletButton />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-primary", "header-control", "rounded-full");
+    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-primary", "header-control", "rounded-[var(--radius-control)]");
     expect(screen.getByTestId("wallet-button").querySelector("svg")).toBeTruthy();
     rerender(
       <MockWalletSession address="addr_test1qz0" chain="cardano">
@@ -105,4 +105,26 @@ describe("WalletIcon", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("svg")).toBeInTheDocument();
   });
+});
+
+it("opens the wallet menu from the keyboard, navigates and returns focus on Escape", () => {
+  render(<MockWalletSession address="addr_test1qz0" chain="cardano"><WalletButton compact /></MockWalletSession>);
+  const trigger = screen.getByTestId("wallet-button");
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const inventory = screen.getByRole("menuitem", { name: "Inventory" });
+  expect(inventory).toHaveFocus();
+  expect(screen.getByRole("menu").id).toBe(trigger.getAttribute("aria-controls"));
+  fireEvent.keyDown(inventory, { key: "End" });
+  const disconnect = screen.getByRole("menuitem", { name: "Disconnect" });
+  expect(disconnect).toHaveFocus();
+  fireEvent.keyDown(disconnect, { key: "ArrowDown" });
+  expect(inventory).toHaveFocus();
+  fireEvent.keyDown(inventory, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.keyDown(trigger, { key: "ArrowUp" });
+  expect(screen.getByRole("menuitem", { name: "Disconnect" })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "Disconnect" }), { key: "Tab" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });

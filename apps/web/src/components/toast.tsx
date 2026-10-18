@@ -1,5 +1,8 @@
 "use client";
 
+import { IconButton } from "@/components/ui/button";
+import { X } from "lucide-react";
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export type ToastTone = "error" | "ok";
@@ -84,26 +87,20 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       data-testid="toast"
       data-tone={toast.tone}
       data-leaving={toast.leaving ? "true" : undefined}
-      className={`toast-card pointer-events-auto flex max-w-md items-start gap-3 rounded-2xl px-4 py-3 text-sm ${
+      className={`toast-card glass pointer-events-auto flex max-w-md items-start gap-3 rounded-[20px] p-3 sm:p-4 text-sm ${
         toast.leaving ? "animate-toast-out" : "animate-toast-in"
       } ${ok ? "text-[var(--up)]" : "text-danger"}`}
       role={toast.tone === "error" ? "alert" : "status"}
     >
       <p className="min-w-0 flex-1">{toast.message}</p>
-      <button
-        type="button"
+      <IconButton
+        label="Dismiss"
         data-testid="toast-dismiss"
-        className="shrink-0 rounded-full p-0.5 opacity-70 hover:opacity-100"
-        aria-label="Dismiss"
+        className="opacity-70 hover:opacity-100"
         onClick={() => onDismiss(toast.id)}
       >
-        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M3.2 3.2a.75.75 0 0 1 1.06 0L8 6.94l3.74-3.74a.75.75 0 1 1 1.06 1.06L9.06 8l3.74 3.74a.75.75 0 1 1-1.06 1.06L8 9.06l-3.74 3.74a.75.75 0 1 1-1.06-1.06L6.94 8 3.2 4.26a.75.75 0 0 1 0-1.06z"
-          />
-        </svg>
-      </button>
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </IconButton>
     </div>
   );
 }

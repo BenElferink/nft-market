@@ -110,7 +110,7 @@ function CollectionListRow({
     <Link
       href={collectionPath(collection.policyId, collection.chain)}
       data-testid="collection-row"
-      className="market-list-row flex items-center gap-3 px-4 py-3 transition-colors hover:bg-background/40"
+      className="market-list-row grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-3 py-3 transition-colors hover:bg-background/40 sm:flex sm:gap-3 sm:px-4"
     >
       <span className={`w-6 shrink-0 text-xs tabular ${rankClass()}`}>
         {rank}
@@ -125,7 +125,7 @@ function CollectionListRow({
         />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block min-w-0 truncate text-sm font-medium">
+        <span data-testid="collection-row-title" className="block min-w-0 truncate text-sm font-medium">
           {collection.title}
         </span>
         <span className="text-[11px] uppercase tracking-[0.12em] text-muted">
@@ -133,7 +133,7 @@ function CollectionListRow({
           {row.salesCount === 1 ? "sale" : "sales"}
         </span>
       </span>
-      <span className="flex shrink-0 items-stretch gap-1.5">
+      <span className="col-span-2 col-start-2 flex min-w-0 items-stretch gap-1.5 sm:shrink-0">
         <span className="w-32 shrink-0 sm:w-40 lg:w-44">
           <CollectionQuotes
             collection={collection}

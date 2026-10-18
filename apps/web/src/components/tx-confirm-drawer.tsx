@@ -1,8 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { RefreshCw, ArrowRight, Wallet, SearchCheck, LoaderCircle } from "lucide-react";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
+import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { sameIntentAction } from "@/lib/submit-intent";
 import type { TxIntent } from "@aggro/types";
@@ -13,7 +17,7 @@ import { useWalletSession } from "@/components/wallet-session";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { hideIntentListings } from "@/lib/spent-listings";
 import { useTradingUnavailable } from "@/components/trading-status";
-import { pendingTransaction, pendingConfirmed, type PendingTransaction, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
+import { pendingMessage, pendingTransaction, pendingConfirmed, type PendingTransaction, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
 
 function checkoutNotes(notes: string[]): string[] {
   return notes.filter((note) => !/third-party/i.test(note) && !/redeemer/i.test(note));
@@ -37,27 +41,35 @@ function ConfirmBody({ intent }: { intent: TxIntent }) {
   );
 }
 
-export function TxConfirmDrawer({
-  open,
-  onClose,
-  intent,
-  confirmLabel,
-  onPending,
-  returnFocusRef,
-}: {
+type TxConfirmDrawerProps = {
   open: boolean;
   onClose: () => void;
   intent: TxIntent | null;
   confirmLabel: string;
   onPending?: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
-}) {
+};
+
+export function TxConfirmDrawer(props: TxConfirmDrawerProps) {
+  const session = useWalletSession();
+  const identity = JSON.stringify([session.isConnected, session.connectedChain, loyaltyKey(session)]);
+  return <WalletTxConfirmDrawer key={identity} {...props} />;
+}
+
+function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, returnFocusRef }: TxConfirmDrawerProps) {
   const session = useWalletSession();
   const toast = useToast();
   const networkError = connectedNetworkError(session);
   const tradingError = useTradingUnavailable();
   const [busy, setBusy] = useState(false);
   const attempt = useRef(false);
+  const active = useRef(true);
+  const visible = useRef(open);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  useLayoutEffect(() => { visible.current = open; }, [open]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
 
@@ -65,7 +77,27 @@ export function TxConfirmDrawer({
   const reviewed = fee.intent;
   const quoteError = fee.error;
 
+  // A keyed wallet scope also fences away-and-back switches: the old instance
+  // stays inactive even when a new instance has the same wallet identity.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || !active.current) return;
+      setError(null);
+      if (!open || !session.address) return;
+      try {
+        const entry = pendingTransaction(session.address);
+        if (entry) setPending(pendingMessage(entry.hash));
+      } catch (cause) {
+        setPending("Saved transaction recovery requires attention before another signature.");
+        setError(cause instanceof Error ? cause.message : "Transaction recovery is unavailable.");
+      }
+    });
+    return () => { cancelled = true; };
+  }, [open, session.address]);
+
   const finishPending = useCallback((entry: PendingTransaction) => {
+    if (!active.current || entry.wallet !== session.address) return;
     setPending(null);
     if (intent && entry.kind === "market" && sameIntentAction((entry.request as { intent?: TxIntent }).intent, intent)) {
       toast.ok(`Transaction confirmed (${entry.hash}).`);
@@ -88,13 +120,13 @@ export function TxConfirmDrawer({
         return;
       }
       const result = await session.submitIntent(reviewed);
+      if (!active.current) return;
       if (result.status === "need-wallet") {
-        session.openConnect({ chain: "cardano" });
+        if (visible.current) session.openConnect({ chain: "cardano" });
         return;
       }
       if (result.status === "error") {
-        setError(result.message);
-        toast.error(result.message);
+        if (visible.current) { setError(result.message); toast.error(result.message); }
         return;
       }
       if (result.status === "pending") { setPending(result.message); onPending?.(); return; }
@@ -103,11 +135,11 @@ export function TxConfirmDrawer({
       hideIntentListings(reviewed);
       onClose();
     } catch (cause) {
+      if (!active.current) return;
       if (cause instanceof ExpiredSubmissionError) setPending(null);
-      setError(cause instanceof Error ? cause.message : "Transaction status is unavailable.");
+      if (visible.current) setError(cause instanceof Error ? cause.message : "Transaction status is unavailable.");
     } finally {
-      attempt.current = false;
-      setBusy(false);
+      if (active.current) { attempt.current = false; setBusy(false); }
     }
   },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending]);
 
@@ -117,9 +149,10 @@ export function TxConfirmDrawer({
     try {
       const entry = pendingTransaction(session.address);
       if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
-      setPending(await retryPending(entry));
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
-    finally { attempt.current = false; setBusy(false); }
+      const message = await retryPending(entry);
+      if (active.current) setPending(message);
+    } catch (cause) { if (active.current && visible.current) setError(cause instanceof Error ? cause.message : "Signed transaction retry failed."); }
+    finally { if (active.current) { attempt.current = false; setBusy(false); } }
   };
 
   useEffect(() => {
@@ -154,30 +187,31 @@ export function TxConfirmDrawer({
         onClose();
       }}
       title={confirmLabel}
-      kicker="Review"
       testId="tx-confirm-drawer"
       returnFocusRef={returnFocusRef}
       footer={
         <div className="space-y-3">
-          {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><button type="button" className="btn-secondary w-full rounded-full px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}>Retry previous signed transaction</button></> : null}
+          {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><Button type="button" className="w-full rounded-[var(--radius-control)] px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button></> : null}
           {networkError || tradingError || error || quoteError ? (
             <p data-testid="tx-confirm-error" className="text-sm text-danger" role="alert">
               {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
-          {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}>Refresh service fee and review again</button> : null}
-          {quoteError ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
-          <button
+          {quoteError || error && reviewed?.feeQuote ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
+          {quoteError ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          <Button
             type="button"
             data-testid="tx-confirm"
-            className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
+            variant="primary"
+            className="w-full rounded-[var(--radius-control)] px-4 py-2.5 text-sm"
             disabled={busy || (!pending && !reviewed) || Boolean(networkError || tradingError)}
             onClick={() => {
               void confirm();
             }}
           >
+            {busy ? <LoaderCircle className="size-4 shrink-0" aria-hidden="true" /> : pending ? <SearchCheck className="size-4 shrink-0" aria-hidden="true" /> : <Wallet className="size-4 shrink-0" aria-hidden="true" />}
             {busy ? "Working…" : pending ? "Check transaction status" : confirmLabel}
-          </button>
+          </Button>
         </div>
       }
     >

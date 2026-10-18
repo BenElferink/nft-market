@@ -24,15 +24,11 @@ export function ListingCard({
   index?: number;
   onBuy?: (listing: Listing) => void;
 }) {
-  const session = useWalletSession();
   const spent = useListingSpent(listing.id);
-  const access = listingAccessForSession(listing, session);
   const listed = listingHasAsk(listing);
   const listedAt = listing.listedAt ? Date.parse(listing.listedAt) : NaN;
   const listedAgo = listed && Number.isFinite(listedAt) ? formatAgo(listedAt) : undefined;
   const href = assetPath(listing.asset.unit, listing.chain);
-  const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
-  const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
   if (spent) return null;
 
   return (
@@ -75,7 +71,24 @@ export function ListingCard({
             ) : null}
           </div>
         ) : null}
-        <div className="relative z-[1] mt-auto flex flex-wrap gap-1.5 text-sm">
+        <ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />
+      </div>
+    </article>
+  );
+}
+
+/** The same eligibility and navigation actions serve cards and compact feeds. */
+export function ListingCardActions({ listing, showMigrate = false, onBuy, compact = false }: {
+  listing: Listing; showMigrate?: boolean; onBuy?: (listing: Listing) => void; compact?: boolean;
+}) {
+  const session = useWalletSession();
+  const access = listingAccessForSession(listing, session);
+  const listed = listingHasAsk(listing);
+  const href = assetPath(listing.asset.unit, listing.chain);
+  const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
+  const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
+  return (
+        <div className={`relative z-[1] mt-auto flex ${compact ? "flex-nowrap" : "flex-wrap"} gap-1.5 text-sm`}>
           {showBuy ? (
             <>
               {onBuy ? (
@@ -102,7 +115,7 @@ export function ListingCard({
                   Buy
                 </button>
               )}
-              <AddToCart listing={listing} disabled={!access.canCart} />
+              <AddToCart listing={listing} disabled={!access.canCart} iconOnly={compact} />
             </>
           ) : null}
           {access.reason === "soon" ? (
@@ -131,7 +144,5 @@ export function ListingCard({
             </Link>
           ) : null}
         </div>
-      </div>
-    </article>
   );
 }

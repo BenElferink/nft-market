@@ -1,5 +1,7 @@
 "use client";
 
+import { Copy, Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useRef, useState } from "react";
 
 function copyTextSync(text: string): boolean {
@@ -71,17 +73,18 @@ export function CopyButton({
   }
 
   return (
-    <button
+    <Button
       type="button"
       data-testid={testId}
-      className="btn-ghost shrink-0 px-2 py-0.5 text-[11px] disabled:opacity-40"
+      className="btn-inline shrink-0 px-2 py-0.5 text-[11px] disabled:opacity-40"
       aria-label={copied ? copiedLabel : (ariaLabel ?? label)}
       disabled={busy}
       onClick={() => {
         void handleCopy();
       }}
     >
+      {copied ? <Check className="size-3 shrink-0" aria-hidden="true" /> : <Copy className="size-3 shrink-0" aria-hidden="true" />}
       {copied ? copiedLabel : label}
-    </button>
+    </Button>
   );
 }

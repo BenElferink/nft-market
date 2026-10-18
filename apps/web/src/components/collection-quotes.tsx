@@ -91,20 +91,20 @@ export function CollectionQuotes({
         ? "grid-cols-2"
         : "grid-cols-1";
   const box = header
-    ? "glass flex min-w-[10rem] flex-1 basis-[10rem] items-center justify-between gap-2 overflow-hidden rounded-xl px-3 py-2.5"
+    ? "flex min-w-0 flex-col gap-2 overflow-hidden border-l border-border pl-3 first:border-l-0 first:pl-0"
     : market
       ? "flex min-w-0 flex-col justify-center"
-      : "glass flex min-w-0 flex-col overflow-hidden rounded-lg px-1.5 py-1.5";
+      : "flex min-w-0 flex-col overflow-hidden px-1.5 py-1.5";
   const label = header
     ? "shrink-0 truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-muted"
     : market
       ? "market-quote-label"
       : "text-[10px] font-semibold uppercase leading-none text-muted";
   const value = header
-    ? "min-w-0 flex-1 text-right text-sm font-medium tabular"
+    ? "min-w-0 text-left text-base font-medium tabular"
     : "mt-0.5 text-xs font-medium tabular";
   const valueRow = header
-    ? "flex min-w-0 flex-1 items-baseline justify-end gap-x-1 text-sm font-medium tabular"
+    ? "flex min-w-0 flex-wrap items-baseline gap-x-1 gap-y-1 text-base font-medium tabular"
     : market
       ? "market-quote-value flex items-baseline gap-x-1 tabular"
       : "mt-0.5 flex items-baseline gap-x-1 text-xs font-medium tabular";
@@ -131,7 +131,7 @@ export function CollectionQuotes({
     <div className={market ? "market-quote" : box} data-quote="floor">
       <p className={label}>Floor</p>
       <QuoteLine allowWrap title={floor} className={valueRow}>
-        <span className="min-w-0">{floor}</span>
+        <span className="min-w-0 max-w-full shrink-0 truncate">{floor}</span>
         {header && positiveLovelace(collection.floorLovelace) ? (
           <UsdHint lovelace={collection.floorLovelace} size="sm" />
         ) : null}
@@ -142,7 +142,7 @@ export function CollectionQuotes({
     <div className={market ? "market-quote" : box} data-quote="volume">
       <p className={label}>Volume</p>
       <QuoteLine allowWrap title={volumeText} className={valueRow}>
-        <span className="min-w-0">{volumeText}</span>
+        <span className="min-w-0 max-w-full shrink-0 truncate">{volumeText}</span>
         {header && volumeLive && volume ? (
           <UsdHint lovelace={volume} size="sm" />
         ) : null}
@@ -154,7 +154,7 @@ export function CollectionQuotes({
     <div
       className={
         header
-          ? "flex w-full min-w-0 flex-wrap items-stretch justify-between gap-2"
+          ? "grid w-full min-w-0 grid-cols-2 items-start gap-x-3 gap-y-3 sm:grid-cols-3 lg:grid-cols-6"
           : market
             ? `market-quotes grid w-full min-w-0 ${cols} items-center gap-0`
             : `grid w-full min-w-0 ${cols} gap-1.5`

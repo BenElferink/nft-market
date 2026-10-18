@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
+import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { createPortal } from "react-dom";
 import { FocusScope } from "@radix-ui/react-focus-scope";
 import { stackedFieldClass, stackedSegClass } from "@/components/filter-drawer";
@@ -189,16 +191,7 @@ export function ToolSelect({
               ))}
           <span className="col-start-1 row-start-1 truncate">{selected?.label ?? value}</span>
         </span>
-        <svg className="tool-select-chevron" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M3.5 6 L8 10.5 L12.5 6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ChevronDown className="tool-select-chevron" aria-hidden="true" />
       </button>
       {open && place
         ? createPortal(
@@ -209,7 +202,7 @@ export function ToolSelect({
                 role="listbox"
                 aria-label={label}
                 data-testid={testId ? `${testId}-menu` : undefined}
-                className="glass-strong animate-pop tool-select-menu"
+                className="glass-strong animate-pop tool-select-menu rounded-[var(--radius-control)]"
                 style={{
                   pointerEvents: "auto",
                   top: place.top,
@@ -226,7 +219,7 @@ export function ToolSelect({
                       type="button"
                       role="option"
                       aria-selected={option.value === value}
-                      className="tool-select-option"
+                      className="tool-select-option min-h-11"
                       onClick={() => choose(option.value)}
                     >
                       {option.label}
@@ -259,6 +252,7 @@ export function SortDirToggle({
     <div
       className={stacked ? stackedSegClass : "seg shrink-0"}
       role="radiogroup"
+      onKeyDown={choiceKeyboard}
       aria-label={label}
       data-testid={testId}
       data-dir={value}
@@ -267,6 +261,7 @@ export function SortDirToggle({
         type="button"
         role="radio"
         aria-checked={value === "asc"}
+        tabIndex={value === "asc" ? 0 : -1}
         data-active={value === "asc"}
         data-dir="asc"
         onClick={() => onChange("asc")}
@@ -277,6 +272,7 @@ export function SortDirToggle({
         type="button"
         role="radio"
         aria-checked={value === "desc"}
+        tabIndex={value === "desc" ? 0 : -1}
         data-active={value === "desc"}
         data-dir="desc"
         onClick={() => onChange("desc")}

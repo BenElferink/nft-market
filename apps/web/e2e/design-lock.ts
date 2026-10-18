@@ -26,41 +26,31 @@ export const SEED_SELLER_SHORT = shortAddr(SERVICE_ADDRESS);
 export const SEED_SELLER_STAKE = SERVICE_STAKE_KEY;
 export const SEED_SELLER_STAKE_SHORT = shortAddr(SERVICE_STAKE_KEY);
 
-export function hexRgb(hex: string): string {
-  const n = hex.replace("#", "");
-  const r = Number.parseInt(n.slice(0, 2), 16);
-  const g = Number.parseInt(n.slice(2, 4), 16);
-  const b = Number.parseInt(n.slice(4, 6), 16);
-  return `rgb(${r}, ${g}, ${b})`;
+/** Resolve semantic custom properties through the browser's color parser.
+ * A hidden root probe never receives focus or changes layout. */
+export async function semanticColors(page: Page) {
+  return page.evaluate(() => {
+    const tokens = {
+      background: "--background", foreground: "--foreground", muted: "--muted",
+      accent: "--accent", accentInk: "--accent-ink", cardano: "--cardano",
+      up: "--up", down: "--down", danger: "--danger", warning: "--warning",
+      midnightBlob: "--midnight-blob",
+    } as const;
+    const root = document.documentElement;
+    const probe = document.createElement("span");
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
+    root.appendChild(probe);
+    try {
+      const styles = getComputedStyle(root);
+      return Object.fromEntries(Object.entries(tokens).map(([key, variable]) => {
+        if (!styles.getPropertyValue(variable).trim()) throw new Error(`Missing semantic color ${variable}`);
+        probe.style.color = `var(${variable})`;
+        return [key, getComputedStyle(probe).color];
+      })) as Record<keyof typeof tokens, string>;
+    } finally { probe.remove(); }
+  });
 }
-
-export const LIGHT = {
-  background: hexRgb("#f3f1f7"),
-  foreground: hexRgb("#161221"),
-  muted: hexRgb("#6b6580"),
-  accent: hexRgb("#6d4aff"),
-  accentInk: hexRgb("#ffffff"),
-  cardano: hexRgb("#3d6cf0"),
-  up: hexRgb("#0f9f6e"),
-  down: hexRgb("#c45d82"),
-  danger: hexRgb("#e11d48"),
-  warning: hexRgb("#b45309"),
-  midnightBlob: hexRgb("#000000"),
-} as const;
-
-export const DARK = {
-  background: hexRgb("#07060b"),
-  foreground: hexRgb("#f5f2ff"),
-  muted: hexRgb("#a8a2bd"),
-  accent: hexRgb("#a78bff"),
-  accentInk: hexRgb("#1b1038"),
-  cardano: hexRgb("#7aa3ff"),
-  up: hexRgb("#34d399"),
-  down: hexRgb("#f0a8c0"),
-  danger: hexRgb("#fb7185"),
-  warning: hexRgb("#fbbf24"),
-  midnightBlob: hexRgb("#ffffff"),
-} as const;
 
 export async function prepareDesign(page: Page, theme: "light" | "dark" = "dark") {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
@@ -101,35 +91,14 @@ export async function openDesign(
   await expect(page.locator("html")).toHaveClass(new RegExp(theme));
 }
 
-export function cssVar(page: Page, name: string) {
-  return page.evaluate(
-    (token) =>
-      getComputedStyle(document.documentElement).getPropertyValue(token).trim(),
-    name,
-  );
-}
-
-/** Browsers may normalize #ffffff → #fff when reading custom properties. */
-export function normalizeCssHex(value: string): string {
-  const raw = value.trim().toLowerCase();
-  if (!raw.startsWith("#")) return raw;
-  const body = raw.slice(1);
-  if (body.length === 3) {
-    return `#${body
-      .split("")
-      .map((ch) => ch + ch)
-      .join("")}`;
-  }
-  return `#${body}`;
-}
-
 export async function waitForHomeDesks(page: Page) {
-  await expect(page.getByTestId("sale-card").first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("collection-row").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("home-top-sales")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("home-collections")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("home-collections").getByTestId("home-collection-link").first()).toBeVisible({ timeout: 15_000 });
 }
 
 export async function waitForLiveListings(page: Page) {
-  await expect(page.getByTestId("listing-card").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-testid="market-listing-row"], [data-testid="listing-card"]').first()).toBeVisible({ timeout: 15_000 });
 }
 
 export async function openFilterDrawer(page: Page, testIdPrefix: string) {
@@ -142,6 +111,6 @@ export async function expectNotFoundPage(page: Page) {
 }
 
 export async function expectCartRedirect(page: Page) {
-  await expect(page.getByRole("heading", { name: /one feed/i })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("home-market")).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(/\/(?:\?.*)?$/);
 }
