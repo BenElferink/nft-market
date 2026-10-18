@@ -54,7 +54,7 @@ With that same isolated database and Go available, `pnpm test:e2e:go` runs the s
 
 `pnpm typecheck` generates Next route types (`next typegen`) before checking the storefront, so it works on a fresh clone. `pnpm test:unit` runs every Vitest suite except `*.integration.test.ts`; `pnpm test:integration` runs only those, which shell out to `go test` and the Aiken CLI.
 
-CI is split by concern under `.github/workflows`, each triggered only by the paths it covers:
+CI is split by concern under `.github/workflows`, each triggered only by the paths it covers. Jobs use `ubuntu-24.04`; action releases are pinned by commit and use Node 24 internally, while workspace commands retain Node 22. Review runner-image changes explicitly and resolve new action pins from their official release tags:
 
 | Workflow | Runs |
 | --- | --- |
@@ -65,6 +65,8 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
 | `dependency-audit.yml` | Production and tooling audits on dependency changes and daily; [one unfixed lint-only advisory](docs/dependency-advisories.md) is tracked explicitly |
+
+Dependency caches are optional accelerators: frozen installs, compilation and all verification still run after a cache miss. Docker jobs restore the shared GitHub Actions cache, but export it only on default-branch pushes to avoid accumulating PR-scoped build layers. Cache-service quota warnings belong to GitHub, separately from GKE billing; inspect the run logs and repository **Actions → Caches** before treating them as test failures or changing capacity. A successful cold-cache fallback establishes that check's result, not account quota recovery.
 
 For local PostgreSQL use `docker compose -f deploy/docker-compose.yml up -d`, then run the Go migration command with the backend `DATABASE_URL` supplied to its process. The storefront reads the API even locally and has no seed-catalog database fallback.
 

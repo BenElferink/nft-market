@@ -1,14 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { hydrateRoot } from "react-dom/client";
 import { StrictMode } from "react";
 import { imageLoadState, MediaImage } from "./media-image";
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.qa.example"));
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const source = `ipfs://${cid}/art.png`;
-const direct = `https://api.aggro.pro/ipfs/${cid}/art.png`;
+const direct = `https://api.qa.example/ipfs/${cid}/art.png`;
 
 it("distinguishes pending, cached and broken native images", () => {
   expect(imageLoadState(null)).toBe("pending");
@@ -150,21 +151,24 @@ it("keeps explicit error recovery working under StrictMode", () => {
 
 it.each(["ready", "failed"])("hydrates server HTML after an image is %s before handlers attached", async state => {
   const container = document.createElement("div");
-  document.body.append(container);
-  container.innerHTML = renderToStaticMarkup(<MediaImage src={source} alt="Hydrated" />);
-  const img = container.querySelector("img")!;
-  expect(img).toHaveAttribute("src", direct);
-  Object.defineProperty(img, "complete", { value: true });
-  Object.defineProperty(img, "naturalWidth", { value: state === "ready" ? 100 : 0 });
   let root: ReturnType<typeof hydrateRoot> | undefined;
   try {
+    document.body.append(container);
+    container.innerHTML = renderToStaticMarkup(<MediaImage src={source} alt="Hydrated" />);
+    const img = container.querySelector("img")!;
+    expect(img).toHaveAttribute("src", direct);
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: state === "ready" ? 100 : 0 });
     await act(async () => { root = hydrateRoot(container, <MediaImage src={source} alt="Hydrated" />); });
     if (state === "failed") expect(container.querySelector('[role="status"] img')).toHaveAttribute("src", "/art/token.svg");
     else expect(container.querySelector("img")).toBe(img);
     expect(container.querySelector('[data-testid="media-skeleton"]')).toBeNull();
   } finally {
-    await act(async () => root?.unmount());
-    container.remove();
+    try {
+      await act(async () => root?.unmount());
+    } finally {
+      container.remove();
+    }
   }
 });
 
