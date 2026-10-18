@@ -142,7 +142,7 @@ function isPlainDatum(raw: unknown): raw is MarketDatum {
   );
 }
 
-/** Map Blockfrost inline_datum CBOR (or a JSON fixture) into adapter listing/offer fields. */
+/** Map inline datum CBOR (or a JSON fixture) into adapter listing/offer fields. */
 export function normalizeMarketDatum(raw: unknown): MarketDatum {
   if (isPlainDatum(raw)) return raw;
   if (typeof raw !== "string") return {};

@@ -30,19 +30,6 @@ func (e *Engine) matchesThrough(ctx context.Context, pattern string, q url.Value
 	}
 	return e.historyMatches(ctx, pattern, q)
 }
-func (e *Engine) historyDatum(ctx context.Context, hash string) (string, error) {
-	if e.historyEnabled() {
-		var datum string
-		err := e.DB.Pool.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, hash).Scan(&datum)
-		if err == nil {
-			return datum, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-	}
-	return e.Provider.Datum(ctx, hash)
-}
 func (e *Engine) matches(ctx context.Context, pattern string, q url.Values) ([]provider.Match, error) {
 	if e.historyEnabled() {
 		return e.historyMatches(ctx, pattern, q)

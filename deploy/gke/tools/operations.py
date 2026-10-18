@@ -93,6 +93,21 @@ def docker_build_preflight():
             raise RuntimeError('Docker build preflight failed; start Docker Desktop, wait for BuildKit, then retry: '+str(error)) from error
 
 
+def registry_image_missing(probe):
+    if probe.returncode == 0: return False
+    diagnostic = (probe.stderr + "\n" + probe.stdout).strip()
+    if re.search(r'PERMISSION_DENIED|UNAUTHENTICATED|permission denied|timed out|timeout|connection (?:failed|reset|refused)|TLS|DNS', diagnostic, re.IGNORECASE):
+        return False
+    command = 'ERROR: (gcloud.artifacts.docker.images.describe) '
+    missing = command + 'Image not found.'
+    help_text = ('A valid container image can be referenced by tag or digest, has the format of\n'
+                 '  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE:tag\n'
+                 '  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE@sha256:digest')
+    # Accept complete known diagnostics, never a substring in an ambiguous error.
+    return (diagnostic in {missing, missing + '\n\n' + help_text} or
+            bool(re.fullmatch(r'(?:' + re.escape(command) + r')?NOT_FOUND:[^\r\n]+', diagnostic)))
+
+
 def build_log_dir(version):
     parent=ROOT/'deploy/build-logs'
     parent.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -233,7 +248,7 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
@@ -243,6 +258,7 @@ def secret(a):
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
     provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and v}
     revisions={}
+    revoked_blockfrost=[]
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
         scoped_provider={k:v for k,v in provider.items() if k!='PINATA_GATEWAY_TOKEN' or command=='api'}
@@ -250,7 +266,14 @@ def secret(a):
         if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
+        revoked={key:None for key in ('BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL') if key not in data}
+        if revoked: revoked_blockfrost.append((command,ns,revoked))
     apply(a,objects,private=True)
+    # Server-side apply of stringData can retain old data keys. Revoke omitted
+    # Blockfrost fields before triggering workload rollouts.
+    for command,ns,revoked in revoked_blockfrost:
+        patch=json.dumps({'data':revoked},sort_keys=True)
+        run(kc(a,'patch','secret','backend-'+command,'-n',ns,'--type=merge','-p',patch),private=True)
     # The annotation is only an opaque hash; actual secret values never appear in args/logs.
     for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano'),('fee-authorizer','cardano')]:
         exists=run(kc(a,'get','deployment',command,'-n',ns,'-o','name'),check=False)
@@ -395,17 +418,21 @@ def schema_compatible(a,record):
 
 
 def backup_check(a):
+    timeout=getattr(a,'backup_timeout_seconds',7200)
+    if not isinstance(timeout,int) or isinstance(timeout,bool) or not 0<timeout<=86400:
+        raise ValueError('BACKUP_TIMEOUT_SECONDS must be a positive integer at most 86400')
     verify_context(a)
     name='operator-backup-'+str(int(time.time()))
     apply(a,[resources.obj('Backup',name,'postgres',api='postgresql.cnpg.io/v1',spec={'cluster':{'name':'aggro-pg'},'method':'plugin','pluginConfiguration':{'name':'barman-cloud.cloudnative-pg.io'}})])
     # The Backup API reports a phase, not a complete condition.
-    deadline=time.monotonic()+1200
+    print(f'Backup started: {name}; {timeout}s deadline',flush=True)
+    deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         phase=value(kc(a,'get','backup',name,'-n','postgres','-o','json')).get('status',{}).get('phase')
         if phase=='completed': print('Backup verified: '+name); return name
         if phase=='failed': raise ValueError('Backup failed; inspect the Backup and plugin events')
         time.sleep(5)
-    raise ValueError('Backup did not finish before the operator deadline')
+    raise ValueError(f'Backup {name} did not finish before the {timeout}s operator deadline; inspect this Backup before starting another')
 
 
 def cleanup_restore(a,name,run_id,created_uid=None):
@@ -643,6 +670,7 @@ def main():
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
+    parser.add_argument('--backup-timeout-seconds',type=int,default=7200)
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
@@ -693,7 +721,7 @@ def main():
         for ref in refs.values():
             probe=run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False,timeout=REGISTRY_TIMEOUT)
             if probe.returncode==0: raise ValueError('Published service version exists; choose a new immutable VERSION')
-            if not re.search(r'\bNOT_FOUND\b',probe.stderr+' '+probe.stdout):
+            if not registry_image_missing(probe):
                 raise RuntimeError('Unable to verify whether image tag exists; check registry access before publishing: '+ref)
         run(gc(a,'auth','configure-docker',a.registry.split('/')[0]),timeout=REGISTRY_TIMEOUT)
         before=embedded_checksums()

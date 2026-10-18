@@ -122,7 +122,7 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 			counts[id]++
 		}
 	}
-	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || counts["007_loyalty"] != 1 || counts["008_holder_benefits"] != 1 || counts["009_authorizer_recovery"] != 1 || counts["010_indexer_loyalty_suspension"] != 1 || len(counts) != 10 {
+	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || counts["007_loyalty"] != 1 || counts["008_holder_benefits"] != 1 || counts["009_authorizer_recovery"] != 1 || counts["010_indexer_loyalty_suspension"] != 1 || counts["012_datum_repair"] != 1 || counts["013_blockfrost_budget"] != 1 || len(counts) != 12 {
 		t.Fatalf("concurrent migrations must each apply once: %v", counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
@@ -179,7 +179,7 @@ func TestMigrationWorksAsSchemaOwnerAndServicesCannotAlterHistory(t *testing.T) 
 			}
 		}
 	})
-	for _, name := range []string{"aggro_api", "aggro_indexer", "aggro_qa_schema_owner"} {
+	for _, name := range []string{"aggro_api", "aggro_indexer", "aggro_authorizer", "aggro_qa_schema_owner"} {
 		var exists bool
 		if err := admin.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)", name).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -217,6 +217,14 @@ func TestMigrationWorksAsSchemaOwnerAndServicesCannotAlterHistory(t *testing.T) 
 		var canRead, canWriteHistory, canWriteData bool
 		if err = admin.Pool.QueryRow(ctx, "SELECT has_table_privilege($1,'public.collections','SELECT'),has_table_privilege($1,'public.schema_migrations','UPDATE'),has_table_privilege($1,'public.media','INSERT')", service).Scan(&canRead, &canWriteHistory, &canWriteData); err != nil || !canRead || canWriteHistory || canWriteData != (service == "aggro_api") {
 			t.Fatalf("%s role boundary: read=%v history=%v media=%v error=%v", service, canRead, canWriteHistory, canWriteData, err)
+		}
+	}
+	for _, role := range []string{"aggro_api", "aggro_indexer", "aggro_authorizer"} {
+		var read, insert, update, remove, probe bool
+		err = admin.Pool.QueryRow(ctx, `SELECT has_table_privilege($1,'blockfrost_budget','SELECT'),has_table_privilege($1,'blockfrost_budget','INSERT'),has_table_privilege($1,'blockfrost_budget','UPDATE'),has_table_privilege($1,'blockfrost_budget','DELETE'),has_table_privilege($1,'datum_lookup_state','UPDATE')`, role).Scan(&read, &insert, &update, &remove, &probe)
+		allowed := true
+		if err != nil || read != allowed || insert != allowed || update != allowed || remove || probe != (role == "aggro_indexer") {
+			t.Fatalf("provider role boundary %s: %v/%v/%v/%v/%v %v", role, read, insert, update, remove, probe, err)
 		}
 	}
 	var indexerRateAccess bool

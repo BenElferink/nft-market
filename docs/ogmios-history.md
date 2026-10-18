@@ -6,6 +6,28 @@ historical creation/spending coverage or catalog completeness. `HISTORY_SOURCE=k
 retains the existing full-history Kupo implementation and its strict response-bound
 checkpoint checks for installations with a compatible full-history service.
 
+Indexer datum lookup first uses retained Ogmios evidence in PostgreSQL, then Kupo,
+then Koios. Blockfrost is reserved for an operator-opened emergency window;
+configuring `BLOCKFROST_PROJECT_ID` alone does not enable it. A future RFC3339
+`BLOCKFROST_FALLBACK_UNTIL` may open the fallback for at most one hour. All
+workloads share a PostgreSQL budget of 10 attempts per minute and 1,000 per
+UTC day. Each attempted request consumes budget, and HTTP 429 has no automatic
+retry. See [backend secrets](gke.md#backend-secrets) for activation and scoping.
+
+Remote datum probes share a durable three-minute per-hash lease; the complete
+remote lookup is limited to two minutes, including transport retries. Confirmed absence backs off
+for 30 minutes, 2 hours, 6 hours, then 24 hours, with deterministic ±10% jitter.
+Local retained evidence is rechecked every 30 minutes, independently of that
+cooldown. Provider outages remain distinct and defer probes for five minutes.
+Expected missing/outage work reschedules its fenced market item without consuming
+the generic queue failure budget; spend and registry windows retain their pending
+receipts. Old unresolved repairs are adopted in bounded batches without deleting
+failure history. New preimages are hash-verified and retained. A later otherwise
+unrelated transaction revealing a watched output's datum also retains it and
+wakes waiting repairs in the same history commit. Unresolved datums remain visible;
+they do not establish sale or payment evidence.
+
+
 The chain indexer authenticates the last Allegra mainnet point, then follows every
 successive block through the existing stability delay. An independent
 `chain_history_cursor` records the height, slot, block hash and configured venue

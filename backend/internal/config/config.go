@@ -45,6 +45,7 @@ type Config struct {
 	TrustedProxyCIDRs []netip.Prefix
 	TrustedFrontendIP netip.Addr
 
+	BlockfrostFallbackUntil                                         time.Time
 	HistorySource                                                   string
 	Public                                                          Public
 	DatabaseURL, DatabaseCA, DatabaseServerName                     string
@@ -68,6 +69,16 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"), DatabaseCA: os.Getenv("DATABASE_SSL_CA_FILE"), DatabaseServerName: os.Getenv("DATABASE_SSL_SERVERNAME"),
 		KupoURL: os.Getenv("KUPO_URL"), KupoKey: os.Getenv("KUPO_API_KEY"), OgmiosURL: os.Getenv("OGMIOS_URL"), OgmiosKey: os.Getenv("OGMIOS_API_KEY"),
 		PinataGatewayToken: strings.TrimSpace(os.Getenv("PINATA_GATEWAY_TOKEN")), BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
+	if raw := strings.TrimSpace(os.Getenv("BLOCKFROST_FALLBACK_UNTIL")); raw != "" {
+		until, err := time.Parse(time.RFC3339, raw)
+		if err != nil || until.After(time.Now().Add(time.Hour)) {
+			return c, errors.New("BLOCKFROST_FALLBACK_UNTIL must be RFC3339 and at most one hour ahead")
+		}
+		if until.After(time.Now()) && c.BlockfrostKey == "" {
+			return c, errors.New("Blockfrost emergency window requires BLOCKFROST_PROJECT_ID")
+		}
+		c.BlockfrostFallbackUntil = until
+	}
 	if c.HistorySource != "ogmios" && c.HistorySource != "kupo" {
 		return c, errors.New("invalid HISTORY_SOURCE")
 	}

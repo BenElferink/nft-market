@@ -6,11 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY", "HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "STOREFRONT_PREVIEW_ORIGINS", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+	for _, key := range []string{"MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY", "BLOCKFROST_FALLBACK_UNTIL", "HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "STOREFRONT_PREVIEW_ORIGINS", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
 		t.Setenv(key, "")
 	}
 }
@@ -236,5 +237,35 @@ func TestRetiredMediaSettingsAreIgnoredAndAbsentFromPublicConfig(t *testing.T) {
 	raw, err := json.Marshal(c.Public)
 	if err != nil || strings.Contains(string(raw), "mediaGateways") || strings.Contains(string(raw), "wsrv") || strings.Contains(string(raw), "retired.example") {
 		t.Fatal(string(raw), err)
+	}
+}
+
+func TestBlockfrostEmergencyWindowValidation(t *testing.T) {
+	for _, scenario := range []string{"off", "expired", "valid", "too-far", "malformed", "missing-key"} {
+		t.Run(scenario, func(t *testing.T) {
+			cleanEnv(t)
+			t.Setenv("BLOCKFROST_PROJECT_ID", "private")
+			switch scenario {
+			case "expired":
+				t.Setenv("BLOCKFROST_FALLBACK_UNTIL", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339))
+			case "valid", "missing-key":
+				t.Setenv("BLOCKFROST_FALLBACK_UNTIL", time.Now().Add(30*time.Minute).UTC().Format(time.RFC3339))
+			case "too-far":
+				t.Setenv("BLOCKFROST_FALLBACK_UNTIL", time.Now().Add(2*time.Hour).UTC().Format(time.RFC3339))
+			case "malformed":
+				t.Setenv("BLOCKFROST_FALLBACK_UNTIL", "tomorrow")
+			}
+			if scenario == "missing-key" {
+				t.Setenv("BLOCKFROST_PROJECT_ID", "")
+			}
+			c, err := Load()
+			bad := scenario == "too-far" || scenario == "malformed" || scenario == "missing-key"
+			if (err != nil) != bad {
+				t.Fatalf("config error %v", err)
+			}
+			if scenario == "off" && !c.BlockfrostFallbackUntil.IsZero() {
+				t.Fatal("key enabled fallback")
+			}
+		})
 	}
 }

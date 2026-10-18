@@ -237,7 +237,9 @@ func TestProtocolOgmiosPrimaryAndMatchingOptionalFallback(t *testing.T) {
 			if scenario == "no fallback" {
 				cfg.BlockfrostKey = ""
 			}
+			cfg.BlockfrostFallbackUntil = time.Now().Add(time.Minute)
 			c := New(cfg)
+			c.BlockfrostBudget = func(context.Context) (bool, error) { return true, nil }
 			c.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls = append(calls, r.URL.Host)
 				if r.URL.Host == "ogmios.fixture.invalid" {

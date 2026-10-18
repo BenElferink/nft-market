@@ -139,8 +139,8 @@ func TestDetachedDatumRetrySurvivesResyncSupersession(t *testing.T) {
 	seedResyncGeneration(t, e, p, 1)
 	m := marketMatch(t, "41", 0, "")
 	m.Spent = nil
+	m.DatumHash = testDatumHash(t, m.Datum)
 	m.Datum = nil
-	m.DatumHash = strings.Repeat("d", 64)
 	parent := Work{Kind: "market-window", Policy: p, Epoch: 1, Address: m.Address, Stream: "created", Window: "resync-window", End: 100}
 	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,start_slot,end_slot,pending,body,epoch) VALUES('resync-window','market',$1,1,100,1,$2::jsonb,1)`, m.Address, store.JSON(parent)); err != nil {
 		t.Fatal(err)
@@ -169,6 +169,9 @@ func TestDetachedDatumRetrySurvivesResyncSupersession(t *testing.T) {
 	seedResyncGeneration(t, e, p, 2)
 	valid := marketMatch(t, "41", 0, "")
 	valid.Spent = nil
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE datum_lookup_state SET next_remote_at=now()-interval '1 second' WHERE hash=$1`, m.DatumHash); err != nil {
+		t.Fatal(err)
+	}
 	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/datums/") {
 			return upstreamJSON(store.Document{"datum": valid.Datum}), nil

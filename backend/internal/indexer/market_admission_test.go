@@ -149,7 +149,7 @@ func TestPolicyResyncRebuildsAndRejectsADAOnlyBids(t *testing.T) {
 	other := valid
 	other.Index, other.Datum = 2, makeDatum(0xbb)
 	unknown := other
-	unknown.Index, unknown.Datum, unknown.DatumHash = 3, nil, strings.Repeat("f", 64)
+	unknown.Index, unknown.Datum, unknown.DatumHash = 3, nil, testDatumHash(t, other.Datum)
 	if err := store.EnsureCollection(ctx, e.DB.Pool, p); err != nil {
 		t.Fatal(err)
 	}

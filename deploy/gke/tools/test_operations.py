@@ -120,11 +120,56 @@ class OperatorTests(unittest.TestCase):
                 self.assertNotIn("PINATA_GATEWAY_TOKEN", data)
         self.assertNotIn(env["PINATA_GATEWAY_TOKEN"], output.getvalue() + str(execute.call_args_list))
 
+    def test_blockfrost_emergency_values_exclude_migrator(self):
+        env = self.secret_env() | {
+            "BLOCKFROST_PROJECT_ID": "private-blockfrost-key",
+            "BLOCKFROST_FALLBACK_UNTIL": "2030-01-01T00:30:00Z",
+        }
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        permitted = {"backend-chain-indexer", "backend-market-indexer", "backend-api", "backend-fee-authorizer"}
+        for secret in secrets:
+            data = secret["stringData"]
+            for key in ("BLOCKFROST_PROJECT_ID", "BLOCKFROST_FALLBACK_UNTIL"):
+                if secret["metadata"]["name"] in permitted:
+                    self.assertEqual(data[key], env[key])
+                else:
+                    self.assertNotIn(key, data)
+        visible = output.getvalue() + str(execute.call_args_list)
+        self.assertNotIn(env["BLOCKFROST_PROJECT_ID"], visible)
+        self.assertNotIn(env["BLOCKFROST_FALLBACK_UNTIL"], visible)
+        patches = [call for call in execute.call_args_list if call.args[0][3:5] == ["patch", "secret"]]
+        self.assertEqual({call.args[0][5] for call in patches}, {"backend-migrator"})
+        for call in patches:
+            self.assertEqual(json.loads(call.args[0][-1]), {"data": {"BLOCKFROST_PROJECT_ID": None, "BLOCKFROST_FALLBACK_UNTIL": None}})
+            self.assertTrue(call.kwargs["private"])
+
+    def test_clearing_blockfrost_window_revokes_only_omitted_fields_before_rollout(self):
+        env = self.secret_env() | {"BLOCKFROST_PROJECT_ID": "private-blockfrost-key", "BLOCKFROST_FALLBACK_UNTIL": ""}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute:
+            operations.secret(self.a)
+        secret_patches = [call for call in execute.call_args_list if call.args[0][3:5] == ["patch", "secret"]]
+        self.assertEqual(len(secret_patches), 5)
+        for call in secret_patches:
+            argv = call.args[0]
+            name = argv[5]
+            body = json.loads(argv[argv.index("-p") + 1])
+            expected = {"BLOCKFROST_FALLBACK_UNTIL": None}
+            if name in {"backend-migrator"}:
+                expected["BLOCKFROST_PROJECT_ID"] = None
+            self.assertEqual(body, {"data": expected})
+            self.assertTrue(call.kwargs["private"])
+            self.assertNotIn(env["BLOCKFROST_PROJECT_ID"], str(argv))
+        deployment_patches = [i for i, call in enumerate(execute.call_args_list) if call.args[0][3:5] == ["patch", "deployment"]]
+        self.assertEqual(len(deployment_patches), 4)
+        self.assertLess(max(i for i, call in enumerate(execute.call_args_list) if call in secret_patches), min(deployment_patches))
+
     def test_password_rotation_rolls_workloads_with_opaque_hash_only(self):
         env = self.secret_env()
         with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply"), patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()):
             operations.secret(self.a)
-        patches = [call.args[0] for call in execute.call_args_list if "patch" in call.args[0]]
+        patches = [call.args[0] for call in execute.call_args_list if call.args[0][3:5] == ["patch", "deployment"]]
         self.assertEqual(len(patches), 4)
         for argv in patches:
             body = json.loads(argv[argv.index("-p") + 1])
@@ -256,6 +301,21 @@ class OperatorTests(unittest.TestCase):
                 build.assert_not_called()
                 self.assertFalse((root/'deploy/build-logs').exists())
                 self.assertFalse((root/'deploy/releases/v0.1.0.json').exists())
+
+    def test_registry_missing_diagnostic_is_explicit_and_fail_closed(self):
+        for message in ['NOT_FOUND: image', 'ERROR: (gcloud.artifacts.docker.images.describe) Image not found.\n']:
+            self.assertTrue(operations.registry_image_missing(result(returncode=1,stderr=message)))
+        for message in ['PERMISSION_DENIED: no access', 'connection timed out', 'PERMISSION_DENIED: registry failed after NOT_FOUND', 'NOT_FOUND: image\nPERMISSION_DENIED: no access', 'NOT_FOUND: image\nconnection timed out', 'NOT_FOUND: image\nERROR: quota exceeded', 'Image not found.',
+                        'ERROR: (other.command) Image not found.', 'ERROR: (gcloud.artifacts.docker.images.describe) permission denied']:
+            self.assertFalse(operations.registry_image_missing(result(returncode=1,stderr=message)))
+        self.assertFalse(operations.registry_image_missing(result(returncode=0,stderr='NOT_FOUND')))
+        help_text = ('ERROR: (gcloud.artifacts.docker.images.describe) Image not found.\n\n'
+                     'A valid container image can be referenced by tag or digest, has the format of\n'
+                     '  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE:tag\n'
+                     '  LOCATION-docker.pkg.dev/PROJECT-ID/REPOSITORY-ID/IMAGE@sha256:digest\n')
+        self.assertTrue(operations.registry_image_missing(result(returncode=1,stderr=help_text)))
+        self.assertFalse(operations.registry_image_missing(result(returncode=1,stderr=help_text+'ERROR: quota exceeded\n')))
+
 
     def test_registry_probe_requires_confirmed_not_found_before_auth(self):
         for stderr in ['PERMISSION_DENIED: no access','connection timed out']:
@@ -439,6 +499,19 @@ class OperatorTests(unittest.TestCase):
             operations.restore_check(self.a)
         self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
+    def test_backup_timeout_is_validated_before_cluster_or_resource_access(self):
+        for timeout in [0,-1,86401,True,'7200']:
+            with self.subTest(timeout=timeout), patch.object(operations,'verify_context') as verify, patch.object(operations,'apply') as apply:
+                self.a.backup_timeout_seconds=timeout
+                with self.assertRaisesRegex(ValueError,'BACKUP_TIMEOUT_SECONDS'):
+                    operations.backup_check(self.a)
+                verify.assert_not_called()
+                apply.assert_not_called()
+        self.a.backup_timeout_seconds=17
+        with patch.object(operations,'verify_context'),patch.object(operations,'apply'),patch.object(operations.time,'monotonic',side_effect=[0,18]),self.assertRaisesRegex(ValueError,'17s operator deadline; inspect this Backup'):
+            operations.backup_check(self.a)
+        del self.a.backup_timeout_seconds
+
     def test_backup_phase_completion_failure_and_timeout(self):
         for phases, accepted in [(["running", "completed"], True), (["failed"], False)]:
             with self.subTest(phases=phases), patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations, "value", side_effect=[{"status": {"phase": p}} for p in phases]), patch.object(operations.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
@@ -447,7 +520,7 @@ class OperatorTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         operations.backup_check(self.a)
-        with patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations.time, "monotonic", side_effect=[0, 1201]), self.assertRaises(ValueError):
+        with patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations.time, "monotonic", side_effect=[0, 7201]), self.assertRaises(ValueError):
             operations.backup_check(self.a)
 
     def test_restore_binds_recovery_identity_before_creating_cluster_and_records_uid(self):

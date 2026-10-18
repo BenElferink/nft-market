@@ -33,6 +33,9 @@ func (e *Engine) marketDispatch(ctx context.Context, j *queue.Job) error {
 				return err
 			}
 		}
+		if err := e.recoverMissingDatumRepairs(ctx, tx); err != nil {
+			return err
+		}
 		for _, v := range e.Watch() {
 			state := store.Document{"createdSlot": 1, "spentSlot": 1, "createdSpan": WindowSpan, "spentSpan": WindowSpan}
 			_, err := tx.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano',$1,$2::jsonb) ON CONFLICT DO NOTHING`, v.Address, store.JSON(state))
@@ -315,7 +318,7 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 		d, err := e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
 			if errors.Is(err, provider.ErrDatumUnavailable) {
-				return nil, nil, errMarketDatumUnavailable
+				return nil, nil, fmt.Errorf("%w: %w", errMarketDatumUnavailable, err)
 			}
 			return nil, nil, err
 		}
@@ -357,6 +360,9 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 	listing, offer, err := e.decoded(ctx, m, w.Venue)
 	if err != nil {
 		if errors.Is(err, errMarketDatumUnavailable) {
+			if w.Window == "" {
+				return err
+			}
 			return e.deferMarketDatum(ctx, j, w)
 		}
 		if errors.Is(err, errUnsupportedMarketOutput) {
