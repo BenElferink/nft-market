@@ -248,7 +248,7 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
+    allowed={'CONSOLE_PASSWORD_HASH','DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD','KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
@@ -256,7 +256,7 @@ def secret(a):
     objects=[]
     for role in ['migrator','indexer','api','authorizer']:
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
-    provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and v}
+    provider={k:v for k,v in env.items() if not k.startswith(('DB_','FEE_AUTHORIZER_','CONSOLE_')) and v}
     revisions={}
     revoked_fields=[]
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
@@ -669,9 +669,185 @@ def install_operators(a, profile, include_cnpg=False):
     run(kc(a,'rollout','status','deployment/barman-cloud','-n','cnpg-system','--timeout=600s'))
 
 
+
+def console_release_file(a):
+    return release_file(a).with_name('console-'+a.version+'.json')
+
+
+def console_image_reference(a):
+    record=json.loads(console_release_file(a).read_text())
+    if any(record.get(k)!=getattr(a,k) for k in ['project','region','cluster','console_host','console_namespaces','console_ogmios_cidrs']):
+        raise ValueError('Console release configuration differs from the immutable record')
+    image=record.get('images',{}).get('admin-console','')
+    if not isinstance(image,str) or not re.fullmatch(re.escape(a.registry+'/admin-console')+r'@sha256:[a-f0-9]{64}',image):
+        raise ValueError('Console image must be an immutable admin-console digest')
+    a.console_image=image
+    return record
+
+
+def console_source_checksums(root=None):
+    root=ROOT if root is None else root
+    result=backend_source_checksums(root)
+    for relative in ['apps/console','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json']:
+        source=root/relative
+        if not source.exists(): raise ValueError('Console build input missing: '+relative)
+        if source.is_symlink(): raise ValueError('Console build input cannot be a symlink')
+        paths=source.rglob('*') if source.is_dir() else [source]
+        for path in paths:
+            if any(part in {'node_modules','dist','.git','.next'} or part.startswith('.env') for part in path.relative_to(root).parts): continue
+            if path.is_symlink(): raise ValueError('Console build input cannot contain symlinks')
+            if path.is_file(): result[str(path.relative_to(root))]=hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+def console_publish(a, push):
+    path=console_release_file(a)
+    if push and path.exists(): raise ValueError('Immutable console release record already exists')
+    if a.platform not in ['linux/amd64','linux/arm64'] or set(a.platforms.split(','))!={'linux/amd64','linux/arm64'}: raise ValueError('Use amd64/arm64; published releases must contain both')
+    if not 0<a.build_timeout_seconds<=86400: raise ValueError('Invalid build timeout')
+    resources.console_infrastructure(a)  # validate namespace and network allowlists before side effects
+    if push and not a.console_ogmios_cidrs: raise ValueError('CONSOLE_OGMIOS_CIDRS is required for a deployable console release')
+    docker_build_preflight()
+    ref=a.registry+'/admin-console:'+a.version
+    if push:
+        probe=run(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),check=False,timeout=REGISTRY_TIMEOUT)
+        if probe.returncode==0: raise ValueError('Published console version exists; choose a new immutable VERSION')
+        if not registry_image_missing(probe): raise RuntimeError('Unable to verify console tag availability')
+        run(gc(a,'auth','configure-docker',a.registry.split('/')[0]),timeout=REGISTRY_TIMEOUT)
+    source=console_source_checksums()
+    logs=build_log_dir('console-'+a.version)
+    with tempfile.TemporaryDirectory(prefix='aggro-console-build-') as temporary:
+        context=Path(temporary)
+        for relative in ['backend','apps/console']:
+            shutil.copytree(ROOT/relative,context/relative,ignore=shutil.ignore_patterns('node_modules','dist','.git','.env*','*.pem','*.key'))
+        for relative in ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.dockerignore']:
+            if (ROOT/relative).exists(): shutil.copy2(ROOT/relative,context/relative)
+        if console_source_checksums(context)!=source: raise ValueError('Console sources changed preparing image context')
+        run_image_build(['docker','buildx','build','--progress=plain','--platform',a.platforms if push else a.platform,'--file',str(context/'backend/Dockerfile'),'--target','admin-console','--tag',ref,'--push' if push else '--load',str(context)],'admin-console',logs/'admin-console.log',a.build_timeout_seconds,pushed=push)
+    if console_source_checksums()!=source: raise ValueError('Console sources changed during build; use a stable tree')
+    if not push: return
+    immutable=value(gc(a,'artifacts','docker','images','describe',ref,'--format=json'),timeout=REGISTRY_TIMEOUT)['image_summary']['digest']
+    if not isinstance(immutable,str) or not re.fullmatch(r'sha256:[a-f0-9]{64}',immutable): raise ValueError('Invalid registry console digest')
+    record={k:getattr(a,k) for k in ['version','project','region','cluster','console_host','console_namespaces','console_ogmios_cidrs']}
+    record.update(images={'admin-console':a.registry+'/admin-console@'+immutable},sourceSHA256=digest(json.dumps(source,sort_keys=True)),migrations={Path(name).name:checksum for name,checksum in source.items() if name.startswith('backend/migrations/') and name.endswith('.sql') and len(Path(name).parts)==3})
+    path.parent.mkdir(parents=True,exist_ok=True)
+    # Exclusive creation preserves immutable records across retries and concurrent operators.
+    with path.open('x') as output: output.write(json.dumps(record,indent=2)+'\n')
+    print('Published immutable console record '+str(path.relative_to(ROOT)))
+
+
+def console_secret(a):
+    verify_context(a)
+    env=read_env(a.env_file)
+    required=['CONSOLE_PASSWORD_HASH','DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD','OGMIOS_URL']
+    if any(not env.get(k) for k in required): raise ValueError('Missing console password hash, database credentials or fixed Ogmios URL')
+    if not env['CONSOLE_PASSWORD_HASH'].startswith('$argon2id$v=19$'): raise ValueError('Generate CONSOLE_PASSWORD_HASH using console-password-hash')
+    passwords=[env[key] for key in ['DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD']]
+    if any(password in {v for k,v in env.items() if k.startswith('DB_') and k not in ['DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD']} for password in passwords): raise ValueError('Console credentials must differ from backend database roles')
+    if len(set(passwords))!=2 or any(len(password)<24 for password in passwords): raise ValueError('Console database passwords must be distinct and at least 24 characters')
+    from urllib.parse import urlparse
+    endpoint=urlparse(env['OGMIOS_URL'])
+    try: port=endpoint.port
+    except ValueError: raise ValueError('Console Ogmios URL must use HTTPS port 443') from None
+    if port not in [None,443]: raise ValueError('Console Ogmios URL must use HTTPS port 443')
+    if endpoint.scheme!='https' or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
+        raise ValueError('Console Ogmios URL must be a fixed HTTPS origin/path without credentials or query')
+    objects=[resources.console_infrastructure(a)[0]]
+    for role in ['web','collector']:
+        objects.append(resources.obj('Secret','aggro-db-console-'+role,'postgres',metadata={'name':'aggro-db-console-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_console_'+role,'password':env['DB_CONSOLE_'+role.upper()+'_PASSWORD']}))
+        command='admin' if role=='web' else 'admin-collector'
+        data={'DATABASE_URL':'postgresql://aggro_console_'+role+':'+quote(env['DB_CONSOLE_'+role.upper()+'_PASSWORD'],safe='')+'@aggro-pooler.postgres.svc:5432/aggro'}
+        if role=='web': data['CONSOLE_PASSWORD_HASH']=env['CONSOLE_PASSWORD_HASH']
+        else: data.update({key:env[key] for key in ['OGMIOS_URL','OGMIOS_API_KEY'] if env.get(key)})
+        objects.append(resources.obj('Secret','backend-'+command,'console',stringData=data))
+    apply(a,objects,private=True)
+    for command in ['admin','admin-collector']:
+        data=next(o['stringData'] for o in objects if o['metadata']['name']=='backend-'+command)
+        current=json.loads(run(kc(a,'get','secret','backend-'+command,'-n','console','-o','json'),private=True).stdout)
+        # Replacement always runs, even before first rollout, to revoke old fields.
+        body=resources.obj('Secret','backend-'+command,'console',type='Opaque',data={k:base64.b64encode(v.encode()).decode() for k,v in data.items()})
+        body['metadata']['resourceVersion']=current['metadata']['resourceVersion']
+        run(kc(a,'replace','-f','-'),data=json.dumps(body),private=True)
+        if run(kc(a,'get','deployment',command,'-n','console','-o','name'),check=False).returncode==0:
+            # Replacement removes previously injected keys; avoid stale provider/IAM credentials.
+            run(kc(a,'patch','deployment',command,'-n','console','--type=merge','-p',json.dumps({'spec':{'template':{'metadata':{'annotations':{'aggro.pro/secret-revision':digest(json.dumps(data,sort_keys=True))}}}}})))
+    print('Console credentials applied only to their designated roles and workloads.')
+
+
+def console_database_roles(a):
+    # JSON patch preserves existing roles and gives normal SSA infra no ownership
+    # of the optional console entries. Guard against concurrent cluster changes.
+    cluster=value(kc(a,'get','cluster','aggro-pg','-n','postgres','-o','json'))
+    roles=cluster.get('spec',{}).get('managed',{}).get('roles',[])
+    edits=[{'op':'test','path':'/metadata/resourceVersion','value':cluster['metadata']['resourceVersion']}]
+    for role in ['web','collector']:
+        name='aggro_console_'+role
+        expected={'name':name,'ensure':'present','login':True,'superuser':False,'createdb':False,'createrole':False,'passwordSecret':{'name':'aggro-db-console-'+role}}
+        index=next((i for i,item in enumerate(roles) if item.get('name')==name),None)
+        if index is None: edits.append({'op':'add','path':'/spec/managed/roles/-','value':expected})
+        elif roles[index]!=expected: edits.append({'op':'replace','path':'/spec/managed/roles/'+str(index),'value':expected})
+    if len(edits)>1: run(kc(a,'patch','cluster','aggro-pg','-n','postgres','--type=json','-p',json.dumps(edits)))
+
+
+def console_bootstrap(a):
+    # Explicit console-only target; never reached by infra-bootstrap/deploy-infra.
+    for kind, name, args in [
+        ('dns-authorizations','aggro-console',['--domain',a.console_host]),
+        ('certificates','aggro-console',['--domains',a.console_host,'--dns-authorizations=aggro-console'])]:
+        if run(gc(a,'certificate-manager',kind,'describe',name,'--location=global','--format=json'),check=False).returncode:
+            run(gc(a,'certificate-manager',kind,'create',name,*args,'--location=global'))
+    if run(gc(a,'certificate-manager','maps','entries','describe','aggro-console','--map=aggro-api','--location=global','--format=json'),check=False).returncode:
+        run(gc(a,'certificate-manager','maps','entries','create','aggro-console','--map=aggro-api','--hostname',a.console_host,'--certificates=aggro-console','--location=global'))
+    print(json.dumps(value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-console','--location=global','--format=json'))['dnsResourceRecord'],indent=2))
+
+
+def console_execute(a):
+    c=a.command
+    resources.console_infrastructure(a)
+    if c in ['console-image-build','console-image-push','console-release']:
+        return console_publish(a,c!='console-image-build')
+    if c=='console-secrets': return console_secret(a)
+    if c=='console-bootstrap':
+        verify_context(a);return console_bootstrap(a)
+    record=console_image_reference(a)
+    if c=='console-render':
+        print(json.dumps({'apiVersion':'v1','kind':'List','items':resources.console_infrastructure(a)+[resources.console_gateway(a)]+resources.console_applications(a)},indent=2));return
+    verify_context(a)
+    if not a.console_ogmios_cidrs: raise ValueError('CONSOLE_OGMIOS_CIDRS is required; collector has no generic internet egress')
+    if c=='console-infra':
+        apply(a,resources.console_infrastructure(a))
+        console_database_roles(a)
+        body=json.dumps(resources.console_gateway(a))
+        run(kc(a,'apply','--server-side','--field-manager=aggro-console','-f','-'),data=body)
+        ca_config(a,('console',));return
+    if c=='console-migrate':
+        deadline=time.monotonic()+180
+        while time.monotonic()<deadline:
+            pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
+            if len(pods)==1:
+                check=run(kc(a,'exec','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-U','postgres','-d','aggro','-At','-c',"SELECT count(*) FROM pg_roles WHERE rolname IN ('aggro_console_web','aggro_console_collector') AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole"),check=False)
+                if check.returncode==0 and check.stdout.strip()=='2': break
+            time.sleep(3)
+        else: raise ValueError('Console managed roles are not ready; run console-secrets and console-infra first')
+        a.image=a.console_image;a.images={'public-api':a.console_image};a.console_migration=True
+        migrate(a)
+        name='console-grants-'+a.version.replace('.','-')+'-'+str(int(time.time()))
+        job=resources.migration(a,name)
+        job['spec']['template']['spec']['containers'][0]['args']=['console-grants']
+        apply(a,[job]);wait_job(a,name)
+        return
+    if c=='deploy-console':
+        schema_compatible(a,record)
+        ca_config(a,('console',))
+        apply(a,resources.console_applications(a))
+        for command in ['admin','admin-collector']:
+            run(kc(a,'rollout','status','deployment/'+command,'-n','console','--timeout=600s'))
+        print('Console workloads rolled out; authenticated browser and source freshness verification remain separate operator acceptance steps.')
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('command',choices=['doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
+    parser.add_argument('command',choices=['console-render','console-bootstrap','console-infra','console-secrets','console-image-build','console-image-push','console-release','console-migrate','deploy-console','doctor','infra-plan','infra-bootstrap','gke-credentials','deploy-infra','deploy-operators','operator-resource-report','operator-lease-report','image-build','image-push','release','secrets','deploy','deploy-api','deploy-indexers','status','backup-check','restore-check','rollback','render','replay-start','replay-status','replay-verify','replay-resume','replay-cutover','replay-finish'])
     parser.add_argument('--operator-resource-profile',default=str(operator_resources.DEFAULT_PATH))
     parser.add_argument('--operator-previous-snapshot',dest='previous_json',default='')
     parser.add_argument('--replay-id',default='')
@@ -679,11 +855,11 @@ def main():
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
     parser.add_argument('--backup-timeout-seconds',type=int,default=7200)
     parser.add_argument('--restore-timeout-seconds',type=int,default=3600)
-    for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
+    for name,default in {'console-host':'console.aggro.pro','console-namespaces':resources.CONSOLE_DEFAULT_NAMESPACES,'console-ogmios-cidrs':'','project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     # Reject an invalid recovery budget before any command can mutate resources.
     restore_timeout_seconds(a)
-    for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
+    for name in ['project','region','cluster','api_host','storefront_host','console_host','media_bucket','backup_bucket']:
         if not re.fullmatch(r'[a-z0-9][a-z0-9.-]*',getattr(a,name)): raise ValueError('Invalid deployment identifier '+name)
     if a.release_path:
         release=json.loads(Path(a.release_path).read_text())
@@ -691,6 +867,8 @@ def main():
             verify_contract_release(release)
             a.contract_release=json.dumps(release,separators=(',',':'))
     c=a.command
+    if c.startswith('console-') or c=='deploy-console':
+        return console_execute(a)
     if c=='doctor':
         missing=[name for name in ['go','docker','gcloud','kubectl','helm','python3','gke-gcloud-auth-plugin'] if not shutil.which(name)]
         print('Missing tools: '+', '.join(missing) if missing else 'Operator tools found')

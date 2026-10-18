@@ -3,12 +3,22 @@ name: Docker images
 on:
   pull_request:
     paths:
+      - apps/console/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - backend/**
       - .dockerignore
       - .github/workflows/docker.yml
   push:
     branches: [main]
     paths:
+      - apps/console/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
       - backend/**
       - .dockerignore
       - .github/workflows/docker.yml
@@ -58,6 +68,15 @@ jobs:
           context: .
           file: backend/Dockerfile
           target: cardano-market-indexer
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=backend-images
+      - name: admin-console
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: admin-console
           platforms: linux/amd64,linux/arm64
           push: false
           cache-from: type=gha,scope=backend-images

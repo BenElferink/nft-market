@@ -137,7 +137,7 @@ func quotedBrowserDatabase(t *testing.T, tip int64) loyalty.Service {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Cleanup(func() { conn.Exec(ctx, `SELECT pg_advisory_unlock(714903518)`); conn.Release(); db.Close() })
-	if _, err = db.Pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+	if _, err = db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Migrate(ctx); err != nil {

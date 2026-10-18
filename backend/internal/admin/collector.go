@@ -1,0 +1,274 @@
+package admin
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/store"
+)
+
+// RunCollector samples bounded read-only sources. It does not open API, auth,
+// signing, provider fallback, migration, or business-write capabilities.
+func RunCollector(ctx context.Context, db *store.DB) error {
+	if db == nil || db.Pool == nil {
+		return fmt.Errorf("collector database is required")
+	}
+	var lock sync.Mutex
+	var targets []exporterTarget
+	var targetsAt time.Time
+	kube, _ := newKubeClient()
+	var workers sync.WaitGroup
+	repeat := func(interval time.Duration, fn func(context.Context)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				c, cancel := context.WithTimeout(ctx, 12*time.Second)
+				fn(c)
+				cancel()
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
+	for _, section := range []string{"pipeline", "kubernetes", "database", "exporter", "backups"} {
+		section := section
+		repeat(time.Duration(sectionIntervals[section])*time.Second, func(sampleCtx context.Context) {
+			var data any
+			status, reason, source := "ok", "", section
+			switch section {
+			case "pipeline":
+				value, s, r, e := collectPipeline(sampleCtx, db)
+				status, reason = s, r
+				source = "postgresql+ogmios"
+				if e == nil {
+					data = value
+				}
+			case "database":
+				value, e := collectDatabase(sampleCtx, db)
+				source = "postgresql"
+				if e != nil {
+					status, reason = "unavailable", "Database statistics could not be observed"
+				} else {
+					data = value
+				}
+			case "kubernetes":
+				source = "kubernetes"
+				if kube == nil {
+					status, reason = "unavailable", "Kubernetes in-cluster credentials are unavailable"
+				} else {
+					value, t, s, r, e := collectKubernetes(sampleCtx, kube)
+					status, reason = s, r
+					lock.Lock()
+					if e == nil {
+						data = value
+						targets = t
+						targetsAt = time.Now()
+					} else {
+						targets = nil
+						targetsAt = time.Time{}
+					}
+					lock.Unlock()
+				}
+			case "exporter":
+				source = "cnpg-exporter"
+				lock.Lock()
+				observedTargets := append([]exporterTarget{}, targets...)
+				observedAt := targetsAt
+				lock.Unlock()
+				if time.Since(observedAt) > 90*time.Second {
+					status, reason = "unavailable", "CNPG pod discovery is stale"
+				} else {
+					value, s, r, e := collectExporters(sampleCtx, observedTargets)
+					status, reason = s, r
+					if e == nil {
+						data = value
+					}
+				}
+			case "backups":
+				source = "kubernetes-cnpg"
+				if kube == nil {
+					status, reason = "unavailable", "Kubernetes in-cluster credentials are unavailable"
+				} else {
+					value, e := collectBackups(sampleCtx, kube)
+					if e != nil {
+						status, reason = "unavailable", "CNPG backups could not be observed"
+					} else {
+						data = value
+					}
+				}
+			}
+			// Reserve a separate short deadline for persistence even if a source times out.
+			writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			if err := saveObservation(writeCtx, db, section, source, status, reason, data); err != nil {
+				slog.Warn("console collector observation write failed", "section", section)
+			}
+		})
+	}
+	repeat(time.Minute, func(c context.Context) {
+		if err := aggregateHistory(c, db); err != nil {
+			slog.Warn("console collector history write failed")
+		}
+	})
+	repeat(time.Hour, func(c context.Context) {
+		if _, err := db.Pool.Exec(c, `DELETE FROM console_observe.history WHERE sampled_at<now()-interval '7 days' OR sampled_at>now()+interval '5 minutes';DELETE FROM console_observe.history h USING(SELECT section,sampled_at,row_number()OVER(PARTITION BY section ORDER BY sampled_at DESC) AS position FROM console_observe.history)bounded WHERE h.section=bounded.section AND h.sampled_at=bounded.sampled_at AND bounded.position>10080`); err != nil {
+			slog.Warn("console collector history cleanup failed")
+		}
+	})
+	<-ctx.Done()
+	workers.Wait()
+	return ctx.Err()
+}
+func aggregateHistory(ctx context.Context, db *store.DB) error {
+	rows, err := db.Pool.Query(ctx, `SELECT section,data,sampled_at FROM console_observe.snapshots WHERE status IN ('ok','partial') AND last_success_at IS NOT NULL AND sampled_at>now()-interval '2 minutes' AND sampled_at>=last_success_at AND sampled_at-last_success_at<interval '1 second' AND sampled_at<=now()+interval '1 minute'`)
+	if err != nil {
+		return err
+	}
+	type sample struct {
+		section string
+		raw     []byte
+		at      time.Time
+	}
+	samples := []sample{}
+	for rows.Next() {
+		s := sample{}
+		if err = rows.Scan(&s.section, &s.raw, &s.at); err != nil {
+			rows.Close()
+			return err
+		}
+		samples = append(samples, s)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, sample := range samples {
+		var data map[string]any
+		if err = json.Unmarshal(sample.raw, &data); err != nil {
+			return err
+		}
+		aggregate := historyAggregate(sample.section, data)
+		raw, err := json.Marshal(aggregate)
+		if err != nil {
+			return err
+		}
+		_, err = db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data) VALUES($1,date_trunc('minute',$3::timestamptz),$2) ON CONFLICT(section,sampled_at) DO UPDATE SET data=EXCLUDED.data`, sample.section, raw, sample.at)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func historyAggregate(section string, data map[string]any) map[string]any {
+	out := map[string]any{}
+	array := func(key string) []any { v, _ := data[key].([]any); return v }
+	sum := func(rows []any, key string) float64 {
+		total := 0.0
+		for _, item := range rows {
+			m, _ := item.(map[string]any)
+			n, _ := m[key].(float64)
+			total += n
+		}
+		return total
+	}
+	switch section {
+	case "pipeline":
+		for _, key := range []string{"stableTargetSlot", "stabilitySlots", "chainLagSlots", "historyLagSlots", "historyAcceptedSlot", "historyCoveredSlot"} {
+			out[key] = data[key]
+		}
+		if v := data["tipSlot"]; v != nil {
+			out["tipSlot"] = v
+		}
+		for _, v := range []struct{ source, target string }{{"cursors", "chainSlot"}, {"history", "historySlot"}} {
+			rows := array(v.source)
+			if len(rows) > 0 {
+				if m, ok := rows[0].(map[string]any); ok {
+					if v.source == "history" {
+						out[v.target] = m["covered_slot"]
+					} else {
+						out[v.target] = m["slot"]
+					}
+				}
+			}
+		}
+		for _, key := range []string{"ready", "leased", "delayed", "exhausted", "waitingDatum"} {
+			out[key] = sum(array("queues"), key)
+		}
+		out["activeWindows"] = sum(array("windows"), "active")
+		out["pendingItems"] = sum(array("windows"), "pending")
+		out["unresolvedFailures"] = sum(array("failures"), "unresolved")
+	case "kubernetes":
+		out["pods"] = len(array("pods"))
+		ready := 0
+		restarts := 0.0
+		cpus, mems := []*float64{}, []*float64{}
+		for _, item := range array("pods") {
+			p, _ := item.(map[string]any)
+			if p["ready"] == true {
+				ready++
+			}
+			n, _ := p["restarts"].(float64)
+			restarts += n
+			containers, _ := p["containers"].([]any)
+			for _, item := range containers {
+				c, _ := item.(map[string]any)
+				cpu, cpuOK := c["cpuCores"].(float64)
+				mem, memOK := c["memoryBytes"].(float64)
+				if cpuOK {
+					cpus = append(cpus, &cpu)
+				} else {
+					cpus = append(cpus, nil)
+				}
+				if memOK {
+					mems = append(mems, &mem)
+				} else {
+					mems = append(mems, nil)
+				}
+			}
+		}
+		out["readyPods"] = ready
+		out["restarts"] = restarts
+		out["cpuCores"] = sumPointers(cpus)
+		out["memoryBytes"] = sumPointers(mems)
+	case "database":
+		for _, key := range []string{"logicalBytes", "connections", "transactionsCommitted", "transactionsRolledBack", "blocksRead", "blocksHit", "deadlocks", "temporaryBytes"} {
+			out[key] = data[key]
+		}
+	case "exporter":
+		out["targets"] = data["targets"]
+		out["successfulTargets"] = data["successfulTargets"]
+	case "backups":
+		out["total"] = len(array("items"))
+		completed, failed, running := 0, 0, 0
+		for _, item := range array("items") {
+			b, _ := item.(map[string]any)
+			if b["kind"] != "Backup" {
+				continue
+			}
+			switch b["phase"] {
+			case "completed":
+				completed++
+			case "failed":
+				failed++
+			default:
+				running++
+			}
+		}
+		out["completed"], out["failed"], out["running"] = completed, failed, running
+	}
+	return out
+}

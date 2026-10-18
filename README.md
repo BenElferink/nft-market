@@ -19,10 +19,13 @@ Aggro list, unlist, buy, offer, update-price, cancel, accept and reject use the 
 
 Quantity 1 is eligible for NFT offers; larger quantities are tokens and zero is burned. NFT eligibility excludes CIP-68 labels 100, 333 and 444 in the catalog, builders, Go and contracts. Collection and asset offers remain supported. Indexed Aggro offers require the approved Bid script, an inline datum and exact ADA-only escrow; invalid outputs are rejected rather than counted as liquidity. Builders, Go and Aiken preserve exact payout tags, royalties, minimum UTxO, collateral and finite validity. [Wallet fee loyalty and holder benefits](docs/service-fees.md) use verified activity, bounded NFT evidence and private fee authorization, including exact zero-fee transactions.
 
+The separate [operator console](docs/console.md) packages its React/Vite UI and Go API into one optional GKE image, with an isolated observation collector and database roles.
+
 ## Workspace
 
 | Path | Responsibility |
 | --- | --- |
+| `apps/console` | Same-origin operator UI served by the isolated Go console |
 | `apps/web` | Next.js SSR/SEO, catalog UI, wallet connection and signing |
 | `backend` | Go REST API, indexing, persistence, queues, media and transaction validation |
 | `packages/api` | Generated OpenAPI TypeScript contracts/client |
@@ -60,7 +63,8 @@ CI is split by concern under `.github/workflows`, each triggered only by the pat
 | --- | --- |
 | `contracts.yml` | `aiken check`, blueprint drift against a fresh `aiken build`, `pnpm contracts:parity` |
 | `backend.yml` | `go mod verify`, gofmt, `go build`, `go test -race` against PostgreSQL 16 |
-| `docker.yml` | Compile-only multi-arch builds of the three service images |
+| `docker.yml` | Compile-only multi-arch builds of the three service images and optional console image |
+| `console.yml` | Console API codegen, typecheck, unit/build checks and real Go/PostgreSQL browser coverage |
 | `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build and CSP/outage smoke tests with the two variables, `test:e2e` |
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |

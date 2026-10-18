@@ -1,6 +1,6 @@
 # Go backend on GKE Autopilot
 
-Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. Infrastructure provisioning is separate from application rollout.
+Defaults are project `ben-gcloud`, cluster `aggro`, region `us-central1` and Artifact Registry `us-central1-docker.pkg.dev/ben-gcloud/nft-market`. Publish separate `/public-api`, `/cardano-chain-indexer` and `/cardano-market-indexer` images; this is Artifact Registry, despite older GCR terminology. Infrastructure provisioning is separate from application rollout. The optional [operator console](console.md) uses separate explicit console commands, an additional `admin-console` image and the isolated `console` namespace; ordinary backend operations do not activate it.
 
 `public` contains the Go API exposed through an HTTPS GKE Gateway. `cardano` contains separate chain and market indexer Deployments plus the private holder-fee authorizer for a reviewed `holder-v1` release. `postgres` contains private PostgreSQL 16, the internal transaction pooler, migration Jobs and backup/recovery resources. No database service has an external address.
 

@@ -136,6 +136,12 @@ def applications(a, scope='all'):
 
 def migration(a, name):
     spec=pod(a,'migrate','postgres');spec['restartPolicy']='Never'
+    if getattr(a,'console_migration',False):
+        container=spec['containers'][0]
+        container['envFrom']=[{'secretRef':{'name':'backend-migrator'}}]
+        container['env']=[{'name':'NETWORK','value':'mainnet'},{'name':'DATABASE_SSL_CA_FILE','value':'/db-ca/ca.crt'},{'name':'DATABASE_SSL_SERVERNAME','value':'aggro-pg-rw.postgres.svc'}]
+        container['volumeMounts']=[v for v in container['volumeMounts'] if v['name']=='db-ca']
+        spec['volumes']=[v for v in spec['volumes'] if v['name']=='db-ca']
     return obj('Job',name,'postgres',api='batch/v1',spec={'backoffLimit':0,'activeDeadlineSeconds':600,'ttlSecondsAfterFinished':86400,'template':{'metadata':{'labels':{'app':'migrator'}},'spec':spec}})
 
 
@@ -148,3 +154,94 @@ def restore(a, name):
     spec['bootstrap']={'recovery':{'source':'primary-backup'}}
     spec['externalClusters']=[{'name':'primary-backup','plugin':{'name':'barman-cloud.cloudnative-pg.io','parameters':{'barmanObjectName':'aggro-backups','serverName':'aggro-pg'}}}]
     return obj('Cluster',name,'postgres',api='postgresql.cnpg.io/v1',spec=spec)
+
+
+CONSOLE_DEFAULT_NAMESPACES = 'public,cardano,postgres,cnpg-system,cert-manager'
+
+
+def console_namespaces(a):
+    import re
+    names = getattr(a, 'console_namespaces', CONSOLE_DEFAULT_NAMESPACES).split(',')
+    if not names or len(names)>8 or len(names) != len(set(names)) or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', n) for n in names):
+        raise ValueError('CONSOLE_NAMESPACES must contain distinct namespace names')
+    return names
+
+
+def console_infrastructure(a):
+    # Deliberately separate from infrastructure(): ordinary API/indexer operations
+    # neither provision console identities nor add a listener to the shared Gateway.
+    ns = 'console'
+    names = console_namespaces(a)
+    objects = [obj('Namespace', ns, metadata={'name':ns, 'labels':{'pod-security.kubernetes.io/enforce':'restricted'}})]
+    objects += [obj('ServiceAccount', command, ns, automountServiceAccountToken=False) for command in ['admin','admin-collector']]
+    objects.append(obj('ConfigMap','console-config',ns,data={
+        'CONSOLE_ORIGIN':'https://'+getattr(a,'console_host','console.aggro.pro'),
+        'CONSOLE_ASSET_DIR':'/app/console','CONSOLE_DEV_LOOPBACK':'false',
+        'CONSOLE_NAMESPACES':','.join(names),'NETWORK':'mainnet',
+        'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}))
+    if getattr(a,'gateway_ip',''):
+        objects[-1]['data'].update(TRUSTED_PROXY_CIDRS='35.191.0.0/16,130.211.0.0/22',TRUSTED_FRONTEND_IP=a.gateway_ip)
+    objects.append(obj('NetworkPolicy','default-deny',ns,api='networking.k8s.io/v1',spec={'podSelector':{},'policyTypes':['Ingress','Egress']}))
+    def policy(name, selector, direction, rules, namespace=ns):
+        return obj('NetworkPolicy',name,namespace,api='networking.k8s.io/v1',spec={'podSelector':selector,'policyTypes':[direction],direction.lower():rules})
+    objects.append(policy('dns',{},'Egress',[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'kube-system'}}},{'ipBlock':{'cidr':'169.254.20.10/32'}}],'ports':[{'protocol':'UDP','port':53},{'protocol':'TCP','port':53}]}]))
+    objects.append(policy('database-egress',{},'Egress',[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'postgres'}}}],'ports':[{'protocol':'TCP','port':5432}]}]))
+    console_peer={'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':ns}}}
+    objects.append(policy('console-database-ingress',{'matchLabels':{'cnpg.io/poolerName':'aggro-pooler'}},'Ingress',[{'from':[console_peer],'ports':[{'protocol':'TCP','port':5432}]}],'postgres'))
+    collector={'matchLabels':{'app':'admin-collector'}}
+    objects.append(policy('collector-kubernetes',collector,'Egress',[{'to':[{'ipBlock':{'cidr':a.control_plane_cidr}}],'ports':[{'protocol':'TCP','port':443}]}]))
+    exporter_peer={'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'postgres'}},'podSelector':{'matchLabels':{'cnpg.io/cluster':'aggro-pg'}}}
+    objects.append(policy('collector-exporter',collector,'Egress',[{'to':[exporter_peer],'ports':[{'protocol':'TCP','port':9187}]}]))
+    objects.append(policy('console-exporter-ingress',{'matchLabels':{'cnpg.io/cluster':'aggro-pg'}},'Ingress',[{'from':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':ns}},'podSelector':collector}],'ports':[{'protocol':'TCP','port':9187}]}],'postgres'))
+    cidrs=getattr(a,'console_ogmios_cidrs','')
+    if cidrs:
+        import ipaddress
+        peers=[]
+        for cidr in cidrs.split(','):
+            network=ipaddress.ip_network(cidr,strict=True)
+            if network.version != 4 or not network.is_global: raise ValueError('Console Ogmios CIDRs must be public IPv4 networks')
+            peers.append({'ipBlock':{'cidr':str(network)}})
+        objects.append(policy('collector-ogmios',collector,'Egress',[{'to':peers,'ports':[{'protocol':'TCP','port':443}]}]))
+    objects.append(policy('gateway-ingress',{'matchLabels':{'app':'admin'}},'Ingress',[{'from':[{'ipBlock':{'cidr':cidr}} for cidr in ['35.191.0.0/16','130.211.0.0/22']],'ports':[{'protocol':'TCP','port':8080}]}]))
+    rules=[{'apiGroups':[''],'resources':['pods','events','persistentvolumeclaims'],'verbs':['get','list']},
+           {'apiGroups':['apps'],'resources':['deployments','replicasets','statefulsets','daemonsets'],'verbs':['get','list']},
+           {'apiGroups':['batch'],'resources':['jobs'],'verbs':['get','list']},
+           {'apiGroups':['metrics.k8s.io'],'resources':['pods'],'verbs':['get','list']},
+           {'apiGroups':['postgresql.cnpg.io'],'resources':['clusters','poolers','backups','scheduledbackups'],'verbs':['get','list']}]
+    for target in names:
+        objects.append(obj('Role','console-observer',target,api='rbac.authorization.k8s.io/v1',rules=copy.deepcopy(rules)))
+        objects.append(obj('RoleBinding','console-observer',target,api='rbac.authorization.k8s.io/v1',roleRef={'apiGroup':'rbac.authorization.k8s.io','kind':'Role','name':'console-observer'},subjects=[{'kind':'ServiceAccount','name':'admin-collector','namespace':ns}]))
+    objects.append(obj('ClusterRole','console-node-observer',api='rbac.authorization.k8s.io/v1',rules=[{'apiGroups':[''],'resources':['nodes'],'verbs':['get','list']},{'apiGroups':['metrics.k8s.io'],'resources':['nodes'],'verbs':['get','list']}]))
+    objects.append(obj('ClusterRoleBinding','console-node-observer',api='rbac.authorization.k8s.io/v1',roleRef={'apiGroup':'rbac.authorization.k8s.io','kind':'ClusterRole','name':'console-node-observer'},subjects=[{'kind':'ServiceAccount','name':'admin-collector','namespace':ns}]))
+    return objects
+
+
+def console_gateway(a):
+    # A separate apply field manager owns this additional named listener. Keeping
+    # it out of normal infra rendering prevents an implicit console activation.
+    return obj('Gateway','api','public',api='gateway.networking.k8s.io/v1',spec={'listeners':[{
+        'name':'console-https','protocol':'HTTPS','port':443,'hostname':a.console_host,
+        'allowedRoutes':{'namespaces':{'from':'Selector','selector':{'matchLabels':{'kubernetes.io/metadata.name':'console'}}}}}]})
+
+
+def console_applications(a):
+    image=getattr(a,'console_image','')
+    if not image: raise ValueError('An immutable console image is required')
+    out=[]
+    config=console_infrastructure(a)[3]['data']
+    for command in ['admin','admin-collector']:
+        container={'name':'backend','image':image,'args':[command],
+            'resources':{'requests':{'cpu':'250m','memory':'512Mi'},'limits':{'cpu':'250m','memory':'512Mi'}},
+            'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'runAsNonRoot':True,'runAsUser':65532,'capabilities':{'drop':['ALL']},'seccompProfile':{'type':'RuntimeDefault'}},
+            'envFrom':[{'configMapRef':{'name':'console-config'}},{'secretRef':{'name':'backend-'+command}}],
+            'volumeMounts':[{'name':'db-ca','mountPath':'/db-ca','readOnly':True}]}
+        if command=='admin':
+            container.update(ports=[{'containerPort':8080}],readinessProbe={'httpGet':{'path':'/health/ready','port':8080},'periodSeconds':10},livenessProbe={'httpGet':{'path':'/health/live','port':8080},'periodSeconds':20})
+        pod={'serviceAccountName':command,'automountServiceAccountToken':command=='admin-collector',
+             'securityContext':{'runAsNonRoot':True,'seccompProfile':{'type':'RuntimeDefault'}},
+             'containers':[container],'volumes':[{'name':'db-ca','configMap':{'name':'database-ca'}}]}
+        out.append(obj('Deployment',command,'console',api='apps/v1',spec={'replicas':1,'selector':{'matchLabels':{'app':command}},'template':{'metadata':{'labels':{'app':command},'annotations':{'aggro.pro/config-revision':hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()}},'spec':pod}}))
+    out.append(obj('Service','admin','console',spec={'type':'ClusterIP','selector':{'app':'admin'},'ports':[{'port':8080,'targetPort':8080}]}))
+    out.append(obj('HealthCheckPolicy','admin','console',api='networking.gke.io/v1',spec={'default':{'config':{'type':'HTTP','httpHealthCheck':{'port':8080,'requestPath':'/health/ready'}}},'targetRef':{'group':'','kind':'Service','name':'admin'}}))
+    out.append(obj('HTTPRoute','admin','console',api='gateway.networking.k8s.io/v1',spec={'parentRefs':[{'name':'api','namespace':'public','sectionName':'console-https'}],'hostnames':[a.console_host],'rules':[{'backendRefs':[{'name':'admin','port':8080}]}]}))
+    return out

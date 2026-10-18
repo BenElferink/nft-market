@@ -47,6 +47,15 @@ commit. Within one day, changed source still recompiles through Go's own content
 validation. A successful cache hit is not proof that all required compiler output
 was present. Check cache logs and actual compile times before claiming savings.
 
+## Operator console
+
+`console.yml` independently checks console API generation, TypeScript, unit tests
+and the production Vite assets. Its separate browser job runs the console
+against the real Go handlers and an isolated PostgreSQL 16 database. Console source and workspace dependency changes
+also select the `admin-console` Docker build. The existing backend race and
+PostgreSQL workflow covers the console Go packages and embedded migrations.
+Publication and live console rollout remain explicit operator commands.
+
 ## Browser verification
 
 The standalone `Production build (API unavailable)` job builds once and tests that
