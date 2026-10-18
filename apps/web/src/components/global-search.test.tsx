@@ -68,7 +68,7 @@ describe("GlobalSearch", () => {
     renderSearch();
     fireEvent.change(screen.getByTestId("global-search"), { target: { value: "alpha" } });
     const results = screen.getByTestId("global-search-results");
-    expect(results).toHaveClass("rounded-2xl");
+    expect(results).toHaveClass("rounded-[20px]");
     expect(results.className).toContain("z-[70]");
     expect(screen.getByRole("option", { name: /alpha/i })).toBeInTheDocument();
     expect(screen.getByText("Asset")).toHaveClass("uppercase", "text-muted");

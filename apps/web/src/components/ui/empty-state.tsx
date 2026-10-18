@@ -13,17 +13,17 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="glass flex flex-col items-start gap-3 rounded-2xl p-6 sm:p-8">
+    <div className="glass flex flex-col items-start gap-3 p-3 sm:p-4">
       {icon ? (
         <span
           aria-hidden="true"
-          className="rounded-xl border border-border bg-background/50 p-3 text-accent"
+          className="rounded-xl border border-border bg-background/50 p-2 text-accent"
         >
           {icon}
         </span>
       ) : null}
       <div className="space-y-1.5">
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+        <h2 className="text-base font-semibold tracking-tight">{title}</h2>
         {children ? (
           <div className="max-w-lg text-sm leading-relaxed text-muted">
             {children}

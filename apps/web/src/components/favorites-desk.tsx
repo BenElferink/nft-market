@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { Heart, Wallet, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -74,27 +75,25 @@ export function FavoritesDesk() {
   }
 
   return (
-    <div className="space-y-5" data-testid="favorites-desk">
-      <PageIntro kicker="Wallet" title="Favorites">
-        Assets this wallet has marked with a heart.
-      </PageIntro>
+    <div className="space-y-4" data-testid="favorites-desk">
+      <PageIntro title="Favorites" />
       {!session.isConnected ? (
-        <EmptyState icon={<Wallet className="h-5 w-5" />} title="Keep your next find close" action={
-          <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect()}>Connect</button>
+        <EmptyState icon={<Wallet className="h-5 w-5" />} title="Connect to view favorites" action={
+          <Button variant="primary" type="button" className="px-4 py-2 text-sm" onClick={() => session.openConnect()}>Connect</Button>
         }>
           Connect your wallet to open its saved favorites.
         </EmptyState>
       ) : ready && error ? (
         <div role="alert">
           <EmptyState icon={<Heart className="h-5 w-5" />} title="Favorites are unavailable" action={
-            <button type="button" className="btn-ghost inline-flex items-center gap-2 px-4 py-2 text-sm" onClick={() => { setError(null); setLoadedKey(null); setRetry(value => value + 1); }}>
+            <Button type="button" className="inline-flex items-center gap-2 px-4 py-2 text-sm" onClick={() => { setError(null); setLoadedKey(null); setRetry(value => value + 1); }}>
               <RefreshCw aria-hidden="true" className="h-4 w-4" />Try again
-            </button>
+            </Button>
           }>{error}</EmptyState>
         </div>
       ) : cards.length === 0 ? (
         items.length > 0 && listings == null ? <p role="status" className="text-sm text-muted">Loading favorites…</p> :
-        <EmptyState icon={<Heart className="h-5 w-5" />} title={items.length === 0 ? "Start your shortlist" : "No available favorites"} action={
+        <EmptyState icon={<Heart className="h-5 w-5" />} title={items.length === 0 ? "No favorites yet" : "No available favorites"} action={
           <Link href="/collections" className="btn-ghost px-4 py-2 text-sm">Explore collections</Link>
         }>{items.length === 0 ? "No favorites yet. Open an asset and tap the heart." : "Saved favorites could not be resolved. Try again shortly."}</EmptyState>
       ) : <>

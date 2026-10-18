@@ -248,14 +248,13 @@ function WalletConnectDrawer() {
   const wallets = useDisplayedWallets(installed);
   const target = session.connectTarget;
   const mode = connectDrawerMode(target);
-  const kicker = CHAIN_LABEL[target];
+  const chainLabel = CHAIN_LABEL[target];
 
   return (
     <Drawer
       open={session.open}
       onClose={session.closeConnect}
       title="Connect wallet"
-      kicker={kicker}
       testId="wallet-modal"
       elevated
     >
@@ -263,8 +262,8 @@ function WalletConnectDrawer() {
       {mode !== "cip30" ? (
         <p data-testid="wallet-native-needed" className="text-sm text-muted">
           {mode === "chain-soon"
-            ? `${kicker} trading is coming soon.`
-            : `${kicker} needs a native ${CONNECTOR_FOR_CHAIN[target]} wallet. A Cardano CIP-30 wallet cannot sign that chain.`}
+            ? `${chainLabel} trading is coming soon.`
+            : `${chainLabel} needs a native ${CONNECTOR_FOR_CHAIN[target]} wallet. A Cardano CIP-30 wallet cannot sign that chain.`}
         </p>
       ) : (
         <ul className="space-y-0.5">
@@ -273,7 +272,7 @@ function WalletConnectDrawer() {
           const present = !checking && info.present;
           const connectClosed = !MARKET_IS_LIVE;
           const rowClass =
-            "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-background";
+            "flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-control)] px-3 py-2.5 text-left transition-colors hover:bg-background/50";
           const glyph = <WalletIcon src={info.icon} />;
           const status = checking ? (
             <span className="text-xs text-muted">Checking</span>

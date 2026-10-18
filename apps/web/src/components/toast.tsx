@@ -1,5 +1,6 @@
 "use client";
 
+import { IconButton } from "@/components/ui/button";
 import { X } from "lucide-react";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -86,21 +87,20 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       data-testid="toast"
       data-tone={toast.tone}
       data-leaving={toast.leaving ? "true" : undefined}
-      className={`toast-card pointer-events-auto flex max-w-md items-start gap-3 rounded-2xl px-4 py-3 text-sm ${
+      className={`toast-card glass pointer-events-auto flex max-w-md items-start gap-3 rounded-[20px] p-3 sm:p-4 text-sm ${
         toast.leaving ? "animate-toast-out" : "animate-toast-in"
       } ${ok ? "text-[var(--up)]" : "text-danger"}`}
       role={toast.tone === "error" ? "alert" : "status"}
     >
       <p className="min-w-0 flex-1">{toast.message}</p>
-      <button
-        type="button"
+      <IconButton
+        label="Dismiss"
         data-testid="toast-dismiss"
-        className="shrink-0 rounded-full p-0.5 opacity-70 hover:opacity-100"
-        aria-label="Dismiss"
+        className="opacity-70 hover:opacity-100"
         onClick={() => onDismiss(toast.id)}
       >
         <X className="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+      </IconButton>
     </div>
   );
 }

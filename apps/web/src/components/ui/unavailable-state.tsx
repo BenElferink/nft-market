@@ -13,10 +13,10 @@ export function UnavailableState({ title }: { title: string }) {
     <section
       role="alert"
       aria-busy={pending}
-      className="surface-panel space-y-4 p-6 sm:p-8"
+      className="surface-panel space-y-3 p-3 sm:p-4"
     >
       <TriangleAlert className="size-6 text-warning" aria-hidden="true" />
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
       <p className="max-w-lg text-sm leading-relaxed text-muted">
         We couldn’t retrieve the latest market data. Your wallet and saved items
         are unchanged.

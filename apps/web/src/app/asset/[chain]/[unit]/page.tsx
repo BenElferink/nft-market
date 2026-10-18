@@ -65,13 +65,13 @@ export default async function AssetPage({
   const owner = assetOwnerAddress(listing);
 
   return (
-    <div className="space-y-8">
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-10">
+    <div className="space-y-5">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <AssetMediaGallery listing={listing} />
-        <div className="surface-panel flex min-w-0 flex-col gap-6 p-5 sm:p-6">
+        <div className="surface-panel flex min-w-0 flex-col gap-4 p-3 sm:p-4">
           <div>
             <div className="flex items-start justify-between gap-3">
-              <h1 className="min-w-0 text-3xl font-semibold tracking-tight">{listing.name}</h1>
+              <h1 className="min-w-0 break-words text-xl font-semibold sm:text-2xl tracking-tight">{listing.name}</h1>
               <FavoriteButton chain={listing.chain ?? chain} unit={listing.asset.unit} />
             </div>
             {collection ? (
@@ -90,7 +90,7 @@ export default async function AssetPage({
           </div>
           <section data-testid="asset-market" aria-label="Asset market" className="space-y-4">
             {listed ? (
-              <div className="flex flex-wrap items-end justify-between gap-5 border-y border-border py-6">
+              <div className="flex flex-wrap items-end justify-between gap-3 border-y border-border py-4">
                 <div className="min-w-0 space-y-2" data-testid="asset-listing">
                   <p className="text-xs font-medium uppercase tracking-wider text-muted">Current ask</p>
                   <VenueBadge venue={listing.venue} chain={listing.chain} />
@@ -120,7 +120,7 @@ export default async function AssetPage({
         </div>
       </div>
 
-      <section aria-label="Offers and activity" className="space-y-6 border-t border-border pt-8">
+      <section aria-label="Offers and activity" className="space-y-4 border-t border-border pt-4">
         <AssetOffers listing={listing} offers={catalog.offers} royalty={royalty} />
         <MarketActivity events={story.events} headline={story.headline} />
       </section>

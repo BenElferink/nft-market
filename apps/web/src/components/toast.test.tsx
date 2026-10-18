@@ -25,7 +25,7 @@ describe("Toast", () => {
     expect(ok).toHaveAttribute("data-tone", "ok");
     expect(ok).toHaveAttribute("role", "status");
     expect(ok.className).toContain("text-[var(--up)]");
-    expect(ok).toHaveClass("rounded-2xl", "toast-card");
+    expect(ok).toHaveClass("rounded-[20px]", "toast-card");
   });
 
   it("defaults to an error alert", async () => {

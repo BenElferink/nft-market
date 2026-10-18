@@ -202,7 +202,7 @@ export function ToolSelect({
                 role="listbox"
                 aria-label={label}
                 data-testid={testId ? `${testId}-menu` : undefined}
-                className="glass-strong animate-pop tool-select-menu"
+                className="glass-strong animate-pop tool-select-menu rounded-[var(--radius-control)]"
                 style={{
                   pointerEvents: "auto",
                   top: place.top,
@@ -219,7 +219,7 @@ export function ToolSelect({
                       type="button"
                       role="option"
                       aria-selected={option.value === value}
-                      className="tool-select-option"
+                      className="tool-select-option min-h-11"
                       onClick={() => choose(option.value)}
                     >
                       {option.label}

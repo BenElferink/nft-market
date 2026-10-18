@@ -3,6 +3,7 @@
 import { RefreshCw, ArrowRight, Wallet, ShoppingBag, LoaderCircle, SearchCheck } from "lucide-react";
 
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { publicAPI } from "@/lib/public-api";
@@ -238,26 +239,26 @@ export function AddToCart({
   const inCart = cart.items.some((i) => i.id === listing.id);
   const desk = size === "desk";
   return (
-    <button
+    <Button
       type="button"
       data-testid="add-to-cart"
       data-ready={ready ? "true" : "false"}
-      className={`btn-ghost ${inCart ? "btn-ghost-invert" : ""} ${desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
+      className={`${inCart ? "btn-ghost-invert" : ""} ${desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
       disabled={disabled || !ready}
       onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
     >
       <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
       {inCart ? "Remove from cart" : "Add to cart"}
-    </button>
+    </Button>
   );
 }
 
 export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
   const cart = useCart();
   return (
-    <button
+    <Button
       type="button"
-      className="header-control btn-ghost relative inline-flex size-9 items-center justify-center rounded-full p-0"
+      className="header-control relative inline-flex size-11 items-center justify-center rounded-[var(--radius-control)] p-0"
       aria-label={
         cart.items.length ? `Cart, ${cart.items.length} items` : "Cart"
       }
@@ -272,7 +273,7 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
           {cart.items.length}
         </span>
       ) : null}
-    </button>
+    </Button>
   );
 }
 
@@ -473,15 +474,15 @@ function CartDrawer({
         <div className="mt-4 space-y-3">
           {pending ? <>
             <p role="status" data-testid="cart-pending" className="break-all text-sm text-muted">{pending}</p>
-            <button type="button" className="btn-ghost w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</button>
+            <Button type="button" className="w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button>
           </> : null}
           {reviewed ? (
           <FeeBreakdown intent={reviewed} collapsible={false} combine />
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {fee.error || submitError && reviewed?.feeQuote ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</button> : null}
+          {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
           {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
-          {fee.error ? <button type="button" className="btn-ghost px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</button> : null}
+          {fee.error ? <Button type="button" className="px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
           {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
           {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
           {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
@@ -489,10 +490,11 @@ function CartDrawer({
               {networkError ?? activeRoyaltyError ?? intentError ?? submitError ?? fee.error}
             </p>
           ) : null}
-          <button
+          <Button
             type="button"
             data-testid="cart-sign"
-            className="btn-primary w-full rounded-full px-4 py-2 text-sm"
+            variant="primary"
+            className="w-full rounded-[var(--radius-control)] px-4 py-2 text-sm"
             disabled={submitting || (!pending && (fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem))}
             onClick={() => {
               if (pending) { void recoverSigned(false); return; }
@@ -545,7 +547,7 @@ function CartDrawer({
                   : ownItem
                     ? "Remove your own listings"
                     : "Connect Cardano wallet"}
-          </button>
+          </Button>
         </div>
       ) : null}
     </Drawer>

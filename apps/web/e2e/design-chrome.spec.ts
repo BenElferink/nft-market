@@ -300,7 +300,7 @@ test.describe("chrome geometry", () => {
     await expect(mark).toHaveAttribute("viewBox", "0 0 32 32");
   });
 
-  test("connect drawer kicker is Cardano and stacks above the scrim", async ({
+  test("connect drawer identifies the wallet action and stacks above the scrim", async ({
     page,
   }) => {
     await openDesign(page, "/");
@@ -308,8 +308,8 @@ test.describe("chrome geometry", () => {
     const modal = page.getByTestId("wallet-modal");
     await expect(modal).toBeVisible();
     await expect(
-      page.getByTestId("drawer-header").getByText("Cardano"),
-    ).toHaveCSS("text-transform", "uppercase");
+      modal.getByRole("heading", { name: "Connect wallet" }),
+    ).toBeVisible();
     const z = await modal.evaluate((el) => Number(getComputedStyle(el).zIndex));
     const scrim = await page
       .locator(".drawer-scrim")

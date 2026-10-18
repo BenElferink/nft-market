@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { LockKeyhole } from "lucide-react";
 import { DEFAULT_COLLECTION_TWITTER, xProfileUrl, xUsername } from "@aggro/types";
 import { useWalletSession } from "@/components/wallet-session";
@@ -21,13 +22,13 @@ export function OwnerGate({
 
   if (!allowed) {
     return (
-      <div data-testid="owner-gate" className="glass space-y-3 rounded-2xl p-4 text-sm">
+      <div data-testid="owner-gate" className="glass space-y-3 p-3 text-sm sm:p-4">
         <div className="flex items-start gap-3">
           <LockKeyhole aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-muted" />
           <div><h2 className="font-semibold">Collection owner access</h2><p className="mt-1 text-muted">Only the collection owner can change settings.</p></div>
         </div>
         <div className="flex flex-wrap gap-2">
-        {!session.isConnected ? <button type="button" className="btn-primary px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect owner wallet</button> : null}
+        {!session.isConnected ? <Button variant="primary" type="button" className="px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect owner wallet</Button> : null}
         <a
           data-testid="owner-x-link"
           className="btn-ghost inline-flex px-3 py-2 text-sm"

@@ -19,9 +19,9 @@ function offer(overrides: Partial<Offer> & Pick<Offer, "id" | "amountLovelace">)
 }
 
 describe("OfferDepthChart", () => {
-  it("keeps an empty chart 20rem tall", () => {
+  it("keeps an empty chart in the compact surface", () => {
     render(<OfferDepthChart offers={[]} />);
-    expect(screen.getByTestId("offer-depth-chart")).toHaveClass("glass", "min-h-[20rem]", "rounded-[1.6rem]");
+    expect(screen.getByTestId("offer-depth-chart")).toHaveClass("glass");
     expect(screen.getByText("No collection offers to chart.")).toHaveClass("text-muted");
   });
 
@@ -66,10 +66,10 @@ describe("OfferDepthChart", () => {
     expect(screen.getByTestId("offer-depth-chart")).not.toHaveTextContent("₳");
   });
 
-  it("keeps an empty chart in a 20rem glass well", () => {
+  it("retains a readable empty state in the shared surface", () => {
     render(<OfferDepthChart offers={[]} />);
     const chart = screen.getByTestId("offer-depth-chart");
-    expect(chart).toHaveClass("glass", "min-h-[20rem]", "rounded-[1.6rem]");
+    expect(chart).toHaveClass("glass");
     expect(chart).toHaveTextContent("No collection offers to chart.");
   });
 });

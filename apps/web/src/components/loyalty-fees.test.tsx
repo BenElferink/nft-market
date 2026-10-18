@@ -10,6 +10,18 @@ beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary);
 afterEach(cleanup);
 function view(address:string|null="addr1mine", signLoyaltyData?: (address:string,message:string)=>Promise<{signature:string;key:string}>, stakeAddress?: string) { return <MockWalletSession address={address} stakeAddress={stakeAddress} networkId={1} chain="cardano" signLoyaltyData={signLoyaltyData}><LoyaltyFees /></MockWalletSession>; }
 describe("wallet loyalty fee history", () => {
+  it("reserves loading space without exposing fee values before the authoritative response", async () => {
+    let resolve!: (value: typeof summary) => void;
+    mocks.summary.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    render(view());
+    expect(screen.getByTestId("fee-summary-loading")).toHaveTextContent("Loading your fee history");
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your rate")).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.summary).toHaveBeenCalledTimes(1));
+    resolve(summary);
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("fee-summary-loading")).not.toBeInTheDocument();
+  });
   it("does not invent a personalized schedule before connecting", () => { render(view(null)); expect(screen.getByText("Connect to see your fees")).toBeInTheDocument(); expect(screen.queryByRole("cell")).not.toBeInTheDocument(); expect(mocks.summary).not.toHaveBeenCalled(); });
   it("distinguishes stable and pending progress and unsupported identity proofs", async () => { render(view()); expect(await screen.findByText(/confirmed transactions/, {selector:"p"})).toHaveTextContent("99 confirmed transactions · 2 pending"); expect(screen.getByText("1 more transaction")).toBeInTheDocument(); expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow","99"); expect(screen.getByText("Base rate")).toBeInTheDocument(); expect(screen.queryByText(/Next fees:/)).not.toBeInTheDocument(); expect(screen.queryByLabelText("Your current service fees")).not.toBeInTheDocument(); expect(screen.getByText(/This wallet does not support/)).toBeInTheDocument(); });
   it("does not present stale progress or an earned tier during index delay", async () => { mocks.summary.mockResolvedValue({...summary,confirmedCount:300,tier:3,identityVerified:true,currentFeeLovelace:"2000000",currentBatchFeeLovelace:"10000000",health:"suspended"}); render(view()); expect(await screen.findByText(/Fee history is delayed/)).toBeInTheDocument(); expect(screen.queryByRole("progressbar")).not.toBeInTheDocument(); expect(screen.queryByText("Your rate")).not.toBeInTheDocument(); expect(screen.queryByText("Lowest fees unlocked")).not.toBeInTheDocument(); });

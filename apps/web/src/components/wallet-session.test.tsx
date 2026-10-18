@@ -12,9 +12,9 @@ describe("WalletButton", () => {
       </MockWalletSession>,
     );
     fireEvent.click(screen.getByTestId("wallet-button"));
-    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-ghost", "header-control", "rounded-full");
+    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-ghost", "header-control", "rounded-[var(--radius-control)]");
     const menu = screen.getByTestId("wallet-menu");
-    expect(menu).toHaveClass("glass-strong", "fixed", "z-[90]", "rounded-2xl");
+    expect(menu).toHaveClass("glass-strong", "fixed", "z-[90]", "rounded-[var(--radius-control)]");
     expect(menu).toBeInTheDocument();
     expect(menu.parentElement).toBe(document.body);
     expect(screen.getByRole("menuitem", { name: "Inventory" })).toHaveAttribute("href", "/wallet/cardano/addr_test1qz0");
@@ -48,7 +48,7 @@ describe("WalletButton", () => {
         <WalletButton />
       </MockWalletSession>,
     );
-    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-primary", "header-control", "rounded-full");
+    expect(screen.getByTestId("wallet-button")).toHaveClass("btn-primary", "header-control", "rounded-[var(--radius-control)]");
     expect(screen.getByTestId("wallet-button").querySelector("svg")).toBeTruthy();
     rerender(
       <MockWalletSession address="addr_test1qz0" chain="cardano">

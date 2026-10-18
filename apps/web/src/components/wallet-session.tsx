@@ -318,7 +318,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
           type="button"
           ref={triggerRef}
           data-testid="wallet-button"
-          className="header-control btn-ghost h-9 rounded-full px-3 text-sm"
+          className="header-control btn-ghost min-h-11 rounded-[var(--radius-control)] px-3 text-sm"
           aria-expanded={menu}
           aria-haspopup="menu"
           aria-controls={menu ? menuId : undefined}
@@ -366,7 +366,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                   items[next]?.focus();
                 }}
                 style={{ top: menuPos.top, right: menuPos.right }}
-                className="glass-strong fixed z-[90] min-w-[11rem] overflow-hidden rounded-2xl py-1 shadow-lg"
+                className="glass-strong fixed z-[90] min-w-[11rem] overflow-hidden rounded-[var(--radius-control)] py-1 shadow-lg"
               >
                 <div className="animate-pop">
                   <Link
@@ -379,7 +379,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                     }
                     role="menuitem"
                     tabIndex={-1}
-                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    className="flex min-h-11 items-center px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
                     Inventory
@@ -388,7 +388,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                     href="/favorites"
                     role="menuitem"
                     tabIndex={-1}
-                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    className="flex min-h-11 items-center px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
                     Favorites
@@ -397,7 +397,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                     href="/discounts"
                     role="menuitem"
                     tabIndex={-1}
-                    className="block px-3 py-2 text-sm hover:bg-background/60"
+                    className="flex min-h-11 items-center px-3 py-2 text-sm hover:bg-background/60"
                     onClick={() => setMenu(false)}
                   >
                     Discounts
@@ -406,7 +406,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
                     type="button"
                     role="menuitem"
                     tabIndex={-1}
-                    className="block w-full px-3 py-2 text-left text-sm hover:bg-background/60"
+                    className="flex min-h-11 w-full items-center px-3 py-2 text-left text-sm hover:bg-background/60"
                     onClick={() => {
                       setMenu(false);
                       session.disconnect();
@@ -429,7 +429,7 @@ export function WalletButton({ compact = false }: { compact?: boolean } = {}) {
       data-testid="wallet-button"
       data-compact={compact || undefined}
       aria-label={compact ? "Connect wallet" : undefined}
-      className="header-control btn-primary h-9 rounded-full px-3.5 text-sm"
+      className="header-control btn-primary min-h-11 rounded-[var(--radius-control)] px-3.5 text-sm"
       onClick={() => session.openConnect()}
       disabled={session.isConnecting ? true : undefined}
     >

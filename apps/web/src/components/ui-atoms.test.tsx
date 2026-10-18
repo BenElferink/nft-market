@@ -128,18 +128,16 @@ describe("ListingBadges", () => {
 });
 
 describe("PageIntro", () => {
-  it("uses the accent kicker and can omit it", () => {
+  it("keeps one concise heading with optional explanation and badge", () => {
     const { rerender } = render(
-      <PageIntro kicker="Catalog" title="Collections">
+      <PageIntro title="Collections">
         Browse desks.
       </PageIntro>,
     );
-    expect(screen.getByText("Catalog")).toHaveClass("text-accent", "uppercase", "text-[11px]");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Collections");
     expect(screen.getByText("Browse desks.")).toHaveClass("text-muted");
 
     rerender(<PageIntro title="Inventory" badge={<span data-testid="intro-badge">Cardano</span>} />);
-    expect(screen.queryByText("Catalog")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Inventory");
     expect(screen.getByTestId("intro-badge")).toHaveTextContent("Cardano");
   });

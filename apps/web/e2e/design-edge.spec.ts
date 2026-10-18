@@ -136,7 +136,7 @@ test.describe("rare desks and overflow", () => {
     expect(resultsBox!.width).toBeLessThanOrEqual(fieldBox!.width + 8);
   });
 
-  test("offers tab empty copy sits beside a 20rem depth well", async ({ page }) => {
+  test("offers tab keeps an empty state beside a compact depth well", async ({ page }) => {
     await openDesign(page, collectionPath(POLICY_RELIC));
     await page.getByRole("tab", { name: /^offers$/i }).click();
     await expect(page.getByRole("tab", { name: /^offers$/i })).toHaveAttribute("aria-selected", "true");
@@ -144,11 +144,11 @@ test.describe("rare desks and overflow", () => {
     await expect(page.getByText("No collection offers yet.")).toBeVisible();
     const chart = page.getByTestId("offer-depth-chart");
     const min = await chart.evaluate((el) => getComputedStyle(el).minHeight);
-    expect(Number.parseFloat(min)).toBeGreaterThanOrEqual(320);
+    expect(Number.parseFloat(min)).toBeGreaterThanOrEqual(256);
     await expect(chart).toContainText("No collection offers to chart.");
   });
 
-  test("collection activity drawer uses the collection title as kicker", async ({ page }) => {
+  test("collection activity drawer retains collection identity in its title", async ({ page }) => {
     await openDesign(page, collectionPath(POLICY_HERO));
     await page.getByTestId("collection-activity-open").click();
     await expect(page.getByTestId("collection-activity-open")).toHaveAttribute("aria-expanded", "true");

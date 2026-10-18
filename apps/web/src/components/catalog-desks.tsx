@@ -361,7 +361,6 @@ export function AssetExplorer({
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         title="Filters"
-        kicker={facets.length > 0 ? "Attributes" : undefined}
         testId="asset-filters-drawer"
         clearDisabled={activeFilters === 0}
         onClear={clearFilters}

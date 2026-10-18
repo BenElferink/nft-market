@@ -1,7 +1,8 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Check, ShieldCheck, RefreshCw, ArrowUpRight, ShoppingBag } from "lucide-react";
+import { Check, ShieldCheck, RefreshCw, ArrowRight, ShoppingBag } from "lucide-react";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { collectionPath, type TxIntent } from "@aggro/types";
 import { publicAPI } from "@/lib/public-api";
@@ -73,12 +74,12 @@ function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
     } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : "Couldn't verify holdings. Retry or continue without the holder benefit."); }
     finally { attempt.current = false; if (current()) setBusy(false); }
   }
-  return <div ref={section} tabIndex={-1} className="space-y-3 border-t border-border bg-background/15 px-4 py-4 sm:px-6" data-testid="holder-benefits">
+  return <div ref={section} tabIndex={-1} className="space-y-3 border-t border-border bg-background/15 p-3 sm:p-4" data-testid="holder-benefits">
     <div className="flex items-start gap-3">
       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background text-xs text-muted" role="img" aria-label="Bad Fox 3D collection">
         {category.collection?.logo && category.collection.logo !== failedLogo ? <MediaImage src={category.collection.logo} alt="Bad Fox 3D" onError={() => setFailedLogo(category.collection?.logo)} className="h-full w-full object-cover" /> : <span aria-hidden="true">BF3D</span>}
       </div>
-      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${error ? "bg-danger/10 text-danger" : applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400" : "bg-cardano/10 text-cardano"}`}>{applied && !error ? <Check className="h-3 w-3" aria-hidden="true" /> : null}{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</span></div>
+      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${error ? "bg-danger/10 text-danger" : applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400" : "bg-accent/10 text-accent"}`}>{applied && !error ? <Check className="h-3 w-3" aria-hidden="true" /> : null}{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</span></div>
         <p className="mt-1 text-sm text-muted">Save 1 ADA per single or 5 ADA per batch.</p>
       </div>
     </div>
@@ -86,10 +87,10 @@ function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
     {!hasStakeAddress ? <p role="status" className="text-sm text-muted">Holder savings require a verified stake identity. Your payment-identity loyalty fees and progress still apply.</p> : null}
     {error ? <p role="alert" className="break-words text-sm text-danger">Couldn&apos;t verify holdings. {error}</p> : null}
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      {!unavailable && hasStakeAddress ? <button type="button" className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 font-medium ${applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400 hover:bg-up/20" : "btn-primary"}`} disabled={busy} onClick={() => void verify()}>{busy || applied ? <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}{busy ? "Verifying…" : error ? "Retry holder verification" : applied ? "Refresh holder verification" : "Verify holder benefit"}</button> : null}
-      {error ? <button type="button" className="btn-ghost px-3 py-2" onClick={() => { skipHolderBenefits(session); setError(undefined); onRefresh(); }}>Continue at loyalty fee without holder benefit</button> : null}
-      <Link className="btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-2" href={collectionPath(BAD_FOX_POLICY, "cardano")}>View collection<ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
-      <button ref={buyButton} type="button" className="btn-ghost inline-flex items-center gap-1.5 rounded-full px-3 py-2" disabled={busy || waitingForAcquisition || unavailable || !listing || !access?.canBuy || listing.venue !== "aggro"} onClick={() => { if (listing && access?.canBuy && listing.venue === "aggro") setPending(buyIntent([listing], collectionRoyalty(listing, category.collection ? [category.collection] : []))); }}><ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />Buy lowest on Aggro</button>
+      {!unavailable && hasStakeAddress ? <Button type="button" variant={applied ? "secondary" : "primary"} className={`max-w-full whitespace-normal inline-flex items-center gap-1.5 px-3 py-2 font-medium ${applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400 hover:bg-up/20" : ""}`} disabled={busy} onClick={() => void verify()}>{busy || applied ? <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" /> : <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}{busy ? "Verifying…" : error ? "Retry holder verification" : applied ? "Refresh holder verification" : "Verify holder benefit"}</Button> : null}
+      {error ? <Button type="button" className="max-w-full whitespace-normal px-3 py-2" onClick={() => { skipHolderBenefits(session); setError(undefined); onRefresh(); }}>Continue at loyalty fee without holder benefit</Button> : null}
+      <Link className="btn-ghost inline-flex items-center gap-1 px-3 py-2" href={collectionPath(BAD_FOX_POLICY, "cardano")}>View collection<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
+      <Button ref={buyButton} type="button" className="max-w-full whitespace-normal inline-flex items-center gap-1.5 px-3 py-2" disabled={busy || waitingForAcquisition || unavailable || !listing || !access?.canBuy || listing.venue !== "aggro"} onClick={() => { if (listing && access?.canBuy && listing.venue === "aggro") setPending(buyIntent([listing], collectionRoyalty(listing, category.collection ? [category.collection] : []))); }}><ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />Buy lowest on Aggro</Button>
     </div>
     {waitingForAcquisition && !applied ? <p role="status" className="text-xs text-muted">Your Fox purchase is pending confirmation. The holder benefit is not applied yet.</p> : null}
     {!listing ? <p className="text-xs text-muted">{category.listingAvailability === "unavailable" ? "Couldn’t verify available listings. Retry fee history or view the collection." : "No supported non-self listing is available on Aggro right now."}</p> : listing.venue !== "aggro" ? <p className="text-xs text-muted">This listing is not supported for buying on Aggro.</p> : !access?.canBuy ? <p className="text-xs text-muted">{access?.ownAccount ? "This listing belongs to your wallet." : access?.buyDisabledReason ?? "This listing is not available to buy."}</p> : null}

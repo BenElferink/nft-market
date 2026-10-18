@@ -12,7 +12,7 @@ describe("OwnerGate", () => {
         <form>secret</form>
       </OwnerGate>,
     );
-    expect(screen.getByTestId("owner-gate")).toHaveClass("glass", "rounded-2xl");
+    expect(screen.getByTestId("owner-gate")).toHaveClass("glass");
     expect(screen.queryByText("secret")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Connect owner wallet" })).toHaveClass("btn-primary");
     expect(screen.getByTestId("owner-x-link")).toHaveClass("btn-ghost");

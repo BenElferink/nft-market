@@ -2,6 +2,7 @@ import {
   expect,
   test,
   type Page,
+  type Locator,
   type APIRequestContext,
 } from "@playwright/test";
 const api = `http://127.0.0.1:${process.env.QA_API_PORT ?? 44121}`;
@@ -81,6 +82,56 @@ async function fits(page: Page) {
     ),
   ).toBe(true);
 }
+// Assert rendered paint, not only the presence of styling classes.
+async function glass(surface: Locator, theme: "light" | "dark", radius?: number) {
+  await expect(surface).toBeVisible();
+  const paint = await surface.evaluate(node => {
+    const style = getComputedStyle(node);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = style.backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    const alpha = context.getImageData(0, 0, 1, 1).data[3] / 255;
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = style.color;
+    context.fillRect(0, 0, 1, 1);
+    return { alpha, foregroundAlpha: context.getImageData(0, 0, 1, 1).data[3] / 255,
+      blur: style.backdropFilter || style.getPropertyValue("-webkit-backdrop-filter"),
+      opacity: style.opacity, radius: parseFloat(style.borderTopLeftRadius),
+      fits: node.scrollWidth <= node.clientWidth + 1 };
+  });
+  expect(paint.alpha).toBeCloseTo(theme === "light" ? .6 : .5, 2);
+  expect(paint.foregroundAlpha).toBe(1);
+  expect(paint.blur).toBe("blur(4px)");
+  expect(paint.opacity).toBe("1");
+  if (radius !== undefined) expect(paint.radius).toBe(radius);
+  expect(paint.fits).toBe(true);
+}
+async function controlGeometry(control: Locator) {
+  await expect(control).toHaveCSS("border-radius", "12px");
+  expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+}
+async function drawerGlass(page: Page, id: string, theme: "light" | "dark") {
+  const drawer = page.getByTestId(id);
+  await glass(drawer, theme, 0);
+  const scrim = page.locator(".drawer-scrim").last();
+  await expect(scrim).toHaveCSS("backdrop-filter", "none");
+  const alpha = await scrim.evaluate(node => {
+    const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+    context.fillStyle = getComputedStyle(node).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3] / 255;
+  });
+  expect(alpha).toBeCloseTo(.48, 2);
+  const close = drawer.getByRole("button", { name: "Close drawer", exact: true });
+  const box = (await close.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  await fits(page);
+  await page.screenshot({ path: test.info().outputPath(`${id}-${theme}.png`), animations: "disabled" });
+  return drawer;
+}
 async function reviewBuy(page: Page) {
   await open(page, asset);
   await page
@@ -154,6 +205,21 @@ for (const route of routes)
           await expect(
             page.getByRole("table", { name: "Aggro service fee tiers" }),
           ).toBeVisible();
+        for (const surface of await page.locator("main .surface-panel, main .glass, main .glass-strong, main .market-card").all()) {
+          if (await surface.isVisible()) await glass(surface, theme, 20);
+        }
+        for (const inset of await page.locator("main .surface-inset").all())
+          await expect(inset).toHaveCSS("backdrop-filter", "none");
+        for (const control of await page.locator("main .btn-primary, main .btn-ghost, main .tool-select").all()) {
+          if (!(await control.isVisible())) continue;
+          const box = (await control.boundingBox())!;
+          expect(box.height).toBeGreaterThanOrEqual(44);
+          await expect(control).toHaveCSS("border-radius", "12px");
+        }
+        if (route.name !== "market") {
+          const title = page.locator("main h1").first();
+          if (await title.count()) await expect(title).toHaveCSS("font-size", width < 640 ? "20px" : "24px");
+        }
         await fits(page);
         await page.screenshot({
           path: test.info().outputPath(`${route.name}-${width}-${theme}.png`),
@@ -255,6 +321,7 @@ test("holder validates list price and reviews list without buyer controls", asyn
   await prepare(page, "holder");
   await open(page, asset);
   const form = page.getByTestId("asset-list");
+  await controlGeometry(form.getByRole("textbox", { name: "List price" }));
   await expect(
     form.getByRole("button", { name: "List", exact: true }),
   ).toBeDisabled();
@@ -509,6 +576,7 @@ test("buyer offer validates input and submits only the reviewed fake intent", as
   await open(page, asset);
   const form = page.getByTestId("offer-form");
   const amount = form.getByRole("textbox", { name: "Amount" });
+  await controlGeometry(amount);
   await expect(form.getByRole("alert")).toHaveCount(0);
   await amount.fill("-1");
   await expect(amount).toHaveAttribute("aria-invalid", "true");
@@ -753,7 +821,7 @@ test("favorites persist, recover from API errors and open full-cost review witho
   await page.getByTestId("asset-favorite").click();
   await open(page, "/favorites");
   await expect(
-    page.getByRole("heading", { name: "Start your shortlist" }),
+    page.getByRole("heading", { name: "No favorites yet" }),
   ).toBeVisible();
   const events = await (await request.get(`${api}/__qa/events`)).json();
   expect(
@@ -895,4 +963,152 @@ test.describe("touchscreen navigation", () => {
       ).toHaveLength(0);
     });
   }
+});
+
+for (const theme of ["light", "dark"] as const) {
+  test(`whole-store glass overlays: ${theme} retain paint, nested Escape and ordinary interaction`, async ({ page }) => {
+    await prepare(page, "buyer", theme, 390);
+    await open(page, "/");
+    const header = page.locator("header");
+    const menuTrigger = header.getByRole("button", { name: "Menu", exact: true });
+    await menuTrigger.click();
+    const menu = await drawerGlass(page, "site-menu", theme);
+    for (const radio of await menu.getByRole("radio").all()) await controlGeometry(radio);
+    await menu.getByRole("button", { name: "Activity", exact: true }).click();
+    await drawerGlass(page, "activity-drawer", theme);
+    await page.keyboard.press("Escape");
+    await expect(menuTrigger).toBeFocused();
+    const searchTrigger = header.getByRole("button", { name: "Search", exact: true });
+    await searchTrigger.click();
+    const search = await drawerGlass(page, "site-search", theme);
+    await search.getByRole("combobox").fill("Alpha");
+    await expect(search.getByRole("option").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(searchTrigger).toBeFocused();
+    const walletTrigger = header.getByTestId("wallet-button");
+    await walletTrigger.click();
+    await glass(page.getByTestId("wallet-menu"), theme, 12);
+    await page.keyboard.press("Escape");
+    await expect(walletTrigger).toBeFocused();
+    const filtersTrigger = page.getByTestId("live-listings-filters-open");
+    await filtersTrigger.click();
+    const filters = await drawerGlass(page, "live-listings-filters-drawer", theme);
+    const venue = filters.getByTestId("live-listings-venue");
+    await venue.click();
+    await glass(page.getByRole("listbox"), theme, 12);
+    await page.keyboard.press("Escape");
+    await expect(venue).toBeFocused();
+    await expect(filters).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(filtersTrigger).toBeFocused();
+    // A closed overlay must leave the page's normal pointer target usable.
+    await filtersTrigger.hover();
+    await expect(filtersTrigger).toHaveCSS("pointer-events", "auto");
+    await filtersTrigger.click();
+    await expect(filters).toBeVisible();
+    await page.keyboard.press("Escape");
+    await open(page, collection);
+    const settingsTrigger = page.getByTestId("collection-settings-open");
+    await settingsTrigger.click();
+    await drawerGlass(page, "collection-settings-drawer", theme);
+    await expect(page.getByTestId("owner-gate")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(settingsTrigger).toBeFocused();
+    const activityTrigger = page.getByTestId("collection-activity-open");
+    await activityTrigger.click();
+    const activity = await drawerGlass(page, "collection-activity-drawer", theme);
+    await expect(activity.getByRole("heading", { name: /Aggro Heroes activity/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(activityTrigger).toBeFocused();
+    await open(page, asset);
+    await page.getByTestId("listing-actions").getByTestId("add-to-cart").click();
+    const cartTrigger = header.getByRole("button", { name: /^Cart/ });
+    await cartTrigger.click();
+    await drawerGlass(page, "cart-drawer", theme);
+    await page.keyboard.press("Escape");
+    await expect(cartTrigger).toBeFocused();
+    const buy = page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true });
+    await buy.click();
+    const tx = await drawerGlass(page, "tx-confirm-drawer", theme);
+    await tx.getByTestId("tx-confirm").click();
+    const toast = page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" });
+    await expect(toast).toBeVisible();
+    // Tone tint deliberately mixes into the same transparent glass fill.
+    await expect(toast).toHaveCSS("backdrop-filter", "blur(4px)");
+    await expect(toast).toHaveCSS("opacity", "1");
+    await expect(toast).toHaveCSS("border-radius", "20px");
+    await fits(page);
+    await page.screenshot({ path: test.info().outputPath(`overlay-toast-${theme}.png`), animations: "disabled" });
+  });
+}
+
+for (const theme of ["light", "dark"] as const)
+  test(`personal failure and disconnected states retain glass: ${theme}`, async ({ page, request }) => {
+    await prepare(page, "buyer", theme, 320);
+    await scenario(request, { loyaltyError: true });
+    await open(page, "/discounts");
+    await expect(page.getByRole("button", { name: "Retry fee history" })).toBeVisible();
+    for (const panel of await page.locator("main .surface-panel, main .glass").all())
+      if (await panel.isVisible()) await glass(panel, theme, 20);
+    await fits(page);
+    await page.screenshot({ path: test.info().outputPath(`discounts-failure-${theme}.png`), animations: "disabled" });
+    await open(page, "/favorites");
+    await page.evaluate(() => {
+      localStorage.setItem("aggro_qa_role", "guest");
+      window.dispatchEvent(new Event("aggro-qa-role"));
+    });
+    await expect(page.getByRole("heading", { name: "Connect to view favorites" })).toBeVisible();
+    for (const panel of await page.locator("main .surface-panel, main .glass").all())
+      if (await panel.isVisible()) await glass(panel, theme, 20);
+    await fits(page);
+  });
+
+test.describe("ordinary pointer ambience recording", () => {
+  for (const theme of ["light", "dark"] as const)
+    test(`${theme} harmless panel interactions retain visible ambience`, async ({ page, request }) => {
+      await prepare(page, "buyer", theme, 1210);
+      await page.setViewportSize({ width: 1210, height: 866 });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      async function moveAcross(panel: Locator) {
+        const box = (await panel.boundingBox())!;
+        await page.mouse.move(box.x + 30, box.y + Math.min(120, box.height / 2));
+        await page.mouse.move(box.x + box.width - 30, box.y + Math.min(220, box.height / 2), { steps: 30 });
+        await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-motion", "interactive");
+        await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-active", "true");
+      }
+      await open(page, "/discounts");
+      await expect(page.getByRole("progressbar")).toBeVisible();
+      await moveAcross(page.locator("main .glass, main .surface-panel").first());
+      await page.screenshot({ path: test.info().outputPath(`pointer-fees-${theme}.png`), animations: "disabled" });
+      await open(page, `/wallet/cardano/${owner}`);
+      await expect(page.getByTestId("wallet-asset").first()).toBeVisible();
+      await moveAcross(page.getByTestId("wallet-asset").first());
+      await page.getByRole("tab", { name: /unlisted/i }).click();
+      await page.getByRole("tab", { name: /^listed/i }).click();
+      await page.screenshot({ path: test.info().outputPath(`pointer-wallet-${theme}.png`), animations: "disabled" });
+      await open(page, "/");
+      const header = page.locator("header");
+      for (const [trigger, id] of [
+        [header.getByRole("button", { name: "Menu", exact: true }), "site-menu"],
+        [page.getByTestId("live-listings-filters-open"), "live-listings-filters-drawer"],
+        [header.getByRole("button", { name: /^Cart/ }), "cart-drawer"],
+      ] as const) {
+        await trigger.click();
+        const panel = page.getByTestId(id);
+        await expect(panel).toBeVisible();
+        await moveAcross(panel);
+        if (id === "site-menu") await panel.getByRole("radio", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
+        if (id === "live-listings-filters-drawer") {
+          await panel.getByTestId("live-listings-venue").click();
+          await page.keyboard.press("Escape");
+        }
+        await page.screenshot({ path: test.info().outputPath(`pointer-${id}-${theme}.png`), animations: "disabled" });
+        await panel.getByRole("button", { name: "Close drawer", exact: true }).click();
+        await expect(panel).toBeHidden();
+        await expect(trigger).toBeFocused();
+      }
+      await fits(page);
+      const events = await (await request.get(`${api}/__qa/events`)).json();
+      expect(events.filter((row: { kind: string }) => row.kind === "fake-submit")).toEqual([]);
+    });
 });

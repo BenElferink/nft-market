@@ -1,4 +1,5 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import { useEffect, useRef, useState } from "react";
 import { publicAPI } from "@/lib/public-api";
 import { useWalletSession } from "./wallet-session";
@@ -64,33 +65,39 @@ export function LoyaltyFees() {
   const reduction = current ? Math.round((1 - Number(current.currentFeeLovelace) / 5_000_000) * 100) : 0;
 
   return (
-    <section id="aggro-fees" aria-labelledby="aggro-fees-title" className="glass overflow-hidden rounded-2xl">
-      <div className="space-y-5 p-4 sm:p-6">
+    <section id="aggro-fees" aria-labelledby="aggro-fees-title" className="glass overflow-hidden">
+      <div className="space-y-4 p-3 sm:p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="aggro-fees-title" className="text-lg font-semibold">Your Aggro fees</h2>
             <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees.</p>
           </div>
-          {current ? <span className="rounded-full bg-cardano/10 px-3 py-1 text-xs font-medium text-cardano">{reduction > 0 ? `${reduction}% lower fees` : "Base rate"}</span> : null}
+          {current ? <span className="rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent">{reduction > 0 ? `${reduction}% lower fees` : "Base rate"}</span> : null}
         </div>
 
         {!session.isConnected ? (
-          <button type="button" className="btn-primary rounded-full px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect to see your fees</button>
+          <Button variant="primary" type="button" className="max-w-full whitespace-normal px-4 py-2 text-sm" onClick={() => session.openConnect({ chain: "cardano" })}>Connect to see your fees</Button>
         ) : networkError ? (
           <p role="alert" className="text-sm text-danger">{networkError}</p>
         ) : error ? (
           <div className="space-y-3 text-sm">
             <p role="alert" className="text-danger">{error}</p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-ghost px-3 py-2" onClick={() => refreshWalletBenefits(session)}>Retry fee history</button>
-              {session.canSignData ? <button type="button" disabled={verifying} className="btn-primary rounded-full px-3 py-2" onClick={() => void verify()}>{verifying ? "Verifying…" : "Verify wallet again"}</button> : null}
+              <Button type="button" className="max-w-full whitespace-normal px-3 py-2" onClick={() => refreshWalletBenefits(session)}>Retry fee history</Button>
+              {session.canSignData ? <Button variant="primary" type="button" disabled={verifying} className="max-w-full whitespace-normal px-3 py-2" onClick={() => void verify()}>{verifying ? "Verifying…" : "Verify wallet again"}</Button> : null}
             </div>
             <p className="text-muted">Your earned progress is preserved. You can explicitly use base fees for this session until you verify again.</p>
-            <button type="button" className="btn-ghost px-3 py-2" onClick={chooseBaseFees}>Use base fees (5 / 25 ADA)</button>
-            <button type="button" className="btn-ghost px-3 py-2" onClick={() => skipHolderBenefits(session)}>Continue at loyalty fee without holder benefit</button>
+            <Button type="button" className="max-w-full whitespace-normal px-3 py-2" onClick={chooseBaseFees}>Use base fees (5 / 25 ADA)</Button>
+            <Button type="button" className="max-w-full whitespace-normal px-3 py-2" onClick={() => skipHolderBenefits(session)}>Continue at loyalty fee without holder benefit</Button>
           </div>
         ) : !summary ? (
-          <p role="status" className="text-sm text-muted">Loading your fee history…</p>
+          <div role="status" data-testid="fee-summary-loading" className="min-h-[24rem] space-y-3 text-sm text-muted sm:min-h-[14rem]">
+            <p>Loading your fee history…</p>
+            <div aria-hidden="true" className="space-y-3">
+              <div className="media-skeleton h-12 rounded-xl" />
+              <div className="media-skeleton h-28 rounded-xl" />
+            </div>
+          </div>
         ) : (
           <div className="space-y-4">
             {current ? (
@@ -105,8 +112,8 @@ export function LoyaltyFees() {
                   {current.confirmedCount < 300 ? <span aria-hidden="true" className="shrink-0 text-sm tabular-nums text-muted"><strong className="text-foreground">{tierProgress}</strong> / 100</span> : null}
                 </div>
                 {current.confirmedCount < 300 ? (
-                  <div role="progressbar" aria-label="Progress to next fee tier" aria-valuemin={0} aria-valuemax={100} aria-valuenow={tierProgress} aria-valuetext={`${tierProgress} of 100 confirmed transactions in this tier`} className="h-3 overflow-hidden rounded-full bg-cardano/10 ring-1 ring-inset ring-cardano/15">
-                    <div className="h-full rounded-full bg-gradient-to-r from-cardano to-accent" style={{ width: `${tierProgress}%` }} />
+                  <div role="progressbar" aria-label="Progress to next fee tier" aria-valuemin={0} aria-valuemax={100} aria-valuenow={tierProgress} aria-valuetext={`${tierProgress} of 100 confirmed transactions in this tier`} className="h-3 overflow-hidden rounded-full bg-accent/10 ring-1 ring-inset ring-accent/15">
+                    <div className="h-full rounded-full bg-accent" style={{ width: `${tierProgress}%` }} />
                   </div>
                 ) : null}
                 <p className="text-sm text-muted"><strong className="font-medium text-foreground">{current.confirmedCount}</strong> confirmed transactions <span aria-hidden="true" className="px-1">·</span> <span className="whitespace-nowrap">{current.pendingCount} pending</span></p>
@@ -117,7 +124,7 @@ export function LoyaltyFees() {
             {!summary.identityVerified ? (
               <div className="space-y-2 text-sm">
                 <p className="text-muted">Verify wallet ownership to use your confirmed history.</p>
-                {session.canSignData ? <button type="button" disabled={verifying} onClick={() => void verify()} className="btn-primary rounded-full px-4 py-2">{verifying ? "Verifying…" : "Verify wallet for discounts"}</button> : <p className="text-muted">This wallet does not support identity proofs. Trading remains available at base fees.</p>}
+                {session.canSignData ? <Button variant="primary" type="button" disabled={verifying} onClick={() => void verify()} className="max-w-full whitespace-normal px-4 py-2">{verifying ? "Verifying…" : "Verify wallet for discounts"}</Button> : <p className="text-muted">This wallet does not support identity proofs. Trading remains available at base fees.</p>}
               </div>
             ) : null}
           </div>
@@ -129,34 +136,37 @@ export function LoyaltyFees() {
         <caption className="sr-only">Aggro service fee tiers</caption>
         <thead className="border-y border-border bg-background/25 text-xs text-muted">
           <tr>
-            <th scope="col" className="w-[44%] px-4 py-3 font-medium sm:px-6">Confirmed TXs</th>
+            <th scope="col" className="w-[44%] px-3 py-3 font-medium sm:px-4">Confirmed TXs</th>
             <th scope="col" className="px-2 py-3 font-medium">1 asset</th>
-            <th scope="col" className="px-2 py-3 pr-4 font-medium sm:pr-6">2–10 assets</th>
+            <th scope="col" className="px-2 py-3 pr-3 font-medium sm:pr-4">2–10 assets</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
+          {session.isConnected && !summary && !networkError && !error ? Array.from({ length: 4 }, (_, index) => <tr key={`loading-${index}`} aria-hidden="true">
+            <td colSpan={3} className="h-12 px-3 py-3 sm:px-4"><div className="media-skeleton h-5 rounded-md" /></td>
+          </tr>) : null}
           {(consistentSchedule ? summary?.tiers ?? [] : []).map(({ minimumConfirmedCount: threshold, singleLovelace, batchLovelace }) => {
             const originalSingle = aggroServiceFee(1, threshold);
             const originalBatch = aggroServiceFee(2, threshold);
             const active = current && current.confirmedCount >= threshold && (threshold === 300 || current.confirmedCount < threshold + 100);
             return (
-              <tr key={threshold} aria-current={active ? "true" : undefined} className={active ? "bg-cardano/10" : undefined}>
-                <th scope="row" className="px-4 py-3.5 font-medium sm:px-6">
+              <tr key={threshold} aria-current={active ? "true" : undefined} className={active ? "bg-accent/10" : undefined}>
+                <th scope="row" className="px-3 py-3 font-medium sm:px-4">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span>{threshold === 300 ? "300+" : `${threshold}–${threshold + 99}`}</span>
-                    {active ? <span className="rounded-full bg-cardano px-2 py-0.5 text-[10px] font-semibold text-cardano-ink">Your rate</span> : null}
+                    {active ? <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink">Your rate</span> : null}
                   </span>
                 </th>
-                <td className={`px-2 py-3.5 tabular-nums ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalSingle} final={BigInt(singleLovelace)} discounted={Boolean(healthy && eligible)} /></td>
-                <td className={`px-2 py-3.5 pr-4 tabular-nums sm:pr-6 ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalBatch} final={BigInt(batchLovelace)} discounted={Boolean(healthy && eligible)} /></td>
+                <td className={`px-2 py-3 tabular-nums ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalSingle} final={BigInt(singleLovelace)} discounted={Boolean(healthy && eligible)} /></td>
+                <td className={`px-2 py-3 pr-3 tabular-nums sm:pr-4 ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalBatch} final={BigInt(batchLovelace)} discounted={Boolean(healthy && eligible)} /></td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-4 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border p-3 sm:p-4">
         <p className="max-w-md text-xs leading-relaxed text-muted">Each batch counts once. Pending transactions count after stable confirmation. Discounts apply to future transactions.</p>
-        {session.isConnected && !networkError && summary && !error ? <button type="button" className="btn-ghost shrink-0 px-3 py-2 text-xs" onClick={() => refreshWalletBenefits(session)}>Refresh fee history</button> : null}
+        {session.isConnected && !networkError && summary && !error ? <Button type="button" className="max-w-full whitespace-normal shrink-0 px-3 py-2 text-xs" onClick={() => refreshWalletBenefits(session)}>Refresh fee history</Button> : null}
         {summary?.identityVerified && !networkError && !error ? <span className="sr-only">Wallet ownership verified</span> : null}
       </div>
     </section>

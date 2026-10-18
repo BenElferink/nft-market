@@ -149,6 +149,49 @@ for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"
     await page.screenshot({ path: `${evidence}/frosted-${width}-${theme}-first-fold.png`, animations: "disabled" });
     await contrast(page, width === 1210 || width === 320);
 
+    if (width === 1210 || width === 320) {
+      // This build retains the real lazy wallet runtime. No extension is
+      // installed or enabled, and the fixture keeps trading unavailable.
+      const wallet = page.locator("header").getByTestId("wallet-button");
+      await wallet.click();
+      const connect = page.getByTestId("wallet-modal");
+      await expect(connect).toBeVisible();
+      await expect(connect.getByRole("heading", { name: "Connect wallet", exact: true })).toBeVisible();
+      const actual = await connect.evaluate(node => {
+        const style = getComputedStyle(node);
+        const canvas = document.createElement("canvas"), context = canvas.getContext("2d")!;
+        context.fillStyle = style.backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+        return { alpha: context.getImageData(0, 0, 1, 1).data[3] / 255,
+          blur: style.backdropFilter || style.getPropertyValue("-webkit-backdrop-filter"),
+          radius: style.borderRadius, opacity: style.opacity,
+          fits: node.scrollWidth <= node.clientWidth + 1 };
+      });
+      expect(actual.alpha).toBeCloseTo(theme === "light" ? .6 : .5, 2);
+      expect(actual.blur).toBe("blur(4px)");
+      expect(actual.radius).toBe("0px");
+      expect(actual.opacity).toBe("1");
+      expect(actual.fits).toBe(true);
+      for (const control of await connect.locator("button, a[href]").all()) {
+        if (!(await control.isVisible())) continue;
+        const box = (await control.boundingBox())!;
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        await expect(control).toHaveCSS("border-radius", "12px");
+      }
+      const scrim = page.locator(".drawer-scrim").last();
+      await expect(scrim).toHaveCSS("backdrop-filter", "none");
+      await fits(page);
+      await screenshot(page, `actual-connect-${width}-${theme}`);
+      await contrast(page, true);
+      await page.keyboard.press("Escape");
+      await expect(connect).toBeHidden();
+      await expect(wallet).toBeFocused();
+      await wallet.hover();
+      await wallet.click();
+      await expect(connect).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+
     if (width === 1210 && browserName === "chromium") {
       // CDP emulates the native media feature; no synthetic replacement CSS is
       // injected, so the production reduced-transparency fallback is exercised.

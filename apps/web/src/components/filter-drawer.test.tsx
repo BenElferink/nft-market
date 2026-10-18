@@ -24,8 +24,8 @@ describe("FilterButton", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("test-filters-drawer")).toBeInTheDocument();
     expect(screen.getByText("Filter body")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-ghost", "rounded-full");
-    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-full");
+    expect(screen.getByRole("button", { name: "Clear" })).toHaveClass("btn-ghost", "rounded-[var(--radius-control)]");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-[var(--radius-control)]");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClear).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -48,7 +48,7 @@ describe("FilterDrawer", () => {
       </FilterDrawer>,
     );
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-full");
+    expect(screen.getByRole("button", { name: "Done" })).toHaveClass("btn-primary", "rounded-[var(--radius-control)]");
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });

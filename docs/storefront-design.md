@@ -12,13 +12,18 @@ reading order matches their desktop order. Inner hero sections stay
 transparent so the shared glass surface supplies their background. Segment hit areas stay 44px
 high while their inset visual rails and selected surfaces are 36px and 32px,
 with 12px soft rectangular corners. The hero, ranking panels and activity panels
-share the scoped `market-glass` recipe: translucent white (60%) in light mode
+share the common glass recipe: translucent white (60%) in light mode
 and charcoal violet (50%) in dark mode, with a light 4px backdrop blur so pointer
 and click responses remain visible beneath panels. Trading
 notices use the same blur while retaining their warning tint. Foreground content
 keeps full opacity; unsupported backdrop filters and reduced-transparency
 preferences use opaque semantic surfaces, preserving warning tint where needed.
-Existing glass recipes elsewhere remain unchanged.
+The same recipe serves catalog and personal panels, administration, menus and
+drawers. `--surface-glass-background` supplies the theme fill; `.glass`,
+`.glass-strong`, `.market-card`, `.surface-panel` and `.market-glass` remain
+compatible aliases. Header and footer keep their accepted shell paint.
+Nested quotes, traits and fee breakdowns use transparent or `.surface-inset`
+content rather than layering another backdrop blur.
 The heartbeat reports authoritative trading availability, including checking and
 offline, using the same release checks as transaction review. It never indicates
 readiness from decoration or wallet connection alone. Shared readiness context
@@ -64,6 +69,10 @@ fee information remain explicit; decoration never indicates transaction readines
 `--shadow-card` and `--shadow-raised` provide elevation. Control/card radii and
 motion durations have shared `--radius-*` and `--motion-*` tokens. Controls use
 12px radii and primary touch targets of at least 44px; panels use 20px radii.
+Compact content uses 12px mobile / 16px desktop padding, with 8–12px gaps.
+Page headings are 20px mobile / 24px desktop. Wallet and favorites catalogs use
+the shared 2/3/4-column pattern at the existing 640px and 1024px boundaries;
+virtualized rows keep measured heights when their actions wrap.
 Purple branding is independent of the connected chain: chain colors are confined
 to identity marks and badges. Light surfaces are near-white and dark surfaces
 are warm charcoal/violet, rather than blue. Keep content surfaces opaque enough
@@ -84,7 +93,18 @@ current page with a purple underline and `aria-current`; drawer navigation retai
 its selected surface. `PageIntro` provides page hierarchy. Use a concise heading without decorative
 kickers or descriptions that repeat nearby dataset titles. Keep consequential
 fee, eligibility and recovery guidance. `ui/empty-state.tsx` provides an explanatory
-resting state with an optional icon and recovery/discovery action. Put asynchronous
+compact resting state with an optional icon and recovery/discovery action.
+Drawer headers show a single meaningful title; collection activity includes the
+collection name in that title. Edge-attached, full-height drawer sheets retain
+square viewport edges, while floating menus use 12px corners.
+The Discounts content region keeps a viewport-sized minimum height while the
+wallet restores, so the footer starts below the fold rather than jumping out
+of view. Fee-history loading reserves its responsive summary/holder area and
+four placeholder rows without displaying invented prices, keeping the table
+stable while authoritative data arrives.
+The modal scrim retains 48% semantic dimming without backdrop blur. Only the
+panel applies the common 4px blur; header/body/footer regions remain transparent.
+Keep Radix focus trapping, portal placement and explicit return-focus behavior. Put asynchronous
 errors in an alert and loading/success messages in status regions at the call site;
 empty states do not automatically announce themselves. The route error boundary
 retries through a full document reload so a failed server-rendered payload is not
@@ -170,10 +190,11 @@ boundary and requires a fresh reviewed draft after a wallet change.
 
 ## Local verification
 
-Use Node 22 and run `pnpm lint`, `pnpm typecheck`, focused Vitest component tests,
+Use Node 24.21 or newer within Node 24, as required by `package.json`, and run `pnpm lint`, `pnpm typecheck`, focused Vitest component tests,
 `pnpm build`, and `pnpm test:e2e` as appropriate. The standard browser suite starts
-a synthetic public API fixture with a webpack development server, matching the
-bundler used by the isolated production harness. Check 320, 390, 768, 1024 and 1440px layouts,
+a synthetic public API fixture with a webpack development server locally;
+CI sets `PLAYWRIGHT_PUBLIC_RUNTIME=production` to test the compiled storefront.
+Both modes use the same bundler as the isolated production harness. Check 320, 390, 768, 1024 and 1440px layouts,
 light/dark themes, keyboard focus, clipping, and loading/empty/error states.
 To check an already-running local production build against the same isolated API,
 set `PLAYWRIGHT_EXISTING_WEB_URL` to its loopback URL and `PLAYWRIGHT_API_PORT` to

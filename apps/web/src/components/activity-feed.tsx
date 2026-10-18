@@ -219,7 +219,7 @@ export function ActivityFeed({
       <div
         ref={frameRef}
         data-testid="activity-feed"
-        className={`glass-strong flex flex-col overflow-hidden rounded-2xl${fillParent ? " min-h-0 flex-1" : ""}`}
+        className={`flex flex-col overflow-hidden ${fillParent ? "min-h-0 flex-1" : "glass-strong"}`}
         style={height == null ? undefined : { height }}
       >
         {toolbar || showChain || showVenue ? (

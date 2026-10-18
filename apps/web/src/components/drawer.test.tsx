@@ -9,7 +9,7 @@ afterEach(cleanup);
 describe("Drawer", () => {
   it("portals a right-hand panel with a scrim and Close", () => {
     render(
-      <Drawer open title="Cart" kicker="Bag" testId="cart-drawer" onClose={() => {}}>
+      <Drawer open title="Cart" testId="cart-drawer" onClose={() => {}}>
         Empty
       </Drawer>,
     );
@@ -19,9 +19,8 @@ describe("Drawer", () => {
     expect(panel.className).toMatch(/right-0/);
     expect(panel.className).toMatch(/w-\[min\(100%,28rem\)\]/);
     expect(screen.getByTestId("drawer-header")).toBeInTheDocument();
-    expect(screen.getByText("Bag")).toHaveClass("uppercase", "text-muted");
     expect(panel).toHaveAttribute("aria-labelledby", screen.getByRole("heading", { name: "Cart" }).id);
-    expect(screen.getByRole("button", { name: "Close drawer" })).toHaveClass("btn-ghost", "rounded-full");
+    expect(screen.getByRole("button", { name: "Close drawer" })).toHaveClass("btn-ghost", "size-11", "rounded-[var(--radius-control)]");
   });
 
   it("widens and elevates when asked", () => {
@@ -58,7 +57,7 @@ describe("Drawer", () => {
     expect(screen.queryByTestId("hidden-drawer")).not.toBeInTheDocument();
   });
 
-  it("keeps a footer on the panel and omits a missing kicker", () => {
+  it("keeps a footer on the panel with one concise title", () => {
     render(
       <Drawer
         open
@@ -70,7 +69,6 @@ describe("Drawer", () => {
         Traits
       </Drawer>,
     );
-    expect(screen.queryByText("Bag")).not.toBeInTheDocument();
     expect(screen.getByTestId("drawer-footer")).toHaveClass("border-t", "border-border");
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   });

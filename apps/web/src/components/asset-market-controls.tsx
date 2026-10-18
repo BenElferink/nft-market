@@ -29,7 +29,7 @@ function ListForm({ listing }: { listing: Listing }) {
         <span className="mt-1 flex items-center gap-2">
           <span>{chainCurrencySymbol(listing.chain)}</span>
           <input
-            className="w-full rounded-xl border border-border bg-background/50 px-3 py-2 text-sm text-foreground"
+            className="min-h-11 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
             value={ada}
             aria-label="List price"
             onChange={(event) => { setAda(event.target.value); setTouched(true); }}

@@ -149,11 +149,10 @@ test.describe("page geometry", () => {
     await expect(page.locator("header").getByRole("link", { name: "Inventory" })).toHaveCount(0);
   });
 
-  test("404 uses the down kicker and does not grow past the column", async ({ page }) => {
+  test("404 keeps concise recovery within the column", async ({ page }) => {
     await openDesign(page, "/lend");
-    const kicker = page.getByText("404");
-    await expect(kicker).toHaveCSS("text-transform", "uppercase");
-    await expect(kicker).toHaveClass(/text-down/);
+    await expect(page.getByRole("link", { name: "Explore collections" })).toHaveAttribute("href", "/collections");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   });
 

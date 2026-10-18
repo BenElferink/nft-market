@@ -4,7 +4,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import type { ReactNode } from "react";
 import { Drawer } from "@/components/drawer";
-import { IconButton } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 
 export function FilterIcon({ className = "h-[1.125rem] w-[1.125rem]" }: { className?: string }) {
   return <SlidersHorizontal className={className} aria-hidden="true" />;
@@ -109,7 +109,6 @@ export function FilterDrawer({
   open,
   onClose,
   title = "Filters",
-  kicker,
   children,
   onClear,
   clearDisabled = true,
@@ -118,7 +117,6 @@ export function FilterDrawer({
   open: boolean;
   onClose: () => void;
   title?: string;
-  kicker?: string;
   children: ReactNode;
   onClear?: () => void;
   clearDisabled?: boolean;
@@ -129,35 +127,36 @@ export function FilterDrawer({
       open={open}
       onClose={onClose}
       title={title}
-      kicker={kicker}
       testId={testId}
       footer={
         onClear ? (
           <div className="flex gap-2">
-            <button
+            <Button
               type="button"
-              className="btn-ghost flex-1 rounded-full px-4 py-2.5 text-sm"
+              className="flex-1 rounded-[var(--radius-control)] px-4 py-2.5 text-sm"
               disabled={clearDisabled}
               onClick={onClear}
             >
               Clear
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="btn-primary flex-1 rounded-full px-4 py-2.5 text-sm"
+              variant="primary"
+              className="flex-1 rounded-[var(--radius-control)] px-4 py-2.5 text-sm"
               onClick={onClose}
             >
               Done
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
+          <Button
             type="button"
-            className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
+            variant="primary"
+            className="w-full rounded-[var(--radius-control)] px-4 py-2.5 text-sm"
             onClick={onClose}
           >
             Done
-          </button>
+          </Button>
         )
       }
     >

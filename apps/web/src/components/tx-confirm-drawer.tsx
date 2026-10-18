@@ -4,6 +4,7 @@ import { RefreshCw, ArrowRight, Wallet, SearchCheck, LoaderCircle } from "lucide
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
@@ -186,23 +187,23 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         onClose();
       }}
       title={confirmLabel}
-      kicker="Review"
       testId="tx-confirm-drawer"
       returnFocusRef={returnFocusRef}
       footer={
         <div className="space-y-3">
-          {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><button type="button" className="btn-ghost w-full rounded-full px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</button></> : null}
+          {pending ? <><p role="status" className="break-all text-sm text-muted">{pending}</p><Button type="button" className="w-full rounded-[var(--radius-control)] px-4 py-2.5 text-sm" disabled={busy} onClick={() => void retrySigned()}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button></> : null}
           {networkError || tradingError || error || quoteError ? (
             <p data-testid="tx-confirm-error" className="text-sm text-danger" role="alert">
               {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
-          {quoteError || error && reviewed?.feeQuote ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</button> : null}
-          {quoteError ? <button type="button" className="btn-ghost w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</button> : null}
-          <button
+          {quoteError || error && reviewed?.feeQuote ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
+          {quoteError ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          <Button
             type="button"
             data-testid="tx-confirm"
-            className="btn-primary w-full rounded-full px-4 py-2.5 text-sm"
+            variant="primary"
+            className="w-full rounded-[var(--radius-control)] px-4 py-2.5 text-sm"
             disabled={busy || (!pending && !reviewed) || Boolean(networkError || tradingError)}
             onClick={() => {
               void confirm();
@@ -210,7 +211,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
           >
             {busy ? <LoaderCircle className="size-4 shrink-0" aria-hidden="true" /> : pending ? <SearchCheck className="size-4 shrink-0" aria-hidden="true" /> : <Wallet className="size-4 shrink-0" aria-hidden="true" />}
             {busy ? "Working…" : pending ? "Check transaction status" : confirmLabel}
-          </button>
+          </Button>
         </div>
       }
     >

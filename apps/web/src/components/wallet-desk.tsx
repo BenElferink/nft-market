@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { Tag, PackageMinus, Pencil, ArrowRightLeft, ShoppingBag, HandCoins } from "lucide-react";
 
 import { Tabs, TabPanel } from "@/components/ui/tabs";
@@ -168,9 +169,8 @@ export function WalletDesk({
   const payoutAddress = pageAddresses.find((value) => /^(addr1|addr_test1)/i.test(value)) ?? "";
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageIntro
-        kicker="Wallet"
         title={shortAddr(address)}
         badge={<ChainBadge chain={deskChain} />}
       >
@@ -201,7 +201,7 @@ export function WalletDesk({
           item.status === "listed" ? item.listing.id : item.holding.unit
         }
         estimateRowHeight={380}
-        columns={{ min: 1, mid: 2, max: 3 }}
+        columns={{ min: 2, mid: 3, max: 4 }}
         empty={lookup && lookup !== "loading" ? null :
           <p className="text-sm text-muted">
             {lookup === "loading"
@@ -302,7 +302,7 @@ function WalletAsset({
   return (
     <article
       data-testid="wallet-asset"
-      className="glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
+      className="market-card flex h-full min-w-0 flex-col overflow-hidden"
     >
       <Link href={assetHref} className="block">
         <MediaWell>
@@ -315,10 +315,10 @@ function WalletAsset({
         </MediaWell>
       </Link>
       <div className="flex flex-1 flex-col gap-2 p-3">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
           <Link
             href={assetHref}
-            className="truncate text-sm font-semibold tracking-tight"
+            className="min-w-0 max-w-full truncate text-sm font-semibold tracking-tight"
           >
             {holding.name}
           </Link>
@@ -344,10 +344,10 @@ function WalletAsset({
           </p>
         ) : null}
         {showPrice ? (
-          <label className="text-xs text-muted flex items-center gap-2">
+          <label className="text-xs text-muted flex flex-wrap items-center gap-1">
             {chainCurrencySymbol(currencyChain)}
             <input
-              className="mt-1 w-full rounded-xl border border-border bg-background/50 px-3 py-2 text-sm text-foreground"
+              className="w-full min-w-0 min-h-11 rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
               value={ada}
               onChange={(event) => setAda(event.target.value)}
               inputMode="decimal"
@@ -359,9 +359,9 @@ function WalletAsset({
         ) : null}
         <div className="mt-auto flex flex-wrap gap-1.5">
           {canList ? (
-            <button
+            <Button variant="primary"
               type="button"
-              className="btn-primary px-2.5 py-1 text-xs"
+              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               disabled={!canPrice}
               onClick={() => {
                 if (!canPrice) return;
@@ -379,21 +379,21 @@ function WalletAsset({
               }}
             >
               <Tag className="size-3.5 shrink-0" aria-hidden="true" />List
-            </button>
+            </Button>
           ) : null}
           {canUnlist && listing ? (
-            <button
+            <Button
               type="button"
-              className="btn-ghost px-2.5 py-1 text-xs"
+              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               onClick={() => setPending(unlistIntent([listing]))}
             >
               <PackageMinus className="size-3.5 shrink-0" aria-hidden="true" />Unlist
-            </button>
+            </Button>
           ) : null}
           {canUpdatePrice && listing ? (
-            <button
+            <Button variant="primary"
               type="button"
-              className="btn-primary px-2.5 py-1 text-xs"
+              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               disabled={!canPrice}
               onClick={() => {
                 if (!canPrice) return;
@@ -403,23 +403,23 @@ function WalletAsset({
               }}
             >
               <Pencil className="size-3.5 shrink-0" aria-hidden="true" />Update price
-            </button>
+            </Button>
           ) : null}
           {canMigrate && listing ? (
-            <button
+            <Button variant="primary"
               type="button"
-              className="btn-primary px-2.5 py-1 text-xs"
+              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               title={migrateHint(listing.venue)}
               onClick={() => setPending(migrateIntent(listing))}
             >
               <ArrowRightLeft className="size-3.5 shrink-0" aria-hidden="true" />Migrate to Aggro
-            </button>
+            </Button>
           ) : null}
           {canBuy && listing ? (
             <>
               <Link
                 href={assetHref}
-                className="btn-primary px-2.5 py-1 text-xs"
+                className="btn-primary max-w-full whitespace-normal px-2.5 py-1 text-xs"
               >
                 <ShoppingBag className="size-3.5 shrink-0" aria-hidden="true" />Buy
               </Link>
@@ -427,9 +427,9 @@ function WalletAsset({
             </>
           ) : null}
           {canOfferUnlisted ? (
-            <button
+            <Button variant="primary"
               type="button"
-              className="btn-primary px-2.5 py-1 text-xs"
+              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               disabled={!offerUnlistedOk || (session.isConnected && !canPrice)}
               title={
                 offerUnlistedOk
@@ -474,7 +474,7 @@ function WalletAsset({
             >
               <HandCoins className="size-3.5 shrink-0" aria-hidden="true" />
               {session.isConnected ? "Offer" : "Connect to offer"}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>

@@ -149,7 +149,7 @@ export function CollectionDesk({
   return (
     <div className="space-y-5">
       <section className="surface-panel collection-profile relative overflow-hidden">
-        <div className="relative h-40 overflow-hidden sm:h-52 lg:h-60">
+        <div className="relative h-32 overflow-hidden sm:h-40 lg:h-44">
           <NftMedia
             seed={`${collection.policyId}-banner`}
             name={collection.title}
@@ -159,9 +159,9 @@ export function CollectionDesk({
             kind="banner"
           />
         </div>
-        <div className="flex flex-wrap items-start justify-between gap-4 px-5 py-5 sm:px-6">
-          <div className="flex min-w-0 flex-1 items-start gap-4">
-            <div className="relative -mt-12 h-18 w-18 shrink-0 overflow-hidden rounded-[var(--radius-control)] border-4 border-card bg-card shadow-sm sm:h-20 sm:w-20">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <div className="relative -mt-10 h-16 w-16 shrink-0 overflow-hidden rounded-[var(--radius-control)] border-4 border-card bg-card shadow-sm sm:h-18 sm:w-18">
               <NftMedia
                 seed={collection.policyId}
                 name={collection.title}
@@ -172,7 +172,7 @@ export function CollectionDesk({
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="min-w-0 break-words text-2xl font-semibold tracking-tight sm:text-3xl">
+                <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight sm:text-2xl">
                   {collection.title}
                 </h1>
                 <ChainBadge chain={collection.chain} />
@@ -234,7 +234,7 @@ export function CollectionDesk({
             />
           </div>
         </div>
-        <div className="border-t border-border px-5 py-5 sm:px-6">
+        <div className="border-t border-border p-3 sm:p-4">
           <CollectionQuotes collection={collection} size="header" />
         </div>
       </section>
@@ -340,7 +340,7 @@ export function CollectionDesk({
                 return (
                   <div
                     data-testid="offer-row"
-                    className="glass mb-2 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm"
+                    className="glass mb-2 flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
                   >
                     <span className="flex min-w-0 flex-wrap items-baseline gap-2">
                       <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
@@ -394,8 +394,7 @@ export function CollectionDesk({
       <Drawer
         open={activityOpen}
         onClose={() => setActivityOpen(false)}
-        title="Activity"
-        kicker={collection.title}
+        title={`${collection.title} activity`}
         testId="collection-activity-drawer"
         wide
         fill

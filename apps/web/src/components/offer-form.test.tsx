@@ -137,7 +137,7 @@ describe("OfferForm", () => {
     expect(screen.getByTestId("offer-form")).toHaveClass("glass", "rounded-2xl");
     expect(screen.getByText("₳")).toHaveClass("shrink-0");
     expect(screen.getByRole("button", { name: "Offer" })).toHaveClass("btn-primary", "shrink-0");
-    expect(screen.getByLabelText("Amount")).toHaveClass("rounded-2xl");
+    expect(screen.getByLabelText("Amount")).toHaveAttribute("inputmode", "decimal");
   });
 
   it("prefixes the amount with the chain currency symbol", () => {

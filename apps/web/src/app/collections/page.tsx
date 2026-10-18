@@ -13,7 +13,7 @@ export async function generateMetadata() {
 
 export default async function CollectionsPage() {
   return (
-    <div className="space-y-8">
+    <div className="space-y-5">
       <PageIntro title="Collections" />
       <Suspense fallback={<TopCollectionsSkeleton />}>
         <TopCollectionsSection />

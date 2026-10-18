@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { ChainId } from "@aggro/types";
@@ -44,19 +45,18 @@ export function CollectionSettingsButton({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
+      <Button
         type="button"
         data-testid="collection-settings-open"
-        className="btn-ghost px-3 py-1.5 text-sm"
+        className="px-3 py-1.5 text-sm"
         onClick={() => setOpen(true)}
       >
         Settings
-      </button>
+      </Button>
       <Drawer
         open={open}
         onClose={() => setOpen(false)}
         title="Collection settings"
-        kicker="Owner"
         testId="collection-settings-drawer"
         wide
       >
@@ -183,19 +183,19 @@ function CollectionSettingsBody({
 
   }
 
-  if (!authorityReady) return <div className="space-y-3 p-4" aria-busy={!error}>
+  if (!authorityReady) return <div className="space-y-3 p-3 sm:p-4" aria-busy={!error}>
     <p role={error ? "alert" : "status"} className="text-sm text-muted">{error ?? "Loading current collection ownership…"}</p>
-    {error ? <button className="btn-ghost px-3 py-2" type="button" onClick={() => { setError(null); setRetry(n => n + 1); }}>Try again</button> : null}
+    {error ? <Button className="px-3 py-2" type="button" onClick={() => { setError(null); setRetry(n => n + 1); }}>Try again</Button> : null}
   </div>;
   return (
     <OwnerGate ownerStakeKey={state.ownerStakeKey || state.ownerAddress} twitter={state.twitter}>
       <form data-testid="collection-settings" className="space-y-4" onSubmit={onSubmit}>
-        <p className="rounded-xl border border-border bg-card p-3 text-sm leading-relaxed text-muted">Shape how collectors discover your collection. Profile changes require an ownership signature; on-chain ownership and royalties are managed separately in the registry.</p>
+        <p className="rounded-xl border border-border bg-background p-3 text-sm leading-relaxed text-muted">Profile changes require an ownership signature; on-chain ownership and royalties are managed separately in the registry.</p>
         <Field label="Title" value={state.title} onChange={(title) => setState({ ...state, title })} />
         <label className="block text-sm">
           Description
           <textarea
-            className="mt-1 w-full rounded-2xl border border-border bg-background/50 px-3 py-2"
+            className="mt-1 w-full min-h-11 rounded-xl border border-border bg-background px-3 py-2"
             rows={3}
             value={state.description}
             maxLength={4000}
@@ -227,13 +227,13 @@ function CollectionSettingsBody({
         />
         <label className="block text-sm">
           X username (required)
-          <span className="mt-1 flex items-center rounded-2xl border border-border bg-background/50">
+          <span className="mt-1 flex items-center min-h-11 rounded-xl border border-border bg-background">
             <span className="pl-3 text-muted" aria-hidden="true">
               @
             </span>
             <input
               aria-label="X username"
-              className="min-w-0 flex-1 bg-transparent px-2 py-2 outline-none"
+              className="min-h-11 min-w-0 flex-1 bg-transparent px-2 py-2 outline-none"
               value={xUsername(state.twitter) ?? state.twitter ?? ""}
               required
               maxLength={15}
@@ -247,9 +247,9 @@ function CollectionSettingsBody({
         <Field label="Website" value={state.website ?? ""} onChange={(website) => setState({ ...state, website })} />
         {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
         {saved ? <p role="status" className="text-sm text-up">Saved.</p> : null}
-        <button type="submit" disabled={saving || uploading !== null} className="btn-primary px-4 py-2 text-sm">
+        <Button variant="primary" type="submit" disabled={saving || uploading !== null} className="px-4 py-2 text-sm">
           Save collection
-        </button>
+        </Button>
       </form>
     </OwnerGate>
   );
@@ -270,7 +270,7 @@ function MediaField({
     <label className="block text-sm">
       {label}
       <input
-        className="mt-1 block w-full text-sm"
+        className="mt-1 block min-h-11 w-full text-sm file:mr-3 file:min-h-11 file:rounded-xl file:border file:border-border file:bg-background file:px-3 file:text-foreground"
         type="file"
         accept="image/png,image/jpeg,image/webp,image/gif"
         disabled={busy}
@@ -304,7 +304,7 @@ function Field({
     <label className="block text-sm">
       {label}
       <input
-        className="mt-1 w-full rounded-2xl border border-border bg-background/50 px-3 py-2"
+        className="mt-1 w-full min-h-11 rounded-xl border border-border bg-background px-3 py-2"
         value={value}
         required={required}
         readOnly={readOnly}

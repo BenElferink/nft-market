@@ -154,7 +154,6 @@ export function SiteHeader() {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         title="Search Aggro"
-        kicker="Find your next favorite"
         testId="site-search"
         returnFocusRef={searchRef}
       >

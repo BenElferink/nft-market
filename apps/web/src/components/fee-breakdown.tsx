@@ -131,7 +131,7 @@ export function FeeBreakdown({
 
   if (!collapsible) {
     return (
-      <div data-testid="fee-breakdown" className="glass rounded-2xl p-3 text-sm">
+      <div data-testid="fee-breakdown" className="surface-inset p-3 text-sm">
         <p className="font-semibold tracking-tight">Transaction breakdown</p>
         <div className="mt-3">{body}</div>
       </div>
@@ -139,7 +139,7 @@ export function FeeBreakdown({
   }
 
   return (
-    <details data-testid="fee-breakdown" className="glass rounded-2xl p-3 text-sm" open={open}>
+    <details data-testid="fee-breakdown" className="surface-inset p-3 text-sm" open={open}>
       <summary className="cursor-pointer list-none font-semibold tracking-tight">
         Transaction breakdown • {intent.description}
       </summary>
