@@ -73,18 +73,24 @@ func (e *Engine) enqueueMarketDatum(ctx context.Context, tx pgx.Tx, w Work) erro
 	if err != nil {
 		return err
 	}
+	return e.enqueueMarketDatumJob(ctx, tx, w)
+}
+
+// The caller must first durably record the per-output repair in this transaction.
+func (e *Engine) enqueueMarketDatumJob(ctx context.Context, tx pgx.Tx, w Work) error {
+	outref := w.Match.UTxO().Ref.String()
 	retry := w
 	retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
 	retry.Epoch = 0
 	var available bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_datums WHERE hash=$1)`, w.Match.DatumHash).Scan(&available); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_datums WHERE hash=$1)`, w.Match.DatumHash).Scan(&available); err != nil {
 		return err
 	}
 	delay := 1800
 	if available {
 		delay = 0
 	}
-	if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, delay); err != nil {
+	if _, err := queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, delay); err != nil {
 		return err
 	}
 	return nil
