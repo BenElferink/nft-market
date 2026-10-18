@@ -10,6 +10,9 @@
     "lint": "eslint --max-warnings=0",
     "test:e2e": "pnpm -w test:e2e"
   },
+  "engines": {
+    "node": ">=24.21.0 <25"
+  },
   "dependencies": {
     "@ada-anvil/weld": "^0.7.0",
     "@aggro/api": "workspace:*",
@@ -28,7 +31,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^24.0.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",

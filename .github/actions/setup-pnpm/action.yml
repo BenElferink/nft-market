@@ -1,5 +1,5 @@
 name: Set up Node and pnpm workspace
-description: Installs the pnpm version pinned by package.json "packageManager", Node 22 with the pnpm store cache, and the frozen workspace dependencies.
+description: Installs the pnpm version pinned by package.json "packageManager", the workspace Node engine with the pnpm store cache, and the frozen workspace dependencies.
 runs:
   using: composite
   steps:
@@ -8,7 +8,7 @@ runs:
     - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: 22
+        node-version-file: package.json
         cache: pnpm
     - name: Install workspace dependencies
       shell: bash

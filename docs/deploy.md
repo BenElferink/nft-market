@@ -22,6 +22,23 @@ returns a retryable failure; backend failures also return 503 rather than a
 successful truncated sitemap. URLs use the versioned canonical origin. No API
 request is required during the production build.
 
+## Vercel runtime
+
+Use `apps/web` as the Vercel project Root Directory and `24.x` as its Node.js
+Version. Keep `apps/web/package.json` and the workspace-root `package.json` on
+the same bounded Node engine range (`>=24.21.0 <25`). Vercel reads the app
+manifest and its engine overrides the project setting; the workspace-root
+constraint alone does not select the storefront runtime. Vercel manages minor
+and patch updates within the selected major; local and CI tools may receive
+these updates before Vercel, so verify the executed version satisfies the range.
+
+Keep the repository-root pnpm lockfile, pinned package manager and access to
+workspace source outside `apps/web`; no custom install command is needed. After
+a runtime change, verify a fresh preview's exact source commit, executed Node
+version in build logs (`node --version`), and deployed function runtime metadata.
+Changing the project setting affects new deployments; preview verification does
+not rebuild or verify the currently serving production deployment.
+
 ## Release order
 
 1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
