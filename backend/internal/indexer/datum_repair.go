@@ -176,6 +176,20 @@ func (e *Engine) rescheduleMissingDatum(ctx context.Context, j *queue.Job, missi
 	return e.rescheduleDatum(ctx, j, missing.hash, datumLocalCheck, missing)
 }
 
+// Match the history index's partial predicate explicitly: equality to f.id alone
+// cannot prove it to PostgreSQL and would scan all historical jobs per failure.
+const missingDatumRepairsQuery = `SELECT f.id,f.entity_key,f.venue_address,f.body->>'datumHash',j.payload,h.body,
+  EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash')
+ FROM index_sync_failures f
+ LEFT JOIN LATERAL (SELECT payload FROM indexer_jobs WHERE queue='market-indexer-item' AND idempotency_key LIKE 'market-datum:%' AND idempotency_key=f.id ORDER BY created_at DESC LIMIT 1) j ON true
+ LEFT JOIN chain_history_outputs h ON h.outref=f.entity_key
+ WHERE f.chain='cardano' AND f.pipeline='market' AND f.entity_type='market_datum' AND f.retryable AND f.resolved_at IS NULL
+ AND f.venue_address=ANY($2::text[])
+ AND (j.payload IS NOT NULL OR h.body IS NOT NULL)
+ AND (f.last_failed_at<$1 OR EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash'))
+ AND NOT EXISTS(SELECT FROM indexer_jobs active WHERE active.idempotency_key=f.id AND active.finished_at IS NULL)
+ ORDER BY f.last_failed_at,f.id LIMIT 20 FOR UPDATE OF f SKIP LOCKED`
+
 // recoverMissingDatumRepairs repairs older exhausted jobs in bounded batches.
 // A retained output supplies the payload when the old job receipt was pruned.
 // The unresolved per-output failure remains the durable source of work until
@@ -186,17 +200,7 @@ func (e *Engine) recoverMissingDatumRepairs(ctx context.Context, tx pgx.Tx) erro
 	for _, venue := range venues {
 		addresses = append(addresses, venue.Address)
 	}
-	rows, err := tx.Query(ctx, `SELECT f.id,f.entity_key,f.venue_address,f.body->>'datumHash',j.payload,h.body,
-  EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash')
- FROM index_sync_failures f
- LEFT JOIN LATERAL (SELECT payload FROM indexer_jobs WHERE queue='market-indexer-item' AND idempotency_key=f.id ORDER BY created_at DESC LIMIT 1) j ON true
- LEFT JOIN chain_history_outputs h ON h.outref=f.entity_key
- WHERE f.chain='cardano' AND f.pipeline='market' AND f.entity_type='market_datum' AND f.retryable AND f.resolved_at IS NULL
- AND f.venue_address=ANY($2::text[])
- AND (j.payload IS NOT NULL OR h.body IS NOT NULL)
- AND (f.last_failed_at<$1 OR EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash'))
- AND NOT EXISTS(SELECT FROM indexer_jobs active WHERE active.idempotency_key=f.id AND active.finished_at IS NULL)
- ORDER BY f.last_failed_at,f.id LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, time.Now().Add(-datumLocalCheck).UnixMilli(), addresses)
+	rows, err := tx.Query(ctx, missingDatumRepairsQuery, time.Now().Add(-datumLocalCheck).UnixMilli(), addresses)
 	if err != nil {
 		return err
 	}
