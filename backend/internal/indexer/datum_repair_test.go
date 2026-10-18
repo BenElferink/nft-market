@@ -437,3 +437,66 @@ func TestDatumProbeDeadlineFitsInsideLease(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDatumRepairUsesNewestRetainedJobAndHistoryIndex(t *testing.T) {
+	e := integrationEngine(t)
+	seedMarketAddress(t, e)
+	ctx := context.Background()
+	m := marketMatch(t, "42", 0, "")
+	m.Spent = nil
+	datum := m.Datum.(string)
+	m.DatumHash = testDatumHash(t, datum)
+	m.Datum = nil
+	key := "market-datum:" + m.UTxO().Ref.String()
+	// No history output: recovery must use the newest finished job payload.
+	old := Work{Kind: "scan-output", Venue: "old", Address: m.Address, Match: &m}
+	latest := Work{Kind: "scan-output", Venue: "aggro", Address: m.Address, Match: &m, Window: "old-window", Item: "old-item", Policy: "old-policy", GapID: "old-gap", Epoch: 9}
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,created_at,finished_at) VALUES('market-indexer-item',$2::jsonb,$1,now()-interval '2 hours',now()-interval '1 hour'),('market-indexer-item',$3::jsonb,$1,now()-interval '1 hour',now())`, key, store.JSON(old), store.JSON(latest)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_datum',$2,$3,'market_datum_unavailable',true,1,1,1,$4::jsonb)`, key, m.UTxO().Ref.String(), m.Address, store.JSON(store.Document{"datumHash": m.DatumHash})); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		// Force PostgreSQL to consider usable indexes without depending on fixture size.
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan=off`); err != nil {
+			return err
+		}
+		var plan []byte
+		if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+missingDatumRepairsQuery, time.Now().UnixMilli(), []string{m.Address}).Scan(&plan); err != nil {
+			return err
+		}
+		if !strings.Contains(string(plan), `"Index Name": "indexer_jobs_datum_repair_history"`) {
+			t.Fatalf("latest payload lookup cannot use history index: %s", plan)
+		}
+		return e.recoverMissingDatumRepairs(ctx, tx)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Re-entry must leave the active replacement alone, even if a datum is revealed.
+	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2)`, m.DatumHash, datum); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.WithTx(ctx, func(tx pgx.Tx) error { return e.recoverMissingDatumRepairs(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	var payload []byte
+	var delayed, unresolved bool
+	var count int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT payload,run_at>now() FROM indexer_jobs WHERE idempotency_key=$1 AND finished_at IS NULL`, key).Scan(&payload, &delayed); err != nil {
+		t.Fatal(err)
+	}
+	var got Work
+	if err := json.Unmarshal(payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !delayed || got.Venue != "aggro" || got.Kind != "scan-output" || got.Match == nil || got.Match.UTxO().Ref.String() != m.UTxO().Ref.String() || got.Window != "" || got.Item != "" || got.Policy != "" || got.GapID != "" || got.Epoch != 0 {
+		t.Fatalf("newest payload not detached and delayed: %+v delayed=%v", got, delayed)
+	}
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE idempotency_key=$1 AND finished_at IS NULL`, key).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("duplicate recovery: %d %v", count, err)
+	}
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT resolved_at IS NULL FROM index_sync_failures WHERE id=$1`, key).Scan(&unresolved); err != nil || !unresolved {
+		t.Fatalf("adoption resolved failure prematurely: %v %v", unresolved, err)
+	}
+}
