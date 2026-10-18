@@ -46,11 +46,13 @@ All time so long-lived and undated active asks remain browseable. Their optional
 date window is shared with each other, independently of the ranking window.
 Chain selection remains shared across home. Undated rows sort after dated rows;
 explicit date filters exclude them and show an omitted count. Panels sit beside
-each other on desktop and stack on narrow screens. Wide rows keep shopping
-actions beside identity and price; narrower rows place actions beneath identity
-without shrinking touch targets. Both panels use the same viewport, bounded
+each other on desktop and stack on narrow screens. Shopping actions sit to the
+right of price; panels under 400px place price and actions together beneath
+identity without shrinking touch targets. Compact rows use an icon-only cart
+with an accessible add/remove name. Home listing, recent-sale and top-sale rows
+omit favorites. Both panels use the same viewport, bounded
 between 16rem and 24rem with a 50dvh preference, including empty/loading/error states. Listing actions retain the
-shared eligibility, favorite and cart components; completed sales link to their
+shared eligibility and cart components; completed sales link to their
 assets without a purchase action. Initial sales filtering uses a serialized server boundary for consistent
 hydration. Client-loaded and refreshed feeds use their own response time, so
 newer asks are not hidden behind an older server timestamp. New server sales
@@ -133,7 +135,10 @@ useful; reserve external-link glyphs for destinations outside the storefront.
 
 The compact header keeps search, cart, wallet and Menu accessible. Inline navigation
 and search appear at the large breakpoint; the theme control appears inline at the
-extra-large breakpoint. Menu provides navigation and Appearance controls. Compact
+extra-large breakpoint. Menu places Appearance above navigation, reuses the
+header's active underline, and puts ambience help in a hover/focus/tap tooltip.
+Inline Copy and Re-sync utilities use 32px desktop controls, expanding to 44px
+for coarse pointers. Primary actions retain 44px targets. Compact
 search opens a focused dialog. Search results support Up/Down, Enter and Escape;
 the selected option is linked to the combobox through `aria-activedescendant`.
 

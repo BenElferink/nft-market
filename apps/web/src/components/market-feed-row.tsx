@@ -10,7 +10,6 @@ import {
 import { formatAda, formatAgo } from "@aggro/tx";
 import { NftMedia } from "@/components/nft-media";
 import { AssetKindBadge, VenueBadge } from "@/components/venue-badge";
-import { FavoriteButton } from "@/components/favorite-button";
 import { ListingCardActions } from "@/components/listing-card";
 import { useListingSpent } from "@/lib/spent-listings";
 import { marketFeedTime, type MarketFeedItem } from "@/lib/market-feed";
@@ -63,10 +62,7 @@ function FeedRow({
           {Number.isFinite(time) ? formatAgo(time) : "Date unavailable"}
         </p>
       </div>
-      <div className={styles.actions}>
-        {children}
-        <FavoriteButton chain={item.chain} unit={item.asset.unit} />
-      </div>
+      {children ? <div className={styles.actions}>{children}</div> : null}
     </article>
   );
 }
@@ -76,7 +72,7 @@ export function MarketListingRow({ listing }: { listing: Listing }) {
   if (spent || !listingHasAsk(listing)) return null;
   return (
     <FeedRow item={listing}>
-      <ListingCardActions listing={listing} showMigrate />
+      <ListingCardActions listing={listing} showMigrate compact />
     </FeedRow>
   );
 }

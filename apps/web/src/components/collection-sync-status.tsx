@@ -117,7 +117,7 @@ export function CollectionSyncStatus({
       </span>
       <button
         type="button"
-        className="btn-ghost shrink-0 rounded-md p-1 disabled:opacity-40"
+        className="btn-ghost btn-inline shrink-0 p-1 disabled:opacity-40"
         aria-label="Re-sync collection"
         title={resyncButtonTooltip(canResync, syncStatus)}
         data-testid="collection-resync"

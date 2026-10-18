@@ -229,26 +229,32 @@ export function AddToCart({
   listing,
   size = "card",
   disabled = false,
+  iconOnly = false,
 }: {
   listing: Listing;
   size?: "card" | "desk";
   disabled?: boolean;
+  iconOnly?: boolean;
 }) {
   const cart = useCart();
   const ready = useClientReady();
   const inCart = cart.items.some((i) => i.id === listing.id);
   const desk = size === "desk";
+  const label = inCart ? "Remove from cart" : "Add to cart";
   return (
     <Button
       type="button"
       data-testid="add-to-cart"
       data-ready={ready ? "true" : "false"}
-      className={`${inCart ? "btn-ghost-invert" : ""} ${desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
+      className={`${inCart ? "btn-ghost-invert" : ""} ${iconOnly ? "size-11 shrink-0 p-0" : desk ? "px-4 py-2.5 text-sm" : "px-2.5 py-1 text-xs"}`}
+      aria-label={iconOnly ? label : undefined}
+      aria-pressed={inCart}
+      title={iconOnly ? label : undefined}
       disabled={disabled || !ready}
       onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
     >
       <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
-      {inCart ? "Remove from cart" : "Add to cart"}
+      {iconOnly ? null : label}
     </Button>
   );
 }

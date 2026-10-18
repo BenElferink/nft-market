@@ -510,7 +510,7 @@ test("cart listings survive a refresh", async ({ page }) => {
       .getByTestId("market-listing-row")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart"),
-  ).toHaveText(/remove from cart/i);
+  ).toHaveAccessibleName("Remove from cart");
   await openMarket(page, assetPath(UNIT_ALPHA));
   await expect(
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
@@ -544,7 +544,7 @@ test("cart listings are shared across tabs", async ({ page, context }) => {
       .getByTestId("market-listing-row")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart"),
-  ).toHaveText(/remove from cart/i);
+  ).toHaveAccessibleName("Remove from cart");
   await other
     .getByTestId("market-listing-row")
     .filter({ hasText: "Alpha" })

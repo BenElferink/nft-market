@@ -53,6 +53,16 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     const drawer = within(screen.getByTestId("site-menu"));
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
+    expect(drawer.getByRole("link", { name: "Market" })).toHaveClass("nav-tab");
+    const appearance = drawer.getByRole("region", { name: "Appearance" });
+    const navigation = drawer.getByRole("navigation", { name: "Menu navigation" });
+    expect(appearance.compareDocumentPosition(navigation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(drawer.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.click(drawer.getByRole("button", { name: "About ambience" }));
+    expect(drawer.getByRole("tooltip")).toHaveTextContent("Reduced-motion preferences always take priority.");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(drawer.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     expect(drawer.getByRole("button", { name: /interactive ambience/i })).toBeInTheDocument();
     expect(drawer.getByRole("radiogroup", { name: "Color mode" })).toHaveClass("rounded-[var(--radius-control)]");
   });

@@ -56,17 +56,5 @@ export function NavDrawerLink({
   className?: string;
   onClick?: () => void;
 }) {
-  return (
-    <Link
-      href={href}
-      prefetch
-      aria-current={active ? "page" : undefined}
-      onClick={onClick}
-      className={`nav-link inline-flex min-h-11 items-center rounded-[var(--radius-control)] px-3 py-2 text-sm ${
-        active ? "bg-[var(--glass-strong)] text-foreground" : "hover:bg-card"
-      } ${className}`}
-    >
-      <NavLinkLabel>{children}</NavLinkLabel>
-    </Link>
-  );
+  return <NavLink href={href} active={active} onClick={onClick} className={`text-sm ${className}`}>{children}</NavLink>;
 }

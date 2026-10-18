@@ -3,14 +3,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { assetPath, type Listing } from "@aggro/types";
 import { CartProvider } from "@/lib/cart";
-import { resetFavoriteStore } from "@/lib/favorites";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
 import { MarketListingRow, MarketSaleRow } from "./market-feed-row";
 
 afterEach(() => {
   cleanup();
-  resetFavoriteStore();
 });
 const listing: Listing = {
   id: "compact-ask",
@@ -39,7 +37,7 @@ function wrap(children: ReactNode) {
 }
 
 describe("compact market row contract parity", () => {
-  it("uses canonical asset links, native Buy/cart actions, compact40px media and favorite controls", () => {
+  it("uses canonical links, native Buy, icon-only cart and40px media without favorites", () => {
     render(wrap(<MarketListingRow listing={listing} />));
     expect(screen.getByRole("link", { name: "Asset" })).toHaveAttribute(
       "href",
@@ -54,12 +52,15 @@ describe("compact market row contract parity", () => {
       "40px",
     );
     expect(
-      screen.getByRole("button", { name: "Add to favorites" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /favorites/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add to cart" })).toHaveTextContent("");
     fireEvent.click(screen.getByRole("button", { name: "Add to cart" }));
     expect(
       screen.getByRole("button", { name: "Remove from cart" }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Remove from cart" }));
+    expect(screen.getByRole("button", { name: "Add to cart" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("₳42")).toBeInTheDocument();
   });
   it("preserves disabled third-party Buy/cart and multi-unit quantity identity", () => {
@@ -104,10 +105,7 @@ describe("compact market row contract parity", () => {
     );
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("add-to-cart")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
-    expect(
-      screen.getByRole("button", { name: "Remove from favorites" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: /favorites/i })).not.toBeInTheDocument();
   });
   it("keeps reserved chains Soon and wrong-chain wallets View-only", () => {
     const view = render(
@@ -130,7 +128,7 @@ describe("compact market row contract parity", () => {
     expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("add-to-cart")).not.toBeInTheDocument();
   });
-  it("keeps sale navigation/favorites/quantity identity without live-ask actions", () => {
+  it("keeps sale navigation/quantity identity without favorites or live-ask actions", () => {
     render(
       wrap(
         <MarketSaleRow
@@ -147,8 +145,8 @@ describe("compact market row contract parity", () => {
       assetPath(listing.asset.unit, "cardano"),
     );
     expect(
-      screen.getByRole("button", { name: "Add to favorites" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /favorites/i }),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId("asset-kind-badge")).toHaveAttribute(
       "data-kind",
       "token",

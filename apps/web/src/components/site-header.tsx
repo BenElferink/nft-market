@@ -20,6 +20,7 @@ import { ActivityToggle } from "@/components/activity-drawer";
 import { useClientReady } from "@/lib/use-client-ready";
 import { AppearanceSwitch } from "@/components/appearance";
 import { IconButton } from "@/components/ui/button";
+import { InfoTooltip } from "@/components/ui/info-tooltip";
 
 function navActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -104,6 +105,19 @@ export function SiteHeader() {
         returnFocusRef={menuRef}
       >
         <div className="flex flex-col gap-4">
+          <section aria-labelledby="appearance-heading" className="space-y-3 border-b border-border pb-4">
+            <h2 id="appearance-heading" className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted">
+              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+              Appearance
+            </h2>
+            <ThemeToggle />
+            <div className="flex items-center gap-2">
+              <AppearanceSwitch />
+              <InfoTooltip label="About ambience">
+                Cryptic fragments shift and ripple with your pointer. Reduced-motion preferences always take priority.
+              </InfoTooltip>
+            </div>
+          </section>
           <nav aria-label="Menu navigation" className="flex flex-col gap-1">
             {NAV.map((item) => (
               <NavDrawerLink
@@ -121,33 +135,15 @@ export function SiteHeader() {
               className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-2 text-left text-sm hover:bg-card"
               onClick={() => setOpen(false)}
             />
-            {PERSONAL_NAV.map(item => <Link key={item.href}
+            {PERSONAL_NAV.map(item => <NavDrawerLink key={item.href}
               href={item.href}
-              className="nav-link inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] px-3 py-3 text-sm hover:bg-card"
+              active={navActive(pathname, item.href)}
               onClick={() => setOpen(false)}
             >
               <item.icon className="size-4 shrink-0" aria-hidden="true" />
               {item.label}
-            </Link>)}
+            </NavDrawerLink>)}
           </nav>
-          <section
-            aria-labelledby="appearance-heading"
-            className="space-y-3 border-t border-border pt-5"
-          >
-            <h2
-              id="appearance-heading"
-              className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted"
-            >
-              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-              Appearance
-            </h2>
-            <ThemeToggle />
-            <AppearanceSwitch />
-            <p className="text-xs leading-relaxed text-muted">
-              Cryptic fragments shift and ripple with your pointer. Reduced-motion preferences
-              always take priority.
-            </p>
-          </section>
         </div>
       </Drawer>
       <Drawer

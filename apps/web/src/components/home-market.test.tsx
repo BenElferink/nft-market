@@ -43,6 +43,7 @@ describe("compact HomeMarket", () => {
   it("shows API-ranked sales and collections as canonical links with real aligned values", () => {
     setup();
     expect(screen.getByRole("heading", { name: "Top sales" })).toBeInTheDocument();
+    expect(within(screen.getByTestId("home-top-sales")).queryByRole("button", { name: /favorites/i })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Top collections" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Alpha/ })).toHaveAttribute("href", "/collections/cardano/aa");
     expect(screen.getByRole("link", { name: /First sale/ })).toHaveAttribute("href", "/asset/cardano/First sale");

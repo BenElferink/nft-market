@@ -1402,6 +1402,12 @@ html.dark .ranked-list-quote-chain {
 .surface-inset { border: 1px solid var(--border); border-radius: var(--radius-control); background: color-mix(in srgb, var(--surface) 45%, transparent); }
 .glass-strong.tool-select-menu, [data-testid="wallet-menu"] { border-radius: var(--radius-control); }
 .search-field:focus-visible { border-color: var(--accent); }
+/* Global search supplies its own accessible clear button. */
+.search-field[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
 .seg { max-width: 100%; }
 .seg button { min-height: 2.75rem; }
 .seg [role="tab"], .seg [role="radio"] { transition: background var(--motion-fast), color var(--motion-fast); }
@@ -1429,6 +1435,10 @@ html.dark .ranked-list-quote-chain {
   border-radius: var(--radius-control);
 }
 .btn-primary, .btn-ghost, .btn-up, .btn-down, .tool-select { min-height: 2.75rem; }
+.btn-ghost.btn-inline { min-height: 2rem; min-width: 2rem; padding-block: .25rem; }
+@media (pointer: coarse) {
+  .btn-ghost.btn-inline { min-height: 2.75rem; min-width: 2.75rem; }
+}
 .theme-toggle-control { min-height: 2.75rem; align-items: stretch; }
 .theme-toggle-control button { min-height: 2.375rem; }
 .header-actions .header-control { min-width: 2.75rem; min-height: 2.75rem; }

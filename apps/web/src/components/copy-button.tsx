@@ -76,7 +76,7 @@ export function CopyButton({
     <Button
       type="button"
       data-testid={testId}
-      className="shrink-0 px-2 py-0.5 text-[11px] disabled:opacity-40"
+      className="btn-inline shrink-0 px-2 py-0.5 text-[11px] disabled:opacity-40"
       aria-label={copied ? copiedLabel : (ariaLabel ?? label)}
       disabled={busy}
       onClick={() => {

@@ -78,8 +78,8 @@ export function ListingCard({
 }
 
 /** The same eligibility and navigation actions serve cards and compact feeds. */
-export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
-  listing: Listing; showMigrate?: boolean; onBuy?: (listing: Listing) => void;
+export function ListingCardActions({ listing, showMigrate = false, onBuy, compact = false }: {
+  listing: Listing; showMigrate?: boolean; onBuy?: (listing: Listing) => void; compact?: boolean;
 }) {
   const session = useWalletSession();
   const access = listingAccessForSession(listing, session);
@@ -88,7 +88,7 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
   const migrateHref = assetPath(listing.asset.unit, listing.chain, { migrate: true });
   const showBuy = listed && access.reason !== "seller" && access.reason !== "soon" && access.reason !== "wrong-chain";
   return (
-        <div className="relative z-[1] mt-auto flex flex-wrap gap-1.5 text-sm">
+        <div className={`relative z-[1] mt-auto flex ${compact ? "flex-nowrap" : "flex-wrap"} gap-1.5 text-sm`}>
           {showBuy ? (
             <>
               {onBuy ? (
@@ -115,7 +115,7 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy }: {
                   Buy
                 </button>
               )}
-              <AddToCart listing={listing} disabled={!access.canCart} />
+              <AddToCart listing={listing} disabled={!access.canCart} iconOnly={compact} />
             </>
           ) : null}
           {access.reason === "soon" ? (
