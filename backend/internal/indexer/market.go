@@ -32,6 +32,9 @@ func (e *Engine) marketDispatch(ctx context.Context, j *queue.Job) error {
 			if err := e.retryHistoryFailures(ctx, tx, "market"); err != nil {
 				return err
 			}
+			if err := e.recoverParkedMarketDatums(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if err := e.recoverMissingDatumRepairs(ctx, tx); err != nil {
 			return err

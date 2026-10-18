@@ -178,8 +178,14 @@ seed, registry initialization or wallet signature is needed for external indexin
 Old market windows parked on provider timeout, generic transport or response-read
 failures receive one bounded durable handoff to the verified local source, as do
 old checkpoint failures. Only jobs created before history initialization qualify;
-new-source failures retain ordinary retry and recovery limits. The original
-failure is resolved in the same transaction as the replacement job, and that
+new-source failures retain ordinary retry and recovery limits.
+
+Legacy global created-window hash-only items parked on HTTP 402 also qualify for
+a separate bounded datum handoff when their watched output is retained within
+verified history coverage. The handoff records a detached repair and completes
+the original item atomically, only while the parent window is still current.
+Existing canonical repairs, signed resyncs and unrelated failures are left intact.
+The original failure is resolved in the same transaction as the replacement job, and that
 handoff does not claim the replacement has finished.
 
 Track implementation status, audit findings, rollout evidence and backfill progress
