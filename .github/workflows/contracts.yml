@@ -39,21 +39,21 @@ env:
 jobs:
   check:
     name: aiken check + blueprint drift
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
         working-directory: packages/contracts
     steps:
-      - uses: actions/checkout@v4
-      - uses: aiken-lang/setup-aiken@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aiken-lang/setup-aiken@1728a4be43be099752e22d8b841706caaa6fdd88 # v1.0.4
         with:
           version: ${{ env.AIKEN_VERSION }}
       - name: Cache Aiken dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/contracts/build/packages
-          key: aiken-${{ env.AIKEN_VERSION }}-${{ hashFiles('packages/contracts/aiken.toml', 'packages/contracts/aiken.lock') }}
+          key: aiken-${{ runner.os }}-${{ runner.arch }}-${{ env.AIKEN_VERSION }}-${{ hashFiles('packages/contracts/aiken.toml', 'packages/contracts/aiken.lock') }}
       - name: Validator and handler-context tests
         run: aiken check
       - name: Committed blueprint matches a fresh build
@@ -63,11 +63,11 @@ jobs:
 
   parity:
     name: Aiken-applied release parity
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: aiken-lang/setup-aiken@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aiken-lang/setup-aiken@1728a4be43be099752e22d8b841706caaa6fdd88 # v1.0.4
         with:
           version: ${{ env.AIKEN_VERSION }}
       - uses: ./.github/actions/setup-pnpm
