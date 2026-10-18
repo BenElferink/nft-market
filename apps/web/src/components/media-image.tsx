@@ -74,7 +74,7 @@ function MediaImageSession({ src: rawSrc, alt, priority = false, interactive = f
     <>
       {/* Native src/loading lets the browser discover images from the initial HTML. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img {...rest} ref={imageRef} src={source} alt={alt} loading={priority ? "eager" : rest.loading ?? "lazy"} fetchPriority={priority ? "high" : rest.fetchPriority} decoding="async"
+      <img {...rest} ref={imageRef} src={source} alt={alt} loading={priority ? "eager" : rest.loading ?? "lazy"} fetchPriority={priority ? "high" : rest.fetchPriority} decoding={rest.decoding ?? "async"}
         onError={event => fail(event)}
         onLoad={event => {
           if (!alive.current || settled.current) return;

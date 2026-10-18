@@ -30,10 +30,11 @@ describe("native media loading", () => {
     expect(thumb).toContain('loading="lazy"');
     expect(thumb).not.toContain("opacity");
     expect(thumb).not.toContain("media-skeleton");
-    const hero = renderToStaticMarkup(<MediaImage src={source} alt="Hero" priority />);
+    const hero = renderToStaticMarkup(<MediaImage src={source} alt="Hero" priority decoding="auto" />);
     expect(hero).toContain(`src="${direct}"`);
     expect(hero).toContain('loading="eager"');
     expect(hero).toContain('fetchPriority="high"');
+    expect(hero).toContain('decoding="auto"');
   });
 
   it("gives every image its source immediately without a six-request queue", () => {

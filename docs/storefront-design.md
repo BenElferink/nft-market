@@ -188,13 +188,19 @@ older connection cannot update a later review, including after reconnecting the
 same wallet. Registry preparation/signing uses the same connection lifetime
 boundary and requires a fresh reviewed draft after a wallet change.
 
+Critical collection banners keep native eager loading and high fetch priority,
+with `decoding="auto"` so the browser chooses decode scheduling. Other image
+media retains async decoding and lazy thumbnails. These hints never delay the
+source, replace pending images, or change explicit retry/fallback behavior.
+
 ## Local verification
 
 Use Node 24.21 or newer within Node 24, as required by `package.json`, and run `pnpm lint`, `pnpm typecheck`, focused Vitest component tests,
 `pnpm build`, and `pnpm test:e2e` as appropriate. The standard browser suite starts
-a synthetic public API fixture with a webpack development server locally;
-CI sets `PLAYWRIGHT_PUBLIC_RUNTIME=production` to test the compiled storefront.
-Both modes use the same bundler as the isolated production harness. Check 320, 390, 768, 1024 and 1440px layouts,
+a synthetic public API fixture against the compiled storefront by default,
+locally and in CI. Use `PLAYWRIGHT_PUBLIC_RUNTIME=development` only for local
+debugging. Both modes use webpack, matching the isolated production harness.
+CI production-boundary tests reuse the production-build job output. Check 320, 390, 768, 1024 and 1440px layouts,
 light/dark themes, keyboard focus, clipping, and loading/empty/error states.
 To check an already-running local production build against the same isolated API,
 set `PLAYWRIGHT_EXISTING_WEB_URL` to its loopback URL and `PLAYWRIGHT_API_PORT` to

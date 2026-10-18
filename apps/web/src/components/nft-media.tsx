@@ -236,7 +236,7 @@ export function NftMedia({
     );
   }
 
-  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
+  return <MediaImage src={image || src} fallbackSrc={poster} alt={name} sizes={sizes} priority={priority} decoding={kind === "banner" && priority ? "auto" : "async"} interactive={controls} compact={compact} className={`block bg-background ${fill} ${className}`} />;
 }
 
 export { mediaSrc, artPath };
