@@ -61,7 +61,7 @@ func MediaURL(v any) string {
 	}
 	known := map[string]bool{"ipfs.io": true, "dweb.link": true, "nftstorage.link": true, "cloudflare-ipfs.com": true, "w3s.link": true, "gateway.pinata.cloud": true, "moccasin-impressive-constrictor-229.mypinata.cloud": true}
 	if strings.EqualFold(u.Hostname(), "moccasin-impressive-constrictor-229.mypinata.cloud") && !safeDedicatedMediaURL(raw, u) {
-		return raw
+		return ""
 	}
 	if known[strings.ToLower(u.Hostname())] {
 		// EscapedPath preserves encoded filenames and separators from metadata.
@@ -77,8 +77,8 @@ func MediaURL(v any) string {
 	return raw
 }
 
-// Dedicated references retain their original URL when unsafe: normalization
-// must not erase a rejected path's provenance before browser candidate checks.
+// Unsafe retired-gateway references are discarded; safe stored references
+// normalize to public delivery without contacting the retired host.
 // Existing public-gateway compatibility normalization remains permissive.
 func safeDedicatedMediaURL(raw string, u *url.URL) bool {
 	path := u.EscapedPath()

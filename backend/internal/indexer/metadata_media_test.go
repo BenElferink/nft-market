@@ -37,7 +37,7 @@ func TestMediaURLGatewayNormalization(t *testing.T) {
 	}
 }
 
-func TestMediaURLDedicatedRejectsUnsafeNormalization(t *testing.T) {
+func TestMediaURLRetiredGatewayRejectsUnsafeReferences(t *testing.T) {
 	const host = "https://moccasin-impressive-constrictor-229.mypinata.cloud"
 	const content = "/ipfs/QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ"
 	for _, source := range []string{
@@ -47,8 +47,8 @@ func TestMediaURLDedicatedRejectsUnsafeNormalization(t *testing.T) {
 		host + content + "/%252e%252e/b.png", host + content + "/a%2fb.png",
 		host + content + "/a%255cb.png", host + content + "/a%00b.png", host + content + "/a//b.png",
 	} {
-		if got := MediaURL(source); got != source {
-			t.Errorf("unsafe dedicated URL canonicalized: %q -> %q", source, got)
+		if got := MediaURL(source); got != "" {
+			t.Errorf("unsafe retired gateway URL retained: %q -> %q", source, got)
 		}
 	}
 }

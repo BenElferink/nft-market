@@ -44,19 +44,19 @@ func TestIPFSReferenceValidation(t *testing.T) {
 		}
 	}
 }
-func TestIPFSPrivateSuccessAndHeaderBoundary(t *testing.T) {
+func TestIPFSPublicOnlySuccessAndHeaderBoundary(t *testing.T) {
 	calls := 0
-	p := IPFSProxy{Token: "private-key", Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+	p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.URL.String() != ipfsUpstream+testIPFSCID+"/a%20b.png?filename=A%2Bb+File.png" || r.Header.Get("x-pinata-gateway-token") != "private-key" {
-			t.Errorf("wrong private request %s %v", r.URL, r.Header)
+		if r.URL.String() != publicIPFSUpstream+testIPFSCID+"/a%20b.png?filename=A%2Bb+File.png" || r.Header.Get("x-pinata-gateway-token") != "" {
+			t.Errorf("wrong public request %s %v", r.URL, r.Header)
 		}
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
 			t.Error("client credential forwarded")
 		}
 		deadline, ok := r.Context().Deadline()
-		if !ok || time.Until(deadline) > 8*time.Second {
-			t.Error("private attempt lacks 8s timeout")
+		if !ok || time.Until(deadline) > 15*time.Second {
+			t.Error("public request lacks 15s timeout")
 		}
 		res := ipfsResponse(200, "image/png; charset=utf-8", "pixels")
 		res.Header.Set("Set-Cookie", "secret=private-key")
@@ -69,6 +69,7 @@ func TestIPFSPrivateSuccessAndHeaderBoundary(t *testing.T) {
 	req := ipfsRequest("GET", "/a%20b.png?filename=A%2Bb+File.png")
 	req.Header.Set("Cookie", "user=session")
 	req.Header.Set("Authorization", "Bearer client")
+	req.Header.Set("x-pinata-gateway-token", "client-key")
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, req)
 	if calls != 1 || w.Code != 200 || w.Body.String() != "pixels" {
@@ -81,91 +82,64 @@ func TestIPFSPrivateSuccessAndHeaderBoundary(t *testing.T) {
 		t.Fatal("bad caching headers")
 	}
 }
-func TestIPFSSequentialFallback(t *testing.T) {
-	for _, failure := range []string{"429", "redirect", "network", "timeout", "mime", "oversize", "read", "empty", "empty-chunked", "encoding", "range"} {
+func TestIPFSPublicFailureIsSanitizedWithoutRetry(t *testing.T) {
+	for _, failure := range []string{"429", "403", "redirect", "network", "timeout", "mime", "oversize", "read", "empty", "empty-chunked", "encoding", "range"} {
 		t.Run(failure, func(t *testing.T) {
 			calls := 0
-			p := IPFSProxy{Token: "private-key", Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
+			p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if calls == 1 {
-					if r.URL.Host != "moccasin-impressive-constrictor-229.mypinata.cloud" {
-						t.Error("private not first")
+				if r.URL.Host != "gateway.pinata.cloud" || r.Header.Get("x-pinata-gateway-token") != "" {
+					t.Error("request did not use credential-free public gateway")
+				}
+				res := ipfsResponse(200, "image/png", "upstream-private-details")
+				res.Header.Set("Set-Cookie", "upstream-private-details")
+				switch failure {
+				case "network":
+					return nil, errors.New("upstream-private-details")
+				case "timeout":
+					return nil, context.DeadlineExceeded
+				case "429":
+					res.StatusCode = 429
+				case "403":
+					res.StatusCode = 403
+				case "redirect":
+					res.StatusCode = 302
+					res.Header.Set("Location", "https://evil.test/?upstream-private-details")
+				case "mime":
+					res.Header.Set("Content-Type", "application/x-unknown")
+				case "oversize":
+					res.ContentLength = maxIPFSBytes + 1
+				case "read":
+					res.ContentLength = 50
+				case "empty", "empty-chunked":
+					res = ipfsResponse(200, "image/png", "")
+					if failure == "empty-chunked" {
+						res.ContentLength = -1
 					}
-					switch failure {
-					case "network":
-						return nil, errors.New("private-key should not leak")
-					case "timeout":
-						return nil, context.DeadlineExceeded
-					case "429":
-						return ipfsResponse(429, "text/plain", "private-key"), nil
-					case "redirect":
-						res := ipfsResponse(302, "text/plain", "")
-						res.Header.Set("Location", "https://evil.test/?private-key")
-						return res, nil
-					case "mime":
-						return ipfsResponse(200, "application/x-unknown", "private-key"), nil
-					case "oversize":
-						res := ipfsResponse(200, "image/png", "")
-						res.ContentLength = maxIPFSBytes + 1
-						return res, nil
-					case "read":
-						res := ipfsResponse(200, "image/png", "x")
-						res.ContentLength = 50
-						return res, nil
-					case "empty", "empty-chunked":
-						res := ipfsResponse(200, "image/png", "")
-						if failure == "empty-chunked" {
-							res.ContentLength = -1
-						}
-						return res, nil
-					case "encoding":
-						res := ipfsResponse(200, "image/png", "x")
-						res.Header.Set("Content-Encoding", "gzip")
-						return res, nil
-					case "range":
-						res := ipfsResponse(206, "audio/mpeg", "x")
-						res.Header.Set("Content-Range", "bytes 0-0/1")
-						return res, nil
-					}
+				case "encoding":
+					res.Header.Set("Content-Encoding", "gzip")
+				case "range":
+					res.StatusCode = 206
+					res.Header.Set("Content-Range", "bytes 0-0/1")
 				}
-				if calls != 2 || r.URL.Host != "gateway.pinata.cloud" || r.Header.Get("x-pinata-gateway-token") != "" || strings.Contains(r.URL.String(), "private-key") {
-					t.Error("public fallback leaked credentials or followed redirect")
-				}
-				deadline, ok := r.Context().Deadline()
-				if !ok || time.Until(deadline) > 15*time.Second {
-					t.Error("public attempt lacks 15s timeout")
-				}
-				return ipfsResponse(200, "image/png", "public"), nil
+				return res, nil
 			})}
-			w := httptest.NewRecorder()
-			p.ServeHTTP(w, ipfsRequest("GET", ""))
-			if calls != 2 || w.Code != 200 || w.Body.String() != "public" {
-				t.Fatalf("fallback failed %d %s calls=%d", w.Code, w.Body, calls)
+			for _, method := range []string{"GET", "HEAD"} {
+				// HEAD has no body to validate, so only GET exercises early body errors.
+				if method == "HEAD" && (failure == "read" || failure == "empty" || failure == "empty-chunked") {
+					continue
+				}
+				calls = 0
+				w := httptest.NewRecorder()
+				p.ServeHTTP(w, ipfsRequest(method, ""))
+				if calls != 1 || w.Code != 502 || strings.Contains(w.Body.String(), "upstream-private-details") || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Location") != "" {
+					t.Fatalf("unsafe %s failure: %d %s calls=%d", method, w.Code, w.Body, calls)
+				}
+				if method == "HEAD" && w.Body.Len() != 0 {
+					t.Fatal("HEAD error returned body")
+				}
 			}
 		})
-	}
-}
-func TestIPFSMissingKeyUsesOnlyPublicAndFailuresAreSanitized(t *testing.T) {
-	for _, key := range []string{"", "private-key"} {
-		calls := 0
-		p := IPFSProxy{Token: key, Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) {
-			calls++
-			if key == "" && r.URL.Host != "gateway.pinata.cloud" {
-				t.Error("missing key used dedicated")
-			}
-			res := ipfsResponse(401, "text/plain", "private-key upstream credentials")
-			res.Header.Set("Set-Cookie", "private-key")
-			return res, nil
-		})}
-		w := httptest.NewRecorder()
-		p.ServeHTTP(w, ipfsRequest("GET", ""))
-		expected := 2
-		if key == "" {
-			expected = 1
-		}
-		if calls != expected || w.Code != 502 || strings.Contains(w.Body.String(), "private-key") || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Set-Cookie") != "" {
-			t.Fatalf("unsafe failure: %d %s calls=%d", w.Code, w.Body, calls)
-		}
 	}
 }
 func TestIPFSRangesAndHEAD(t *testing.T) {
@@ -345,7 +319,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 					t.Fatal("81st request not rejected")
 				}
 			}
-			// A queued cancellation releases admission without reaching either gateway.
+			// A queued cancellation releases admission without reaching the gateway.
 			if count == 24 {
 				ctx, cancel := context.WithCancel(context.Background())
 				done := make(chan int, 1)
@@ -375,7 +349,7 @@ func TestIPFSConcurrencyQueueAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	calls := 0
-	p := IPFSProxy{Token: "key", Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) { calls++; return nil, r.Context().Err() })}
+	p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) { calls++; return nil, r.Context().Err() })}
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, ipfsRequest("GET", "").WithContext(ctx))
 	if w.Code != 502 || p.active.Load() != 0 || calls != 0 {
@@ -412,7 +386,7 @@ func TestIPFSStreamingCapsAndTruncationAbort(t *testing.T) {
 	}{{"bounded unknown", -1, 65537, false}, {"oversize unknown", -1, maxIPFSBytes + 1, true}, {"truncated known", 65537, 40000, true}} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			p := IPFSProxy{Token: "key", Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
+			p := IPFSProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"video/mp4"}}, ContentLength: test.length, Body: io.NopCloser(&repeatIPFSReader{left: test.actual})}, nil
 			})}
@@ -435,12 +409,12 @@ func TestIPFSStreamingCapsAndTruncationAbort(t *testing.T) {
 		})
 	}
 }
-func TestIPFSAttemptTimeoutClosesBeforeFallback(t *testing.T) {
-	// Exercise the same prepare context boundary with a short deadline; production
-	// dedicated attempts use eight seconds, asserted by the request tests above.
+func TestIPFSPublicRequestTimeout(t *testing.T) {
+	// Exercise the production context boundary with a short deadline; the public
+	// request uses fifteen seconds, asserted by the request tests above.
 	p := IPFSProxy{Transport: ipfsTransport(func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() })}
 	req := ipfsRequest("GET", "")
-	_, _, _, _, _, err := p.prepare(req, ipfsRange{}, ipfsUpstream+testIPFSCID, "key", time.Millisecond)
+	_, _, _, _, _, err := p.prepare(req, ipfsRange{}, testIPFSCID, time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timeout not enforced: %v", err)
 	}
@@ -448,7 +422,7 @@ func TestIPFSAttemptTimeoutClosesBeforeFallback(t *testing.T) {
 
 func TestIPFSRejectsClientTargetsBeforeNetwork(t *testing.T) {
 	calls := 0
-	p := IPFSProxy{Token: "private-key", Transport: ipfsTransport(func(*http.Request) (*http.Response, error) { calls++; return ipfsResponse(200, "image/png", "x"), nil })}
+	p := IPFSProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) { calls++; return ipfsResponse(200, "image/png", "x"), nil })}
 	for _, suffix := range []string{"/%252e%252e", "/%252fsecret", "/%00", "?url=https://evil.test", "?filename=x&token=y", "?filename=x&filename=y"} {
 		w := httptest.NewRecorder()
 		p.ServeHTTP(w, ipfsRequest("GET", suffix))
@@ -466,15 +440,15 @@ func TestIPFSRejectsClientTargetsBeforeNetwork(t *testing.T) {
 	}
 }
 
-func TestIPFSSecretEchoInETagIsDropped(t *testing.T) {
-	p := IPFSProxy{Token: "private-key", Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
+func TestIPFSInvalidETagIsDropped(t *testing.T) {
+	p := IPFSProxy{Transport: ipfsTransport(func(*http.Request) (*http.Response, error) {
 		res := ipfsResponse(200, "image/png", "pixels")
-		res.Header.Set("ETag", `"private-key"`)
+		res.Header.Set("ETag", "invalid-unquoted-etag")
 		return res, nil
 	})}
 	w := httptest.NewRecorder()
 	p.ServeHTTP(w, ipfsRequest("GET", ""))
 	if w.Code != 200 || w.Header().Get("ETag") != "" {
-		t.Fatal("upstream key echo leaked through ETag")
+		t.Fatal("invalid upstream ETag was forwarded")
 	}
 }

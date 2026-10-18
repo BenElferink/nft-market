@@ -248,7 +248,7 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION','PINATA_GATEWAY_TOKEN'}
+    allowed={'KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
@@ -258,20 +258,19 @@ def secret(a):
         objects.append(resources.obj('Secret','aggro-db-'+role,'postgres',metadata={'name':'aggro-db-'+role,'labels':{'cnpg.io/reload':'true'}},type='kubernetes.io/basic-auth',stringData={'username':'aggro_'+role,'password':env['DB_'+role.upper()+'_PASSWORD']}))
     provider={k:v for k,v in env.items() if not k.startswith('DB_') and not k.startswith('FEE_AUTHORIZER_') and v}
     revisions={}
-    revoked_blockfrost=[]
+    revoked_fields=[]
     for command,ns,role in [('migrator','postgres','migrator'),('chain-indexer','cardano','indexer'),('market-indexer','cardano','indexer'),('api','public','api'),('fee-authorizer','cardano','authorizer')]:
         host='aggro-pg-rw.postgres.svc' if role=='migrator' else 'aggro-pooler.postgres.svc'
-        scoped_provider={k:v for k,v in provider.items() if k!='PINATA_GATEWAY_TOKEN' or command=='api'}
-        data={**(scoped_provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
+        data={**(provider if role!='migrator' else {}),'DATABASE_URL':f'postgresql://aggro_{role}:{quote(env["DB_"+role.upper()+"_PASSWORD"],safe="")}@{host}:5432/aggro'}
         if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
-        revoked={key:None for key in ('BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL') if key not in data}
-        if revoked: revoked_blockfrost.append((command,ns,revoked))
+        revoked={key:None for key in ('BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','PINATA_GATEWAY_TOKEN') if key not in data}
+        if revoked: revoked_fields.append((command,ns,revoked))
     apply(a,objects,private=True)
     # Server-side apply of stringData can retain old data keys. Revoke omitted
-    # Blockfrost fields before triggering workload rollouts.
-    for command,ns,revoked in revoked_blockfrost:
+    # Blockfrost fields and the retired gateway key before workload rollouts.
+    for command,ns,revoked in revoked_fields:
         patch=json.dumps({'data':revoked},sort_keys=True)
         run(kc(a,'patch','secret','backend-'+command,'-n',ns,'--type=merge','-p',patch),private=True)
     # The annotation is only an opaque hash; actual secret values never appear in args/logs.

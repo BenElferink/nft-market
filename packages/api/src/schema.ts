@@ -684,8 +684,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream public IPFS media through private-first gateway fallback
-         * @description One browser request. Fixed dedicated gateway first with backend-only PINATA_GATEWAY_TOKEN, public Pinata second without credentials. Failover occurs only before response bytes commit. Interactive content is sandboxed. At most 16 upstream transfers and 64 waiting requests per replica; 600 requests/minute per client IP.
+         * Stream IPFS media through the free public gateway
+         * @description One browser request. The fixed public Pinata gateway is the only upstream. No credentials, provider fallback or automatic retries. Interactive content is sandboxed. At most 16 upstream transfers and 64 waiting requests per replica; 600 requests/minute per client IP.
          */
         get: {
             parameters: {
@@ -705,7 +705,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed. */
+                /** @description IPFS bytes from the free public Pinata gateway without credentials. Cached for 300 seconds. Provider headers are never exposed. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -790,7 +790,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description IPFS bytes from private Pinata, or public Pinata if private preparation fails. Cached for 300 seconds. Credentials and provider headers are never exposed. */
+                /** @description IPFS bytes from the free public Pinata gateway without credentials. Cached for 300 seconds. Provider headers are never exposed. */
                 200: {
                     headers: {
                         [name: string]: unknown;

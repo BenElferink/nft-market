@@ -106,19 +106,12 @@ class OperatorTests(unittest.TestCase):
         for value in env.values():
             self.assertNotIn(value, visible)
 
-    def test_gateway_token_is_only_in_public_api_secret(self):
-        env = self.secret_env() | {"PINATA_GATEWAY_TOKEN": "gateway-only-fixture-key"}
-        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result(returncode=1)) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
-            operations.secret(self.a)
-        secrets = apply.call_args_list[1].args[1]
-        for secret in secrets:
-            data = secret["stringData"]
-            if secret["metadata"]["name"] == "backend-api":
-                self.assertEqual(data["PINATA_GATEWAY_TOKEN"], env["PINATA_GATEWAY_TOKEN"])
-                self.assertEqual(secret["metadata"]["namespace"], "public")
-            else:
-                self.assertNotIn("PINATA_GATEWAY_TOKEN", data)
-        self.assertNotIn(env["PINATA_GATEWAY_TOKEN"], output.getvalue() + str(execute.call_args_list))
+    def test_retired_gateway_token_is_rejected(self):
+        env = self.secret_env() | {"PINATA_GATEWAY_TOKEN": "retired-fixture-key"}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply:
+            with self.assertRaisesRegex(ValueError, "Unsupported backend env keys: PINATA_GATEWAY_TOKEN"):
+                operations.secret(self.a)
+        apply.assert_not_called()
 
     def test_blockfrost_emergency_values_exclude_migrator(self):
         env = self.secret_env() | {
@@ -140,9 +133,12 @@ class OperatorTests(unittest.TestCase):
         self.assertNotIn(env["BLOCKFROST_PROJECT_ID"], visible)
         self.assertNotIn(env["BLOCKFROST_FALLBACK_UNTIL"], visible)
         patches = [call for call in execute.call_args_list if call.args[0][3:5] == ["patch", "secret"]]
-        self.assertEqual({call.args[0][5] for call in patches}, {"backend-migrator"})
+        self.assertEqual(len(patches), 5)
         for call in patches:
-            self.assertEqual(json.loads(call.args[0][-1]), {"data": {"BLOCKFROST_PROJECT_ID": None, "BLOCKFROST_FALLBACK_UNTIL": None}})
+            expected = {"PINATA_GATEWAY_TOKEN": None}
+            if call.args[0][5] == "backend-migrator":
+                expected |= {"BLOCKFROST_PROJECT_ID": None, "BLOCKFROST_FALLBACK_UNTIL": None}
+            self.assertEqual(json.loads(call.args[0][-1]), {"data": expected})
             self.assertTrue(call.kwargs["private"])
 
     def test_clearing_blockfrost_window_revokes_only_omitted_fields_before_rollout(self):
@@ -155,7 +151,7 @@ class OperatorTests(unittest.TestCase):
             argv = call.args[0]
             name = argv[5]
             body = json.loads(argv[argv.index("-p") + 1])
-            expected = {"BLOCKFROST_FALLBACK_UNTIL": None}
+            expected = {"BLOCKFROST_FALLBACK_UNTIL": None, "PINATA_GATEWAY_TOKEN": None}
             if name in {"backend-migrator"}:
                 expected["BLOCKFROST_PROJECT_ID"] = None
             self.assertEqual(body, {"data": expected})

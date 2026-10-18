@@ -61,7 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	ipfs := s.IPFS
 	if ipfs == nil {
-		ipfs = &media.IPFSProxy{Token: s.Config.PinataGatewayToken}
+		ipfs = &media.IPFSProxy{}
 	}
 	mux.HandleFunc("GET /ipfs/{content...}", s.ipfsDelivery(ipfs))
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, store.Document{"ok": true}) })
