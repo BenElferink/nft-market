@@ -5,12 +5,14 @@ on:
     paths:
       - backend/**
       - packages/tx/test-fixtures/**
+      - .github/actions/setup-go/**
       - .github/workflows/backend.yml
   push:
     branches: [main]
     paths:
       - backend/**
       - packages/tx/test-fixtures/**
+      - .github/actions/setup-go/**
       - .github/workflows/backend.yml
   workflow_dispatch:
 
@@ -18,8 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   test:
@@ -45,10 +47,9 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          workload: backend-race
       - name: Module checksums
         run: go mod verify
       - name: gofmt

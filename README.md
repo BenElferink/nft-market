@@ -48,20 +48,20 @@ pnpm build
 pnpm dev
 ```
 
-Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` runs the complete design, theme, market and public-API Chromium suite against captured API fixtures, including narrow, medium and wide widths; it is separate from live GKE verification.
+Real PostgreSQL integration tests require `TEST_DATABASE_URL` pointing at an isolated loopback database named `aggro_go_ci`; they reset that test schema and refuse non-test destinations. Without it, database integration tests skip and do not establish live SQL correctness. `pnpm test:e2e` builds and runs the complete design, theme, market and public-API Chromium suite against a production storefront and captured API fixtures, including narrow, medium and wide widths; it is separate from live GKE verification.
 
 With that same isolated database and Go available, `pnpm test:e2e:go` runs the storefront against the real Go public handlers and PostgreSQL persistence/projections at those three widths. It covers catalog, collection, asset and wallet reads, disabled trading, keyboard interaction and controlled API outages. The opt-in Go test harness binds only loopback and mocks chain queries; its fixture/control routes are absent from the production executable. These tests do not sign transactions or establish mainnet settlement.
 
 `pnpm typecheck` generates Next route types (`next typegen`) before checking the storefront, so it works on a fresh clone. `pnpm test:unit` runs every Vitest suite except `*.integration.test.ts`; `pnpm test:integration` runs only those, which shell out to `go test` and the Aiken CLI.
 
-CI is split by concern under `.github/workflows`, each triggered only by the paths it covers. Jobs use `ubuntu-24.04`; action releases are pinned by commit and use Node 24 internally, and workspace commands use the Node 24 engine declared in `package.json`. Review runner-image changes explicitly and resolve new action pins from their official release tags:
+CI is split by concern under `.github/workflows`, each triggered only by the paths it covers. See [CI operation and caching](docs/ci.md) for job selection, build reuse, cache behavior and manual verification. Jobs use `ubuntu-24.04`; action releases are pinned by commit and use Node 24 internally, and workspace commands use the Node 24 engine declared in `package.json`. Review runner-image changes explicitly and resolve new action pins from their official release tags:
 
 | Workflow | Runs |
 | --- | --- |
 | `contracts.yml` | `aiken check`, blueprint drift against a fresh `aiken build`, `pnpm contracts:parity` |
 | `backend.yml` | `go mod verify`, gofmt, `go build`, `go test -race` against PostgreSQL 16 |
 | `docker.yml` | Compile-only multi-arch builds of the three service images |
-| `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build with the two variables, `test:e2e` |
+| `storefront.yml` | API codegen drift, no-Mesh check, lint, typecheck, `test:unit`, production build and CSP/outage smoke tests with the two variables, `test:e2e` |
 | `integration.yml` | `test:integration` (browser builder → Go validator, release CLI → Aiken) and `test:e2e:go` |
 | `deploy-tools.yml` | Python tests for the GKE tooling and Makefile |
 | `dependency-audit.yml` | Production and tooling audits on dependency changes and daily; [one unfixed lint-only advisory](docs/dependency-advisories.md) is tracked explicitly |

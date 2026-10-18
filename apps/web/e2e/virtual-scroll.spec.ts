@@ -12,6 +12,18 @@ test.afterEach(async ({ request }) => {
   await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
 });
 
+async function openLargeCollections(page: Page) {
+  const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
+  // Production keeps collection reads for 30 seconds. A previous spec may
+  // have warmed the small catalog, so observe revalidation after switching
+  // the fixture rather than bypassing the app cache or accepting stale rows.
+  await expect(async () => {
+    await openDesign(page, "/collections");
+    await expect(grid).toHaveAttribute("data-total", "100", { timeout: 1000 });
+  }).toPass({ timeout: 40_000, intervals: [1000] });
+  return grid;
+}
+
 async function continueTo(scroller: Locator, count: number) {
   await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(scroller).toHaveAttribute("data-total", String(count));
@@ -48,9 +60,8 @@ async function noOverflow(page: Page, scroller: Locator) {
 test("collections viewport height settles across breakpoints, search recovery, and scrolling", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await openDesign(page, "/collections");
+  const grid = await openLargeCollections(page);
   await expect(page.getByRole("navigation", { name: "Collections pages" })).toHaveCount(0);
-  const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
   await expect(grid).toHaveAttribute("data-total", "100");
 
   for (const width of [320, 639, 640, 768, 1023, 1024, 1440]) {
@@ -139,8 +150,7 @@ test("collection assets, offers, and activity keep stable virtual windows", asyn
 });
 
 test("collection queries and policy/sort controls find results outside the initial batch", async ({ page }) => {
-  await openDesign(page, "/collections");
-  const grid = page.getByTestId("all-collections").getByTestId("virtual-grid");
+  const grid = await openLargeCollections(page);
   const search = page.getByPlaceholder("Search collections", { exact: true });
   await expect(grid).toHaveAttribute("data-total", "100");
   await search.fill("Scroll collection 219");
