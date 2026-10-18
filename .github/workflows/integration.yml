@@ -18,6 +18,7 @@ on:
       - vitest.setup.ts
       - playwright.go-api.config.ts
       - .github/actions/setup-pnpm/**
+      - .github/actions/setup-go/**
       - .github/workflows/integration.yml
   push:
     branches: [main]
@@ -34,6 +35,7 @@ on:
       - vitest.setup.ts
       - playwright.go-api.config.ts
       - .github/actions/setup-pnpm/**
+      - .github/actions/setup-go/**
       - .github/workflows/integration.yml
   workflow_dispatch:
 
@@ -41,20 +43,39 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
+  changes:
+    name: Select integration jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      browser_tx_go: ${{ steps.select.outputs.browser_tx_go }}
+      storefront_go_api: ${{ steps.select.outputs.storefront_go_api }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Test integration selection
+        run: node --test scripts/select-integration-jobs.test.mjs
+      - name: Select affected jobs (run all if detection is unavailable)
+        id: select
+        run: node scripts/select-integration-jobs.mjs
+
   browser-tx-go:
+    needs: changes
+    # Failed detection must never turn a required integration check into a skip.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.browser_tx_go != 'false') }}
     name: Browser tx builder → Go validator, release CLI → Aiken
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          workload: transactions
       - uses: aiken-lang/setup-aiken@1728a4be43be099752e22d8b841706caaa6fdd88 # v1.0.4
         with:
           version: v1.1.23
@@ -66,6 +87,8 @@ jobs:
       - run: pnpm test:integration
 
   storefront-go-api:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.storefront_go_api != 'false') }}
     name: Playwright against Go API + PostgreSQL
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -84,13 +107,12 @@ jobs:
       TEST_DATABASE_URL: postgresql://aggro_ci:ci-only@127.0.0.1:5432/aggro_go_ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          workload: api-race
       - uses: ./.github/actions/setup-pnpm
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       # The Go QA server is started by Playwright with a 60 s readiness budget;
       # pre-compile its race-instrumented test binary so that budget is not spent compiling.
       - name: Warm Go QA server build
