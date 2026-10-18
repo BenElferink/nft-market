@@ -36,6 +36,15 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--build-timeout-seconds") + 1], "1801")
         self.assertEqual(argv[argv.index("--registry") + 1], "us-central1-docker.pkg.dev/ben-gcloud/nft-market")
 
+    def test_restore_budget_is_forwarded_literally_with_independent_backup_default(self):
+        for timeout in [None,'1','86400',"1'; printf injected; #"]:
+            args=[] if timeout is None else ['RESTORE_TIMEOUT_SECONDS='+timeout]
+            with self.subTest(timeout=timeout):
+                result=subprocess.run(['make','--no-print-directory','--dry-run','restore-check',*args],cwd=ROOT,text=True,capture_output=True,check=True)
+                argv=shlex.split(result.stdout.strip())
+                self.assertEqual(argv[argv.index('--restore-timeout-seconds')+1],'3600' if timeout is None else timeout)
+                self.assertEqual(argv[argv.index('--backup-timeout-seconds')+1],'7200')
+
     def test_build_timeout_value_is_literal_argv(self):
         value="1'; printf injected; #"
         result=subprocess.run(['make','--no-print-directory','--dry-run','image-build','BUILD_TIMEOUT_SECONDS='+value],cwd=ROOT,text=True,capture_output=True,check=True)
@@ -55,6 +64,15 @@ class MakefileTests(unittest.TestCase):
             argv = shlex.split(result.stdout.strip())
             self.assertEqual(argv[2], target)
             self.assertEqual(argv[argv.index('--operator-resource-profile') + 1], filename)
+
+    def test_operator_targets_default_to_persistent_production_resource_profile(self):
+        for target in ['deploy-infra', 'deploy-operators', 'operator-resource-report']:
+            with self.subTest(target=target):
+                result = subprocess.run(['make', '--no-print-directory', '--dry-run', target], cwd=ROOT,
+                                        text=True, capture_output=True, check=True)
+                argv = shlex.split(result.stdout.strip())
+                self.assertEqual(argv[argv.index('--operator-resource-profile') + 1],
+                                 'deploy/gke/operator-resources/production.json')
 
     def test_operator_lease_previous_snapshot_is_a_literal_path_argument(self):
         for filename in ["/tmp/operator's prior; snapshot.json", '/tmp/`printf injected`.json']:

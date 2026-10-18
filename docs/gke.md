@@ -62,14 +62,21 @@ make deploy-infra ENV_FILE=deploy/gke/.env.local
 
 ## Operator resources and measured sizing
 
-Operator install and upgrade use `deploy/gke/operator-resources/baseline.json`
-unless `OPERATOR_RESOURCE_PROFILE` selects a reviewed replacement. The baseline
-explicitly preserves the observed Autopilot allocation for each of cert-manager's
-controller, cainjector and webhook, and the Barman Cloud operator: requests of
-`500m` CPU, `2Gi` memory and `1Gi` ephemeral storage, with an ephemeral-storage
-limit of `1Gi`. CPU and memory limits remain unset, matching the admitted
-baseline. This makes existing reservations reproducible; it does not establish
-measured peak requirements or savings. cert-manager's three component resource
+Operator install and upgrade default to `deploy/gke/operator-resources/production.json`
+in Make, the direct operations CLI and the profile loader. This managed profile
+requests `100m` CPU and `256Mi` memory for the Barman Cloud controller, preserving
+`250m` CPU and `512Mi` memory for each of cert-manager's controller, cainjector
+and webhook. Every component requests `1Gi` ephemeral storage with a matching
+limit; CPU and memory limits remain unset. The PostgreSQL Barman sidecar remains
+separately configured at `250m` CPU and `512Mi` memory, including its existing
+limits. A controller-only sizing rollout must not apply the ObjectStore or roll
+PostgreSQL.
+
+`OPERATOR_RESOURCE_PROFILE` (or `--operator-resource-profile` for the direct CLI)
+explicitly selects another profile. The frozen `baseline.json` retains `500m`
+CPU and `2Gi` memory for all four operators as an explicit rollback input.
+Profile values make reservations reproducible; they do not establish measured
+peak requirements or realized savings. cert-manager's three component resource
 settings persist in Helm values; Barman's Deployment resources are inserted into
 the pinned upstream manifest before it is applied.
 
@@ -250,7 +257,9 @@ cannot be below requests. A supplied ephemeral-storage limit must equal its
 request. Preserve the baseline file and create a separate
 reviewed profile with the evidence and headroom rationale recorded in Linear.
 Keep that selected profile available for every subsequent infrastructure upgrade;
-omitting the override restores the baseline. Parsing validates structure and
+omitting the override selects the checked-in production profile. Use upgrade
+tooling from a revision containing this profile and the matching defaults; older
+revisions can restore their older allocations. Parsing validates structure and
 quantities; only live admission establishes the cluster's resulting resources.
 
 Do not run the following rollout commands during an active scheduled watch.
@@ -408,6 +417,33 @@ does not replace the required explicit rollback compatibility record.
 
 PostgreSQL starts with one instance and continuous WAL archiving, a five-minute archive timeout, daily backups and 14-day recovery retention. Monitor archival status as well as the scheduled backup object.
 
+Full database backups use LZ4 compression; WAL archives retain gzip compression.
+This reduces compression CPU work for future full backups without increasing
+CPU or memory reservations. Measure backup duration and archive size against
+comparable database sizes; faster compression can produce larger objects and
+does not guarantee a particular speedup. The pinned Barman Cloud 0.15.1 sidecar
+[includes LZ4 support](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/containers/sidecar-requirements.in).
+
+Changing only `ObjectStore.spec.configuration.data.compression` affects the next
+backup, not a backup already running. The plugin reads the ObjectStore when
+starting a backup and caches it for ten seconds; wait at least 15 seconds after
+an authorized configuration update before starting the next backup. This field
+does not change the generated Pod specification, so a PostgreSQL restart is not
+expected. Verify the primary Pod UID and restart count remain unchanged, WAL
+archiving continues, and the next backup command uses `--lz4`. Keep sidecar and
+PostgreSQL CPU/memory settings unchanged for this compression adjustment. See
+the pinned [backup handler](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/backup.go)
+and [cache implementation](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.15.1/internal/cnpgi/instance/internal/client/client.go).
+
+Existing gzip backups remain usable alongside new LZ4 backups. Barman loads
+`backup.info` for backup metadata and automatically detects each archive's
+compression from its filename (`.tar.gz` or `.tar.lz4`), independently of the
+current ObjectStore compression setting. Before accepting a compression change,
+verify isolated recovery of an identified old gzip backup and a completed new
+LZ4 backup, including required WAL replay, schema/data checks and recovery
+cleanup. Record the exact backup IDs and restore provenance in Linear. See the
+pinned [Barman catalog and extraction implementation](https://github.com/EnterpriseDB/barman/blob/release/3.20.1/src/barman/cloud.py).
+
 ```bash
 make backup-check
 make restore-check
@@ -489,7 +525,7 @@ for the separate checkpoint, completeness gate and preservation guarantees.
 
 The holder-fee release also requires the [private fee-authorizer runbook](fee-authorizer.md): separate Workload Identity/KMS IAM, internal TLS, scoped DB role and reviewed classification/cutover. Generated holder deployments remain behind the existing trading activation gate.
 
-### Backup wait budget
+### Backup and restore wait budgets
 
 `make backup-check` and the backup stage of `make restore-check` use a two-hour
 wait budget, configurable with `BACKUP_TIMEOUT_SECONDS` (positive seconds, at most
@@ -497,3 +533,12 @@ wait budget, configurable with `BACKUP_TIMEOUT_SECONDS` (positive seconds, at mo
 cancel the server-side backup: inspect that same Backup's phase before starting
 another. A completed backup and exact-schema isolated restore remain required;
 longer waits do not relax either gate or change backup resources.
+
+The isolated recovery readiness wait defaults to one hour. Configure it with
+`make restore-check RESTORE_TIMEOUT_SECONDS=7200` or the direct operator CLI
+`--restore-timeout-seconds 7200`. Positive integer values from 1 through 86,400
+are accepted; invalid values fail before any backup or resource mutation. This
+budget covers recovery Cluster readiness only; backup waiting retains its
+separate `BACKUP_TIMEOUT_SECONDS=7200` default and cleanup retains its own bounded
+wait. A readiness timeout still runs recovery cleanup and cannot publish a
+verified-restore proof; schema, source UID and cleanup gates remain required.

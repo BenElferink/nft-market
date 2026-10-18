@@ -95,6 +95,22 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.find("ScheduledBackup", "aggro-daily")["spec"]["method"], "plugin")
         self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", json.dumps(self.infra))
 
+    def test_full_backups_use_lz4_without_changing_wal_retention_or_database_resources(self):
+        store = self.find("ObjectStore", "aggro-backups")["spec"]
+        self.assertEqual(store["configuration"]["data"], {"compression": "lz4"})
+        self.assertEqual(store["configuration"]["wal"], {"compression": "gzip"})
+        self.assertEqual(store["retentionPolicy"], "14d")
+        self.assertEqual(store["instanceSidecarConfiguration"]["resources"], {
+            "requests": {"cpu": "250m", "memory": "512Mi"},
+            "limits": {"cpu": "250m", "memory": "512Mi"}})
+        cluster = self.find("Cluster", "aggro-pg")["spec"]
+        self.assertEqual(cluster["instances"], 1)
+        self.assertEqual(cluster["resources"], {
+            "requests": {"cpu": "2", "memory": "8Gi"},
+            "limits": {"cpu": "2", "memory": "8Gi"}})
+        self.assertEqual(cluster["postgresql"]["parameters"]["archive_timeout"], "5min")
+        self.assertEqual(self.find("ScheduledBackup", "aggro-daily")["spec"]["schedule"], "0 0 3 * * *")
+
     def test_network_denies_then_allows_only_explicit_ports(self):
         for ns in ["public", "cardano", "postgres"]:
             deny = self.find("NetworkPolicy", "default-deny", ns)["spec"]

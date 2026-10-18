@@ -499,6 +499,23 @@ class OperatorTests(unittest.TestCase):
             operations.restore_check(self.a)
         self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
+    def test_restore_cli_default_and_boundary_budgets(self):
+        for timeout in [None,1,86400]:
+            args=[] if timeout is None else ['--restore-timeout-seconds',str(timeout)]
+            with self.subTest(timeout=timeout),patch.object(operations,'restore_check') as restore:
+                self.invoke('restore-check',*args)
+            parsed=restore.call_args.args[0]
+            self.assertEqual(parsed.restore_timeout_seconds,3600 if timeout is None else timeout)
+            self.assertEqual(parsed.backup_timeout_seconds,7200)
+
+    def test_restore_cli_rejects_invalid_budget_before_any_subprocess_or_mutation(self):
+        for command in ['restore-check','deploy']:
+            for timeout in ['0','-1','86401','true','1.5','']:
+                with self.subTest(command=command,timeout=timeout),patch.object(operations,'run') as run,patch.object(operations,'apply') as apply,patch.object(operations,'backup_check') as backup,patch.object(operations,'verify_context') as verify,patch.object(operations,'restore_check') as restore,contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises((ValueError,SystemExit)):
+                        self.invoke(command,'--restore-timeout-seconds',timeout)
+                for operation in [run,apply,backup,verify,restore]: operation.assert_not_called()
+
     def test_backup_timeout_is_validated_before_cluster_or_resource_access(self):
         for timeout in [0,-1,86401,True,'7200']:
             with self.subTest(timeout=timeout), patch.object(operations,'verify_context') as verify, patch.object(operations,'apply') as apply:
@@ -748,7 +765,8 @@ class OperatorResourceInstallTests(unittest.TestCase):
         import replay
         import operator_resources
         from test_operator_resources import barman_fixture, live_barman_fixture
-        baseline=operator_resources.load_profile()
+        baseline=operator_resources.load_profile(operator_resources.BASELINE_PATH)
+        production=operator_resources.load_profile()
         reviewed=copy.deepcopy(baseline)
         reviewed['name']='reviewed-profile'
         for i,component in enumerate(operator_resources.COMPONENTS,1):
@@ -757,7 +775,9 @@ class OperatorResourceInstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'reviewed profile.json'
             path.write_text(json.dumps(reviewed))
-            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),([],baseline)]:
+            for args,expected in [(['--operator-resource-profile',str(path)],reviewed),
+                                  (['--operator-resource-profile',str(operator_resources.BASELINE_PATH)],baseline),
+                                  ([],production)]:
                 self.read.return_value=live_barman_fixture(expected)
                 with self.subTest(profile=expected['name']), patch.object(operations,'verify_context'), patch.object(replay,'guard'), patch.object(operations,'client_operator_manifest',return_value=barman_fixture()), patch.object(operations,'run',return_value=result()) as execute:
                     self.invoke('deploy-operators',*args)

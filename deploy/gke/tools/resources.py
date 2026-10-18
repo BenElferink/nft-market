@@ -24,7 +24,7 @@ def infrastructure(a):
     resources += [obj('ServiceAccount','fee-authorizer','cardano',metadata={'name':'fee-authorizer','annotations':{'iam.gke.io/gcp-service-account':f'aggro-fee-authorizer@{project}.iam.gserviceaccount.com'}})]
     resources += [obj('ServiceAccount','migrator','postgres')]
     resources += [obj('ObjectStore','aggro-backups','postgres',api='barmancloud.cnpg.io/v1',spec={
-        'configuration':{'destinationPath':f'gs://{a.backup_bucket}/postgres','googleCredentials':{'gkeEnvironment':True},'wal':{'compression':'gzip'},'data':{'compression':'gzip'}},
+        'configuration':{'destinationPath':f'gs://{a.backup_bucket}/postgres','googleCredentials':{'gkeEnvironment':True},'wal':{'compression':'gzip'},'data':{'compression':'lz4'}},
         'retentionPolicy':'14d','instanceSidecarConfiguration':{'env':[{'name':'GOOGLE_CLOUD_PROJECT','value':project}],'resources':{'requests':{'cpu':'250m','memory':'512Mi'},'limits':{'cpu':'250m','memory':'512Mi'}}}})]
     resources += [obj('Cluster','aggro-pg','postgres',api='postgresql.cnpg.io/v1',spec={
         'instances':1,'imageName':'ghcr.io/cloudnative-pg/postgresql:16.13','enableSuperuserAccess':False,
