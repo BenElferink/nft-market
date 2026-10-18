@@ -297,10 +297,21 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs) VALUES($1,$2,$3::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs)); err != nil {
 				return err
 			}
-			for hash, datum := range t.Datums {
-				if _, err = tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT DO NOTHING`, hash, datum); err != nil {
-					return err
-				}
+		}
+		// A later, otherwise unrelated transaction can reveal a datum used by
+		// an earlier watched output. Keep only preimages referenced by retained
+		// outputs, then wake their pending market repairs with this block commit.
+		for hash, datum := range t.Datums {
+			var inserted string
+			err = tx.QueryRow(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT DO NOTHING RETURNING hash`, hash, datum).Scan(&inserted)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err = wakeMarketDatumJobs(ctx, tx, inserted); err != nil {
+				return err
 			}
 		}
 		units := []string{}

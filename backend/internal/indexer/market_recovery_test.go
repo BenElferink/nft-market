@@ -39,7 +39,7 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 		rows = append(rows, m)
 	}
 	unknown := valid
-	unknown.Index, unknown.Datum, unknown.DatumHash = 4, nil, strings.Repeat("d", 64)
+	unknown.Index, unknown.Datum, unknown.DatumHash = 4, nil, testDatumHash(t, valid.Datum)
 	rows = append(rows, unknown)
 	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/datums/") {
@@ -81,6 +81,9 @@ func TestImmutableMarketPoisonCompletesWithValidSibling(t *testing.T) {
 	// Revealing the datum later repairs the independent retry without reopening
 	// or decrementing the original window's completed items.
 	if _, err := e.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET run_at=now() WHERE finished_at IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Pool.Exec(ctx, `UPDATE datum_lookup_state SET next_remote_at=now()-interval '1 second' WHERE hash=$1`, unknown.DatumHash); err != nil {
 		t.Fatal(err)
 	}
 	e.Provider.HTTP = &http.Client{Transport: checkpointTransport(t, mockUpstreams(func(r *http.Request) (*http.Response, error) {

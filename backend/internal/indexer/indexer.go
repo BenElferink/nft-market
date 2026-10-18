@@ -204,6 +204,21 @@ func (e *Engine) worker(ctx context.Context, name string) {
 		<-done
 		if err != nil {
 			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			var missing *missingDatum
+			var deferred *deferredDatum
+			if name == "market-indexer-item" && (errors.As(err, &missing) || errors.As(err, &deferred)) {
+				var rescheduleErr error
+				if missing != nil {
+					rescheduleErr = e.rescheduleMissingDatum(failureCtx, j, missing)
+				} else {
+					rescheduleErr = e.rescheduleDatum(failureCtx, j, deferred.hash, datumOutageCheck, deferred.cause)
+				}
+				if rescheduleErr == nil {
+					stop()
+					continue
+				}
+				err = errors.Join(err, rescheduleErr)
+			}
 			e.recordFailure(failureCtx, j, err)
 			failure := e.Queue.Fail(failureCtx, j, err)
 			stop()

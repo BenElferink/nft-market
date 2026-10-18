@@ -60,7 +60,7 @@ export type ChainWalletSession = {
 
 /**
  * Indexer + identity surface each Cardano desk must implement before it is
- * added to `LIVE_CHAINS`. Cardano is wired through CIP-30 + Blockfrost today;
+ * added to `LIVE_CHAINS`. Cardano uses CIP-30 wallets and the backend Ogmios/Kupo/Koios providers;
  * Midnight and other layers stay unimplemented until a native connector and indexer exist.
  */
 export type UtxoChainPort = {

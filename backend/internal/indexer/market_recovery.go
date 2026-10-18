@@ -76,7 +76,15 @@ func (e *Engine) enqueueMarketDatum(ctx context.Context, tx pgx.Tx, w Work) erro
 	retry := w
 	retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
 	retry.Epoch = 0
-	if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, 1800); err != nil {
+	var available bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_datums WHERE hash=$1)`, w.Match.DatumHash).Scan(&available); err != nil {
+		return err
+	}
+	delay := 1800
+	if available {
+		delay = 0
+	}
+	if _, err = queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, delay); err != nil {
 		return err
 	}
 	return nil

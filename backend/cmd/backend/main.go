@@ -89,6 +89,22 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(store.Document{"applied": applied})
 	}
 	p := provider.New(c)
+	p.Workload = command
+	p.BlockfrostBudget = func(ctx context.Context) (bool, error) { return db.ReserveBlockfrost(ctx, c.Public.Network) }
+	usageDone := make(chan struct{})
+	defer func() { close(usageDone); p.FlushUsage() }()
+	go func() {
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		for {
+			select {
+			case <-usageDone:
+				return
+			case <-tick.C:
+				p.FlushUsage()
+			}
+		}
+	}()
 	engine := &indexer.Engine{DB: db, Provider: p, Queue: queue.Queue{DB: db}}
 	defer engine.Close()
 	if err = json.Unmarshal(registry.Venues, &engine.Venues); err != nil {

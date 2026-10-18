@@ -28,16 +28,19 @@ import (
 )
 
 type Client struct {
-	Config         config.Config
-	HTTP           *http.Client
-	mu             sync.Mutex
-	verifiedAt     time.Time
-	publicBudget   publicBudget
-	lookupCache    lookupCache
-	handshakeMu    sync.Mutex
-	handshakeAfter time.Time
-	handshakeOnce  sync.Once
-	handshakeGate  chan struct{}
+	Config           config.Config
+	BlockfrostBudget func(context.Context) (bool, error)
+	Workload         string
+	usage            usageSummary
+	HTTP             *http.Client
+	mu               sync.Mutex
+	verifiedAt       time.Time
+	publicBudget     publicBudget
+	lookupCache      lookupCache
+	handshakeMu      sync.Mutex
+	handshakeAfter   time.Time
+	handshakeOnce    sync.Once
+	handshakeGate    chan struct{}
 }
 type HTTPError struct{ Status int }
 
@@ -125,11 +128,31 @@ func (c *Client) request(ctx context.Context, method, endpoint, key string, body
 		if err := c.publicBudget.take(ctx, strings.Contains(endpoint, ".blockfrost.io/")); err != nil {
 			return err
 		}
+		host := strings.ToLower(req.URL.Hostname())
+		paid := host == "cardano-"+c.Config.Public.Network+".blockfrost.io"
+		if host == "blockfrost.io" || strings.HasSuffix(host, ".blockfrost.io") {
+			if !paid || !c.BlockfrostEnabled() {
+				return ErrBlockfrostDisabled
+			}
+			if c.BlockfrostBudget == nil {
+				return ErrBlockfrostBudget
+			}
+			allowed, err := c.BlockfrostBudget(ctx)
+			if err != nil || !allowed {
+				return ErrBlockfrostBudget
+			}
+			// Reservation may have waited on another replica. Expiry is absolute.
+			if !c.BlockfrostEnabled() {
+				return ErrBlockfrostDisabled
+			}
+		}
+		started := time.Now()
 		resp, e := c.HTTP.Do(req)
+		c.recordUsage(req.URL, resp, e, time.Since(started))
 		if e != nil {
 			return safeTransportError(ctx, e)
 		}
-		if resp.StatusCode == 429 && attempt < 4 {
+		if resp.StatusCode == 429 && attempt < 4 && !paid {
 			resp.Body.Close()
 			select {
 			case <-ctx.Done():
@@ -626,6 +649,7 @@ func (c *Client) ByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error
 	return c.UTxOs(ctx, unit[:56]+"."+unit[56:], unit)
 }
 func (c *Client) Datum(ctx context.Context, hash string) (string, error) {
+	hash = strings.ToLower(hash)
 	value, err := c.lookupCache.get(ctx, "datum:"+hash, func() (any, int, error) { value, err := c.datum(ctx, hash); return value, len(value), err })
 	if err != nil {
 		return "", err
@@ -636,38 +660,12 @@ func (c *Client) datum(ctx context.Context, hash string) (string, error) {
 	if !cardano.Hash.MatchString(hash) {
 		return "", errors.New("invalid datum hash")
 	}
-	var d struct {
-		Datum string `json:"datum"`
-	}
-	e := c.Request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/datums/"+hash, c.Config.KupoKey, nil, &d, 200000)
-	if e == nil && cardano.Hex.MatchString(d.Datum) {
-		return d.Datum, nil
-	}
-	var status HTTPError
-	missing := e == nil || (errors.As(e, &status) && status.Status == http.StatusNotFound)
-	if c.Config.BlockfrostKey == "" {
-		if missing {
-			return "", ErrDatumUnavailable
-		}
-		return "", e
-	}
-	var bf struct {
-		CBOR string `json:"cbor"`
-	}
-	if e = c.Blockfrost(ctx, "/scripts/datum/"+hash+"/cbor", &bf); e != nil {
-		if missing && errors.As(e, &status) && status.Status == http.StatusNotFound {
-			return "", ErrDatumUnavailable
-		}
-		return "", e
-	}
-	if !cardano.Hex.MatchString(bf.CBOR) {
-		return "", errors.New("invalid datum response")
-	}
-	return bf.CBOR, nil
+	return c.resolveDatum(ctx, hash)
 }
+
 func (c *Client) Blockfrost(ctx context.Context, path string, out any) error {
-	if c.Config.BlockfrostKey == "" {
-		return errors.New("matching Blockfrost fallback is unavailable")
+	if !c.BlockfrostEnabled() {
+		return ErrBlockfrostDisabled
 	}
 	return c.Request(ctx, "GET", "https://cardano-"+c.Config.Public.Network+".blockfrost.io/api/v0"+path, c.Config.BlockfrostKey, nil, out, 8000000)
 }
