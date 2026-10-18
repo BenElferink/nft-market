@@ -35,7 +35,8 @@ these updates before Vercel, so verify the executed version satisfies the range.
 Keep the repository-root pnpm lockfile, pinned package manager and access to
 workspace source outside `apps/web`; no custom install command is needed. After
 a runtime change, verify a fresh preview's exact source commit, executed Node
-version in build logs (`node --version`), and deployed function runtime metadata.
+version in build logs (the storefront build prints `node --version`), and deployed
+function runtime metadata.
 Changing the project setting affects new deployments; preview verification does
 not rebuild or verify the currently serving production deployment.
 
