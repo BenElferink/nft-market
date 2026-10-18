@@ -499,6 +499,19 @@ class OperatorTests(unittest.TestCase):
             operations.restore_check(self.a)
         self.assertFalse(any(obj['kind']=='ConfigMap' for call in apply.call_args_list for obj in call.args[1]))
 
+    def test_backup_timeout_is_validated_before_cluster_or_resource_access(self):
+        for timeout in [0,-1,86401,True,'7200']:
+            with self.subTest(timeout=timeout), patch.object(operations,'verify_context') as verify, patch.object(operations,'apply') as apply:
+                self.a.backup_timeout_seconds=timeout
+                with self.assertRaisesRegex(ValueError,'BACKUP_TIMEOUT_SECONDS'):
+                    operations.backup_check(self.a)
+                verify.assert_not_called()
+                apply.assert_not_called()
+        self.a.backup_timeout_seconds=17
+        with patch.object(operations,'verify_context'),patch.object(operations,'apply'),patch.object(operations.time,'monotonic',side_effect=[0,18]),self.assertRaisesRegex(ValueError,'17s operator deadline; inspect this Backup'):
+            operations.backup_check(self.a)
+        del self.a.backup_timeout_seconds
+
     def test_backup_phase_completion_failure_and_timeout(self):
         for phases, accepted in [(["running", "completed"], True), (["failed"], False)]:
             with self.subTest(phases=phases), patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations, "value", side_effect=[{"status": {"phase": p}} for p in phases]), patch.object(operations.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
@@ -507,7 +520,7 @@ class OperatorTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         operations.backup_check(self.a)
-        with patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations.time, "monotonic", side_effect=[0, 1201]), self.assertRaises(ValueError):
+        with patch.object(operations, "verify_context"), patch.object(operations, "apply"), patch.object(operations.time, "monotonic", side_effect=[0, 7201]), self.assertRaises(ValueError):
             operations.backup_check(self.a)
 
     def test_restore_binds_recovery_identity_before_creating_cluster_and_records_uid(self):

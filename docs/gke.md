@@ -488,3 +488,12 @@ reuse its rollback record. See [metadata prefix repair](ogmios-history.md#metada
 for the separate checkpoint, completeness gate and preservation guarantees.
 
 The holder-fee release also requires the [private fee-authorizer runbook](fee-authorizer.md): separate Workload Identity/KMS IAM, internal TLS, scoped DB role and reviewed classification/cutover. Generated holder deployments remain behind the existing trading activation gate.
+
+### Backup wait budget
+
+`make backup-check` and the backup stage of `make restore-check` use a two-hour
+wait budget, configurable with `BACKUP_TIMEOUT_SECONDS` (positive seconds, at most
+86,400). The command prints the Backup name before waiting. A timeout does not
+cancel the server-side backup: inspect that same Backup's phase before starting
+another. A completed backup and exact-schema isolated restore remain required;
+longer waits do not relax either gate or change backup resources.

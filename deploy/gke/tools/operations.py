@@ -418,17 +418,21 @@ def schema_compatible(a,record):
 
 
 def backup_check(a):
+    timeout=getattr(a,'backup_timeout_seconds',7200)
+    if not isinstance(timeout,int) or isinstance(timeout,bool) or not 0<timeout<=86400:
+        raise ValueError('BACKUP_TIMEOUT_SECONDS must be a positive integer at most 86400')
     verify_context(a)
     name='operator-backup-'+str(int(time.time()))
     apply(a,[resources.obj('Backup',name,'postgres',api='postgresql.cnpg.io/v1',spec={'cluster':{'name':'aggro-pg'},'method':'plugin','pluginConfiguration':{'name':'barman-cloud.cloudnative-pg.io'}})])
     # The Backup API reports a phase, not a complete condition.
-    deadline=time.monotonic()+1200
+    print(f'Backup started: {name}; {timeout}s deadline',flush=True)
+    deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         phase=value(kc(a,'get','backup',name,'-n','postgres','-o','json')).get('status',{}).get('phase')
         if phase=='completed': print('Backup verified: '+name); return name
         if phase=='failed': raise ValueError('Backup failed; inspect the Backup and plugin events')
         time.sleep(5)
-    raise ValueError('Backup did not finish before the operator deadline')
+    raise ValueError(f'Backup {name} did not finish before the {timeout}s operator deadline; inspect this Backup before starting another')
 
 
 def cleanup_restore(a,name,run_id,created_uid=None):
@@ -666,6 +670,7 @@ def main():
     parser.add_argument('--replay-id',default='')
     parser.add_argument('--replay-slot',default='')
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
+    parser.add_argument('--backup-timeout-seconds',type=int,default=7200)
     for name,default in {'project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     for name in ['project','region','cluster','api_host','storefront_host','media_bucket','backup_bucket']:
