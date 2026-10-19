@@ -1197,50 +1197,48 @@ footer svg {
     auto;
   overflow: hidden;
 }
-.topology-map {
-  position: relative;
-  isolation: isolate;
-  margin: 22px 0 0;
+.topology-groups {
+  display: grid;
+  gap: 22px;
+  margin-top: 22px;
 }
-.topology-edges {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  width: 100%;
-  z-index: -1;
-  overflow: visible;
+.stage-group {
+  padding: 18px;
+  border: 1px solid #376454;
+  border-radius: 9px;
+  background: linear-gradient(120deg, #13302750, #0a151a90);
 }
-.topology-edges > path {
-  fill: none;
-  stroke: #477174;
-  stroke-width: 1;
-  stroke-dasharray: 4 5;
-  opacity: 0.75;
-  vector-effect: non-scaling-stroke;
+.stage-group-fixers {
+  border-color: #80673b;
+  border-top: 3px solid #b99753;
+  background: linear-gradient(120deg, #352a1850, #13191d90);
+}
+.stage-group-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.stage-group-heading h3 {
+  margin: 0 0 6px;
+  color: var(--green);
+  font-size: 15px;
+}
+.stage-group-fixers .stage-group-heading h3 {
+  color: #e7c27b;
+}
+.stage-group-heading p {
+  margin: 0;
+  max-width: 65ch;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
 }
 .stage-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-areas: "history repair catalog" "datum resync market";
-  gap: 50px 28px;
-}
-.stage-history {
-  grid-area: history;
-}
-.stage-repair {
-  grid-area: repair;
-}
-.stage-catalog {
-  grid-area: catalog;
-}
-.stage-market {
-  grid-area: market;
-}
-.stage-datum {
-  grid-area: datum;
-}
-.stage-resync {
-  grid-area: resync;
+  gap: 14px;
 }
 .stage-card {
   position: relative;
@@ -1277,7 +1275,7 @@ footer svg {
   border-radius: 2px;
   box-shadow: 0 0 12px #63e6b54a;
 }
-.stage-number {
+.stage-tag {
   font:
     9px ui-monospace,
     monospace;
@@ -1771,7 +1769,7 @@ footer svg {
     font-size: 23px;
   }
   .stage-grid {
-    gap: 40px 15px;
+    gap: 14px;
   }
   .stage-card {
     padding: 13px;
@@ -1780,7 +1778,7 @@ footer svg {
   .stage-title {
     font-size: 12px;
   }
-  .stage-number {
+  .stage-tag {
     font-size: 8px;
   }
   .stage-card > .badge {
@@ -1862,9 +1860,6 @@ footer svg {
   .node-metrics.compact > div:last-child {
     grid-column: 1/-1;
   }
-  .topology-edges {
-    opacity: 0.5;
-  }
 }
 @media (max-width: 700px) {
   .sidebar nav .nav-primary + .nav-secondary {
@@ -1915,18 +1910,20 @@ footer svg {
   .topology-panel {
     padding: 13px;
   }
+  .stage-group {
+    padding: 12px;
+  }
+  .stage-group-heading {
+    flex-direction: column;
+  }
   .stage-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "history repair" "catalog market" "datum resync";
+    grid-template-columns: 1fr;
     gap: 12px;
   }
   .stage-card {
     min-height: 155px;
     padding: 12px;
     gap: 8px 6px;
-  }
-  .topology-edges {
-    display: none;
   }
   .stage-title {
     font-size: 11px;

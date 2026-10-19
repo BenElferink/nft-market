@@ -291,6 +291,39 @@ afterEach(() => {
 });
 
 describe("pipeline-first navigation", () => {
+  it("separates normal indexing from fixers while preserving branch selection and dependencies", async () => {
+    wrap(<Screen name="indexers" />, "/indexers");
+    const indexing = await screen.findByRole("region", {
+      name: "Indexing pipeline",
+    });
+    const fixers = screen.getByRole("region", { name: "Fixers" });
+    for (const name of ["History", "Catalog", "Market"]) {
+      expect(
+        within(indexing).getByRole("button", { name: `Open ${name} branch` }),
+      ).toBeInTheDocument();
+      expect(
+        within(fixers).queryByRole("button", { name: `Open ${name} branch` }),
+      ).not.toBeInTheDocument();
+    }
+    for (const name of ["Repair", "Datum", "Resync"]) {
+      expect(
+        within(fixers).getByRole("button", { name: `Open ${name} branch` }),
+      ).toBeInTheDocument();
+      expect(
+        within(indexing).queryByRole("button", { name: `Open ${name} branch` }),
+      ).not.toBeInTheDocument();
+    }
+    fireEvent.click(
+      within(fixers).getByRole("button", { name: "Open Repair branch" }),
+    );
+    expect(screen.getByLabelText("Current URL")).toHaveTextContent(
+      "stage=stage%3Arepair",
+    );
+    expect(
+      screen.getByText("Datum dependencies", { exact: false }),
+    ).toBeVisible();
+  });
+
   it.each(["/", "/overview"])(
     "redirects %s to Pipeline and preserves query state",
     async (path) => {

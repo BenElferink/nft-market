@@ -20,22 +20,22 @@ import { chartPoints, History } from "./history";
 import { useInspector } from "./useInspector";
 
 type Node = components["schemas"]["PipelineNode"];
-const stageOrder = [
-  "history",
-  "repair",
-  "catalog",
-  "market",
-  "datum",
-  "resync",
+const stageGroups = [
+  {
+    id: "indexing",
+    title: "Indexing pipeline",
+    description:
+      "Ledger slots and discovery → catalog shards, policies and in-policy scans.",
+    stages: ["history", "catalog", "market"],
+  },
+  {
+    id: "fixers",
+    title: "Fixers",
+    description:
+      "Repair missing data and replay targeted work independently of normal indexing.",
+    stages: ["repair", "datum", "resync"],
+  },
 ];
-const positions: Record<string, [number, number]> = {
-  history: [150, 72],
-  repair: [450, 72],
-  catalog: [750, 72],
-  market: [750, 235],
-  datum: [150, 235],
-  resync: [450, 235],
-};
 function nodes(value: unknown): Node[] {
   return Array.isArray(value)
     ? value.filter((item): item is Node => {
@@ -331,7 +331,7 @@ export function Pipeline({
       <Panel
         title="The pipeline"
         extra={
-          <span className="chip">Six work domains · explicit dependencies</span>
+          <span className="chip">Normal indexing + independent fixers</span>
         }
         className="topology-panel"
       >
@@ -344,78 +344,62 @@ export function Pipeline({
           </Notice>
         ) : (
           <>
-            <div className="topology-map">
-              <svg
-                className="topology-edges"
-                viewBox="0 0 900 310"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <marker
-                    id="pipeline-arrow"
-                    markerWidth="6"
-                    markerHeight="6"
-                    refX="5"
-                    refY="3"
-                    orient="auto"
-                  >
-                    <path d="M0 0 L6 3 L0 6" fill="#699fa5" />
-                  </marker>
-                </defs>
-                {rows(topology.edges).map((edge, index) => {
-                  const from = String(edge.from).replace("stage:", "");
-                  const to = String(edge.to).replace("stage:", "");
-                  const a = Object.hasOwn(positions, from)
-                    ? positions[from]
-                    : undefined;
-                  const b = Object.hasOwn(positions, to)
-                    ? positions[to]
-                    : undefined;
-                  if (!a || !b) return null;
-                  return (
-                    <path
-                      key={index}
-                      d={`M ${a[0]} ${a[1]} C ${a[0]} ${(a[1] + b[1]) / 2 + 65}, ${b[0]} ${(a[1] + b[1]) / 2 + 65}, ${b[0]} ${b[1]}`}
-                      markerEnd="url(#pipeline-arrow)"
-                    />
-                  );
-                })}
-              </svg>
-              <div className="stage-grid">
-                {stageOrder.map((key, index) => {
-                  const node = stages.find(
-                    (item) => item.id === `stage:${key}`,
-                  );
-                  return (
-                    <button
-                      key={key}
-                      className={`stage-card stage-${key} ${node?.id === stageId ? "selected" : ""}`}
-                      disabled={!node}
-                      aria-label={`Open ${node?.label ?? label(key)} branch`}
-                      aria-pressed={node?.id === stageId}
-                      onClick={() => node && chooseStage(node.id)}
-                    >
-                      <span className="stage-number">0{index + 1}</span>
-                      <span className="stage-title">
-                        {node?.label ?? label(key)}
-                      </span>
-                      <Badge status={node?.state} />
-                      <MetricPairs
-                        metrics={node?.metrics}
-                        compact
-                        stage={key}
-                      />
-                      <StateBar metrics={node?.metrics} />
-                      <span className="stage-corner">
-                        <ArrowDownRight size={15} aria-hidden="true" />
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="topology-groups">
+              {stageGroups.map((group) => (
+                <section
+                  key={group.id}
+                  className={`stage-group stage-group-${group.id}`}
+                  aria-labelledby={`${group.id}-heading`}
+                >
+                  <header className="stage-group-heading">
+                    <div>
+                      <h3 id={`${group.id}-heading`}>{group.title}</h3>
+                      <p>{group.description}</p>
+                    </div>
+                    <span className="chip">
+                      {group.id === "indexing"
+                        ? "Primary flow"
+                        : "Recovery paths"}
+                    </span>
+                  </header>
+                  <div className="stage-grid">
+                    {group.stages.map((key) => {
+                      const node = stages.find(
+                        (item) => item.id === `stage:${key}`,
+                      );
+                      return (
+                        <button
+                          key={key}
+                          className={`stage-card ${node?.id === stageId ? "selected" : ""}`}
+                          disabled={!node}
+                          aria-label={`Open ${node?.label ?? label(key)} branch`}
+                          aria-pressed={node?.id === stageId}
+                          onClick={() => node && chooseStage(node.id)}
+                        >
+                          <span className="stage-tag">
+                            {group.id === "indexing" ? "FLOW" : "FIX"}
+                          </span>
+                          <span className="stage-title">
+                            {node?.label ?? label(key)}
+                          </span>
+                          <Badge status={node?.state} />
+                          <MetricPairs
+                            metrics={node?.metrics}
+                            compact
+                            stage={key}
+                          />
+                          <StateBar metrics={node?.metrics} />
+                          <span className="stage-corner">
+                            <ArrowDownRight size={15} aria-hidden="true" />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
-            <details className="dependency-list">
+            <details className="dependency-list" open>
               <summary>
                 <Network size={12} aria-hidden="true" /> Read dependency edges (
                 {rows(topology.edges).length})

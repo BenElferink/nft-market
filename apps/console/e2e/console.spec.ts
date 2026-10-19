@@ -30,6 +30,22 @@ for (const width of [320, 768, 1440])
         page.getByRole("heading", { name: title, exact: true }),
       ).toBeVisible();
       await expect(page.getByText("Loading source evidence…")).toHaveCount(0);
+      if (link === "Pipeline") {
+        const indexing = page.getByRole("region", {
+          name: "Indexing pipeline",
+        });
+        const fixers = page.getByRole("region", { name: "Fixers" });
+        await expect(
+          indexing.getByRole("button", { name: /^Open .* branch$/ }),
+        ).toHaveCount(3);
+        await expect(
+          fixers.getByRole("button", { name: /^Open .* branch$/ }),
+        ).toHaveCount(3);
+        const primaryBox = await indexing.boundingBox();
+        const fixerBox = await fixers.boundingBox();
+        expect(primaryBox).not.toBeNull();
+        expect(fixerBox!.y).toBeGreaterThan(primaryBox!.y + primaryBox!.height);
+      }
       await expect
         .poll(() =>
           page.evaluate(

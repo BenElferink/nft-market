@@ -204,7 +204,10 @@ Infrastructure and Sources are secondary. Kubernetes workload/node/container
 resources, topology and warnings are consolidated on Infrastructure. Database
 retains relevant PVC and backup evidence through scoped observations.
 
-The stage map distinguishes history acceptance from verified coverage, metadata
+The stage map visually separates normal indexing (ledger history, catalog projection
+and market discovery) from fixers (metadata repair, datum repair and policy resync),
+while retaining their dependency links and shared drill-down behavior. It
+distinguishes history acceptance from verified coverage, metadata
 repair, catalog shards/policies/assets, market venues/created-spent streams,
 datum dependencies and resync work. Hierarchy children are loaded in keyset pages
 of at most 100 records; opaque node IDs are UI handles, never authority. Parent
