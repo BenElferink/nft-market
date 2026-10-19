@@ -168,7 +168,10 @@ the two fixed diagnostic functions, and removes schema CREATE and public/web
 EXECUTE privileges. The runtime roles never inherit the diagnostic role or broad
 statistics access. Ordinary migrations need no CREATEROLE, console credentials,
 or diagnostic-owner membership; before operator binding the basic database view
-remains available with an explicit capability gap.
+remains available with an explicit capability gap. Function execution grants are
+reconciled by the operator binding, while ordinary grant reconciliation handles
+only the safe relation views. This keeps repeated migrations usable after the
+diagnostic functions change owner.
 `deploy-console` requires the exact recorded migration set/checksums before
 rolling the web and collector. Public API/indexer images also need compatibility
 with an expanded schema before a later ordinary deployment; publish a matching

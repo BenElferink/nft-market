@@ -245,18 +245,16 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION console_observe.database_activity() FROM PUBLIC;
 
--- The web reads only persisted samples. Collector EXECUTE is harmless until the
--- privileged owner binding makes the fixed SECURITY DEFINER projections usable.
+-- Ordinary migration-owner reconciliation owns only safe relation-view grants.
+-- Diagnostic function ownership and ACLs belong exclusively to the explicit
+-- privileged operator binding, including every replay after ownership transfer.
 CREATE FUNCTION console_observe.reconcile_diagnostic_grants() RETURNS void
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$ BEGIN
- REVOKE ALL ON FUNCTION console_observe.database_diagnostics(),console_observe.database_activity() FROM PUBLIC;
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='aggro_console_web') THEN
   GRANT SELECT ON console_observe.database_tables,console_observe.database_indexes TO aggro_console_web;
-  REVOKE ALL ON FUNCTION console_observe.database_diagnostics(),console_observe.database_activity() FROM aggro_console_web;
  END IF;
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='aggro_console_collector') THEN
   GRANT SELECT ON console_observe.database_tables,console_observe.database_indexes TO aggro_console_collector;
-  GRANT EXECUTE ON FUNCTION console_observe.database_diagnostics(),console_observe.database_activity() TO aggro_console_collector;
  END IF;
 END $$;
 REVOKE ALL ON FUNCTION console_observe.reconcile_diagnostic_grants() FROM PUBLIC;

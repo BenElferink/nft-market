@@ -387,3 +387,101 @@ func TestDiagnosticOwnerMustBeNonLoginAndInheritStatistics(t *testing.T) {
 	}
 	diagnosticDenied(t, collector, `SELECT console_observe.database_activity()`)
 }
+
+// The migrator is deliberately not a member of the diagnostic owner or builtin
+// statistics role. Real ownership transfer must not break later grant replay.
+func TestDiagnosticOrdinaryOwnerGrantReplayAfterBinding(t *testing.T) {
+	admin := adminIntegrationDB(t)
+	ctx := context.Background()
+	const role = "aggro_qa_diagnostic_owner"
+	if _, err := admin.Pool.Exec(ctx, `CREATE ROLE aggro_qa_diagnostic_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'diagnostic_owner_fixture_only'`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, err := admin.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE;DROP SCHEMA IF EXISTS console_observe CASCADE;DROP SCHEMA public CASCADE;CREATE SCHEMA public;REVOKE CREATE ON DATABASE aggro_go_ci FROM aggro_qa_diagnostic_owner;DROP ROLE aggro_qa_diagnostic_owner`)
+		if err != nil {
+			t.Error("ordinary-owner fixture cleanup", err)
+		}
+	})
+	if _, err := admin.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE;DROP SCHEMA IF EXISTS console_observe CASCADE;DROP SCHEMA public CASCADE;CREATE SCHEMA public AUTHORIZATION aggro_qa_diagnostic_owner;GRANT CREATE ON DATABASE aggro_go_ci TO aggro_qa_diagnostic_owner`); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(role, "diagnostic_owner_fixture_only")
+	t.Setenv("DATABASE_URL", u.String())
+	owner, err := store.Open(ctx, config.Config{DatabaseURL: u.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if _, err = owner.Migrate(ctx); err != nil {
+		t.Fatal("ordinary-role migration before binding", err)
+	}
+	collector := diagnosticRoleDB(t, admin, "aggro_console_collector")
+	web := diagnosticRoleDB(t, admin, "aggro_console_web")
+	assertBoundary := func() {
+		t.Helper()
+		var superuser, createRole, ownerMember, statsMember bool
+		if err := owner.Pool.QueryRow(ctx, `SELECT r.rolsuper,r.rolcreaterole,pg_has_role(current_user,'aggro_console_diagnostics','MEMBER'),pg_has_role(current_user,'pg_read_all_stats','MEMBER') FROM pg_roles r WHERE rolname=current_user`).Scan(&superuser, &createRole, &ownerMember, &statsMember); err != nil || superuser || createRole || ownerMember || statsMember {
+			t.Fatal("ordinary migrator gained diagnostic authority", superuser, createRole, ownerMember, statsMember, err)
+		}
+		for _, runtime := range []string{"aggro_console_web", "aggro_console_collector"} {
+			var member bool
+			if err := admin.Pool.QueryRow(ctx, `SELECT pg_has_role($1,'aggro_console_diagnostics','MEMBER') OR pg_has_role($1,'pg_read_all_stats','MEMBER')`, runtime).Scan(&member); err != nil || member {
+				t.Fatal("runtime inherited diagnostic authority", runtime, member, err)
+			}
+		}
+		diagnosticDenied(t, web, `SELECT console_observe.database_diagnostics()`)
+		diagnosticDenied(t, web, `SELECT console_observe.database_activity()`)
+	}
+	ordinaryGrants := func() {
+		t.Helper()
+		if err := Run(ctx, "console-grants"); err != nil {
+			t.Fatal("ordinary console-grants entrypoint after ownership transfer", err)
+		}
+		var authGrant, viewGrant bool
+		if err := web.Pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,'console_auth.sessions','INSERT'),has_table_privilege(current_user,'console_observe.database_indexes','SELECT')`).Scan(&authGrant, &viewGrant); err != nil || !authGrant || !viewGrant {
+			t.Fatal("console-grants did not replay both auth and observation grants", authGrant, viewGrant, err)
+		}
+		assertBoundary()
+	}
+	assertBoundary()
+	diagnosticDenied(t, collector, `SELECT console_observe.database_activity()`)
+	bindDiagnosticTestFunctions(t, admin)
+	// Removing one grant from each schema proves the real command invokes both
+	// reconciliation entrypoints, rather than merely succeeding as a no-op.
+	if _, err = owner.Pool.Exec(ctx, `REVOKE INSERT ON console_auth.sessions FROM aggro_console_web;REVOKE SELECT ON console_observe.database_indexes FROM aggro_console_web`); err != nil {
+		t.Fatal(err)
+	}
+	ordinaryGrants()
+	ordinaryGrants()
+	bindDiagnosticTestFunctions(t, admin)
+	bindDiagnosticTestFunctions(t, admin)
+	assertBoundary()
+	diagnosticDenied(t, owner, `ALTER FUNCTION console_observe.database_activity() OWNER TO CURRENT_USER`)
+	// A missing late EXECUTE grant must stay missing after ordinary reconciliation;
+	// only the explicit operator step is allowed to restore this function ACL.
+	if _, err = admin.Pool.Exec(ctx, `REVOKE EXECUTE ON FUNCTION console_observe.database_diagnostics(),console_observe.database_activity() FROM aggro_console_collector`); err != nil {
+		t.Fatal(err)
+	}
+	ordinaryGrants()
+	diagnosticDenied(t, collector, `SELECT console_observe.database_diagnostics()`)
+	diagnosticDenied(t, collector, `SELECT console_observe.database_activity()`)
+	var canReadViews bool
+	if err = collector.Pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,'console_observe.database_tables','SELECT') AND has_table_privilege(current_user,'console_observe.database_indexes','SELECT')`).Scan(&canReadViews); err != nil || !canReadViews {
+		t.Fatal("ordinary safe view grants missing", canReadViews, err)
+	}
+	bindDiagnosticTestFunctions(t, admin)
+	bindDiagnosticTestFunctions(t, admin)
+	data, err := collectDatabase(ctx, collector)
+	if err != nil || diagnosticObject(t, data, "capabilities")["status"] != "ok" {
+		t.Fatal("operator binding did not restore privileged database diagnostics", err)
+	}
+	if _, err = collectDatabaseActivity(ctx, collector); err != nil {
+		t.Fatal("operator binding did not restore activity", err)
+	}
+	assertBoundary()
+}
