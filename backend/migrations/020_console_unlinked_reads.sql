@@ -1,11 +1,5 @@
--- Operators prebuild this ordered safe-stage index concurrently before applying
--- the migration to populated databases. Earlier applied migrations stay immutable.
-CREATE INDEX IF NOT EXISTS console_jobs_stage_key ON public.indexer_jobs ((CASE WHEN (CASE WHEN payload->>'kind' IN ('chain-start','chain-discover','chain-metadata-repair','policy-window','sync-asset','market-start','market-window','scan-output','spend-tx','sync-market-policy') THEN payload->>'kind' ELSE 'other' END)='chain-discover' THEN 'history' WHEN (CASE WHEN payload->>'kind' IN ('chain-start','chain-discover','chain-metadata-repair','policy-window','sync-asset','market-start','market-window','scan-output','spend-tx','sync-market-policy') THEN payload->>'kind' ELSE 'other' END)='chain-metadata-repair' THEN 'repair' WHEN queue LIKE 'market-%' THEN 'market' ELSE 'catalog' END),(id::text));
-DO $$ BEGIN
- IF EXISTS(SELECT FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='console_jobs_stage_key' AND (NOT i.indisvalid OR NOT i.indisready)) THEN
-  RAISE EXCEPTION 'Console unlinked stage index must be valid and ready';
- END IF;
-END $$;
+-- Keep unlinked identity reads lean and kind-specific so existing ordered
+-- identity indexes survive pagination without changing operational data.
 -- Structural complements of the existing parent precedence expose safe identity
 -- and state only. Legacy work remains observable even without a valid parent.
 -- Keep kind projections separate so their ordered index paths survive paging.
