@@ -331,7 +331,8 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 			next := base64.RawURLEncoding.EncodeToString(raw)
 			out.NextCursor = &next
 		}
-		return nil
+		rows.Close()
+		return enrichPipelinePolicies(ctx, tx, out.Items)
 	})
 	return out, err
 }
@@ -374,7 +375,16 @@ func ReadPipelineDetail(ctx context.Context, db *store.DB, rawID string) (Pipeli
 			return ErrPipelineNotFound
 		}
 		result, _, e = readPipelineNode(rows)
-		return e
+		if e != nil {
+			return e
+		}
+		rows.Close()
+		nodes := []PipelineNode{result}
+		if e = enrichPipelinePolicies(ctx, tx, nodes); e != nil {
+			return e
+		}
+		result = nodes[0]
+		return nil
 	})
 	return result, err
 }

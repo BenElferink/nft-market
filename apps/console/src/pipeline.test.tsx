@@ -291,6 +291,35 @@ afterEach(() => {
 });
 
 describe("pipeline-first navigation", () => {
+  it.each([
+    { count: 1234, expected: "1,234", completeness: "partial", context: "Partial catalog" },
+    { count: 0, expected: "0", completeness: "complete", context: "Catalog caught up" },
+    { count: null, expected: "Unknown", completeness: "unknown", context: "Catalog coverage is unknown" },
+  ])("exposes policy assets in the row and inspector ($completeness)", async ({ count, expected, completeness, context }) => {
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const url = new URL(input, "http://console.test");
+      const enriched = {
+        ...policy,
+        metrics: { cursorSlot: 99, assetUnits: count, assetIdentities: count, nftUnits: 0 },
+        details: { countsSource: "storedCatalog", countsCompleteness: completeness },
+      };
+      if (url.pathname === "/api/v1/pipeline/node" && url.searchParams.get("id") === policy.id)
+        return Promise.resolve(json(enriched));
+      if (url.pathname === "/api/v1/pipeline/children" && url.searchParams.get("parent") === shard.id)
+        return Promise.resolve(json({ items: [enriched], nextCursor: null }));
+      return fetcher(input);
+    }));
+    wrap(<Screen name="indexers" />, `/indexers?stage=stage%3Acatalog&node=${policy.id}&open=stage%3Acatalog&open=${shard.id}`);
+    const inspector = await screen.findByRole("complementary", { name: "Pipeline node inspector" });
+    const assets = await within(inspector).findByRole("region", { name: "Policy assets" });
+    expect(within(assets).getByText("Catalog assets").nextElementSibling).toHaveTextContent(expected);
+    expect(within(assets).getByText("NFT assets").nextElementSibling).toHaveTextContent("0");
+    expect(assets).toHaveTextContent(context);
+    expect(assets).toHaveTextContent("not total chain supply");
+    const row = (await screen.findByRole("button", { name: "Policy Collector policy" })).closest(".tree-row")!;
+    expect(within(row as HTMLElement).getByText("catalog assets").parentElement).toHaveTextContent(`${expected} catalog assets`);
+    expect(within(row as HTMLElement).getByText("cursor slot").parentElement).toHaveTextContent("99 cursor slot");
+  });
   it("separates normal indexing from fixers while preserving branch selection and dependencies", async () => {
     wrap(<Screen name="indexers" />, "/indexers");
     const indexing = await screen.findByRole("region", {
@@ -319,6 +348,9 @@ describe("pipeline-first navigation", () => {
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
       "stage=stage%3Arepair",
     );
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Repair / work hierarchy" })).toHaveFocus());
+    expect(screen.getByRole("list", { name: "Hierarchy levels" })).toHaveTextContent("Repair cursorRepair jobs");
+    fireEvent.click(screen.getByText("Read dependency edges (", { exact: false }));
     expect(
       screen.getByText("Datum dependencies", { exact: false }),
     ).toBeVisible();
@@ -334,9 +366,8 @@ describe("pipeline-first navigation", () => {
       expect(screen.getByLabelText("Current URL")).toHaveTextContent(
         `/indexers?stage=stage%3Acatalog&node=${job.id}`,
       );
-      expect(
-        screen.getByRole("navigation", { name: "Console sections" }),
-      ).toHaveTextContent("PipelineDatabaseFailuresInfrastructureSources");
+      const navigation = screen.getByRole("navigation", { name: "Console sections" });
+      expect(within(navigation).getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(["Pipeline", "Database", "Failures", "Infrastructure", "Sources"]);
       expect(
         screen.queryByRole("link", { name: "Overview" }),
       ).not.toBeInTheDocument();

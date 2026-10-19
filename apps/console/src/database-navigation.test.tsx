@@ -1,0 +1,61 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router";
+import { DatabaseWorkspace } from "./DatabaseWorkspace";
+
+vi.mock("./history", () => ({ History: () => null }));
+vi.mock("./api", () => ({ get: vi.fn(async () => ({})) }));
+
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{location.search}</output>;
+}
+function workspace(data: Record<string, unknown> = {}) {
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={["/database?q=keep&selected=relation"]}>
+        <DatabaseWorkspace observation={{ data }} filter="" />
+        <Location />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("database destinations", () => {
+  it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s and preserves URL context", async (destination) => {
+    workspace();
+    fireEvent.click(screen.getByRole("button", { name: `Open ${destination}` }));
+    expect(screen.getByRole("tab", { name: destination })).toHaveAttribute("aria-selected", "true");
+    const params = new URLSearchParams(screen.getByTestId("location").textContent ?? "");
+    expect(params.get("tab")).toBe(destination.toLowerCase());
+    expect(params.get("q")).toBe("keep");
+    expect(params.get("selected")).toBe("relation");
+    await waitFor(() => expect(screen.getByRole("tab", { name: destination })).toHaveFocus());
+  });
+
+  it("preserves zeroes and unavailable evidence in destination metrics", () => {
+    workspace({ connections: 0, logicalBytes: null, maintenance: { status: "unavailable", databaseXidAge: 42 }, durability: { archiver: { failedCount: 0 } } });
+    expect(within(screen.getByRole("button", { name: "Open Activity" })).getByText("0")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Open Storage" })).getByText("Unknown")).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Open Maintenance" })).getByText("Unknown")).toBeInTheDocument();
+    const durability = within(screen.getByRole("button", { name: "Open Durability" }));
+    expect(durability.getByText("0")).toBeInTheDocument();
+    expect(durability.getByText("Archive failures since statistics reset")).toBeInTheDocument();
+  });
+
+  it("retains named tabs and keyboard navigation with purpose labels", () => {
+    workspace();
+    const overview = screen.getByRole("tab", { name: "Overview" });
+    overview.focus();
+    fireEvent.keyDown(overview, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Activity" }), { key: "End" });
+    expect(screen.getByRole("tab", { name: "Durability" })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Durability" }), { key: "Home" });
+    expect(overview).toHaveFocus();
+    expect(overview).toHaveAttribute("aria-selected", "true");
+    expect(within(screen.getByRole("tab", { name: "Storage" })).getByText("Tables, indexes & volumes")).toBeInTheDocument();
+  });
+});
