@@ -15,7 +15,7 @@ import (
 )
 
 var ErrInvalidObservationRequest = errors.New("invalid observation request")
-var sectionIntervals = map[string]int{"pipeline": 15, "kubernetes": 30, "database": 60, "exporter": 60, "backups": 60}
+var sectionIntervals = map[string]int{"pipeline": 15, "kubernetes": 30, "database": 60, "databaseActivity": 15, "exporter": 60, "backups": 60}
 
 func sectionName(section string) string {
 	switch section {
@@ -90,10 +90,13 @@ func ReadHistory(ctx context.Context, db *store.DB, span, entity string) (Histor
 	return out, rows.Err()
 }
 func ReadDetail(ctx context.Context, db *store.DB, kind, cursor, entity string, limit int) (DetailPage, error) {
+	if kind == "sessions" || kind == "locks" {
+		return readDatabaseSampleDetail(ctx, db, kind, cursor, entity, limit)
+	}
 	if kind == "workloads" {
 		return readWorkloadDetail(ctx, db, cursor, entity, limit)
 	}
-	views := map[string]string{"failures": "failures", "windows": "windows", "policies": "policies", "venues": "venues", "resync": "resync", "tables": "database_tables"}
+	views := map[string]string{"failures": "failures", "windows": "windows", "policies": "policies", "venues": "venues", "resync": "resync", "tables": "database_tables", "indexes": "database_indexes"}
 	view, ok := views[kind]
 	if !ok || limit < 1 || limit > 100 || len(cursor) > 2048 || len(entity) > 512 {
 		return DetailPage{}, ErrInvalidObservationRequest
@@ -115,6 +118,8 @@ func ReadDetail(ctx context.Context, db *store.DB, kind, cursor, entity string, 
 	predicate := ""
 	if entity != "" {
 		switch kind {
+		case "tables", "indexes":
+			predicate = " AND key=$3"
 		case "policies":
 			predicate = " AND policy_id=$3"
 		case "venues":

@@ -1113,7 +1113,7 @@ class ConsoleOperatorTests(unittest.TestCase):
 
     def test_console_migrate_reconciles_late_roles_with_migrator_job(self):
         a=self.console_args();a.command='console-migrate';a.console_image=a.registry+'/admin-console@sha256:'+'a'*64
-        with patch.object(operations,'console_image_reference',return_value={}),patch.object(operations,'verify_context'),patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result('2')),patch.object(operations,'migrate') as migrate,patch.object(operations,'apply') as apply,patch.object(operations,'wait_job') as wait:
+        with patch.object(operations,'console_image_reference',return_value={}),patch.object(operations,'verify_context'),patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result('2')),patch.object(operations,'migrate') as migrate,patch.object(operations,'apply') as apply,patch.object(operations,'wait_job') as wait,patch.object(operations,'console_diagnostic_binding') as binding:
             operations.console_execute(a)
         migrate.assert_called_once_with(a)
         job=apply.call_args.args[1][0];pod=job['spec']['template']['spec']
@@ -1123,7 +1123,25 @@ class ConsoleOperatorTests(unittest.TestCase):
         self.assertEqual(pod['containers'][0]['image'],a.console_image)
         self.assertIn({'secretRef':{'name':'backend-migrator'}},pod['containers'][0]['envFrom'])
         wait.assert_called_once()
+        binding.assert_called_once_with(a)
 
+    def test_console_diagnostic_binding_is_fixed_operator_sql(self):
+        a=self.console_args()
+        with patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result()) as run:
+            operations.console_diagnostic_binding(a)
+        argv=run.call_args.args[0]
+        self.assertIn('primary',argv)
+        self.assertIn('postgres',argv)
+        self.assertNotIn('-c',argv[argv.index('psql'):])
+        self.assertIn('ON_ERROR_STOP=1',argv)
+        sql=run.call_args.kwargs['data']
+        self.assertEqual(sql,(operations.ROOT/'deploy/gke/console-diagnostics.sql').read_text())
+        self.assertIn('NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE',sql)
+        self.assertIn('REVOKE CREATE ON SCHEMA',sql)
+        self.assertIn('FROM PUBLIC,aggro_console_web',sql)
+        with patch.object(operations,'value',return_value={'items':[]}),patch.object(operations,'run') as run,self.assertRaises(ValueError):
+            operations.console_diagnostic_binding(a)
+        run.assert_not_called()
 
     def test_console_secret_rejects_non_https_port_before_mutation(self):
         env=self.secret_env() | {'CONSOLE_PASSWORD_HASH':'$argon2id$v=19$literal','DB_CONSOLE_WEB_PASSWORD':'web'*12,'DB_CONSOLE_COLLECTOR_PASSWORD':'collector'*6}

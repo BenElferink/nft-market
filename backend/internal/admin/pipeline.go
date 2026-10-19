@@ -1,0 +1,431 @@
+package admin
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/jackc/pgx/v5"
+)
+
+// Pipeline IDs are opaque UI handles, not authority. Every request is resolved
+// through the same bounded safe views as the owner console's stored snapshots.
+type PipelineRelation struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+}
+type PipelineNode struct {
+	ID          string              `json:"id"`
+	Kind        string              `json:"kind"`
+	Label       string              `json:"label"`
+	State       string              `json:"state"`
+	HasChildren bool                `json:"hasChildren"`
+	Metrics     map[string]*float64 `json:"metrics"`
+	Relations   []PipelineRelation  `json:"relations"`
+	Details     map[string]any      `json:"details"`
+}
+type PipelinePage struct {
+	Items      []PipelineNode `json:"items"`
+	NextCursor *string        `json:"nextCursor"`
+}
+type PipelineEdge struct {
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Label string `json:"label"`
+}
+type PipelineTopology struct {
+	Stages []PipelineNode `json:"stages"`
+	Edges  []PipelineEdge `json:"edges"`
+}
+type pipelineIdentity struct {
+	Kind string `json:"k"`
+	Key  string `json:"v"`
+	Aux  string `json:"a"`
+}
+type pipelineCursor struct {
+	Parent string           `json:"p"`
+	State  string           `json:"s"`
+	After  pipelineIdentity `json:"after"`
+}
+
+var ErrPipelineNotFound = pgx.ErrNoRows
+var pipelineHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var pipelinePolicy = regexp.MustCompile(`^[0-9a-f]{56}$`)
+var pipelineUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var pipelineAddress = regexp.MustCompile(`^addr(_test)?1[0-9a-z]{20,200}$`)
+var pipelineStages = []string{"history", "repair", "catalog", "market", "datum", "resync"}
+var pipelineStates = map[string]bool{"": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "complete": true, "retryable": true, "parked": true, "resolved": true, "waiting": true, "outage": true, "idle": true, "active": true, "incomplete": true, "scanning": true, "projecting": true, "unknown": true, "unlinked": true, "superseded": true, "observed": true, "pending": true}
+
+func validPipelineIdentity(id pipelineIdentity) bool {
+	if len(id.Key) > 512 || len(id.Aux) > 512 || strings.ContainsAny(id.Key+id.Aux, "\x00\r\n") {
+		return false
+	}
+	switch id.Kind {
+	case "stage":
+		for _, stage := range pipelineStages {
+			if id.Key == stage && id.Aux == "" {
+				return true
+			}
+		}
+		return false
+	case "history", "repair":
+		return id.Key == "cardano" && id.Aux == ""
+	case "shard":
+		n, e := strconv.Atoi(id.Key)
+		return e == nil && n >= 0 && n <= 3 && strconv.Itoa(n) == id.Key && id.Aux == ""
+	case "policy":
+		return pipelinePolicy.MatchString(id.Key) && id.Aux == ""
+	case "venue":
+		return pipelineAddress.MatchString(id.Key) && id.Aux == ""
+	case "resync":
+		return pipelinePolicy.MatchString(id.Key) && pipelineAddress.MatchString(id.Aux)
+	case "stream":
+		if !pipelineAddress.MatchString(id.Key) {
+			return false
+		}
+		parts := strings.Split(id.Aux, ":")
+		return (len(parts) == 1 || (len(parts) == 2 && pipelinePolicy.MatchString(parts[1]))) && (parts[0] == "created" || parts[0] == "spent")
+	case "job":
+		return pipelineUUID.MatchString(id.Key) && id.Aux == ""
+	case "datum":
+		return pipelineHash.MatchString(id.Key) && id.Aux == ""
+	case "window":
+		return id.Key != "" && id.Aux == ""
+	case "unlinked":
+		return (id.Key == "catalog" || id.Key == "market") && id.Aux == ""
+	}
+	return false
+}
+func pipelineID(id pipelineIdentity) string {
+	if id.Kind == "stage" {
+		return "stage:" + id.Key
+	}
+	raw, _ := json.Marshal(id)
+	return "p1." + base64.RawURLEncoding.EncodeToString(raw)
+}
+func parsePipelineID(raw string) (pipelineIdentity, error) {
+	if len(raw) > 2048 {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	if strings.HasPrefix(raw, "stage:") {
+		id := pipelineIdentity{Kind: "stage", Key: strings.TrimPrefix(raw, "stage:")}
+		if validPipelineIdentity(id) {
+			return id, nil
+		}
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	if !strings.HasPrefix(raw, "p1.") {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	b, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(raw, "p1."))
+	if e != nil {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	var id pipelineIdentity
+	if e = json.Unmarshal(b, &id); e != nil || !validPipelineIdentity(id) || pipelineID(id) != raw {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	return id, nil
+}
+func pipelineAfter(parent, state, cursor string) (pipelineIdentity, error) {
+	if cursor == "" {
+		return pipelineIdentity{}, nil
+	}
+	if len(cursor) > 2048 {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	raw, e := base64.RawURLEncoding.DecodeString(cursor)
+	if e != nil {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	var c pipelineCursor
+	if e = json.Unmarshal(raw, &c); e != nil || c.Parent != parent || c.State != state || !validPipelineIdentity(c.After) {
+		return pipelineIdentity{}, ErrInvalidObservationRequest
+	}
+	return c.After, nil
+}
+func pipelineSelect() string {
+	return `SELECT kind,key,aux,label,state,metrics,details,parent_kind,parent_key,parent_aux,has_children FROM console_observe.pipeline_nodes`
+}
+func readPipelineNode(rows pgx.Rows) (PipelineNode, pipelineIdentity, error) {
+	n := PipelineNode{Metrics: map[string]*float64{}, Details: map[string]any{}, Relations: []PipelineRelation{}}
+	var id, parent pipelineIdentity
+	var metrics, details []byte
+	err := rows.Scan(&id.Kind, &id.Key, &id.Aux, &n.Label, &n.State, &metrics, &details, &parent.Kind, &parent.Key, &parent.Aux, &n.HasChildren)
+	if err != nil {
+		return n, id, err
+	}
+	if !validPipelineIdentity(id) || !validPipelineIdentity(parent) {
+		return n, id, errors.New("invalid persisted pipeline identity")
+	}
+	n.ID = pipelineID(id)
+	n.Kind = id.Kind
+	if err = json.Unmarshal(metrics, &n.Metrics); err != nil {
+		return n, id, err
+	}
+	if err = json.Unmarshal(details, &n.Details); err != nil {
+		return n, id, err
+	}
+	n.Relations = append(n.Relations, PipelineRelation{ID: pipelineID(parent), Kind: parent.Kind, Label: "Parent"})
+	add := func(kind, key, aux, label string) {
+		target := pipelineIdentity{Kind: kind, Key: key, Aux: aux}
+		if !validPipelineIdentity(target) || target == id {
+			return
+		}
+		for _, r := range n.Relations {
+			if r.ID == pipelineID(target) {
+				return
+			}
+		}
+		n.Relations = append(n.Relations, PipelineRelation{ID: pipelineID(target), Kind: kind, Label: label})
+	}
+	text := func(k string) string { v, _ := n.Details[k].(string); return v }
+	if n.Details["policyExists"] == true {
+		policy := text("policyId")
+		if policy == "" {
+			policy = text("currentPolicy")
+		}
+		add("policy", policy, "", "Policy")
+	}
+	if n.Details["venueExists"] == true {
+		add("venue", text("address"), "", "Venue")
+	}
+	if n.Details["windowExists"] == true {
+		add("window", text("windowId"), "", "Window")
+	}
+	if id.Kind == "job" && text("datumHash") != "" && n.Details["datumExists"] == true {
+		add("datum", text("datumHash"), "", "Datum")
+	}
+	return n, id, nil
+}
+func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, state string, limit int) (PipelinePage, error) {
+	out := PipelinePage{Items: []PipelineNode{}}
+	id, err := parsePipelineID(parent)
+	if err != nil || !pipelineStates[state] || limit < 1 || limit > 100 {
+		return out, ErrInvalidObservationRequest
+	}
+	after, err := pipelineAfter(parent, state, cursor)
+	if err != nil {
+		return out, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err = readOnly(ctx, db, func(tx pgx.Tx) error {
+		condition := `parent_kind=$1 AND parent_key=$2 AND parent_aux=$3`
+		if id.Kind == "datum" {
+			condition = `kind='job' AND details->>'datumHash'=$2 AND $1='datum' AND $3=''`
+		}
+		// Constant kind pruning prevents unrelated UNION branches from expanding
+		// into every request's plan. These are implementation constants, never SQL input.
+		kinds := map[string]string{"history": "'job'", "repair": "'job'", "shard": "'policy'", "policy": "'window','job'", "venue": "'stream'", "stream": "'window','job'", "window": "'job'", "datum": "'job'", "resync": "'stream'", "unlinked": "'policy','window','job'"}
+		kindList := kinds[id.Kind]
+		if id.Kind == "stage" {
+			kindList = map[string]string{"history": "'history','job'", "repair": "'repair','job'", "catalog": "'shard','unlinked'", "market": "'venue','unlinked'", "datum": "'datum'", "resync": "'resync'"}[id.Key]
+		}
+		if kindList == "" {
+			return nil
+		}
+		query := pipelineSelect() + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		rows, e := tx.Query(ctx, query, id.Kind, id.Key, id.Aux, state, after.Kind, after.Key, after.Aux, limit+1)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		identities := []pipelineIdentity{}
+		for rows.Next() {
+			node, key, e := readPipelineNode(rows)
+			if e != nil {
+				return e
+			}
+			out.Items = append(out.Items, node)
+			identities = append(identities, key)
+		}
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		if len(out.Items) > limit {
+			out.Items = out.Items[:limit]
+			raw, _ := json.Marshal(pipelineCursor{Parent: parent, State: state, After: identities[limit-1]})
+			next := base64.RawURLEncoding.EncodeToString(raw)
+			out.NextCursor = &next
+		}
+		return nil
+	})
+	return out, err
+}
+func ReadPipelineDetail(ctx context.Context, db *store.DB, rawID string) (PipelineNode, error) {
+	id, err := parsePipelineID(rawID)
+	if err != nil {
+		return PipelineNode{}, err
+	}
+	if id.Kind == "stage" {
+		observation, e := ReadObservation(ctx, db, "pipeline")
+		if e != nil {
+			return PipelineNode{}, e
+		}
+		var data struct {
+			Topology PipelineTopology `json:"topology"`
+		}
+		if e = json.Unmarshal(observation.Data, &data); e != nil {
+			return PipelineNode{}, e
+		}
+		for _, node := range data.Topology.Stages {
+			if node.ID == rawID {
+				return node, nil
+			}
+		}
+		return PipelineNode{}, ErrPipelineNotFound
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var result PipelineNode
+	err = readOnly(ctx, db, func(tx pgx.Tx) error {
+		rows, e := tx.Query(ctx, pipelineSelect()+` WHERE kind='`+id.Kind+`' AND kind=$1 AND key=$2 AND aux=$3 LIMIT 1`, id.Kind, id.Key, id.Aux)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			if e = rows.Err(); e != nil {
+				return e
+			}
+			return ErrPipelineNotFound
+		}
+		result, _, e = readPipelineNode(rows)
+		return e
+	})
+	return result, err
+}
+func pipelineMetric(m map[string]*float64, key string, value any) {
+	switch n := value.(type) {
+	case float64:
+		v := n
+		m[key] = &v
+	case int64:
+		v := float64(n)
+		m[key] = &v
+	case int:
+		v := float64(n)
+		m[key] = &v
+	default:
+		m[key] = nil
+	}
+}
+func buildPipelineTopology(data map[string]any, summary map[string]map[string]*float64) PipelineTopology {
+	out := PipelineTopology{Stages: []PipelineNode{}, Edges: []PipelineEdge{{From: "stage:history", To: "stage:repair", Label: "Historical prefix gates independent repair"}, {From: "stage:history", To: "stage:catalog", Label: "Verified coverage feeds catalog projection"}, {From: "stage:history", To: "stage:market", Label: "Verified outputs feed venue discovery"}, {From: "stage:catalog", To: "stage:resync", Label: "Policy resync generations"}, {From: "stage:market", To: "stage:datum", Label: "Datum preimage waiting gates"}, {From: "stage:resync", To: "stage:market", Label: "Independent policy / venue streams"}}}
+	labels := map[string]string{"history": "Ledger history", "repair": "Metadata repair", "catalog": "Catalog projection", "market": "Market discovery", "datum": "Datum repair", "resync": "Policy resync"}
+	rows := func(key string) []any { v, _ := data[key].([]any); return v }
+	first := func(key string) map[string]any {
+		for _, raw := range rows(key) {
+			row, _ := raw.(map[string]any)
+			if row["chain"] == "cardano" {
+				return row
+			}
+		}
+		return map[string]any{}
+	}
+	for _, stage := range pipelineStages {
+		node := PipelineNode{ID: "stage:" + stage, Kind: "stage", Label: labels[stage], State: "idle", HasChildren: true, Metrics: map[string]*float64{}, Relations: []PipelineRelation{}, Details: map[string]any{}}
+		for k, v := range summary[stage] {
+			node.Metrics[k] = v
+		}
+		switch stage {
+		case "history":
+			h := first("history")
+			node.State = "unknown"
+			if len(h) > 0 {
+				node.State = "observed"
+			}
+			for target, source := range map[string]string{"acceptedSlot": "slot", "coveredSlot": "covered_slot", "height": "height"} {
+				pipelineMetric(node.Metrics, target, h[source])
+			}
+			pipelineMetric(node.Metrics, "stableTargetSlot", data["stableTargetSlot"])
+			pipelineMetric(node.Metrics, "lagSlots", data["historyLagSlots"])
+			node.Details["tipStatus"] = data["tipStatus"]
+		case "repair":
+			r := first("repair")
+			node.State = "unknown"
+			if s, ok := r["state"].(string); ok {
+				node.State = s
+			}
+			for target, source := range map[string]string{"slot": "slot", "targetSlot": "target_slot", "height": "height", "targetHeight": "target_height"} {
+				pipelineMetric(node.Metrics, target, r[source])
+			}
+		case "catalog", "market":
+			for _, metric := range []string{"ready", "leased", "delayed", "exhausted", "retryable", "queueParked"} {
+				zero := 0.0
+				node.Metrics[metric] = &zero
+			}
+			for _, raw := range rows("queues") {
+				q, _ := raw.(map[string]any)
+				name, _ := q["queue"].(string)
+				match := stage == "market" && strings.HasPrefix(name, "market-indexer") || stage == "catalog" && (name == "chain-indexer-policy" || name == "chain-indexer-asset")
+				if !match {
+					continue
+				}
+				for target, source := range map[string]string{"ready": "ready", "leased": "leased", "delayed": "delayed", "exhausted": "exhausted", "retryable": "retryableFailures", "queueParked": "parkedFailures"} {
+					v, _ := q[source].(float64)
+					*node.Metrics[target] += v
+				}
+			}
+			if stage == "catalog" {
+				if count := node.Metrics["policies"]; count != nil && *count > 0 {
+					node.State = "incomplete"
+					if incomplete := node.Metrics["incomplete"]; incomplete != nil && *incomplete == 0 {
+						node.State = "complete"
+					}
+				}
+			} else if count := node.Metrics["venues"]; count != nil && *count > 0 {
+				node.State = "observed"
+				for _, key := range []string{"ready", "leased", "delayed", "exhausted", "retryable", "queueParked"} {
+					if count := node.Metrics[key]; count != nil && *count > 0 {
+						node.State = "pending"
+						break
+					}
+				}
+			}
+		case "datum":
+			if count := node.Metrics["waitingJobs"]; count != nil && *count > 0 {
+				node.State = "waiting"
+			}
+		case "resync":
+			if count := node.Metrics["targets"]; count != nil && *count > 0 {
+				node.State = "incomplete"
+				if incomplete := node.Metrics["incomplete"]; incomplete != nil && *incomplete == 0 {
+					node.State = "complete"
+				}
+			}
+		}
+		out.Stages = append(out.Stages, node)
+	}
+	return out
+}
+func readPipelineSummary(ctx context.Context, tx pgx.Tx) (map[string]map[string]*float64, error) {
+	rows, err := tx.Query(ctx, `SELECT stage,metrics FROM console_observe.pipeline_stage_summary`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]*float64{}
+	for rows.Next() {
+		var stage string
+		var raw []byte
+		if err = rows.Scan(&stage, &raw); err != nil {
+			return nil, err
+		}
+		var m map[string]*float64
+		if err = json.Unmarshal(raw, &m); err != nil {
+			return nil, fmt.Errorf("invalid pipeline summary: %w", err)
+		}
+		out[stage] = m
+	}
+	return out, rows.Err()
+}

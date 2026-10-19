@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { get, request, type ResponseFor } from "./api";
 import {
@@ -25,14 +25,10 @@ import {
   type RecordData,
 } from "./format";
 import { History } from "./history";
+import { Pipeline } from "./Pipeline";
+import { DatabaseWorkspace } from "./DatabaseWorkspace";
 
 const definitions = {
-  overview: {
-    title: "System overview",
-    eyebrow: "OBSERVE / UNDERSTAND",
-    description:
-      "A shared view of infrastructure, chain progress, and the evidence behind them.",
-  },
   infrastructure: {
     title: "Infrastructure",
     eyebrow: "RESOURCES / OWNERS",
@@ -40,10 +36,10 @@ const definitions = {
       "Workloads, containers, storage, and the resources they actually use.",
   },
   indexers: {
-    title: "Indexer observatory",
-    eyebrow: "COVERAGE / FLOW",
+    title: "Pipeline",
+    eyebrow: "PIPELINE / OBSERVATORY",
     description:
-      "Follow ledger coverage, projection work, leases, and queue pressure.",
+      "Follow the work. Trace the dependencies. Inspect the evidence.",
   },
   database: {
     title: "Database & storage",
@@ -88,8 +84,13 @@ export function Screen({ name }: { name: ScreenName }) {
   });
   const page = definitions[name];
   const response = record(query.data);
-  const body = record(response.data);
-  const source = Object.keys(body).length ? body : response;
+  const showDetails =
+    params.has("detail") &&
+    (["infrastructure", "failures", "sources"].includes(name) ||
+      (name === "database" &&
+        ["tables", "indexes", "sessions", "locks"].includes(
+          params.get("detail") ?? "",
+        )));
   function setFilter(value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set("q", value);
@@ -126,7 +127,7 @@ export function Screen({ name }: { name: ScreenName }) {
           ) : null}
         </Notice>
       ) : null}
-      {query.data || name === "failures" ? (
+      {query.data || name === "failures" || name === "indexers" ? (
         <>
           <div className="screen-toolbar">
             <label className="search">
@@ -149,31 +150,23 @@ export function Screen({ name }: { name: ScreenName }) {
           </div>
           <div
             className={
-              params.has("detail")
-                ? "content-layout with-detail"
-                : "content-layout"
+              showDetails ? "content-layout with-detail" : "content-layout"
             }
           >
             <div className="screen-content">
-              {name === "overview" ? (
-                <Overview data={source} filter={filter} />
-              ) : name === "infrastructure" ? (
+              {name === "infrastructure" ? (
                 <Infrastructure observation={response} filter={filter} />
               ) : name === "indexers" ? (
-                <Indexers observation={response} filter={filter} />
+                <Pipeline observation={response} loading={query.isPending} />
               ) : name === "database" ? (
-                <DatabaseScreen
-                  data={source}
-                  observation={response}
-                  filter={filter}
-                />
+                <DatabaseWorkspace observation={response} filter={filter} />
               ) : name === "failures" ? (
                 <Failures observation={response} filter={filter} />
               ) : (
                 <Sources data={query.data} filter={filter} />
               )}
             </div>
-            {params.has("detail") ? <DetailPanel /> : null}
+            {showDetails ? <DetailPanel /> : null}
           </div>
         </>
       ) : null}
@@ -211,38 +204,6 @@ export function workloadTotals(data: RecordData) {
     ? pods.filter((pod) => pod.ready === true).length
     : null;
   return result;
-}
-function section(data: RecordData, ...keys: string[]) {
-  for (const key of keys) if (data[key]) return data[key];
-  return null;
-}
-function firstChain(data: unknown) {
-  const values = rows(data);
-  return values.find((row) => row.chain === "cardano") ?? values[0] ?? {};
-}
-function sumField(data: unknown, key: string): number | null {
-  if (!Array.isArray(data)) return null;
-  const values = rows(data).map((row) => numeric(row[key]));
-  return values.every((value) => value !== null)
-    ? values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
-    : null;
-}
-function acceptedSlot(data: RecordData) {
-  return (
-    numeric(data.historyAcceptedSlot) ?? numeric(firstChain(data.history).slot)
-  );
-}
-function coveredSlot(data: RecordData) {
-  return (
-    numeric(data.historyCoveredSlot) ??
-    numeric(firstChain(data.history).covered_slot)
-  );
-}
-function queueOldest(data: RecordData) {
-  const values = rows(data.queues)
-    .map((row) => numeric(row.oldestReadyAgeSeconds))
-    .filter((value): value is number => value !== null);
-  return values.length ? Math.max(...values) : null;
 }
 function duration(seconds: number | null) {
   return seconds === null
@@ -300,169 +261,6 @@ function Workloads({ data, filter }: { data: RecordData; filter: string }) {
     </>
   ) : (
     <p className="empty">No workloads observed in the configured namespaces.</p>
-  );
-}
-function Overview({ data, filter }: { data: RecordData; filter: string }) {
-  const infra = record(section(data, "kubernetes", "infrastructure"));
-  const pipeline = record(section(data, "pipeline", "indexers"));
-  const infraData = record(infra.data);
-  const pipelineData = record(pipeline.data);
-  const totals = workloadTotals(infraData);
-  const observations = Object.entries(data).filter(
-    ([, value]) => record(value).status !== undefined,
-  );
-  const oldest = queueOldest(pipelineData);
-  const parked = sumField(pipelineData.queues, "parkedFailures");
-  const ready = sumField(pipelineData.queues, "ready");
-  const sourceIssues = observations.filter(
-    ([, value]) => record(value).status !== "ok",
-  );
-  const stage = [
-    {
-      name: "Ledger tip",
-      value: pipelineData.tipSlot,
-      hint: format(pipelineData.tipStatus),
-      link: "/indexers",
-    },
-    {
-      name: "Stable target",
-      value: pipelineData.stableTargetSlot,
-      hint: `Stability · ${format(pipelineData.stabilitySlots)} slots`,
-      link: "/indexers",
-    },
-    {
-      name: "Accepted history",
-      value: acceptedSlot(pipelineData),
-      hint: `Covered through · ${format(coveredSlot(pipelineData))}`,
-      link: "/indexers",
-    },
-    {
-      name: "Projection / catalog",
-      value: numeric(firstChain(pipelineData.repair).slot),
-      hint: `${format(sumField(pipelineData.catalog, "incomplete"))} incomplete policies`,
-      link: "/indexers?detail=policies",
-    },
-    {
-      name: "Market venues",
-      value: sumField(
-        Array.isArray(pipelineData.windows)
-          ? rows(pipelineData.windows).filter((row) =>
-              String(row.pipeline).includes("market"),
-            )
-          : undefined,
-        "pending",
-      ),
-      hint: "Pending market window items",
-      link: "/indexers?detail=venues",
-    },
-  ];
-  return (
-    <>
-      <div className="metrics">
-        <Metric
-          title="CPU / requested"
-          value={totals.cpuCores}
-          field="cpuCores"
-          hint={
-            <>
-              {format(totals.cpuRequestCores, "cpuCores")} requested · active
-              containers
-              <Coverage value={infra} />
-            </>
-          }
-        />
-        <Metric
-          title="Memory / requested"
-          value={totals.memoryBytes}
-          field="memoryBytes"
-          hint={
-            <>
-              {format(totals.memoryRequestBytes, "memoryBytes")} requested ·
-              active containers
-              <Coverage value={infra} />
-            </>
-          }
-        />
-        <Metric
-          title="History / stable target lag"
-          value={pipelineData.historyLagSlots}
-          hint={
-            <>
-              slots behind · target {format(pipelineData.stableTargetSlot)}
-              <Coverage value={pipeline} />
-            </>
-          }
-        />
-      </div>
-      <div className="columns">
-        <History defaultEntity="kubernetes" />
-        <Panel
-          title="Attention / evidence"
-          number="02"
-          extra={
-            <Link className="text-link" to="/failures">
-              Failures <ArrowUpRight size={12} />
-            </Link>
-          }
-        >
-          <Link to="/indexers" className="attention">
-            <div>
-              <strong>Oldest ready work</strong>
-              <small>
-                {duration(oldest)} · {format(ready)} ready items
-              </small>
-              <small>
-                Pipeline last success · {age(pipeline.lastSuccessAt)}
-              </small>
-            </div>
-            <ArrowUpRight size={13} />
-          </Link>
-          <Link to="/failures" className="attention">
-            <div>
-              <strong>Parked queue failures</strong>
-              <small>{format(parked)} unresolved parked failures</small>
-              <small>
-                Pipeline last success · {age(pipeline.lastSuccessAt)}
-              </small>
-            </div>
-            <ArrowUpRight size={13} />
-          </Link>
-          {sourceIssues.map(([key, value]) => (
-            <Link to="/sources" className="attention" key={key}>
-              <div>
-                <strong>{label(key)} source</strong>
-                <small>{format(record(value).reason)}</small>
-                <small>Last success · {age(record(value).lastSuccessAt)}</small>
-              </div>
-              <Badge status={record(value).status} />
-            </Link>
-          ))}
-          <p className="note">
-            Collection health and backlog are separate signals. Follow the
-            evidence and its last successful sample.
-          </p>
-        </Panel>
-      </div>
-      <Panel
-        title="Work in motion"
-        number="03"
-        extra={<Coverage value={pipeline} />}
-      >
-        <div className="flow">
-          {stage.map((item) => (
-            <Link to={item.link} key={item.name}>
-              <span className="eyebrow">{item.name}</span>
-              <strong>{format(item.value)}</strong>
-              <small>{item.hint}</small>
-              <ArrowUpRight size={13} aria-hidden="true" />
-            </Link>
-          ))}
-        </div>
-      </Panel>
-      <Observation value={infra} title="Workloads / namespaces">
-        {(payload) => <Workloads data={payload} filter={filter} />}
-      </Observation>
-    </>
   );
 }
 function Infrastructure({
@@ -627,341 +425,6 @@ function Infrastructure({
     </>
   );
 }
-function Indexers({
-  observation,
-  filter,
-}: {
-  observation: unknown;
-  filter: string;
-}) {
-  const data = record(record(observation).data);
-  const oldest = queueOldest(data);
-  return (
-    <>
-      <div className="metrics">
-        <Metric
-          title="History / covered through"
-          value={coveredSlot(data)}
-          hint={
-            <>
-              Stable target · {format(data.stableTargetSlot)}
-              <Coverage value={observation} />
-            </>
-          }
-        />
-        <Metric
-          title="History / lag in slots"
-          value={data.historyLagSlots}
-          hint={
-            <>
-              Chain lag · {format(data.chainLagSlots)} slots
-              <Coverage value={observation} />
-            </>
-          }
-        />
-        <Metric
-          title="Ready / backlog"
-          value={sumField(data.queues, "ready")}
-          hint={
-            <>
-              Oldest ready · {duration(oldest)}
-              <Coverage value={observation} />
-            </>
-          }
-        />
-      </div>
-      <History defaultEntity="pipeline" />
-      <Observation value={observation} title="Pipeline evidence">
-        {(payload) => (
-          <>
-            <section className="data-section">
-              <h3>Coverage / accepted progress</h3>
-              <p className="note">
-                Covered slot is the verified coverage boundary. Accepted slot
-                records the cursor; it does not independently prove complete
-                coverage.
-              </p>
-              <DataTable
-                data={payload.history}
-                name="Accepted history coverage"
-                filter={filter}
-                columns={[
-                  "chain",
-                  "covered_slot",
-                  "slot",
-                  "height",
-                  "started_at",
-                  "updated_at",
-                ]}
-              />
-              <DataTable
-                data={payload.cursors}
-                name="Chain cursor"
-                filter={filter}
-                columns={["chain", "slot", "height", "updated_at"]}
-              />
-            </section>
-            <section className="data-section">
-              <h3>Projection / metadata repair</h3>
-              <DataTable
-                data={payload.repair}
-                name="Metadata repair"
-                filter={filter}
-                columns={[
-                  "chain",
-                  "state",
-                  "slot",
-                  "target_slot",
-                  "height",
-                  "target_height",
-                  "updated_at",
-                  "completed_at",
-                ]}
-              />
-            </section>
-            <section className="data-section">
-              <h3>Catalog completeness</h3>
-              <DataTable
-                data={payload.catalog}
-                name="Catalog completeness"
-                filter={filter}
-                columns={[
-                  "chain",
-                  "policies",
-                  "complete",
-                  "incomplete",
-                  "retryable_errors",
-                  "parked",
-                ]}
-              />
-              <div className="detail-links">
-                <DetailLink kind="policies">Browse policies</DetailLink>
-              </div>
-            </section>
-            <section className="data-section">
-              <h3>Queues / pressure & age</h3>
-              <p className="note">
-                Ready, leased, delayed, and exhausted are exclusive states.
-                Waiting datum is a subset; failure counts are separate.
-              </p>
-              <DataTable
-                data={payload.queues}
-                name="Queue backlog states"
-                filter={filter}
-                columns={[
-                  "queue",
-                  "ready",
-                  "leased",
-                  "delayed",
-                  "exhausted",
-                  "waitingDatum",
-                  "oldestReadyAgeSeconds",
-                  "oldestReadyAt",
-                  "retryableFailures",
-                  "parkedFailures",
-                ]}
-              />
-            </section>
-            <section className="data-section">
-              <h3>Policy shards / leases</h3>
-              <div className="shards">
-                {rows(payload.shards)
-                  .filter(
-                    (row) =>
-                      !filter ||
-                      JSON.stringify(row)
-                        .toLowerCase()
-                        .includes(filter.toLowerCase()),
-                  )
-                  .map((shard, index) => {
-                    const until = numeric(shard.lease_until);
-                    const policy =
-                      typeof shard.current_policy === "string"
-                        ? shard.current_policy
-                        : "";
-                    return (
-                      <article key={`${shard.chain}-${shard.shard}-${index}`}>
-                        <div className="section-heading">
-                          <strong>Shard {format(shard.shard)}</strong>
-                          <Badge
-                            status={
-                              until !== null && until > Date.now()
-                                ? "ok"
-                                : "stale"
-                            }
-                          />
-                        </div>
-                        <small>Current policy</small>
-                        {policy ? (
-                          <DetailLink kind="policies" entity={policy}>
-                            {policy}
-                          </DetailLink>
-                        ) : (
-                          <p className="empty">No current policy observed</p>
-                        )}
-                        <small>
-                          Lease until ·{" "}
-                          {until !== null && until > 0
-                            ? new Date(until).toLocaleString()
-                            : "Unknown"}
-                        </small>
-                        {policy ? (
-                          <div className="detail-links">
-                            <DetailLink kind="windows" entity={policy}>
-                              Work windows
-                            </DetailLink>
-                            <DetailLink kind="failures" entity={policy}>
-                              Failures
-                            </DetailLink>
-                          </div>
-                        ) : null}
-                      </article>
-                    );
-                  })}
-              </div>
-            </section>
-            <section className="data-section">
-              <div className="section-heading">
-                <h3>Windows / pending work</h3>
-                <DetailLink kind="windows">Browse windows</DetailLink>
-              </div>
-              <DataTable
-                data={payload.windows}
-                name="Pending windows"
-                filter={filter}
-                columns={["pipeline", "active", "pending"]}
-              />
-            </section>
-            <section className="data-section">
-              <h3>Unresolved indexing failures</h3>
-              <DataTable
-                data={payload.failures}
-                name="Unresolved failures"
-                filter={filter}
-                columns={["pipeline", "unresolved", "retryable"]}
-              />
-            </section>
-            <div className="detail-links">
-              <DetailLink kind="venues">Venue details</DetailLink>
-              <DetailLink kind="resync">Resync evidence</DetailLink>
-              <DetailLink kind="failures">Failure evidence</DetailLink>
-            </div>
-          </>
-        )}
-      </Observation>
-    </>
-  );
-}
-function DatabaseScreen({
-  data,
-  observation,
-  filter,
-}: {
-  data: RecordData;
-  observation: unknown;
-  filter: string;
-}) {
-  const sourceNames = ["exporter", "backups", "infrastructure"] as const;
-  const extra = useQueries({
-    queries: sourceNames.map((name) => ({
-      queryKey: ["database-source", name],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        get(`/api/v1/${name}`, signal),
-      refetchInterval: 15_000,
-      refetchIntervalInBackground: false,
-    })),
-  });
-  const database = section(data, "database") ?? observation;
-  const payload = record(record(database).data);
-  return (
-    <>
-      <div className="metrics">
-        <Metric
-          title="Database / logical size"
-          value={payload.logicalBytes}
-          field="logicalBytes"
-          hint={
-            <>
-              Logical size differs from filesystem usage
-              <Coverage value={database} />
-            </>
-          }
-        />
-        <Metric
-          title="Connections"
-          value={payload.connections}
-          hint={
-            <>
-              Current PostgreSQL sessions
-              <Coverage value={database} />
-            </>
-          }
-        />
-        <Metric
-          title="Filesystem / usage"
-          value={null}
-          hint="No supported local source"
-        />
-      </div>
-      <History defaultEntity="database" />
-      <Observation value={database} title="PostgreSQL statistics" />
-      <div className="detail-links">
-        <DetailLink kind="tables">Browse table statistics</DetailLink>
-      </div>
-      {sourceNames.map((key, index) =>
-        extra[index].isPending ? (
-          <Notice key={key}>Loading {key} evidence…</Notice>
-        ) : extra[index].isError ? (
-          <Notice key={key} alert>
-            {label(key)}: {extra[index].error?.message}
-          </Notice>
-        ) : (
-          <Observation
-            key={key}
-            value={extra[index].data ?? data[key]}
-            title={
-              key === "exporter"
-                ? "CNPG exporter / WAL & archive"
-                : key === "backups"
-                  ? "Backups / schedules & outcomes"
-                  : "Persistent storage / PVC capacity"
-            }
-          >
-            {(payload) =>
-              key === "infrastructure" ? (
-                <>
-                  <p className="note">
-                    PVC capacity is separate from database logical size and
-                    filesystem usage.
-                  </p>
-                  <DataTable
-                    data={payload.pvcs}
-                    name="Database persistent storage"
-                    filter={filter}
-                    columns={[
-                      "name",
-                      "namespace",
-                      "phase",
-                      "storageClass",
-                      "capacityBytes",
-                      "requestedBytes",
-                    ]}
-                  />
-                </>
-              ) : (
-                <DataContent
-                  data={payload}
-                  title={label(key)}
-                  filter={filter}
-                />
-              )
-            }
-          </Observation>
-        ),
-      )}
-    </>
-  );
-}
 function Failures({
   observation,
   filter,
@@ -970,12 +433,6 @@ function Failures({
   filter: string;
 }) {
   const [params, setParams] = useSearchParams();
-  const infra = useQuery({
-    queryKey: ["failure-infrastructure"],
-    queryFn: ({ signal }) => get("/api/v1/infrastructure", signal),
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
-  });
   const result = record(observation);
   const next = typeof result.nextCursor === "string" ? result.nextCursor : null;
   const cursor = params.get("failureCursor") ?? "";
@@ -1026,50 +483,6 @@ function Failures({
           <DetailLink kind="windows">Related work windows</DetailLink>
         </div>
       </Panel>
-      {infra.isPending ? (
-        <Panel title="Kubernetes warnings">
-          <Notice>Loading Kubernetes warning evidence…</Notice>
-        </Panel>
-      ) : infra.isError ? (
-        <Panel title="Kubernetes warnings">
-          <Notice alert>
-            Kubernetes warning source: {infra.error.message}
-          </Notice>
-        </Panel>
-      ) : (
-        <Observation value={infra.data} title="Kubernetes warnings">
-          {(data) => (
-            <>
-              <p className="note">
-                Warning events from the configured namespaces. Bounded event
-                evidence · {format(data.eventsOmitted)} events omitted from this
-                sample.
-              </p>
-              <DataTable
-                data={
-                  Array.isArray(data.events)
-                    ? rows(data.events).filter(
-                        (event) =>
-                          String(event.type).toLowerCase() === "warning",
-                      )
-                    : undefined
-                }
-                name="Kubernetes warning events"
-                filter={filter}
-                columns={[
-                  "name",
-                  "namespace",
-                  "kind",
-                  "type",
-                  "reason",
-                  "count",
-                  "lastTimestamp",
-                ]}
-              />
-            </>
-          )}
-        </Observation>
-      )}
       <Panel title="Read the evidence">
         <p className="note">
           Inspect the safe reason, source, queue, parked state, affected entity,
@@ -1237,6 +650,9 @@ const detailKinds = new Set([
   "workloads",
   "resync",
   "tables",
+  "indexes",
+  "sessions",
+  "locks",
 ]);
 function DetailPanel() {
   const [params, setParams] = useSearchParams();

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,12 +24,48 @@ func TestConsoleBrowserQA(t *testing.T) {
 	at := time.Now().UTC()
 	cpu, memory, req, limit := .61, float64(812<<20), .75, 1.0
 	kube := KubernetesData{Workloads: []Workload{{Namespace: "cardano", Kind: "Deployment", Name: "chain-indexer", Pods: 1, Ready: 1, CPUCores: &cpu, MemoryBytes: &memory, CPURequestCores: &req, CPULimitCores: &limit}, {Namespace: "postgres", Kind: "Cluster", Name: "aggro-pg", Pods: 1, Ready: 1}}, Pods: []Pod{{Name: "chain-indexer-qa", Namespace: "cardano", OwnerKind: "Deployment", OwnerName: "chain-indexer", Phase: "Running", Ready: true, Containers: []Container{{Name: "backend", Image: "registry/chain@sha256:fixture", Ready: true, CPUCores: &cpu, MemoryBytes: &memory, CPURequestCores: &req, SampledAt: &at}}}}, Nodes: []map[string]any{}, NodesStatus: "unavailable", PVCs: []PVC{}, Events: []Event{}}
-	pipeline := map[string]any{"cursors": []map[string]any{{"chain": "cardano", "height": 14200000, "slot": 198419260}}, "history": []map[string]any{{"chain": "cardano", "slot": 198419260, "covered_slot": 198419260}}, "repair": []map[string]any{{"state": "projecting", "slot": 180000000, "target_slot": 198419260}}, "catalog": []map[string]any{{"policies": 420, "complete": 390, "incomplete": 30}}, "queues": []map[string]any{{"queue": "chain-indexer-policy", "ready": 12, "leased": 4, "delayed": 6, "exhausted": 0}}, "shards": []map[string]any{{"shard": 0, "current_policy": "aa", "lease_until": at.Add(time.Minute).UnixMilli()}}, "windows": []map[string]any{{"pipeline": "chain", "active": 3, "pending": 18}}, "failures": []map[string]any{{"pipeline": "chain", "unresolved": 1, "retryable": 1}}, "tipSlot": 198421840, "tipStatus": "ok", "tipReason": ""}
-	for section, data := range map[string]any{"kubernetes": kube, "pipeline": pipeline, "database": map[string]any{"logicalBytes": 34 << 30, "connections": 28, "transactionsCommitted": 1250, "statsResetAt": at.Add(-time.Hour)}, "exporter": map[string]any{"metrics": []any{}}, "backups": map[string]any{"items": []any{}}} {
+
+	t.Setenv("OGMIOS_URL", "")
+	seedPipelineFixture(t, db)
+	pipeline, _, _, e := collectPipeline(ctx, db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	tip := int64(5000)
+	derivePipelineProgress(pipeline, &tip)
+	pipeline["tipSlot"] = tip
+	pipeline["tipStatus"] = "ok"
+	pipeline["tipReason"] = ""
+	summary := map[string]map[string]*float64{}
+	for _, node := range pipeline["topology"].(PipelineTopology).Stages {
+		summary[strings.TrimPrefix(node.ID, "stage:")] = node.Metrics
+	}
+	pipeline["topology"] = buildPipelineTopology(pipeline, summary)
+	database, e := collectDatabase(ctx, db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	activity, e := collectDatabaseActivity(ctx, db)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for section, data := range map[string]any{"kubernetes": kube, "pipeline": pipeline, "database": database, "databaseActivity": activity, "exporter": map[string]any{"metrics": []any{}}, "backups": map[string]any{"items": []any{}}} {
 		if e := saveObservation(ctx, db, section, "local-browser-fixture", "ok", "", data); e != nil {
 			t.Fatal(e)
 		}
 	}
+	// Use bounded aggregates from the real fixture; old gaps are deliberately retained.
+	if e := aggregateHistory(ctx, db); e != nil {
+		t.Fatal(e)
+	}
+	for _, section := range []string{"pipeline", "database", "databaseActivity"} {
+		for i := 1; i <= 3; i++ {
+			if _, e := db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data) SELECT section,sampled_at-($2::integer*interval '1 minute'),data FROM console_observe.history WHERE section=$1 ORDER BY sampled_at DESC LIMIT 1 ON CONFLICT DO NOTHING`, section, i); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+
 	// Failed exporter collection retains last-good evidence with an explicit partial state.
 	if e := saveObservation(ctx, db, "exporter", "cnpg-exporter", "unavailable", "Exporter temporarily unavailable", nil); e != nil {
 		t.Fatal(e)

@@ -43,7 +43,7 @@ func RunCollector(ctx context.Context, db *store.DB) error {
 			}
 		}()
 	}
-	for _, section := range []string{"pipeline", "kubernetes", "database", "exporter", "backups"} {
+	for _, section := range []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"} {
 		section := section
 		repeat(time.Duration(sectionIntervals[section])*time.Second, func(sampleCtx context.Context) {
 			var data any
@@ -58,9 +58,26 @@ func RunCollector(ctx context.Context, db *store.DB) error {
 				}
 			case "database":
 				value, e := collectDatabase(sampleCtx, db)
+				if capabilities, ok := value["capabilities"].(map[string]any); ok && capabilities["status"] != "ok" {
+					status, reason = "partial", "Some database diagnostics are unavailable"
+					if capabilities["status"] == "unsupported" {
+						reason = "Privileged database diagnostics are not configured"
+					}
+				}
 				source = "postgresql"
 				if e != nil {
 					status, reason = "unavailable", "Database statistics could not be observed"
+				} else {
+					data = value
+				}
+			case "databaseActivity":
+				value, e := collectDatabaseActivity(sampleCtx, db)
+				if capability, ok := value["capability"].(map[string]any); ok && capability["status"] != "available" {
+					status, reason = "partial", "Database activity tracking is incomplete"
+				}
+				source = "postgresql-activity"
+				if e != nil {
+					status, reason = "unavailable", "Database activity could not be observed"
 				} else {
 					data = value
 				}
@@ -211,6 +228,29 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		out["activeWindows"] = sum(array("windows"), "active")
 		out["pendingItems"] = sum(array("windows"), "pending")
 		out["unresolvedFailures"] = sum(array("failures"), "unresolved")
+		stages := map[string]any{}
+		topology, _ := data["topology"].(map[string]any)
+		nodes, _ := topology["stages"].([]any)
+		allowedStages := map[string]bool{"stage:history": true, "stage:repair": true, "stage:catalog": true, "stage:market": true, "stage:datum": true, "stage:resync": true}
+		allowedMetrics := map[string]bool{"acceptedSlot": true, "coveredSlot": true, "height": true, "stableTargetSlot": true, "lagSlots": true, "slot": true, "targetSlot": true, "targetHeight": true, "policies": true, "complete": true, "incomplete": true, "parked": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "retryable": true, "queueParked": true, "venues": true, "gates": true, "waitingJobs": true, "outage": true, "targets": true}
+		for _, item := range nodes {
+			node, _ := item.(map[string]any)
+			id, _ := node["id"].(string)
+			if !allowedStages[id] {
+				continue
+			}
+			metrics, _ := node["metrics"].(map[string]any)
+			safe := map[string]any{}
+			for key, value := range metrics {
+				if allowedMetrics[key] {
+					if _, ok := value.(float64); ok || value == nil {
+						safe[key] = value
+					}
+				}
+			}
+			stages[id] = safe
+		}
+		out["stages"] = stages
 	case "kubernetes":
 		out["pods"] = len(array("pods"))
 		ready := 0
@@ -263,8 +303,41 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		out["cpuCores"] = sumPointers(cpus)
 		out["memoryBytes"] = sumPointers(mems)
 	case "database":
-		for _, key := range []string{"logicalBytes", "connections", "transactionsCommitted", "transactionsRolledBack", "blocksRead", "blocksHit", "deadlocks", "temporaryBytes"} {
+		for _, key := range []string{"logicalBytes", "connections", "transactionsCommitted", "transactionsRolledBack", "blocksRead", "blocksHit", "deadlocks", "temporaryBytes", "statsResetAt", "tuplesReturned", "tuplesFetched", "tuplesInserted", "tuplesUpdated", "tuplesDeleted", "blocksReadMs", "blockWriteMs"} {
 			out[key] = data[key]
+		}
+		durability, _ := data["durability"].(map[string]any)
+		wal, _ := durability["wal"].(map[string]any)
+		archiver, _ := durability["archiver"].(map[string]any)
+		for target, source := range map[string]string{"walRecords": "records", "walBytes": "bytes", "walWrites": "writes", "walSyncs": "syncs", "walStatsResetAt": "statsResetAt"} {
+			out[target] = wal[source]
+		}
+		for target, source := range map[string]string{"archivedCount": "archivedCount", "archiveFailedCount": "failedCount", "archiverStatsResetAt": "statsResetAt"} {
+			out[target] = archiver[source]
+		}
+		storage, _ := data["storage"].(map[string]any)
+		relations, _ := storage["topRelations"].([]any)
+		bounded := []any{}
+		for i, item := range relations {
+			if i >= 20 {
+				break
+			}
+			relation, _ := item.(map[string]any)
+			key, ok := relation["key"].(string)
+			if !ok || len(key) > 512 {
+				continue
+			}
+			bytes := relation["bytes"]
+			if _, ok := bytes.(float64); !ok && bytes != nil {
+				bytes = nil
+			}
+			bounded = append(bounded, map[string]any{"key": key, "label": key, "kind": relation["kind"], "bytes": bytes})
+		}
+		out["relations"] = bounded
+	case "databaseActivity":
+		summary, _ := data["summary"].(map[string]any)
+		for _, key := range []string{"connections", "active", "idle", "idleInTransaction", "waiting", "blocked", "maxConnections", "oldestTransactionAgeSeconds"} {
+			out[key] = summary[key]
 		}
 	case "exporter":
 		out["targets"] = data["targets"]

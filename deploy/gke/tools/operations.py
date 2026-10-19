@@ -801,6 +801,14 @@ def console_bootstrap(a):
     print(json.dumps(value(gc(a,'certificate-manager','dns-authorizations','describe','aggro-console','--location=global','--format=json'))['dnsResourceRecord'],indent=2))
 
 
+def console_diagnostic_binding(a):
+    # This privileged fixed SQL runs only during an explicitly requested console migration.
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Expected one primary for console diagnostic binding')
+    sql=(ROOT/'deploy/gke/console-diagnostics.sql').read_text()
+    run(kc(a,'exec','-i','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-v','ON_ERROR_STOP=1','-U','postgres','-d','aggro'),data=sql)
+
+
 def console_execute(a):
     c=a.command
     resources.console_infrastructure(a)
@@ -835,6 +843,7 @@ def console_execute(a):
         job=resources.migration(a,name)
         job['spec']['template']['spec']['containers'][0]['args']=['console-grants']
         apply(a,[job]);wait_job(a,name)
+        console_diagnostic_binding(a)
         return
     if c=='deploy-console':
         schema_compatible(a,record)

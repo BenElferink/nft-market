@@ -146,7 +146,7 @@ describe("evidence semantics", () => {
       workloadTotals({ pods: [{ phase: "Pending" }] }).memoryBytes,
     ).toBeNull();
   });
-  it.each(["overview", "infrastructure"] as const)(
+  it.each(["infrastructure"] as const)(
     "renders active-container resource totals on %s",
     async (name) => {
       vi.stubGlobal(
@@ -154,14 +154,7 @@ describe("evidence semantics", () => {
         vi.fn(async (input: string) =>
           input.includes("history")
             ? json({ points: [] })
-            : name === "overview"
-              ? json({
-                  data: {
-                    infrastructure: observation(podFixture),
-                    pipeline: observation({}),
-                  },
-                })
-              : json(observation(podFixture)),
+            : json(observation(podFixture)),
         ),
       );
       wrap(<Screen name={name} />, `/${name}`);
@@ -320,74 +313,37 @@ describe("navigation and source screens", () => {
       ).not.toBeInTheDocument(),
     );
   });
-  it("shows actual covered progress, stable lag and ready backlog instead of record counts", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string) =>
-        input.includes("history")
-          ? json({ points: [] })
-          : json(
+  it("keeps database volume capacity visible independently of exporter failures without fetching infrastructure", async () => {
+    const fetcher = vi.fn(async (input: string) =>
+      input.includes("exporter")
+        ? json({}, 503)
+        : input.includes("database/storage")
+          ? json(
               observation({
-                history: [{ chain: "cardano", slot: 200, covered_slot: 190 }],
-                stableTargetSlot: 210,
-                historyLagSlots: 20,
-                chainLagSlots: 10,
-                queues: [
-                  { queue: "market", ready: 7, oldestReadyAgeSeconds: 120 },
-                ],
-                shards: [],
-                cursors: [],
-                repair: [],
-                catalog: [],
-                windows: [],
-                failures: [],
+                volumes: [{ name: "pg-data", capacityBytes: 1073741824 }],
               }),
-            ),
-      ),
-    );
-    wrap(<Screen name="indexers" />, "/indexers");
-    await screen.findByText("History / covered through");
-    expect(
-      screen.getByText("History / covered through").closest("article"),
-    ).toHaveTextContent("190");
-    expect(
-      screen.getByText("History / lag in slots").closest("article"),
-    ).toHaveTextContent("20");
-    expect(
-      screen.getByText("Ready / backlog").closest("article"),
-    ).toHaveTextContent("7");
-    expect(
-      screen.getByText("Ready / backlog").closest("article"),
-    ).toHaveTextContent("2m");
-  });
-  it("keeps independent database sources visible when the exporter fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string) =>
-        input.includes("exporter")
-          ? json({}, 503)
-          : input.includes("backups")
-            ? json(
+            )
+          : input.includes("history")
+            ? json({ points: [] })
+            : json(
                 observation({
-                  items: [{ name: "nightly", phase: "completed" }],
+                  logicalBytes: 500,
+                  connections: 4,
+                  capabilities: { status: "ok" },
+                  storage: { tables: [], indexes: [], coverage: {} },
                 }),
-              )
-            : input.includes("infrastructure")
-              ? json(
-                  observation({
-                    pvcs: [{ name: "pg-data", capacityBytes: 1073741824 }],
-                  }),
-                )
-              : input.includes("history")
-                ? json({ points: [] })
-                : json(observation({ logicalBytes: 500, connections: 4 })),
-      ),
+              ),
     );
-    wrap(<Screen name="database" />, "/database");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Exporter:");
-    expect(await screen.findByText("nightly")).toBeInTheDocument();
+    vi.stubGlobal("fetch", fetcher);
+    wrap(<Screen name="database" />, "/database?tab=storage");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "could not load this source",
+    );
     expect(await screen.findByText("pg-data")).toBeInTheDocument();
     expect(screen.getByText("1 GiB")).toBeInTheDocument();
+    expect(
+      fetcher.mock.calls.some(([url]) => url.includes("infrastructure")),
+    ).toBe(false);
   });
   it("shows source records from the actual sources response wrapper", async () => {
     vi.stubGlobal(
@@ -406,50 +362,17 @@ describe("navigation and source screens", () => {
     expect(await screen.findByText("Unsupported")).toBeInTheDocument();
     expect(screen.getByText("exporter")).toBeInTheDocument();
   });
-  it("keeps safe Kubernetes warnings visible when failure records cannot load", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string) =>
-        input.includes("infrastructure")
-          ? json(
-              observation(
-                {
-                  eventsOmitted: 9,
-                  events: [
-                    {
-                      name: "chain-pod",
-                      namespace: "cardano",
-                      kind: "Pod",
-                      type: "Warning",
-                      reason: "OOMKilled",
-                      count: 3,
-                      lastTimestamp: new Date().toISOString(),
-                    },
-                    {
-                      name: "normal-pod",
-                      namespace: "cardano",
-                      type: "Normal",
-                      reason: "Scheduled",
-                    },
-                  ],
-                },
-                "stale",
-              ),
-            )
-          : json({}, 503),
-      ),
-    );
+  it("keeps Failures pipeline-only and links the operator guide without loading Kubernetes", async () => {
+    const fetcher = vi.fn(async () => json({}, 503));
+    vi.stubGlobal("fetch", fetcher);
     wrap(<Screen name="failures" />, "/failures");
-    expect(await screen.findByText("OOMKilled")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Kubernetes warnings" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Stale")).toBeInTheDocument();
-    expect(screen.getByText(/9 events omitted/)).toBeInTheDocument();
-    expect(screen.queryByText("Scheduled")).not.toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "could not load this source",
     );
+    expect(
+      screen.queryByRole("heading", { name: "Kubernetes warnings" }),
+    ).not.toBeInTheDocument();
+    expect(fetcher.mock.calls).toHaveLength(1);
     expect(
       screen.getByRole("link", { name: "Open operator runbook" }),
     ).toHaveAttribute(

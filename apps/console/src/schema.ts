@@ -71,7 +71,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["database"];
+        get: operations["databaseDiagnostics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -168,6 +168,70 @@ export interface paths {
             cookie?: never;
         };
         get: operations["history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pipeline/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pipelineChildren"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pipeline/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pipelineNode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/database/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["databaseActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/database/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["databaseStorage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -333,6 +397,7 @@ export interface components {
             chainSlot: number | null;
             historyAcceptedSlot: number | null;
             historyCoveredSlot: number | null;
+            topology?: components["schemas"]["PipelineTopology"];
         };
         PipelineObservation: {
             source: string;
@@ -374,6 +439,303 @@ export interface components {
                 [key: string]: unknown;
             }[];
             nextCursor: string | null;
+            /** Format: date-time */
+            sampledAt?: string;
+            status?: string;
+            truncated?: boolean;
+        };
+        PipelineRelation: {
+            id: string;
+            label: string;
+            kind: string;
+        };
+        PipelineNode: {
+            id: string;
+            kind: string;
+            label: string;
+            state: string;
+            hasChildren: boolean;
+            metrics: {
+                [key: string]: number | null;
+            };
+            relations: components["schemas"]["PipelineRelation"][];
+            details: {
+                [key: string]: unknown;
+            };
+        };
+        PipelinePage: {
+            items: components["schemas"]["PipelineNode"][];
+            nextCursor: string | null;
+        };
+        PipelineTopology: {
+            stages: components["schemas"]["PipelineNode"][];
+            edges: {
+                from: string;
+                to: string;
+                label: string;
+            }[];
+        };
+        DatabaseDiagnostics: {
+            database?: string;
+            logicalBytes?: number | null;
+            connections?: number | null;
+            transactionsCommitted?: number | null;
+            transactionsRolledBack?: number | null;
+            blocksRead?: number | null;
+            blocksHit?: number | null;
+            deadlocks?: number | null;
+            temporaryBytes?: number | null;
+            tuplesReturned?: number | null;
+            tuplesFetched?: number | null;
+            tuplesInserted?: number | null;
+            tuplesUpdated?: number | null;
+            tuplesDeleted?: number | null;
+            blocksReadMs?: number | null;
+            blockWriteMs?: number | null;
+            statsResetAt?: string | null;
+            tables?: components["schemas"]["DatabaseTable"][];
+            storage?: components["schemas"]["DatabaseStorageDiagnostics"];
+            maintenance?: components["schemas"]["DatabaseMaintenance"];
+            durability?: components["schemas"]["DatabaseDurability"];
+            capabilities?: components["schemas"]["DatabaseCapabilities"];
+        };
+        DatabaseActivity: {
+            summary: components["schemas"]["DatabaseActivitySummary"];
+            sessions: components["schemas"]["DatabaseSession"][];
+            locks: components["schemas"]["DatabaseLock"][];
+            blockingEdges: components["schemas"]["DatabaseBlockingEdge"][];
+            truncated: boolean;
+            capability: components["schemas"]["DatabaseCapability"];
+        };
+        DatabaseStorage: {
+            volumes: components["schemas"]["PVC"][];
+        };
+        DatabaseObservation: {
+            source: string;
+            status: components["schemas"]["SourceStatus"];
+            sampledAt: string | null;
+            lastSuccessAt: string | null;
+            intervalSeconds: number;
+            reason: string;
+            data: components["schemas"]["DatabaseDiagnostics"] | null;
+        };
+        DatabaseActivityObservation: {
+            source: string;
+            status: components["schemas"]["SourceStatus"];
+            sampledAt: string | null;
+            lastSuccessAt: string | null;
+            intervalSeconds: number;
+            reason: string;
+            data: components["schemas"]["DatabaseActivity"] | null;
+        };
+        DatabaseStorageObservation: {
+            source: string;
+            status: components["schemas"]["SourceStatus"];
+            sampledAt: string | null;
+            lastSuccessAt: string | null;
+            intervalSeconds: number;
+            reason: string;
+            data: components["schemas"]["DatabaseStorage"] | null;
+        };
+        DatabaseTable: {
+            key?: string;
+            schemaname?: string;
+            relname?: string;
+            totalBytes?: number | null;
+            tableBytes?: number | null;
+            indexBytes?: number | null;
+            toastBytes?: number | null;
+            estimatedLiveRows?: number | null;
+            estimatedDeadRows?: number | null;
+            sequentialScans?: number | null;
+            sequentialRowsRead?: number | null;
+            indexScans?: number | null;
+            indexRowsFetched?: number | null;
+            inserts?: number | null;
+            updates?: number | null;
+            deletes?: number | null;
+            hotUpdates?: number | null;
+            modifiedSinceAnalyze?: number | null;
+            insertsSinceVacuum?: number | null;
+            vacuumCount?: number | null;
+            autovacuumCount?: number | null;
+            analyzeCount?: number | null;
+            autoanalyzeCount?: number | null;
+            xidAge?: number | null;
+            lastVacuum?: string | null;
+            lastAutovacuum?: string | null;
+            lastAnalyze?: string | null;
+            lastAutoanalyze?: string | null;
+        };
+        DatabaseIndex: {
+            key?: string;
+            tableKey?: string;
+            schemaname?: string;
+            relname?: string;
+            indexrelname?: string;
+            bytes?: number | null;
+            scans?: number | null;
+            tuplesRead?: number | null;
+            tuplesFetched?: number | null;
+            valid?: boolean;
+            ready?: boolean;
+            unique?: boolean;
+            primary?: boolean;
+        };
+        DatabaseRelation: {
+            key?: string;
+            /** @enum {string} */
+            kind?: "table" | "index";
+            bytes?: number | null;
+            scans?: number | null;
+        };
+        DatabaseCoverage: {
+            tablesTotal?: number | null;
+            tablesReturned?: number | null;
+            indexesTotal?: number | null;
+            indexesReturned?: number | null;
+            truncated?: boolean;
+        };
+        DatabaseStorageDiagnostics: {
+            status?: string;
+            tables?: components["schemas"]["DatabaseTable"][];
+            indexes?: components["schemas"]["DatabaseIndex"][];
+            topRelations?: components["schemas"]["DatabaseRelation"][];
+            coverage?: components["schemas"]["DatabaseCoverage"];
+        };
+        DatabaseProgress: {
+            pid?: number | null;
+            heapBlocksTotal?: number | null;
+            heapBlocksScanned?: number | null;
+            heapBlocksVacuumed?: number | null;
+            indexVacuumCount?: number | null;
+            maxDeadTuples?: number | null;
+            deadTuples?: number | null;
+            sampleBlocksTotal?: number | null;
+            sampleBlocksScanned?: number | null;
+            extendedStatsTotal?: number | null;
+            extendedStatsComputed?: number | null;
+            childTablesTotal?: number | null;
+            childTablesDone?: number | null;
+            backendStart?: string | null;
+            key?: string;
+            phase?: string;
+        };
+        DatabaseMaintenance: {
+            status?: string;
+            tables?: components["schemas"]["DatabaseTable"][];
+            vacuumProgress?: components["schemas"]["DatabaseProgress"][];
+            analyzeProgress?: components["schemas"]["DatabaseProgress"][];
+            databaseXidAge?: number | null;
+            autovacuumFreezeMaxAge?: number | null;
+            truncated?: boolean;
+        };
+        DatabaseWAL: {
+            records?: number | null;
+            fullPageImages?: number | null;
+            bytes?: number | null;
+            buffersFull?: number | null;
+            writes?: number | null;
+            syncs?: number | null;
+            writeMs?: number | null;
+            syncMs?: number | null;
+            statsResetAt?: string | null;
+        };
+        DatabaseArchiver: {
+            archivedCount?: number | null;
+            failedCount?: number | null;
+            lastArchivedAt?: string | null;
+            lastFailedAt?: string | null;
+            statsResetAt?: string | null;
+        };
+        DatabaseReplication: {
+            pid?: number | null;
+            backendStart?: string | null;
+            state?: string | null;
+            syncState?: string | null;
+            sentLsn?: string | null;
+            writeLsn?: string | null;
+            flushLsn?: string | null;
+            replayLsn?: string | null;
+            writeLagSeconds?: number | null;
+            flushLagSeconds?: number | null;
+            replayLagSeconds?: number | null;
+        };
+        DatabaseReplicationSlot: {
+            slotType?: string;
+            active?: boolean;
+            restartLsn?: string | null;
+            confirmedFlushLsn?: string | null;
+            walStatus?: string | null;
+            safeWalBytes?: number | null;
+        };
+        DatabaseDurability: {
+            status?: string;
+            wal?: components["schemas"]["DatabaseWAL"] | null;
+            archiver?: components["schemas"]["DatabaseArchiver"] | null;
+            replication?: components["schemas"]["DatabaseReplication"][];
+            replicationSlots?: components["schemas"]["DatabaseReplicationSlot"][];
+            truncated?: boolean;
+        };
+        DatabaseCapabilities: {
+            status?: string;
+            activity?: string;
+            ioTimingReason?: string;
+            walTimingReason?: string;
+            statementStatistics?: string;
+            trackIoTiming?: boolean | null;
+            trackWalIoTiming?: boolean | null;
+            archiveMode?: string;
+            walLevel?: string;
+            inRecovery?: boolean;
+            trackActivities?: boolean;
+            trackCounts?: boolean;
+            autovacuum?: boolean;
+        };
+        DatabaseActivitySummary: {
+            connections?: number | null;
+            active?: number | null;
+            idle?: number | null;
+            idleInTransaction?: number | null;
+            waiting?: number | null;
+            blocked?: number | null;
+            maxConnections?: number | null;
+            oldestTransactionAgeSeconds?: number | null;
+        };
+        DatabaseSession: {
+            key?: string;
+            pid?: number | null;
+            backendStart?: string | null;
+            role?: string | null;
+            backendType?: string | null;
+            state?: string | null;
+            waitEventType?: string | null;
+            waitEvent?: string | null;
+            transactionAgeSeconds?: number | null;
+            queryAgeSeconds?: number | null;
+            stateAgeSeconds?: number | null;
+        };
+        DatabaseLock: {
+            pid?: number | null;
+            backendStart?: string | null;
+            lockType?: string;
+            mode?: string;
+            granted?: boolean;
+            relationKey?: string | null;
+            waitStartedAt?: string | null;
+        };
+        DatabaseBlockingEdge: {
+            blockedPid?: number | null;
+            blockerPid?: number | null;
+            waitSeconds?: number | null;
+            blockedBackendStart?: string | null;
+            blockerBackendStart?: string | null;
+            blockerKind?: string;
+        };
+        DatabaseCapability: {
+            status?: string;
+            reason?: string;
+            trackActivities?: boolean;
         };
     };
     responses: never;
@@ -741,7 +1103,7 @@ export interface operations {
             };
         };
     };
-    database: {
+    databaseDiagnostics: {
         parameters: {
             query?: never;
             header?: never;
@@ -756,7 +1118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Observation"];
+                    "application/json": components["schemas"]["DatabaseObservation"];
                 };
             };
             /** @description Success */
@@ -1069,7 +1431,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                kind: "policies" | "venues" | "windows" | "failures" | "resync" | "tables" | "workloads";
+                kind: "policies" | "venues" | "windows" | "failures" | "resync" | "tables" | "workloads" | "indexes" | "sessions" | "locks";
             };
             cookie?: never;
         };
@@ -1133,7 +1495,7 @@ export interface operations {
         parameters: {
             query?: {
                 range?: "1h" | "6h" | "24h" | "7d";
-                entity?: "pipeline" | "kubernetes" | "infrastructure" | "indexers" | "database" | "exporter" | "backups";
+                entity?: "pipeline" | "kubernetes" | "database" | "databaseActivity" | "exporter" | "backups";
             };
             header?: never;
             path?: never;
@@ -1148,6 +1510,265 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Success */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Success */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    pipelineChildren: {
+        parameters: {
+            query: {
+                parent: string;
+                cursor?: string;
+                state?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelinePage"];
+                };
+            };
+            /** @description Success */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Success */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    pipelineNode: {
+        parameters: {
+            query: {
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineNode"];
+                };
+            };
+            /** @description Success */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Success */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    databaseActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseActivityObservation"];
+                };
+            };
+            /** @description Success */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Success */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Success */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    databaseStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseStorageObservation"];
                 };
             };
             /** @description Success */

@@ -16,20 +16,24 @@ import (
 var errInput = errors.New("invalid input")
 
 type Server struct {
-	Settings Settings
-	DB       *store.DB
-	Auth     SessionStore
-	Now      func() time.Time
-	Observe  func(context.Context, string) (Observation, error)
-	History  func(context.Context, string, string) (HistoryResponse, error)
-	Detail   func(context.Context, string, string, string, int) (DetailPage, error)
-	Coverage func(context.Context) (map[string]HistoryCoverage, error)
-	Assets   fs.FS
-	flight   chan struct{}
+	Settings         Settings
+	DB               *store.DB
+	Auth             SessionStore
+	Now              func() time.Time
+	Observe          func(context.Context, string) (Observation, error)
+	History          func(context.Context, string, string) (HistoryResponse, error)
+	Detail           func(context.Context, string, string, string, int) (DetailPage, error)
+	Coverage         func(context.Context) (map[string]HistoryCoverage, error)
+	PipelineChildren func(context.Context, string, string, string, int) (PipelinePage, error)
+	PipelineNode     func(context.Context, string) (PipelineNode, error)
+	Assets           fs.FS
+	flight           chan struct{}
 }
 
 func NewServer(db *store.DB, settings Settings, assets fs.FS) *Server {
-	return &Server{DB: db, Settings: settings, Assets: assets, Auth: SQLSessions{db}, Now: time.Now, Coverage: func(ctx context.Context) (map[string]HistoryCoverage, error) { return ReadHistoryCoverage(ctx, db) }, flight: make(chan struct{}, 8), Observe: func(ctx context.Context, k string) (Observation, error) { return ReadObservation(ctx, db, k) }, History: func(ctx context.Context, r, e string) (HistoryResponse, error) { return ReadHistory(ctx, db, r, e) }, Detail: func(ctx context.Context, k, c, e string, l int) (DetailPage, error) {
+	return &Server{DB: db, Settings: settings, Assets: assets, Auth: SQLSessions{db}, Now: time.Now, Coverage: func(ctx context.Context) (map[string]HistoryCoverage, error) { return ReadHistoryCoverage(ctx, db) }, flight: make(chan struct{}, 8), PipelineChildren: func(ctx context.Context, parent, cursor, state string, limit int) (PipelinePage, error) {
+		return ReadPipelineChildren(ctx, db, parent, cursor, state, limit)
+	}, PipelineNode: func(ctx context.Context, id string) (PipelineNode, error) { return ReadPipelineDetail(ctx, db, id) }, Observe: func(ctx context.Context, k string) (Observation, error) { return ReadObservation(ctx, db, k) }, History: func(ctx context.Context, r, e string) (HistoryResponse, error) { return ReadHistory(ctx, db, r, e) }, Detail: func(ctx context.Context, k, c, e string, l int) (DetailPage, error) {
 		return ReadDetail(ctx, db, k, c, e, l)
 	}}
 }
@@ -74,6 +78,10 @@ func (s *Server) Handler() http.Handler {
 		}))
 	}
 	mux.HandleFunc("GET /api/v1/history", s.authed(s.history))
+	mux.HandleFunc("GET /api/v1/pipeline/children", s.authed(s.pipelineChildren))
+	mux.HandleFunc("GET /api/v1/pipeline/node", s.authed(s.pipelineNode))
+	mux.HandleFunc("GET /api/v1/database/activity", s.authed(s.databaseActivity))
+	mux.HandleFunc("GET /api/v1/database/storage", s.authed(s.databaseStorage))
 	mux.HandleFunc("GET /api/v1/details/{kind}", s.authed(s.detail))
 	mux.HandleFunc("GET /api/v1/failures", s.authed(func(w http.ResponseWriter, r *http.Request) { r.SetPathValue("kind", "failures"); s.detail(w, r) }))
 	mux.HandleFunc("/api/", s.authed(func(w http.ResponseWriter, r *http.Request) { reply(w, 404, map[string]string{"error": "Not found."}) }))
@@ -143,7 +151,7 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request) {
 			coverage = value
 		}
 	}
-	for _, key := range []string{"pipeline", "kubernetes", "database", "exporter", "backups"} {
+	for _, key := range []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"} {
 		o, e := s.Observe(r.Context(), key)
 		if e != nil {
 			o = Observation{Source: key, Status: "unavailable", Reason: "Observation is unavailable"}
