@@ -167,10 +167,9 @@ test.describe("chrome geometry", () => {
     await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
   });
 
-  test("catalog collection ranks stay muted in list view", async ({ page }) => {
+  test("catalog leaderboard ranks stay muted", async ({ page }) => {
     await openDesign(page, "/collections");
     const colors = await semanticColors(page);
-    await page.getByTestId("top-collections").getByRole("radio", { name: "List", exact: true }).click();
     const rank = page.getByTestId("collection-row").first().locator("span").first();
     await expect(rank).toHaveCSS("color", colors.muted);
   });

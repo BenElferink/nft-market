@@ -44,7 +44,8 @@ test.describe("page geometry", () => {
 
   test("collections catalog is a search-first desk with chain filters", async ({ page }) => {
     await openDesign(page, "/collections");
-    await expect(page.getByTestId("top-collections-carousel")).toHaveClass(/sale-carousel/);
+    await expect(page.getByTestId("top-collections-list")).toHaveClass(/collection-leaderboard/);
+    await expect(page.getByTestId("top-collections").getByRole("radiogroup", { name: "View", exact: true })).toHaveCount(0);
     await expect(page.getByPlaceholder("Search collections", { exact: true })).toBeVisible();
     await openFilterDrawer(page, "collection");
     await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");

@@ -964,15 +964,15 @@ html.dark .ranked-list-quote-chain {
   min-width: 2.75rem;
 }
 
-.home-collection-leaderboard {
+.collection-leaderboard {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem 0.875rem;
 }
 
-.home-collection-leaderboard > li { min-width: 0; }
+.collection-leaderboard > li { min-width: 0; }
 
-.home-collection-leader {
+.collection-leader {
   position: relative;
   display: grid;
   grid-template-columns: 1.25rem 2.75rem minmax(0, 1fr) minmax(3rem, auto);
@@ -986,7 +986,7 @@ html.dark .ranked-list-quote-chain {
   padding: 0.75rem;
 }
 
-.home-collection-leader::after {
+.collection-leader::after {
   position: absolute;
   bottom: 0;
   left: 0;
@@ -997,25 +997,25 @@ html.dark .ranked-list-quote-chain {
   content: "";
 }
 
-.home-collection-volume { max-width: 9rem; }
+.collection-volume { max-width: 9rem; }
 
 @media (max-width: 379px) {
-  .home-collection-leader {
+  .collection-leader {
     grid-template-columns: 1rem 2.75rem minmax(0, 1fr);
     gap: 0.5rem;
     padding: 0.625rem;
   }
-  .home-collection-volume {
+  .collection-volume {
     grid-column: 3;
     max-width: none;
     text-align: left;
   }
-  .home-collection-volume > span { display: inline; }
-  .home-collection-volume > span + span { margin-left: 0.375rem; }
+  .collection-volume > span { display: inline; }
+  .collection-volume > span + span { margin-left: 0.375rem; }
 }
 
 @media (min-width: 768px) {
-  .home-collection-leaderboard {
+  .collection-leaderboard {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: repeat(5, auto);
     grid-auto-flow: column;

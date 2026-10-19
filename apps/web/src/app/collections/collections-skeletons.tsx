@@ -7,18 +7,17 @@ export function TopCollectionsSkeleton() {
           <div className="media-skeleton h-4 w-72 max-w-full rounded-full" />
         </div>
         <div className="flex gap-2">
-          <div className="media-skeleton h-9 w-24 rounded-full" />
-          <div className="media-skeleton h-9 w-9 rounded-full" />
+          <div className="media-skeleton h-11 w-11 rounded-full" />
         </div>
       </div>
-      <div className="flex gap-3 overflow-hidden">
-        {Array.from({ length: 4 }, (_, index) => (
-          <div
+      <ol className="collection-leaderboard">
+        {Array.from({ length: 10 }, (_, index) => (
+          <li
             key={index}
-            className="media-skeleton aspect-[16/10] w-[min(100%,18rem)] shrink-0 rounded-2xl"
+            className="media-skeleton h-24 rounded-2xl sm:h-[4.25rem]"
           />
         ))}
-      </div>
+      </ol>
     </section>
   );
 }

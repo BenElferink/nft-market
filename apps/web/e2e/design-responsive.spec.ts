@@ -110,13 +110,15 @@ test("320px collection catalog ranked titles remain readable", async ({ page }) 
   await page.setViewportSize({ width: 320, height: 720 });
   await openDesign(page, "/collections");
   const collections = page.getByTestId("top-collections");
-  await collections.getByRole("radio", { name: "List", exact: true }).click();
   const title = collections.getByTestId("collection-row-title").first();
   await title.scrollIntoViewIfNeeded();
   await expect(title).toBeVisible();
   expect((await title.boundingBox())?.width).toBeGreaterThanOrEqual(80);
-  const quotes = collections.getByTestId("collection-row").first().getByTestId("collection-quotes");
-  expect((await quotes.boundingBox())!.y).toBeGreaterThan((await title.boundingBox())!.y);
+  const row = collections.getByTestId("collection-row").first();
+  await expect(row).toContainText("sales");
+  await expect(row).toContainText("Floor");
+  const volume = row.locator(".collection-volume");
+  expect((await volume.boundingBox())!.y).toBeGreaterThan((await title.boundingBox())!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 

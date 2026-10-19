@@ -79,7 +79,7 @@ test.describe("painted tokens", () => {
   test("collection market is bounded above the static glyph field", async ({ page }) => {
     await openDesign(page, "/");
     const market = page.getByTestId("home-market");
-    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 collections", level: 2 })).toBeVisible();
     expect(await market.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-motion", "static");
     await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-glyphs", /^[1-9]\d*$/);
@@ -125,7 +125,7 @@ test.describe("painted tokens", () => {
   test("inline chain controls retain readable labels and full touch targets", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const chip = page.getByTestId("home-market").getByTestId("chain-filter-cardano");
+    const chip = page.getByTestId("home-market").getByTestId("home-chain-filter-cardano");
     await expect(chip).toBeVisible();
     await expect(chip).toHaveCSS("text-transform", "none");
     await expect(chip).toHaveCSS("border-radius", "12px");
@@ -136,15 +136,12 @@ test.describe("painted tokens", () => {
 });
 
 for (const theme of ["light", "dark"] as const) {
-  test(`${theme} tinted chain labels use readable foreground text`, async ({
+  test(`${theme} leaderboard titles use readable foreground text`, async ({
     page,
   }) => {
     await openDesign(page, "/collections", theme);
     const colors = await semanticColors(page);
-    await page.getByTestId("top-collections").getByRole("radio", { name: "List", exact: true }).click();
-    const label = page
-      .locator(".ranked-list-quote-chain .ranked-list-quote-label")
-      .first();
+    const label = page.getByTestId("top-collections-list").getByTestId("collection-row-title").first();
     await expect(label).toHaveCSS(
       "color",
       colors.foreground,

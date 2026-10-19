@@ -117,7 +117,8 @@ export function TopSoldDesk({
       }
       windows={windows}
       defaultView={defaultView}
-      homePresentation={homepage ? "sales" : undefined}
+      presentation={homepage ? "sales" : undefined}
+      homepage={homepage}
       filterItem={(sale, chain) => matchesChain(sale.chain, chain)}
       getKey={(sale) => sale.id}
       emptyMessage="No sales in this range."

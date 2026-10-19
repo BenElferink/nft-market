@@ -69,7 +69,6 @@ describe("HomePageFeeds", () => {
         />
         <TopCollectionsDesk
           windows={emptyWindows}
-          defaultView="list"
           testId="collection-discovery"
           filterTestIdPrefix="home-collections"
           listTestId="home-collections-list"
