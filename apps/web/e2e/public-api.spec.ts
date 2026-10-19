@@ -35,7 +35,7 @@ for (const width of [320, 768, 1440]) {
     await expect(
       page.getByTestId("home-market"),
     ).toBeVisible();
-    await expect(page.getByTestId("market-listing-row").first()).toBeVisible();
+    await expect(page.getByTestId("activity-card").first()).toBeVisible();
     await expect(page.getByTestId("trading-status")).toContainText(
       "contract release is being prepared",
     );

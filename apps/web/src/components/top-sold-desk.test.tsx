@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { TopSoldDesk } from "./top-sold-desk";
 import type { Sale } from "@aggro/types";
+import { HomePageFeeds } from "./home-page-feeds";
 
 afterEach(cleanup);
 
@@ -27,6 +28,33 @@ const charlie = sale("Charlie", "charlie", "300000000", 40);
 const relic = sale("Relic #1", "relic", "400000000", 200);
 
 describe("TopSoldDesk", () => {
+  it("caps homepage sales after chain filtering and never starts autoplay", () => {
+    const interval = vi.spyOn(window, "setInterval");
+    const items = Array.from({ length: 12 }, (_, i) => sale(`Asset ${i}`, `unit-${i}`, "1234567", 1));
+    items.unshift({ ...sale("Other chain", "other", "9999999", 1), chain: "midnight" });
+    render(<HomePageFeeds><TopSoldDesk homepage windows={{ 1: items, 7: [], 30: [], 90: [] }} /></HomePageFeeds>);
+    fireEvent.click(screen.getByTestId("home-chain-filter-cardano"));
+    expect(screen.getAllByTestId("sale-card")).toHaveLength(10);
+    expect(screen.queryByRole("radio", { name: "List" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Other chain")).not.toBeInTheDocument();
+    expect(screen.getByText("Asset 9")).toBeInTheDocument();
+    expect(screen.queryByText("Asset 10")).not.toBeInTheDocument();
+    expect(screen.getByTestId("top-sold-position")).toHaveTextContent("of 10");
+    expect(screen.getByRole("button", { name: "Previous sales" })).toBeDisabled();
+    expect(interval.mock.calls.some(([, delay]) => delay === 5500)).toBe(false);
+    interval.mockRestore();
+  });
+
+  it("allows arrow keys to step the homepage carousel", () => {
+    render(<TopSoldDesk homepage windows={{ 1: [delta, charlie], 7: [], 30: [], 90: [] }} />);
+    const carousel = screen.getByRole("region", { name: "Top sold assets carousel" });
+    const scrollBy = vi.fn();
+    Object.defineProperty(carousel, "scrollBy", { value: scrollBy });
+    Object.defineProperty(carousel, "clientWidth", { value: 400 });
+    fireEvent.keyDown(carousel, { key: "ArrowRight" });
+    expect(scrollBy).toHaveBeenCalledWith({ left: 340, behavior: "smooth" });
+  });
+
   it("shows an empty range copy and ranks the first sale in accent", () => {
     const { rerender } = render(
       <TopSoldDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />,

@@ -344,24 +344,24 @@ test("card catalogs share a taller responsive viewport, including both wallet vi
   expect(errors).toEqual([]);
 });
 
-test("compact home feeds share bounded keyboard-scroll viewports at short and tall sizes", async ({ page }) => {
+test("homepage activity uses normal page scrolling at short and tall sizes", async ({ page }) => {
   await openDesign(page, "/");
-  await expect(page.getByTestId("live-listings")).toHaveAttribute("aria-busy", "false");
+  const host = page.getByTestId("home-activity-grid");
+  const grid = host.getByTestId("activity-card-grid");
+  await expect(host.getByTestId("activity-card").first()).toBeVisible();
   for (const viewport of [
     { width: 320, height: 720 }, { width: 768, height: 900 },
     { width: 1440, height: 900 }, { width: 1440, height: 480 },
     { width: 1440, height: 1600 },
   ]) {
     await page.setViewportSize(viewport);
-    for (const id of ["live-listings", "recent-sales"]) {
-      const list = page.getByTestId(id).getByTestId("virtual-list");
-      await expect(list).toHaveCount(1);
-      await expect.poll(() => list.evaluate(el => el.clientHeight)).toBe(Math.max(256, Math.min(viewport.height / 2, 384)));
-      await expect(list).toHaveAttribute("tabindex", "0");
-      await noOverflow(page, list);
-      await list.focus();
-      await page.keyboard.press("End");
-      await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-    }
+    await expect(grid).toHaveCount(1);
+    await expect(host.getByTestId("virtual-list")).toHaveCount(0);
+    await expect(grid).toHaveCSS("overflow-y", "visible");
+    expect(await grid.evaluate(el => el.clientHeight)).toBeGreaterThan(viewport.height);
+    await noOverflow(page, grid);
+    await host.getByTestId("activity-card").first().focus();
+    await page.keyboard.press("End");
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
   }
 });

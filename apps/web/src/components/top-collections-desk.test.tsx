@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { TopCollectionsDesk } from "./top-collections-desk";
 import type { CollectionRecord } from "@aggro/types";
 import type { RankedCollection } from "@/lib/catalog-types";
+import { HomePageFeeds } from "./home-page-feeds";
+import { TopSoldDesk } from "./top-sold-desk";
 
 afterEach(cleanup);
 
@@ -29,6 +31,29 @@ function row(title: string, policyId: string, salesCount: number, volumeLovelace
 }
 
 describe("TopCollectionsDesk", () => {
+  it("renders a fixed top-ten leaderboard after filtering with window volume and current floor", () => {
+    const entries = Array.from({ length: 12 }, (_, i) => row(`Collection ${i + 1}`, `policy-${i}`, i + 1, `${100_000_000 - i * 1_000_000}`));
+    entries.unshift({ ...row("Reserved", "reserved", 10, "200000000"), collection: { ...collection("Reserved", "reserved"), chain: "midnight" } });
+    render(<HomePageFeeds>
+      <TopSoldDesk homepage windows={{ 1: [], 7: [], 30: [], 90: [] }} />
+      <TopCollectionsDesk homepage windows={{ 1: entries, 7: [], 30: [], 90: [] }} />
+    </HomePageFeeds>);
+    fireEvent.click(screen.getByTestId("home-chain-filter-cardano"));
+    const links = screen.getAllByTestId("collection-row");
+    expect(links).toHaveLength(10);
+    expect(links.map((link) => link.querySelector("[aria-label^='Rank']")?.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+    expect(links[0]).toHaveTextContent("Collection 1");
+    expect(links[0]).toHaveTextContent("1 sale · Floor ₳42");
+    expect(links[0]).toHaveTextContent("₳100Volume");
+    expect(links[0]).toHaveAttribute("href", "/collections/cardano/policy-0");
+    expect(links[0]).toHaveStyle({ "--volume-share": "100%" });
+    expect(links[1]).toHaveStyle({ "--volume-share": "99%" });
+    expect(screen.queryByText("Reserved")).not.toBeInTheDocument();
+    expect(screen.queryByText("Collection 11")).not.toBeInTheDocument();
+    expect(screen.getByTestId("top-collections-list")).toHaveClass("home-collection-leaderboard");
+    expect(screen.queryByTestId("top-collections-view")).not.toBeInTheDocument();
+  });
+
   it("shows an empty range copy and ranks the first tile in accent", () => {
     const { rerender } = render(
       <TopCollectionsDesk windows={{ 1: [], 7: [], 30: [], 90: [] }} />,

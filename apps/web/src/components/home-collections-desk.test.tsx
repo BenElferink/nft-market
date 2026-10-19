@@ -28,7 +28,7 @@ function row(title: string, policyId: string, salesCount: number, volumeLovelace
   return { collection: collection(title, policyId), salesCount, volumeLovelace };
 }
 
-function renderHomeDesk(windows: Record<1 | 7 | 30 | 90, RankedCollection[]>) {
+function renderListDesk(windows: Record<1 | 7 | 30 | 90, RankedCollection[]>) {
   return render(
     <TopCollectionsDesk
       windows={windows}
@@ -41,9 +41,9 @@ function renderHomeDesk(windows: Record<1 | 7 | 30 | 90, RankedCollection[]>) {
   );
 }
 
-describe("TopCollectionsDesk on home", () => {
+describe("TopCollectionsDesk list presentation", () => {
   it("shows an empty range copy and keeps list ranks neutral", () => {
-    const { rerender } = renderHomeDesk({ 1: [], 7: [], 30: [], 90: [] });
+    const { rerender } = renderListDesk({ 1: [], 7: [], 30: [], 90: [] });
     expect(screen.getByText("No collections sold in this range.")).toHaveClass("text-muted");
     rerender(
       <TopCollectionsDesk
@@ -71,7 +71,7 @@ describe("TopCollectionsDesk on home", () => {
   });
 
   it("defaults to list view and can switch to carousel", () => {
-    renderHomeDesk({
+    renderListDesk({
       1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
       7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
       30: [row("Relics", "bb", 4, "900000000")],
@@ -88,7 +88,7 @@ describe("TopCollectionsDesk on home", () => {
   });
 
   it("pins the selected range in list view", () => {
-    renderHomeDesk({
+    renderListDesk({
       1: [row("Heroes", "aa", 4, "210000000"), row("Ion", "cc", 3, "160000000")],
       7: [row("Heroes", "aa", 5, "500000000"), row("Relics", "bb", 3, "300000000")],
       30: [row("Relics", "bb", 4, "900000000")],
@@ -131,7 +131,7 @@ describe("TopCollectionsDesk on home", () => {
   });
 
   it("keeps list ranks neutral and empties quietly", () => {
-    const { rerender } = renderHomeDesk({
+    const { rerender } = renderListDesk({
       1: [row("Heroes", "aa", 1, "1"), row("Ion", "cc", 1, "1"), row("Relics", "bb", 1, "1")],
       7: [],
       30: [],

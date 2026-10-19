@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   POLICY_HERO,
+  POLICY_ION,
   SEED_SELLER_STAKE,
   SEED_SELLER_STAKE_SHORT,
   UNIT_ALPHA,
@@ -19,31 +20,26 @@ import {
 } from "./design-lock";
 
 test.describe("page geometry", () => {
-  test("home leads with a collection market and retains listing badges", async ({ page }) => {
+  test("home retains its intro and shows three artwork discovery areas", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    await waitForLiveListings(page);
     const market = page.getByTestId("home-market");
-    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h collection rankings" })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h top sales" })).toBeVisible();
-    await expect(market.getByTestId("chain-filter-cardano")).toHaveText("Cardano");
-    await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
+    await expect(page.getByTestId("market-intro").getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 sold assets", level: 2 })).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 collections", level: 2 })).toBeVisible();
+    await expect(page.getByTestId("home-chain-filter-all")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("home-chain-filter-midnight")).toBeDisabled();
     await expect(page.locator("header").getByRole("link", { name: "Market" })).toBeVisible();
     await expect(page.locator("header").getByRole("link", { name: "Collections" })).toBeVisible();
-    const card = page.getByTestId("market-listing-row").first();
-    const name = card.getByRole("link").nth(1);
-    await expect(name).toHaveCSS("text-overflow", "ellipsis");
-    const badge = card.getByTestId("venue-badge");
-    await expect(badge).toBeVisible();
-    const cardBox = (await card.boundingBox())!;
-    const badgeBox = (await badge.boundingBox())!;
-    const artBox = (await card.getByRole("img").boundingBox())!;
-    expect(artBox.width).toBeLessThanOrEqual(40);
-    expect(artBox.height).toBeLessThanOrEqual(40);
-    expect(badgeBox.x).toBeGreaterThanOrEqual(cardBox.x);
-    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    const card = page.getByTestId("activity-card").first();
+    await expect(card).toBeVisible();
+    await expect(card).toHaveCSS("overflow", "hidden");
+    await expect(card.getByTestId("venue-badge")).toBeVisible();
+    const radius = await card.evaluate(el => Number.parseFloat(getComputedStyle(el).borderRadius));
+    expect(radius).toBeGreaterThanOrEqual(14);
+    const sale = page.getByTestId("sale-card").first();
+    await expect(sale.getByText("#1")).toBeVisible();
+    await expect(sale.getByTestId("sale-sold-at")).toBeVisible();
   });
 
   test("collections catalog is a search-first desk with chain filters", async ({ page }) => {
@@ -108,9 +104,9 @@ test.describe("page geometry", () => {
   });
 
   test("fungible assets stay excluded from listings and 404 on asset pages", async ({ page }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_ION));
     await waitForLiveListings(page);
-    const dust = page.getByTestId("market-listing-row").filter({ hasText: "Ion Dust" });
+    const dust = page.getByTestId("listing-card").filter({ hasText: "Ion Dust" });
     await expect(dust).toHaveCount(0);
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);

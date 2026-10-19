@@ -30,15 +30,15 @@ test.describe("responsive chrome", () => {
     expect(searchBox?.width).toBeLessThan(320);
   });
 
-  test("390px collection market and listings stay within the viewport", async ({ page }) => {
+  test("390px rankings and activity cards stay within the viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openDesign(page, "/");
     const market = page.getByTestId("home-market");
-    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h collection rankings" })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h top sales" })).toBeVisible();
-    await expect(market.getByRole("radiogroup", { name: "Market ranking range" })).toBeVisible();
-    await expect(page.getByTestId("market-listing-row").first()).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 collections", level: 2 })).toBeVisible();
+    await expect(market.getByTestId("home-collections-list")).toBeVisible();
+    await expect(market.getByTestId("top-sold-carousel")).toBeVisible();
+    await expect(market.getByTestId("home-ranking-timeframe")).toBeVisible();
+    await expect(page.getByTestId("activity-card").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 
@@ -82,15 +82,15 @@ test.describe("responsive chrome", () => {
     await expect(page.locator("header").getByRole("button", { name: /^cart$/i })).toBeVisible();
   });
 
-  test("1440px collection market and listings stay within the viewport", async ({ page }) => {
+  test("1440px rankings and activity cards stay within the viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openDesign(page, "/");
     const market = page.getByTestId("home-market");
-    await expect(market.getByRole("heading", { name: "Top collections", level: 2 })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h collection rankings" })).toBeVisible();
-    await expect(market.getByRole("list", { name: "24h top sales" })).toBeVisible();
-    await expect(market.getByRole("radiogroup", { name: "Market ranking range" })).toBeVisible();
-    await expect(page.getByTestId("market-listing-row").first()).toBeVisible();
+    await expect(market.getByRole("heading", { name: "Top 10 collections", level: 2 })).toBeVisible();
+    await expect(market.getByTestId("home-collections-list")).toBeVisible();
+    await expect(market.getByTestId("top-sold-carousel")).toBeVisible();
+    await expect(market.getByTestId("home-ranking-timeframe")).toBeVisible();
+    await expect(page.getByTestId("activity-card").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   });
 
@@ -124,7 +124,7 @@ test("320px home ranking links retain readable titles and canonical routes", asy
   await page.setViewportSize({ width: 320, height: 720 });
   await openDesign(page, "/");
   const market = page.getByTestId("home-market");
-  const row = market.getByTestId("home-collections").getByTestId("home-collection-link").first();
+  const row = market.getByTestId("collection-discovery").getByTestId("collection-row").first();
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("href", /\/collections\/cardano\/[a-f0-9]{56}$/);
   expect((await row.boundingBox())?.width).toBeGreaterThan(240);

@@ -37,10 +37,10 @@ test.describe("rare desks and overflow", () => {
   });
 
   test("fungible Ion Dust stays excluded and Genesis House badges Ion 04", async ({ page }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_ION));
     await waitForLiveListings(page);
     await expect(
-      page.getByTestId("market-listing-row").filter({ hasText: "Ion Dust" }),
+      page.getByTestId("listing-card").filter({ hasText: "Ion Dust" }),
     ).toHaveCount(0);
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);
@@ -196,15 +196,14 @@ test.describe("rare desks and overflow", () => {
   });
 
   test("toast stays above an open cart drawer", async ({ page }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_HERO));
     await waitForLiveListings(page);
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
     await page.locator("header").getByRole("button", { name: /^cart$/i }).click();
     await expect(page.getByTestId("cart-drawer")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("cart-drawer")).toHaveCount(0);
     await page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart")
       .click();

@@ -36,8 +36,12 @@ async function fits(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 }
 async function screenshot(page: Page, name: string) {
-  for (const panel of await page.locator('[data-testid="live-listings"], [data-testid="recent-sales"]').all())
-    await expect(panel).toHaveAttribute("aria-busy", "false", { timeout: 15000 });
+  const activity = page.getByTestId("home-activity-grid");
+  if (await activity.count()) await expect.poll(async () =>
+    await activity.getByTestId("activity-card").count() > 0 ||
+    await activity.getByRole("alert").count() > 0 ||
+    await activity.getByText("No activity matches these filters.").count() > 0,
+  ).toBe(true);
   await page.waitForFunction(() => Array.from(document.images).filter(image => {
     const box = image.getBoundingClientRect();
     return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
@@ -80,8 +84,8 @@ for (const [name, path] of Object.entries(routes)) for (const width of [390, 144
     if (name === "home") {
       await expect(page.getByTestId("home-market")).toBeVisible();
       await expect(page.getByTestId("market-intro").getByRole("heading", { level: 1 })).toBeVisible();
-      await expect(page.getByTestId("home-top-sales")).toBeVisible();
-      await expect(page.getByTestId("home-collections")).toBeVisible();
+      await expect(page.getByTestId("top-sold")).toBeVisible();
+      await expect(page.getByTestId("collection-discovery")).toBeVisible();
       await expect(page.locator(".hero-band")).toHaveCount(0);
     }
     await fits(page);
@@ -137,42 +141,41 @@ test("header geometry and navigation glyphs survive every changed breakpoint", a
   for (const label of ["Market", "Collections", "Favorites", "Fee benefits"])
     await expect(footer.getByRole("link", { name: label, exact: true })).toBeVisible();
 });
-test("collections precede sales in DOM order, desktop columns and mobile stacking", async ({ page }) => {
+test("sold assets precede collections and activity in DOM and visual order", async ({ page }) => {
   await prepare(page, "dark", 1440);
   await open(page, "/");
-  const sales = page.getByTestId("home-top-sales"), collections = page.getByTestId("home-collections");
-  for (const desk of [sales, collections]) {
-    await expect(desk.getByRole("list")).toBeVisible();
-    const links = desk.getByTestId(desk === sales ? "home-sale-link" : "home-collection-link");
+  const sales = page.getByTestId("top-sold"), collections = page.getByTestId("collection-discovery"), activity = page.getByTestId("home-activity-grid");
+  const saleLinks = sales.getByTestId("sale-card"), collectionLinks = collections.getByTestId("collection-row");
+  for (const links of [saleLinks, collectionLinks]) {
     expect(await links.count()).toBeGreaterThan(0);
     expect(await links.count()).toBeLessThanOrEqual(10);
-    await expect(links.first()).toHaveAttribute("href", desk === sales ? /^\/asset\/cardano\// : /^\/collections\/cardano\//);
   }
-  const salesBox = (await sales.boundingBox())!, collectionsBox = (await collections.boundingBox())!;
-  expect(await page.getByTestId("home-market").locator('[data-testid="home-collections"], [data-testid="home-top-sales"]').evaluateAll(elements => elements.map(element => element.getAttribute("data-testid")))).toEqual(["home-collections", "home-top-sales"]);
-  expect(Math.abs(salesBox.y - collectionsBox.y)).toBeLessThan(2);
-  expect(collectionsBox.x + collectionsBox.width).toBeLessThan(salesBox.x);
-  await page.setViewportSize({ width: 320, height: 960 });
-  const narrowSales = (await sales.boundingBox())!, narrowCollections = (await collections.boundingBox())!;
-  expect(narrowSales.y).toBeGreaterThanOrEqual(narrowCollections.y + narrowCollections.height);
-  await fits(page);
+  await expect(saleLinks.first()).toHaveAttribute("href", /^\/asset\/cardano\//);
+  await expect(collectionLinks.first()).toHaveAttribute("href", /^\/collections\/cardano\//);
+  expect(await page.locator('[data-testid="top-sold"], [data-testid="collection-discovery"], [data-testid="home-activity-grid"]').evaluateAll(elements => elements.map(element => element.getAttribute("data-testid")))).toEqual(["top-sold", "collection-discovery", "home-activity-grid"]);
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 960 });
+    const salesBox = (await sales.boundingBox())!, collectionsBox = (await collections.boundingBox())!, activityBox = (await activity.boundingBox())!;
+    expect(collectionsBox.y).toBeGreaterThanOrEqual(salesBox.y + salesBox.height);
+    expect(activityBox.y).toBeGreaterThanOrEqual(collectionsBox.y + collectionsBox.height);
+    await fits(page);
+  }
 });
+
 test("ranking range and chain filters preserve accessible selection and unavailable chains", async ({ page }) => {
   await prepare(page, "light", 390);
   await open(page, "/");
-  const market = page.getByTestId("home-market");
-  const ranges = market.getByRole("radiogroup", { name: "Market ranking range" });
+  const ranges = page.getByTestId("home-ranking-timeframe");
   await ranges.getByRole("radio", { name: "7d", exact: true }).click();
   await expect(ranges.getByRole("radio", { name: "7d", exact: true })).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("home-top-sales").getByRole("list", { name: "7d top sales" })).toBeVisible();
-  await expect(page.getByTestId("home-collections").getByRole("list", { name: "7d collection rankings" })).toBeVisible();
+  await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
+  await expect(page.getByTestId("collection-discovery")).toContainText("last 7 days");
   await ranges.getByRole("radio", { name: "7d", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(ranges.getByRole("radio", { name: "30d", exact: true })).toBeFocused();
   await expect(ranges.getByRole("radio", { name: "30d", exact: true })).toHaveAttribute("aria-checked", "true");
-  for (const id of ["live-listings", "recent-sales"])
-    await expect(page.getByTestId(id).getByText("All time", { exact: true })).toBeVisible();
-  const chains = market.getByRole("radiogroup", { name: "Chain" });
+  await expect(page.getByTestId("home-activity-grid")).toContainText("All time");
+  const chains = page.getByTestId("home-chain-filter");
   await expect(chains.getByRole("radio", { name: "Midnight", exact: true })).toBeDisabled();
   await chains.getByRole("radio", { name: "Cardano", exact: true }).click();
   await expect(chains.getByRole("radio", { name: "Cardano", exact: true })).toHaveAttribute("aria-checked", "true");
@@ -185,9 +188,9 @@ for (const data of ["empty", "error"]) test(`home ${data} state remains actionab
   await prepare(page, "dark", 390);
   await open(page, "/");
   if (data === "empty") {
-    await expect(page.getByText("No collections available for this chain.")).toBeVisible();
-    await expect(page.getByRole("link", { name: /Explore collections/ }).first()).toBeVisible();
-    await expect(page.getByTestId("home-top-sales")).toContainText("No sales in this range.");
+    await expect(page.getByText("No collections sold in this range.")).toBeVisible();
+    await expect(page.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toBeVisible();
+    await expect(page.getByTestId("top-sold")).toContainText("No sales in this range.");
   } else await expect(page.getByText("The market could not be loaded", { exact: true })).toBeVisible();
   await fits(page);
   await screenshot(page, `home-${data}-390-dark-mock-art`);
@@ -288,7 +291,7 @@ for (const theme of ["light", "dark"] as const) test(`${theme}: decorative hashe
 test("collection ranking links retain native keyboard navigation", async ({ page }) => {
   await prepare(page, "dark");
   await open(page, "/");
-  const choices = page.getByTestId("home-collection-link");
+  const choices = page.getByTestId("collection-row");
   const destination = await choices.nth(1).getAttribute("href");
   await choices.nth(1).focus();
   await expect(choices.nth(1)).toBeFocused();
@@ -300,13 +303,13 @@ test("broken collection artwork leaves identity, price and discovery controls us
   await prepare(page, "light", 390);
   await page.route("**/art/logo.svg", route => route.fulfill({ status: 200, contentType: "image/svg+xml", body: "deliberately invalid QA artwork" }));
   await open(page, "/");
-  const collections = page.getByTestId("home-collections");
-  const row = collections.getByTestId("home-collection-link").first();
+  const collections = page.getByTestId("collection-discovery");
+  const row = collections.getByTestId("collection-row").first();
   await expect(row.getByRole("status", { name: /unavailable/ })).toBeVisible();
   await expect(row).toHaveAccessibleName(/Aggro Heroes/);
   await expect(row).toHaveAttribute("href", /^\/collections\/cardano\//);
-  await expect(row.locator('[aria-label^="Floor "]')).toBeVisible();
-  await expect(collections.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/collections");
+  await expect(row.getByText(/Floor /)).toBeVisible();
+  await expect(collections.getByRole("link", { name: "All", exact: true })).toHaveAttribute("href", "/collections");
   await fits(page);
   await screenshot(page, "home-broken-art-390-light-mock-art");
 });
@@ -318,15 +321,15 @@ test("long labels remain bounded in narrow compact ranking rows", async ({ page,
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 960 });
     await open(page, "/");
-    for (const id of ["home-top-sales", "home-collections"]) {
+    for (const id of ["top-sold", "collection-discovery"]) {
       const desk = page.getByTestId(id);
-      const row = desk.getByTestId(id === "home-top-sales" ? "home-sale-link" : "home-collection-link").first();
+      const row = desk.getByTestId(id === "top-sold" ? "sale-card" : "collection-row").first();
       await expect(row).toBeVisible();
       expect(await row.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
       const deskBox = (await desk.boundingBox())!, rowBox = (await row.boundingBox())!;
       expect(rowBox.x).toBeGreaterThanOrEqual(deskBox.x);
       expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(deskBox.x + deskBox.width);
-      await expect(row).toHaveAccessibleName(id === "home-top-sales" ? /Delta/ : /Aggro Heroes/);
+      await expect(row).toHaveAccessibleName(id === "top-sold" ? /Delta/ : /Aggro Heroes/);
     }
     await screenshot(page, `home-long-label-${width}-dark-mock-art`);
     await fits(page);
@@ -358,62 +361,28 @@ test("collection financial amounts stay on one line with full USD hints at narro
   }
 });
 
-for (const width of [320, 1440]) test(`${width}px activity panels match and keep local and shared filters distinct`, async ({ page }) => {
+for (const width of [320, 1440]) test(`${width}px activity cards keep venue filtering separate from ranking timeframe`, async ({ page }) => {
   await prepare(page, "light", width);
   await open(page, "/");
-  const live = page.getByTestId("live-listings"), recent = page.getByTestId("recent-sales");
-  for (const panel of [live, recent]) {
-    await expect(panel).toBeVisible();
-    await expect(panel).toHaveAttribute("aria-busy", "false");
-    await expect(panel.getByText("All time", { exact: true })).toBeVisible();
-    expect(await panel.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-  }
-  await expect(live.getByTestId("live-listings-end")).toContainText("All available results shown");
-  await expect(recent.getByTestId("recent-sales-end")).toContainText("All available results shown");
-  await expect(live).toContainText("Up to 500 latest listings");
-  await expect(recent).toContainText("Available sales history.");
-  const paint = async (panel: typeof live) => panel.evaluate(node => {
-    const style = getComputedStyle(node);
-    return { radius: style.borderRadius, border: style.borderTopColor, background: style.backgroundColor };
-  });
-  expect(await paint(live)).toEqual(await paint(recent));
-  const liveBox = (await live.boundingBox())!, recentBox = (await recent.boundingBox())!;
-  if (width === 1440) {
-    expect(Math.abs(liveBox.y - recentBox.y)).toBeLessThan(2);
-    expect(liveBox.x + liveBox.width).toBeLessThan(recentBox.x);
-  } else expect(recentBox.y).toBeGreaterThanOrEqual(liveBox.y + liveBox.height);
-  await live.getByPlaceholder("Search live listings", { exact: true }).fill("No such cryptic collection 937");
-  await expect(live).toContainText("No results match these filters.");
-  await expect(recent.getByPlaceholder("Search recent sales", { exact: true })).toHaveValue("");
-  await live.getByRole("button", { name: "Clear panel filters", exact: true }).click();
-  await expect(live.getByPlaceholder("Search live listings", { exact: true })).toHaveValue("");
-  await page.getByTestId("live-listings-filters-open").click();
-  const drawer = page.getByTestId("live-listings-filters-drawer");
-  await expect(drawer.getByTestId("live-listings-range").getByRole("radio", { name: "All time", exact: true })).toHaveAttribute("aria-checked", "true");
-  await drawer.getByTestId("live-listings-range").getByRole("radio", { name: "7d", exact: true }).click();
-  await drawer.getByTestId("live-listings-venue").click();
+  const activity = page.getByTestId("home-activity-grid");
+  const cards = activity.getByTestId("activity-card");
+  await expect(cards.first()).toBeVisible();
+  await expect(activity).toContainText("All time");
+  const initial = await cards.first().getAttribute("data-event-id");
+  await page.getByTestId("home-ranking-timeframe").getByRole("radio", { name: "7d", exact: true }).click();
+  await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
+  await expect(cards.first()).toHaveAttribute("data-event-id", initial!);
+  const venue = activity.getByTestId("activity-venue");
+  await venue.click();
   await page.getByRole("option", { name: "Aggro", exact: true }).click();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("live-listings-filters-open")).toBeFocused();
-  for (const panel of [live, recent]) await expect(panel.getByText("Last 7d", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("home-market").getByRole("radio", { name: "24h", exact: true })).toHaveAttribute("aria-checked", "true");
-  const liveVenues = live.getByTestId("market-listing-row").getByTestId("venue-badge");
-  expect(await liveVenues.count()).toBeGreaterThan(0);
-  for (const badge of await liveVenues.all()) await expect(badge).toHaveText("Aggro");
-  await page.getByTestId("recent-sales-filters-open").click();
-  await expect(page.getByTestId("recent-sales-venue")).toHaveAttribute("data-value", "all");
-  await expect(page.getByTestId("recent-sales-range").getByRole("radio", { name: "7d", exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("recent-sales-filters-drawer").getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(page.getByTestId("recent-sales-range").getByRole("radio", { name: "All time", exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
-  for (const panel of [live, recent]) await expect(panel.getByText("All time", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("home-market").getByRole("radio", { name: "24h", exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("live-listings-filters-open").click();
-  await expect(page.getByTestId("live-listings-venue")).toHaveAttribute("data-value", "aggro");
-  await expect(page.getByTestId("live-listings-range").getByRole("radio", { name: "All time", exact: true })).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await expect(venue).toBeFocused();
+  await expect(cards.first()).toBeVisible();
+  for (const badge of await activity.getByTestId("venue-badge").all()) await expect(badge).toHaveText("Aggro");
+  await expect(page.getByTestId("home-ranking-timeframe").getByRole("radio", { name: "7d", exact: true })).toBeChecked();
+  await expect(activity.getByRole("button", { name: /^buy$|add to cart/i })).toHaveCount(0);
+  await expect(activity.getByTestId("virtual-list")).toHaveCount(0);
   await fits(page);
-  await screenshot(page, `activity-panels-${width}-light-mock-art`);
+  await screenshot(page, `activity-cards-${width}-light-mock-art`);
 });
 
 const annotatedViewports = [
@@ -435,8 +404,8 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
     const market = page.getByTestId("home-market");
     const hero = page.getByTestId("home-market-hero");
     const intro = page.getByTestId("market-intro");
-    const ranges = hero.getByRole("radiogroup", { name: "Market ranking range" });
-    const chains = hero.getByRole("radiogroup", { name: "Chain" });
+    const ranges = page.getByTestId("home-ranking-timeframe");
+    const chains = page.getByTestId("home-chain-filter");
     await expect(page.locator("main h1")).toHaveCount(1);
     await expect(hero.getByTestId("market-intro")).toHaveCount(1);
     await expect(hero.getByRole("heading", { level: 1 })).toHaveText("One feed.");
@@ -445,14 +414,10 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
     await expect(totals).toBeVisible();
     await expect(totals.locator("dt")).toHaveText(["24h volume", "Offer TVL", "Listings", "Collections"]);
     await expect(totals.locator("dd")).toHaveCount(4);
-    // Totals and both filter groups share the same toolbar, replacing the old
-    // Market label and separate statistics row. Natural wrapping remains valid.
-    const toolbar = totals.locator("..");
-    await expect(toolbar.getByRole("radiogroup")).toHaveCount(2);
-    expect(await totals.evaluate(element => Boolean(element.nextElementSibling?.contains(element.parentElement!.querySelector('[role="radiogroup"]'))))).toBe(true);
-    await expect(hero.getByTestId("home-top-sales")).toHaveCount(0);
-    await expect(hero.getByTestId("home-collections")).toHaveCount(0);
-    await expect(hero.getByTestId("live-listings")).toHaveCount(0);
+    await expect(hero.getByRole("radiogroup")).toHaveCount(0);
+    await expect(hero.getByTestId("top-sold")).toHaveCount(0);
+    await expect(hero.getByTestId("collection-discovery")).toHaveCount(0);
+    await expect(hero.getByTestId("home-activity-grid")).toHaveCount(0);
     await expect(market).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(intro).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(hero).toHaveCSS("border-radius", "20px");
@@ -460,44 +425,30 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
     expect(await hero.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
 
     const heroBox = (await hero.boundingBox())!;
-    for (const child of [intro, ranges, chains, totals]) {
+    for (const child of [intro, totals]) {
       const box = (await child.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(heroBox.x);
       expect(box.y).toBeGreaterThanOrEqual(heroBox.y);
       expect(box.x + box.width).toBeLessThanOrEqual(heroBox.x + heroBox.width);
       expect(box.y + box.height).toBeLessThanOrEqual(heroBox.y + heroBox.height);
     }
-    for (const id of ["home-top-sales", "home-collections"])
+    for (const id of ["top-sold", "collection-discovery"])
       expect((await page.getByTestId(id).boundingBox())!.y).toBeGreaterThanOrEqual(heroBox.y + heroBox.height);
     const totalsBox = (await totals.boundingBox())!;
     const rangeBox = (await ranges.boundingBox())!;
     const chainBox = (await chains.boundingBox())!;
-    if (viewport.width >= 1084) {
-      expect(Math.abs(totalsBox.y + totalsBox.height / 2 - rangeBox.y - rangeBox.height / 2)).toBeLessThan(2);
-      expect(Math.abs(rangeBox.y + rangeBox.height / 2 - chainBox.y - chainBox.height / 2)).toBeLessThan(2);
-      expect(totalsBox.x + totalsBox.width).toBeLessThan(rangeBox.x);
-    } else if (viewport.width < 768) {
-      expect(rangeBox.y).toBeGreaterThanOrEqual(totalsBox.y + totalsBox.height);
-    }
-    const collectionsBox = (await page.getByTestId("home-collections").boundingBox())!;
-    const salesBox = (await page.getByTestId("home-top-sales").boundingBox())!;
-    expect(await market.locator('[data-testid="home-collections"], [data-testid="home-top-sales"]').evaluateAll(elements => elements.map(element => element.getAttribute("data-testid")))).toEqual(["home-collections", "home-top-sales"]);
-    if (viewport.width >= 768) expect(collectionsBox.x + collectionsBox.width).toBeLessThan(salesBox.x);
-    else expect(salesBox.y).toBeGreaterThanOrEqual(collectionsBox.y + collectionsBox.height);
+    expect(rangeBox.y).toBeGreaterThanOrEqual(heroBox.y + heroBox.height);
+    expect(chainBox.y).toBeGreaterThanOrEqual(heroBox.y + heroBox.height);
+    const collectionsBox = (await page.getByTestId("collection-discovery").boundingBox())!;
+    const salesBox = (await page.getByTestId("top-sold").boundingBox())!;
+    expect(collectionsBox.y).toBeGreaterThanOrEqual(salesBox.y + salesBox.height);
 
     const segmentGeometry = [];
     for (const group of [ranges, chains]) {
-      const groupPaint = await group.evaluate(element => {
-        const style = getComputedStyle(element, "::before");
-        return { height: Number.parseFloat(style.height), top: style.top, bottom: style.bottom };
-      });
-      expect(groupPaint.height).toBeGreaterThan(0);
-      expect(groupPaint.height).toBeLessThanOrEqual(36);
+      const groupPaint = await group.evaluate(element => ({ radius: getComputedStyle(element).borderRadius }));
       const selected = group.getByRole("radio", { checked: true });
-      const selectedPaint = await selected.evaluate(element => Number.parseFloat(getComputedStyle(element, "::before").height));
-      expect(selectedPaint).toBeGreaterThan(0);
-      expect(selectedPaint).toBeLessThan(groupPaint.height);
-      expect(selectedPaint).toBeLessThanOrEqual(32);
+      const selectedPaint = await selected.evaluate(element => getComputedStyle(element).backgroundColor);
+      expect(selectedPaint).not.toBe("rgba(0, 0, 0, 0)");
       for (const radio of await group.getByRole("radio").all()) {
         const box = (await radio.boundingBox())!;
         expect(box.width).toBeGreaterThanOrEqual(44);
@@ -516,11 +467,11 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
       for (const width of [479, 480, 767, 768, 1023, 1024, 1083, 1084, 1085]) {
         await page.setViewportSize({ width, height: viewport.height });
         await fits(page);
-        const boundaryHero = (await hero.boundingBox())!;
+        const boundarySection = (await page.getByTestId("top-sold").boundingBox())!;
         for (const group of [ranges, chains]) {
           const box = (await group.boundingBox())!;
-          expect(box.x).toBeGreaterThanOrEqual(boundaryHero.x);
-          expect(box.x + box.width).toBeLessThanOrEqual(boundaryHero.x + boundaryHero.width);
+          expect(box.x).toBeGreaterThanOrEqual(boundarySection.x);
+          expect(box.x + box.width).toBeLessThanOrEqual(boundarySection.x + boundarySection.width);
           for (const radio of await group.getByRole("radio").all())
             expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         }
@@ -535,8 +486,7 @@ for (const viewport of annotatedViewports) for (const theme of ["light", "dark"]
     await expect(ranges.getByRole("radio", { name: "7d", exact: true })).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("ArrowLeft");
     await expect(ranges.getByRole("radio", { name: "24h", exact: true })).toHaveAttribute("aria-checked", "true");
-    for (const id of ["live-listings", "recent-sales"])
-      await expect(page.getByTestId(id).getByText("All time", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("home-activity-grid")).toContainText("All time");
 
     const footer = page.getByRole("contentinfo");
     const social = footer.getByRole("link", { name: "Aggro on X (@aggro_pro)", exact: true });

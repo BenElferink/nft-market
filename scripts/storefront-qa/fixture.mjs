@@ -260,7 +260,7 @@ export async function createQAAPI({ port, sourceURL }) {
       }
       if (
         scenario.data === "error" &&
-        /^\/(home|collections|assets|search|wallet)/.test(path)
+        /^\/(home|collections|assets|activity|search|wallet)/.test(path)
       )
         return send(res, 503, { error: "QA catalog temporarily unavailable." });
       if (scenario.data === "slow")
@@ -284,6 +284,8 @@ export async function createQAAPI({ port, sourceURL }) {
       if(scenario.longLabels)value=longLabels(value);
       if (scenario.data === "empty") {
         if (Array.isArray(value)) value = [];
+        else if (path === "/activity/page")
+          value = { items: [], nextCursor: null };
         else if (path === "/home")
           value = { listings: [], offers: [], collections: [], sales: [] };
         else if (path.endsWith("/assets") || path.endsWith("/offers"))

@@ -24,6 +24,7 @@ const stake = catalog.collections[0].ownerStakeKey;
 const holding = { unit: `${catalog.collections[0].policyId}48656c64`, policyId: catalog.collections[0].policyId, assetName: "48656c64", quantity: "1" };
 let failures = [];
 let largeCatalog = false;
+let activityMode = "captured";
 let mediaEnabled = false;
 let mediaFilenameQuery = false;
 let mediaInteractiveIpfs = false;
@@ -36,11 +37,11 @@ function mediaResponse(value) {
   const copy = structuredClone(value);
   function decorate(item) {
     if (!item || typeof item !== "object") return;
-    if (item.asset?.unit === mediaUnit && item.name === "Alpha" && Array.isArray(item.files)) {
+    if ((item.asset?.unit === mediaUnit && item.name === "Alpha") || (item.unit === mediaUnit && item.title === "Alpha")) {
       const query = mediaFilenameQuery ? "?filename=Art%20One.png" : "";
       item.image = `ipfs://${mediaCid}/one.png${query}`;
-      item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
-      if (mediaInteractiveIpfs) {
+      if (Array.isArray(item.files)) item.files = item.files.map((file, index) => index === 0 ? { ...file, src: `ipfs://${mediaCid}/two.png`, mime: "image/png" } : file);
+      if (mediaInteractiveIpfs && Array.isArray(item.files)) {
         item.files[1] = { src: `ipfs://${mediaCid}/interactive.html`, mime: "text/html", name: "Interactive" };
         item.files.push({ src: `ipfs://${mediaCid}/model.glb`, mime: "model/gltf-binary", name: "Model" });
         item.files.push({ src: `ipfs://${mediaCid}/file.bin`, mime: "application/octet-stream", name: "File" });
@@ -88,6 +89,49 @@ const scrollOffers = Array.from({ length: 125 }, (_, index) => ({
   amountLovelace: String((1000 - index) * 1_000_000),
   venue: index < 100 ? "aggro" : "tokhun",
 }));
+
+// Cursor pages exercise the same public card contract without changing the
+// captured legacy drawer response. Opt-in long history spans more than 200 rows.
+function activityCard(row) {
+  const collection = catalog.collections.find(item => item.policyId === row.policyId);
+  const asset = catalog.listings.find(item => item.asset.unit === row.unit);
+  const amount = row.label.match(/₳([\d.]+)/)?.[1];
+  return { ...row, title: asset?.name ?? collection?.title ?? "Unknown asset",
+    collectionTitle: collection?.title ?? "", offerKind: row.unit ? "asset" : "collection",
+    amountLovelace: amount ? String(Math.round(Number(amount) * 1_000_000)) : undefined };
+}
+const activityKinds = ["list", "sale", "update-price", "unlist", "bid", "accept", "reject", "cancel"];
+const historyAt = Date.now();
+const historyActivity = Array.from({ length: 245 }, (_, index) => {
+  const source = activityCard(activity[index % activity.length]);
+  const collectionOffer = index % 8 === 4;
+  const listing = catalog.listings[index % catalog.listings.length];
+  return { ...source, id: `history-${String(index).padStart(4, "0")}`, kind: activityKinds[index % 8],
+    at: historyAt - Math.floor(index / 2) * 60_000, title: collectionOffer ? "Aggro Heroes" : `History asset ${index}`,
+    collectionTitle: "Aggro Heroes", policyId: catalog.collections[0].policyId,
+    offerKind: collectionOffer ? "collection" : "asset", unit: collectionOffer ? undefined : listing.asset.unit,
+    href: collectionOffer ? `/collections/cardano/${catalog.collections[0].policyId}` : `/asset/cardano/${listing.asset.unit}`,
+    amountLovelace: "123456789", previousAmountLovelace: index % 8 === 2 ? "234567891" : undefined,
+    venue: ["aggro", "jpg-v2", "jpg-v3", "tokhun"][index % 4], image: index === 7 ? "" : source.image };
+});
+function activityPage(query) {
+  const chain = query.get("chain");
+  const venue = query.get("venue");
+  const limit = Number(query.get("limit") ?? 36);
+  if ((chain && !["cardano", "midnight"].includes(chain)) || (venue && !["aggro", "jpg-v2", "jpg-v3", "tokhun", "wayup", "crashr", "jamonbread", "cnftio", "genesishouse", "flipr", "tokenriot"].includes(venue)) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Invalid activity filter.");
+  const rows = (activityMode === "empty" ? [] : activityMode === "history" ? historyActivity : activity.map(activityCard))
+    .filter(row => (!chain || (row.chain ?? "cardano") === chain) && sameVenue(row.venue, venue))
+    .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+  let cursor;
+  if (query.has("cursor")) {
+    cursor = JSON.parse(Buffer.from(query.get("cursor"), "base64url").toString("utf8"));
+    if (!Number.isFinite(cursor.at) || typeof cursor.id !== "string" || cursor.chain !== chain || cursor.venue !== venue) throw new Error("Invalid cursor.");
+  }
+  const rest = cursor ? rows.filter(row => row.at < cursor.at || (row.at === cursor.at && row.id > cursor.id)) : rows;
+  const items = rest.slice(0, limit);
+  const last = items.at(-1);
+  return { items, nextCursor: rest.length > limit ? Buffer.from(JSON.stringify({ at: last.at, id: last.id, chain, venue })).toString("base64url") : null };
+}
 
 const sameVenue = (value, venue) => !venue || value === venue || (["jpg-v2", "jpg-v3"].includes(value) && ["jpg-v2", "jpg-v3"].includes(venue));
 const money = (a, b) => BigInt(a ?? "0") < BigInt(b ?? "0") ? -1 : BigInt(a ?? "0") > BigInt(b ?? "0") ? 1 : 0;
@@ -138,6 +182,11 @@ const server = createServer(async (req, res) => {
       largeCatalog = (await body(req)).large === true;
       return send(res, 200, { large: largeCatalog });
     }
+    if (path === "/__fixture/activity" && req.method === "POST") {
+      const input = await body(req);
+      activityMode = ["history", "empty"].includes(input.mode) ? input.mode : "captured";
+      return send(res, 200, { mode: activityMode });
+    }
     if (path === "/__fixture/media" && req.method === "POST") {
       const input = await body(req);
       mediaEnabled = input.enabled === true;
@@ -157,6 +206,7 @@ const server = createServer(async (req, res) => {
     if (path === "/listings") return send(res, 200, catalog.listings.filter(listed).filter(nft));
     if (path === "/offers") return send(res, 200, catalog.offers);
     if (path === "/rates/ada-usd") return send(res, 200, { usdPerAda: 0.5 });
+    if (path === "/activity/page") return send(res, 200, activityPage(url.searchParams));
     if (path === "/activity") return send(res, 200, activity.filter(row => (!url.searchParams.get("unit") || row.unit === url.searchParams.get("unit")) && (!url.searchParams.get("policy") || row.policyId === url.searchParams.get("policy"))));
     if (path === "/collections" && req.method === "GET") {
       const after = url.searchParams.get("after") ?? "";

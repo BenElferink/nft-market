@@ -92,9 +92,9 @@ export async function openDesign(
 }
 
 export async function waitForHomeDesks(page: Page) {
-  await expect(page.getByTestId("home-top-sales")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("home-collections")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("home-collections").getByTestId("home-collection-link").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("top-sold").filter({ visible: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("collection-discovery").filter({ visible: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("collection-discovery").filter({ visible: true }).getByTestId("collection-row").first()).toBeVisible({ timeout: 15_000 });
 }
 
 export async function waitForLiveListings(page: Page) {
