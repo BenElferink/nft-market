@@ -88,6 +88,11 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			return t, err
 		}
 		t.Outputs = append(t.Outputs, m)
+		if datum, ok := m.Datum.(string); ok && m.DatumType == "inline" {
+			// CIP-32 publishes the same preimage as a witness datum. Reuse it
+			// for retained hash-only outputs through the existing atomic wake.
+			t.Datums[m.DatumHash] = datum
+		}
 	}
 	if spends == "collaterals" {
 		return t, nil
@@ -198,9 +203,18 @@ func historyOutput(d store.Document, hash string, index uint32, b Block, network
 		}
 	}
 	if datum := store.String(d, "datum"); datum != "" {
-		if _, err := cardano.Bytes(datum); err != nil {
+		bytes, err := cardano.Bytes(datum)
+		if err != nil {
 			return m, err
 		}
+		// Hash the exact ledger encoding, including non-canonical encodings;
+		// application datum interpretation limits must not reject history.
+		sum := blake2b.Sum256(bytes)
+		hash := hex.EncodeToString(sum[:])
+		if m.DatumHash != "" && !strings.EqualFold(m.DatumHash, hash) {
+			return m, errors.New("inline datum hash mismatch")
+		}
+		m.DatumHash = hash
 		m.Datum = datum
 		m.DatumType = "inline"
 	} else if m.DatumHash != "" {

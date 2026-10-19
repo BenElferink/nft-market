@@ -24,7 +24,11 @@ the generic queue failure budget; spend and registry windows retain their pendin
 receipts. Old unresolved repairs are adopted in bounded batches without deleting
 failure history. New preimages are hash-verified and retained. A later otherwise
 unrelated transaction revealing a watched output's datum also retains it and
-wakes waiting repairs in the same history commit. Unresolved datums remain visible;
+wakes waiting repairs in the same history commit. CIP-32 inline datums also supply
+exact-byte hash preimages: retained inline outputs seed the shared datum store,
+and later inline reveals can wake existing hash-only repairs even when the reveal
+output itself is outside the watch set. Unreferenced outputs are not archived.
+Unresolved datums remain visible;
 they do not establish sale or payment evidence.
 
 
