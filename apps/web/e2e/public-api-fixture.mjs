@@ -26,6 +26,7 @@ let failures = [];
 let largeCatalog = false;
 let activityMode = "captured";
 let mediaEnabled = false;
+let assetCardStressEnabled = false;
 let mediaFilenameQuery = false;
 let mediaInteractiveIpfs = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
@@ -47,6 +48,21 @@ function mediaResponse(value) {
         item.files.push({ src: `ipfs://${mediaCid}/file.bin`, mime: "application/octet-stream", name: "File" });
       }
     }
+    for (const nested of Object.values(item)) decorate(nested);
+  }
+  decorate(copy);
+  return copy;
+}
+// Opt-in adversarial presentation variants deliberately decorate response copies
+// after NFT catalog filtering, so shared-card token/burned adapters remain testable.
+function assetCardStressResponse(value) {
+  const copy = structuredClone(value);
+  const policy = catalog.collections[0].policyId;
+  const alpha = `${policy}416c706861`, bravo = `${policy}427261766f`, delta = `${policy}44656c7461`;
+  function decorate(item) {
+    if (!item || typeof item !== "object") return;
+    if (item.asset?.unit === alpha || (item.asset?.unit === delta && typeof item.soldAt === "string")) item.asset.quantity = "123456789".repeat(8);
+    if (item.asset?.unit === bravo) item.asset.quantity = "0";
     for (const nested of Object.values(item)) decorate(nested);
   }
   decorate(copy);
@@ -156,7 +172,8 @@ function browseAssets(rows, query) {
 
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
-  res.end(JSON.stringify(mediaEnabled ? mediaResponse(body) : body));
+  const decorated = mediaEnabled ? mediaResponse(body) : body;
+  res.end(JSON.stringify(assetCardStressEnabled ? assetCardStressResponse(decorated) : decorated));
 }
 async function body(req) {
   let value = "";
@@ -174,6 +191,10 @@ const server = createServer(async (req, res) => {
     const path = decodeURIComponent(url.pathname);
     const parts = path.split("/").filter(Boolean);
     if (path === "/healthz") return send(res, 200, { ok: true, fixture: true });
+    if (path === "/__fixture/asset-card-stress" && req.method === "POST") {
+      assetCardStressEnabled = (await body(req)).enabled === true;
+      return send(res, 200, { enabled: assetCardStressEnabled });
+    }
     if (path === "/__fixture/failures" && req.method === "POST") {
       const input = await body(req);
       failures = Array.isArray(input.paths) ? input.paths.filter(item => typeof item === "string" && item.startsWith("/")).slice(0, 20) : [];

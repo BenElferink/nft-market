@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { TopSoldDesk } from "./top-sold-desk";
 import type { Sale } from "@aggro/types";
 import { HomePageFeeds } from "./home-page-feeds";
@@ -28,6 +28,14 @@ const charlie = sale("Charlie", "charlie", "300000000", 40);
 const relic = sale("Relic #1", "relic", "400000000", 200);
 
 describe("TopSoldDesk", () => {
+  it("keeps the shared sale quote exact for large historical prices", () => {
+    const large = sale("Large sale", "large", "9007199254740993", 1);
+    render(<TopSoldDesk windows={{ 1: [large], 7: [], 30: [], 90: [] }} />);
+    expect(screen.getByTestId("sale-card-amount")).toHaveTextContent("₳9007199254.740993");
+    expect(screen.getByTestId("sale-card")).toHaveAccessibleName(/Sold.*Large sale.*9007199254\.740993.*Aggro/);
+  });
+
+
   it("caps homepage sales after chain filtering and never starts autoplay", () => {
     const interval = vi.spyOn(window, "setInterval");
     const items = Array.from({ length: 12 }, (_, i) => sale(`Asset ${i}`, `unit-${i}`, "1234567", 1));
@@ -73,30 +81,27 @@ describe("TopSoldDesk", () => {
     );
     expect(screen.getByTestId("top-sold-carousel")).toHaveClass("sale-carousel");
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
-    expect(screen.getByTestId("sale-sold-at")).toHaveClass("uppercase", "text-muted");
+    const card = screen.getByTestId("sale-card");
+    expect(card).toHaveAttribute("data-asset-card", "true");
+    expect(card).toHaveAttribute("href", "/asset/cardano/delta");
+    expect(within(card).getByText("Sold", { exact: true })).toBeInTheDocument();
+    const badgeRow = within(card).getByTestId("asset-card-badges");
+    expect(badgeRow).toHaveClass("badge-row");
+    expect(within(badgeRow).getByText("Sold", { exact: true })).toBeInTheDocument();
     expect(screen.getByTestId("sale-sold-at")).toHaveTextContent(/ago$/);
-    expect(screen.getByTestId("sale-price-quote")).toHaveAttribute(
-      "data-chain",
-      "cardano",
-    );
-    expect(screen.getByTestId("sale-price-quote").parentElement).toHaveClass(
-      "market-quotes",
-      "sale-quote-group",
-    );
+    expect(screen.getByTestId("sale-sold-at")).toHaveAttribute("dateTime", delta.soldAt);
     expect(screen.getByText("Sold for")).toBeInTheDocument();
-    expect(screen.getByText("₳210")).toHaveClass(
-      "sale-price-value",
-      "tabular",
-    );
+    expect(screen.getByTestId("sale-card-amount")).toHaveTextContent("₳210");
+    expect(screen.getByTestId("sale-card-amount").closest(".tabular")).not.toBeNull();
+    expect(card.querySelector("a,button,input")).toBeNull();
     fireEvent.click(screen.getByTestId("top-sold-filters-open"));
     expect(screen.getByTestId("top-sold-filters-drawer")).toBeInTheDocument();
     expect(screen.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("chain-filter-midnight")).toBeDisabled();
     expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getByText("#1").parentElement).toHaveClass("absolute", "left-2", "top-2");
-    expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
-    expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
-    expect(screen.getByTestId("listing-badges").parentElement).toHaveClass("absolute", "right-2", "top-2");
+    expect(within(badgeRow).getByText("#1")).toBeInTheDocument();
+    expect(within(card).getByTestId("venue-badge")).toHaveTextContent("Aggro");
+
   });
 
   it("pins the selected range and stays in the carousel", () => {
@@ -166,7 +171,9 @@ describe("TopSoldDesk", () => {
     );
     expect(screen.getByTestId("top-sold-carousel")).toHaveClass("sale-carousel");
     expect(screen.getByText("#1")).toHaveClass("chip-accent");
-    expect(screen.getAllByTestId("sale-sold-at")[0]).toHaveClass("uppercase", "text-muted");
+    expect(screen.getAllByTestId("sale-sold-at")[0]).toHaveTextContent(/ago$/);
+    expect(screen.getAllByTestId("sale-card")[0]).toHaveAttribute("data-asset-card", "true");
+    expect(within(screen.getAllByTestId("sale-card")[0]).getByText("Sold", { exact: true })).toBeInTheDocument();
     expect(screen.getAllByTestId("sale-card")[0]).toHaveClass("glass", "overflow-hidden");
   });
 

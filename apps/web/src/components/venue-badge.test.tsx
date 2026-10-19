@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { ChainBadge, VenueBadge } from "./venue-badge";
+import { AssetKindBadge, ChainBadge, VenueBadge } from "./venue-badge";
 import { ChainFilterScope } from "./chain-filter";
 import { MockWalletSession } from "./wallet-session";
 import { useState } from "react";
@@ -73,5 +73,14 @@ describe("currency identity on chain badges", () => {
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(badge).toHaveTextContent(label);
     expect(badge.querySelector(".chain-mark")).toBeNull();
+  });
+});
+
+describe("compact quantity identity", () => {
+  it("keeps the full quantity in text and a hover title when the display truncates", () => {
+    render(<AssetKindBadge quantity="999999999999999999999999" truncate />);
+    const badge = screen.getByTestId("asset-kind-badge");
+    expect(badge).toHaveAttribute("title", "Quantity 999999999999999999999999");
+    expect(badge).toHaveTextContent("Token • 999999999999999999999999");
   });
 });

@@ -252,6 +252,7 @@ export function CollectionExplorer({
 
 export function AssetExplorer({
   listings,
+  collectionTitle,
   showMigrate,
   onBuy,
   venue,
@@ -263,6 +264,7 @@ export function AssetExplorer({
   infinite,
 }: {
   listings: Listing[];
+  collectionTitle?: string;
   showMigrate?: boolean;
   onBuy?: (listing: Listing) => void;
   venue?: Venue;
@@ -412,7 +414,7 @@ export function AssetExplorer({
         onEndReached={results.loadMore}
         empty={!results.loading && !results.error ? <p className="text-sm text-muted">No assets match.</p> : null}
         render={(listing) => (
-          <ListingCard listing={listing} showMigrate={showMigrate} onBuy={onBuy} />
+          <ListingCard listing={listing} collectionTitle={collectionTitle} showMigrate={showMigrate} onBuy={onBuy} />
         )}
       />
       </div>

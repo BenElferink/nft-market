@@ -99,7 +99,7 @@ export function FavoritesDesk() {
       ) : <>
         {ready && cards.length < items.length ? <p role="status" className="text-sm text-muted">Some saved favorites could not be resolved. Try again shortly.</p> : null}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" data-testid="favorites-grid">
-          {cards.map((listing) => <ListingCard key={`${listing.chain ?? "cardano"}:${listing.asset.unit}`} listing={listing} onBuy={setPending} />)}
+          {cards.map((listing) => <ListingCard key={`${listing.chain ?? "cardano"}:${listing.asset.unit}`} listing={listing} collectionTitle={collections.find(row => row.policyId === listing.collectionPolicyId && resolveChain(row.chain) === resolveChain(listing.chain))?.title} onBuy={setPending} />)}
         </div>
       </>}
       <TxConfirmDrawer

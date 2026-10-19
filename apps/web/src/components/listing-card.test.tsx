@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ListingCard } from "./listing-card";
 import { CartProvider } from "@/lib/cart";
 import { MockWalletSession } from "@/components/wallet-session";
@@ -27,6 +27,21 @@ const listing: Listing = {
 };
 
 describe("ListingCard", () => {
+  it("preserves exact large ask amounts and collection navigation", () => {
+    render(<ToastProvider><CartProvider><ListingCard listing={{ ...listing, priceLovelace: "9007199254740993" }} collectionTitle="Hero collection" /></CartProvider></ToastProvider>);
+    expect(screen.getByTestId("listing-card-amount")).toHaveTextContent("₳9007199254.740993");
+    expect(screen.getByRole("link", { name: "Hero collection" })).toHaveAttribute("href", `/collections/cardano/${listing.collectionPolicyId}`);
+    expect(screen.getByTestId("listed-ago")).toHaveAttribute("dateTime", listing.listedAt);
+  });
+
+  it("can omit chain metadata on an unlisted card", () => {
+    render(<ToastProvider><CartProvider><ListingCard listing={{ ...listing, seller: "", priceLovelace: "0" }} showChain={false} /></CartProvider></ToastProvider>);
+    expect(screen.getByTestId("unlisted-badge")).toHaveTextContent("Unlisted");
+    expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("venue-badge")).not.toBeInTheDocument();
+  });
+
+
   it("shows venue name and buy for a guest", () => {
     render(
       <ToastProvider>
@@ -37,10 +52,17 @@ describe("ListingCard", () => {
     );
     expect(screen.getByTestId("venue-badge")).toHaveTextContent("JPG Store");
     expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
-    expect(screen.getByTestId("listing-badges")).toHaveAttribute("data-stacked", "true");
-    expect(screen.getByTestId("listing-badges")).toHaveClass("flex-col", "items-end");
-    expect(screen.getByTestId("listing-badges").parentElement).toHaveClass("absolute", "right-2", "top-2");
-    expect(screen.getByTestId("listing-badges").parentElement).not.toHaveClass("left-2");
+    const card = screen.getByTestId("listing-card");
+    expect(card).toHaveAttribute("data-asset-card", "true");
+    expect(card.tagName).toBe("ARTICLE");
+    expect(within(card).getByTestId("listed-badge")).toHaveTextContent("Listed");
+    const badgeRow = within(card).getByTestId("asset-card-badges");
+    expect(badgeRow).toHaveClass("badge-row");
+    expect(within(badgeRow).getByTestId("listed-badge")).toHaveTextContent("Listed");
+    expect(within(card).getByText("Current ask")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Hero", exact: true })).toHaveAttribute("href", assetPath(listing.asset.unit));
+    expect(card.querySelector(`a[href='/collections/cardano/${listing.collectionPolicyId}']`)).not.toBeNull();
+    expect(card.querySelector("a a, a button, a input")).toBeNull();
     const venueBadge = screen.getByTestId("venue-badge");
     expect(venueBadge).toHaveAttribute("data-chain", "cardano");
     expect(venueBadge).toHaveTextContent("JPG Store");
@@ -118,7 +140,7 @@ describe("ListingCard", () => {
       </ToastProvider>,
     );
     expect(screen.getByTestId("listing-card")).toHaveClass("overflow-hidden", "rounded-2xl", "glass");
-    expect(screen.getByText("₳42")).toHaveClass("tabular");
+    expect(screen.getByText("₳42").closest(".tabular")).not.toBeNull();
   });
 
   it("hides unsupported third-party spend actions", () => {
@@ -196,7 +218,7 @@ describe("ListingCard", () => {
     expect(screen.getByRole("link", { name: "Buy" })).toHaveClass("btn-primary");
     expect(screen.getByTestId("add-to-cart")).toHaveClass("btn-ghost");
     expect(screen.getByTestId("add-to-cart")).not.toHaveClass("btn-ghost-invert");
-    expect(screen.getByText("₳0.000001")).toHaveClass("tabular");
+    expect(screen.getByText("₳0.000001").closest(".tabular")).not.toBeNull();
   });
 
   it("hides price, buy, and cart on an unlisted stub and still links the asset", () => {
@@ -219,13 +241,16 @@ describe("ListingCard", () => {
     expect(screen.queryByRole("button", { name: /cart/i })).not.toBeInTheDocument();
     expect(screen.getByTestId("unlisted-badge")).toHaveTextContent("Unlisted");
     expect(screen.queryByTestId("venue-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByTestId("listing-card")).toHaveAttribute("data-asset-card", "true");
     expect(screen.getByRole("link", { name: "Hero" })).toHaveAttribute(
       "href",
       `/asset/cardano/${listing.asset.unit}`,
     );
   });
 
-  it("shows Soon on Dogecoin and View on a wrong-chain session", () => {
+  it("shows Soon on a reserved chain and View on a wrong-chain session", () => {
     const { rerender } = render(
       <ToastProvider>
         <CartProvider>

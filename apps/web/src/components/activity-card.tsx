@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { formatAgo } from "@aggro/tx";
-import { assetPath, chainCurrencySymbol, collectionPath, formatTokenAmount } from "@aggro/types";
+import { assetPath, collectionPath } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { ActivityKindBadge, OfferIcon } from "@/components/activity-kind-badge";
 import { Badge, badgeIconClass } from "@/components/badge";
-import { NftMedia } from "@/components/nft-media";
+import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { VenueBadge } from "@/components/venue-badge";
 
 export function ActivityCard({ event }: { event: ActivityEvent }) {
@@ -15,38 +14,29 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
   const href = collectionOffer
     ? event.policyId ? collectionPath(event.policyId, event.chain) : undefined
     : event.unit ? assetPath(event.unit, event.chain) : undefined;
-  const formatAmount = (raw: string) => `${chainCurrencySymbol(event.chain)}${formatTokenAmount(raw, 6)}`;
-  const amount = event.amountLovelace && /^\d+$/.test(event.amountLovelace) && event.kind !== "unlist" ? formatAmount(event.amountLovelace) : undefined;
-  const previous = event.kind === "update-price" && event.previousAmountLovelace && /^\d+$/.test(event.previousAmountLovelace) ? formatAmount(event.previousAmountLovelace) : undefined;
   const date = new Date(event.at);
   const validDate = Number.isFinite(date.getTime());
-  const className = "card-hover group glass market-card flex h-full min-w-0 flex-col overflow-hidden rounded-2xl";
-  const content = <>
-    <div className="relative aspect-square">
-      <NftMedia seed={event.unit || event.policyId || event.id} name={title} image={event.image} kind={collectionOffer ? "logo" : "token"} compact={false} sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw" />
-      <span className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)]">
-        <ActivityKindBadge kind={event.kind} size="s" data-testid="activity-card-kind" />
-      </span>
-    </div>
-    <div className="flex flex-1 flex-col gap-2 p-3">
-      <div className="min-w-0">
-        <p className="truncate text-sm font-semibold tracking-tight" title={title}>{title}</p>
-        {collectionOffer ? <Badge size="s" variant="accent" className="max-w-full" data-testid="activity-card-offer-scope" icon={<OfferIcon className={badgeIconClass("s")} />}>Collection offer</Badge>
-          : <p className="truncate text-xs text-muted">{event.collectionTitle || "Recorded activity"}</p>}
-      </div>
-      <div className="mt-auto min-w-0">
-        <p className="text-[11px] text-muted">{event.kind === "sale" ? "Sold for" : event.kind === "list" ? "Listed at" : event.kind === "update-price" ? "Updated to" : event.kind === "unlist" ? "Listing removed" : "Offer amount"}</p>
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular">
-          <p className="break-all text-sm font-semibold" data-testid="activity-card-amount">{amount || "—"}</p>
-          {previous ? <span className="break-all text-xs text-muted"><span className="sr-only">Previously </span><s>{previous}</s></span> : null}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
-        <VenueBadge venue={event.venue} chain={event.chain} size="s" />
-        <time className="text-[11px] text-muted" dateTime={validDate ? date.toISOString() : undefined} suppressHydrationWarning>{validDate ? formatAgo(event.at) : event.ago}</time>
-      </div>
-    </div>
-  </>;
-  return href ? <Link href={href} className={className} data-testid="activity-card" data-event-id={event.id}>{content}</Link>
-    : <article className={className} data-testid="activity-card" data-event-id={event.id}>{content}</article>;
+  return <AssetCard
+    href={href}
+    linkWholeCard
+    title={title}
+    mediaSeed={event.unit || event.policyId || event.id}
+    image={event.image}
+    mediaKind={collectionOffer ? "logo" : "token"}
+    data-testid="activity-card"
+    data-event-id={event.id}
+    badge={<ActivityKindBadge kind={event.kind} size="s" data-testid="activity-card-kind" />}
+    subtitle={collectionOffer
+      ? <Badge size="s" variant="accent" className="max-w-full" data-testid="activity-card-offer-scope" icon={<OfferIcon className={badgeIconClass("s")} />}>Collection offer</Badge>
+      : <p className="truncate" title={event.collectionTitle}>{event.collectionTitle || "Recorded activity"}</p>}
+    quote={<AssetCardPrice
+      label={event.kind === "sale" ? "Sold for" : event.kind === "list" ? "Listed at" : event.kind === "update-price" ? "Updated to" : event.kind === "unlist" ? "Listing removed" : "Offer amount"}
+      amount={event.kind === "unlist" ? undefined : event.amountLovelace}
+      previous={event.kind === "update-price" ? event.previousAmountLovelace : undefined}
+      chain={event.chain}
+      amountTestId="activity-card-amount"
+    />}
+    metadata={<><VenueBadge venue={event.venue} chain={event.chain} size="s" />
+      <time className="shrink-0 text-[11px] text-muted" dateTime={validDate ? date.toISOString() : undefined} suppressHydrationWarning>{validDate ? formatAgo(event.at) : event.ago}</time></>}
+  />;
 }

@@ -283,6 +283,7 @@ export function CollectionDesk({
       <TabPanel id="collection-market" value="assets" selectedValue={tab}>
       {tab === "assets" ? (
         <AssetExplorer
+          collectionTitle={collection.title}
           listings={infinite ? listings : filteredListings}
           infinite={infinite ? { policy: collection.policyId, hasMore: infinite.hasMoreAssets, facets: infinite.facets } : undefined}
           showMigrate
