@@ -130,7 +130,7 @@ describe("CollectionDesk", () => {
     const cardBadge = screen.getByTestId("listing-card").querySelector("[data-testid=venue-badge]");
     expect(cardBadge).toHaveAttribute("data-chain", "cardano");
     expect(cardBadge).toHaveTextContent("Aggro");
-    expect(cardBadge?.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(cardBadge?.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
   });
 
   it("uses one filters drawer on assets with venue, sort, and attributes together", async () => {

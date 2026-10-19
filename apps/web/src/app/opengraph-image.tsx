@@ -52,12 +52,13 @@ export default function OpenGraphImage() {
                 alignItems: "center",
                 height: 28,
                 padding: "0 10px",
-                borderRadius: 999,
+                borderRadius: 5,
                 fontSize: 14,
                 fontWeight: 700,
                 letterSpacing: "0.14em",
-                color: BRAND_VIOLET,
-                border: `1px solid ${BRAND_VIOLET}`,
+                color: "#f5f2ff",
+                borderLeft: `3px solid ${BRAND_VIOLET}`,
+                background: "#211a31",
               }}
             >
               PRO

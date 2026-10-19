@@ -7,19 +7,23 @@ import {
   VENUE_LABEL,
   assetKindFromQuantity,
   assetKindLabel,
+  chainCurrencySymbol,
   formatTokenAmount,
   parseAssetQuantity,
   resolveChain,
   tokenDecimalsOrDefault,
 } from "@aggro/types";
-import { Badge, badgeIconClass, type BadgeVariant } from "@/components/badge";
-import { ChainMark } from "@/components/brand-marks";
+import { Badge, badgeIconClass, type BadgeSize, type BadgeVariant } from "@/components/badge";
 import { useChainFilter } from "@/components/chain-filter";
 import { useWalletSession } from "@/components/wallet-session";
 import { venueBadgeShowsChainStyle } from "@/lib/venue-badge-style";
 
 function chainVariant(chain: ChainId): BadgeVariant {
   return CHAIN_TONE[chain] as BadgeVariant;
+}
+
+function ChainCurrencyMark({ chain, size }: { chain: ChainId; size: BadgeSize }) {
+  return <span className={`chain-currency-symbol ${badgeIconClass(size)}`} data-chain={chain} aria-hidden="true">{chainCurrencySymbol(chain)}</span>;
 }
 
 function useVenueBadgeShowChainStyle(showChainStyle?: boolean): boolean {
@@ -36,9 +40,9 @@ export function ChainBadge({ chain, size = "s" }: { chain?: ChainId; size?: "s" 
       data-testid="chain-badge"
       data-chain={id}
       size={size}
+      icon={<ChainCurrencyMark chain={id} size={size} />}
       variant={chainVariant(id)}
     >
-      <ChainMark chain={id} className={badgeIconClass(size)} />
       {CHAIN_LABEL[id]}
     </Badge>
   );
@@ -64,9 +68,9 @@ export function VenueBadge({
       data-chain={id}
       data-chain-styled={styled ? "true" : "false"}
       size={size}
+      icon={styled ? <ChainCurrencyMark chain={id} size={size} /> : undefined}
       variant={styled ? chainVariant(id) : "default"}
     >
-      {styled ? <ChainMark chain={id} className={badgeIconClass(size)} /> : null}
       {VENUE_LABEL[venue]}
     </Badge>
   );
@@ -117,7 +121,7 @@ export function ListingBadges({
 }) {
   return (
     <div
-      className={stacked ? "flex flex-col items-end gap-1.5" : "flex flex-wrap gap-1.5"}
+      className={stacked ? "flex flex-col items-end gap-1.5" : "badge-row gap-1.5"}
       data-testid="listing-badges"
       data-stacked={stacked ? "true" : undefined}
     >

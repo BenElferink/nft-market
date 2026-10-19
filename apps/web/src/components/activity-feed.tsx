@@ -16,32 +16,10 @@ import { MediaImage } from "@/components/media-image";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
 import { useFeedChainFilter } from "@/components/home-feed-filters";
 import { VenueFilter } from "@/components/venue-filter";
-import { Badge, type BadgeVariant } from "@/components/badge";
+import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { VenueBadge } from "@/components/venue-badge";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { remainingViewportHeight } from "@/lib/viewport-fill-height";
-
-const KIND_LABEL: Record<ActivityEvent["kind"], string> = {
-  list: "Listed",
-  unlist: "Unlisted",
-  "update-price": "Updated",
-  sale: "Sold",
-  bid: "Bid",
-  accept: "Accepted",
-  reject: "Rejected",
-  cancel: "Undone",
-};
-
-const KIND_VARIANT: Record<ActivityEvent["kind"], BadgeVariant> = {
-  list: "down",
-  unlist: "default",
-  "update-price": "accent",
-  sale: "up",
-  bid: "accent",
-  accept: "up",
-  reject: "down",
-  cancel: "default",
-};
 
 const PAGE = 36;
 const ROW = 76;
@@ -86,16 +64,14 @@ export function ActivityRow({
           {event.ago}
         </p>
       </div>
-      <div className="activity-chips flex shrink-0 items-center gap-1.5">
-        <Badge data-testid="activity-kind" size="m" variant={KIND_VARIANT[event.kind]}>
-          {KIND_LABEL[event.kind]}
-        </Badge>
+      <div className="activity-chips badge-row shrink-0 gap-1.5">
+        <ActivityKindBadge data-testid="activity-kind" size="m" kind={event.kind} />
         <VenueBadge venue={event.venue} chain={event.chain} size="m" />
       </div>
     </>
   );
   const className =
-    "flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-background/40";
+    `activity-row ${showMedia ? "activity-row-with-media" : ""} flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-background/40`;
   if (!event.href) {
     return (
       <div data-testid="activity-row" className={className}>

@@ -15,9 +15,9 @@ function variantClasses(variant: BadgeVariant): string[] {
 }
 
 export function badgeIconClass(size: BadgeSize = "m"): string {
-  if (size === "s") return "h-3 w-3";
+  if (size === "s") return "h-3.5 w-3.5";
   if (size === "l") return "h-4 w-4";
-  return "h-[1.125rem] w-[1.125rem]";
+  return "h-3.5 w-3.5";
 }
 
 export function badgeClassName({
@@ -39,14 +39,17 @@ export function Badge({
   variant = "default",
   className,
   children,
+  icon,
   ...props
 }: HTMLAttributes<HTMLSpanElement> & {
   size?: BadgeSize;
   variant?: BadgeVariant;
   children?: ReactNode;
+  icon?: ReactNode;
 }) {
   return (
     <span className={badgeClassName({ size, variant, className })} {...props}>
+      {icon ? <span className="badge-icon" aria-hidden="true">{icon}</span> : null}
       {children}
     </span>
   );

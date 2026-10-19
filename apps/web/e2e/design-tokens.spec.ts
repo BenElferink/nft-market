@@ -85,17 +85,21 @@ test.describe("painted tokens", () => {
     await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-glyphs", /^[1-9]\d*$/);
   });
 
-  test("PRO tag keeps the purple brand accent across desk states", async ({ page }) => {
+  test("PRO tag keeps the Signal accent rail across desk states", async ({ page }) => {
     await openDesign(page, "/");
     const colors = await semanticColors(page);
     const pro = page.locator("header").getByTestId("pro-tag");
     await expect(pro).toHaveCSS("font-size", "10px");
+    await expect(pro).toHaveCSS("min-height", "20px");
+    await expect(pro).toHaveCSS("border-radius", "5px");
     await expect(pro).toHaveAttribute("data-tone", "accent");
-    await expect(pro).toHaveCSS("color", colors.accent);
+    await expect(pro).toHaveCSS("color", colors.foreground);
+    expect(await pro.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(colors.accent);
     const before = colors.accent;
     await page.getByTestId("brand-orbs").evaluate(el => el.setAttribute("data-desk", "cardano"));
     expect((await semanticColors(page)).accent).toBe(before);
-    await expect(pro).toHaveCSS("color", before);
+    await expect(pro).toHaveCSS("color", colors.foreground);
+    expect(await pro.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(before);
   });
 
   test("footer retains brand identity and canonical market and personal routes", async ({ page }) => {
@@ -108,7 +112,7 @@ test.describe("painted tokens", () => {
     for (const [label, href] of [["Market", "/"], ["Collections", "/collections"], ["Favorites", "/favorites"], ["Fee benefits", "/discounts"]]) {
       await expect(nav.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", href);
     }
-    await expect(footer.getByTestId("pro-tag")).toHaveCSS("color", colors.accent);
+    await expect(footer.getByTestId("pro-tag")).toHaveCSS("color", colors.foreground);
   });
 
   test("keyboard focus uses a 2px accent ring", async ({ page }) => {

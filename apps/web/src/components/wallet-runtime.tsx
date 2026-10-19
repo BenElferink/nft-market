@@ -1,4 +1,6 @@
 "use client";
+import { Check } from "lucide-react";
+import { Badge } from "@/components/badge";
 import { useExtensions, useWallet } from "@ada-anvil/weld/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, MARKET_IS_LIVE, type ChainId, type TxIntent } from "@aggro/types";
@@ -277,12 +279,11 @@ function WalletConnectDrawer() {
           const status = checking ? (
             <span className="text-xs text-muted">Checking</span>
           ) : present ? (
-            <span
+            <Badge size="s" variant="accent" icon={<Check className="size-3.5" />}
               data-testid="wallet-detected"
-              className="rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-ink"
             >
               Detected
-            </span>
+            </Badge>
           ) : (
             <span data-testid="wallet-install" className="text-xs">
               Install

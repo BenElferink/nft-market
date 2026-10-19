@@ -93,13 +93,9 @@ test.describe("chrome geometry", () => {
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart")
       .click();
-    await expect(
-      page
-        .locator("header")
-        .getByRole("button", { name: /cart, 1 items/i })
-        .locator("span")
-        .last(),
-    ).toHaveCSS("background-color", cardano);
+    const count = page.locator("header").getByRole("button", { name: /cart, 1 items/i }).locator("span").last();
+    await expect(count).toHaveCSS("color", colors.foreground);
+    expect(await count.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(cardano);
   });
 
   test("listing Buy is accent and add-to-cart is ghost", async ({ page }) => {
@@ -121,7 +117,7 @@ test.describe("chrome geometry", () => {
     ).toHaveAttribute("aria-label", "Cart");
   });
 
-  test("adding to cart paints a 10px accent count and a top toast", async ({
+  test("adding to cart paints a compact Signal count and a top toast", async ({
     page,
   }) => {
     await openDesign(page, collectionPath(POLICY_HERO));
@@ -147,8 +143,9 @@ test.describe("chrome geometry", () => {
     await expect(cart).toBeVisible();
     const badge = cart.locator("span").last();
     await expect(badge).toHaveCSS("font-size", "10px");
-    await expect(badge).toHaveCSS("background-color", colors.accent);
-    await expect(badge).toHaveCSS("color", colors.accentInk);
+    await expect(badge).toHaveCSS("border-radius", "4px");
+    await expect(badge).toHaveCSS("color", colors.foreground);
+    expect(await badge.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).toBe(colors.accent);
     const toast = page.getByTestId("toast");
     const toastZ = await toast.evaluate(
       (el) => getComputedStyle(el.parentElement!).zIndex,
@@ -201,7 +198,7 @@ test.describe("chrome geometry", () => {
     await expect(chip).toHaveText("Cardano");
   });
 
-  test("activity chips are readable, vertically balanced pills in the drawer", async ({
+  test("activity badges use compact Signal geometry in the drawer", async ({
     page,
   }) => {
     await openDesign(page, "/");
@@ -212,6 +209,8 @@ test.describe("chrome geometry", () => {
     const chip = drawer.locator(".chip").first();
     await expect(chip).toHaveCSS("font-size", "12px");
     await expect(chip).toHaveCSS("text-transform", "none");
+    await expect(chip).toHaveCSS("border-radius", "5px");
+    await expect(chip).toHaveCSS("min-height", "28px");
     const padding = await chip.evaluate((el) => {
       const style = getComputedStyle(el);
       return {
@@ -222,7 +221,7 @@ test.describe("chrome geometry", () => {
     });
     expect(
       Number.parseFloat(padding.top) - Number.parseFloat(padding.bottom),
-    ).toBeCloseTo(1.6);
+    ).toBeCloseTo(0);
     expect(padding.align).toBe("center");
     await expect(drawer.getByTestId("activity-thumb").first()).toHaveCSS(
       "width",

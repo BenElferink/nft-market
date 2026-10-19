@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@/components/badge";
 import { RefreshCw, ArrowRight, Wallet, ShoppingBag, LoaderCircle, SearchCheck } from "lucide-react";
 
 import Link from "next/link";
@@ -275,9 +276,7 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
     >
       <CartGlyph className="h-4 w-4" />
       {cart.items.length ? (
-        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-ink">
-          {cart.items.length}
-        </span>
+        <Badge size="s" variant="accent" className="badge-count absolute -right-0.5 -top-0.5 tabular" aria-hidden="true">{cart.items.length}</Badge>
       ) : null}
     </Button>
   );

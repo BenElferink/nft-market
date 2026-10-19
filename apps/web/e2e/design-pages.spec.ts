@@ -79,7 +79,7 @@ test.describe("page geometry", () => {
     await expect(page.getByTestId("asset-ask").getByTestId("usd-hint")).toHaveText("($44.00)");
     const identity = page.getByTestId("asset-identity-badges");
     const listing = page.getByTestId("asset-listing");
-    await expect(identity.getByTestId("chain-badge")).toHaveText("Cardano");
+    await expect(identity.getByTestId("chain-badge")).toContainText("Cardano");
     await expect(identity.getByTestId("asset-kind-badge")).toHaveCount(0);
     await expect(listing.getByTestId("venue-badge")).toBeVisible();
     await expect(listing.getByTestId("chain-badge")).toHaveCount(0);
@@ -95,7 +95,7 @@ test.describe("page geometry", () => {
 
   test("JPG listings still let you offer on Aggro", async ({ page }) => {
     await openDesign(page, assetPath(UNIT_BRAVO));
-    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText("JPG Store");
+    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toContainText("JPG Store");
     await page.getByLabel("Amount", { exact: true }).fill("10");
     await expect(page.getByRole("button", { name: "Offer" })).toBeEnabled();
     await expect(page.getByTestId("offer-disabled-reason")).toHaveCount(0);

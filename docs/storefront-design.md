@@ -81,6 +81,27 @@ icon. Lucide icons support navigation and actions; retain visible labels where
 space permits, and give icon-only controls accessible names. Chain/venue marks
 remain their own brand assets.
 
+`Badge` and its legacy `chip` aliases use the Signal recipe: 5px corners, an
+inset 3px semantic rail, and a soft opaque fill over `--surface`. Compact sizes
+are 24/28/34px with 11/12/13px text; PRO and count indicators have smaller display
+sizes. Use the optional `icon` prop for decorative icons (14/14/16px), while
+keeping the visible label. Foreground text stays readable in both themes;
+meaning comes from the label as well as the colored rail. Interactive badge links
+retain 44px targets. Horizontal badge groups reuse `badge-row` and stay on one
+row; long labels wrap inside each badge instead of moving badges to another row
+or hiding event meaning. Intentionally stacked artwork overlays retain their
+vertical arrangement.
+Media thumbnails at 80px or narrower keep their short type label on one line and
+omit its decorative icon to leave room for the artwork.
+`ActivityKindBadge` owns the eight event labels and their semantic colors for
+cards and the drawer. Collection offers and Offer placed share the HandCoins
+icon; sparkles are reserved for AI and are not used for offers. Chain badges and
+the conditional chain marker inside venue badges use the configured currency symbol (₳ for Cardano, ◆ for Midnight) in the chain tone.
+Keep the visible chain/venue label; the symbol is decorative. Blockchain logos
+elsewhere in navigation and filters retain their original artwork. Status badges
+retain their authoritative loading/error/readiness behavior; the styling conveys no new
+permission or trading availability.
+
 `ui/button.tsx` provides native Button, labeled IconButton, and external IconLink
 controls using shared focus, radius and target-size recipes. Keep external social
 destinations outside the canonical route navigation. Filter triggers reuse

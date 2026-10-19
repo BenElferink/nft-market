@@ -1,4 +1,5 @@
 "use client";
+import { Badge } from "@/components/badge";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -79,7 +80,7 @@ function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-background text-xs text-muted" role="img" aria-label="Bad Fox 3D collection">
         {category.collection?.logo && category.collection.logo !== failedLogo ? <MediaImage src={category.collection.logo} alt="Bad Fox 3D" onError={() => setFailedLogo(category.collection?.logo)} className="h-full w-full object-cover" /> : <span aria-hidden="true">BF3D</span>}
       </div>
-      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${error ? "bg-danger/10 text-danger" : applied ? "bg-up/10 text-emerald-700 dark:text-emerald-400" : "bg-accent/10 text-accent"}`}>{applied && !error ? <Check className="h-3 w-3" aria-hidden="true" /> : null}{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</span></div>
+      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Bad Fox 3D holder benefit</h3><Badge size="s" variant={error ? "down" : applied ? "up" : "accent"} icon={applied && !error ? <Check className="size-3.5" /> : undefined}>{error ? "Verification failed" : busy ? "Verifying…" : waitingForAcquisition && !applied ? "Pending first acquisition" : applied ? "Applied" : unavailable ? "Unavailable" : !hasStakeAddress ? "Stake identity required" : category.eligibility === "not-held" ? "Not held" : category.eligibility === "opted-out" ? "Not applied" : "Verify holdings"}</Badge></div>
         <p className="mt-1 text-sm text-muted">Save 1 ADA per single or 5 ADA per batch.</p>
       </div>
     </div>

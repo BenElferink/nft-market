@@ -44,7 +44,7 @@ describe("ListingCard", () => {
     const venueBadge = screen.getByTestId("venue-badge");
     expect(venueBadge).toHaveAttribute("data-chain", "cardano");
     expect(venueBadge).toHaveTextContent("JPG Store");
-    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
     expect(screen.getByText("₳42")).toBeInTheDocument();
     expect(screen.getByTestId("listed-ago")).toHaveTextContent(/ago$/);

@@ -329,8 +329,8 @@ function WalletAsset({
               chain={listing.chain}
             />
           ) : (
-            <span className="flex flex-wrap justify-end gap-1.5">
-              <Badge size="s">Unlisted</Badge>
+            <span className="badge-row justify-end gap-1.5">
+              <Badge size="s" variant="down" icon={<PackageMinus className="size-3.5" />}>Unlisted</Badge>
               <AssetKindBadge quantity={holding.quantity} />
             </span>
           )}

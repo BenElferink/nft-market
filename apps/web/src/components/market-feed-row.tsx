@@ -46,7 +46,7 @@ function FeedRow({
         <Link href={href} className={styles.title} title={item.name}>
           {item.name || "Unnamed asset"}
         </Link>
-        <div className="flex flex-wrap gap-1">
+        <div className="badge-row gap-1">
           <VenueBadge venue={item.venue} chain={item.chain} />
           <AssetKindBadge
             quantity={item.asset.quantity}

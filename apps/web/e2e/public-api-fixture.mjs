@@ -107,6 +107,7 @@ const historyActivity = Array.from({ length: 245 }, (_, index) => {
   const collectionOffer = index % 8 === 4;
   const listing = catalog.listings[index % catalog.listings.length];
   return { ...source, id: `history-${String(index).padStart(4, "0")}`, kind: activityKinds[index % 8],
+    label: collectionOffer ? "Collection offer ₳123.456789" : `History asset ${index}`,
     at: historyAt - Math.floor(index / 2) * 60_000, title: collectionOffer ? "Aggro Heroes" : `History asset ${index}`,
     collectionTitle: "Aggro Heroes", policyId: catalog.collections[0].policyId,
     offerKind: collectionOffer ? "collection" : "asset", unit: collectionOffer ? undefined : listing.asset.unit,
@@ -207,7 +208,7 @@ const server = createServer(async (req, res) => {
     if (path === "/offers") return send(res, 200, catalog.offers);
     if (path === "/rates/ada-usd") return send(res, 200, { usdPerAda: 0.5 });
     if (path === "/activity/page") return send(res, 200, activityPage(url.searchParams));
-    if (path === "/activity") return send(res, 200, activity.filter(row => (!url.searchParams.get("unit") || row.unit === url.searchParams.get("unit")) && (!url.searchParams.get("policy") || row.policyId === url.searchParams.get("policy"))));
+    if (path === "/activity") return send(res, 200, (activityMode === "history" ? historyActivity : activityMode === "empty" ? [] : activity).filter(row => (!url.searchParams.get("unit") || row.unit === url.searchParams.get("unit")) && (!url.searchParams.get("policy") || row.policyId === url.searchParams.get("policy"))));
     if (path === "/collections" && req.method === "GET") {
       const after = url.searchParams.get("after") ?? "";
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") ?? 100)));

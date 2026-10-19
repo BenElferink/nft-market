@@ -36,7 +36,7 @@ describe("CollectionCard", () => {
     expect(link.querySelector('[class*="aspect-[16/10]"]')).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2 })).toHaveClass("truncate");
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
-    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-currency-symbol")).toHaveAttribute(
       "data-chain",
       "cardano",
     );
