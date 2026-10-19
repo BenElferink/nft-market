@@ -80,24 +80,27 @@ export function AssetKindBadge({
   quantity,
   decimals,
   size = "s",
+  truncate = false,
 }: {
   quantity?: string;
   decimals?: number;
   size?: "s" | "m" | "l";
+  truncate?: boolean;
 }) {
   const kind = assetKindFromQuantity(quantity);
   if (kind === "nft") return null;
   const qty = parseAssetQuantity(quantity);
   const formatted =
     kind === "token" ? formatTokenAmount(qty, tokenDecimalsOrDefault(decimals)) : undefined;
+  const label = kind === "token" && formatted ? `${assetKindLabel(kind)} • ${formatted}` : assetKindLabel(kind);
   return (
     <Badge
       data-testid="asset-kind-badge"
       data-kind={kind}
       size={size}
-      title={formatted ? `Quantity ${formatted}` : undefined}
+      title={formatted ? `Quantity ${formatted}` : truncate ? label : undefined}
     >
-      {kind === "token" && formatted ? `${assetKindLabel(kind)} • ${formatted}` : assetKindLabel(kind)}
+      {truncate ? <span className="min-w-0 truncate">{label}</span> : label}
     </Badge>
   );
 }

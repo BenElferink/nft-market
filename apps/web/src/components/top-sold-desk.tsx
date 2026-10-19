@@ -2,15 +2,18 @@
 
 import Link from "next/link";
 import type { Sale } from "@aggro/types";
-import { VENUE_LABEL, assetPath, matchesChain } from "@aggro/types";
+import { VENUE_LABEL, assetPath, defaultCollectionTitle, matchesChain } from "@aggro/types";
 import { NftMedia } from "@/components/nft-media";
 import { Badge } from "@/components/badge";
 import {
   ChainListQuote,
   SalePriceQuote,
   SoldAgoQuote,
+  soldAgoLabel,
 } from "@/components/ranked-list-quote";
-import { ListingBadges } from "@/components/venue-badge";
+import { AssetKindBadge, VenueBadge } from "@/components/venue-badge";
+import { ActivityKindBadge } from "@/components/activity-kind-badge";
+import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import {
   RankedDesk,
   rankClass,
@@ -20,40 +23,24 @@ import {
 import type { FeedRange } from "@/components/home-feed-filters";
 
 export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
-  return (
-    <Link
-      href={assetPath(sale.asset.unit, sale.chain)}
-      data-testid="sale-card"
-      className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl"
-    >
-      <div className="relative aspect-square">
-        <NftMedia seed={sale.asset.unit} name={sale.name} image={sale.image} sizes="(max-width: 639px) 50vw, 280px" />
-        {rank !== undefined ? <span className="absolute left-2 top-2 z-10">
-          <Badge size="s" variant="accent" className="tabular">
-            #{rank}
-          </Badge>
-        </span> : null}
-        <span className="absolute right-2 top-2 z-10 max-w-[70%]">
-          <ListingBadges venue={sale.venue} chain={sale.chain} quantity={sale.asset.quantity} stacked />
-        </span>
-      </div>
-      <div className="px-3 pt-2.5">
-        <p className="truncate text-sm font-semibold tracking-tight">
-          {sale.name}
-        </p>
-      </div>
-      <div className="sale-card-footer mt-auto px-3 pb-3 pt-3">
-        <div className="market-quotes sale-quote-group">
-          <SalePriceQuote
-            priceLovelace={sale.priceLovelace}
-            chain={sale.chain}
-            featured
-          />
-          <SoldAgoQuote soldAt={sale.soldAt} />
-        </div>
-      </div>
-    </Link>
-  );
+  const at = Date.parse(sale.soldAt);
+  const policy = sale.collectionPolicyId || sale.asset.policyId;
+  const collection = policy ? defaultCollectionTitle(policy) : "Unknown collection";
+  return <AssetCard
+    href={assetPath(sale.asset.unit, sale.chain)}
+    linkWholeCard
+    data-testid="sale-card"
+    title={sale.name || "Unnamed asset"}
+    mediaSeed={sale.asset.unit}
+    image={sale.image}
+    sizes="(max-width: 639px) 50vw, 280px"
+    badge={<ActivityKindBadge kind="sale" size="s" />}
+    cornerBadge={rank !== undefined ? <Badge size="s" variant="accent" className="tabular">#{rank}</Badge> : undefined}
+    subtitle={<><p className="truncate" title={collection}>{collection}</p><AssetKindBadge quantity={sale.asset.quantity} truncate /></>}
+    quote={<AssetCardPrice label="Sold for" amount={sale.priceLovelace} chain={sale.chain} amountTestId="sale-card-amount" />}
+    metadata={<><VenueBadge venue={sale.venue} chain={sale.chain} />
+      <time data-testid="sale-sold-at" className="shrink-0 text-[11px] text-muted" dateTime={Number.isFinite(at) ? sale.soldAt : undefined} suppressHydrationWarning>{soldAgoLabel(sale.soldAt)}</time></>}
+  />;
 }
 
 function SaleListRow({

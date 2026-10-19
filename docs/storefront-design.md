@@ -102,6 +102,22 @@ elsewhere in navigation and filters retain their original artwork. Status badges
 retain their authoritative loading/error/readiness behavior; the styling conveys no new
 permission or trading availability.
 
+`asset-card.tsx` owns the artwork-led asset-card frame used by homepage activity,
+top-sold tiles, collection asset grids, catalog/cart/favorites listings and wallet
+inventory. Its badge, subtitle, quote, metadata and action slots share the same
+geometry. Collection cards and compact list rows retain their own presentations;
+the asset detail page and its media gallery do not use this card frame.
+`AssetCardPrice` formats integer-string amounts exactly, including large values
+and previous prices, without compacting them to K/M labels. Current asks and
+historical event prices retain explicit, different labels.
+
+Historical records and sold tiles may link the whole card. Actionable cards use
+an article with separate artwork/title and collection links; buttons, inputs and
+confirmation drawers must remain outside those links. Callers own eligibility,
+wallet identity, amount parsing, transaction intents and availability state.
+Keep unlisted records free of invented asks and preserve measured virtualized
+row heights when controls or labels wrap.
+
 `ui/button.tsx` provides native Button, labeled IconButton, and external IconLink
 controls using shared focus, radius and target-size recipes. Keep external social
 destinations outside the canonical route navigation. Filter triggers reuse

@@ -21,7 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
-import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk } from "@aggro/types";
+import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk, resolveChain } from "@aggro/types";
 import { buyIntent, collectionRoyalty } from "@aggro/tx";
 import { CartGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
@@ -168,15 +168,15 @@ function subscribeCart(onStoreChange: () => void) {
   };
 }
 
+type CartCollection = Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress"> &
+  Partial<Pick<CollectionRecord, "chain" | "title">>;
+
 export function CartProvider({
   children,
   collections = [],
 }: {
   children: ReactNode;
-  collections?: readonly Pick<
-    CollectionRecord,
-    "policyId" | "royaltyBps" | "ownerAddress"
-  >[];
+  collections?: readonly CartCollection[];
 }) {
   const toast = useToast();
   const items = useSyncExternalStore(
@@ -285,10 +285,7 @@ export function CartLink({ onOpen }: { onOpen?: () => void } = {}) {
 function CartDrawer({
   collections,
 }: {
-  collections: readonly Pick<
-    CollectionRecord,
-    "policyId" | "royaltyBps" | "ownerAddress"
-  >[];
+  collections: readonly CartCollection[];
 }) {
   const cart = useCart();
   const session = useWalletSession();
@@ -310,7 +307,7 @@ function CartDrawer({
   const pending = pendingNotice?.wallet === session.address ? pendingNotice.message : null;
   const [royaltyError, setRoyaltyError] = useState<string | null>(null);
   const [extra, setExtra] = useState<
-    readonly Pick<CollectionRecord, "policyId" | "royaltyBps" | "ownerAddress">[]
+    readonly CartCollection[]
   >([]);
   const royaltyCollections = useMemo(() => {
     const map = new Map(collections.map((row) => [row.policyId, row]));
@@ -319,6 +316,7 @@ function CartDrawer({
     }
     return [...map.values()];
   }, [collections, extra]);
+  const cardCollections = useMemo(() => [...collections, ...extra], [collections, extra]);
   const missingPolicies = useMemo(() => {
     const known = new Set(royaltyCollections.map((row) => row.policyId.toLowerCase()));
     return [
@@ -471,7 +469,7 @@ function CartDrawer({
       ) : (
         <div className="grid gap-3">
           {cart.items.map((listing) => (
-            <ListingCard key={listing.id} listing={listing} />
+            <ListingCard key={listing.id} listing={listing} collectionTitle={cardCollections.find(row => row.policyId.toLowerCase() === listing.collectionPolicyId.toLowerCase() && resolveChain(row.chain) === resolveChain(listing.chain))?.title} />
           ))}
         </div>
       )}

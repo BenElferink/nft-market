@@ -1,14 +1,13 @@
 "use client";
 
-import { PackageMinus } from "lucide-react";
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
-import { assetPath, listingHasAsk } from "@aggro/types";
-import { formatAda, formatAgo } from "@aggro/tx";
-import { Badge } from "@/components/badge";
-import { AssetKindBadge, ChainBadge, ListingBadges } from "@/components/venue-badge";
+import { assetPath, collectionPath, defaultCollectionTitle, listingHasAsk } from "@aggro/types";
+import { formatAgo } from "@aggro/tx";
+import { AssetCard, AssetCardPrice } from "@/components/asset-card";
+import { ActivityKindBadge } from "@/components/activity-kind-badge";
+import { AssetKindBadge, ChainBadge, VenueBadge } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
-import { MediaWell, NftMedia } from "@/components/nft-media";
 import { listingAccessForSession } from "@/lib/listing-access";
 import { useListingSpent } from "@/lib/spent-listings";
 import { useWalletSession } from "@/components/wallet-session";
@@ -18,8 +17,10 @@ export function ListingCard({
   showMigrate = false,
   showChain = true,
   onBuy,
+  collectionTitle,
 }: {
   listing: Listing;
+  collectionTitle?: string;
   showMigrate?: boolean;
   showChain?: boolean;
   index?: number;
@@ -32,50 +33,22 @@ export function ListingCard({
   const href = assetPath(listing.asset.unit, listing.chain);
   if (spent) return null;
 
-  return (
-    <article data-testid="listing-card" className="card-hover group glass market-card flex h-full flex-col overflow-hidden rounded-2xl">
-      <Link href={href} className="relative block">
-        <MediaWell>
-          <NftMedia seed={listing.asset.unit} name={listing.name} image={listing.image} sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw" />
-        </MediaWell>
-        <div className="absolute right-2 top-2 z-10">
-          {listed ? (
-            <ListingBadges
-              venue={listing.venue}
-              quantity={listing.asset.quantity}
-              decimals={listing.asset.decimals}
-              chain={listing.chain}
-              stacked
-            />
-          ) : (
-            <div className="flex flex-col items-end gap-1.5" data-testid="listing-badges" data-stacked="true">
-              {showChain ? <ChainBadge chain={listing.chain} /> : null}
-              <Badge size="s" variant="down" icon={<PackageMinus className="size-3.5" />} data-testid="unlisted-badge">
-                Unlisted
-              </Badge>
-              <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />
-            </div>
-          )}
-        </div>
-      </Link>
-      <div className="flex flex-1 flex-col gap-2 p-3">
-        <Link href={href} className="truncate text-sm font-semibold tracking-tight">
-          {listing.name}
-        </Link>
-        {listed ? (
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="tabular text-base font-semibold">{formatAda(listing.priceLovelace, listing.chain)}</p>
-            {listedAgo ? (
-              <p className="shrink-0 text-[11px] text-muted" data-testid="listed-ago">
-                {listedAgo}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-        <ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />
-      </div>
-    </article>
-  );
+  return <AssetCard
+    data-testid="listing-card"
+    title={listing.name || "Unnamed asset"}
+    href={href}
+    mediaSeed={listing.asset.unit}
+    image={listing.image}
+    badge={<ActivityKindBadge kind={listed ? "list" : "unlist"} size="s" data-testid={listed ? "listed-badge" : "unlisted-badge"} />}
+    cornerBadge={<AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} truncate />}
+    subtitle={<Link href={collectionPath(listing.collectionPolicyId, listing.chain)} className="block truncate" title={collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}>
+      {collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}
+    </Link>}
+    quote={<AssetCardPrice label={listed ? "Current ask" : "No current ask"} amount={listed ? listing.priceLovelace : undefined} chain={listing.chain} amountTestId="listing-card-amount" />}
+    metadata={listed ? <><VenueBadge venue={listing.venue} chain={listing.chain} />
+      {listedAgo ? <time className="shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt} suppressHydrationWarning>{listedAgo}</time> : null}</> : showChain ? <ChainBadge chain={listing.chain} /> : undefined}
+    actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
+  />;
 }
 
 /** The same eligibility and navigation actions serve cards and compact feeds. */

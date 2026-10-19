@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Listing } from "@aggro/types";
 import { FavoritesDesk } from "./favorites-desk";
 import { CartProvider } from "@/lib/cart";
@@ -89,6 +89,15 @@ describe("FavoritesDesk", () => {
     renderDesk("addr_buyer", "addr_seller");
     expect(await screen.findByRole("button", { name: "Buy" })).toBeEnabled();
     expect(screen.getByTestId("add-to-cart")).toBeEnabled();
+    const card = screen.getByTestId("listing-card");
+    expect(card).toHaveAttribute("data-asset-card", "true");
+    expect(within(card).getByTestId("listed-badge")).toHaveTextContent("Listed");
+    expect(within(card).getByText("Current ask")).toBeInTheDocument();
+    expect(within(card).getByText("₳1200")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: "Spoopy", exact: true })).toHaveAttribute("href", `/asset/cardano/${unit}`);
+    expect(card.querySelector(`a[href='/collections/cardano/${"d".repeat(56)}']`)).not.toBeNull();
+    expect(card.querySelector("a a, a button, a input")).toBeNull();
+    expect(within(card).getByRole("button", { name: "Buy" }).closest("a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
     expect(screen.getByRole("button", { name: "Confirm buy" })).toBeInTheDocument();
   });

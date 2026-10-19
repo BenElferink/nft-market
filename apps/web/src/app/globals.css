@@ -398,17 +398,6 @@ body {
   }
 }
 
-.sale-card-footer .market-quote-sold {
-  align-items: flex-end;
-  text-align: right;
-}
-
-.sale-card-footer .market-quote-sold .market-quote-value {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
 .toast-card {
   border: 1px solid color-mix(in srgb, var(--glass-shine) 70%, var(--border));
   box-shadow:

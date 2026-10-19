@@ -483,3 +483,33 @@ it("retains listings added by another tab while a successful checkout is in flig
   expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
   expect(submit).toHaveBeenCalledOnce();
 });
+
+describe("shared cart card collection identity", () => {
+  it("uses collection titles resolved after the initial shell payload", async () => {
+    const { publicAPI } = await import("@/lib/public-api");
+    const lookup = vi.spyOn(publicAPI, "collectionBatch").mockResolvedValue({ collections: [{
+      ...collections[0], chain: "cardano", title: "Fetched Orbit", description: "", logo: "", banner: "", socials: {},
+    }] });
+    render(<ToastProvider><CartProvider><CartLink /><AddToCart listing={{ ...alpha, id: "metadata-title-fetched" }} /></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByTestId("add-to-cart"));
+    fireEvent.click(screen.getByRole("button", { name: /^Cart/i }));
+    const card = await screen.findByTestId("listing-card");
+    const collectionLink = await within(card).findByRole("link", { name: "Fetched Orbit", exact: true });
+    expect(collectionLink).toHaveAttribute("href", `/collections/cardano/${alpha.collectionPolicyId}`);
+    expect(lookup).toHaveBeenCalled();
+    expect(card).toHaveAttribute("data-asset-card", "true");
+  });
+
+  it("does not borrow a same-policy collection title from another chain", async () => {
+    const context = [
+      { ...collections[0], chain: "midnight" as const, title: "Other chain" },
+      { ...collections[0], chain: "cardano" as const, title: "Cardano Orbit" },
+    ];
+    render(<ToastProvider><CartProvider collections={context}><CartLink /><AddToCart listing={{ ...alpha, id: "metadata-title-chain" }} /></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByTestId("add-to-cart"));
+    fireEvent.click(screen.getByRole("button", { name: /^Cart/i }));
+    const card = await screen.findByTestId("listing-card");
+    expect(within(card).getByRole("link", { name: "Cardano Orbit", exact: true })).toHaveAttribute("href", `/collections/cardano/${alpha.collectionPolicyId}`);
+    expect(within(card).queryByRole("link", { name: "Other chain" })).not.toBeInTheDocument();
+  });
+});

@@ -27,19 +27,19 @@ import {
 import {
   collectionRoyalty,
   compactNumber,
-  formatAda,
+  formatAgo,
   listIntent,
   migrateIntent,
   offerIntent,
   unlistIntent,
   updatePriceIntent,
 } from "@aggro/tx";
-import { Badge } from "@/components/badge";
-import { MediaWell, NftMedia } from "@/components/nft-media";
+import { AssetCard, AssetCardPrice } from "@/components/asset-card";
+import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import {
   AssetKindBadge,
   ChainBadge,
-  ListingBadges,
+  VenueBadge,
 } from "@/components/venue-badge";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
@@ -299,50 +299,26 @@ function WalletAsset({
             ? "Confirm migrate"
             : "Confirm price";
 
+  const listedAt = listing?.listedAt ? Date.parse(listing.listedAt) : NaN;
+  const listedAgo = Number.isFinite(listedAt) ? formatAgo(listedAt) : undefined;
+
   return (
-    <article
-      data-testid="wallet-asset"
-      className="market-card flex h-full min-w-0 flex-col overflow-hidden"
-    >
-      <Link href={assetHref} className="block">
-        <MediaWell>
-          <NftMedia
-            seed={holding.unit}
-            name={holding.name}
-            image={holding.image}
-            sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, 25vw"
-          />
-        </MediaWell>
-      </Link>
-      <div className="flex flex-1 flex-col gap-2 p-3">
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-          <Link
-            href={assetHref}
-            className="min-w-0 max-w-full truncate text-sm font-semibold tracking-tight"
-          >
-            {holding.name}
-          </Link>
-          {listing ? (
-            <ListingBadges
-              venue={listing.venue}
-              quantity={listing.asset.quantity}
-              chain={listing.chain}
-            />
-          ) : (
-            <span className="badge-row justify-end gap-1.5">
-              <Badge size="s" variant="down" icon={<PackageMinus className="size-3.5" />}>Unlisted</Badge>
-              <AssetKindBadge quantity={holding.quantity} />
-            </span>
-          )}
-        </div>
-        <Link href={collectionHref} className="truncate text-xs tracking-tight">
-          {collectionLabel}
-        </Link>
-        {listing && listingHasAsk(listing) ? (
-          <p className="tabular text-sm text-muted">
-            {formatAda(listing.priceLovelace, listing.chain)}
-          </p>
-        ) : null}
+    <>
+      <AssetCard
+        data-testid="wallet-asset"
+        title={holding.name}
+        href={assetHref}
+        mediaSeed={holding.unit}
+        image={holding.image}
+        badge={<ActivityKindBadge kind={listing && listingHasAsk(listing) ? "list" : "unlist"} size="s" data-testid="wallet-asset-status" />}
+        cornerBadge={<AssetKindBadge quantity={holding.quantity} truncate />}
+        subtitle={<Link href={collectionHref} className="block truncate tracking-tight" title={collectionLabel}>{collectionLabel}</Link>}
+        quote={listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
+        metadata={listing && listingHasAsk(listing) ? <>
+          <VenueBadge venue={listing.venue} chain={listing.chain} size="s" />
+          {listedAgo ? <time className="text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago" suppressHydrationWarning>{listedAgo}</time> : null}
+        </> : undefined}
+        actions={<div className="flex min-w-0 flex-col gap-2">
         {showPrice ? (
           <label className="text-xs text-muted flex flex-wrap items-center gap-1">
             {chainCurrencySymbol(currencyChain)}
@@ -477,14 +453,15 @@ function WalletAsset({
             </Button>
           ) : null}
         </div>
-      </div>
+        </div>}
+      />
       <TxConfirmDrawer
         open={pending !== null}
         onClose={() => setPending(null)}
         intent={pending}
         confirmLabel={confirmLabel}
       />
-    </article>
+    </>
   );
 }
 

@@ -2,7 +2,7 @@ import { beforeEach } from "vitest";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 beforeEach(mockBaseLoyalty);
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { WalletDesk } from "./wallet-desk";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
@@ -65,6 +65,39 @@ describe("WalletDesk", () => {
     expect(screen.queryByRole("button", { name: "List" })).not.toBeInTheDocument();
   });
 
+  it("uses the shared frame with current listing status, quote, metadata and separate native links", async () => {
+    mockHoldings();
+    const listedAt = "2026-10-18T12:00:00.000Z";
+    render(<ToastProvider><CartProvider><MockWalletSession>
+      <WalletDesk address="addr1mine" listings={[{ ...listing, listedAt }]} collections={[{ policyId: listing.collectionPolicyId!, title: "Alpha collection", ownerAddress: "addr1owner", royaltyBps: 0 }]} />
+    </MockWalletSession></CartProvider></ToastProvider>);
+    const card = await screen.findByTestId("wallet-asset");
+    expect(card.tagName).toBe("ARTICLE");
+    expect(card).toHaveAttribute("data-asset-card", "true");
+    expect(within(card).getByTestId("wallet-asset-status")).toHaveTextContent("Listed");
+    expect(within(card).getByText("Current ask")).toBeInTheDocument();
+    expect(within(card).getByText("₳88")).toBeInTheDocument();
+    expect(within(card).getByTestId("venue-badge")).toHaveTextContent("Aggro");
+    expect(within(card).getByTestId("wallet-listed-ago")).toHaveAttribute("dateTime", listedAt);
+    expect(within(card).getByRole("link", { name: "Alpha collection" })).toHaveAttribute("href", `/collections/cardano/${listing.collectionPolicyId}`);
+    expect(within(card).getByRole("link", { name: "Alpha", exact: true })).toHaveAttribute("href", `/asset/cardano/${listing.asset.unit}`);
+    expect(within(card).getByRole("link", { name: "View Alpha" })).toHaveAttribute("href", `/asset/cardano/${listing.asset.unit}`);
+    expect(card.querySelector("a a, a button, a input")).toBeNull();
+    expect(within(card).getByRole("button", { name: /add to cart/i }).closest("a")).toBeNull();
+  });
+
+  it("does not present a zero-priced row as a current ask", async () => {
+    mockHoldings();
+    render(<ToastProvider><MockWalletSession>
+      <WalletDesk address="addr1mine" listings={[{ ...listing, priceLovelace: "0" }]} />
+    </MockWalletSession></ToastProvider>);
+    const card = await screen.findByTestId("wallet-asset");
+    expect(within(card).getByTestId("wallet-asset-status")).toHaveTextContent("Unlisted");
+    expect(within(card).queryByText("Current ask")).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("venue-badge")).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+  });
+
   it("shows owner list/unlist when the connected CIP-30 set matches the page", async () => {
     mockHoldings([
       {
@@ -99,11 +132,20 @@ describe("WalletDesk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
     fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
+    const heldCard = screen.getByTestId("wallet-asset");
+    expect(heldCard).toHaveAttribute("data-asset-card", "true");
+    expect(within(heldCard).getByTestId("wallet-asset-status")).toHaveTextContent("Unlisted");
+    expect(within(heldCard).queryByText("Current ask")).not.toBeInTheDocument();
+    expect(within(heldCard).queryByTestId("venue-badge")).not.toBeInTheDocument();
+    expect(heldCard.querySelector("a a, a button, a input")).toBeNull();
     expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute(
       "href",
       `/asset/cardano/${"b".repeat(56)}01`,
     );
     expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "invalid" } });
+    expect(screen.getByRole("button", { name: "List" })).toBeDisabled();
+    expect(heldCard.querySelector(".text-danger")).not.toBeNull();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     expect(await screen.findByTestId("fee-breakdown")).toHaveTextContent("Ask");
@@ -181,6 +223,12 @@ describe("WalletDesk", () => {
     render(<ToastProvider><MockWalletSession address="addr1mine" chain="cardano" networkId={1} heldUnits={[unit]}><WalletDesk address="addr1mine" listings={[]} /></MockWalletSession></ToastProvider>);
     fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     expect(await screen.findByText("Held")).toBeInTheDocument();
+    const heldCard = screen.getByTestId("wallet-asset");
+    expect(heldCard).toHaveAttribute("data-asset-card", "true");
+    expect(within(heldCard).getByTestId("wallet-asset-status")).toHaveTextContent("Unlisted");
+    expect(within(heldCard).queryByText("Current ask")).not.toBeInTheDocument();
+    expect(within(heldCard).queryByTestId("venue-badge")).not.toBeInTheDocument();
+    expect(heldCard.querySelector("a a, a button, a input")).toBeNull();
     expect(screen.getAllByRole("link", { name: "Held" })[0]).toHaveAttribute("href", `/asset/cardano/${unit}`);
     const call = vi.mocked(fetch).mock.calls.find(([url]) => new URL(String(url)).pathname.endsWith("/holdings"));
     expect(call).toBeDefined();

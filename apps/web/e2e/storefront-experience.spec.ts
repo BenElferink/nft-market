@@ -1,3 +1,4 @@
+import { assetCard, pageFits } from "./asset-card-assertions";
 import {
   expect,
   test,
@@ -1110,3 +1111,85 @@ test.describe("ordinary pointer ambience recording", () => {
       expect(events.filter((row: { kind: string }) => row.kind === "fake-submit")).toEqual([]);
     });
 });
+
+
+for (const theme of ["light", "dark"] as const) for (const width of [320, 1440]) {
+  test(`shared asset cards preserve owned inventory and favorites at ${width}px ${theme}`, async ({ page, request }, testInfo) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await prepare(page, "owner", theme, width);
+    await open(page, `/wallet/cardano/${owner}`);
+    const owned = page.getByTestId("wallet-asset").filter({ hasText: "Alpha" });
+    await assetCard(owned);
+    await expect(owned.getByRole("button", { name: "Buy", exact: true })).toHaveCount(0);
+    await expect(owned.getByRole("link", { name: "Buy", exact: true })).toHaveCount(0);
+    await expect(owned.getByRole("button", { name: "Unlist", exact: true })).toBeEnabled();
+    const price = owned.getByRole("textbox");
+    await price.fill("0");
+    await expect(owned.getByRole("button", { name: "Update price", exact: true })).toBeDisabled();
+    await price.fill("100");
+    await owned.getByRole("button", { name: "Update price", exact: true }).click();
+    await expect(page.getByTestId("tx-confirm-drawer")).toContainText("Confirm price");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+    await owned.getByRole("button", { name: "Unlist", exact: true }).click();
+    await expect(page.getByTestId("tx-confirm-drawer")).toContainText("Confirm unlist");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+    await pageFits(page);
+    await owned.screenshot({ path: testInfo.outputPath("owned-listed-card.png"), animations: "disabled" });
+
+    // Role seeds run on every document navigation. Separate pages keep each
+    // mocked session deterministic without overriding the installed harness.
+    page = await page.context().newPage();
+    page.on("pageerror", error => errors.push(error.message));
+    await prepare(page, "holder", theme, width);
+    await open(page, "/inventory");
+    await page.getByRole("tab", { name: /^Unlisted / }).click();
+    const held = page.getByTestId("wallet-asset").filter({ hasText: "Held" });
+    await assetCard(held);
+    await expect(held.getByTestId("wallet-asset-status")).toHaveText("Unlisted");
+    const list = held.getByRole("button", { name: "List", exact: true });
+    await expect(list).toBeDisabled();
+    await held.getByRole("textbox").fill("42.123456");
+    await expect(list).toBeEnabled();
+    await list.click();
+    await expect(page.getByTestId("tx-confirm-drawer")).toContainText("Confirm list");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+    await pageFits(page);
+    await held.screenshot({ path: testInfo.outputPath("owned-unlisted-card.png"), animations: "disabled" });
+
+    page = await page.context().newPage();
+    page.on("pageerror", error => errors.push(error.message));
+    await prepare(page, "buyer", theme, width);
+    await open(page, asset);
+    await expect(page.locator('[data-asset-card="true"]')).toHaveCount(0);
+    await page.getByTestId("asset-favorite").click();
+    await expect(page.getByTestId("asset-favorite")).toHaveAttribute("aria-pressed", "true");
+    await open(page, "/favorites");
+    const favorite = page.getByTestId("favorites-grid").getByTestId("listing-card");
+    await assetCard(favorite);
+    await expect(favorite.getByRole("link", { name: "Alpha", exact: true })).toHaveAttribute("href", asset);
+    await expect(favorite.getByRole("link", { name: "Aggro Heroes", exact: true })).toHaveAttribute("href", collection);
+    await favorite.getByRole("button", { name: "Buy", exact: true }).click();
+    await expect(page.getByTestId("tx-confirm-drawer").getByTestId("fee-breakdown")).toBeVisible();
+    await expect(page.getByTestId("tx-confirm")).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("tx-confirm-drawer")).toHaveCount(0);
+    await pageFits(page);
+    await favorite.screenshot({ path: testInfo.outputPath("favorite-card.png"), animations: "disabled" });
+    await favorite.getByTestId("add-to-cart").click();
+    await page.locator("header").getByRole("button", { name: /cart, 1 items/i }).click();
+    await assetCard(page.getByTestId("cart-drawer").getByTestId("listing-card"));
+    await expect(page.getByTestId("cart-sign")).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await open(page, asset);
+    await page.getByTestId("asset-favorite").click();
+    await open(page, "/favorites");
+    await expect(page.getByRole("heading", { name: "No favorites yet", exact: true })).toBeVisible();
+    const events: { kind: string }[] = await (await request.get(`${api}/__qa/events`)).json();
+    expect(events.filter(event => event.kind === "submit")).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
