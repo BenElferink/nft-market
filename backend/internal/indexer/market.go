@@ -320,7 +320,8 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 	if u.Datum == nil && u.DatumHash != "" {
 		d, err := e.historyDatum(ctx, u.DatumHash)
 		if err != nil {
-			if errors.Is(err, provider.ErrDatumUnavailable) {
+			var deferred *deferredDatum
+			if errors.Is(err, provider.ErrDatumUnavailable) || errors.As(err, &deferred) {
 				return nil, nil, fmt.Errorf("%w: %w", errMarketDatumUnavailable, err)
 			}
 			return nil, nil, err
@@ -366,7 +367,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 			if w.Window == "" {
 				return err
 			}
-			return e.deferMarketDatum(ctx, j, w)
+			return e.deferMarketDatum(ctx, j, w, err)
 		}
 		if errors.Is(err, errUnsupportedMarketOutput) {
 			return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
@@ -539,7 +540,11 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		venue string
 	}
 	rejected := []rejection{}
-	deferred := []Work{}
+	type deferredOutput struct {
+		work  Work
+		cause error
+	}
+	deferred := []deferredOutput{}
 	createdListings, createdOffers := []store.Document{}, []store.Document{}
 	produced, err := e.matches(ctx, "*@"+w.TxHash, url.Values{})
 	if err != nil {
@@ -571,7 +576,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				l, o, err := e.decoded(ctx, m, v.Venue)
 				if err != nil {
 					if errors.Is(err, errMarketDatumUnavailable) {
-						deferred = append(deferred, Work{Kind: "scan-output", Address: m.Address, Venue: v.Venue, Match: &m})
+						deferred = append(deferred, deferredOutput{Work{Kind: "scan-output", Address: m.Address, Venue: v.Venue, Match: &m}, err})
 						continue
 					}
 					if errors.Is(err, errUnsupportedMarketOutput) {
@@ -642,7 +647,7 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	events := EventsFromSpend(w.TxHash, at, listings, offers, createdListings, createdOffers, outputs, e.Watch(), proofs)
 	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
 		for _, retry := range deferred {
-			if err := e.enqueueMarketDatum(ctx, tx, retry); err != nil {
+			if err := e.enqueueMarketDatum(ctx, tx, retry.work, retry.cause); err != nil {
 				return err
 			}
 		}
