@@ -33,8 +33,8 @@ fails startup rather than serving a placeholder page.
   pooler Pods remain visible in inventory. Cloud Monitoring is unsupported;
   no Monitoring API identity or IAM binding is provisioned.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
-  console authentication; `015` adds safe views, collected observations and
-  collector grants. Managed roles exist before console rollout. Migrations install owner-only
+  console authentication; `015` adds safe observations, `016` adds persisted
+  pipeline relationships, and `017` adds sanitized PostgreSQL diagnostics. Managed roles exist before console rollout. Migrations install owner-only
   static `reconcile_grants()` functions; `console-migrate` calls them using the
   migrator identity after applying migrations, so late-created console roles
   receive grants even if an ordinary backend migration ran first.
@@ -160,7 +160,18 @@ waits for both managed roles, applies embedded additive migrations and runs a
 second migrator Job with `console-grants` to reconcile the fixed role grants.
 Both Jobs use only the migrator database Secret and explicit mainnet/database TLS
 settings, so console migrations do not inherit provider or contract-release
-configuration from the ordinary backend ConfigMap.
+configuration from the ordinary backend ConfigMap. After both Jobs complete,
+`console-migrate` executes the fixed `deploy/gke/console-diagnostics.sql` on the
+primary as the database operator. It validates or creates the non-login
+`aggro_console_diagnostics` role, grants inherited `pg_read_all_stats`, binds only
+the two fixed diagnostic functions, and removes schema CREATE and public/web
+EXECUTE privileges. The runtime roles never inherit the diagnostic role or broad
+statistics access. Ordinary migrations need no CREATEROLE, console credentials,
+or diagnostic-owner membership; before operator binding the basic database view
+remains available with an explicit capability gap. Function execution grants are
+reconciled by the operator binding, while ordinary grant reconciliation handles
+only the safe relation views. This keeps repeated migrations usable after the
+diagnostic functions change owner.
 `deploy-console` requires the exact recorded migration set/checksums before
 rolling the web and collector. Public API/indexer images also need compatibility
 with an expanded schema before a later ordinary deployment; publish a matching
@@ -184,3 +195,64 @@ console browser coverage exercises the Go API. Docker CI compiles the
 render namespace/network/RBAC boundaries, confirm credential recipients and
 literal handling, and preserve unrelated command/release behavior. These checks
 do not claim that infrastructure, database migrations or live sources are ready.
+
+## Pipeline-first interface
+
+Pipeline (`/indexers`) is the landing page; `/` and `/overview` redirect there
+while retaining query state. Pipeline, Database and Failures are primary sections;
+Infrastructure and Sources are secondary. Kubernetes workload/node/container
+resources, topology and warnings are consolidated on Infrastructure. Database
+retains relevant PVC and backup evidence through scoped observations.
+
+The stage map visually separates normal indexing (ledger history, catalog projection
+and market discovery) from fixers (metadata repair, datum repair and policy resync),
+while retaining their dependency links and shared drill-down behavior. It
+distinguishes history acceptance from verified coverage, metadata
+repair, catalog shards/policies/assets, market venues/created-spent streams,
+datum dependencies and resync work. Hierarchy children are loaded in keyset pages
+of at most 100 records; opaque node IDs are UI handles, never authority. Parent
+relationships come from persisted keys. Legacy or missing relationships remain
+unlinked, and shared dependencies use cross-links. A current queue claim is
+labelled leased, not proof of a running worker. Neither a populated map nor a
+finished repair establishes global completion. No execution traces or ETAs are
+inferred from sampled counters.
+
+`GET /api/v1/pipeline/children` accepts a parent ID, optional cursor/state and
+bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links.
+Node fields expose safe identifiers, numeric evidence, relation links and
+allowlisted details; arbitrary job payloads, claim tokens and raw errors are
+excluded. The existing indexer observation gains an additive typed topology.
+
+## Database diagnostics
+
+Database has Overview, Activity, Storage, Maintenance and Durability tabs.
+`GET /api/v1/database` reads the stored 60-second diagnostic sample;
+`GET /api/v1/database/activity` reads the independent 15-second activity sample.
+`GET /api/v1/database/storage` returns only stored PostgreSQL-namespace PVC
+capacity, not the Kubernetes inventory. Session/lock details use the bounded
+cached activity sample; table/index details support bounded paging through safe
+catalog projections. Browser requests never invoke the privileged diagnostic
+functions or initiate source collection.
+
+Diagnostic functions use a fixed `pg_catalog` search path and schema-qualified
+relations. They expose only the current database's safe activity fields: backend
+identity (PID plus start time), role/state, ages, waits, lock modes and blocking
+relationships. They omit query text, parameters, client addresses, application
+names, archive commands, replication connection strings and job/provider secrets.
+Cluster-wide WAL and replication counters are labelled as such. No extensions or
+PostgreSQL timing settings are enabled by the console.
+
+Disabled timing/activity/count collection remains explicit capability metadata;
+unsupported timing values remain null. Dead tuples and live rows are estimates,
+not measured bloat. Index scan counts depend on statistics reset time and do not
+independently prove an index is unnecessary. Table total bytes include indexes and
+TOAST; do not add them again to separately listed index bytes. Logical database,
+WAL and PVC capacity remain distinct from filesystem usage. Backup completion
+never establishes restore verification.
+
+History stores one-minute fixed stage/database aggregates and up to ten largest
+tables and ten largest indexes per sample for seven days. It excludes individual session/job histories.
+Relation cohort changes and counter resets break continuity; absent samples are
+not zero. History remains bounded to 720 response points and carries real sample
+and reset timestamps. Collection overhead must be measured on the release being
+considered; local fixtures and brief samples are not a sustained cost guarantee.

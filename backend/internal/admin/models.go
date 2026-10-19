@@ -26,6 +26,9 @@ type HistoryResponse struct {
 	Points []HistoryPoint `json:"points"`
 }
 type DetailPage struct {
+	SampledAt  *time.Time       `json:"sampledAt,omitempty"`
+	Status     string           `json:"status,omitempty"`
+	Truncated  bool             `json:"truncated,omitempty"`
 	Items      []map[string]any `json:"items"`
 	NextCursor *string          `json:"nextCursor"`
 }

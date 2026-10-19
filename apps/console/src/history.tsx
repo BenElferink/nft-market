@@ -42,9 +42,31 @@ const metrics: Record<string, string[]> = {
     "blocksHit",
     "deadlocks",
     "temporaryBytes",
+    "tuplesReturned",
+    "tuplesFetched",
+    "tuplesInserted",
+    "tuplesUpdated",
+    "tuplesDeleted",
+    "blocksReadMs",
+    "blockWriteMs",
+    "walRecords",
+    "walBytes",
+    "walWrites",
+    "walSyncs",
+    "archivedCount",
+    "archiveFailedCount",
   ],
   exporter: ["targets", "successfulTargets"],
   backups: ["total", "completed", "failed", "running"],
+  databaseActivity: [
+    "active",
+    "idle",
+    "idleInTransaction",
+    "waiting",
+    "blocked",
+    "connections",
+    "oldestTransactionAgeSeconds",
+  ],
 };
 const counters = new Set([
   "transactionsCommitted",
@@ -54,6 +76,19 @@ const counters = new Set([
   "deadlocks",
   "temporaryBytes",
   "restarts",
+  "tuplesReturned",
+  "tuplesFetched",
+  "tuplesInserted",
+  "tuplesUpdated",
+  "tuplesDeleted",
+  "blocksReadMs",
+  "blockWriteMs",
+  "walRecords",
+  "walBytes",
+  "walWrites",
+  "walSyncs",
+  "archivedCount",
+  "archiveFailedCount",
 ]);
 export function chartPoints(
   points: unknown,
@@ -86,9 +121,16 @@ export function chartPoints(
     [];
   let previous: number | null = null;
   let previousAt: number | null = null;
+  let previousReset: unknown = undefined;
   for (const sample of samples) {
     const at = Date.parse(String(sample.sampledAt));
-    const value = numeric(record(sample.data)[metric]);
+    const sampleData = record(sample.data);
+    const value = numeric(sampleData[metric]);
+    const reset = metric.startsWith("wal")
+      ? (sampleData.walStatsResetAt ?? sampleData.statsResetAt)
+      : metric.startsWith("archive")
+        ? (sampleData.archiverStatsResetAt ?? sampleData.statsResetAt)
+        : sampleData.statsResetAt;
     if (
       previousAt !== null &&
       at - previousAt > Math.max(45_000, cadence * 2.5)
@@ -102,7 +144,10 @@ export function chartPoints(
       counters.has(metric) &&
       previous !== null &&
       value !== null &&
-      value < previous
+      (value < previous ||
+        (previousReset !== undefined &&
+          reset !== undefined &&
+          reset !== previousReset))
     )
       output.push({
         sampledAt: new Date(at - 1).toISOString(),
@@ -116,21 +161,32 @@ export function chartPoints(
     });
     previous = value;
     previousAt = at;
+    previousReset = reset;
   }
   return output;
 }
-export function History({ defaultEntity }: { defaultEntity: string }) {
+export function History({
+  defaultEntity,
+  allowedEntities = Object.keys(metrics),
+  title = "Observed history",
+  stageId,
+  relationKey,
+}: {
+  defaultEntity: string;
+  allowedEntities?: string[];
+  title?: string;
+  stageId?: string;
+  relationKey?: string;
+}) {
   const [params, setParams] = useSearchParams();
   const requestedEntity = params.get("historyEntity") ?? defaultEntity;
-  const entity = Object.hasOwn(metrics, requestedEntity)
-    ? requestedEntity
-    : defaultEntity;
+  const entity =
+    Object.hasOwn(metrics, requestedEntity) &&
+    allowedEntities.includes(requestedEntity)
+      ? requestedEntity
+      : defaultEntity;
   const rawRange = params.get("range") ?? "1h";
   const range = ["1h", "24h", "7d"].includes(rawRange) ? rawRange : "1h";
-  const requestedMetric = params.get("metric") ?? metrics[entity][0];
-  const metric = metrics[entity].includes(requestedMetric)
-    ? requestedMetric
-    : metrics[entity][0];
   const query = useQuery({
     queryKey: ["history", entity, range],
     queryFn: ({ signal }) =>
@@ -140,8 +196,71 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
   });
   const response = record(query.data);
   const payload = record(response.data);
+  const rawPoints = rows(response.points ?? payload.points);
+  const scopedPoints = rawPoints.map((point) => ({
+    ...point,
+    data: stageId
+      ? record(record(record(point.data).stages)[stageId])
+      : relationKey
+        ? record(
+            rows(record(point.data).relations).find(
+              (relation) => relation.key === relationKey,
+            ),
+          )
+        : point.data,
+  }));
+  const stageDefaults: Record<string, string[]> = {
+    "stage:history": [
+      "coveredSlot",
+      "acceptedSlot",
+      "lagSlots",
+      "stableTargetSlot",
+    ],
+    "stage:repair": ["slot", "targetSlot", "height"],
+    "stage:catalog": [
+      "policies",
+      "incomplete",
+      "parked",
+      "ready",
+      "leased",
+      "delayed",
+      "exhausted",
+    ],
+    "stage:market": [
+      "venues",
+      "ready",
+      "leased",
+      "delayed",
+      "exhausted",
+      "queueParked",
+    ],
+    "stage:datum": ["gates", "waitingJobs", "leased", "delayed", "outage"],
+    "stage:resync": ["targets", "complete", "incomplete"],
+  };
+  const options = relationKey
+    ? ["bytes"]
+    : stageId
+      ? [
+          ...new Set([
+            ...(Object.hasOwn(stageDefaults, stageId)
+              ? stageDefaults[stageId]
+              : []),
+            ...scopedPoints.flatMap((point) =>
+              Object.entries(record(point.data))
+                .filter(
+                  ([, value]) => value === null || typeof value === "number",
+                )
+                .map(([key]) => key),
+            ),
+          ]),
+        ]
+      : metrics[entity];
+  const requestedMetric = params.get("metric") ?? options[0] ?? "value";
+  const metric = options.includes(requestedMetric)
+    ? requestedMetric
+    : (options[0] ?? "value");
   const points = chartPoints(
-    response.points ?? payload.points,
+    scopedPoints,
     metric,
     range === "7d" ? 900_000 : range === "24h" ? 180_000 : 60_000,
   );
@@ -153,7 +272,7 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
       ? (Date.parse(newest.sampledAt) - Date.parse(previous.sampledAt)) / 1000
       : 0;
   const rate =
-    /Slot$/.test(metric) &&
+    (/slot$/i.test(metric) || counters.has(metric)) &&
     !/Lag/.test(metric) &&
     newest?.value !== null &&
     newest?.value !== undefined &&
@@ -171,7 +290,7 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
   }
   return (
     <Panel
-      title="Resource pulse / local history"
+      title={title}
       number="01"
       extra={<span className="chip">{range} · up to 720 samples</span>}
     >
@@ -182,11 +301,13 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
             value={entity}
             onChange={(event) => update("historyEntity", event.target.value)}
           >
-            {Object.keys(metrics).map((key) => (
-              <option key={key} value={key}>
-                {label(key)}
-              </option>
-            ))}
+            {allowedEntities
+              .filter((key) => Object.hasOwn(metrics, key))
+              .map((key) => (
+                <option key={key} value={key}>
+                  {label(key)}
+                </option>
+              ))}
           </select>
         </label>
         <label>
@@ -195,7 +316,7 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
             value={metric}
             onChange={(event) => update("metric", event.target.value)}
           >
-            {metrics[entity].map((key) => (
+            {options.map((key) => (
               <option key={key} value={key}>
                 {label(key)}
               </option>
@@ -309,8 +430,22 @@ export function History({ defaultEntity }: { defaultEntity: string }) {
       )}
       {rate !== null ? (
         <p className="note">
-          Observed advance · {format(rate)} slots/s across {format(elapsed)}s
-          between the latest valid samples.
+          Observed {counters.has(metric) ? "rate" : "advance"} · {format(rate)}{" "}
+          {counters.has(metric) ? "per second" : "slots/s"} across{" "}
+          {format(elapsed)}s between the latest valid samples.
+        </p>
+      ) : null}
+      {stageId ? (
+        <p className="note">
+          Stage history is scoped to {stageId}. Missing stage evidence stays a
+          gap.
+        </p>
+      ) : null}
+      {relationKey ? (
+        <p className="note">
+          Relation history tracks this exact source key among the top retained
+          relations. Cohort membership changes remain gaps; table totals include
+          indexes and TOAST.
         </p>
       ) : null}
       {points.length ? (

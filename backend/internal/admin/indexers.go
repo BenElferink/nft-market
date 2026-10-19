@@ -22,7 +22,7 @@ func readOnly(ctx context.Context, db *store.DB, fn func(pgx.Tx) error) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SET LOCAL statement_timeout='3000ms'`); err != nil {
+	if _, err = tx.Exec(ctx, `SET LOCAL statement_timeout='3000ms';SET LOCAL jit=off`); err != nil {
 		return err
 	}
 	if err = fn(tx); err != nil {
@@ -32,6 +32,7 @@ func readOnly(ctx context.Context, db *store.DB, fn func(pgx.Tx) error) error {
 }
 func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string, string, error) {
 	data := map[string]any{}
+	var topologySummary map[string]map[string]*float64
 	err := readOnly(ctx, db, func(tx pgx.Tx) error {
 		views := []struct{ key, view string }{{"cursors", "cursors"}, {"history", "history_cursors"}, {"repair", "repair"}, {"catalog", "catalog_summary"}, {"queues", "queue_summary"}, {"shards", "shards"}, {"windows", "window_summary"}, {"failures", "failure_summary"}}
 		for _, v := range views {
@@ -63,11 +64,14 @@ func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string,
 			}
 			data[v.key] = items
 		}
-		return nil
+		var summaryErr error
+		topologySummary, summaryErr = readPipelineSummary(ctx, tx)
+		return summaryErr
 	})
 	if err != nil {
 		return nil, "unavailable", "Database pipeline observation failed", err
 	}
+	defer func() { data["topology"] = buildPipelineTopology(data, topologySummary) }()
 	derivePipelineProgress(data, nil)
 	data["tipSlot"] = nil
 	data["tipStatus"] = "unavailable"

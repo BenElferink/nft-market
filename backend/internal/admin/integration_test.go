@@ -65,6 +65,7 @@ func adminIntegrationDB(t *testing.T) *store.DB {
 	if _, e = db.Migrate(ctx); e != nil {
 		t.Fatal(e)
 	}
+	bindDiagnosticTestFunctions(t, db)
 	return db
 }
 func TestSharedSQLAdmissionAndRevocation(t *testing.T) {

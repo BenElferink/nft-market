@@ -149,7 +149,7 @@ func TestRequestBoundaries(t *testing.T) {
 			t.Fatal("invalid login origin accepted")
 		}
 	}
-	for _, path := range []string{"/api/v1/overview", "/api/v1/infrastructure", "/api/v1/indexers", "/api/v1/database", "/api/v1/failures", "/api/v1/sources", "/api/v1/history", "/api/v1/details/policies"} {
+	for _, path := range []string{"/api/v1/pipeline/children?parent=stage:history", "/api/v1/pipeline/node?id=stage:history", "/api/v1/database/activity", "/api/v1/database/storage", "/api/v1/overview", "/api/v1/infrastructure", "/api/v1/indexers", "/api/v1/database", "/api/v1/failures", "/api/v1/sources", "/api/v1/history", "/api/v1/details/policies"} {
 		w := request(s, "GET", path, "", "", "")
 		if w.Code != 401 || strings.Contains(w.Body.String(), testHash) {
 			t.Fatalf("unprotected route %s %d", path, w.Code)

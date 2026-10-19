@@ -119,7 +119,8 @@ export function DetailLink({
   const next = new URLSearchParams(params);
   next.set("detail", kind);
   next.delete("cursor");
-  if (entity) next.set("entity", entity); else next.delete("entity");
+  if (entity) next.set("entity", entity);
+  else next.delete("entity");
   return (
     <Link className="cell-link" to={`?${next}`}>
       {children}
@@ -230,12 +231,27 @@ export function Value({
         <DataContent data={value} title={label(field)} />
       </details>
     );
-  if (/(?:At|Timestamp|_at)$/.test(field) && typeof value === "string")
-    return (
-      <time dateTime={value} title={time(value)}>
-        {age(value)}
-      </time>
-    );
+  if (
+    /(?:At|Timestamp|Until|_at|_until|Vacuum|Autovacuum|Analyze|Autoanalyze)$/i.test(
+      field,
+    ) &&
+    (typeof value === "string" || typeof value === "number")
+  ) {
+    const milliseconds = typeof value === "number" ? value : Date.parse(value);
+    const timestamp =
+      Number.isFinite(milliseconds) &&
+      milliseconds > 0 &&
+      milliseconds <= 8.64e15
+        ? new Date(milliseconds).toISOString()
+        : null;
+    if (timestamp)
+      return (
+        <time dateTime={timestamp} title={time(timestamp)}>
+          {age(timestamp)}
+        </time>
+      );
+    return <span className="unknown">Not recorded</span>;
+  }
   if (field === "status" || field === "phase" || field === "tipStatus")
     return <Badge status={value} />;
   return (

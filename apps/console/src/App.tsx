@@ -14,7 +14,6 @@ import {
   LockKeyhole,
   LogOut,
   PlugZap,
-  Radar,
   ShieldCheck,
   TriangleAlert,
   Workflow,
@@ -27,13 +26,55 @@ const Screen = lazy(() =>
 );
 
 const screens = [
-  { path: "/overview", title: "Overview", icon: Radar },
-  { path: "/infrastructure", title: "Infrastructure", icon: Layers3 },
-  { path: "/indexers", title: "Indexers", icon: Workflow },
-  { path: "/database", title: "Database", icon: Database },
-  { path: "/failures", title: "Failures", icon: TriangleAlert },
-  { path: "/sources", title: "Sources", icon: PlugZap },
-];
+  {
+    path: "/indexers",
+    name: "indexers",
+    title: "Pipeline",
+    icon: Workflow,
+    primary: true,
+  },
+  {
+    path: "/database",
+    name: "database",
+    title: "Database",
+    icon: Database,
+    primary: true,
+  },
+  {
+    path: "/failures",
+    name: "failures",
+    title: "Failures",
+    icon: TriangleAlert,
+    primary: true,
+  },
+  {
+    path: "/infrastructure",
+    name: "infrastructure",
+    title: "Infrastructure",
+    icon: Layers3,
+    primary: false,
+  },
+  {
+    path: "/sources",
+    name: "sources",
+    title: "Sources",
+    icon: PlugZap,
+    primary: false,
+  },
+] as const;
+function PipelineRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={{
+        pathname: "/indexers",
+        search: location.search,
+        hash: location.hash,
+      }}
+      replace
+    />
+  );
+}
 function Brand() {
   return (
     <div className="brand">
@@ -279,8 +320,14 @@ function Shell({
             <small>Evidence from local sources</small>
           </div>
           <nav aria-label="Console sections">
-            {screens.map(({ path, title, icon: Icon }) => (
-              <NavLink to={path} key={path}>
+            {screens.map(({ path, title, icon: Icon, primary }) => (
+              <NavLink
+                to={path}
+                key={path}
+                className={({ isActive }) =>
+                  `${isActive ? "active" : ""} ${primary ? "nav-primary" : "nav-secondary"}`
+                }
+              >
                 <Icon size={16} aria-hidden="true" />
                 {title}
               </NavLink>
@@ -318,14 +365,13 @@ function Shell({
             {signOutError ? <Notice alert>{signOutError}</Notice> : null}
             <Suspense fallback={<Notice>Loading console section…</Notice>}>
               <Routes>
-                <Route path="/" element={<Navigate to="/overview" replace />} />
+                <Route path="/" element={<PipelineRedirect />} />
+                <Route path="/overview" element={<PipelineRedirect />} />
                 {screens.map((screen) => (
                   <Route
                     key={screen.path}
                     path={screen.path}
-                    element={
-                      <Screen name={screen.path.slice(1) as "overview"} />
-                    }
+                    element={<Screen name={screen.name} />}
                   />
                 ))}
                 <Route
@@ -334,7 +380,7 @@ function Shell({
                     <div>
                       <h1>Page not found</h1>
                       <p>The requested console section does not exist.</p>
-                      <NavLink to="/overview">Open overview</NavLink>
+                      <NavLink to="/indexers">Open pipeline</NavLink>
                     </div>
                   }
                 />
