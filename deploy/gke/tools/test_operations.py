@@ -1134,9 +1134,14 @@ class ConsoleOperatorTests(unittest.TestCase):
         self.assertIn('ON_ERROR_STOP=1',argv)
         sql=run.call_args.kwargs['data']
         self.assertEqual(sql,(operations.ROOT/'deploy/gke/console-indexes.sql').read_text())
-        self.assertEqual(sql.count('CREATE INDEX CONCURRENTLY IF NOT EXISTS'),8)
+        self.assertEqual(sql.count('CREATE INDEX CONCURRENTLY IF NOT EXISTS'),10)
         self.assertIn('i.indisvalid AND i.indisready',sql)
         self.assertNotIn('DROP INDEX',sql)
+        self.assertEqual(sql.count('CREATE STATISTICS IF NOT EXISTS'),2)
+        self.assertIn('ANALYZE public.indexer_jobs;',sql)
+        self.assertIn('ANALYZE public.work_windows;',sql)
+        self.assertIn('\\if :console_tables_exist',sql)
+        self.assertIn('both operational tables or a fresh database',sql)
         self.assertNotIn('BEGIN;',sql)
         with patch.object(operations,'value',return_value={'items':[]}),patch.object(operations,'run') as run,self.assertRaises(ValueError):
             operations.console_prepare_indexes(a)
