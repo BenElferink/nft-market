@@ -39,13 +39,13 @@ const definitions = {
     title: "Pipeline",
     eyebrow: "PIPELINE / OBSERVATORY",
     description:
-      "Follow the work. Trace the dependencies. Inspect the evidence.",
+      "Chain history becomes policies, assets, and marketplace activity.",
   },
   database: {
     title: "Database & storage",
     eyebrow: "PERSISTENCE / CAPACITY",
     description:
-      "PostgreSQL activity, logical storage, WAL evidence, and backup state.",
+      "See what is busy, what is growing, and whether recovery is protected.",
   },
   failures: {
     title: "Failures & evidence",

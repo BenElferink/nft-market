@@ -30,6 +30,7 @@ const screens = [
     path: "/indexers",
     name: "indexers",
     title: "Pipeline",
+    description: "Chain → assets",
     icon: Workflow,
     primary: true,
   },
@@ -37,6 +38,7 @@ const screens = [
     path: "/database",
     name: "database",
     title: "Database",
+    description: "Queries & storage",
     icon: Database,
     primary: true,
   },
@@ -44,6 +46,7 @@ const screens = [
     path: "/failures",
     name: "failures",
     title: "Failures",
+    description: "Stuck work",
     icon: TriangleAlert,
     primary: true,
   },
@@ -51,6 +54,7 @@ const screens = [
     path: "/infrastructure",
     name: "infrastructure",
     title: "Infrastructure",
+    description: "Kubernetes",
     icon: Layers3,
     primary: false,
   },
@@ -58,6 +62,7 @@ const screens = [
     path: "/sources",
     name: "sources",
     title: "Sources",
+    description: "Data freshness",
     icon: PlugZap,
     primary: false,
   },
@@ -320,16 +325,20 @@ function Shell({
             <small>Evidence from local sources</small>
           </div>
           <nav aria-label="Console sections">
-            {screens.map(({ path, title, icon: Icon, primary }) => (
+            {screens.map(({ path, title, description, icon: Icon, primary }) => (
               <NavLink
                 to={path}
+                aria-label={title}
                 key={path}
                 className={({ isActive }) =>
                   `${isActive ? "active" : ""} ${primary ? "nav-primary" : "nav-secondary"}`
                 }
               >
                 <Icon size={16} aria-hidden="true" />
-                {title}
+                <span className="nav-copy">
+                  <span>{title}</span>
+                  <small className="nav-description">{description}</small>
+                </span>
               </NavLink>
             ))}
           </nav>

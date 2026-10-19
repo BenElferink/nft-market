@@ -38,6 +38,13 @@ const tabs = [
   "maintenance",
   "durability",
 ] as const;
+const tabPurposes = {
+  overview: "Database health",
+  activity: "Sessions & blocking",
+  storage: "Tables, indexes & volumes",
+  maintenance: "Vacuum & table health",
+  durability: "WAL, replication & backups",
+};
 function Capability({
   value,
   name,
@@ -151,6 +158,22 @@ export function DatabaseWorkspace({
   const tab = tabs.find((value) => value === rawTab) ?? "overview";
   const data = record(record(observation).data);
   const capabilities = record(data.capabilities);
+  const maintenance = record(data.maintenance);
+  const durability = record(data.durability);
+  const destinations = [
+    { tab: "activity", metric: "Sampled sessions", value: data.connections },
+    { tab: "storage", metric: "Logical data", value: data.logicalBytes, field: "logicalBytes" },
+    {
+      tab: "maintenance", metric: "Transaction-ID age",
+      value: maintenance.status === "unsupported" || maintenance.status === "unavailable" || capabilities.status === "unsupported"
+        ? null : maintenance.databaseXidAge,
+    },
+    {
+      tab: "durability", metric: "Archive failures since statistics reset",
+      value: durability.status === "unsupported" || durability.status === "unavailable" || capabilities.status === "unsupported"
+        ? null : record(durability.archiver).failedCount,
+    },
+  ] as const;
   const activity = useQuery({
     queryKey: ["database-activity"],
     enabled: tab === "activity",
@@ -204,6 +227,7 @@ export function DatabaseWorkspace({
             key={value}
             id={`db-tab-${value}`}
             role="tab"
+            aria-label={label(value)}
             aria-selected={value === tab}
             aria-controls={`db-panel-${tab}`}
             tabIndex={value === tab ? 0 : -1}
@@ -227,7 +251,10 @@ export function DatabaseWorkspace({
               document.getElementById(`db-tab-${tabs[next]}`)?.focus();
             }}
           >
-            {label(value)}
+            <span className="database-tab-copy">
+              <span>{label(value)}</span>
+              <small className="database-tab-purpose">{tabPurposes[value]}</small>
+            </span>
           </button>
         ))}
       </div>
@@ -261,6 +288,26 @@ export function DatabaseWorkspace({
                 value={data.deadlocks}
                 hint="Cumulative count; use history to observe changes"
               />
+            </div>
+            <div className="database-destinations" aria-label="Database areas">
+              {destinations.map((destination) => (
+                <button
+                  key={destination.tab}
+                  className="database-destination"
+                  aria-label={`Open ${label(destination.tab)}`}
+                  onClick={() => setTab(destination.tab)}
+                >
+                  <span className="database-destination-title">
+                    {label(destination.tab)}
+                    <ArrowUpRight size={16} aria-hidden="true" />
+                  </span>
+                  <span className="database-destination-purpose">{tabPurposes[destination.tab]}</span>
+                  <span className="database-destination-metric">
+                    <strong>{format(destination.value, "field" in destination ? destination.field : "")}</strong>
+                    <small>{destination.metric}</small>
+                  </span>
+                </button>
+              ))}
             </div>
             <Capability value={capabilities} name="Advanced database" />
             <div className="database-grid">

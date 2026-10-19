@@ -2130,3 +2130,92 @@ footer svg {
     max-height: 340px;
   }
 }
+
+/* Keep policy counts visible beside the cursor, including narrow hierarchies. */
+.row-metric > span {
+  display: block;
+}
+.policy-row-assets {
+  color: var(--accent, #63e6b5);
+  margin-bottom: 4px;
+}
+.policy-count-context {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.policy-assets .node-metrics {
+  margin-top: 12px;
+}
+
+@media (max-width: 360px) {
+  .database-metrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* The map is a selector; the selected branch owns detailed evidence. */
+.stage-purpose {
+  grid-column: 1/-1;
+  color: #a0b7b6;
+  font-size: 11px;
+  line-height: 1.5;
+  min-height: 3em;
+}
+.stage-primary-metric {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.stage-primary-metric strong {
+  color: #e2f4ef;
+  font: 19px ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.stage-primary-metric small { font-size: 10px; }
+.branch-context { margin: 0 0 18px; }
+.branch-context p { color: #a4bcba; font-size: 12px; line-height: 1.6; }
+.branch-context ol {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  gap: 7px;
+  padding: 0;
+  color: #b4d4c9;
+  font: 10px ui-monospace, monospace;
+}
+.branch-context li + li::before { content: "→"; color: #597f78; margin-right: 7px; }
+.hierarchy-panel h2 { scroll-margin-top: 24px; }
+.node-location { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; align-items: center; }
+.node-location button { font-size: 10px; padding: 5px; border: 1px solid #35534c; background: #10251f; }
+.node-location > span { font-size: 10px; color: #89a9a0; }
+
+.nav-copy { display: grid; gap: 4px; min-width: 0; }
+.nav-description { font-size: 10px; color: #6e9292; line-height: 1.35; font-weight: 400; }
+.database-tab-copy { display: grid; gap: 5px; text-align: left; }
+.database-tab-purpose { font-size: 9px; color: #749695; font-weight: 400; }
+.database-destinations { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.database-destination { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; text-align: left; min-width: 0; padding: 16px; background: linear-gradient(130deg,#142b2a,#0d1b22); border-color: #2c4945; }
+.database-destination:hover { border-color: #63e6b5; }
+.database-destination-title { color: #d8f3e9; font-size: 13px; }
+.database-destination-purpose { color: #91b0aa; font-size: 11px; line-height: 1.5; }
+.database-destination-metric { color: #bddecf; font: 11px/1.6 ui-monospace, monospace; margin-top: auto; overflow-wrap: anywhere; }
+@media (max-width: 1250px) { .database-destinations { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 700px) {
+  .nav-description { font-size: 8px; }
+  .sidebar nav a { align-items: flex-start; }
+  .database-tab-copy { gap: 4px; }
+  .database-tab-purpose { font-size: 8px; }
+  .stage-card { min-height: 0; }
+  .stage-purpose { min-height: 0; }
+  .database-destination { padding: 13px; }
+}
+@media (max-width: 360px) { .database-destinations { grid-template-columns: 1fr; } }
+
+.database-destination-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.database-destination-metric small { display: block; color: #70988d; font: 9px/1.5 ui-monospace, monospace; margin-top: 4px; }
+
+.count-definitions summary { color: #7fa798; font-size: 10px; cursor: pointer; }

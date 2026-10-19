@@ -25,7 +25,7 @@ const stageGroups = [
     id: "indexing",
     title: "Indexing pipeline",
     description:
-      "Ledger slots and discovery → catalog shards, policies and in-policy scans.",
+      "Verified chain history feeds asset catalog and market discovery.",
     stages: ["history", "catalog", "market"],
   },
   {
@@ -36,6 +36,24 @@ const stageGroups = [
     stages: ["repair", "datum", "resync"],
   },
 ];
+const stagePresentation: Record<string, { purpose: string; path: string[] }> = {
+  history: { purpose: "Read chain history and establish verified coverage.", path: ["History", "Discovery jobs"] },
+  catalog: { purpose: "Turn discovered policies into indexed assets and metadata.", path: ["Shards", "Policies", "Scan windows", "Asset jobs"] },
+  market: { purpose: "Discover marketplace activity across venue addresses.", path: ["Venues", "Streams", "Windows", "Jobs"] },
+  repair: { purpose: "Rebuild missing metadata from accepted chain history.", path: ["Repair cursor", "Repair jobs"] },
+  datum: { purpose: "Recover missing datum data that blocks market work.", path: ["Waiting gates", "Repair jobs"] },
+  resync: { purpose: "Replay targeted policy and venue history.", path: ["Targets", "Streams", "Windows", "Jobs"] },
+};
+function focusHierarchy() {
+  requestAnimationFrame(() => {
+    const heading = document.querySelector<HTMLElement>(".hierarchy-panel h2");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+      heading.scrollIntoView?.({ block: "start" });
+    }
+  });
+}
 function nodes(value: unknown): Node[] {
   return Array.isArray(value)
     ? value.filter((item): item is Node => {
@@ -145,32 +163,11 @@ function StateBar({ metrics }: { metrics: unknown }) {
     </div>
   );
 }
-function MetricPairs({
-  metrics,
-  compact = false,
-  stage,
-}: {
-  metrics: unknown;
-  compact?: boolean;
-  stage?: string;
-}) {
-  const data = record(metrics);
-  const priorities: Record<string, string[]> = {
-    history: ["coveredSlot", "lagSlots", "acceptedSlot"],
-    repair: ["slot", "targetSlot", "height"],
-    catalog: ["policies", "incomplete", "parked"],
-    market: ["venues", "ready", "queueParked"],
-    datum: ["gates", "waitingJobs", "outage"],
-    resync: ["targets", "incomplete", "complete"],
-  };
-  const keys =
-    stage && Object.hasOwn(priorities, stage)
-      ? priorities[stage]
-      : Object.keys(data);
-  const entries = keys.map((key) => [key, data[key]] as const);
+function MetricPairs({ metrics }: { metrics: unknown }) {
+  const entries = Object.entries(record(metrics));
   return entries.length ? (
-    <dl className={compact ? "node-metrics compact" : "node-metrics"}>
-      {entries.slice(0, compact ? 3 : 40).map(([key, value]) => (
+    <dl className="node-metrics">
+      {entries.slice(0, 40).map(([key, value]) => (
         <div key={key}>
           <dt>{label(key)}</dt>
           <dd>{format(value, key)}</dd>
@@ -179,6 +176,45 @@ function MetricPairs({
     </dl>
   ) : (
     <span className="unknown">No numeric evidence</span>
+  );
+}
+const policyCountKeys = ["assetUnits", "assetIdentities", "nftUnits"];
+function PolicyAssets({ node }: { node: Node }) {
+  const metrics = record(node.metrics);
+  const details = record(node.details);
+  const complete = details.countsCompleteness;
+  return (
+    <section className="data-section policy-assets" aria-label="Policy assets">
+      <h3>Policy assets</h3>
+      <dl className="node-metrics">
+        {[
+          ["assetUnits", "Catalog assets"],
+          ["assetIdentities", "Distinct identities"],
+          ["nftUnits", "NFT assets"],
+        ].map(([key, title]) => (
+          <div key={key}>
+            <dt>{title}</dt>
+            <dd>{format(metrics[key])}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="policy-count-context">
+        {complete === "complete"
+          ? "Catalog caught up."
+          : complete === "partial"
+            ? "Partial catalog — indexing or recovery is unfinished."
+            : "Catalog coverage is unknown."}{" "}
+        These are catalog counts, not total chain supply.
+      </p>
+      <details className="count-definitions">
+        <summary>Count definitions</summary>
+        <p className="policy-count-context">
+          Catalog assets count stored asset units. Distinct identities group recognized
+          labelled counterparts. NFT assets follow the catalog’s quantity-one and label
+          rules. Unknown counts have not been measured; zero is an observed value.
+        </p>
+      </details>
+    </section>
   );
 }
 function DatabaseHealth() {
@@ -255,6 +291,7 @@ export function Pipeline({
       if (!next.getAll("open").includes(id)) next.append("open", id);
       return next;
     });
+    focusHierarchy();
   }
   function select(id: string) {
     setParams((current) => {
@@ -329,7 +366,7 @@ export function Pipeline({
         </article>
       </div>
       <Panel
-        title="The pipeline"
+        title="Indexing & recovery"
         extra={
           <span className="chip">Normal indexing + independent fixers</span>
         }
@@ -377,17 +414,23 @@ export function Pipeline({
                           onClick={() => node && chooseStage(node.id)}
                         >
                           <span className="stage-tag">
-                            {group.id === "indexing" ? "FLOW" : "FIX"}
+                            {group.id === "indexing" ? { history: "CHAIN", catalog: "ASSETS", market: "MARKETS" }[key] : "FIX"}
                           </span>
                           <span className="stage-title">
                             {node?.label ?? label(key)}
                           </span>
                           <Badge status={node?.state} />
-                          <MetricPairs
-                            metrics={node?.metrics}
-                            compact
-                            stage={key}
-                          />
+                          <span className="stage-purpose">{stagePresentation[key]?.purpose}</span>
+                          <div className="stage-primary-metric">
+                            <strong>{format(node?.metrics?.[{
+                              history: "coveredSlot", catalog: "policies", market: "ready",
+                              repair: "slot", datum: "waitingJobs", resync: "incomplete",
+                            }[key] ?? ""])}</strong>
+                            <small>{{
+                              history: "verified slot", catalog: "policies observed", market: "jobs ready",
+                              repair: "repair slot", datum: "jobs waiting", resync: "unfinished targets",
+                            }[key]}</small>
+                          </div>
                           <StateBar metrics={node?.metrics} />
                           <span className="stage-corner">
                             <ArrowDownRight size={15} aria-hidden="true" />
@@ -399,7 +442,7 @@ export function Pipeline({
                 </section>
               ))}
             </div>
-            <details className="dependency-list" open>
+            <details className="dependency-list">
               <summary>
                 <Network size={12} aria-hidden="true" /> Read dependency edges (
                 {rows(topology.edges).length})
@@ -436,6 +479,12 @@ export function Pipeline({
             extra={<Badge status={stage.state} />}
             className="hierarchy-panel"
           >
+            <div className="branch-context">
+              <p>{stagePresentation[stageId.replace("stage:", "")]?.purpose}</p>
+              <ol aria-label="Hierarchy levels">
+                {(stagePresentation[stageId.replace("stage:", "")]?.path ?? []).map((level) => <li key={level}>{level}</li>)}
+              </ol>
+            </div>
             <div className="hierarchy-toolbar">
               <label>
                 Job state
@@ -462,7 +511,7 @@ export function Pipeline({
                 </select>
               </label>
               <span>
-                50 per page · ancestors retained · loaded-label filter
+                Expand a row to see its work. Select its name for details.
               </span>
             </div>
             <ul className="pipeline-tree" aria-label="Pipeline work hierarchy">
@@ -631,13 +680,24 @@ function Branch({
         </button>
         <Badge status={node.state} />
         <span className="row-metric">
-          {Object.entries(node.metrics ?? {})
-            .slice(0, 1)
-            .map(([key, value]) => (
-              <span key={key}>
-                {format(value, key)} <small>{label(key)}</small>
+          {node.kind === "policy" ? (
+            <>
+              <span className="policy-row-assets">
+                {format(node.metrics?.assetUnits)} <small>catalog assets</small>
               </span>
-            ))}
+              <span>
+                {format(node.metrics?.cursorSlot)} <small>cursor slot</small>
+              </span>
+            </>
+          ) : (
+            Object.entries(node.metrics ?? {})
+              .slice(0, 1)
+              .map(([key, value]) => (
+                <span key={key}>
+                  {format(value, key)} <small>{label(key)}</small>
+                </span>
+              ))
+          )}
         </span>
       </div>
       {expanded && node.hasChildren ? (
@@ -772,10 +832,33 @@ function NodeInspector({
             </Notice>
           ) : null}
           <span className="eyebrow">{label(node.kind)} / READ ONLY</span>
+          {node.kind !== "stage" ? (
+            <nav className="node-location" aria-label="Selected work location">
+              <button className="text-link" onClick={() => {
+                select(params.get("stage") ?? "stage:history");
+                focusHierarchy();
+              }}>Back to branch</button>
+              {node.relations?.filter((relation) => relation.label === "Parent").map((parent) => (
+                <button key={parent.id} className="text-link" onClick={() => select(parent.id)}>↑ {label(parent.kind)}</button>
+              ))}
+              <span>{label(node.kind)}</span>
+            </nav>
+          ) : null}
           <h3 className="inspector-title">{node.label}</h3>
           <Badge status={node.state} />
           <Freshness observation={observation} compact />
-          <MetricPairs metrics={node.metrics} />
+          {node.kind === "policy" ? <PolicyAssets node={node} /> : null}
+          <MetricPairs
+            metrics={
+              node.kind === "policy"
+                ? Object.fromEntries(
+                    Object.entries(node.metrics ?? {}).filter(
+                      ([key]) => !policyCountKeys.includes(key),
+                    ),
+                  )
+                : node.metrics
+            }
+          />
           <StateBar metrics={node.metrics} />
           {node.relations?.length ? (
             <section className="data-section">

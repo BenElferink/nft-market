@@ -34,7 +34,7 @@ fails startup rather than serving a placeholder page.
   no Monitoring API identity or IAM binding is provisioned.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
   console authentication; `015` adds safe observations, `016` adds persisted
-  pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs; `020` adds structural unlinked-work reads. Managed roles exist before console rollout. Migrations install owner-only
+  pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs; `020` adds structural unlinked-work reads, and `021` exposes stored policy asset aggregates. Managed roles exist before console rollout. Migrations install owner-only
   static `reconcile_grants()` functions; `console-migrate` calls them using the
   migrator identity after applying migrations, so late-created console roles
   receive grants even if an ordinary backend migration ran first.
@@ -234,6 +234,18 @@ setting does not change PostgreSQL defaults or other service transactions.
 Node fields expose safe identifiers, numeric evidence, relation links and
 allowlisted details; arbitrary job payloads, claim tokens and raw errors are
 excluded. The existing indexer observation gains an additive typed topology.
+
+Policy rows show asset units beside the cursor; selecting a policy opens a dedicated
+**Policy assets** section. Asset units count current catalog rows, catalog identities
+group recognized CIP-labelled counterparts, and NFT units use the catalog's
+quantity-one and label rules. These nullable stored aggregates are not global chain
+supply. Catalog completeness is separate from the counts; the observation timestamp
+records the read, not when each aggregate was last refreshed. Reads enrich only the
+bounded policy page through an allowlisted view, without scanning assets per policy.
+
+Stage cards lead directly to the selected branch. Normal flow and fixers remain
+visually separate; each branch shows its hierarchy levels, and selected work links
+back to its branch and immediate parent.
 
 ## Database diagnostics
 
