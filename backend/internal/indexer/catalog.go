@@ -252,7 +252,7 @@ func (e *Engine) syncAsset(ctx context.Context, j *queue.Job, w Work) error {
 				metadata = CIP68(datum)
 			}
 			var koios []store.Document
-			err = e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/asset_info", "", store.Document{"_asset_list": [][]string{{w.Policy, w.Unit[56:]}}}, &koios, 2000000)
+			err = e.Provider.Koios(ctx, "asset_info", store.Document{"_asset_list": [][]string{{w.Policy, w.Unit[56:]}}}, &koios, 2000000)
 			if err == nil && len(koios) > 0 {
 				row := koios[0]
 				metadata = MergeMetadata(metadata, Metadata(row["cip68_metadata"]))
@@ -400,7 +400,7 @@ func (e *Engine) nativePolicyLock(ctx context.Context, policy string, tip int64)
 		return nil
 	}
 	var scripts []store.Document
-	if err := e.Provider.Request(ctx, "POST", strings.TrimRight(e.Provider.Config.KoiosURL, "/")+"/script_info", "", store.Document{"_script_hashes": []string{policy}}, &scripts, 2000000); err != nil {
+	if err := e.Provider.Koios(ctx, "script_info", store.Document{"_script_hashes": []string{policy}}, &scripts, 2000000); err != nil {
 		return nil
 	}
 	for _, row := range scripts {

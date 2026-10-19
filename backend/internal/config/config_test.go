@@ -11,7 +11,7 @@ import (
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY", "BLOCKFROST_FALLBACK_UNTIL", "HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "STOREFRONT_PREVIEW_ORIGINS", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+	for _, key := range []string{"MEDIA_DELIVERY_PROVIDER", "MEDIA_GATEWAYS", "MEDIA_DELIVERY_ORIGIN", "MEDIA_DELIVERY_KEY_ID", "MEDIA_DELIVERY_SIGNING_KEY", "BLOCKFROST_FALLBACK_UNTIL", "HISTORY_SOURCE", "NETWORK", "STOREFRONT_ORIGIN", "STOREFRONT_PREVIEW_ORIGINS", "API_ORIGIN", "ALLOW_LOCALHOST", "KUPO_URL", "KUPO_API_KEY", "OGMIOS_URL", "OGMIOS_API_KEY", "KOIOS_URL", "KOIOS_API_KEY", "BLOCKFROST_PROJECT_ID", "CONTRACT_RELEASE_FILE", "DATABASE_URL", "DATABASE_SSL_CA_FILE", "DATABASE_SSL_SERVERNAME", "MEDIA_BUCKET", "ADA_USD_RATE", "LISTEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
 		t.Setenv(key, "")
 	}
 }
@@ -267,5 +267,22 @@ func TestBlockfrostEmergencyWindowValidation(t *testing.T) {
 				t.Fatal("key enabled fallback")
 			}
 		})
+	}
+}
+
+func TestKoiosTokenIsOptionalPrivateAndRejectsHeaderInjection(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("KOIOS_API_KEY", "  private-koios-token  ")
+	c, err := Load()
+	if err != nil || c.KoiosKey != "private-koios-token" {
+		t.Fatalf("token load failed: %v", err)
+	}
+	b, _ := json.Marshal(c.Public)
+	if strings.Contains(string(b), c.KoiosKey) {
+		t.Fatal("Koios token leaked into public config")
+	}
+	t.Setenv("KOIOS_API_KEY", "secret\r\nInjected: value")
+	if _, err := Load(); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatal("unsafe token accepted or leaked")
 	}
 }

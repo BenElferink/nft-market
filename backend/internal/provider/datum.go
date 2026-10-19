@@ -57,7 +57,7 @@ func (c *Client) resolveDatum(ctx context.Context, hash string) (string, error) 
 			Hash  string `json:"datum_hash"`
 			Bytes string `json:"bytes"`
 		}
-		err := c.Request(ctx, "POST", strings.TrimRight(c.Config.KoiosURL, "/")+"/datum_info", "", map[string]any{"_datum_hashes": []string{hash}}, &rows, 200000)
+		err := c.Koios(ctx, "datum_info", map[string]any{"_datum_hashes": []string{hash}}, &rows, 200000)
 		if err == nil {
 			if rows == nil {
 				err = errors.New("invalid Koios datum response")

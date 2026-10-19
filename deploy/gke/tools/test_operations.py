@@ -135,7 +135,7 @@ class OperatorTests(unittest.TestCase):
         patches = [call for call in execute.call_args_list if call.args[0][3:5] == ["patch", "secret"]]
         self.assertEqual(len(patches), 5)
         for call in patches:
-            expected = {"PINATA_GATEWAY_TOKEN": None}
+            expected = {"PINATA_GATEWAY_TOKEN": None, "KOIOS_API_KEY": None}
             if call.args[0][5] == "backend-migrator":
                 expected |= {"BLOCKFROST_PROJECT_ID": None, "BLOCKFROST_FALLBACK_UNTIL": None}
             self.assertEqual(json.loads(call.args[0][-1]), {"data": expected})
@@ -151,7 +151,7 @@ class OperatorTests(unittest.TestCase):
             argv = call.args[0]
             name = argv[5]
             body = json.loads(argv[argv.index("-p") + 1])
-            expected = {"BLOCKFROST_FALLBACK_UNTIL": None, "PINATA_GATEWAY_TOKEN": None}
+            expected = {"BLOCKFROST_FALLBACK_UNTIL": None, "PINATA_GATEWAY_TOKEN": None, "KOIOS_API_KEY": None}
             if name in {"backend-migrator"}:
                 expected["BLOCKFROST_PROJECT_ID"] = None
             self.assertEqual(body, {"data": expected})
@@ -160,6 +160,24 @@ class OperatorTests(unittest.TestCase):
         deployment_patches = [i for i, call in enumerate(execute.call_args_list) if call.args[0][3:5] == ["patch", "deployment"]]
         self.assertEqual(len(deployment_patches), 4)
         self.assertLess(max(i for i, call in enumerate(execute.call_args_list) if call in secret_patches), min(deployment_patches))
+
+    def test_koios_token_is_private_scoped_and_revoked_on_migrator(self):
+        env = self.secret_env() | {"KOIOS_API_KEY": "private-koios-token"}
+        with patch.object(operations, "verify_context"), patch.object(operations, "read_env", return_value=env), patch.object(operations, "apply") as apply, patch.object(operations, "run", return_value=result()) as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            operations.secret(self.a)
+        secrets = apply.call_args_list[1].args[1]
+        for command in ["chain-indexer", "market-indexer", "api", "fee-authorizer", "migrator"]:
+            data = next(v for v in secrets if v["metadata"]["name"] == "backend-" + command)["stringData"]
+            if command == "migrator":
+                self.assertNotIn("KOIOS_API_KEY", data)
+            else:
+                self.assertEqual(data["KOIOS_API_KEY"], env["KOIOS_API_KEY"])
+        patches = [call for call in execute.call_args_list if call.args[0][3:5] == ["patch", "secret"]]
+        for call in patches:
+            revoked = json.loads(call.args[0][-1])["data"]
+            self.assertEqual("KOIOS_API_KEY" in revoked, call.args[0][5] == "backend-migrator")
+        self.assertNotIn(env["KOIOS_API_KEY"], output.getvalue() + str(execute.call_args_list))
+        self.assertTrue(apply.call_args_list[1].kwargs["private"])
 
     def test_password_rotation_rolls_workloads_with_opaque_hash_only(self):
         env = self.secret_env()

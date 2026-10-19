@@ -248,7 +248,7 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
-    allowed={'CONSOLE_PASSWORD_HASH','DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD','KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
+    allowed={'CONSOLE_PASSWORD_HASH','DB_CONSOLE_WEB_PASSWORD','DB_CONSOLE_COLLECTOR_PASSWORD','KUPO_URL','KUPO_API_KEY','OGMIOS_URL','OGMIOS_API_KEY','BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_URL','KOIOS_API_KEY','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD','FEE_AUTHORIZER_KMS_KEY_VERSION'}
     if set(env)-allowed: raise ValueError('Unsupported backend env keys: '+', '.join(sorted(set(env)-allowed)))
     if any(not env.get(k) for k in ['KUPO_URL','OGMIOS_URL','DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Missing required provider URL or database role credential')
     if len({env[k] for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']})!=4 or any(len(env[k])<24 for k in ['DB_MIGRATOR_PASSWORD','DB_INDEXER_PASSWORD','DB_API_PASSWORD','DB_AUTHORIZER_PASSWORD']): raise ValueError('Use distinct generated database role passwords of at least 24 characters')
@@ -265,11 +265,11 @@ def secret(a):
         if command=='fee-authorizer' and env.get('FEE_AUTHORIZER_KMS_KEY_VERSION'): data['FEE_AUTHORIZER_KMS_KEY_VERSION']=env['FEE_AUTHORIZER_KMS_KEY_VERSION']
         objects.append(resources.obj('Secret','backend-'+command,ns,stringData=data))
         revisions[command]=digest(json.dumps(data,sort_keys=True))
-        revoked={key:None for key in ('BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','PINATA_GATEWAY_TOKEN') if key not in data}
+        revoked={key:None for key in ('BLOCKFROST_PROJECT_ID','BLOCKFROST_FALLBACK_UNTIL','KOIOS_API_KEY','PINATA_GATEWAY_TOKEN') if key not in data}
         if revoked: revoked_fields.append((command,ns,revoked))
     apply(a,objects,private=True)
     # Server-side apply of stringData can retain old data keys. Revoke omitted
-    # Blockfrost fields and the retired gateway key before workload rollouts.
+    # Blockfrost/Koios credentials and the retired gateway key before rollouts.
     for command,ns,revoked in revoked_fields:
         patch=json.dumps({'data':revoked},sort_keys=True)
         run(kc(a,'patch','secret','backend-'+command,'-n',ns,'--type=merge','-p',patch),private=True)

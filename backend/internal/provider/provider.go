@@ -88,10 +88,24 @@ func New(c config.Config) *Client {
 	return &Client{Config: c, HTTP: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("upstream redirects are refused") }}}
 }
 func (c *Client) Request(ctx context.Context, method, endpoint, key string, body any, out any, max int64) error {
-	return c.request(ctx, method, endpoint, key, body, out, max, nil)
+	return c.request(ctx, method, endpoint, key, body, out, max, nil, "")
 }
 
-func (c *Client) request(ctx context.Context, method, endpoint, key string, body any, out any, max int64, headers *http.Header) error {
+// Koios sends its optional token only to the configured Koios API operations.
+// The common HTTP client refuses redirects, so credentials cannot follow one.
+func (c *Client) Koios(ctx context.Context, operation string, body, out any, max int64) error {
+	switch operation {
+	case "datum_info", "asset_info", "script_info":
+	default:
+		return errors.New("unsupported Koios operation")
+	}
+	if c.Config.KoiosURL == "" {
+		return errors.New("Koios is unavailable")
+	}
+	return c.request(ctx, "POST", strings.TrimRight(c.Config.KoiosURL, "/")+"/"+operation, "", body, out, max, nil, c.Config.KoiosKey)
+}
+
+func (c *Client) request(ctx context.Context, method, endpoint, key string, body any, out any, max int64, headers *http.Header, bearer string) error {
 	if ctx.Value(publicWorkKey{}) != nil {
 		if c.publicBudget.active.Add(1) > 8 {
 			c.publicBudget.active.Add(-1)
@@ -106,6 +120,9 @@ func (c *Client) request(ctx context.Context, method, endpoint, key string, body
 	req, e := http.NewRequestWithContext(ctx, method, endpoint, input)
 	if e != nil {
 		return errors.New("invalid upstream request")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -421,7 +438,7 @@ func (c *Client) matches(ctx context.Context, pattern string, query url.Values, 
 		return nil, errors.New("Kupo is unavailable")
 	}
 	rows := []Match{}
-	e := c.request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/matches/"+url.PathEscape(pattern)+"?"+query.Encode(), c.Config.KupoKey, nil, &rows, 8000000, headers)
+	e := c.request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/matches/"+url.PathEscape(pattern)+"?"+query.Encode(), c.Config.KupoKey, nil, &rows, 8000000, headers, "")
 	if errors.Is(e, ErrResponseTooLarge) {
 		return nil, ErrMatchOverflow
 	}
