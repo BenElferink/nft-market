@@ -178,6 +178,27 @@ test("persisted hierarchy, job filter, direct node refresh and keyboard close", 
     params: { id: job.id },
   });
   expect(await raw.text()).not.toContain("SECRET");
+  // Orphan policies/windows are ancestors, not jobs: Ready must retain them.
+  const unlinked = (await children("stage:catalog")).find(
+    (item) => item.kind === "unlinked",
+  )!;
+  const orphanChildren = await children(unlinked.id);
+  const orphanPolicy = orphanChildren.find((item) => item.kind === "policy")!;
+  const orphanWindow = orphanChildren.find((item) => item.kind === "window")!;
+  const params = new URLSearchParams({
+    stage: "stage:catalog",
+    state: "ready",
+  });
+  params.append("open", "stage:catalog");
+  params.append("open", unlinked.id);
+  await page.goto(`/indexers?${params}`);
+  for (const ancestor of [orphanPolicy, orphanWindow]) {
+    await expect(
+      page
+        .locator("button[data-node-select]")
+        .filter({ hasText: ancestor.label }),
+    ).toBeVisible();
+  }
 });
 test("related datum evidence and missing node remain navigable", async ({
   page,

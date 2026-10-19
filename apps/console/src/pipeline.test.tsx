@@ -391,6 +391,110 @@ describe("pipeline-first navigation", () => {
   });
 });
 describe("bounded persisted hierarchy", () => {
+  it("retains mixed unlinked ancestors while filtering terminal jobs by state", async () => {
+    const unlinked = node(
+      "p1.unlinked-catalog",
+      "unlinked",
+      "Orphan work",
+      "unlinked",
+      true,
+    );
+    const orphanPolicy = node(
+      "p1.orphan-policy",
+      "policy",
+      "Orphan policy",
+      "incomplete",
+      true,
+    );
+    const orphanWindow = node(
+      "p1.orphan-window",
+      "window",
+      "Orphan window",
+      "active",
+      true,
+    );
+    const directReady = node(
+      "p1.direct-ready",
+      "job",
+      "Direct ready job",
+      "ready",
+    );
+    const directDelayed = node(
+      "p1.direct-delayed",
+      "job",
+      "Direct delayed job",
+      "delayed",
+    );
+    const nestedReady = node(
+      "p1.nested-ready",
+      "job",
+      "Nested ready job",
+      "ready",
+    );
+    const nestedDelayed = node(
+      "p1.nested-delayed",
+      "job",
+      "Nested delayed job",
+      "delayed",
+    );
+    const children: Record<string, Node[]> = {
+      "stage:catalog": [unlinked],
+      [unlinked.id]: [orphanPolicy, orphanWindow, directReady, directDelayed],
+      [orphanPolicy.id]: [],
+      [orphanWindow.id]: [nestedReady, nestedDelayed],
+    };
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, "http://console.test");
+      if (url.pathname !== "/api/v1/pipeline/children") return fetcher(input);
+      const state = url.searchParams.get("state");
+      return json({
+        items: (children[url.searchParams.get("parent") ?? ""] ?? []).filter(
+          (item) => !state || item.state === state,
+        ),
+        nextCursor: null,
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const params = new URLSearchParams({
+      stage: "stage:catalog",
+      state: "ready",
+    });
+    ["stage:catalog", unlinked.id, orphanWindow.id].forEach((id) =>
+      params.append("open", id),
+    );
+    wrap(<Screen name="indexers" />, `/indexers?${params}`);
+    expect(
+      await screen.findByRole("button", { name: "Job Nested ready job" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Policy Orphan policy" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Window Orphan window" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Job Direct ready job" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Job Direct delayed job" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Job Nested delayed job" }),
+    ).not.toBeInTheDocument();
+    const requests = fetch.mock.calls.map(
+      ([input]) => new URL(input, "http://console.test"),
+    );
+    expect(
+      requests
+        .find((url) => url.searchParams.get("parent") === unlinked.id)
+        ?.searchParams.has("state"),
+    ).toBe(false);
+    expect(
+      requests
+        .find((url) => url.searchParams.get("parent") === orphanWindow.id)
+        ?.searchParams.get("state"),
+    ).toBe("ready");
+  });
   it("restores expanded ancestors and opaque selected-node evidence, retaining ancestors under job-state filters", async () => {
     const fetch = vi.fn(fetcher);
     vi.stubGlobal("fetch", fetch);

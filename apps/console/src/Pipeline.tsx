@@ -530,13 +530,9 @@ function Branch({
   const id = useId();
   const pageKey = `page.${node.id}`;
   const cursor = params.get(pageKey) ?? "";
-  const jobOnlyParent = [
-    "window",
-    "datum",
-    "history",
-    "repair",
-    "unlinked",
-  ].includes(node.kind);
+  const jobOnlyParent = ["window", "datum", "history", "repair"].includes(
+    node.kind,
+  );
   const requestedState = jobOnlyParent ? state : "";
   const children = useQuery({
     queryKey: ["pipeline-children", node.id, cursor, requestedState],
