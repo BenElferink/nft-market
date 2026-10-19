@@ -34,7 +34,7 @@ fails startup rather than serving a placeholder page.
   no Monitoring API identity or IAM binding is provisioned.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
   console authentication; `015` adds safe observations, `016` adds persisted
-  pipeline relationships, and `017` adds sanitized PostgreSQL diagnostics. Managed roles exist before console rollout. Migrations install owner-only
+  pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs; `020` adds structural unlinked-work reads. Managed roles exist before console rollout. Migrations install owner-only
   static `reconcile_grants()` functions; `console-migrate` calls them using the
   migrator identity after applying migrations, so late-created console roles
   receive grants even if an ordinary backend migration ran first.
@@ -155,6 +155,15 @@ the shared Gateway address. Wait for certificate readiness before public access.
 `console-secrets` updates only console role/workload credentials.
 `console-infra` adds scoped roles, policies and the extra named Gateway listener.
 It appends CNPG roles using a resource-version guard and preserves existing roles.
+For releases containing migration `019`, `console-migrate` first runs the fixed
+`deploy/gke/console-indexes.sql` as the database operator. It builds the ten
+hierarchy indexes concurrently, with bounded lock/statement timeouts, and checks
+that every index is valid, then refreshes planner statistics on the two indexed
+tables and two fixed expression-statistics objects before running migrations. This avoids blocking indexer
+writes while indexing existing history. A failed concurrent build must be inspected
+and its invalid index repaired before retrying; the tool never drops indexes.
+Fresh databases create the same indexes through migration `019`.
+
 `console-migrate` uses the console image with the existing migrator identity,
 waits for both managed roles, applies embedded additive migrations and runs a
 second migrator Job with `console-grants` to reconcile the fixed role grants.
@@ -219,6 +228,9 @@ inferred from sampled counters.
 
 `GET /api/v1/pipeline/children` accepts a parent ID, optional cursor/state and
 bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links.
+Hierarchy reads keep the three-second statement deadline and use transaction-local
+custom plans so repeated prepared requests retain parent-specific selectivity. This
+setting does not change PostgreSQL defaults or other service transactions.
 Node fields expose safe identifiers, numeric evidence, relation links and
 allowlisted details; arbitrary job payloads, claim tokens and raw errors are
 excluded. The existing indexer observation gains an additive typed topology.

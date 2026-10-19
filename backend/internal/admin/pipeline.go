@@ -219,6 +219,12 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	err = readOnly(ctx, db, func(tx pgx.Tx) error {
+		// Hierarchy selectivity varies by parent and state. A generic cached
+		// plan discards the measured expression statistics and can scan whole
+		// historical venues after PostgreSQL's prepared-statement threshold.
+		if _, e := tx.Exec(ctx, `SET LOCAL plan_cache_mode=force_custom_plan`); e != nil {
+			return e
+		}
 		condition := `parent_kind=$1 AND parent_key=$2 AND parent_aux=$3`
 		if id.Kind == "datum" {
 			condition = `kind='job' AND details->>'datumHash'=$2 AND $1='datum' AND $3=''`
@@ -233,7 +239,75 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 		if kindList == "" {
 			return nil
 		}
-		query := pipelineSelect() + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		// Discovery/repair jobs fall back to the stage only while their persisted
+		// cursor is absent; avoid resolving historical jobs when that parent exists.
+		if id.Kind == "stage" && (id.Key == "history" || id.Key == "repair") {
+			condition += ` AND (kind<>'job' OR NOT EXISTS(SELECT FROM console_observe.pipeline_nodes WHERE kind='` + id.Key + `'))`
+		}
+		// Drive high-cardinality branches from indexed safe links, then resolve
+		// parent precedence and state in the lightweight safe candidate view.
+		// Full node JSON and relation probes run only after the page is fixed.
+		candidateFilter := ""
+		switch id.Kind {
+		case "policy":
+			candidateFilter = `(kind='window' AND policy_id=$2 AND pipeline='chain') OR (kind='job' AND policy_id=$2)`
+		case "datum":
+			candidateFilter = `kind='job' AND datum_hash=$2`
+			condition = `$1='datum' AND $3='' AND kind='job'`
+		case "window":
+			candidateFilter = `kind='job' AND window_id=$2`
+		}
+		pageSource := `console_observe.pipeline_nodes`
+		if candidateFilter != "" {
+			pageSource = `(SELECT * FROM console_observe.pipeline_candidates WHERE ` + candidateFilter + `) candidates`
+		}
+		if id.Kind == "history" || id.Kind == "repair" {
+			historyKind := map[string]string{"history": "chain-discover", "repair": "chain-metadata-repair"}[id.Kind]
+			pageSource = `(SELECT * FROM console_observe.pipeline_history_candidates WHERE work_kind='` + historyKind + `') history_candidates`
+		} else if id.Kind == "stage" && (id.Key == "history" || id.Key == "repair") {
+			pageSource = `(SELECT kind,key,aux,state,parent_kind,parent_key,parent_aux FROM console_observe.pipeline_nodes WHERE kind='` + id.Key + `' UNION ALL SELECT kind,key,aux,state,parent_kind,parent_key,parent_aux FROM console_observe.pipeline_history_candidates WHERE work_kind='` + map[string]string{"history": "chain-discover", "repair": "chain-metadata-repair"}[id.Key] + `') history_page`
+		}
+		// Materialize the identity page before JSON and relationship probes. A
+		// UNION sort otherwise evaluates expensive details for every matching
+		// policy before LIMIT, even though only 101 nodes can be returned.
+		pageQuery := `SELECT kind,key,aux FROM ` + pageSource + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		if id.Kind == "stream" {
+			// Jobs sort before windows. Read only the remaining window capacity
+			// after fixing the eligible job page, retaining every state/parent/
+			// cursor predicate before its LIMIT. LIMIT 0 avoids unused venue I/O.
+			branch := func(kind, states, limitSQL string) string {
+				return `(SELECT kind,key,aux FROM console_observe.pipeline_stream_candidates WHERE kind='` + kind + `' AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
+			}
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved'", "$8")
+			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM stream_jobs))")
+			pageQuery = `WITH stream_jobs AS MATERIALIZED ` + jobs + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM stream_jobs UNION ALL ` + windows + `) stream_page ORDER BY kind,key,aux LIMIT $8`
+		}
+
+		if id.Kind == "unlinked" {
+			// Jobs, policies and windows are disjoint and already ordered by kind.
+			// Keep each branch bounded to the capacity left by preceding kinds.
+			branch := func(kind, states, limitSQL string) string {
+				// Static kind-specific views preserve each ordered source path;
+				// reading a filtered UNION view makes PostgreSQL sort the whole kind.
+				source := map[string]string{"job": "pipeline_unlinked_jobs", "policy": "pipeline_unlinked_policies", "window": "pipeline_unlinked_windows"}[kind]
+				nativeFilter := ""
+				if kind == "job" {
+					// Rare live/failure states must start from their native subsets,
+					// rather than inspect completed history until a CASE matches.
+					nativeFilter = ` AND ($4 NOT IN ('ready','leased','delayed','exhausted') OR unfinished)`
+					if state == "retryable" || state == "parked" || state == "resolved" {
+						source = "pipeline_unlinked_failures"
+					}
+				}
+				return `(SELECT kind,key,aux FROM console_observe.` + source + ` WHERE kind='` + kind + `'` + nativeFilter + ` AND stage=$2 AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
+			}
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved'", "$8")
+			policies := branch("policy", "'parked','complete','incomplete'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs))")
+			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs)-(SELECT count(*) FROM unlinked_policies))")
+			pageQuery = `WITH unlinked_jobs AS MATERIALIZED ` + jobs + `, unlinked_policies AS MATERIALIZED ` + policies + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM unlinked_jobs UNION ALL SELECT kind,key,aux FROM unlinked_policies UNION ALL ` + windows + `) unlinked_page ORDER BY kind,key,aux LIMIT $8`
+		}
+
+		query := `WITH page AS MATERIALIZED (` + pageQuery + `) SELECT n.* FROM page p CROSS JOIN LATERAL (` + pipelineSelect() + ` WHERE kind IN (` + kindList + `) AND kind=p.kind AND key=p.key AND aux=p.aux OFFSET 0) n ORDER BY n.kind,n.key,n.aux`
 		rows, e := tx.Query(ctx, query, id.Kind, id.Key, id.Aux, state, after.Kind, after.Key, after.Aux, limit+1)
 		if e != nil {
 			return e

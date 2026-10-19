@@ -809,6 +809,14 @@ def console_diagnostic_binding(a):
     run(kc(a,'exec','-i','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-v','ON_ERROR_STOP=1','-U','postgres','-d','aggro'),data=sql)
 
 
+def console_prepare_indexes(a):
+    # Fixed reviewed DDL only; never accept identifiers or SQL from the browser.
+    pods=value(kc(a,'get','pods','-n','postgres','-l','cnpg.io/cluster=aggro-pg,cnpg.io/instanceRole=primary','-o','json'))['items']
+    if len(pods)!=1: raise ValueError('Expected one primary for console index preparation')
+    sql=(ROOT/'deploy/gke/console-indexes.sql').read_text()
+    run(kc(a,'exec','-i','-n','postgres',pods[0]['metadata']['name'],'-c','postgres','--','psql','-X','-v','ON_ERROR_STOP=1','-U','postgres','-d','aggro'),data=sql)
+
+
 def console_execute(a):
     c=a.command
     resources.console_infrastructure(a)
@@ -837,6 +845,8 @@ def console_execute(a):
                 if check.returncode==0 and check.stdout.strip()=='2': break
             time.sleep(3)
         else: raise ValueError('Console managed roles are not ready; run console-secrets and console-infra first')
+        if any(name.startswith('019_console_') for name in record.get('migrations',{})):
+            console_prepare_indexes(a)
         a.image=a.console_image;a.images={'public-api':a.console_image};a.console_migration=True
         migrate(a)
         name='console-grants-'+a.version.replace('.','-')+'-'+str(int(time.time()))

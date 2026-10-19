@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/migrations"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -122,8 +123,23 @@ func TestConcurrentFreshMigrationsAndReplay(t *testing.T) {
 			counts[id]++
 		}
 	}
-	if counts["001_init"] != 1 || counts["002_queue_recovery"] != 1 || counts["003_search"] != 1 || counts["004_market_volume"] != 1 || counts["005_ogmios_history"] != 1 || counts["006_history_metadata"] != 1 || counts["007_loyalty"] != 1 || counts["008_holder_benefits"] != 1 || counts["009_authorizer_recovery"] != 1 || counts["010_indexer_loyalty_suspension"] != 1 || counts["012_datum_repair"] != 1 || counts["013_blockfrost_budget"] != 1 || counts["014_console_auth"] != 1 || counts["015_console_observations"] != 1 || counts["016_console_pipeline"] != 1 || counts["017_console_diagnostics"] != 1 || len(counts) != 16 {
-		t.Fatalf("concurrent migrations must each apply once: %v", counts)
+	entries, err := migrations.Files.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		expected++
+		id := strings.TrimSuffix(entry.Name(), ".sql")
+		if counts[id] != 1 {
+			t.Fatalf("concurrent migration %s applied %d times", id, counts[id])
+		}
+	}
+	if expected == 0 || len(counts) != expected {
+		t.Fatalf("concurrent migrations must each apply once: expected=%d counts=%v", expected, counts)
 	}
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("replay applied=%v error=%v", applied, err)

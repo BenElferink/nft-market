@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
 import { queryClient, request } from "./api";
-import { DataContent, Metric, Observation } from "./components";
+import { DataContent, Metric, Observation, Value } from "./components";
 import { chartPoints, History } from "./history";
 import { format } from "./format";
 import { Screen, workloadTotals } from "./screens";
@@ -51,6 +51,20 @@ describe("evidence semantics", () => {
     expect(screen.getByText("Unknown")).toBeInTheDocument();
     expect(screen.getByText("0")).toBeInTheDocument();
     expect(format(Number.NaN)).toBe("Unknown");
+  });
+  it("renders maintenance counters as numbers and maintenance timestamps as dates", () => {
+    const { container } = render(
+      <>
+        <Value field="modifiedSinceAnalyze" value={123456} />
+        <Value field="insertsSinceVacuum" value={0} />
+        <Value field="lastAnalyze" value="2026-10-18T10:00:00Z" />
+        <Value field="lastAutovacuum" value="2026-10-18T11:00:00Z" />
+      </>,
+    );
+    expect(screen.getByText("123,456")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+    expect(container.querySelectorAll("time")).toHaveLength(2);
+    expect(container.querySelector("time")?.dateTime).toBe("2026-10-18T10:00:00.000Z");
   });
   const activeContainer = {
     cpuCores: 0.25,

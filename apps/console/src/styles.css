@@ -1307,7 +1307,7 @@ footer svg {
 }
 .node-metrics.compact {
   grid-column: 1/-1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
   gap: 8px;
   margin: 0;
 }
@@ -1329,6 +1329,7 @@ footer svg {
 }
 .node-metrics.compact dd {
   font-size: 14px;
+  overflow-wrap: normal;
 }
 .node-metrics.compact dt {
   font-size: 8px;
@@ -1853,9 +1854,6 @@ footer svg {
   }
   .stage-card > .badge {
     grid-column: 2;
-  }
-  .node-metrics.compact {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .node-metrics.compact > div:last-child {
     grid-column: 1/-1;
