@@ -206,6 +206,11 @@ export function DatabaseWorkspace({
     const next = new URLSearchParams(params);
     next.set("tab", value);
     setParams(next);
+    requestAnimationFrame(() => {
+      const selectedTab = document.getElementById(`db-tab-${value}`);
+      selectedTab?.focus();
+      selectedTab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    });
   }
   return (
     <div className="database-workspace">

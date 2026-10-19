@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
@@ -23,7 +23,7 @@ function workspace(data: Record<string, unknown> = {}) {
 }
 
 describe("database destinations", () => {
-  it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s and preserves URL context", (destination) => {
+  it.each(["Activity", "Storage", "Maintenance", "Durability"])("opens %s and preserves URL context", async (destination) => {
     workspace();
     fireEvent.click(screen.getByRole("button", { name: `Open ${destination}` }));
     expect(screen.getByRole("tab", { name: destination })).toHaveAttribute("aria-selected", "true");
@@ -31,6 +31,7 @@ describe("database destinations", () => {
     expect(params.get("tab")).toBe(destination.toLowerCase());
     expect(params.get("q")).toBe("keep");
     expect(params.get("selected")).toBe("relation");
+    await waitFor(() => expect(screen.getByRole("tab", { name: destination })).toHaveFocus());
   });
 
   it("preserves zeroes and unavailable evidence in destination metrics", () => {
