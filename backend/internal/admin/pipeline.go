@@ -233,23 +233,29 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 		if kindList == "" {
 			return nil
 		}
-		// Filter indexed safe scalar candidates before resolving parent precedence
-		// or building JSON details. Applying only the computed parent CASE forces
-		// every historical job/window through those expensive projections.
+		// Drive high-cardinality branches from indexed safe links, then resolve
+		// parent precedence only for those candidate identities. OFFSET 0 keeps
+		// PostgreSQL from flattening this into a full historical UNION scan.
+		candidateFilter := ""
 		switch id.Kind {
 		case "policy":
-			condition += ` AND ((kind='window' AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='window' AND policy_id=$2 AND pipeline='chain')) OR (kind='job' AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND policy_id=$2)))`
+			candidateFilter = `(kind='window' AND policy_id=$2 AND pipeline='chain') OR (kind='job' AND policy_id=$2)`
 		case "datum":
-			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND datum_hash=$2)`
+			candidateFilter = `kind='job' AND datum_hash=$2`
+			condition = `$1='datum' AND $3='' AND kind='job'`
 		case "window":
-			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND window_id=$2)`
+			candidateFilter = `kind='job' AND window_id=$2`
 		case "stream":
-			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind IN ('window','job') AND address=$2)`
+			candidateFilter = `kind IN ('window','job') AND address=$2`
+		}
+		pageSource := `console_observe.pipeline_nodes`
+		if candidateFilter != "" {
+			pageSource = `(SELECT n.* FROM (SELECT kind,key FROM console_observe.pipeline_candidates WHERE ` + candidateFilter + `) c CROSS JOIN LATERAL (SELECT kind,key,aux,state,parent_kind,parent_key,parent_aux FROM console_observe.pipeline_nodes WHERE kind=c.kind AND key=c.key OFFSET 0) n) candidates`
 		}
 		// Materialize the identity page before JSON and relationship probes. A
 		// UNION sort otherwise evaluates expensive details for every matching
 		// policy before LIMIT, even though only 101 nodes can be returned.
-		pageQuery := `SELECT kind,key,aux FROM console_observe.pipeline_nodes WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		pageQuery := `SELECT kind,key,aux FROM ` + pageSource + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
 		query := `WITH page AS MATERIALIZED (` + pageQuery + `) SELECT n.* FROM page p CROSS JOIN LATERAL (` + pipelineSelect() + ` WHERE kind=p.kind AND key=p.key AND aux=p.aux OFFSET 0) n ORDER BY n.kind,n.key,n.aux`
 		rows, e := tx.Query(ctx, query, id.Kind, id.Key, id.Aux, state, after.Kind, after.Key, after.Aux, limit+1)
 		if e != nil {
