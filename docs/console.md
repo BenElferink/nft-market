@@ -228,6 +228,9 @@ inferred from sampled counters.
 
 `GET /api/v1/pipeline/children` accepts a parent ID, optional cursor/state and
 bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links.
+Hierarchy reads keep the three-second statement deadline and use transaction-local
+custom plans so repeated prepared requests retain parent-specific selectivity. This
+setting does not change PostgreSQL defaults or other service transactions.
 Node fields expose safe identifiers, numeric evidence, relation links and
 allowlisted details; arbitrary job payloads, claim tokens and raw errors are
 excluded. The existing indexer observation gains an additive typed topology.

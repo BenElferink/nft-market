@@ -42,6 +42,10 @@ func TestPipelineIndexedHierarchyWithLargeCompletedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	var defaultPlanMode string
+	if err := web.Pool.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&defaultPlanMode); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, id := range []pipelineIdentity{{Kind: "policy", Key: f.Policy}, {Kind: "window", Key: "catalog-window"}, {Kind: "shard", Key: "0"}, {Kind: "stage", Key: "catalog"}, {Kind: "stage", Key: "datum"}, {Kind: "datum", Key: f.Datum}, {Kind: "stream", Key: f.Address, Aux: "created"}} {
 		start := time.Now()
@@ -56,6 +60,30 @@ func TestPipelineIndexedHierarchyWithLargeCompletedHistory(t *testing.T) {
 		raw, _ := json.Marshal(page)
 		if strings.Contains(string(raw), "SECRET") {
 			t.Fatal("raw payload leaked")
+		}
+		if id.Kind == "stream" {
+			// The one-connection web pool reuses the prepared statement. PostgreSQL
+			// may choose a generic plan after five custom executions; keep repeating
+			// this skewed venue query beyond that boundary under the same deadline.
+			for attempt := 1; attempt <= 6; attempt++ {
+				started := time.Now()
+				repeated, err := ReadPipelineChildren(ctx, web, pipelineID(id), "", "", 100)
+				if err != nil {
+					t.Fatalf("prepared stream execution %d: %v", attempt+1, err)
+				}
+				encoded, err := json.Marshal(repeated)
+				if err != nil || string(encoded) != string(raw) {
+					t.Fatalf("prepared stream execution %d changed page: %v", attempt+1, err)
+				}
+				t.Logf("prepared stream execution %d: %s", attempt+1, time.Since(started))
+			}
+			var afterPlanMode string
+			if err := web.Pool.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&afterPlanMode); err != nil {
+				t.Fatal(err)
+			}
+			if afterPlanMode != defaultPlanMode {
+				t.Fatalf("transaction plan setting leaked into pool: %s -> %s", defaultPlanMode, afterPlanMode)
+			}
 		}
 	}
 	// A completed job still links to its actual parent, with datum existence

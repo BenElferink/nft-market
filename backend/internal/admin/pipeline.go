@@ -219,6 +219,12 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	err = readOnly(ctx, db, func(tx pgx.Tx) error {
+		// Hierarchy selectivity varies by parent and state. A generic cached
+		// plan discards the measured expression statistics and can scan whole
+		// historical venues after PostgreSQL's prepared-statement threshold.
+		if _, e := tx.Exec(ctx, `SET LOCAL plan_cache_mode=force_custom_plan`); e != nil {
+			return e
+		}
 		condition := `parent_kind=$1 AND parent_key=$2 AND parent_aux=$3`
 		if id.Kind == "datum" {
 			condition = `kind='job' AND details->>'datumHash'=$2 AND $1='datum' AND $3=''`
