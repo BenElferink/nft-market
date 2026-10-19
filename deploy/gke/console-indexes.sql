@@ -1,4 +1,4 @@
--- Fixed operator-only preparation for migration 019. Run outside a transaction:
+-- Fixed operator-only preparation for migrations 019/020. Run outside a transaction:
 -- concurrent builds keep indexer writes available on an existing database.
 \set ON_ERROR_STOP on
 SET lock_timeout='5s';
@@ -20,8 +20,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS console_jobs_datum ON public.indexer_job
 CREATE INDEX CONCURRENTLY IF NOT EXISTS console_jobs_address ON public.indexer_jobs ((CASE WHEN payload->>'address' ~ '^addr(_test)?1[0-9a-z]{20,200}$' THEN payload->>'address' END));
 CREATE INDEX CONCURRENTLY IF NOT EXISTS console_jobs_address_key ON public.indexer_jobs ((CASE WHEN payload->>'address' ~ '^addr(_test)?1[0-9a-z]{20,200}$' THEN payload->>'address' END),(id::text));
 CREATE INDEX CONCURRENTLY IF NOT EXISTS console_jobs_history_key ON public.indexer_jobs ((payload->>'kind'),(id::text)) WHERE payload->>'kind' IN ('chain-discover','chain-metadata-repair');
+CREATE INDEX CONCURRENTLY IF NOT EXISTS console_jobs_stage_key ON public.indexer_jobs ((CASE WHEN (CASE WHEN payload->>'kind' IN ('chain-start','chain-discover','chain-metadata-repair','policy-window','sync-asset','market-start','market-window','scan-output','spend-tx','sync-market-policy') THEN payload->>'kind' ELSE 'other' END)='chain-discover' THEN 'history' WHEN (CASE WHEN payload->>'kind' IN ('chain-start','chain-discover','chain-metadata-repair','policy-window','sync-asset','market-start','market-window','scan-output','spend-tx','sync-market-policy') THEN payload->>'kind' ELSE 'other' END)='chain-metadata-repair' THEN 'repair' WHEN queue LIKE 'market-%' THEN 'market' ELSE 'catalog' END),(id::text));
 DO $$ BEGIN
- IF (SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('console_jobs_window','console_jobs_policy','console_jobs_id_text','console_windows_policy','console_windows_address','console_jobs_waiting_datum','console_jobs_datum','console_jobs_address','console_jobs_address_key','console_jobs_history_key') AND i.indisvalid AND i.indisready)<>10 THEN
+ IF (SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('console_jobs_window','console_jobs_policy','console_jobs_id_text','console_windows_policy','console_windows_address','console_jobs_waiting_datum','console_jobs_datum','console_jobs_address','console_jobs_address_key','console_jobs_history_key','console_jobs_stage_key') AND i.indisvalid AND i.indisready)<>11 THEN
   RAISE EXCEPTION 'Console indexes are missing or invalid; inspect failed concurrent builds before retrying';
  END IF;
 END $$;

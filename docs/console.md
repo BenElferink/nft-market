@@ -34,7 +34,7 @@ fails startup rather than serving a placeholder page.
   no Monitoring API identity or IAM binding is provisioned.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
   console authentication; `015` adds safe observations, `016` adds persisted
-  pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs. Managed roles exist before console rollout. Migrations install owner-only
+  pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs; `020` adds structural unlinked-work reads. Managed roles exist before console rollout. Migrations install owner-only
   static `reconcile_grants()` functions; `console-migrate` calls them using the
   migrator identity after applying migrations, so late-created console roles
   receive grants even if an ordinary backend migration ran first.
@@ -156,13 +156,13 @@ the shared Gateway address. Wait for certificate readiness before public access.
 `console-infra` adds scoped roles, policies and the extra named Gateway listener.
 It appends CNPG roles using a resource-version guard and preserves existing roles.
 For releases containing migration `019`, `console-migrate` first runs the fixed
-`deploy/gke/console-indexes.sql` as the database operator. It builds the ten
+`deploy/gke/console-indexes.sql` as the database operator. It builds the eleven
 hierarchy indexes concurrently, with bounded lock/statement timeouts, and checks
 that every index is valid, then refreshes planner statistics on the two indexed
 tables and two fixed expression-statistics objects before running migrations. This avoids blocking indexer
 writes while indexing existing history. A failed concurrent build must be inspected
 and its invalid index repaired before retrying; the tool never drops indexes.
-Fresh databases create the same indexes through migration `019`.
+Fresh databases create the same indexes through migrations `019` and `020`.
 
 `console-migrate` uses the console image with the existing migrator identity,
 waits for both managed roles, applies embedded additive migrations and runs a

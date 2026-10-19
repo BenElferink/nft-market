@@ -283,6 +283,30 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 			pageQuery = `WITH stream_jobs AS MATERIALIZED ` + jobs + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM stream_jobs UNION ALL ` + windows + `) stream_page ORDER BY kind,key,aux LIMIT $8`
 		}
 
+		if id.Kind == "unlinked" {
+			// Jobs, policies and windows are disjoint and already ordered by kind.
+			// Keep each branch bounded to the capacity left by preceding kinds.
+			branch := func(kind, states, limitSQL string) string {
+				// Static kind-specific views preserve each ordered source path;
+				// reading a filtered UNION view makes PostgreSQL sort the whole kind.
+				source := map[string]string{"job": "pipeline_unlinked_jobs", "policy": "pipeline_unlinked_policies", "window": "pipeline_unlinked_windows"}[kind]
+				nativeFilter := ""
+				if kind == "job" {
+					// Rare live/failure states must start from their native subsets,
+					// rather than inspect completed history until a CASE matches.
+					nativeFilter = ` AND ($4 NOT IN ('ready','leased','delayed','exhausted') OR unfinished)`
+					if state == "retryable" || state == "parked" || state == "resolved" {
+						source = "pipeline_unlinked_failures"
+					}
+				}
+				return `(SELECT kind,key,aux FROM console_observe.` + source + ` WHERE kind='` + kind + `'` + nativeFilter + ` AND stage=$2 AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
+			}
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved'", "$8")
+			policies := branch("policy", "'parked','complete','incomplete'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs))")
+			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs)-(SELECT count(*) FROM unlinked_policies))")
+			pageQuery = `WITH unlinked_jobs AS MATERIALIZED ` + jobs + `, unlinked_policies AS MATERIALIZED ` + policies + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM unlinked_jobs UNION ALL SELECT kind,key,aux FROM unlinked_policies UNION ALL ` + windows + `) unlinked_page ORDER BY kind,key,aux LIMIT $8`
+		}
+
 		query := `WITH page AS MATERIALIZED (` + pageQuery + `) SELECT n.* FROM page p CROSS JOIN LATERAL (` + pipelineSelect() + ` WHERE kind IN (` + kindList + `) AND kind=p.kind AND key=p.key AND aux=p.aux OFFSET 0) n ORDER BY n.kind,n.key,n.aux`
 		rows, e := tx.Query(ctx, query, id.Kind, id.Key, id.Aux, state, after.Kind, after.Key, after.Aux, limit+1)
 		if e != nil {

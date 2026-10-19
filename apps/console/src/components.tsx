@@ -232,9 +232,8 @@ export function Value({
       </details>
     );
   if (
-    /(?:At|Timestamp|Until|_at|_until|Vacuum|Autovacuum|Analyze|Autoanalyze)$/i.test(
-      field,
-    ) &&
+    (/(?:At|Timestamp|Until|_at|_until)$/i.test(field) ||
+      /^(?:lastVacuum|lastAutovacuum|lastAnalyze|lastAutoanalyze)$/i.test(field)) &&
     (typeof value === "string" || typeof value === "number")
   ) {
     const milliseconds = typeof value === "number" ? value : Date.parse(value);
