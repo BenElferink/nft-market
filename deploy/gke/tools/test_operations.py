@@ -1125,6 +1125,23 @@ class ConsoleOperatorTests(unittest.TestCase):
         wait.assert_called_once()
         binding.assert_called_once_with(a)
 
+    def test_console_index_preparation_is_fixed_nontransactional_operator_sql(self):
+        a=self.console_args()
+        with patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result()) as run:
+            operations.console_prepare_indexes(a)
+        argv=run.call_args.args[0]
+        self.assertIn('primary',argv)
+        self.assertIn('ON_ERROR_STOP=1',argv)
+        sql=run.call_args.kwargs['data']
+        self.assertEqual(sql,(operations.ROOT/'deploy/gke/console-indexes.sql').read_text())
+        self.assertEqual(sql.count('CREATE INDEX CONCURRENTLY IF NOT EXISTS'),8)
+        self.assertIn('i.indisvalid AND i.indisready',sql)
+        self.assertNotIn('DROP INDEX',sql)
+        self.assertNotIn('BEGIN;',sql)
+        with patch.object(operations,'value',return_value={'items':[]}),patch.object(operations,'run') as run,self.assertRaises(ValueError):
+            operations.console_prepare_indexes(a)
+        run.assert_not_called()
+
     def test_console_diagnostic_binding_is_fixed_operator_sql(self):
         a=self.console_args()
         with patch.object(operations,'value',return_value={'items':[{'metadata':{'name':'primary'}}]}),patch.object(operations,'run',return_value=result()) as run:

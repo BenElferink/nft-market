@@ -233,7 +233,24 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 		if kindList == "" {
 			return nil
 		}
-		query := pipelineSelect() + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		// Filter indexed safe scalar candidates before resolving parent precedence
+		// or building JSON details. Applying only the computed parent CASE forces
+		// every historical job/window through those expensive projections.
+		switch id.Kind {
+		case "policy":
+			condition += ` AND ((kind='window' AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='window' AND policy_id=$2 AND pipeline='chain')) OR (kind='job' AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND policy_id=$2)))`
+		case "datum":
+			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND datum_hash=$2)`
+		case "window":
+			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind='job' AND window_id=$2)`
+		case "stream":
+			condition += ` AND key IN (SELECT key FROM console_observe.pipeline_candidates WHERE kind IN ('window','job') AND address=$2)`
+		}
+		// Materialize the identity page before JSON and relationship probes. A
+		// UNION sort otherwise evaluates expensive details for every matching
+		// policy before LIMIT, even though only 101 nodes can be returned.
+		pageQuery := `SELECT kind,key,aux FROM console_observe.pipeline_nodes WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
+		query := `WITH page AS MATERIALIZED (` + pageQuery + `) SELECT n.* FROM page p CROSS JOIN LATERAL (` + pipelineSelect() + ` WHERE kind=p.kind AND key=p.key AND aux=p.aux OFFSET 0) n ORDER BY n.kind,n.key,n.aux`
 		rows, e := tx.Query(ctx, query, id.Kind, id.Key, id.Aux, state, after.Kind, after.Key, after.Aux, limit+1)
 		if e != nil {
 			return e
