@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { UNIT_ALPHA, waitForHomeDesks, waitForLiveListings } from "./design-lock";
+import { UNIT_ALPHA, waitForHomeDesks } from "./design-lock";
 
 const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
 const cid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
@@ -107,14 +107,10 @@ for (const width of [320, 768, 1440]) for (const surface of ["home", "asset"]) t
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
     await waitForHomeDesks(page);
-    await waitForLiveListings(page);
-    // Alpha is an older ask outside the initial virtual window. Find it through
-    // the same panel search a visitor uses before inspecting its media request.
-    await page.getByRole("searchbox", { name: "Search live listings", exact: true }).fill("Alpha");
-    const row = page.getByTestId("live-listings").getByTestId("market-listing-row");
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText("Alpha");
-    displayed = row.getByRole("img", { name: "Alpha", exact: true });
+    const cards = page.getByTestId("home-activity-grid").getByTestId("activity-card");
+    await expect(cards.first()).toBeVisible();
+    displayed = page.getByTestId("top-sold").getByRole("img", { name: "Alpha", exact: true });
+
   }
   await expect(displayed).toHaveAttribute("src", url);
   await displayed.scrollIntoViewIfNeeded();
@@ -201,8 +197,8 @@ for (const width of [320, 768, 1440]) test(`media visual QA captures home and as
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
   await waitForHomeDesks(page);
-  await waitForLiveListings(page);
-  await expect(page.getByTestId("market-listing-row").first().locator("img")).toHaveAttribute("loading", "lazy");
+  await expect(page.getByTestId("activity-card").first()).toBeVisible();
+  await expect(page.getByTestId("activity-card").first().locator("img")).toHaveAttribute("loading", "lazy");
   await noOverflow(page);
   await page.screenshot({ path: test.info().outputPath(`home-${width}.png`), fullPage: true, animations: "disabled" });
   await open(page);

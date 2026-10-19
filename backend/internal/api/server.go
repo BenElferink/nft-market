@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/{chain}/{unit}", s.wrap(s.asset, 6000))
 	mux.HandleFunc("GET /assets/{chain}/{unit}/owner", s.wrap(s.owner, 60))
 	mux.HandleFunc("GET /activity", s.wrap(s.activity, 6000))
+	mux.HandleFunc("GET /activity/page", s.wrap(s.activityPage, 6000))
 	mux.HandleFunc("GET /search", s.wrap(s.search, 120))
 	mux.HandleFunc("GET /sitemap/ranges", s.wrap(s.sitemapRanges, 30))
 	mux.HandleFunc("GET /sitemap/page", s.wrap(s.sitemapPage, 120))

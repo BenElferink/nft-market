@@ -1,66 +1,61 @@
 # Storefront design and interaction
 
-The storefront opens with compact market tables: top asset sales by price and
-collections by traded volume, using up to ten rows per selected time window.
-Artwork is a small identity cue; aligned prices, floor, volume and sales carry
-the hierarchy. One compact glass surface groups the One feed / Buy / Sell /
-Offer identity and heartbeat above a compact row of global totals and ranking
-controls. Totals replace a redundant Market heading; controls wrap below them
-when space is limited. The two ranking panels remain separate below the hero,
-with collections first/left and top sales second/right. Their document and mobile
-reading order matches their desktop order. Inner hero sections stay
-transparent so the shared glass surface supplies their background. Segment hit areas stay 44px
-high while their inset visual rails and selected surfaces are 36px and 32px,
-with 12px soft rectangular corners. The hero, ranking panels and activity panels
-share the common glass recipe: translucent white (60%) in light mode
-and charcoal violet (50%) in dark mode, with a light 4px backdrop blur so pointer
-and click responses remain visible beneath panels. Trading
-notices use the same blur while retaining their warning tint. Foreground content
+The homepage preserves the compact One feed / Buy / Sell / Offer identity and
+heartbeat in one glass hero. Its four global statistic pairs occupy evenly
+spaced columns on desktop and two columns on mobile. Global volume is explicitly
+24h, independent of the selected ranking window. Missing totals stay unknown;
+they never become zero or the size of a bounded catalog page. Inner hero sections
+stay transparent so the shared glass surface supplies their background.
+
+Below the hero, three areas appear in reading order: top-ten unique sold assets
+ranked by each asset's highest sale price, top-ten collections by timeframe
+volume, and historical market activity. The sold-assets carousel uses manual
+swipe, keyboard and previous/next navigation with a visible position and no
+autoplay. One 24h/7d/30d/90d selector controls both rankings; its chain filter also
+scopes activity. Rankings contain at most ten results after chain filtering,
+show fewer when necessary, and retain empty states without substituting catalog
+rows or manufactured metrics.
+
+The homepage and `/collections` share `TopCollectionsDesk`, a fixed volume
+leaderboard with no carousel/list toggle. Ranks 1-5 appear on the left and 6-10
+on the right from 768px; narrow screens read 1-10 in one column. Entries show
+artwork, collection title, timeframe volume, sales count, current floor and a
+relative-volume bar, and link to the collection. The catalog's leaderboard keeps
+its own chain/timeframe filter drawer and Clear action. Its loading skeleton
+uses the same responsive layout. The all-collections browser below retains its
+existing search, collection grid and filters. Ranked collection art uses the existing bounded
+mint-image lookups and media fallback.
+
+Market activity is an all-time, newest-first asset-card grid with two columns
+below 640px, three below 1024px and four above. It includes all eight event kinds
+with explicit colored labels, historical amounts, previous/new prices where
+applicable, venue and timestamp. Collection offers use collection identity and
+navigation. These records have no purchase actions and do not establish that a
+past listing is available. Normal page scrolling automatically loads the next
+cursor page; an accessible Load more button remains available. Initial and
+append errors offer Retry, and append failures preserve loaded history. Filter
+changes cancel stale requests. See [activity API](activity-api.md) for pagination,
+suppression, structured fields and deployment order. The activity drawer keeps
+its existing presentation.
+
+Hero, ranking cards and activity cards share the common glass recipe:
+translucent white (60%) in light mode and charcoal violet (50%) in dark mode,
+with a light 4px backdrop blur so pointer and click responses remain visible
+beneath panels. Trading notices retain their warning tint. Foreground content
 keeps full opacity; unsupported backdrop filters and reduced-transparency
-preferences use opaque semantic surfaces, preserving warning tint where needed.
-The same recipe serves catalog and personal panels, administration, menus and
-drawers. `--surface-glass-background` supplies the theme fill; `.glass`,
-`.glass-strong`, `.market-card`, `.surface-panel` and `.market-glass` remain
-compatible aliases. Header and footer keep their accepted shell paint.
-Nested quotes, traits and fee breakdowns use transparent or `.surface-inset`
-content rather than layering another backdrop blur.
-The heartbeat reports authoritative trading availability, including checking and
-offline, using the same release checks as transaction review. It never indicates
-readiness from decoration or wallet connection alone. Shared readiness context
-is isolated from home presentation so global availability checks do not depend
-on a home-only client chunk.
+preferences use opaque semantic surfaces. The same recipe serves catalog and
+personal panels, administration, menus and drawers. `--surface-glass-background`
+supplies the theme fill; `.glass`, `.glass-strong`, `.market-card`, `.surface-panel`
+and `.market-glass` remain compatible aliases. Header and footer keep their shell
+paint. Nested quotes, traits and fee breakdowns use transparent or
+`.surface-inset` content instead of layering another backdrop blur.
 
-Rankings share a chain and time selection. When ranked collections are absent,
-existing catalog rows appear under the neutral Collections heading without
-manufactured ranking metrics. If the compact home payload omits collections and
-the reported count is positive or unknown, the route reads one existing catalog
-page of ten collections. A declared zero count avoids that read; failures offer
-retry and catalog navigation. Missing global totals remain unknown, never zero
-or the size of a bounded catalog page. Global volume is explicitly labeled 24h
-independently of the selected ranking window. Only ranked collections participate
-in existing mint-art lookups; fallback art adds no provider fanout.
-
-Live listings and recent sales use the same compact panel presentation, query
-and filtering logic, small artwork and virtualized scrolling. Both default to
-All time so long-lived and undated active asks remain browseable. Their optional
-date window is shared with each other, independently of the ranking window.
-Chain selection remains shared across home. Undated rows sort after dated rows;
-explicit date filters exclude them and show an omitted count. Panels sit beside
-each other on desktop and stack on narrow screens. Shopping actions sit to the
-right of price; panels under 400px place price and actions together beneath
-identity without shrinking touch targets. Compact rows use an icon-only cart
-with an accessible add/remove name. Home listing, recent-sale and top-sale rows
-omit favorites. Both panels use the same viewport, bounded
-between 16rem and 24rem with a 50dvh preference, including empty/loading/error states. Listing actions retain the
-shared eligibility and cart components; completed sales link to their
-assets without a purchase action. Initial sales filtering uses a serialized server boundary for consistent
-hydration. Client-loaded and refreshed feeds use their own response time, so
-newer asks are not hidden behind an older server timestamp. New server sales
-props replace the mounted snapshot and cancel obsolete refreshes. Public feeds are currently bounded snapshots,
-not cursor-paginated global history: list every available matching row, state
-counts and end conditions truthfully, and never substitute top-price rankings
-for chronological sales. Market availability, chain eligibility, ownership and
-fee information remain explicit; decoration never indicates transaction readiness.
+The heartbeat reports authoritative trading availability, including checking
+and offline, using the same release checks as transaction review. It never
+indicates readiness from decoration or wallet connection alone. Shared readiness
+context is isolated from home presentation so global availability checks do not
+depend on a home-only client chunk. Segment hit areas remain at least 44px with
+12px soft rectangular corners.
 
 ## Shared visual language
 

@@ -30,11 +30,10 @@ async function contrast(page: Page, full = false) {
   expect(result.violations, "Accessibility violations require review; incomplete image-background checks remain manual").toEqual([]);
 }
 const frostedSurfaces = [
-  "trading-status", "home-market-hero", "home-top-sales",
-  "home-collections", "live-listings", "recent-sales",
+  "trading-status", "home-market-hero", "sale-card", "collection-row", "activity-card",
 ] as const;
 for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"] as const) {
-  test(`six frosted surfaces: ${width}x866 ${theme} retains readable foregrounds and native targets`, async ({ page, browserName }) => {
+  test(`homepage frosted surfaces: ${width}x866 ${theme} retains readable foregrounds and native targets`, async ({ page, browserName }) => {
     const errors: string[] = [];
     const consoleErrors: { text: string; url: string }[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -65,13 +64,12 @@ for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"
     // Exercise the actual production TradingStatus/Provider, with the local
     // public API fixture reporting unavailable trading.
     await expect(page.getByTestId("trading-status")).toContainText("trading is unavailable", { ignoreCase: true });
-    await expect(page.getByTestId("live-listings")).toHaveAttribute("aria-busy", "false");
-    await expect(page.getByTestId("recent-sales")).toHaveAttribute("aria-busy", "false");
+    await expect(page.getByTestId("activity-card").first()).toBeVisible();
     await expect(page.getByTestId("home-market")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(page.getByTestId("market-intro")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 
     async function paint(id: typeof frostedSurfaces[number]) {
-      return page.getByTestId(id).evaluate(element => {
+      return page.getByTestId(id).first().evaluate(element => {
         const style = getComputedStyle(element);
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
@@ -97,8 +95,8 @@ for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"
     }
     const surfaces = [];
     for (const id of frostedSurfaces) {
-      const surface = page.getByTestId(id);
-      await expect(surface).toHaveClass(/market-glass/);
+      const surface = page.getByTestId(id).first();
+      await expect(surface).toHaveClass(/glass/);
       const style = await paint(id);
       expect(style.alpha).toBeGreaterThan(0);
       expect(style.alpha).toBeLessThan(1);
@@ -110,38 +108,24 @@ for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"
       surfaces.push({ id, ...style });
     }
     const hero = page.getByTestId("home-market-hero");
-    for (const id of ["home-top-sales", "home-collections", "live-listings", "recent-sales"])
+    for (const id of ["top-sold", "collection-discovery", "home-activity-grid"])
       await expect(hero.getByTestId(id)).toHaveCount(0);
-    for (const control of await hero.getByRole("radio").all()) {
+    for (const control of await page.getByTestId("home-ranking-filters").getByRole("radio").all()) {
       const box = (await control.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.width).toBeGreaterThanOrEqual(44);
     }
-    for (const id of ["live-listings", "recent-sales"] as const) {
-      for (const name of [id === "live-listings" ? "Refresh live listings" : "Refresh recent sales", id === "live-listings" ? "Live listings filters" : "Recent sales filters"]) {
-        const box = (await page.getByTestId(id).getByRole("button", { name, exact: true }).boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(44);
-        expect(box.width).toBeGreaterThanOrEqual(44);
-      }
-    }
+    const venue = page.getByTestId("activity-venue");
+    const venueBox = (await venue.boundingBox())!;
+    expect(venueBox.height).toBeGreaterThanOrEqual(44);
     if (width === 1210 && theme === "light") {
       await expect(page.getByTestId("ambient-canvas")).toHaveAttribute("data-motion", "static");
-      const trigger = page.getByTestId("live-listings-filters-open");
-      await trigger.click();
-      const drawer = page.getByTestId("live-listings-filters-drawer");
-      await expect(drawer).toBeVisible();
-      await drawer.getByTestId("live-listings-venue").click();
+      await venue.click();
       await expect(page.getByRole("option", { name: "Aggro", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(drawer).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(drawer).toHaveCount(0);
-      await expect(trigger).toBeFocused();
-      const scroller = page.getByTestId("live-listings").getByRole("region", { name: "Live listings results" });
-      await scroller.hover();
-      await page.mouse.wheel(0, 600);
-      await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
-      await scroller.evaluate(element => { element.scrollTop = 0; });
+      await expect(venue).toBeFocused();
+      await page.getByTestId("activity-card").last().scrollIntoViewIfNeeded();
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
       await page.evaluate(() => window.scrollTo(0, 0));
     }
     await fits(page);
@@ -218,7 +202,7 @@ for (const width of [1210, 320, 390, 1440]) for (const theme of ["light", "dark"
         await test.info().attach("native-reduced-transparency", { body: JSON.stringify(fallback, null, 2), contentType: "application/json" });
       } finally { await session.detach(); }
     }
-    await test.info().attach("six-surface-glass-paint", { body: JSON.stringify({ width, theme, surfaces }, null, 2), contentType: "application/json" });
+    await test.info().attach("homepage-surface-glass-paint", { body: JSON.stringify({ width, theme, surfaces }, null, 2), contentType: "application/json" });
     await test.info().attach("browser-console-errors", { body: JSON.stringify(consoleErrors, null, 2), contentType: "application/json" });
     const unexpectedConsoleErrors = consoleErrors.filter(message => {
       try {

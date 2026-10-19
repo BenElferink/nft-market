@@ -1,0 +1,171 @@
+import { test, expect, type Page } from "@playwright/test";
+import { POLICY_HERO, collectionPath, prepareDesign, waitForHomeDesks } from "./design-lock";
+
+test.setTimeout(120_000);
+
+const apiURL = `http://127.0.0.1:${Number(process.env.PLAYWRIGHT_API_PORT ?? 43110)}`;
+async function open(page: Page) {
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("header")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  await waitForHomeDesks(page);
+}
+async function noOverflow(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+}
+async function manualPaging(page: Page) {
+  await page.addInitScript(() => {
+    class PassiveObserver {
+      observe() {} unobserve() {} disconnect() {} takeRecords() { return []; }
+      readonly root = null; readonly rootMargin = "0px"; readonly thresholds = [0];
+    }
+    window.IntersectionObserver = PassiveObserver;
+  });
+}
+
+test.beforeEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+  await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "history" } });
+});
+test.afterEach(async ({ request }) => {
+  await request.post(`${apiURL}/__fixture/failures`, { data: { paths: [] } });
+  await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "captured" } });
+});
+
+test("all event cards remain historical and manual pagination reaches beyond 200", async ({ page }) => {
+  await manualPaging(page);
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  const cards = host.getByTestId("activity-card");
+  await expect(cards).toHaveCount(36);
+  for (const label of ["Listed", "Sold", "Price updated", "Unlisted", "Offer placed", "Offer accepted", "Offer rejected", "Offer cancelled"]) {
+    await expect(host.getByTestId("activity-card-kind").filter({ hasText: new RegExp(`^${label}$`) }).first()).toBeVisible();
+  }
+  await expect(cards.nth(2)).toContainText("123.456789");
+  await expect(cards.nth(2)).toContainText("234.567891");
+  await expect(cards.nth(4)).toHaveAttribute("href", collectionPath(POLICY_HERO));
+  await expect(cards.nth(7).locator("img")).toBeVisible();
+  await expect(host.getByRole("button", { name: /^buy$|add to cart/i })).toHaveCount(0);
+  for (const count of [72, 108, 144, 180, 216, 245]) {
+    await host.getByTestId("activity-load-more").click();
+    await expect(cards).toHaveCount(count);
+  }
+  await expect(host).toContainText("You’ve reached the end of recorded activity.");
+  const ids = await cards.evaluateAll(elements => elements.map(element => element.getAttribute("data-event-id")));
+  // Names are unique even where timestamps tie, so continuation must neither skip nor repeat.
+  await expect(cards.filter({ hasText: "History asset 243" })).toHaveCount(1);
+  expect(ids.every(Boolean)).toBe(true);
+  expect(new Set(ids).size).toBe(245);
+});
+
+test("initial and append errors offer keyboard retry without losing loaded history", async ({ page }) => {
+  await manualPaging(page);
+  let initialFailure = true;
+  let appendFailure = true;
+  await page.route("**/activity/page?*", async route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if ((!cursor && initialFailure) || (cursor && appendFailure)) {
+      await route.fulfill({ status: 503, json: { error: "Fixture outage" } });
+    } else await route.continue();
+  });
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host.getByRole("alert")).toContainText("Activity could not be loaded");
+  initialFailure = false;
+  await host.getByRole("button", { name: "Retry", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await host.getByTestId("activity-load-more").click();
+  await expect(host.getByRole("alert")).toContainText("More activity could not be loaded");
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  appendFailure = false;
+  await host.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+});
+
+test("venue and shared chain changes reset activity while timeframe only changes rankings", async ({ page }) => {
+  await manualPaging(page);
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await host.getByTestId("activity-load-more").click();
+  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+  await page.getByTestId("home-ranking-timeframe").getByRole("radio", { name: "7d" }).click();
+  await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
+  await expect(page.getByTestId("collection-discovery")).toContainText("last 7 days");
+  await expect(host.getByTestId("activity-card")).toHaveCount(72);
+  await host.getByTestId("activity-venue").click();
+  await page.getByRole("option", { name: "JPG Store", exact: true }).click();
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await expect(host.getByTestId("venue-badge").filter({ hasNotText: "JPG Store" })).toHaveCount(0);
+  await page.getByTestId("home-chain-filter-cardano").click();
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await expect(host.getByTestId("activity-card").first()).toContainText("History asset 1");
+});
+
+test("automatic page loading follows normal page scroll", async ({ page }) => {
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+  await host.getByTestId("activity-load-more").scrollIntoViewIfNeeded();
+  await expect.poll(() => host.getByTestId("activity-card").count()).toBeGreaterThan(36);
+});
+
+test("loading activity exposes skeletons until the initial page arrives", async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/activity/page?*", async route => { await ready; await route.continue(); });
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host.getByRole("status", { name: "Loading activity", exact: true })).toBeVisible();
+  await expect(host.getByTestId("activity-card")).toHaveCount(0);
+  release();
+  await expect(host.getByTestId("activity-card")).toHaveCount(36);
+});
+
+test("empty activity does not imply an API outage", async ({ page, request }) => {
+  await request.post(`${apiURL}/__fixture/activity`, { data: { mode: "empty" } });
+  await open(page);
+  const host = page.getByTestId("home-activity-grid");
+  await expect(host).toContainText(/no recorded|no activity/i);
+  await expect(host.getByRole("alert")).toHaveCount(0);
+  await expect(host.getByTestId("activity-card")).toHaveCount(0);
+});
+
+for (const [width, columns] of [[320, 2], [639, 2], [640, 3], [1023, 3], [1024, 4], [1440, 4]]) {
+  for (const theme of ["light", "dark"] as const) test(`homepage ${theme} at ${width}px has ${columns} activity columns and manual carousel`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await prepareDesign(page, theme);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await open(page);
+    const host = page.getByTestId("home-activity-grid");
+    const cards = host.getByTestId("activity-card");
+    await expect(cards).toHaveCount(36);
+    const boxes = await cards.evaluateAll(elements => elements.slice(0, 4).map(element => ({ top: element.getBoundingClientRect().top, left: element.getBoundingClientRect().left })));
+    expect(boxes.filter(box => Math.abs(box.top - boxes[0].top) < 2)).toHaveLength(columns);
+    await noOverflow(page);
+    const carousel = page.getByTestId("top-sold-carousel");
+    await expect(page.getByTestId("top-sold").getByRole("radio", { name: "List" })).toHaveCount(0);
+    for (const control of await page.getByTestId("top-sold").getByRole("button", { name: /previous|next/i }).all()) {
+      const box = (await control.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    await carousel.focus();
+    const before = await carousel.evaluate(element => element.scrollLeft);
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => carousel.evaluate(element => element.scrollLeft)).toBeGreaterThan(before);
+    await expect(page.getByTestId("top-sold-position")).toContainText("of 10");
+    await carousel.evaluate(element => element.scrollTo({ left: element.scrollWidth, behavior: "instant" }));
+    await expect(page.getByTestId("top-sold").getByRole("button", { name: /next/i })).toBeDisabled();
+    if (width === 320 || width === 1440) {
+      await carousel.evaluate(element => { element.scrollTo({ left: 0, behavior: "instant" }); element.blur(); });
+      await expect(page.getByTestId("top-sold-position")).toHaveText(/^1–/);
+      await page.setViewportSize({ width, height: 1800 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: test.info().outputPath(`homepage-overview-${theme}-${width}.png`), animations: "disabled" });
+    }
+    await page.screenshot({ path: test.info().outputPath(`homepage-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+    expect(errors).toEqual([]);
+  });
+}

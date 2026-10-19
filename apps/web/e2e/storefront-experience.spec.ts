@@ -990,10 +990,11 @@ for (const theme of ["light", "dark"] as const) {
     await glass(page.getByTestId("wallet-menu"), theme, 12);
     await page.keyboard.press("Escape");
     await expect(walletTrigger).toBeFocused();
-    const filtersTrigger = page.getByTestId("live-listings-filters-open");
+    await open(page, collection);
+    const filtersTrigger = page.getByTestId("asset-filters-open");
     await filtersTrigger.click();
-    const filters = await drawerGlass(page, "live-listings-filters-drawer", theme);
-    const venue = filters.getByTestId("live-listings-venue");
+    const filters = await drawerGlass(page, "asset-filters-drawer", theme);
+    const venue = filters.getByTestId("venue-filter");
     await venue.click();
     await glass(page.getByRole("listbox"), theme, 12);
     await page.keyboard.press("Escape");
@@ -1090,7 +1091,7 @@ test.describe("ordinary pointer ambience recording", () => {
       const header = page.locator("header");
       for (const [trigger, id] of [
         [header.getByRole("button", { name: "Menu", exact: true }), "site-menu"],
-        [page.getByTestId("live-listings-filters-open"), "live-listings-filters-drawer"],
+        [header.getByTestId("activity-toggle"), "activity-drawer"],
         [header.getByRole("button", { name: /^Cart/ }), "cart-drawer"],
       ] as const) {
         await trigger.click();
@@ -1098,10 +1099,7 @@ test.describe("ordinary pointer ambience recording", () => {
         await expect(panel).toBeVisible();
         await moveAcross(panel);
         if (id === "site-menu") await panel.getByRole("radio", { name: theme === "light" ? "Light" : "Dark", exact: true }).click();
-        if (id === "live-listings-filters-drawer") {
-          await panel.getByTestId("live-listings-venue").click();
-          await page.keyboard.press("Escape");
-        }
+
         await page.screenshot({ path: test.info().outputPath(`pointer-${id}-${theme}.png`), animations: "disabled" });
         await panel.getByRole("button", { name: "Close drawer", exact: true }).click();
         await expect(panel).toBeHidden();

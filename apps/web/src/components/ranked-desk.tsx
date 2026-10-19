@@ -5,7 +5,7 @@ import type { ChainId } from "@aggro/types";
 import {
   useFeedChainFilter,
   useFeedRange,
-  useFeedRangeClear,
+  HomeRankingFilters,
   type FeedRange,
 } from "@/components/home-feed-filters";
 import { ChainFilter, ChainFilterScope } from "@/components/chain-filter";
@@ -80,6 +80,8 @@ export function RankedDesk<T>({
   carouselTestId,
   viewTestId,
   carouselStepLabels,
+  presentation,
+  homepage = false,
 }: {
   testId: string;
   title: string;
@@ -88,8 +90,7 @@ export function RankedDesk<T>({
   defaultView: RankedViewMode;
   filterItem: (item: T, chain?: ChainId) => boolean;
   getKey: (item: T) => string;
-  renderCarousel: (item: T, index: number, ctx: { showChain: boolean }) => ReactNode;
-  renderListRow: (item: T, index: number, ctx: { showChain: boolean }) => ReactNode;
+  renderListRow: (item: T, index: number, ctx: { showChain: boolean; firstItem: T }) => ReactNode;
   emptyMessage: string;
   filterTestIdPrefix: string;
   headerExtra?: ReactNode;
@@ -97,15 +98,21 @@ export function RankedDesk<T>({
   carouselTestId?: string;
   viewTestId?: string;
   carouselStepLabels?: { prev: string; next: string };
-}) {
-  const [view, setView] = useState<RankedViewMode>(defaultView);
+  homepage?: boolean;
+} & (
+  | { presentation: "collections"; renderCarousel?: never }
+  | { presentation?: "sales"; renderCarousel: (item: T, index: number, ctx: { showChain: boolean }) => ReactNode }
+)) {
+  const [pickedView, setView] = useState<RankedViewMode>(defaultView);
+  const view = presentation ? (presentation === "sales" ? "carousel" : "list") : pickedView;
   const [range, setRange] = useFeedRange();
   const [chain, setChain] = useFeedChainFilter();
-  const clearShared = useFeedRangeClear();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
-  const items = (windows[range] ?? []).filter((item) => filterItem(item, chain));
+  const filteredItems = (windows[range] ?? []).filter((item) => filterItem(item, chain));
+  const items = presentation ? filteredItems.slice(0, 10) : filteredItems;
+  const [position, setPosition] = useState({ first: 1, last: 2, atStart: true, atEnd: false });
   const activeFilters = [chain !== undefined, range !== 1].filter(Boolean).length;
   const showChain = !chain;
   const resolvedCarouselTestId = carouselTestId ?? `${testId}-carousel`;
@@ -116,10 +123,42 @@ export function RankedDesk<T>({
     if (view !== "carousel") return;
     const el = scroller.current;
     if (el && typeof el.scrollTo === "function") el.scrollTo({ left: 0 });
-  }, [range, view]);
+  }, [chain, range, view]);
 
   useEffect(() => {
-    if (view !== "carousel" || items.length < 3 || paused) return;
+    if (presentation !== "sales" || view !== "carousel") return;
+    const el = scroller.current;
+    if (!el) return;
+    const update = () => {
+      const children = Array.from(el.children) as HTMLElement[];
+      const bounds = el.getBoundingClientRect();
+      const visible = children.flatMap((child, index) => {
+        const card = child.getBoundingClientRect();
+        return card.right > bounds.left + 8 && card.left < bounds.right - 8 ? [index + 1] : [];
+      });
+      const next = {
+        first: visible[0] ?? 1,
+        last: visible.at(-1) ?? Math.min(2, items.length),
+        atStart: el.scrollLeft <= 8,
+        atEnd: el.scrollLeft + el.clientWidth >= el.scrollWidth - 8,
+      };
+      setPosition((current) => current.first === next.first && current.last === next.last && current.atStart === next.atStart && current.atEnd === next.atEnd ? current : next);
+    };
+    const frame = window.requestAnimationFrame(update);
+    el.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    observer?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [chain, presentation, items.length, range, view]);
+
+  useEffect(() => {
+    if (presentation || view !== "carousel" || items.length < 3 || paused) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const timer = window.setInterval(() => {
       const el = scroller.current;
@@ -132,12 +171,12 @@ export function RankedDesk<T>({
       });
     }, ROTATE_MS);
     return () => window.clearInterval(timer);
-  }, [items.length, paused, range, view]);
+  }, [presentation, items.length, paused, range, view]);
 
   const step = (dir: -1 | 1) => {
     const el = scroller.current;
     if (!el || typeof el.scrollBy !== "function") return;
-    el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: "smooth" });
+    el.scrollBy({ left: dir * el.clientWidth * 0.85, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
 
   return (
@@ -150,58 +189,68 @@ export function RankedDesk<T>({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {headerExtra}
-          <ViewModeToggle
+          {homepage && presentation === "sales" ? <HomeRankingFilters /> : null}
+          {!presentation ? <ViewModeToggle
             value={view}
             onChange={setView}
             testId={viewTestId ?? `${filterTestIdPrefix}-view`}
-          />
-          <FilterButton
+          /> : null}
+          {!homepage ? <FilterButton
             onClick={() => setFiltersOpen(true)}
             activeCount={activeFilters}
             testId={`${filterTestIdPrefix}-filters-open`}
-          />
+          /> : null}
         </div>
       </div>
 
-      <FilterDrawer
+      {!homepage ? <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
         testId={`${filterTestIdPrefix}-filters-drawer`}
         clearDisabled={activeFilters === 0}
         onClear={() => {
-          clearShared();
+          setChain(undefined);
+          setRange(1);
           setView(defaultView);
         }}
       >
         <ChainFilter value={chain} onChange={setChain} stacked />
         <TimeRangeFilter value={range} onChange={setRange} />
-      </FilterDrawer>
+      </FilterDrawer> : null}
 
       {items.length === 0 ? (
         <p className="text-sm text-muted">{emptyMessage}</p>
       ) : view === "carousel" ? (
         <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
-          <div ref={scroller} data-testid={resolvedCarouselTestId} className="sale-carousel">
+          <div ref={scroller} data-testid={resolvedCarouselTestId} className="sale-carousel" role={presentation ? "region" : undefined} aria-label={presentation ? "Top sold assets carousel" : undefined} aria-roledescription={presentation ? "carousel" : undefined} tabIndex={presentation ? 0 : undefined} onKeyDown={presentation ? (event) => {
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              step(event.key === "ArrowLeft" ? -1 : 1);
+            }
+          } : undefined}>
             {items.map((item, index) => (
               <div key={getKey(item)} className="sale-carousel-item">
-                {renderCarousel(item, index, { showChain })}
+                {renderCarousel?.(item, index, { showChain })}
               </div>
             ))}
           </div>
-          {items.length > 3 ? (
-            <div className="mt-3 flex justify-end gap-2">
+          {presentation || items.length > 3 ? (
+            <div className="mt-3 flex items-center justify-end gap-2">
+              {presentation ? <span className="mr-auto text-xs tabular text-muted" aria-live="polite" data-testid="top-sold-position">{position.first}–{Math.min(position.last, items.length)} of {items.length}</span> : null}
               <button
                 type="button"
-                className="btn-ghost h-9 w-9 rounded-full p-0 text-lg"
+                className={`btn-ghost ${presentation ? "h-11 w-11" : "h-9 w-9"} rounded-full p-0 text-lg`}
                 aria-label={stepLabels.prev}
+                disabled={presentation ? position.atStart : undefined}
                 onClick={() => step(-1)}
               >
                 ‹
               </button>
               <button
                 type="button"
-                className="btn-ghost h-9 w-9 rounded-full p-0 text-lg"
+                className={`btn-ghost ${presentation ? "h-11 w-11" : "h-9 w-9"} rounded-full p-0 text-lg`}
                 aria-label={stepLabels.next}
+                disabled={presentation ? position.atEnd || items.length < 2 : undefined}
                 onClick={() => step(1)}
               >
                 ›
@@ -212,10 +261,10 @@ export function RankedDesk<T>({
       ) : (
         <ol
           data-testid={resolvedListTestId}
-          className="market-list divide-y divide-border"
+          className={presentation === "collections" ? "collection-leaderboard" : "market-list divide-y divide-border"}
         >
           {items.map((item, index) => (
-            <li key={getKey(item)}>{renderListRow(item, index, { showChain })}</li>
+            <li key={getKey(item)}>{renderListRow(item, index, { showChain, firstItem: items[0] })}</li>
           ))}
         </ol>
       )}

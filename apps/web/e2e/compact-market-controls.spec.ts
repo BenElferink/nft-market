@@ -1,37 +1,33 @@
 import { test, expect } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
-import { collectionPath, POLICY_HERO, prepareDesign, waitForLiveListings } from "./design-lock";
+import { collectionPath, POLICY_HERO, prepareDesign, waitForHomeDesks } from "./design-lock";
 
 for (const width of [320, 390, 432, 433, 768, 1023, 1024, 1121, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`compact shopping and menu: ${width}px ${theme}`, async ({ page }) => {
+    test(`historical asset cards and menu: ${width}px ${theme}`, async ({ page }) => {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await prepareDesign(page, theme);
       await page.setViewportSize({ width, height: 865 });
       await page.goto("/", { waitUntil: "domcontentloaded" });
       await page.locator("header[data-ready=true]").waitFor();
-      await waitForLiveListings(page);
-      const listings = page.getByTestId("live-listings");
-      const row = listings.getByTestId("market-listing-row").filter({ has: page.getByRole("link", { name: "Buy", exact: true }) }).first();
-      await expect(row).toBeVisible();
-      for (const id of ["live-listings", "recent-sales", "home-top-sales"])
-        await expect(page.getByTestId(id).getByRole("button", { name: /favorites/i })).toHaveCount(0);
-      const cart = row.getByRole("button", { name: "Add to cart", exact: true });
-      await expect(cart).toHaveText("");
-      await expect(cart.locator("svg")).toHaveCount(1);
-      const buy = row.getByRole("link", { name: "Buy", exact: true });
-      const price = row.locator("p.tabular");
-      const [cartBox, buyBox, priceBox] = await Promise.all([cart.boundingBox(), buy.boundingBox(), price.boundingBox()]);
-      expect(cartBox!.width).toBeGreaterThanOrEqual(44);
-      expect(cartBox!.height).toBeGreaterThanOrEqual(44);
-      expect(buyBox!.x).toBeGreaterThanOrEqual(priceBox!.x + priceBox!.width);
-      expect(Math.abs((buyBox!.y + buyBox!.height / 2) - (priceBox!.y + priceBox!.height / 2))).toBeLessThan(14);
+      await waitForHomeDesks(page);
+      const activity = page.getByTestId("home-activity-grid");
+      const card = activity.getByTestId("activity-card").first();
+      await expect(card).toBeVisible();
+      await expect(card.getByTestId("activity-card-kind")).toBeVisible();
+      await expect(card.getByTestId("venue-badge")).toBeVisible();
+      for (const id of ["top-sold", "collection-discovery", "home-activity-grid"])
+        await expect(page.getByTestId(id).getByRole("button", { name: /favorites|add to cart|^buy$/i })).toHaveCount(0);
+      const box = (await card.boundingBox())!;
+      const badge = (await card.getByTestId("activity-card-kind").boundingBox())!;
+      expect(badge.x).toBeGreaterThanOrEqual(box.x);
+      expect(badge.x + badge.width).toBeLessThanOrEqual(box.x + box.width);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       if ([320, 1121].includes(width)) {
         const directory = process.env.QA_EVIDENCE_DIR ?? "test-results/compact-market-controls";
         await mkdir(directory, { recursive: true });
-        await listings.screenshot({ path: `${directory}/feed-${width}-${theme}.png` });
+        await card.screenshot({ path: `${directory}/activity-${width}-${theme}.png` });
       }
       // The same desktop and drawer destinations share their underline recipe.
       await page.getByRole("button", { name: "Menu", exact: true }).click();

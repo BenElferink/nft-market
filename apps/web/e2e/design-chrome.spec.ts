@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import {
   semanticColors,
+  POLICY_HERO,
+  collectionPath,
   openDesign,
   waitForHomeDesks,
   waitForLiveListings,
@@ -70,7 +72,7 @@ test.describe("chrome geometry", () => {
   test("connected chain keeps the shared purple connect, theme, and cart accents", async ({
     page,
   }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_HERO));
     const colors = await semanticColors(page);
     await page
       .locator(".brand-orbs")
@@ -86,9 +88,8 @@ test.describe("chrome geometry", () => {
       cardano,
     );
     await waitForLiveListings(page);
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
     await page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart")
       .click();
@@ -102,12 +103,11 @@ test.describe("chrome geometry", () => {
   });
 
   test("listing Buy is accent and add-to-cart is ghost", async ({ page }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_HERO));
     const colors = await semanticColors(page);
     await waitForLiveListings(page);
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
-    const card = page.getByTestId("market-listing-row").filter({ hasText: "Alpha" });
-    await expect(card.getByRole("link", { name: "Buy" })).toHaveCSS(
+    const card = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
+    await expect(card.getByRole("button", { name: "Buy" })).toHaveCSS(
       "background-image",
       "none",
     );
@@ -124,19 +124,18 @@ test.describe("chrome geometry", () => {
   test("adding to cart paints a 10px accent count and a top toast", async ({
     page,
   }) => {
-    await openDesign(page, "/");
+    await openDesign(page, collectionPath(POLICY_HERO));
     const colors = await semanticColors(page);
     await waitForLiveListings(page);
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
     const add = page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart");
     await expect(add).toBeEnabled();
     await add.click();
     await expect(page.getByTestId("toast")).toBeVisible();
     const remove = page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart");
     await expect(remove).toHaveClass(/btn-ghost-invert/);
@@ -160,18 +159,17 @@ test.describe("chrome geometry", () => {
   test("shared ranking ranges support keyboard selection on both compact desks", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const market = page.getByTestId("home-market");
+    const market = page.getByTestId("home-ranking-timeframe");
     await market.getByRole("radio", { name: "24h", exact: true }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(market.getByRole("radio", { name: "7d", exact: true })).toBeChecked();
-    await expect(market.getByRole("list", { name: "7d collection rankings" })).toBeVisible();
-    await expect(market.getByRole("list", { name: "7d top sales" })).toBeVisible();
+    await expect(page.getByTestId("collection-discovery")).toContainText("last 7 days");
+    await expect(page.getByTestId("top-sold")).toContainText("last 7 days");
   });
 
-  test("catalog collection ranks stay muted in list view", async ({ page }) => {
+  test("catalog leaderboard ranks stay muted", async ({ page }) => {
     await openDesign(page, "/collections");
     const colors = await semanticColors(page);
-    await page.getByTestId("top-collections").getByRole("radio", { name: "List", exact: true }).click();
     const rank = page.getByTestId("collection-row").first().locator("span").first();
     await expect(rank).toHaveCSS("color", colors.muted);
   });
@@ -179,17 +177,17 @@ test.describe("chrome geometry", () => {
   test("ranking rows retain canonical keyboard navigation and compact artwork", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const list = page.getByTestId("home-collections").getByRole("list");
+    const list = page.getByTestId("home-collections-list");
     await expect(list).toBeVisible();
     await expect(list).not.toHaveClass(/glass|market-card/);
-    const rows = list.getByTestId("home-collection-link");
+    const rows = list.getByTestId("collection-row");
     await expect(rows.first()).toHaveAttribute("href", /\/collections\/cardano\/[a-f0-9]{56}$/);
     await rows.nth(1).focus();
     await expect(rows.nth(1)).toBeFocused();
     const art = rows.nth(1).getByRole("img");
     const box = (await art.boundingBox())!;
-    expect(box.width).toBeLessThanOrEqual(40);
-    expect(box.height).toBeLessThanOrEqual(40);
+    expect(box.width).toBeLessThanOrEqual(48);
+    expect(box.height).toBeLessThanOrEqual(48);
     const href = await rows.nth(1).getAttribute("href");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${href}$`));
@@ -198,7 +196,7 @@ test.describe("chrome geometry", () => {
   test("inline market controls identify their chain", async ({ page }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    const chip = page.getByTestId("home-market").getByTestId("chain-filter-cardano");
+    const chip = page.getByTestId("home-market").getByTestId("home-chain-filter-cardano");
     await expect(chip).toBeVisible();
     await expect(chip).toHaveText("Cardano");
   });
@@ -240,7 +238,7 @@ test.describe("chrome geometry", () => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
     const market = page.getByTestId("home-market");
-    await expect(market.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/collections");
+    await expect(market.getByTestId("collection-discovery").getByRole("link", { name: "All", exact: true })).toHaveAttribute("href", "/collections");
     await expect(page.locator("main").getByTestId("activity-toggle")).toHaveCount(0);
     await expect(page.locator("header").getByTestId("activity-toggle")).toBeVisible();
   });
@@ -248,10 +246,9 @@ test.describe("chrome geometry", () => {
   test("light theme paints primary with the semantic accent", async ({
     page,
   }) => {
-    await openDesign(page, "/", "light");
+    await openDesign(page, collectionPath(POLICY_HERO), "light");
     const colors = await semanticColors(page);
     await waitForLiveListings(page);
-    await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
     await expect(page.locator(".btn-primary").first()).toHaveCSS(
       "background-image",
       "none",
@@ -260,7 +257,7 @@ test.describe("chrome geometry", () => {
       "color",
       colors.accentInk,
     );
-    await expect(page.getByTestId("market-listing-row").filter({ hasText: "Alpha" }).getByRole("link", { name: "Buy", exact: true })).toHaveCSS("color", colors.accentInk);
+    await expect(page.getByTestId("listing-card").filter({ hasText: "Alpha" }).getByRole("button", { name: "Buy", exact: true })).toHaveCSS("color", colors.accentInk);
     await expect(page.getByRole("contentinfo").getByTestId("pro-tag")).toHaveCSS(
       "color",
       colors.accent,
@@ -279,11 +276,11 @@ test.describe("chrome geometry", () => {
   }) => {
     await openDesign(page, "/");
     await waitForHomeDesks(page);
-    await expect(page.getByTestId("chain-filter-all")).toHaveAttribute(
+    await expect(page.getByTestId("home-chain-filter-all")).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
+    await expect(page.getByTestId("home-chain-filter-midnight")).toBeDisabled();
   });
 
   test("main column is 80rem and the wordmark is 17px", async ({ page }) => {

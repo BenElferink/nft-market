@@ -176,6 +176,34 @@ func (s *Server) activity(r *http.Request) (any, error) {
 	}
 	return s.DB.Activity(r.Context(), p, u)
 }
+func (s *Server) activityPage(r *http.Request) (any, error) {
+	q := r.URL.Query()
+	for _, key := range []string{"chain", "venue", "cursor", "limit"} {
+		if len(q[key]) > 1 {
+			return nil, invalid("Activity filters must have one value.")
+		}
+	}
+	o := store.ActivityPageOptions{Chain: q.Get("chain"), Venue: q.Get("venue"), Cursor: q.Get("cursor"), Limit: 36}
+	if o.Chain != "" && o.Chain != "cardano" && o.Chain != "midnight" {
+		return nil, invalid("Invalid activity chain.")
+	}
+	switch o.Venue {
+	case "", "aggro", "jpg-v2", "jpg-v3", "wayup", "flipr", "jamonbread", "crashr", "tokhun", "cnftio", "genesishouse", "tokenriot":
+	default:
+		return nil, invalid("Invalid activity venue.")
+	}
+	if q.Has("limit") {
+		limit, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			return nil, invalid("Activity page limit must be between 1 and 100.")
+		}
+		o.Limit = limit
+	}
+	if store.ValidateActivityCursor(o) != nil {
+		return nil, invalid("Invalid activity cursor.")
+	}
+	return s.DB.ActivityPage(r.Context(), o)
+}
 func (s *Server) search(r *http.Request) (any, error) {
 	if s.searches.Add(1) > 2 {
 		s.searches.Add(-1)

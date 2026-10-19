@@ -102,19 +102,23 @@ function SaleListRow({
 export function TopSoldDesk({
   windows,
   defaultView = "carousel",
+  homepage = false,
 }: {
   windows: Record<FeedRange, Sale[]>;
   defaultView?: RankedViewMode;
+  homepage?: boolean;
 }) {
   return (
     <RankedDesk
       testId="top-sold"
-      title="Top sold"
+      title={homepage ? "Top 10 sold assets" : "Top sold"}
       describeRange={(range) =>
         `Top 10 unique sales by price in ${rangePhrase(range)}.`
       }
       windows={windows}
       defaultView={defaultView}
+      presentation={homepage ? "sales" : undefined}
+      homepage={homepage}
       filterItem={(sale, chain) => matchesChain(sale.chain, chain)}
       getKey={(sale) => sale.id}
       emptyMessage="No sales in this range."

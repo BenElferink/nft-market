@@ -145,3 +145,25 @@ test("QA forwarding rejects host overrides and never follows upstream redirects"
     await Promise.all([api, upstream, trap].map(server => new Promise(resolve => server.close(resolve))));
   }
 });
+
+
+test("QA activity pages preserve cursor shape for empty and outage scenarios", async () => {
+  const upstream = http.createServer((_req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ items: [{ id: "history-event" }], nextCursor: "next-page" }));
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  const api = await createQAAPI({ port: 0, sourceURL: `http://127.0.0.1:${upstream.address().port}` });
+  const origin = `http://127.0.0.1:${api.address().port}`;
+  const scenario = data => fetch(`${origin}/__qa/scenario`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data }) });
+  try {
+    assert.deepEqual(await (await fetch(`${origin}/activity/page?limit=36`)).json(), { items: [{ id: "history-event" }], nextCursor: "next-page" });
+    await scenario("empty");
+    assert.deepEqual(await (await fetch(`${origin}/activity/page?limit=36`)).json(), { items: [], nextCursor: null });
+    await scenario("error");
+    assert.equal((await fetch(`${origin}/activity/page?limit=36`)).status, 503);
+  } finally {
+    for (const server of [api, upstream]) server.closeAllConnections();
+    await Promise.all([api, upstream].map(server => new Promise(resolve => server.close(resolve))));
+  }
+});

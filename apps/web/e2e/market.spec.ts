@@ -54,44 +54,39 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("aggregated home ranks collections and retains multi-venue listings", async ({ page }) => {
+test("aggregated home shows ranked artwork and historical activity", async ({ page }) => {
   await openMarket(page, "/");
   await waitForHomeDesks(page);
-  await waitForLiveListings(page);
   const market = page.getByTestId("home-market");
   await expect(page.getByTestId("market-intro").getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(market.getByRole("heading", { name: "Top sales", level: 2 })).toBeVisible();
   await expect(page.locator("header").getByTestId("pro-tag")).toBeVisible();
   await expect(page).toHaveTitle(/one feed/i);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /From every venue on Cardano/);
-  const card = page.getByTestId("market-listing-row").first();
-  await expect(card).toContainText("Relic #4");
-  await expect(card.getByRole("img")).toBeVisible();
-  await expect(card.getByTestId("venue-badge")).toBeVisible();
-  await expect(market.getByRole("heading", { name: "Top collections" })).toBeVisible();
-  await expect(market.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/collections");
-  const range = market.getByRole("radiogroup", { name: "Market ranking range" });
+  await expect(market.getByRole("heading", { name: "Top 10 sold assets" })).toBeVisible();
+  await expect(page.getByTestId("top-sold-carousel")).toBeVisible();
+  await expect(page.getByTestId("top-sold").getByText("Delta")).toBeVisible();
+  const range = page.getByTestId("home-ranking-timeframe");
   await expect(range.getByRole("radio", { name: "24h", exact: true })).toBeChecked();
   await range.getByRole("radio", { name: "7d", exact: true }).click();
-  await expect(range.getByRole("radio", { name: "7d", exact: true })).toBeChecked();
-  await expect(market.getByRole("list", { name: "7d collection rankings" })).toBeVisible();
-  await expect(market.getByText("7d by volume", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("chain-filter-all")).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("chain-filter-midnight")).toBeDisabled();
-  await expect(market.getByTestId("home-collections").getByTestId("home-collection-link").first()).toHaveAttribute("href", /\/collections\/cardano\/[a-f0-9]{56}$/);
-  await expect(page.getByRole("heading", { name: "Live listings" })).toBeVisible();
-  await expect(page.getByLabel("Search live listings", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Search recent sales", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("top-sold").getByText("Charlie")).toBeVisible();
+  await expect(page.getByTestId("collection-discovery")).toContainText(/last 7 days/i);
+  await expect(page.getByTestId("home-collections-list")).toBeVisible();
+  await expect(page.getByTestId("collection-discovery").getByTestId("collection-row").first()).toHaveAttribute("href", /\/collections\/cardano\/[a-f0-9]{56}$/);
+  await expect(page.getByTestId("home-chain-filter-all")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("home-chain-filter-midnight")).toBeDisabled();
+  await expect(page.getByTestId("home-activity-grid").getByTestId("activity-card").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live listings" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Recent sales" })).toHaveCount(0);
+  await expect(page.getByTestId("home-activity-grid").getByRole("button", { name: "Buy", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("global-search")).toBeVisible();
 });
 
 test("listing opens on the asset route", async ({ page }) => {
-  await openMarket(page, "/");
+  await openMarket(page, collectionPath(POLICY_HERO));
   await waitForLiveListings(page);
-  await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
-  const alpha = page.getByTestId("market-listing-row").filter({ hasText: "Alpha" });
-  await expect(alpha.getByRole("link", { name: "Buy" })).toBeVisible();
-  await alpha.getByRole("link", { name: "Buy" }).click();
+  const alpha = page.getByTestId("listing-card").filter({ hasText: "Alpha" });
+  await expect(alpha.getByRole("link", { name: "Alpha", exact: true })).toBeVisible();
+  await alpha.getByRole("link", { name: "Alpha", exact: true }).click();
   await expect(page).toHaveURL(/\/asset\//);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByTestId("asset-media")).toBeVisible();
@@ -488,11 +483,10 @@ test("cart opens as a drawer from the header", async ({ page }) => {
 });
 
 test("cart listings survive a refresh", async ({ page }) => {
-  await openMarket(page, "/");
+  await openMarket(page, collectionPath(POLICY_HERO));
   await waitForLiveListings(page);
-  await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
   const add = page
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByTestId("add-to-cart");
   await expect(add).toBeEnabled();
@@ -501,13 +495,12 @@ test("cart listings survive a refresh", async ({ page }) => {
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
   await page.reload();
-  await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
   await expect(
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
   await expect(
     page
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart"),
   ).toHaveAccessibleName("Remove from cart");
@@ -521,11 +514,10 @@ test("cart listings survive a refresh", async ({ page }) => {
 });
 
 test("cart listings are shared across tabs", async ({ page, context }) => {
-  await openMarket(page, "/");
+  await openMarket(page, collectionPath(POLICY_HERO));
   await waitForLiveListings(page);
-  await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
   const add = page
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByTestId("add-to-cart");
   await expect(add).toBeEnabled();
@@ -534,19 +526,18 @@ test("cart listings are shared across tabs", async ({ page, context }) => {
     page.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
   const other = await context.newPage();
-  await openMarket(other, "/");
-  await other.getByLabel("Search live listings", { exact: true }).fill("Alpha");
+  await openMarket(other, collectionPath(POLICY_HERO));
   await expect(
     other.locator("header").getByRole("button", { name: /cart, 1 items/i }),
   ).toBeVisible();
   await expect(
     other
-      .getByTestId("market-listing-row")
+      .getByTestId("listing-card")
       .filter({ hasText: "Alpha" })
       .getByTestId("add-to-cart"),
   ).toHaveAccessibleName("Remove from cart");
   await other
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByTestId("add-to-cart")
     .click();
@@ -633,11 +624,10 @@ test("truncated addresses open a public wallet page", async ({ page }) => {
 });
 
 test("cart breakdown includes collection royalties", async ({ page }) => {
-  await openMarket(page, "/");
+  await openMarket(page, collectionPath(POLICY_HERO));
   await waitForLiveListings(page);
-  await page.getByLabel("Search live listings", { exact: true }).fill("Alpha");
   await page
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByRole("button", { name: /add to cart/i })
     .click();
@@ -650,7 +640,7 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
   await expect(page.getByTestId("toast-dismiss").first()).toBeVisible();
   await expect(page.getByTestId("cart-drawer")).toHaveCount(0);
   await page
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByRole("button", { name: /remove from cart/i })
     .click();
@@ -659,7 +649,7 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
   ).toBeVisible();
   await expect(page.getByTestId("cart-drawer")).toHaveCount(0);
   await page
-    .getByTestId("market-listing-row")
+    .getByTestId("listing-card")
     .filter({ hasText: "Alpha" })
     .getByRole("button", { name: /add to cart/i })
     .click();

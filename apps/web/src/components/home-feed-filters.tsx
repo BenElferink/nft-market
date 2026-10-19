@@ -2,10 +2,8 @@
 
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { ChainId } from "@aggro/types";
-import {
-  ChainFilterScope,
-  useChainFilterState,
-} from "@/components/chain-filter";
+import { ChainFilter, ChainFilterScope, useChainFilterState } from "@/components/chain-filter";
+import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { TIME_RANGES } from "@/components/filter-drawer";
 
 export type FeedRange = (typeof TIME_RANGES)[number]["days"];
@@ -60,6 +58,24 @@ export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
 
 export function useHomeFeedFilters() {
   return useContext(HomeFeedFiltersContext);
+}
+
+/** One visible control surface for both homepage rankings and the shared chain. */
+export function HomeRankingFilters() {
+  const shared = useHomeFeedFilters();
+  if (!shared) return null;
+  return (
+    <div className="home-ranking-filters flex min-w-0 flex-wrap items-center gap-2" data-testid="home-ranking-filters">
+      <ChainFilter value={shared.chain} onChange={shared.setChain} label="Homepage chain" testId="home-chain-filter" />
+      <div className="seg shrink-0" role="radiogroup" aria-label="Timeframe for both rankings" onKeyDown={choiceKeyboard} data-testid="home-ranking-timeframe">
+        {TIME_RANGES.map(({ days, label }) => (
+          <button key={days} type="button" role="radio" aria-checked={shared.range === days} tabIndex={shared.range === days ? 0 : -1} data-active={shared.range === days} onClick={() => shared.setRange(days)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** Chain filter shared on the homepage; local elsewhere. */

@@ -1,0 +1,52 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import type { ActivityEvent } from "@/lib/catalog-types";
+import { ActivityCard } from "./activity-card";
+
+vi.mock("@/components/nft-media", () => ({ NftMedia: ({ image, name }: { image?: string; name: string }) => <span data-testid="media" data-image={image || "fallback"}>{name} artwork</span> }));
+vi.mock("@/components/venue-badge", () => ({ VenueBadge: ({ venue }: { venue: string }) => <span>{venue}</span> }));
+afterEach(cleanup);
+const policy = "a".repeat(56);
+const event: ActivityEvent = { id: "one", kind: "list", label: "Recorded listing", title: "Orbit #1", collectionTitle: "Orbit", venue: "aggro", chain: "cardano", at: 1_700_000_000_000, ago: "1m ago", unit: policy + "41", policyId: policy, amountLovelace: "123456789" };
+
+describe("historical activity cards", () => {
+  it.each([
+    ["list", "Listed"], ["sale", "Sold"], ["update-price", "Price updated"], ["unlist", "Unlisted"],
+    ["bid", "Offer placed"], ["accept", "Offer accepted"], ["reject", "Offer rejected"], ["cancel", "Offer cancelled"],
+  ] as const)("clearly labels %s events without transaction actions", (kind, label) => {
+    render(<ActivityCard event={{ ...event, kind }} />);
+    expect(screen.getByTestId("activity-card-kind")).toHaveTextContent(label);
+    expect(screen.getByRole("link", { name: new RegExp(`${label}.*Orbit #1`) })).toHaveAttribute("href", `/asset/cardano/${event.unit}`);
+    expect(screen.getByRole("link")).toHaveAccessibleName(/aggro/);
+    if (kind !== "unlist") expect(screen.getByRole("link")).toHaveAccessibleName(/₳123\.456789/);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("keeps exact large and fractional prices and shows previous price", () => {
+    render(<ActivityCard event={{ ...event, kind: "update-price", amountLovelace: "9007199254740993", previousAmountLovelace: "123456789" }} />);
+    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("₳9007199254.740993");
+    expect(screen.getByText("₳123.456789")).toBeInTheDocument();
+    expect(screen.getByText("₳123.456789").tagName).toBe("S");
+  });
+
+  it("links collection offers to their collection even when an accepted offer includes an asset", () => {
+    render(<ActivityCard event={{ ...event, kind: "accept", offerKind: "collection", image: "https://example.test/logo.png" }} />);
+    expect(screen.getByRole("link", { name: /Offer accepted.*Orbit/ })).toHaveAttribute("href", `/collections/cardano/${policy}`);
+    expect(screen.getByText("Collection offer")).toBeInTheDocument();
+    expect(screen.getByTestId("media")).toHaveAttribute("data-image", "https://example.test/logo.png");
+  });
+
+  it("uses missing artwork and non-actionable identity fallbacks safely", () => {
+    render(<ActivityCard event={{ ...event, unit: undefined, href: "javascript:alert(1)", amountLovelace: "bad", image: undefined }} />);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByRole("article")).toBeInTheDocument();
+    expect(screen.getByTestId("media")).toHaveAttribute("data-image", "fallback");
+    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");
+  });
+
+  it("does not present an unlisting as an available ask", () => {
+    render(<ActivityCard event={{ ...event, kind: "unlist" }} />);
+    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");
+    expect(screen.getByText("Listing removed")).toBeInTheDocument();
+  });
+});

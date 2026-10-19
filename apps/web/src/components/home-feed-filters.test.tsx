@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { HomePageFeeds } from "./home-page-feeds";
 import { TopSoldDesk } from "./top-sold-desk";
 import { TopCollectionsDesk } from "./top-collections-desk";
@@ -43,6 +43,24 @@ function sale(
 const emptyWindows = { 1: [], 7: [], 30: [], 90: [] };
 
 describe("HomePageFeeds", () => {
+  it("uses one visible timeframe for both homepage rankings, with a shared chain", () => {
+    render(<HomePageFeeds>
+      <TopSoldDesk homepage windows={{ ...emptyWindows, 1: [sale("Today", "today", "1000000", 1)], 7: [sale("Week", "week", "2000000", 40)] }} />
+      <TopCollectionsDesk homepage windows={emptyWindows} />
+    </HomePageFeeds>);
+    expect(screen.getAllByRole("radiogroup", { name: "Timeframe for both rankings" })).toHaveLength(1);
+    expect(screen.getByRole("radio", { name: "24h" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("radio", { name: "List" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("top-sold-filters-open")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "7d" }));
+    expect(screen.getByText("Week")).toBeInTheDocument();
+    expect(screen.queryByText("Today")).not.toBeInTheDocument();
+    expect(screen.getByText("Top 10 unique sales by price in the last 7 days.")).toBeInTheDocument();
+    expect(screen.getByText("Top 10 by volume in the last 7 days.")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Homepage chain" })).getByRole("radio", { name: "Cardano" }));
+    expect(screen.getByTestId("home-chain-filter-cardano")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("keeps chain and ranking range in sync across ranked desks", () => {
     render(
       <HomePageFeeds>
@@ -51,7 +69,6 @@ describe("HomePageFeeds", () => {
         />
         <TopCollectionsDesk
           windows={emptyWindows}
-          defaultView="list"
           testId="collection-discovery"
           filterTestIdPrefix="home-collections"
           listTestId="home-collections-list"

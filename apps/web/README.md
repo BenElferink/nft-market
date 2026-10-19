@@ -2,6 +2,25 @@
 
 Next.js on Vercel renders catalog, listings, offers, activity, collections, search, favorites/cart and wallet desks from the generated Go REST client. Keep only `NEXT_PUBLIC_NETWORK=mainnet` and `NEXT_PUBLIC_API_URL=https://api.aggro.pro`. There are no local business API handlers or database/provider credentials in the storefront.
 
+The homepage preserves the hero and presents three discovery areas: a manual
+top-ten sold-asset carousel, a top-ten collection volume leaderboard, and a
+historical activity card grid. One 24h/7d/30d/90d selector controls both rankings;
+the shared chain filter also scopes activity. Rankings contain at most ten
+entries after chain filtering. Activity remains all-time, supports venue
+filtering, and includes listings, unlistings, price changes, sales, and every
+offer state. Cards link to assets or collections and never imply that a past
+listing can still be purchased. They show exact event amounts independently of
+current asks.
+
+Activity uses `GET /activity/page` in batches of 36 with timestamp/ID keyset
+continuation. Scrolling loads the next batch; Load more remains available for
+keyboard access. Filter changes cancel stale requests, failed appends preserve
+loaded cards, and Retry repeats the failed request. See the
+[activity API reference](../../docs/activity-api.md) for cursor semantics and
+deployment order. `/collections` shares the same fixed top-ten volume
+leaderboard, with its own chain/timeframe filter drawer and no view toggle.
+The all-collections browser and activity drawer retain their existing presentation.
+
 Evolution transaction construction is lazy-loaded in the browser. Go validates actual CBOR/current inputs before CIP-30 signing and verifies witnesses before provider submission. The connected-wallet-only `/discounts` page shows the fee ladder and stable/pending loyalty progress. Open it from the wallet menu beside Favorites or from transaction review; public wallet desks do not show this breakdown. Optional CIP-30 identity proofs stay in memory, bound to the wallet and network. Transaction reviews fetch a server fee quote before building; the reviewed quote travels through validation and submission. Unsupported proof wallets can use base fees. Holder pricing shows the original loyalty price, applied deduction, and final fee. Wallet discovery is bounded, coalesced and refreshed after exact-hash ledger confirmation; failures require retry or explicit holder opt-out and never silently discard a previously selected benefit. Discovery never opens a signing prompt; payment-control proofs require the explicit Verify action and remain bound to a valid wallet session. Expired proofs require reverification or an explicit choice to use base fees; this clears only the session proof and preserves earned history. See [service fees](../../docs/service-fees.md).
 
 Holder savings require a verified stake identity, including when a linked enterprise address holds the NFT. Payment-only identities keep their loyalty fees and progress without holder discovery or proof prompts.
