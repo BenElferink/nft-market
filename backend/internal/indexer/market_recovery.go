@@ -52,12 +52,12 @@ func (e *Engine) rejectMarketOutput(ctx context.Context, tx pgx.Tx, m provider.M
 
 // A hash-only output may reveal its datum later. Its independent durable retry
 // cannot hold unrelated immutable address matches in the original window.
-func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) error {
+func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work, cause error) error {
 	if w.Window == "" {
 		return errMarketDatumUnavailable
 	}
 	return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error {
-		if err := e.enqueueMarketDatum(ctx, tx, w); err != nil {
+		if err := e.enqueueMarketDatum(ctx, tx, w, cause); err != nil {
 			return err
 		}
 		return e.completeMarket(ctx, tx, w)
@@ -66,18 +66,22 @@ func (e *Engine) deferMarketDatum(ctx context.Context, j *queue.Job, w Work) err
 
 // enqueueMarketDatum does not complete the caller: a spend may detach many
 // produced outputs and complete its one parent item atomically.
-func (e *Engine) enqueueMarketDatum(ctx context.Context, tx pgx.Tx, w Work) error {
+func (e *Engine) enqueueMarketDatum(ctx context.Context, tx pgx.Tx, w Work, cause error) error {
 	outref := w.Match.UTxO().Ref.String()
 	now := time.Now().UnixMilli()
 	_, err := tx.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) VALUES($1,'cardano','market','market_datum',$2,$3,'market_datum_unavailable',true,1,$4,$4,$5::jsonb) ON CONFLICT(id) DO UPDATE SET retryable=true,resolved_at=NULL,last_failed_at=EXCLUDED.last_failed_at`, "market-datum:"+outref, outref, w.Address, now, store.JSON(store.Document{"outref": outref, "datumHash": w.Match.DatumHash}))
 	if err != nil {
 		return err
 	}
-	return e.enqueueMarketDatumJob(ctx, tx, w)
+	return e.enqueueMarketDatumRetry(ctx, tx, w, cause)
 }
 
 // The caller must first durably record the per-output repair in this transaction.
 func (e *Engine) enqueueMarketDatumJob(ctx context.Context, tx pgx.Tx, w Work) error {
+	return e.enqueueMarketDatumRetry(ctx, tx, w, nil)
+}
+
+func (e *Engine) enqueueMarketDatumRetry(ctx context.Context, tx pgx.Tx, w Work, cause error) error {
 	outref := w.Match.UTxO().Ref.String()
 	retry := w
 	retry.Window, retry.Item, retry.Policy, retry.GapID = "", "", "", ""
@@ -86,14 +90,25 @@ func (e *Engine) enqueueMarketDatumJob(ctx context.Context, tx pgx.Tx, w Work) e
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM chain_history_datums WHERE hash=$1)`, w.Match.DatumHash).Scan(&available); err != nil {
 		return err
 	}
-	delay := 1800
+	delay := int(datumLocalCheck / time.Second)
+	var deferred *deferredDatum
+	outage := errors.As(cause, &deferred)
+	if outage {
+		delay = int(datumOutageCheck / time.Second)
+	}
 	if available {
 		delay = 0
 	}
-	if _, err := queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, delay); err != nil {
+	created, err := queue.Enqueue(ctx, tx, "market-indexer-item", retry, "market-datum:"+outref, delay)
+	if err != nil {
 		return err
 	}
-	return nil
+	if created && outage {
+		// Preserve the original typed lookup cause without changing an existing
+		// repair claim, retry time, or the shared missing/outage lookup state.
+		_, err = tx.Exec(ctx, `UPDATE indexer_jobs SET last_error=$2,waiting_datum_hash=$3 WHERE queue='market-indexer-item' AND idempotency_key=$1 AND finished_at IS NULL`, "market-datum:"+outref, deferred.cause.Error(), deferred.hash)
+	}
+	return err
 }
 
 func (e *Engine) rejectRegistryOutput(ctx context.Context, j *queue.Job, w Work) error {
