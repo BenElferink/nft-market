@@ -1,3 +1,4 @@
+import { Badge } from "@/components/badge";
 import Link from "next/link";
 import { SITE_BLURB } from "@aggro/types";
 import { SiteHeader } from "@/components/site-header";
@@ -45,7 +46,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-border pt-4 text-xs text-muted sm:col-span-2">
             <span className="inline-flex items-center gap-2"><ChainMark chain="cardano" className="size-4" />Cardano</span>
-            <span className="inline-flex items-center gap-2"><ChainMark chain="midnight" className="size-4" />Midnight <span className="rounded-full border border-border px-2 py-0.5 text-[10px]">Coming soon</span></span>
+            <span className="inline-flex items-center gap-2"><ChainMark chain="midnight" className="size-4" />Midnight <Badge size="s">Coming soon</Badge></span>
             <span className="sm:ml-auto">Your wallet. Your assets.</span>
           </div>
         </div>

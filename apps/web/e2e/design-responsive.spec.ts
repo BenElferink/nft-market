@@ -42,7 +42,7 @@ test.describe("responsive chrome", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 
-  test("320px activity drawer keeps larger chips inside each row", async ({ page }) => {
+  test("320px activity drawer keeps Signal badges inside each row", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 720 });
     await openDesign(page, "/");
     await page.getByRole("button", { name: "Menu" }).click();

@@ -1,4 +1,5 @@
 "use client";
+import { Badge } from "@/components/badge";
 import { Button } from "@/components/ui/button";
 import { useEffect, useRef, useState } from "react";
 import { publicAPI } from "@/lib/public-api";
@@ -72,7 +73,7 @@ export function LoyaltyFees() {
             <h2 id="aggro-fees-title" className="text-lg font-semibold">Your Aggro fees</h2>
             <p className="mt-1 max-w-lg text-sm text-muted">Every 100 qualifying transactions unlocks lower fees.</p>
           </div>
-          {current ? <span className="rounded-full bg-accent/10 px-3 py-1 text-xs font-medium text-accent">{reduction > 0 ? `${reduction}% lower fees` : "Base rate"}</span> : null}
+          {current ? <Badge size="s" variant="accent">{reduction > 0 ? `${reduction}% lower fees` : "Base rate"}</Badge> : null}
         </div>
 
         {!session.isConnected ? (
@@ -154,7 +155,7 @@ export function LoyaltyFees() {
                 <th scope="row" className="px-3 py-3 font-medium sm:px-4">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span>{threshold === 300 ? "300+" : `${threshold}–${threshold + 99}`}</span>
-                    {active ? <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-accent-ink">Your rate</span> : null}
+                    {active ? <Badge size="s" variant="accent">Your rate</Badge> : null}
                   </span>
                 </th>
                 <td className={`px-2 py-3 tabular-nums ${active ? "font-semibold" : "text-muted"}`}><TierPrice original={originalSingle} final={BigInt(singleLovelace)} discounted={Boolean(healthy && eligible)} /></td>

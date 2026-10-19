@@ -1,5 +1,7 @@
 "use client";
 
+import { AudioLines, Box, File, FileCode, ImageIcon, Video, ExternalLink } from "lucide-react";
+import { Badge, badgeClassName, badgeIconClass } from "@/components/badge";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ArtKind } from "@/lib/art";
 import { artPath, mediaSrc } from "@/lib/art";
@@ -23,11 +25,8 @@ export function MediaWell({
 }
 
 function KindBadge({ kind }: { kind: MediaKind }) {
-  return (
-    <span className="badge rounded-full border border-white/20 bg-black/40 px-2.5 text-[11px] uppercase tracking-[0.14em] text-white backdrop-blur">
-      {mediaKindLabel(kind)}
-    </span>
-  );
+  const Icon = { image: ImageIcon, video: Video, audio: AudioLines, model: Box, html: FileCode, unknown: File }[kind];
+  return <Badge size="s" className="media-kind-badge" icon={<Icon className={badgeIconClass("s")} />}>{mediaKindLabel(kind)}</Badge>;
 }
 
 function Poster({ src, className = "" }: { src: string; className?: string }) {
@@ -167,9 +166,9 @@ export function NftMedia({
 
   if (variant === "thumb" && !controls && mediaKind !== "image") {
     return (
-      <div className={`absolute inset-0 ${className}`}>
+      <div className={`media-type-preview absolute inset-0 ${className}`}>
         <Poster src={poster} />
-        <div className="absolute inset-0 z-[2] flex items-end bg-gradient-to-t from-black/70 to-transparent p-1.5">
+        <div className="media-type-preview-overlay absolute inset-0 z-[2] flex items-end bg-gradient-to-t from-black/70 to-transparent">
           <KindBadge kind={mediaKind} />
         </div>
       </div>
@@ -224,9 +223,9 @@ export function NftMedia({
         <Poster src={poster} />
         <div className="absolute inset-0 z-[2] flex items-end bg-gradient-to-t from-black/70 to-transparent p-3">
           {controls ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="badge-row gap-2">
               {mediaKind === "model" ? <KindBadge kind="model" /> : null}
-              <a href={src} className="badge rounded-full border border-white/20 bg-black/40 px-2.5 text-[11px] uppercase tracking-[0.14em] text-white backdrop-blur">Open file</a>
+              <a href={src} className={badgeClassName({ size: "s", className: "badge-link" })}><ExternalLink className={badgeIconClass("s")} aria-hidden="true" />Open file</a>
             </div>
           ) : (
             <KindBadge kind={mediaKind} />

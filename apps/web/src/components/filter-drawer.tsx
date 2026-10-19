@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@/components/badge";
 import { SlidersHorizontal } from "lucide-react";
 import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import type { ReactNode } from "react";
@@ -31,9 +32,7 @@ export function FilterButton({
     >
       <FilterIcon />
       {activeCount > 0 ? (
-        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular text-accent-foreground">
-          {activeCount}
-        </span>
+        <Badge size="s" variant="accent" className="badge-count absolute -right-0.5 -top-0.5 tabular" aria-hidden="true">{activeCount}</Badge>
       ) : null}
     </IconButton>
   );

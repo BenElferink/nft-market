@@ -20,7 +20,7 @@ test.describe("rare desks and overflow", () => {
     await openDesign(page, collectionPath(POLICY_HERO));
     const first = page.getByTestId("listing-card").first();
     await expect(first).toContainText("Foxtrot");
-    await expect(first.getByTestId("venue-badge")).toHaveText("CNFT.io");
+    await expect(first.getByTestId("venue-badge")).toContainText("CNFT.io");
     await expect(first).toContainText("₳39");
     await expect(page.locator(".collection-profile").getByTestId("policy-lock")).toHaveAttribute("data-locked", "true");
     await expect(page.locator(".collection-profile").getByTestId("policy-lock")).toHaveCSS("white-space", "nowrap");
@@ -45,7 +45,7 @@ test.describe("rare desks and overflow", () => {
     await openDesign(page, assetPath(UNIT_DUST));
     await expectNotFoundPage(page);
     await openDesign(page, assetPath(UNIT_ION04));
-    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText(
+    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toContainText(
       "Genesis House",
     );
   });
@@ -53,8 +53,8 @@ test.describe("rare desks and overflow", () => {
   test("Foxtrot asset keeps CNFT.io with a Cardano chain badge", async ({ page }) => {
     await openDesign(page, assetPath(UNIT_FOXTROT));
     await expect(page.getByRole("heading", { name: "Foxtrot" })).toBeVisible();
-    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toHaveText("CNFT.io");
-    await expect(page.getByTestId("asset-identity-badges").getByTestId("chain-badge")).toHaveText(
+    await expect(page.getByTestId("asset-listing").getByTestId("venue-badge")).toContainText("CNFT.io");
+    await expect(page.getByTestId("asset-identity-badges").getByTestId("chain-badge")).toContainText(
       "Cardano",
     );
     await expect(page.getByTestId("asset-identity-badges").getByTestId("chain-badge")).toHaveAttribute(
@@ -68,7 +68,7 @@ test.describe("rare desks and overflow", () => {
     await openDesign(page, collectionPath(POLICY_RELIC));
     const first = page.getByTestId("listing-card").first();
     await expect(first).toContainText("Relic #3");
-    await expect(first.getByTestId("venue-badge")).toHaveText("Flipr");
+    await expect(first.getByTestId("venue-badge")).toContainText("Flipr");
   });
 
   test("320px cart drawer fills the viewport width", async ({ page }) => {
@@ -248,13 +248,13 @@ test.describe("rare desks and overflow", () => {
     await openDesign(page, collectionPath(POLICY_HERO));
     await expect(
       page.getByTestId("listing-card").filter({ hasText: "Echo" }).getByTestId("venue-badge"),
-    ).toHaveText("Jam on Bread");
+    ).toContainText("Jam on Bread");
     await openDesign(page, collectionPath(POLICY_RELIC));
     await expect(
       page.getByTestId("listing-card").filter({ hasText: "Relic #4" }).getByTestId("venue-badge"),
-    ).toHaveText("Tokhun");
+    ).toContainText("Tokhun");
     await expect(
       page.getByTestId("listing-card").filter({ hasText: "Relic #5" }).getByTestId("venue-badge"),
-    ).toHaveText("Token Riot");
+    ).toContainText("Token Riot");
   });
 });

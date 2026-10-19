@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
-import { ActivityFeed } from "./activity-feed";
+import { ActivityFeed, ActivityRow } from "./activity-feed";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
 afterEach(() => {
@@ -67,6 +67,24 @@ function event(n: number): ActivityEvent {
 const events = Array.from({ length: 80 }, (_, i) => event(i + 1));
 
 describe("ActivityFeed", () => {
+  it.each([
+    ["list", "Listed"], ["sale", "Sold"], ["update-price", "Price updated"], ["unlist", "Unlisted"],
+    ["bid", "Offer placed"], ["accept", "Offer accepted"], ["reject", "Offer rejected"], ["cancel", "Offer cancelled"],
+  ] as const)("uses the shared full %s label without replacing the native row content", (kind, label) => {
+    render(<ActivityRow event={{ ...event(1), kind }} />);
+    const badge = screen.getByTestId("activity-kind");
+    expect(badge).toHaveTextContent(label);
+    const icon = badge.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon?.closest("[aria-hidden='true']")).not.toBeNull();
+    const link = screen.getByTestId("activity-row");
+    expect(link).toHaveAttribute("href", "/asset/a");
+    expect(link).toHaveAccessibleName(new RegExp(label));
+    expect(link).toHaveAccessibleName(/Listed Alpha 1 at 10 ADA/);
+    expect(link).not.toHaveAttribute("aria-label");
+    expect(screen.getByTestId("event-ago")).toHaveTextContent("1h ago");
+  });
+
   it("virtualizes a long tape and sizes to a matched column plus inset", () => {
     const matchRef = createRef<HTMLDivElement>();
     const host = document.createElement("div");
@@ -131,7 +149,7 @@ describe("ActivityFeed", () => {
       />,
     );
     const rows = screen.getAllByTestId("activity-row");
-    expect(rows[0]!.querySelector('[data-testid="activity-kind"]')).toHaveClass("chip-down");
+    expect(rows[0]!.querySelector('[data-testid="activity-kind"]')).toHaveClass("chip-cardano");
     expect(rows[0]!.querySelector(".kind-dot")).toHaveClass("kind-list");
     expect(rows[1]!.querySelector('[data-testid="activity-kind"]')).toHaveClass("chip-accent");
     expect(rows[2]!.querySelector('[data-testid="activity-kind"]')).toHaveClass("chip-up");
@@ -143,7 +161,7 @@ describe("ActivityFeed", () => {
     const venueBadge = screen.getAllByTestId("venue-badge")[0];
     expect(venueBadge).toHaveAttribute("data-venue", "aggro");
     expect(venueBadge).toHaveAttribute("data-chain", "cardano");
-    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
     expect(screen.queryByTestId("chain-badge")).not.toBeInTheDocument();
   });
 

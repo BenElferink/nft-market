@@ -188,7 +188,7 @@ test("listing opens on the asset route", async ({ page }) => {
     .getByTestId("asset-listing")
     .getByTestId("venue-badge");
   await expect(bravoVenue).toHaveCount(1);
-  await expect(bravoVenue).toHaveText("JPG Store");
+  await expect(bravoVenue).toContainText("JPG Store");
   await expect(page.getByTestId("asset-kind-badge")).toHaveCount(0);
   await expect(page.getByTestId("asset-owner")).toHaveText(
     SEED_SELLER_STAKE_SHORT,
@@ -351,7 +351,7 @@ test("collection page shows assets first, offers on demand", async ({
       .getByTestId("offer-row")
       .filter({ hasText: "₳18" })
       .getByTestId("venue-badge"),
-  ).toHaveText("JPG Store");
+  ).toContainText("JPG Store");
   await expect(
     page.getByTestId("offer-row").getByText(/third-party/i),
   ).toHaveCount(0);
@@ -421,7 +421,7 @@ test("asset page lets anyone except the holder place a per-asset offer", async (
   ).toBeVisible();
   await expect(
     page.getByTestId("asset-offer").getByTestId("venue-badge"),
-  ).toHaveText("Aggro");
+  ).toContainText("Aggro");
   await expect(
     page.getByTestId("asset-offers").getByText(/third-party/i),
   ).toHaveCount(0);

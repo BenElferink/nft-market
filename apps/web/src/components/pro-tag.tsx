@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@/components/badge";
 import type { ChainId } from "@aggro/types";
 import { useWalletSession } from "@/components/wallet-session";
 
@@ -18,9 +19,9 @@ function useProTone() {
 export function ProTag() {
   const tone = useProTone();
   return (
-    <span className="pro-tag" data-testid="pro-tag" data-tone={tone} suppressHydrationWarning>
+    <Badge size="s" variant="accent" className="pro-tag" data-testid="pro-tag" data-tone={tone} suppressHydrationWarning>
       PRO
-    </span>
+    </Badge>
   );
 }
 

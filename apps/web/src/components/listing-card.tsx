@@ -1,5 +1,6 @@
 "use client";
 
+import { PackageMinus } from "lucide-react";
 import Link from "next/link";
 import type { Listing } from "@aggro/types";
 import { assetPath, listingHasAsk } from "@aggro/types";
@@ -49,7 +50,7 @@ export function ListingCard({
           ) : (
             <div className="flex flex-col items-end gap-1.5" data-testid="listing-badges" data-stacked="true">
               {showChain ? <ChainBadge chain={listing.chain} /> : null}
-              <Badge size="s" data-testid="unlisted-badge">
+              <Badge size="s" variant="down" icon={<PackageMinus className="size-3.5" />} data-testid="unlisted-badge">
                 Unlisted
               </Badge>
               <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />

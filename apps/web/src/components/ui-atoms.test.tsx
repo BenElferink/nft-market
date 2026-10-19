@@ -25,7 +25,7 @@ describe("VenueBadge", () => {
       expect(badge).toHaveAttribute("data-chain", "cardano");
       expect(badge).toHaveTextContent(VENUE_LABEL[venue]);
       expect(badge).toHaveClass("chip", "chip-cardano");
-      expect(badge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+      expect(badge.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
     }
     expect(VENUE_LABEL["jpg-v2"]).toBe(VENUE_LABEL["jpg-v3"]);
 
@@ -79,7 +79,7 @@ describe("ChainBadge", () => {
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "cardano");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Cardano");
     expect(screen.getByTestId("chain-badge")).toHaveClass("chip", "chip-cardano");
-    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-currency-symbol")).toHaveAttribute(
       "data-chain",
       "cardano",
     );
@@ -88,7 +88,7 @@ describe("ChainBadge", () => {
     expect(screen.getByTestId("chain-badge")).toHaveAttribute("data-chain", "midnight");
     expect(screen.getByTestId("chain-badge")).toHaveTextContent("Midnight");
     expect(screen.getByTestId("chain-badge")).toHaveClass("chip-midnight");
-    expect(screen.getByTestId("chain-badge").querySelector(".chain-mark")).toHaveAttribute(
+    expect(screen.getByTestId("chain-badge").querySelector(".chain-currency-symbol")).toHaveAttribute(
       "data-chain",
       "midnight",
     );
@@ -99,14 +99,15 @@ describe("ListingBadges", () => {
   it("stacks chain, venue, then kind", () => {
     render(<ListingBadges venue="tokhun" quantity="1" />);
     const row = screen.getByTestId("listing-badges");
-    expect(row).toHaveClass("flex", "flex-wrap");
+    expect(row).toHaveClass("badge-row");
+    expect(row).not.toHaveClass("flex-wrap");
     expect(row).not.toHaveAttribute("data-stacked");
     const venueBadge = screen.getByTestId("venue-badge");
     expect(venueBadge).toHaveAttribute("data-venue", "tokhun");
     expect(venueBadge).toHaveAttribute("data-chain", "cardano");
     expect(venueBadge).toHaveClass("chip", "chip-cardano");
     expect(venueBadge).toHaveTextContent("Tokhun");
-    expect(venueBadge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(venueBadge.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
     expect(row.children).toHaveLength(1);
     expect(screen.queryByTestId("asset-kind-badge")).not.toBeInTheDocument();
   });

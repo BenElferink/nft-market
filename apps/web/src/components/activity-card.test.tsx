@@ -15,7 +15,12 @@ describe("historical activity cards", () => {
     ["bid", "Offer placed"], ["accept", "Offer accepted"], ["reject", "Offer rejected"], ["cancel", "Offer cancelled"],
   ] as const)("clearly labels %s events without transaction actions", (kind, label) => {
     render(<ActivityCard event={{ ...event, kind }} />);
-    expect(screen.getByTestId("activity-card-kind")).toHaveTextContent(label);
+    const badge = screen.getByTestId("activity-card-kind");
+    expect(badge).toHaveTextContent(label);
+    const icon = badge.querySelector("svg");
+    expect(icon).not.toBeNull();
+    expect(icon?.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(screen.getByRole("link")).not.toHaveAttribute("aria-label");
     expect(screen.getByRole("link", { name: new RegExp(`${label}.*Orbit #1`) })).toHaveAttribute("href", `/asset/cardano/${event.unit}`);
     expect(screen.getByRole("link")).toHaveAccessibleName(/aggro/);
     if (kind !== "unlist") expect(screen.getByRole("link")).toHaveAccessibleName(/₳123\.456789/);
@@ -34,6 +39,21 @@ describe("historical activity cards", () => {
     expect(screen.getByRole("link", { name: /Offer accepted.*Orbit/ })).toHaveAttribute("href", `/collections/cardano/${policy}`);
     expect(screen.getByText("Collection offer")).toBeInTheDocument();
     expect(screen.getByTestId("media")).toHaveAttribute("data-image", "https://example.test/logo.png");
+  });
+
+  it("uses the same decorative offer icon for Collection offer and Offer placed", () => {
+    render(<ActivityCard event={{ ...event, kind: "bid", offerKind: "collection" }} />);
+    const scope = screen.getByTestId("activity-card-offer-scope");
+    expect(scope).toHaveTextContent("Collection offer");
+    expect(scope).toHaveClass("badge-s", "chip-accent");
+    const scopeIcon = scope.querySelector("svg");
+    const kindIcon = screen.getByTestId("activity-card-kind").querySelector("svg");
+    expect(scopeIcon).not.toBeNull();
+    expect(kindIcon).not.toBeNull();
+    expect(scopeIcon?.innerHTML).toBe(kindIcon?.innerHTML);
+    expect(scopeIcon?.closest("[aria-hidden='true']")).not.toBeNull();
+    expect(screen.getByRole("link")).toHaveAttribute("href", `/collections/cardano/${policy}`);
+    expect(screen.getByRole("link")).toHaveAccessibleName(/Offer placed.*Collection offer/);
   });
 
   it("uses missing artwork and non-actionable identity fallbacks safely", () => {

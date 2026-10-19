@@ -83,7 +83,7 @@ export default async function AssetPage({
               </Link>
             ) : null}
             <AssetOwner chain={chain} unit={listing.asset.unit} fallback={owner} />
-            <div className="mt-3 flex flex-wrap gap-1.5" data-testid="asset-identity-badges">
+            <div className="badge-row mt-3 gap-1.5" data-testid="asset-identity-badges">
               <ChainBadge chain={listing.chain} />
               <AssetKindBadge quantity={listing.asset.quantity} decimals={listing.asset.decimals} />
             </div>

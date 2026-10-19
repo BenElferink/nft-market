@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { VenueBadge } from "./venue-badge";
+import { ChainBadge, VenueBadge } from "./venue-badge";
 import { ChainFilterScope } from "./chain-filter";
 import { MockWalletSession } from "./wallet-session";
 import { useState } from "react";
@@ -27,7 +27,7 @@ describe("VenueBadge chain styling", () => {
     const badge = screen.getByTestId("venue-badge");
     expect(badge).toHaveAttribute("data-chain-styled", "false");
     expect(badge).not.toHaveClass("chip-cardano");
-    expect(badge.querySelector(".chain-mark")).toBeNull();
+    expect(badge.querySelector(".chain-currency-symbol")).toBeNull();
   });
 
   it("restores chain styling when the filter is All", () => {
@@ -39,7 +39,8 @@ describe("VenueBadge chain styling", () => {
     const badge = screen.getByTestId("venue-badge");
     expect(badge).toHaveAttribute("data-chain-styled", "true");
     expect(badge).toHaveClass("chip-cardano");
-    expect(badge.querySelector(".chain-mark")).toHaveAttribute("data-chain", "cardano");
+    expect(badge.querySelector(".chain-currency-symbol")).toHaveAttribute("data-chain", "cardano");
+    expect(badge.querySelector(".chain-currency-symbol")).toHaveTextContent("₳");
   });
 
   it("keeps chain styling for guests", () => {
@@ -49,7 +50,7 @@ describe("VenueBadge chain styling", () => {
       </MockWalletSession>,
     );
     expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain-styled", "true");
-    expect(screen.getByTestId("venue-badge").querySelector(".chain-mark")).toBeTruthy();
+    expect(screen.getByTestId("venue-badge").querySelector(".chain-currency-symbol")).toBeTruthy();
   });
 
   it("can force styling with showChainStyle", () => {
@@ -59,5 +60,18 @@ describe("VenueBadge chain styling", () => {
       </MockWalletSession>,
     );
     expect(screen.getByTestId("venue-badge")).toHaveAttribute("data-chain-styled", "false");
+  });
+});
+
+
+describe("currency identity on chain badges", () => {
+  it.each([["cardano", "₳", "Cardano"], ["midnight", "◆", "Midnight"]] as const)("uses the configured %s currency with a readable chain label", (chain, symbol, label) => {
+    render(<ChainBadge chain={chain} />);
+    const badge = screen.getByTestId("chain-badge");
+    const mark = badge.querySelector(".chain-currency-symbol");
+    expect(mark).toHaveTextContent(symbol);
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect(badge).toHaveTextContent(label);
+    expect(badge.querySelector(".chain-mark")).toBeNull();
   });
 });

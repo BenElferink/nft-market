@@ -377,7 +377,7 @@ for (const width of [320, 1440]) test(`${width}px activity cards keep venue filt
   await page.getByRole("option", { name: "Aggro", exact: true }).click();
   await expect(venue).toBeFocused();
   await expect(cards.first()).toBeVisible();
-  for (const badge of await activity.getByTestId("venue-badge").all()) await expect(badge).toHaveText("Aggro");
+  for (const badge of await activity.getByTestId("venue-badge").all()) await expect(badge).toContainText("Aggro");
   await expect(page.getByTestId("home-ranking-timeframe").getByRole("radio", { name: "7d", exact: true })).toBeChecked();
   await expect(activity.getByRole("button", { name: /^buy$|add to cart/i })).toHaveCount(0);
   await expect(activity.getByTestId("virtual-list")).toHaveCount(0);
