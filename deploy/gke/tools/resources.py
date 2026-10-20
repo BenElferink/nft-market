@@ -1,6 +1,7 @@
 """Secret-free Kubernetes objects. Rendered JSON is valid Kubernetes manifest syntax."""
 import copy
 import hashlib
+import ipaddress
 import json
 
 
@@ -157,6 +158,16 @@ def restore(a, name):
 
 
 CONSOLE_DEFAULT_NAMESPACES = 'public,cardano,postgres,cnpg-system,cert-manager'
+# Console providers must use public unicast destinations. Test overlap rather
+# than only network endpoints: is_global can accept a supernet containing
+# private space (or multicast), and its classifications vary by Python version.
+# Special-use ranges: https://www.iana.org/assignments/iana-ipv4-special-registry/
+CONSOLE_OGMIOS_EXCLUDED_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in [
+    '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
+    '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24',
+    '192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15',
+    '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
+])
 
 
 def console_namespaces(a):
@@ -195,11 +206,12 @@ def console_infrastructure(a):
     objects.append(policy('console-exporter-ingress',{'matchLabels':{'cnpg.io/cluster':'aggro-pg'}},'Ingress',[{'from':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':ns}},'podSelector':collector}],'ports':[{'protocol':'TCP','port':9187}]}],'postgres'))
     cidrs=getattr(a,'console_ogmios_cidrs','')
     if cidrs:
-        import ipaddress
         peers=[]
         for cidr in cidrs.split(','):
             network=ipaddress.ip_network(cidr,strict=True)
-            if network.version != 4 or not network.is_global: raise ValueError('Console Ogmios CIDRs must be public IPv4 networks')
+            if (network.version != 4 or network.prefixlen == 0 or not network.is_global
+                    or any(network.overlaps(excluded) for excluded in CONSOLE_OGMIOS_EXCLUDED_NETWORKS)):
+                raise ValueError('Console Ogmios CIDRs must be public unicast IPv4 networks without special-use overlap')
             peers.append({'ipBlock':{'cidr':str(network)}})
         objects.append(policy('collector-ogmios',collector,'Egress',[{'to':peers,'ports':[{'protocol':'TCP','port':443}]}]))
     objects.append(policy('gateway-ingress',{'matchLabels':{'app':'admin'}},'Ingress',[{'from':[{'ipBlock':{'cidr':cidr}} for cidr in ['35.191.0.0/16','130.211.0.0/22']],'ports':[{'protocol':'TCP','port':8080}]}]))

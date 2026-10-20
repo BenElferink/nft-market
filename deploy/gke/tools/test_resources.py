@@ -293,6 +293,53 @@ class ConsoleManifestTests(unittest.TestCase):
         self.assertEqual(config['CONSOLE_ASSET_DIR'],'/app/console')
         self.assertFalse(set(config) & {'OGMIOS_URL','KUPO_URL','GOOGLE_CLOUD_PROJECT','MEDIA_BUCKET'})
 
+    def test_ogmios_rejects_special_use_ranges_and_containing_supernets(self):
+        forbidden=[
+            '0.0.0.0/0', '0.0.0.0/0.0.0.0', '0.0.0.0/8', '0.0.0.0/32',
+            '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
+            '169.254.0.0/16', '169.254.169.254/32', '172.16.0.0/12',
+            '192.0.0.0/24', '192.0.0.9/32', '192.0.2.0/24',
+            '192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15',
+            '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4',
+            '233.252.0.0/24', '240.0.0.0/4', '255.255.255.255/32',
+            # Public endpoints do not imply that the whole network is public.
+            '8.0.0.0/6', '100.0.0.0/8', '128.0.0.0/1', '192.0.0.0/8',
+            '224.0.0.0/3', '8.0.0.0/252.0.0.0', '8.0.0.0/3.255.255.255',
+        ]
+        for cidr in forbidden:
+            for value in [cidr, '8.8.8.8/32,'+cidr, cidr+',8.8.8.8/32']:
+                with self.subTest(cidrs=value), self.assertRaises(ValueError):
+                    resources.console_infrastructure(arguments(console_ogmios_cidrs=value))
+
+    def test_ogmios_preserves_public_provider_routes_and_canonical_peers(self):
+        cases=[
+            # Retained v0.2.5 provider policy destinations, not a live DNS probe.
+            ('104.26.6.189/32,104.26.7.189/32,172.67.74.180/32',
+             ['104.26.6.189/32','104.26.7.189/32','172.67.74.180/32']),
+            ('104.16.0.0/13,8.8.8.0/24', ['104.16.0.0/13','8.8.8.0/24']),
+            ('8.8.8.8', ['8.8.8.8/32']),
+            ('8.8.8.0/255.255.255.0,1.1.1.0/0.0.0.255', ['8.8.8.0/24','1.1.1.0/24']),
+        ]
+        for value,expected in cases:
+            with self.subTest(cidrs=value):
+                infra=resources.console_infrastructure(arguments(console_ogmios_cidrs=value))
+                policy=next(o for o in infra if o['kind']=='NetworkPolicy' and o['metadata']['name']=='collector-ogmios')
+                self.assertEqual(policy['spec'],{
+                    'podSelector':{'matchLabels':{'app':'admin-collector'}}, 'policyTypes':['Egress'],
+                    'egress':[{'to':[{'ipBlock':{'cidr':cidr}} for cidr in expected],
+                               'ports':[{'protocol':'TCP','port':443}]}],
+                })
+
+    def test_ogmios_rejects_malformed_or_ipv6_entries_and_preserves_empty_default(self):
+        for value in ['::/0','2606:4700::/32','::ffff:8.8.8.8/128','8.8.8.1/24',
+                      '8.8.8.8/33','08.8.8.8/32','not-a-cidr',',8.8.8.8/32',
+                      '8.8.8.8/32,','8.8.8.8/32,,1.1.1.1/32',' 8.8.8.8/32']:
+            with self.subTest(cidrs=value), self.assertRaises(ValueError):
+                resources.console_infrastructure(arguments(console_ogmios_cidrs=value))
+        for a in [arguments(),arguments(console_ogmios_cidrs='')]:
+            infra=resources.console_infrastructure(a)
+            self.assertNotIn('collector-ogmios',{o['metadata']['name'] for o in infra})
+
 
     def test_console_migrator_does_not_inherit_contract_or_provider_config(self):
         a=arguments(console_migration=True,contract_release='{"serviceFeeVersion":"holder-v1"}')
