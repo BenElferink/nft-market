@@ -91,7 +91,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(api["metadata"]["annotations"]["iam.gke.io/gcp-service-account"], "aggro-media@ben-gcloud.iam.gserviceaccount.com")
         store = self.find("ObjectStore", "aggro-backups")["spec"]
         self.assertEqual(store["configuration"]["googleCredentials"], {"gkeEnvironment": True})
-        self.assertEqual(store["retentionPolicy"], "14d")
+        self.assertEqual(store["retentionPolicy"], "7d")
         self.assertEqual(self.find("ScheduledBackup", "aggro-daily")["spec"]["method"], "plugin")
         self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", json.dumps(self.infra))
 
@@ -99,7 +99,7 @@ class ManifestTests(unittest.TestCase):
         store = self.find("ObjectStore", "aggro-backups")["spec"]
         self.assertEqual(store["configuration"]["data"], {"compression": "lz4"})
         self.assertEqual(store["configuration"]["wal"], {"compression": "gzip"})
-        self.assertEqual(store["retentionPolicy"], "14d")
+        self.assertEqual(store["retentionPolicy"], "7d")
         self.assertEqual(store["instanceSidecarConfiguration"]["resources"], {
             "requests": {"cpu": "250m", "memory": "512Mi"},
             "limits": {"cpu": "250m", "memory": "512Mi"}})
