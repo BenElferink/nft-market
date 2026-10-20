@@ -46,7 +46,8 @@ type TxConfirmDrawerProps = {
   onClose: () => void;
   intent: TxIntent | null;
   confirmLabel: string;
-  onPending?: () => void;
+  onPending?: (pending: boolean) => void;
+  onConfirmed?: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
@@ -56,7 +57,7 @@ export function TxConfirmDrawer(props: TxConfirmDrawerProps) {
   return <WalletTxConfirmDrawer key={identity} {...props} />;
 }
 
-function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, returnFocusRef }: TxConfirmDrawerProps) {
+function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, onConfirmed, returnFocusRef }: TxConfirmDrawerProps) {
   const session = useWalletSession();
   const toast = useToast();
   const networkError = connectedNetworkError(session);
@@ -103,12 +104,14 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
       toast.ok(`Transaction confirmed (${entry.hash}).`);
       hideIntentListings(intent);
       refreshWalletBenefits(session);
+      onPending?.(false);
+      onConfirmed?.();
       onClose();
     } else setError("Previous transaction confirmed. Review this action again.");
-  }, [intent, toast, onClose, session]);
+  }, [intent, toast, onClose, onPending, onConfirmed, session]);
 
   const confirm = useCallback(async () => {
-    if (!reviewed || attempt.current || networkError || tradingError) return;
+    if ((!reviewed && !pending) || attempt.current || networkError || tradingError) return;
     attempt.current = true;
     setError(null);
     setBusy(true);
@@ -119,6 +122,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         if (await pendingConfirmed(entry)) finishPending(entry);
         return;
       }
+      if (!reviewed) return;
       const result = await session.submitIntent(reviewed);
       if (!active.current) return;
       if (result.status === "need-wallet") {
@@ -129,19 +133,21 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         if (visible.current) { setError(result.message); toast.error(result.message); }
         return;
       }
-      if (result.status === "pending") { setPending(result.message); onPending?.(); return; }
+      if (result.status === "pending") { setPending(result.message); onPending?.(true); return; }
       setPending(null);
       toast.ok(result.message);
       hideIntentListings(reviewed);
+      onPending?.(false);
+      onConfirmed?.();
       onClose();
     } catch (cause) {
       if (!active.current) return;
-      if (cause instanceof ExpiredSubmissionError) setPending(null);
+      if (cause instanceof ExpiredSubmissionError) { setPending(null); onPending?.(false); }
       if (visible.current) setError(cause instanceof Error ? cause.message : "Transaction status is unavailable.");
     } finally {
       if (active.current) { attempt.current = false; setBusy(false); }
     }
-  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending]);
+  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending,onConfirmed]);
 
   const retrySigned = async () => {
     if (attempt.current || !session.address) return;
@@ -169,14 +175,14 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         }
       } catch (cause) {
         if (cause instanceof ExpiredSubmissionError && !cancelled) {
-          setPending(null); setError(cause.message); return;
+          setPending(null); onPending?.(false); setError(cause.message); return;
         }
       }
       if (!cancelled) timer = setTimeout(() => void poll(), 5000);
     }
     timer = setTimeout(() => void poll(), 5000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [pending, busy, open, session.address, finishPending]);
+  }, [pending, busy, open, session.address, finishPending, onPending]);
 
   return (
     <Drawer

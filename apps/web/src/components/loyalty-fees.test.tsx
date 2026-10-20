@@ -1,14 +1,37 @@
 import { BASE_FEE_TIERS } from "@/test/loyalty-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-const mocks = vi.hoisted(() => ({ summary: vi.fn(), challenge: vi.fn(), verify: vi.fn() }));
-vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltySummary: mocks.summary, loyaltyChallenge: mocks.challenge, loyaltyVerify: mocks.verify } }));
+const mocks = vi.hoisted(() => ({ summary: vi.fn(), challenge: vi.fn(), verify: vi.fn(), quote: vi.fn() }));
+vi.mock("@/lib/public-api", () => ({ publicAPI: { loyaltySummary: mocks.summary, loyaltyChallenge: mocks.challenge, loyaltyVerify: mocks.verify, loyaltyQuote: mocks.quote } }));
 import { MockWalletSession } from "./wallet-session";
 import { LoyaltyFees } from "./loyalty-fees";
+import { ToastProvider } from "./toast";
 const summary = { tiers: BASE_FEE_TIERS, benefitCategories: [], network:"mainnet", programId:"fees-v1", identityVerified:false, confirmedCount:99, pendingCount:2, tier:0, currentFeeLovelace:"5000000",currentBatchFeeLovelace:"25000000",nextBatchFeeLovelace:"20000000", nextTier:1, nextFeeLovelace:"4000000", remainingToNextTier:1, health:"healthy", stableThroughSlot:"100", stableThroughHash:"aa" };
 beforeEach(() => { vi.clearAllMocks(); mocks.summary.mockResolvedValue(summary); });
 afterEach(cleanup);
 function view(address:string|null="addr1mine", signLoyaltyData?: (address:string,message:string)=>Promise<{signature:string;key:string}>, stakeAddress?: string) { return <MockWalletSession address={address} stakeAddress={stakeAddress} networkId={1} chain="cardano" signLoyaltyData={signLoyaltyData}><LoyaltyFees /></MockWalletSession>; }
+
+it.each([false, true])("keeps the holder purchase open on quote refresh (summary failure: %s)", async summaryFailure => {
+  const policy = "8804474d85430846883b804375b26b17c563df2338ea9b46652c3164";
+  const listing = { id: "aggro:fox", venue: "aggro", chain: "cardano", utxo: { txHash: "bb".repeat(32), index: 0 }, asset: { policyId: policy, assetName: "01", unit: policy + "01", quantity: "1" }, name: "Fox #1", image: "", priceLovelace: "42000000", seller: "addr1seller", collectionPolicyId: policy };
+  mocks.summary.mockResolvedValue({ ...summary, identityVerified: true, benefitCategories: [{ id: "bad-fox-3d", policyId: policy, title: "Bad Fox 3D", eligibility: "unverified", listing }] });
+  const quote = { id: "quote", network: "mainnet", programId: "fees", releaseId: "test", changeAddress: "addr1mine", action: "buy", assetCount: 1, confirmedCount: 99, tier: 0, serviceLovelace: "5000000", expiresAt: new Date(Date.now() + 60000).toISOString(), expiresAtSlot: "999999", identityVerified: true };
+  mocks.quote.mockResolvedValue(quote).mockResolvedValueOnce({ ...quote, expiresAt: new Date(Date.now() - 1000).toISOString() });
+  render(<ToastProvider>{view("addr1mine", undefined, "stake1test")}</ToastProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Buy lowest on Aggro" }));
+  await screen.findByText("Invalid or expired fee quote.");
+  if (summaryFailure) mocks.summary.mockRejectedValueOnce(new Error("Summary unavailable during review"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh service fee and review again" }));
+  await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+  expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("42");
+  expect(mocks.quote).toHaveBeenLastCalledWith(expect.objectContaining({ body: expect.objectContaining({ intent: expect.objectContaining({ build: expect.objectContaining({ listings: [listing] }) }) }) }));
+  if (summaryFailure) {
+    await screen.findByText("Summary unavailable during review");
+    expect(screen.queryByText("Your rate")).not.toBeInTheDocument();
+    expect(screen.queryByText("Applied", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy lowest on Aggro", hidden: true })).toBeDisabled();
+  }
+});
 describe("wallet loyalty fee history", () => {
   it("reserves loading space without exposing fee values before the authoritative response", async () => {
     let resolve!: (value: typeof summary) => void;

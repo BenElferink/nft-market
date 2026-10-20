@@ -90,6 +90,8 @@ export async function evaluateSubmit(opts: {
   stakeAddress?: string | null;
   walletApi?: Cip30SignApi | null;
   hooks?: SubmitHooks;
+  /** Fences every asynchronous step to the wallet session that began review. */
+  isCurrent?: () => boolean;
 }): Promise<SubmitIntentResult> {
   if (!opts.connected) return { status: "need-wallet" };
   if (!cip30CanSignIntent(opts.intent)) {
@@ -113,9 +115,13 @@ export async function evaluateSubmit(opts: {
     };
   }
   try {
+    const assertCurrent = () => { if (opts.isCurrent?.() === false) throw new Error("The wallet session changed. Review this action again before signing."); };
+    assertCurrent();
     const pending = pendingTransaction(changeAddress);
     if (pending) {
-      if (await pendingConfirmed(pending, opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) {
+      const confirmed = await pendingConfirmed(pending, opts.hooks?.transactionStatus,opts.hooks?.recoverPending);
+      assertCurrent();
+      if (confirmed) {
         const request = pending.request as { intent?: TxIntent };
         if (pending.kind==="market" && sameIntentAction(request.intent,opts.intent)) return { status: "ok", hash: pending.hash, message: `${opts.intent.description} confirmed (${shortHash(pending.hash)}).` };
         return {status:"error",message:"The previous transaction is confirmed. Review this action again."};
@@ -129,6 +135,7 @@ export async function evaluateSubmit(opts: {
       addresses: opts.addresses?.length ? opts.addresses : [changeAddress],
       stakeAddress: opts.stakeAddress,
     });
+    assertCurrent();
     if (!opts.walletApi?.signTx) {
       return {
         status: "error",
@@ -140,10 +147,14 @@ export async function evaluateSubmit(opts: {
       changeAddress, addresses: opts.addresses?.length ? opts.addresses : [changeAddress], stakeAddress: opts.stakeAddress,
     } };
     const validation = await (opts.hooks?.validateUnsigned ?? (input => publicAPI.validateTransaction({ body: input })))(request);
+    assertCurrent();
     assertConfirmation(opts.intent, built.hash, validation);
     const witness = await opts.walletApi.signTx(built.cbor, true);
     const entry = { kind: "market" as const, hash: built.hash, wallet: changeAddress, request: { ...request, witnesses: witness } };
     rememberPending(entry);
+    // A wallet may change while its signature prompt is open. Preserve that
+    // exact signed body for explicit recovery, without sending it automatically.
+    if (opts.isCurrent?.() === false) return { status: "pending", hash: built.hash, message: pendingMessage(built.hash) };
     let submitted: { hash: string; pending?: boolean };
     try { submitted = await (opts.hooks?.submitSigned ?? defaultSubmit)({
       unsignedCbor: built.cbor,
@@ -156,14 +167,16 @@ export async function evaluateSubmit(opts: {
       return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
     }
     if (submitted.hash!==built.hash) throw new Error("Submitted transaction body hash changed.");
-    if (submitted.pending) {
-      if (!await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending)) return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
-    }
+    // A matching provider acknowledgement is not ledger settlement. Keep the
+    // original signed body recoverable until its confirmation is observed.
+    const confirmed = await pendingConfirmed(entry,opts.hooks?.transactionStatus,opts.hooks?.recoverPending);
+    assertCurrent();
+    if (!confirmed) return {status:"pending",hash:built.hash,message:pendingMessage(built.hash)};
     forgetPending(changeAddress,entry.hash);
     return {
       status: "ok",
       hash: built.hash,
-      message: `${opts.intent.description} submitted (${shortHash(submitted.hash || built.hash || "")}).`,
+      message: `${opts.intent.description} confirmed (${shortHash(built.hash)}).`,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Signing failed.";

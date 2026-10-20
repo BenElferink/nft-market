@@ -241,6 +241,8 @@ test("buyer reviews exact fees and fake confirmation clears the action", async (
   await expect(drawer).toContainText("Collection royalties");
   await drawer.getByTestId("tx-confirm").click();
   await expect(drawer).toBeHidden();
+  await expect(page.getByText("Pending first acquisition", { exact: true })).toHaveCount(0);
+  await expect.poll(() => page.getByTestId("holder-benefits").evaluate(node => node.contains(document.activeElement))).toBe(true);
   await expect(
     page.getByTestId("toast").filter({ hasText: "QA transaction confirmed" }),
   ).toBeVisible();
@@ -430,6 +432,106 @@ test("holder verification applies benefit and full-cost acquisition review never
   expect(
     events.filter((row: { kind: string }) => row.kind === "fake-proof").length,
   ).toBeGreaterThan(0);
+});
+
+for (const width of [320, 768, 1440]) for (const theme of ["light", "dark"] as const) {
+  test(`holder integration: ${width}px ${theme} prices survive full purchase review`, async ({ page, request }) => {
+    await scenario(request, { count: 199, holder: "eligible" });
+    await prepare(page, "buyer", theme, width);
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await open(page, "/discounts");
+    const benefit = page.getByTestId("holder-benefits");
+    await expect(benefit.getByText("Applied", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Original 5 ADA, holder discount 1 ADA, final 4 ADA", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Original 25 ADA, holder discount 5 ADA, final 20 ADA", { exact: true })).toBeVisible();
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "99");
+    await expect(benefit.getByRole("link", { name: "View collection" })).toHaveAttribute("href", /\/collections\/cardano\/8804474/);
+    const quoteRequest = page.waitForRequest(request => request.url().endsWith("/loyalty/quote"));
+    const buy = benefit.getByRole("button", { name: "Buy lowest on Aggro" });
+    await buy.focus();
+    await page.keyboard.press("Enter");
+    const input = (await quoteRequest).postDataJSON();
+    expect(input.wallet.stakeAddress).toMatch(/^stake1/);
+    expect(input.wallet.holderHints).toHaveLength(1);
+    expect(input.intent.build.listings[0].id).toBe("qa-holder-listing");
+    const drawer = page.getByTestId("tx-confirm-drawer");
+    await expect(drawer.getByTestId("tx-confirm")).toBeEnabled();
+    await expect(drawer).toContainText("Final service fee: 3 ADA");
+    await expect(drawer).toContainText("Holder benefits applied: bad-fox-3d");
+    await expect(drawer.getByTestId("fee-breakdown")).toContainText("42");
+    await page.keyboard.press("Tab");
+    expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
+    await fits(page);
+    expect(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`holder-review-${width}-${theme}.png`), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(buy).toBeFocused();
+    const events = await (await request.get(`${api}/__qa/events`)).json();
+    expect(events.filter((row: { kind: string }) => row.kind === "fake-submit")).toHaveLength(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("holder integration: loading, failed proof, retry and opt-out retain honest prices", async ({ page, request }) => {
+  await scenario(request, { delayMs: 800 });
+  await prepare(page, "buyer", "light", 320);
+  await open(page, "/discounts");
+  await expect(page.getByTestId("fee-summary-loading")).toBeVisible();
+  await expect(page.getByTestId("holder-benefits")).toBeVisible();
+  let reject = true;
+  await page.route("**/loyalty/holder/challenge", route => reject
+    ? route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "QA proof temporarily unavailable" }) })
+    : route.continue());
+  await page.getByRole("button", { name: "Verify holder benefit" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "QA proof temporarily unavailable" })).toBeVisible();
+  await expect(page.getByText("Applied", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Continue at loyalty fee without holder benefit", exact: true }).click();
+  await expect(page.getByLabel(/holder discount/)).toHaveCount(0);
+  reject = false;
+  await page.getByRole("button", { name: "Verify holder benefit" }).click();
+  await expect(page.getByText("Applied", { exact: true })).toBeVisible();
+  await fits(page);
+});
+
+test("holder integration: expired review blocks signing and refresh preserves the listing", async ({ page, request }) => {
+  await scenario(request, { quoteExpired: true });
+  await prepare(page);
+  await open(page, "/discounts");
+  await page.getByRole("button", { name: "Buy lowest on Aggro" }).click();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  await expect(drawer.getByTestId("tx-confirm-error")).toContainText("expired fee quote");
+  await expect(drawer.getByTestId("tx-confirm")).toBeDisabled();
+  await scenario(request);
+  const response = page.waitForRequest(row => row.url().endsWith("/loyalty/quote"));
+  await drawer.getByRole("button", { name: "Refresh service fee and review again" }).click();
+  expect((await response).postDataJSON().intent.build.listings[0].id).toBe("qa-holder-listing");
+  await expect(drawer.getByTestId("tx-confirm")).toBeEnabled();
+});
+
+test("holder integration: first acquisition stays pending and confirmation recovers without signing again", async ({ page, request }) => {
+  await scenario(request, { outcome: "pending" });
+  await prepare(page, "buyer", "dark", 320);
+  let confirmed = false;
+  await page.route(/\/chain\/transactions\/[7]{64}$/, route => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ txHash: "7".repeat(64), confirmed }) }));
+  await open(page, "/discounts");
+  await page.getByRole("button", { name: "Buy lowest on Aggro" }).click();
+  const drawer = page.getByTestId("tx-confirm-drawer");
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer.getByTestId("tx-confirm")).toHaveText("Check transaction status");
+  await expect(page.getByText("Pending first acquisition", { exact: true })).toBeVisible();
+  await expect(page.getByText("Applied", { exact: true })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Retry previous signed transaction" }).click();
+  await page.route("**/loyalty/quote", route => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "QA quote expired while pending" }) }));
+  await page.evaluate(() => window.dispatchEvent(new Event("aggro-benefits-changed")));
+  await expect(drawer.getByTestId("tx-confirm-error")).toContainText("QA quote expired while pending");
+  confirmed = true;
+  await drawer.getByTestId("tx-confirm").click();
+  await expect(drawer).toBeHidden();
+  const events = await (await request.get(`${api}/__qa/events`)).json();
+  expect(events.filter((row: { kind: string }) => row.kind === "fake-submit")).toHaveLength(1);
+  expect(events.filter((row: { kind: string }) => row.kind === "fake-retry")).toHaveLength(1);
+  await fits(page);
 });
 test("suspended history and API error never advertise earned discounts", async ({
   page,

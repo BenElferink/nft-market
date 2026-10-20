@@ -15,12 +15,12 @@ import { TxConfirmDrawer } from "./tx-confirm-drawer";
 import { MediaImage } from "./media-image";
 
 type Summary = Awaited<ReturnType<typeof publicAPI.loyaltySummary>>;
-type Props = { summary: Summary; onRefresh: () => void; isCurrent: () => boolean };
+type Props = { summary: Summary; refreshing?: boolean; onRefresh: () => void; isCurrent: () => boolean };
 export function HolderBenefits(props: Props) {
   const session = useWalletSession();
   return <WalletHolderBenefits key={loyaltyKey(session)} {...props} />;
 }
-function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
+function WalletHolderBenefits({ summary, refreshing = false, onRefresh, isCurrent }: Props) {
   const session = useWalletSession();
   const buyButton = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLDivElement>(null);
@@ -37,8 +37,8 @@ function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
   if (!category) return null;
   // A stake address is only a prerequisite; the server still proves identity and ownership.
   const hasStakeAddress = Boolean(session.stakeAddress);
-  const applied = hasStakeAddress && summary.identityVerified && summary.health === "healthy" && category.eligibility === "eligible";
-  const unavailable = summary.health !== "healthy" || category.eligibility === "unavailable";
+  const applied = !refreshing && hasStakeAddress && summary.identityVerified && summary.health === "healthy" && category.eligibility === "eligible";
+  const unavailable = refreshing || summary.health !== "healthy" || category.eligibility === "unavailable";
   const listing = category.listing;
   const access = listing ? listingAccess({ listing, connectedAddress: session.address, connectedStake: session.stakeAddress, connectedAddresses: session.addresses, connectedChain: session.connectedChain }) : null;
   async function verify() {
@@ -96,6 +96,6 @@ function WalletHolderBenefits({ summary, onRefresh, isCurrent }: Props) {
     {waitingForAcquisition && !applied ? <p role="status" className="text-xs text-muted">Your Fox purchase is pending confirmation. The holder benefit is not applied yet.</p> : null}
     {!listing ? <p className="text-xs text-muted">{category.listingAvailability === "unavailable" ? "Couldn’t verify available listings. Retry fee history or view the collection." : "No supported non-self listing is available on Aggro right now."}</p> : listing.venue !== "aggro" ? <p className="text-xs text-muted">This listing is not supported for buying on Aggro.</p> : !access?.canBuy ? <p className="text-xs text-muted">{access?.ownAccount ? "This listing belongs to your wallet." : access?.buyDisabledReason ?? "This listing is not available to buy."}</p> : null}
     <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">How savings work</summary><p className="mt-2 max-w-lg">Ownership is checked for each quote. More Foxes do not multiply savings. With a verified stake identity, your first purchase unlocks savings after confirmation, on a later transaction.</p></details>
-    <TxConfirmDrawer open={Boolean(pending)} intent={pending} confirmLabel="Confirm Fox purchase" returnFocusRef={waitingForAcquisition ? section : buyButton} onPending={() => setAcquisitionPending(true)} onClose={() => { setPending(null); }} />
+    <TxConfirmDrawer open={Boolean(pending)} intent={pending} confirmLabel="Confirm Fox purchase" returnFocusRef={waitingForAcquisition || unavailable ? section : buyButton} onPending={setAcquisitionPending} onConfirmed={onRefresh} onClose={() => { setPending(null); }} />
   </div>;
 }

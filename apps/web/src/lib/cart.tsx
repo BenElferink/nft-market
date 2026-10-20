@@ -6,6 +6,7 @@ import { RefreshCw, ArrowRight, Wallet, ShoppingBag, LoaderCircle, SearchCheck }
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
+import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { publicAPI } from "@/lib/public-api";
 import {
@@ -293,14 +294,16 @@ function CartDrawer({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const attempt = useRef(false);
+  const walletScope = JSON.stringify([session.isConnected, session.connectedChain, loyaltyKey(session)]);
   const liveIdentity = useRef({ wallet: session.address, generation: 0 });
   useLayoutEffect(() => {
     liveIdentity.current = { wallet: session.address, generation: liveIdentity.current.generation + 1 };
-  }, [session.address]);
+    return () => { liveIdentity.current.generation += 1; };
+  }, [walletScope, session.address]);
   const [pendingNotice, setPendingNotice] = useState<{ wallet: string; message: string } | null>(null);
-  const [seenAddress, setSeenAddress] = useState(session.address);
-  if (seenAddress !== session.address) {
-    setSeenAddress(session.address);
+  const [seenIdentity, setSeenIdentity] = useState(walletScope);
+  if (seenIdentity !== walletScope) {
+    setSeenIdentity(walletScope);
     setPendingNotice(null);
     setSubmitError(null);
   }
@@ -413,7 +416,7 @@ function CartDrawer({
       }
     });
     return () => { cancelled = true; };
-  }, [cart.open, session.address]);
+  }, [cart.open, walletScope, session.address]);
 
   useEffect(() => {
     if (!pending || submitting || !cart.open || !session.address) return;
@@ -434,7 +437,7 @@ function CartDrawer({
     }
     timer = setTimeout(() => void poll(), 5000);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [pending, submitting, cart.open, session.address, finishPending]);
+  }, [pending, submitting, cart.open, walletScope, session.address, finishPending]);
 
   async function recoverSigned(resend: boolean) {
     if (attempt.current || !session.address) return;

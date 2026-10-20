@@ -8,7 +8,7 @@ export type HolderHint = { outRef: { txHash: string; index: number }; unit: stri
 type Discovery = { hints: HolderHint[]; expires: number; optedOut?: boolean; error?: string; request?: Promise<void>; controller?: AbortController; consumers?: number };
 // Discovery is a bounded wallet hint, never proof of ownership or payment control.
 const hints = new Map<string, Discovery>();
-const confirmations = new Map<string, { controller: AbortController; policies: string[] }>();
+const confirmations = new Map<string, { controller: AbortController; policies: string[]; wallet: string | null }>();
 export const BENEFITS_CHANGED = "aggro-benefits-changed";
 const changed = () => window.dispatchEvent(new Event(BENEFITS_CHANGED));
 export function holderWalletFields(session: Pick<WalletSession, "address" | "stakeAddress" | "networkId">) {
@@ -113,11 +113,22 @@ export function holderAcquisitionPending(session: WalletSession, policy: string)
   const prefix = `${loyaltyKey(session)}:`;
   return [...confirmations].some(([key, entry]) => key.startsWith(prefix) && entry.policies.includes(policy));
 }
+/** Authenticated expiry releases only this body's acquisition observation. */
+export function releaseExpiredAcquisition(wallet: string, hash: string) {
+  let released = false;
+  for (const [id, entry] of confirmations) {
+    if (entry.wallet !== wallet || !id.endsWith(`:${hash}`)) continue;
+    entry.controller.abort();
+    confirmations.delete(id);
+    released = true;
+  }
+  if (released) changed();
+}
 export function watchWalletBenefits(session: WalletSession, hash: string, policies: string[] = []) {
   if (!/^[a-f0-9]{64}$/.test(hash)) return;
   const key = loyaltyKey(session), id = `${key}:${hash}`;
   if (confirmations.has(id)) return;
-  const controller = new AbortController(); confirmations.set(id, { controller, policies });
+  const controller = new AbortController(); confirmations.set(id, { controller, policies, wallet: session.address });
   refreshWalletBenefits(session);
   void (async () => {
     try {
