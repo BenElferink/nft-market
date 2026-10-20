@@ -230,6 +230,16 @@ labelled leased, not proof of a running worker. Neither a populated map nor a
 finished repair establishes global completion. No execution traces or ETAs are
 inferred from sampled counters.
 
+Accepted unavailable datums remain unresolved evidence gaps. Migration 023 exposes
+`dormant` jobs separately from ready, leased, delayed, exhausted and retryable
+work, with `acceptedUnavailable` output and `dormantJobs` counts in Datum repair.
+The disposition matches an exact recorded output and datum hash; a new output
+sharing that hash keeps its normal retries and operational gate/outage state.
+Failure receipts remain visible as `datum_accepted_unavailable`, without counting
+as retryable or permanent operational failures. Verified cached bytes remove the
+pending disposition; no completeness or successful listing is inferred. Safe
+owner-rights views preserve the console roles' read-only business-table boundary.
+
 `GET /api/v1/pipeline/children` accepts a parent ID, optional cursor/state and
 bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links.
 Hierarchy reads keep the three-second statement deadline and use transaction-local

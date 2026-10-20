@@ -62,7 +62,7 @@ var pipelinePolicy = regexp.MustCompile(`^[0-9a-f]{56}$`)
 var pipelineUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 var pipelineAddress = regexp.MustCompile(`^addr(_test)?1[0-9a-z]{20,200}$`)
 var pipelineStages = []string{"history", "repair", "catalog", "market", "datum", "resync"}
-var pipelineStates = map[string]bool{"": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "complete": true, "retryable": true, "parked": true, "resolved": true, "waiting": true, "outage": true, "idle": true, "active": true, "incomplete": true, "scanning": true, "projecting": true, "unknown": true, "unlinked": true, "superseded": true, "observed": true, "pending": true}
+var pipelineStates = map[string]bool{"": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "complete": true, "retryable": true, "parked": true, "resolved": true, "waiting": true, "outage": true, "idle": true, "active": true, "incomplete": true, "scanning": true, "projecting": true, "unknown": true, "unlinked": true, "superseded": true, "observed": true, "pending": true, "dormant": true}
 
 func validPipelineIdentity(id pipelineIdentity) bool {
 	if len(id.Key) > 512 || len(id.Aux) > 512 || strings.ContainsAny(id.Key+id.Aux, "\x00\r\n") {
@@ -278,7 +278,7 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 			branch := func(kind, states, limitSQL string) string {
 				return `(SELECT kind,key,aux FROM console_observe.pipeline_stream_candidates WHERE kind='` + kind + `' AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
 			}
-			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved'", "$8")
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved','dormant'", "$8")
 			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM stream_jobs))")
 			pageQuery = `WITH stream_jobs AS MATERIALIZED ` + jobs + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM stream_jobs UNION ALL ` + windows + `) stream_page ORDER BY kind,key,aux LIMIT $8`
 		}
@@ -301,7 +301,7 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 				}
 				return `(SELECT kind,key,aux FROM console_observe.` + source + ` WHERE kind='` + kind + `'` + nativeFilter + ` AND stage=$2 AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
 			}
-			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved'", "$8")
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved','dormant'", "$8")
 			policies := branch("policy", "'parked','complete','incomplete'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs))")
 			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM unlinked_jobs)-(SELECT count(*) FROM unlinked_policies))")
 			pageQuery = `WITH unlinked_jobs AS MATERIALIZED ` + jobs + `, unlinked_policies AS MATERIALIZED ` + policies + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM unlinked_jobs UNION ALL SELECT kind,key,aux FROM unlinked_policies UNION ALL ` + windows + `) unlinked_page ORDER BY kind,key,aux LIMIT $8`
@@ -444,7 +444,7 @@ func buildPipelineTopology(data map[string]any, summary map[string]map[string]*f
 				pipelineMetric(node.Metrics, target, r[source])
 			}
 		case "catalog", "market":
-			for _, metric := range []string{"ready", "leased", "delayed", "exhausted", "retryable", "queueParked"} {
+			for _, metric := range []string{"ready", "leased", "delayed", "exhausted", "retryable", "queueParked", "dormant"} {
 				zero := 0.0
 				node.Metrics[metric] = &zero
 			}
@@ -455,7 +455,7 @@ func buildPipelineTopology(data map[string]any, summary map[string]map[string]*f
 				if !match {
 					continue
 				}
-				for target, source := range map[string]string{"ready": "ready", "leased": "leased", "delayed": "delayed", "exhausted": "exhausted", "retryable": "retryableFailures", "queueParked": "parkedFailures"} {
+				for target, source := range map[string]string{"ready": "ready", "leased": "leased", "delayed": "delayed", "exhausted": "exhausted", "retryable": "retryableFailures", "queueParked": "parkedFailures", "dormant": "dormant"} {
 					v, _ := q[source].(float64)
 					*node.Metrics[target] += v
 				}
@@ -477,6 +477,9 @@ func buildPipelineTopology(data map[string]any, summary map[string]map[string]*f
 				}
 			}
 		case "datum":
+			if count := node.Metrics["acceptedUnavailable"]; count != nil && *count > 0 {
+				node.State = "dormant"
+			}
 			if count := node.Metrics["waitingJobs"]; count != nil && *count > 0 {
 				node.State = "waiting"
 			}

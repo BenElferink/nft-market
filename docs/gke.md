@@ -330,7 +330,52 @@ Indexer datum lookup uses retained Ogmios evidence in PostgreSQL, then Kupo, the
 
 When the window is cleared, `make secrets` explicitly removes its old Kubernetes Secret data field before rolling the affected workloads. It also removes any old Blockfrost key/window fields from the migrator Secret. Secret apply alone does not guarantee removal of fields previously written through `stringData`.
 
-Hash-only market outputs detach into durable repairs when their datum is missing, the provider is unavailable, or another lookup is in flight. The original window item completes once while the detached repair retains the lookup cause and the existing missing/outage cooldown. Produced outputs do not block otherwise verified spend reconciliation; unavailable spent-input datums still gate settlement. If a witness commits before a new detached repair becomes visible, the next ordinary outage retry reuses its retained preimage after the five-minute retry delay; the enqueue and witness wake are not a single atomic handoff. Only authenticated preimages permit later listing or sale projections.
+Hash-only market outputs detach into durable repairs when their datum is missing, the provider is unavailable, or another lookup is in flight. The original window item completes once while the detached repair retains the lookup cause and the existing missing/outage cooldown. Produced outputs do not block otherwise verified spend reconciliation; unavailable spent-input datums still gate settlement. For ordinary unrecorded failures, if a witness commits before a new detached repair becomes visible, the next ordinary outage retry reuses its retained preimage after the five-minute retry delay. Recorded accepted-unavailable entries instead use explicit admission gating and zero-delay enqueue: no timer probe runs while bytes are absent, and a reveal before enqueue also permits immediate admission. Only authenticated preimages permit later listing or sale projections.
+
+### Accepted-unavailable datums
+
+This is an explicit reviewed data disposition, not an automatic result of a 404
+or provider outage. Transactional migrations `022_accepted_unavailable_datums`
+and `023_console_dormant_datums` must precede the matching indexer/admin rollout.
+The schema migration alone accepts no entries. Source deployment and applying
+the disposition to production require their usual separate authorization and
+schema/recovery gates. Existing retry behavior remains until both are applied.
+
+The immutable input `backend/registry/accepted-unavailable-mainnet-20261020.json`
+contains the reviewed original 3,266 outref/hash/address entries (3,240 distinct
+hashes), cross-checked against the complete evidence ledger attached to NFT-133.
+Its SHA-256 is
+`3110b229cfdb41a736c6cff6dbb20ea0517ca2d01ae9568f74462377ce64a34c`.
+It is public chain data, not a secret or a list of proven valid listings. New
+unrecorded failures, including a new output with the same hash, keep retrying.
+
+Use an already configured, authorized mainnet backend environment with database
+access. The command makes no provider/archive requests and creates no resources:
+
+```bash
+backend datum-accept-unavailable backend/registry/accepted-unavailable-mainnet-20261020.json
+# Only at the separately authorized disposition-application stage:
+backend datum-accept-unavailable backend/registry/accepted-unavailable-mainnet-20261020.json --apply
+```
+
+The default dry run checks every retained output/hash/address and matching
+failure receipt, authenticates any already-present bytes and refuses conflicting
+records; it writes no disposition or queue changes. Application is all-or-nothing
+and idempotent and never clears receipts, marks repairs recovered or fabricates
+market projections. Drain/pause ordinary market workers using the approved
+maintenance procedure before application for a strict cutover without in-flight
+lookups. A detected active claim causes refusal; the check does not cancel an
+already-running provider request or fence a concurrently created invisible job.
+Do not change lease/run_at/priority fields to force the command through.
+
+After authorized rollout/application, inspect the exact cohort summary and
+console `acceptedUnavailable`/`dormantJobs` evidence, verify no routine accepted
+repair claims/provider calls, and verify new failures still progress normally.
+The console retains the unavailable gap separately from operational failures;
+zero runnable work does not establish full data completeness. Verified natural
+inline/witness bytes wake matching work through the existing fenced transaction;
+direct matched CBOR is hash-authenticated before reuse. No periodic archive
+lookups, paid plans, manual fake bytes or generic failure clearing are needed.
 
 Existing `provider usage` log summaries report workload, provider, operation, fallback reason, HTTP result category, attempted requests and total duration each minute; they contain no raw hashes, payloads, URLs or credentials. For a Kupo access probe, match the application's `Accept: application/json` and `User-Agent: Go-http-client/1.1`: an edge response `403` with Cloudflare code `1010` can reflect the probe user agent rather than invalid credentials. Check both a bounded known-outref query and a datum lookup; a Kupo `200 null` datum response means the preimage is unavailable.
 

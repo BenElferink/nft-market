@@ -29,6 +29,7 @@ const metrics: Record<string, string[]> = {
     "delayed",
     "exhausted",
     "waitingDatum",
+    "dormant",
     "activeWindows",
     "pendingItems",
     "unresolvedFailures",
@@ -233,8 +234,9 @@ export function History({
       "delayed",
       "exhausted",
       "queueParked",
+      "dormant",
     ],
-    "stage:datum": ["gates", "waitingJobs", "leased", "delayed", "outage"],
+    "stage:datum": ["gates", "waitingJobs", "acceptedUnavailable", "dormantJobs", "leased", "delayed", "outage"],
     "stage:resync": ["targets", "complete", "incomplete"],
   };
   const options = relationKey

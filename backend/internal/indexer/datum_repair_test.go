@@ -126,7 +126,7 @@ func TestConfirmedMissingDatumDeduplicatesRemoteLookup(t *testing.T) {
 func TestMissingDatumCooldownAndFencedItemReschedule(t *testing.T) {
 	e := integrationEngine(t)
 	ctx := context.Background()
-	hash := strings.Repeat("b", 64)
+	hash := testDatumHash(t, "80")
 	if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO datum_lookup_state(hash,misses,next_remote_at) VALUES($1,2,now()+interval '6 hours')`, hash); err != nil {
 		t.Fatal(err)
 	}

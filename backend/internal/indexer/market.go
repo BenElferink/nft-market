@@ -317,6 +317,15 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 	if r := e.Provider.Config.Public.Release; venue == "aggro" && r != nil && u.Address == r.Scripts["bid"].Address && u.DatumType != "inline" {
 		return nil, nil, fmt.Errorf("%w: Bid output requires an inline datum", errUnsupportedMarketOutput)
 	}
+	if u.DatumHash != "" {
+		if err := e.acceptedDatum(ctx, m); err != nil {
+			var deferred *deferredDatum
+			if errors.As(err, &deferred) {
+				return nil, nil, fmt.Errorf("%w: %w", errMarketDatumUnavailable, err)
+			}
+			return nil, nil, err
+		}
+	}
 	if u.Datum == nil && u.DatumHash != "" {
 		d, err := e.historyDatum(ctx, u.DatumHash)
 		if err != nil {

@@ -96,6 +96,15 @@ func (e *Engine) enqueueMarketDatumRetry(ctx context.Context, tx pgx.Tx, w Work,
 	if outage {
 		delay = int(datumOutageCheck / time.Second)
 	}
+	var accepted bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM accepted_unavailable_datums WHERE outref=$1 AND datum_hash=$2 AND address=$3)`, outref, w.Match.DatumHash, w.Address).Scan(&accepted); err != nil {
+		return err
+	}
+	if accepted {
+		// A dormant entry is ineligible until verified bytes exist. Zero delay
+		// also handles a reveal committing before this new job becomes visible.
+		delay = 0
+	}
 	if available {
 		delay = 0
 	}
@@ -103,10 +112,14 @@ func (e *Engine) enqueueMarketDatumRetry(ctx context.Context, tx pgx.Tx, w Work,
 	if err != nil {
 		return err
 	}
-	if created && outage {
+	if created && (outage || accepted) {
 		// Preserve the original typed lookup cause without changing an existing
 		// repair claim, retry time, or the shared missing/outage lookup state.
-		_, err = tx.Exec(ctx, `UPDATE indexer_jobs SET last_error=$2,waiting_datum_hash=$3 WHERE queue='market-indexer-item' AND idempotency_key=$1 AND finished_at IS NULL`, "market-datum:"+outref, deferred.cause.Error(), deferred.hash)
+		message := "accepted unavailable datum; awaiting verified bytes"
+		if outage {
+			message = deferred.cause.Error()
+		}
+		_, err = tx.Exec(ctx, `UPDATE indexer_jobs SET last_error=$2,waiting_datum_hash=$3,waiting_datum_outref=CASE WHEN $4 THEN $5 ELSE NULL END WHERE queue='market-indexer-item' AND idempotency_key=$1 AND finished_at IS NULL`, "market-datum:"+outref, message, w.Match.DatumHash, accepted, outref)
 	}
 	return err
 }
