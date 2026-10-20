@@ -185,6 +185,12 @@ func coins(u cardano.UTxO) *big.Int {
 }
 
 func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input cardano.UTxO, branch uint64, fieldCount int, produced []provider.Match) SpendEvidence {
+	if m.Address == cardano.LegacyJPGAddress {
+		if venue != "jpg-v2" {
+			return SpendEvidence{}
+		}
+		return e.legacyJPGSaleEvidence(m, input, branch, fieldCount, produced)
+	}
 	// These pinned venue interfaces distinguish InstantBuy (Constr 1)
 	// from Cancel (Constr 0). Shared/unknown redeemers remain unverified.
 	supported := map[string]bool{"flipr": true, "jpg-v2": true, "jpg-v3": true, "wayup": true, "crashr": true, "jamonbread": true, "genesishouse": true, "tokenriot": true}

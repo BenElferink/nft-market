@@ -519,6 +519,13 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		} else {
 			return nil, nil, errors.New("unrecognized Aggro datum")
 		}
+	} else if venue == "jpg-v2" && u.Address == LegacyJPGAddress {
+		sale, err := DecodeLegacyJPGSale(u, network)
+		if err != nil {
+			return nil, nil, err
+		}
+		seller, _ = FromKeys(sale.Seller, "", network)
+		policy, name, price = sale.Policy, sale.AssetName, sale.Price
 	} else if venue == "flipr" || venue == "cnftio" {
 		v, e := Datum(u.Datum)
 		if e != nil {
