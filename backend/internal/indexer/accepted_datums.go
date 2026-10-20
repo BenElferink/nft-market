@@ -126,6 +126,30 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	if _, err = tx.Exec(ctx, `SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='15s'; SELECT pg_advisory_xact_lock(15703266)`); err != nil {
 		return nil, err
 	}
+	refs := make([]string, len(m.Entries))
+	for i, entry := range m.Entries {
+		refs[i] = entry.Outref
+	}
+	// Scan the unfinished queue once, rather than once per manifest entry.
+	// Uncorrelated IN subqueries build bounded membership sets even when the
+	// statement uses bind parameters. Preserve all three dependency identities
+	// and fence the matching rows in one global lock order without mutating jobs.
+	rows, err := tx.Query(ctx, `SELECT COALESCE(locked_until>clock_timestamp(),false) FROM indexer_jobs WHERE finished_at IS NULL AND ((queue='market-indexer-item' AND idempotency_key IN (SELECT 'market-datum:'||unnest($1::text[]))) OR waiting_datum_outref IN (SELECT unnest($1::text[])) OR ((payload->'match'->>'transaction_id')||'#'||(payload->'match'->>'output_index') IN (SELECT unnest($1::text[])))) ORDER BY id FOR UPDATE`, refs)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var active bool
+		if err = rows.Scan(&active); err != nil || active {
+			rows.Close()
+			return nil, errors.New("accepted entry has an active queue claim; wait for ordinary completion")
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
 	available, existing := 0, 0
 	for _, entry := range m.Entries {
 		var body []byte
@@ -139,24 +163,6 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 		var failure bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM index_sync_failures WHERE id='market-datum:'||$1 AND chain='cardano' AND pipeline='market' AND entity_type='market_datum' AND entity_key=$1 AND venue_address=$2 AND body->>'datumHash'=$3)`, entry.Outref, entry.Address, entry.Hash).Scan(&failure); err != nil || !failure {
 			return nil, fmt.Errorf("manifest output %s lacks matching retained failure evidence", entry.Outref)
-		}
-		// Fence existing queue claims during acceptance. No mutable queue field
-		// is changed. Concurrent new jobs recheck disposition before lookup.
-		rows, queryErr := tx.Query(ctx, `SELECT COALESCE(locked_until>now(),false) FROM indexer_jobs WHERE finished_at IS NULL AND ((queue='market-indexer-item' AND idempotency_key='market-datum:'||$1) OR waiting_datum_outref=$1 OR ((payload->'match'->>'transaction_id')||'#'||(payload->'match'->>'output_index')=$1)) ORDER BY id FOR UPDATE`, entry.Outref)
-		if queryErr != nil {
-			return nil, queryErr
-		}
-		for rows.Next() {
-			var active bool
-			if err = rows.Scan(&active); err != nil || active {
-				rows.Close()
-				return nil, errors.New("accepted entry has an active queue claim; wait for ordinary completion")
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
 		}
 		var cbor string
 		err = tx.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, entry.Hash).Scan(&cbor)
