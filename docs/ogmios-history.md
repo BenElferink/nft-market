@@ -100,6 +100,33 @@ the stability ceiling also proves empty slots through that ceiling; this coverag
 is recorded separately from the last actual block slot. Neither an empty MiniKupo
 response nor its `/health` response can advance this watermark.
 
+### Legacy JPG BuySell settlement
+
+The pinned Plutus V1 BuySell script
+`4a59ebd93ea53d1bbf7f82232c7b012700a0cf4bb78d879dabb1a20a`
+uses a separate adapter. Its six-field datum contains the seller payment key,
+gross price, policy ID, asset name, royalty payment key and royalty rate per
+thousand. The royalty key is not a seller stake credential. Buy is constructor
+zero; Close is constructor one and can also withdraw or relist an asset.
+Other supported scripts retain their own settlement rules.
+
+A sale requires the exact retained Buy redeemer, valid datum, matching NFT and
+movement to a distinct wallet. Retained outputs must cover the seller,
+marketplace and royalty payments. Marketplace fees are at least one ADA or two
+percent of the gross price; positive royalties use the datum's per-thousand
+rate with a one ADA minimum. Fractional lovelace minima round upward. Required
+payments sharing a payment credential are combined before comparing actual
+outputs, so one payment cannot satisfy independent obligations twice. The
+adapter conservatively requires the complete gross price even when the old
+validator permits a smaller seller payment for a zero royalty rate.
+
+The ABI is anchored to the [published legacy program and types](https://github.com/jpg-store/contracts-v1/tree/2113993ee7bca2c73551a092724c39fd647f1872).
+The pinned validator differs from that repository's text-envelope artifact only
+in its applied marketplace payment-key parameter. A venue label or another
+deployment address alone is insufficient to select this adapter. Missing or
+inconsistent evidence produces no sale; it never authorizes guessed payments,
+provider fallbacks, history resets or synthetic production records.
+
 History-dependent workers wait for the first committed cursor before claiming
 jobs, preserving their bounded retry attempts during initial startup. Each
 indexer process reuses one serialized, dedicated intersection connection; every
