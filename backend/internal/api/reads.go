@@ -220,7 +220,9 @@ func (s *Server) owner(r *http.Request) (any, error) {
 	if err = s.verify(r.Context()); err != nil {
 		return nil, err
 	}
-	rows, err := s.Provider.ByUnit(r.Context(), u)
+	// Owner display needs an address, not every output's reference script and
+	// inline datum. Fetch a datum only when decoding a recognized venue below.
+	rows, err := s.Provider.RawByUnit(r.Context(), u)
 	if err != nil {
 		return nil, err
 	}

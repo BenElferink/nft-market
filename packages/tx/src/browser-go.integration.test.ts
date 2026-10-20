@@ -16,6 +16,8 @@ import { listIntent, buyIntent, unlistIntent, updatePriceIntent, offerIntent, ca
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { askDatum, bidDatum, registryDatum } from "./plutus-data.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
+import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
+const hasTestDatabase = databaseBackedIntegrationEnabled();
 const seed = "11".repeat(32), policy = "ab".repeat(28), name = "41", unit = policy + name;
 const protocol = { minFeeA: 44, minFeeB: 155381, maxTxSize: 16384, maxValSize: 5000, keyDeposit: "2000000", poolDeposit: "500000000", drepDeposit: "500000000", govActionDeposit: "100000000000", priceMem: 0.0577, priceStep: 0.0000721, maxTxExMem: "14000000", maxTxExSteps: "10000000000", coinsPerUtxoByte: "4310", collateralPercentage: 150, maxCollateralInputs: 3, minFeeRefScriptCostPerByte: 15, costModels: { PlutusV1: { "0": 1 }, PlutusV2: { "0": 1 }, PlutusV3: { "0": 1 } } };
 afterEach(() => vi.useRealTimers());
@@ -84,7 +86,7 @@ describe("actual public browser builder → private Go validator", () => {
 });
 
 
-for (const action of ["list", "offer"] as const) it.skipIf(!process.env.TEST_DATABASE_URL)(`builds quoted ${action} with production Go loyalty and persists its candidate before dispatch`, async () => {
+for (const action of ["list", "offer"] as const) it.skipIf(!hasTestDatabase)(`builds quoted ${action} with production Go loyalty and persists its candidate before dispatch`, async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
   const wallet = addressFromPaymentStake(KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(seed))), "22".repeat(28), "mainnet");
   const other = addressFromPaymentStake("33".repeat(28), "44".repeat(28), "mainnet");

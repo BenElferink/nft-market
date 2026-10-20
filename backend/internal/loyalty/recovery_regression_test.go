@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
@@ -12,6 +13,76 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestConcurrentQuoteBindingKeepsOneBodyAndOneCandidate(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	activate(t, s)
+	w, key := wallet(t, true)
+	session := verifyWallet(t, s, w, key)
+	fingerprint, _ := Fingerprint(map[string]any{"action": "list"})
+	q, err := s.Quote(ctx, "mainnet", "r", w, session, "list", fingerprint, 1, 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	type result struct {
+		hash  string
+		quote ValidatedQuote
+		err   error
+	}
+	results := make(chan result, 12)
+	var workers sync.WaitGroup
+	for i := 0; i < cap(results); i++ {
+		hash := strings.Repeat("b", 64)
+		if i%2 == 0 {
+			hash = strings.Repeat("c", 64)
+		}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			quote, err := s.ValidateQuote(ctx, q.ID, "mainnet", "r", w.ChangeAddress, fingerprint, 1, hash, 200)
+			results <- result{hash, quote, err}
+		}()
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+	var winner string
+	accepted := 0
+	for result := range results {
+		if result.err != nil {
+			if !errors.Is(result.err, ErrInvalid) {
+				t.Fatal("unexpected concurrent validation failure", result.err)
+			}
+			continue
+		}
+		accepted++
+		if winner != "" && winner != result.hash {
+			t.Fatal("concurrent requests bound a quote to different bodies")
+		}
+		winner = result.hash
+		if err := s.RecordCandidate(ctx, result.quote, result.hash); err != nil {
+			t.Fatal("identical body attribution failed", err)
+		}
+	}
+	if accepted != 6 {
+		t.Fatal("same-body requests were not idempotent", accepted)
+	}
+	var body, actor string
+	var candidates int
+	if err := s.DB.Pool.QueryRow(ctx, `SELECT body_hash,actor,(SELECT count(*) FROM loyalty_candidates WHERE quote_id=$1) FROM loyalty_quotes WHERE id=$1`, q.ID).Scan(&body, &actor, &candidates); err != nil {
+		t.Fatal(err)
+	}
+	if body != winner || actor != "stake:"+cardano.Stake(w.ChangeAddress) || candidates != 1 {
+		t.Fatal("binding lost identity or duplicated attribution", body, actor, candidates)
+	}
+	var credits int
+	if err := s.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM loyalty_credits`).Scan(&credits); err != nil || credits != 0 {
+		t.Fatal("pending candidate earned credit", credits, err)
+	}
+}
 
 func TestRestrictedAPIRoleCanVerifyAccountingWithoutOperatorWrites(t *testing.T) {
 	ctx := context.Background()

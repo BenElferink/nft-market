@@ -225,6 +225,26 @@ const server = createServer(async (req, res) => {
       return keys.length ? [{ after: "", through: keys.at(-1) }] : [];
     }) });
     if (path === "/sitemap/page") return send(res, 200, { entries: sitemapKeys.filter(key => key.split(":")[0] === url.searchParams.get("through")?.split(":")[0] && key > (url.searchParams.get("after") ?? "") && key <= url.searchParams.get("through")).map(key => ({ key })) });
+    if (path === "/listings/page" || path === "/sales/page") {
+      const query = url.searchParams;
+      const sale = path === "/sales/page";
+      const asOf = Number(query.get("asOf") || Date.now());
+      const from = Number(query.get("from") || 0);
+      const needle = (query.get("q") || "").trim().toLowerCase();
+      const venue = query.get("venue");
+      const time = row => Date.parse(sale ? row.soldAt : row.listedAt) || 0;
+      const rows = (query.get("chain") === "midnight" ? [] : sale ? catalog.sales : catalog.listings.filter(listed).filter(nft))
+        .filter(row => time(row) >= from && time(row) <= asOf)
+        .filter(row => !venue || row.venue === venue || (["jpg-v2", "jpg-v3"].includes(venue) && ["jpg-v2", "jpg-v3"].includes(row.venue)))
+        .filter(row => !needle || [row.id, row.name, row.asset.unit, row.collectionPolicyId].some(value => value?.toLowerCase().includes(needle)))
+        .sort((a, b) => time(b) - time(a) || a.id.localeCompare(b.id));
+      // Offset tokens here belong only to the loopback UI fixture; production
+      // keyset semantics and scope validation have PostgreSQL integration tests.
+      const offset = Number(query.get("cursor") || 0);
+      const limit = Math.min(100, Number(query.get("limit") || 36));
+      const nextCursor = rows.length > offset + limit ? String(offset + limit) : null;
+      return send(res, 200, { items: rows.slice(offset, offset + limit), nextCursor, hasMore: nextCursor !== null, asOf });
+    }
     if (path === "/listings") return send(res, 200, catalog.listings.filter(listed).filter(nft));
     if (path === "/offers") return send(res, 200, catalog.offers);
     if (path === "/rates/ada-usd") return send(res, 200, { usdPerAda: 0.5 });

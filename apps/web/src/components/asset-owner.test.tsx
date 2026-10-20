@@ -1,6 +1,6 @@
 import { SERVICE_ADDRESS } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AssetOwner } from "./asset-owner";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 
@@ -12,6 +12,7 @@ const unit = `${"a".repeat(56)}01`;
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("AssetOwner", () => {
@@ -40,5 +41,50 @@ describe("AssetOwner", () => {
     rerender(<AssetOwner chain="cardano" unit={`${"b".repeat(56)}02`} fallback={owner} />);
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", stakeAddressFrom(owner)));
+    expect(await screen.findByText("Live owner unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("Indexed seller")).toBeInTheDocument();
+  });
+
+  it("reports a deadline and recovers only on an explicit retry", async () => {
+    vi.useFakeTimers();
+    let firstSignal: AbortSignal | undefined;
+    const fetcher = vi.fn()
+      .mockImplementationOnce((_url: URL, options: RequestInit) => new Promise((_resolve, reject) => {
+        firstSignal = options.signal ?? undefined;
+        firstSignal?.addEventListener("abort", () => reject(firstSignal?.reason), { once: true });
+      }))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ address: live, stakeAddress: null }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<AssetOwner chain="cardano" unit={unit} fallback={owner} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Checking live owner");
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(firstSignal?.aborted).toBe(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Live owner unavailable.");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Retry owner lookup" }));
+    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", live));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts obsolete lookups and ignores a late result after changing assets", async () => {
+    let finishFirst: ((response: Response) => void) | undefined;
+    let firstSignal: AbortSignal | undefined;
+    const fetcher = vi.fn()
+      .mockImplementationOnce((_url: URL, options: RequestInit) => {
+        firstSignal = options.signal ?? undefined;
+        return new Promise<Response>((resolve) => { finishFirst = resolve; });
+      })
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ address: null, stakeAddress: null }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetcher);
+    const { rerender, unmount } = render(<AssetOwner chain="cardano" unit={unit} />);
+    rerender(<AssetOwner chain="cardano" unit={`${"b".repeat(56)}02`} fallback={owner} />);
+    expect(firstSignal?.aborted).toBe(true);
+    await screen.findByText("Live owner not identified.");
+    finishFirst?.(new Response(JSON.stringify({ address: live, stakeAddress: "stake1obsolete" }), { headers: { "content-type": "application/json" } }));
+    await waitFor(() => expect(screen.getByTestId("asset-owner")).toHaveAttribute("title", stakeAddressFrom(owner)));
+    expect(screen.getByText("Indexed seller")).toBeInTheDocument();
+    unmount();
   });
 });

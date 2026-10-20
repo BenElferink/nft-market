@@ -868,6 +868,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/listings/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chronological keyset pages of listings */
+        get: operations["listingsPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sales/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chronological keyset pages of sales */
+        get: operations["salesPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1447,6 +1481,18 @@ export interface components {
         ActivityPage: {
             items: components["schemas"]["Activity"][];
             nextCursor: string | null;
+        };
+        ListingPage: {
+            items: components["schemas"]["Listing"][];
+            nextCursor: string | null;
+            hasMore: boolean;
+            asOf: number;
+        };
+        SalePage: {
+            items: components["schemas"]["Sale"][];
+            nextCursor: string | null;
+            hasMore: boolean;
+            asOf: number;
         };
     };
     responses: never;
@@ -4964,6 +5010,88 @@ export interface operations {
             };
             /** @description Rejected or temporarily unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listingsPage: {
+        parameters: {
+            query?: {
+                chain?: components["schemas"]["ChainId"];
+                venue?: components["schemas"]["Venue"];
+                q?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                from?: number;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                to?: number;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                asOf?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page; no total count is computed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListingPage"];
+                };
+            };
+            /** @description Invalid or incompatible feed scope or cursor. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    salesPage: {
+        parameters: {
+            query?: {
+                chain?: components["schemas"]["ChainId"];
+                venue?: components["schemas"]["Venue"];
+                q?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                from?: number;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                to?: number;
+                /** @description Inclusive epoch milliseconds; continuation must retain the original filter scope. */
+                asOf?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A bounded page; no total count is computed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalePage"];
+                };
+            };
+            /** @description Invalid or incompatible feed scope or cursor. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
