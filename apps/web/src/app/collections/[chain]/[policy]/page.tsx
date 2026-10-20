@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { loadCollectionPage } from "@/lib/collection-desk-loader";
 import { collectionHasNfts, collectionPath, resolveCollectionMedia, SITE_DESCRIPTION } from "@aggro/types";
-import { CollectionDesk } from "@/components/collection-desk";
+import { CollectionDiscovery } from "@/components/collection-discovery";
 import { requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
 
@@ -34,7 +34,8 @@ export default async function CollectionPage({
   const { collection, listings, offers, latestMintImage, events, hasMoreAssets, hasMoreOffers, facets } = await loadCollectionPage(policy, chain);
   if (!collection || !collectionHasNfts(collection)) notFound();
   return (
-    <CollectionDesk
+    <CollectionDiscovery
+      key={`${chain}:${collection.policyId}`}
       collection={collection}
       listings={listings}
       offers={offers}
