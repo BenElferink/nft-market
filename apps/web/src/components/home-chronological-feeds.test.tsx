@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Listing, Sale } from "@aggro/types";
+import { unlistIntent } from "@aggro/tx";
+import { hideIntentListings } from "@/lib/spent-listings";
 import { HomeChronologicalFeeds } from "./home-chronological-feeds";
 import { HomePageFeeds } from "./home-page-feeds";
 
@@ -64,5 +66,45 @@ describe("global chronological feeds", () => {
     await screen.findByText("New result");
     await act(async () => old.resolve(page([row("Stale result")])));
     expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
+  });
+
+  it("removes confirmed spent listings before counting and virtualizing without losing the raw cursor or sales", async () => {
+    const spent = Array.from({ length: 36 }, (_, index) => row(`Confirmed unlisted asset ${index}`));
+    const older = row("Older available listing");
+    api.listingsPage.mockResolvedValueOnce(page(spent, "older-cursor"))
+      .mockResolvedValueOnce(page([spent[0], older]));
+    api.salesPage.mockResolvedValue(page([{ ...spent[0], name: "Sale with the same id", soldAt: new Date(asOf).toISOString(), buyer: "buyer" }]));
+    mount();
+    const listings = within(screen.getByRole("region", { name: "Live listings" }));
+    await listings.findByText("Confirmed unlisted asset 0");
+    act(() => { for (const listing of spent) hideIntentListings(unlistIntent([listing])); });
+    expect(listings.queryByText("Confirmed unlisted asset 0")).not.toBeInTheDocument();
+    expect(listings.queryByTestId("virtual-list")).not.toBeInTheDocument();
+    expect(listings.queryByText("1 loaded", { exact: true })).not.toBeInTheDocument();
+    expect(listings.getByText("0 loaded · More available")).toBeInTheDocument();
+    expect(listings.getByText("No available listings in the loaded records. Load more to check older records.")).toBeInTheDocument();
+    expect(listings.queryByTestId("live-listings-end")).not.toBeInTheDocument();
+    expect(await screen.findByText("Sale with the same id")).toBeInTheDocument();
+    fireEvent.click(listings.getByRole("button", { name: "Load more live listings" }));
+    await listings.findByText("Older available listing");
+    expect(api.listingsPage.mock.calls.at(-1)?.[0].query.cursor).toBe("older-cursor");
+    expect(listings.queryByText("Confirmed unlisted asset 0")).not.toBeInTheDocument();
+    expect(listings.getByTestId("virtual-list")).toHaveAttribute("data-total", "1");
+    expect(listings.getByText("1 loaded", { exact: true })).toBeInTheDocument();
+    expect(listings.getByTestId("live-listings-end")).toHaveTextContent("1 result.");
+  });
+
+  it("shows the empty end state after the last loaded listing is confirmed spent", async () => {
+    const listing = row("Terminal confirmed listing");
+    api.listingsPage.mockResolvedValue(page([listing]));
+    api.salesPage.mockResolvedValue(page());
+    mount();
+    const listings = within(screen.getByRole("region", { name: "Live listings" }));
+    await listings.findByText("Terminal confirmed listing");
+    act(() => hideIntentListings(unlistIntent([listing])));
+    expect(listings.getByText("0 loaded", { exact: true })).toBeInTheDocument();
+    expect(listings.getByText("No listings match these filters.")).toBeInTheDocument();
+    expect(listings.getByTestId("live-listings-end")).toHaveTextContent("0 results.");
+    expect(listings.queryByTestId("virtual-list")).not.toBeInTheDocument();
   });
 });

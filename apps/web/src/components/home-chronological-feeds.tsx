@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import type { Listing, Sale, Venue } from "@aggro/types";
 import { publicAPI } from "@/lib/public-api";
 import { useCursorResults } from "@/lib/use-cursor-results";
+import { useSpentListingIds } from "@/lib/spent-listings";
 import { useActivityRange, useFeedChainFilter } from "./home-feed-filters";
 import { useWalletSession } from "./wallet-session";
 import { MarketFeed } from "./market-feed";
@@ -30,13 +31,17 @@ function ChronologicalFeed({ kind, initialAsOf }: { kind: "listings" | "sales"; 
     queryKey: JSON.stringify([kind, q, chain, venue, from, asOf, revision, session.address, session.connectedChain, session.networkId]),
     loadPage, getKey, label: kind === "listings" ? "Listings" : "Sales",
   });
+  const spent = useSpentListingIds();
+  const items = kind === "listings" ? results.items.filter(item => !spent.has(item.id)) : results.items;
   const refresh = () => { setAsOf(Date.now()); setRevision(value => value + 1); };
   return <MarketFeed
     title={kind === "listings" ? "Live listings" : "Recent sales"}
     testId={kind === "listings" ? "live-listings" : "recent-sales"}
-    items={results.items} asOf={asOf} loading={results.loading} error={Boolean(results.error)}
+    items={items} asOf={asOf} loading={results.loading} error={Boolean(results.error)}
     onRefresh={refresh} source="Newest first · Indexed records through the last refresh."
-    empty={`No ${kind} match these filters.`}
+    empty={kind === "listings" && results.items.length > 0 && results.hasMore
+      ? "No available listings in the loaded records. Load more to check older records."
+      : `No ${kind} match these filters.`}
     filters={{ query, venue, onQuery: setQuery, onVenue: setVenue }}
     pagination={{ hasMore: results.hasMore, loadMore: results.loadMore, retry: results.retry }}
     render={item => "soldAt" in item ? <MarketSaleRow sale={item} /> : <MarketListingRow listing={item} />}

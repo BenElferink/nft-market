@@ -22,8 +22,10 @@ sit side by side on desktop and stack on mobile. Each panel searches the full
 indexed match set and has its own venue filter; chain and activity time range
 apply to both panels. Refresh starts a new timestamp window. Loaded counts never
 claim a global total, and the end state appears only when the server has no next
-cursor. Scroll-to-end and Load more share one cancellable request; append errors
-retain rows with explicit retry. Filter and wallet changes discard obsolete
+cursor. Confirmed spent listings leave the visible rows and counts while raw
+pagination continues; historical sales remain visible. Scroll-to-end and Load
+more share one cancellable request; append errors retain rows with explicit
+retry. Filter and wallet changes discard obsolete
 requests. A timestamp ceiling limits new current rows, while backfill and canonical
 changes can still affect history. Listing rows retain the existing transaction
 actions and activation gates. See [activity API](activity-api.md) for the wire

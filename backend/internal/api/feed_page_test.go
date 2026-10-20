@@ -3,12 +3,91 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
+
+func TestFeedPagesShareSearchBudgetAndValidateBeforeAdmission(t *testing.T) {
+	s := Server{}
+	s.searches.Store(2)
+	for _, kind := range []string{"listings", "sales"} {
+		_, err := s.feedPage(kind)(httptest.NewRequest("GET", "/"+kind+"/page?q=absent&limit=1", nil))
+		if e, ok := err.(publicError); !ok || e.Status != 429 || s.searches.Load() != 2 {
+			t.Fatalf("%s bypassed shared budget or leaked admission: %v", kind, err)
+		}
+		_, err = s.feedPage(kind)(httptest.NewRequest("GET", "/"+kind+"/page?limit=0", nil))
+		if e, ok := err.(publicError); !ok || e.Status != 400 || s.searches.Load() != 2 {
+			t.Fatalf("%s validated after admission: %v", kind, err)
+		}
+	}
+	if _, err := s.search(httptest.NewRequest("GET", "/search?q=absent", nil)); err == nil || s.searches.Load() != 2 {
+		t.Fatal("search does not share the feed budget", err)
+	}
+}
+
+func TestFeedPagesBoundDatabaseWaitAndReleaseAdmission(t *testing.T) {
+	db := integrationDB(t)
+	s := Server{DB: db}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	lock, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback(context.Background())
+	if _, err = lock.Exec(ctx, `LOCK TABLE sales IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	errorsOut := make(chan error, 2)
+	started := time.Now()
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := s.feedPage("sales")(httptest.NewRequest("GET", "/sales/page?q=absent&limit=1", nil).WithContext(ctx))
+			errorsOut <- err
+		}()
+	}
+	deadline := time.Now().Add(time.Second)
+	for s.searches.Load() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.searches.Load() != 2 {
+		t.Fatal("fixture did not start both bounded feed reads")
+	}
+	if _, err = s.feedPage("listings")(httptest.NewRequest("GET", "/listings/page", nil)); err == nil {
+		t.Fatal("third feed bypassed admission")
+	} else if e, ok := err.(publicError); !ok || e.Status != 429 {
+		t.Fatal("unexpected admission error", err)
+	}
+	pingCtx, pingCancel := context.WithTimeout(ctx, time.Second)
+	defer pingCancel()
+	if err = db.Pool.Ping(pingCtx); err != nil {
+		t.Fatal("feed work exhausted unrelated pool capacity", err)
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-errorsOut:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal("feed did not return its bounded deadline", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("feed retained database wait beyond its deadline")
+		}
+	}
+	if time.Since(started) > 4*time.Second || s.searches.Load() != 0 {
+		t.Fatal("feed deadline or admission cleanup failed", s.searches.Load())
+	}
+	if err = lock.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.feedPage("sales")(httptest.NewRequest("GET", "/sales/page", nil)); err != nil || s.searches.Load() != 0 {
+		t.Fatal("admission did not recover after timed-out reads", err)
+	}
+}
 
 func TestFeedPagesRejectInvalidQueryBeforeDatabase(t *testing.T) {
 	s := Server{}

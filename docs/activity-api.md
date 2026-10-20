@@ -92,6 +92,12 @@ strictly validated positions; malformed, duplicate or incompatible inputs return
 400. `hasMore` is exactly `nextCursor !== null`. There is no expensive total
 count: the UI reports loaded items and whether another page exists.
 
+Feed reads share the public search budget of two concurrent requests per API
+replica and have a two-second database/pool-wait deadline. Invalid filters return
+400 before admission; a busy budget returns 429 and an interrupted read returns
+503. Sparse filters cannot retain the entire API database pool. Retry preserves
+the same cursor and time window.
+
 Listing eligibility and metadata enrichment match the existing listing feed:
 quantity one, excluding reference/fungible CIP-68 labels, with current available
 metadata over the retained listing. The paginated listings feed selects positive
