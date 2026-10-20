@@ -31,6 +31,25 @@ output itself is outside the watch set. Unreferenced outputs are not archived.
 Unresolved datums remain visible;
 they do not establish sale or payment evidence.
 
+An operator can explicitly record an accepted-unavailable cohort using
+`datum-accept-unavailable` (see [the operator procedure](gke.md#accepted-unavailable-datums)).
+The disposition matches a recorded output **and** its datum hash, not every use
+of that hash. Its detached repair stays durable and unresolved but is excluded
+from ordinary claims, failure recovery and remote lookup. A new output with the
+same hash, an unrecorded missing datum or a new provider outage still follows the
+normal retry policy above. Archive misses never automatically create this state.
+Spent-input dependencies remain gated; unrelated output windows can finish.
+
+Natural witness/inline reveals authenticate the original CBOR at the retained
+cache boundary before waking work. Direct provider matches for recorded entries
+also require exact hash-matching CBOR; object-shaped datum interpretations are
+insufficient. Retained bytes release only matching dependencies; dormant jobs
+use no repeated timer checks or far-future retry timestamp. New recorded repairs
+are immediately eligible once bytes exist, including a reveal racing enqueue.
+Acceptance records survive job/receipt retention and ordinary resync. A rollback
+does not invalidate content-addressed bytes; if cached evidence is removed, the
+exact recorded entry becomes dormant again rather than resuming remote probes.
+
 
 The chain indexer authenticates the last Allegra mainnet point, then follows every
 successive block through the existing stability delay. An independent

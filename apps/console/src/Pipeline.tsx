@@ -41,7 +41,7 @@ const stagePresentation: Record<string, { purpose: string; path: string[] }> = {
   catalog: { purpose: "Turn discovered policies into indexed assets and metadata.", path: ["Shards", "Policies", "Scan windows", "Asset jobs"] },
   market: { purpose: "Discover marketplace activity across venue addresses.", path: ["Venues", "Streams", "Windows", "Jobs"] },
   repair: { purpose: "Rebuild missing metadata from accepted chain history.", path: ["Repair cursor", "Repair jobs"] },
-  datum: { purpose: "Recover missing datum data that blocks market work.", path: ["Waiting gates", "Repair jobs"] },
+  datum: { purpose: "Recover missing datum data; accepted unavailable entries stay dormant until verified bytes appear.", path: ["Waiting gates", "Repair jobs"] },
   resync: { purpose: "Replay targeted policy and venue history.", path: ["Targets", "Streams", "Windows", "Jobs"] },
 };
 function focusHierarchy() {
@@ -135,6 +135,7 @@ function StateBar({ metrics }: { metrics: unknown }) {
   const values = ["ready", "leased", "delayed", "exhausted"]
     .map((key) => ({ key, value: numeric(data[key]) }))
     .filter((item) => item.value !== null && item.value >= 0);
+  const dormant = numeric(data.dormant);
   const total = values.reduce((sum, item) => sum + (item.value ?? 0), 0);
   if (!values.length) return null;
   return (
@@ -151,7 +152,9 @@ function StateBar({ metrics }: { metrics: unknown }) {
       <span>
         {total === 0
           ? values.length === 4
-            ? "No unfinished queue work · "
+            ? dormant !== null && dormant > 0
+              ? "No runnable queue work · "
+              : "No unfinished queue work · "
             : "Known queue counts are zero; other states unavailable · "
           : values.length < 4
             ? "Known queue states only · "
@@ -159,6 +162,7 @@ function StateBar({ metrics }: { metrics: unknown }) {
         {values
           .map((item) => `${label(item.key)} ${format(item.value)}`)
           .join(" · ")}
+        {dormant !== null ? ` · Dormant ${format(dormant)}` : ""}
       </span>
     </div>
   );
@@ -432,6 +436,9 @@ export function Pipeline({
                             }[key]}</small>
                           </div>
                           <StateBar metrics={node?.metrics} />
+                          {node?.kind === "stage" && node?.id === "stage:datum" && numeric(node?.metrics?.acceptedUnavailable) !== null ? (
+                            <span className="stage-purpose">Accepted unavailable {format(node.metrics?.acceptedUnavailable)} · Dormant jobs {format(node.metrics?.dormantJobs)}. These remain unresolved data gaps.</span>
+                          ) : null}
                           <span className="stage-corner">
                             <ArrowDownRight size={15} aria-hidden="true" />
                           </span>
@@ -499,6 +506,7 @@ export function Pipeline({
                     "leased",
                     "delayed",
                     "exhausted",
+                    "dormant",
                     "retryable",
                     "parked",
                     "complete",

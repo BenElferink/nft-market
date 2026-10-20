@@ -222,7 +222,7 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 				}
 			}
 		}
-		for _, key := range []string{"ready", "leased", "delayed", "exhausted", "waitingDatum"} {
+		for _, key := range []string{"ready", "leased", "delayed", "exhausted", "waitingDatum", "dormant"} {
 			out[key] = sum(array("queues"), key)
 		}
 		out["activeWindows"] = sum(array("windows"), "active")
@@ -232,7 +232,7 @@ func historyAggregate(section string, data map[string]any) map[string]any {
 		topology, _ := data["topology"].(map[string]any)
 		nodes, _ := topology["stages"].([]any)
 		allowedStages := map[string]bool{"stage:history": true, "stage:repair": true, "stage:catalog": true, "stage:market": true, "stage:datum": true, "stage:resync": true}
-		allowedMetrics := map[string]bool{"acceptedSlot": true, "coveredSlot": true, "height": true, "stableTargetSlot": true, "lagSlots": true, "slot": true, "targetSlot": true, "targetHeight": true, "policies": true, "complete": true, "incomplete": true, "parked": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "retryable": true, "queueParked": true, "venues": true, "gates": true, "waitingJobs": true, "outage": true, "targets": true}
+		allowedMetrics := map[string]bool{"acceptedSlot": true, "coveredSlot": true, "height": true, "stableTargetSlot": true, "lagSlots": true, "slot": true, "targetSlot": true, "targetHeight": true, "policies": true, "complete": true, "incomplete": true, "parked": true, "ready": true, "leased": true, "delayed": true, "exhausted": true, "retryable": true, "queueParked": true, "venues": true, "gates": true, "waitingJobs": true, "outage": true, "targets": true, "dormant": true, "acceptedUnavailable": true, "dormantJobs": true}
 		for _, item := range nodes {
 			node, _ := item.(map[string]any)
 			id, _ := node["id"].(string)

@@ -302,6 +302,9 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 		// an earlier watched output. Keep only preimages referenced by retained
 		// outputs, then wake their pending market repairs with this block commit.
 		for hash, datum := range t.Datums {
+			if err = validateHistoryDatum(hash, datum); err != nil {
+				return err
+			}
 			var inserted string
 			err = tx.QueryRow(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT DO NOTHING RETURNING hash`, hash, datum).Scan(&inserted)
 			if errors.Is(err, pgx.ErrNoRows) {

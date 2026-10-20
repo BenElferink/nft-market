@@ -211,7 +211,11 @@ func (e *Engine) worker(ctx context.Context, name string) {
 				if missing != nil {
 					rescheduleErr = e.rescheduleMissingDatum(failureCtx, j, missing)
 				} else {
-					rescheduleErr = e.rescheduleDatum(failureCtx, j, deferred.hash, datumOutageCheck, deferred.cause)
+					delay := datumOutageCheck
+					if deferred.outref != "" {
+						delay = 0 // admission is gated by the recorded entry, not a timer
+					}
+					rescheduleErr = e.rescheduleDatumEntry(failureCtx, j, deferred.hash, deferred.outref, delay, deferred.cause)
 				}
 				if rescheduleErr == nil {
 					stop()

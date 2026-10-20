@@ -405,6 +405,27 @@ describe("pipeline-first navigation", () => {
       ).length,
     ).toBeGreaterThan(0);
   });
+  it("shows dormant gaps separately and offers a dormant state filter", async () => {
+    const dormantStages = stages.map((stage) => ({
+      ...stage,
+      state: stage.id === "stage:datum" ? "dormant" : stage.state,
+      metrics: stage.id === "stage:datum"
+        ? { acceptedUnavailable: 3, dormantJobs: 2, waitingJobs: 0 }
+        : { ready: 0, leased: 0, delayed: 0, exhausted: 0, dormant: 2 },
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (input: string) =>
+      input.includes("indexers")
+        ? json(observation({ ...pipeline, topology: { ...pipeline.topology, stages: dormantStages } }))
+        : fetcher(input),
+    ));
+    wrap(<Screen name="indexers" />, "/indexers?stage=stage%3Adatum");
+    expect(await screen.findByText(/Accepted unavailable 3 · Dormant jobs 2/)).toBeInTheDocument();
+    expect(screen.getAllByText(/No runnable queue work/).length).toBeGreaterThan(0);
+    const filter = screen.getByRole("combobox", { name: "Filter pipeline job state" });
+    expect(within(filter).getByRole("option", { name: "Dormant" })).toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: "dormant" } });
+    expect(filter).toHaveValue("dormant");
+  });
   it("shows an explicit missing topology state instead of inventing stage nodes", async () => {
     vi.stubGlobal(
       "fetch",

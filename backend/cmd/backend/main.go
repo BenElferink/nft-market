@@ -18,6 +18,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -35,7 +36,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend admin|admin-collector|console-password-hash|console-grants|api|fee-authorizer|chain-indexer|market-indexer|migrate|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
+		return errors.New("usage: backend admin|admin-collector|console-password-hash|console-grants|api|fee-authorizer|chain-indexer|market-indexer|migrate|datum-accept-unavailable MANIFEST.json [--apply]|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -92,6 +93,28 @@ func run() error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(store.Document{"applied": applied})
+	}
+	if command == "datum-accept-unavailable" {
+		if len(os.Args) < 3 || len(os.Args) > 4 || (len(os.Args) == 4 && os.Args[3] != "--apply") {
+			return errors.New("usage: backend datum-accept-unavailable MANIFEST.json [--apply] (default: dry-run)")
+		}
+		f, err := os.Open(os.Args[2])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
+		if err != nil {
+			return err
+		}
+		engine := &indexer.Engine{DB: db, Provider: provider.New(c)}
+		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		result, err := engine.AcceptUnavailableDatums(checkCtx, raw, len(os.Args) == 4)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	p := provider.New(c)
 	p.Workload = command

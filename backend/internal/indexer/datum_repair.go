@@ -25,6 +25,8 @@ func (e *missingDatum) Unwrap() error { return provider.ErrDatumUnavailable }
 type deferredDatum struct {
 	hash  string
 	cause error
+	// Set only for an exact recorded output, never for a hash-wide outage.
+	outref string
 }
 
 func (e *deferredDatum) Error() string { return e.cause.Error() }
@@ -53,6 +55,9 @@ func (e *Engine) storedDatum(ctx context.Context, hash string) (string, error) {
 	err := e.DB.Pool.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, hash).Scan(&cbor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
+	}
+	if err == nil {
+		err = validateHistoryDatum(hash, cbor)
 	}
 	return cbor, err
 }
@@ -135,6 +140,16 @@ func (e *Engine) historyDatum(ctx context.Context, hash string) (string, error) 
 }
 
 func wakeMarketDatumJobs(ctx context.Context, tx pgx.Tx, hash string) error {
+	var cbor string
+	if err := tx.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, hash).Scan(&cbor); err != nil {
+		return err
+	}
+	if err := validateHistoryDatum(hash, cbor); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE accepted_unavailable_datums SET revealed_at=COALESCE(revealed_at,now()) WHERE datum_hash=$1`, hash); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, `UPDATE indexer_jobs SET run_at=now() WHERE queue='market-indexer-item' AND finished_at IS NULL AND (waiting_datum_hash=$1 OR payload->'match'->>'datum_hash'=$1) AND run_at>now()`, hash)
 	return err
 }
@@ -143,6 +158,10 @@ func wakeMarketDatumJobs(ctx context.Context, tx pgx.Tx, hash string) error {
 // deliberately untouched; detached output repairs already completed it when
 // first scheduled, while spend/registry items still own their receipt.
 func (e *Engine) rescheduleDatum(ctx context.Context, j *queue.Job, hash string, delay time.Duration, cause error) error {
+	return e.rescheduleDatumEntry(ctx, j, hash, "", delay, cause)
+}
+
+func (e *Engine) rescheduleDatumEntry(ctx context.Context, j *queue.Job, hash, outref string, delay time.Duration, cause error) error {
 	return e.DB.WithTx(ctx, func(tx pgx.Tx) error {
 		var live bool
 		if err := tx.QueryRow(ctx, `SELECT claim_token=$2 AND COALESCE(locked_until>now(),false) AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live); err != nil {
@@ -161,7 +180,7 @@ func (e *Engine) rescheduleDatum(ctx context.Context, j *queue.Job, hash string,
 		if available {
 			delay = 0
 		}
-		tag, err := tx.Exec(ctx, `UPDATE indexer_jobs SET run_at=now()+$3::double precision*interval '1 second',locked_until=NULL,attempts=0,last_error=$4,waiting_datum_hash=$5 WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>now()`, j.ID, j.Token, delay.Seconds(), cause.Error(), hash)
+		tag, err := tx.Exec(ctx, `UPDATE indexer_jobs SET run_at=now()+$3::double precision*interval '1 second',locked_until=NULL,attempts=0,last_error=$4,waiting_datum_hash=$5,waiting_datum_outref=NULLIF($6,'') WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>now()`, j.ID, j.Token, delay.Seconds(), cause.Error(), hash, outref)
 		if err != nil {
 			return err
 		}
@@ -185,6 +204,7 @@ const missingDatumRepairsQuery = `SELECT f.id,f.entity_key,f.venue_address,f.bod
  LEFT JOIN chain_history_outputs h ON h.outref=f.entity_key
  WHERE f.chain='cardano' AND f.pipeline='market' AND f.entity_type='market_datum' AND f.retryable AND f.resolved_at IS NULL
  AND f.venue_address=ANY($2::text[])
+ AND NOT public.accepted_datum_pending(f.entity_key,f.body->>'datumHash')
  AND (j.payload IS NOT NULL OR h.body IS NOT NULL)
  AND (f.last_failed_at<$1 OR EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=f.body->>'datumHash'))
  AND NOT EXISTS(SELECT FROM indexer_jobs active WHERE active.idempotency_key=f.id AND active.finished_at IS NULL)

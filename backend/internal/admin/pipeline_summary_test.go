@@ -28,7 +28,7 @@ func TestPipelineSummaryPreservesOriginalMetrics(t *testing.T) {
 	compare := func(label string) {
 		t.Helper()
 		var differences int
-		err := db.Pool.QueryRow(ctx, `WITH before AS (`+original+`),after AS(SELECT stage,metrics FROM console_observe.pipeline_stage_summary) SELECT count(*) FROM ((SELECT * FROM before EXCEPT ALL SELECT * FROM after) UNION ALL (SELECT * FROM after EXCEPT ALL SELECT * FROM before)) differences`).Scan(&differences)
+		err := db.Pool.QueryRow(ctx, `WITH before AS (`+original+`),after AS(SELECT stage,metrics - ARRAY['dormant','acceptedUnavailable','dormantJobs'] FROM console_observe.pipeline_stage_summary) SELECT count(*) FROM ((SELECT * FROM before EXCEPT ALL SELECT * FROM after) UNION ALL (SELECT * FROM after EXCEPT ALL SELECT * FROM before)) differences`).Scan(&differences)
 		if err != nil || differences != 0 {
 			t.Fatalf("%s summary mismatch: rows=%d error=%v", label, differences, err)
 		}

@@ -22,6 +22,13 @@ type Job struct {
 }
 type Queue struct{ DB *store.DB }
 
+// A disposition belongs to a recorded output/hash pair, not every use of that
+// hash. Explicit dependencies cover spent inputs; detached output jobs already
+// carry the canonical outref in their immutable idempotency key.
+// Keep this as an anti-join expression: a scalar SQL function here would issue
+// thousands of repeated indexed subqueries on every idle worker claim.
+const dormantJob = `EXISTS(SELECT FROM accepted_unavailable_datums a WHERE a.outref=COALESCE(j.waiting_datum_outref,CASE WHEN j.queue='market-indexer-item' AND j.idempotency_key LIKE 'market-datum:%' THEN substring(j.idempotency_key FROM 14) END) AND a.datum_hash=COALESCE(j.waiting_datum_hash,j.payload->'match'->>'datum_hash') AND NOT EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=a.datum_hash))`
+
 func Visibility(name string) int {
 	switch name {
 	case "chain-indexer-discover", "chain-indexer-policy", "market-indexer":
@@ -36,7 +43,11 @@ func Enqueue(ctx context.Context, q store.Querier, name string, payload any, key
 }
 func (q Queue) Claim(ctx context.Context, name string) (*Job, error) {
 	var j Job
-	e := q.DB.Pool.QueryRow(ctx, `WITH picked AS(SELECT id FROM indexer_jobs WHERE queue=$1 AND finished_at IS NULL AND run_at<=now() AND (locked_until IS NULL OR locked_until<=now()) AND attempts<max_attempts ORDER BY run_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE indexer_jobs j SET locked_until=now()+make_interval(secs=>$2),attempts=j.attempts+1,claim_token=j.claim_token+1 FROM picked WHERE j.id=picked.id RETURNING j.id::text,j.queue,j.payload,j.attempts,j.claim_token`, name, Visibility(name)).Scan(&j.ID, &j.Queue, &j.Payload, &j.Attempts, &j.Token)
+	// This uncorrelated tuple membership builds one hash set for the explicit
+	// cohort. Correlated per-job probes or a locking left join amplify idle
+	// worker database work. Empty strings cannot match the non-null cohort
+	// identity and keep ordinary jobs with no datum out of NOT IN's NULL case.
+	e := q.DB.Pool.QueryRow(ctx, `WITH picked AS(SELECT id FROM indexer_jobs j WHERE queue=$1 AND finished_at IS NULL AND run_at<=now() AND (locked_until IS NULL OR locked_until<=now()) AND attempts<max_attempts AND (COALESCE(j.waiting_datum_outref,CASE WHEN j.queue='market-indexer-item' AND j.idempotency_key LIKE 'market-datum:%' THEN substring(j.idempotency_key FROM 14) END,''),COALESCE(j.waiting_datum_hash,j.payload->'match'->>'datum_hash','')) NOT IN (SELECT a.outref,a.datum_hash FROM accepted_unavailable_datums a WHERE NOT EXISTS(SELECT FROM chain_history_datums d WHERE d.hash=a.datum_hash)) ORDER BY run_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE indexer_jobs j SET locked_until=now()+make_interval(secs=>$2),attempts=j.attempts+1,claim_token=j.claim_token+1 FROM picked WHERE j.id=picked.id RETURNING j.id::text,j.queue,j.payload,j.attempts,j.claim_token`, name, Visibility(name)).Scan(&j.ID, &j.Queue, &j.Payload, &j.Attempts, &j.Token)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -48,24 +59,25 @@ func (q Queue) Claim(ctx context.Context, name string) (*Job, error) {
 // bounded cooldown; windows are never marked complete without their writes.
 func (q Queue) Recover(ctx context.Context, name string) error {
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `WITH expired AS(UPDATE indexer_jobs SET finished_at=now(),locked_until=NULL,last_error=COALESCE(last_error,'worker exited after final claim') WHERE queue=$1 AND finished_at IS NULL AND attempts>=max_attempts AND (locked_until IS NULL OR locked_until<=now()) RETURNING id,queue,payload,idempotency_key,recovery_attempt) INSERT INTO queue_failures(job_id,queue,payload,idempotency_key,parked_at) SELECT id,queue,payload,idempotency_key,CASE WHEN recovery_attempt>=3 THEN now() ELSE NULL END FROM expired ON CONFLICT DO NOTHING`, name)
+		_, e := tx.Exec(ctx, `WITH expired AS(UPDATE indexer_jobs j SET finished_at=now(),locked_until=NULL,last_error=COALESCE(last_error,'worker exited after final claim') WHERE queue=$1 AND finished_at IS NULL AND attempts>=max_attempts AND (locked_until IS NULL OR locked_until<=now()) AND NOT `+dormantJob+` RETURNING id,queue,payload,idempotency_key,recovery_attempt) INSERT INTO queue_failures(job_id,queue,payload,idempotency_key,parked_at) SELECT id,queue,payload,idempotency_key,CASE WHEN recovery_attempt>=3 THEN now() ELSE NULL END FROM expired ON CONFLICT DO NOTHING`, name)
 		if e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `SELECT f.job_id::text,f.payload,f.idempotency_key,j.recovery_attempt FROM queue_failures f JOIN indexer_jobs j ON j.id=f.job_id WHERE f.queue=$1 AND f.resolved_at IS NULL AND f.parked_at IS NULL AND f.failed_at<=now()-interval '30 minutes' AND j.recovery_attempt<3 ORDER BY f.failed_at LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, name)
+		rows, e := tx.Query(ctx, `SELECT f.job_id::text,f.payload,f.idempotency_key,j.recovery_attempt,j.waiting_datum_hash,j.waiting_datum_outref FROM queue_failures f JOIN indexer_jobs j ON j.id=f.job_id WHERE f.queue=$1 AND f.resolved_at IS NULL AND f.parked_at IS NULL AND f.failed_at<=now()-interval '30 minutes' AND j.recovery_attempt<3 AND NOT `+dormantJob+` ORDER BY f.failed_at LIMIT 20 FOR UPDATE OF f SKIP LOCKED`, name)
 		if e != nil {
 			return e
 		}
 		type retry struct {
-			id, key    string
-			generation int
-			payload    json.RawMessage
+			id, key      string
+			generation   int
+			payload      json.RawMessage
+			hash, outref *string
 		}
 		pending := []retry{}
 		for rows.Next() {
 			var r retry
 			var key *string
-			if e = rows.Scan(&r.id, &r.payload, &key, &r.generation); e != nil {
+			if e = rows.Scan(&r.id, &r.payload, &key, &r.generation, &r.hash, &r.outref); e != nil {
 				rows.Close()
 				return e
 			}
@@ -80,7 +92,7 @@ func (q Queue) Recover(ctx context.Context, name string) error {
 			return e
 		}
 		for _, r := range pending {
-			_, e = tx.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,recovery_attempt) VALUES($1,$2::jsonb,NULLIF($3,''),$4) ON CONFLICT(idempotency_key) WHERE idempotency_key IS NOT NULL AND finished_at IS NULL DO NOTHING`, name, r.payload, r.key, r.generation+1)
+			_, e = tx.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,recovery_attempt,waiting_datum_hash,waiting_datum_outref) VALUES($1,$2::jsonb,NULLIF($3,''),$4,$5,$6) ON CONFLICT(idempotency_key) WHERE idempotency_key IS NOT NULL AND finished_at IS NULL DO NOTHING`, name, r.payload, r.key, r.generation+1, r.hash, r.outref)
 			if e != nil {
 				return e
 			}
