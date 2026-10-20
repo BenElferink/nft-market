@@ -17,6 +17,11 @@ it("retains the signed record when status lookup fails",async()=>{
  expect(await pendingConfirmed(entry,async()=>{throw new Error("offline");})).toBe(false);
  expect(pendingTransaction(wallet)).toEqual(entry);
 });
+it("does not complete a saved transaction using another body's confirmation", async () => {
+ rememberPending(entry);
+ expect(await pendingConfirmed(entry, async () => ({ confirmed: true, txHash: "22".repeat(32) }))).toBe(false);
+ expect(pendingTransaction(wallet)).toEqual(entry);
+});
 it("rejects invalid recovery records before another signature",()=>{
  sessionStorage.setItem(`aggro.pending.v1:${wallet}`,JSON.stringify({...entry,hash:"invalid"}));
  expect(()=>pendingTransaction(wallet)).toThrow(/record is invalid/);

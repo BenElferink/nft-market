@@ -189,8 +189,20 @@ Loading, disconnected, unsupported-proof, proof failure, unavailable indexing,
 expired evidence, maximum tier and sold-out states are explicit. Users can retry
 verification or explicitly continue without collection benefits at their loyalty
 rate. Wallet/network changes cancel stale work and discard quotes/summaries.
+Checkout rechecks the originating wallet session after building and validation,
+before opening a signature prompt. If the session changes while that prompt is
+open, the exact signed body and witnesses remain available for explicit recovery;
+the app does not automatically submit them from the changed session.
+Refreshing fee history or an expired quote keeps an open holder-purchase review
+and its selected listing. The underlying summary withholds stale eligibility and
+prices until refreshed. New signatures require a current authoritative quote;
+status checks and identical signed retries remain available after quote expiry.
+Authenticated proof that a signed transaction expired with unspent inputs
+releases that transaction's acquisition observer without clearing other watches.
 Submitted body hashes are observed until ledger confirmation before bounded
 rediscovery; provider acceptance alone cannot unlock a first-acquisition benefit.
+It also cannot complete checkout or remove cart items: the exact signed request
+remains recoverable until ledger confirmation, even after a successful submit response.
 Discovery opens no signing prompt, and explicit holder verification reuses valid
 server proof receipts. Wallet changes cancel observers and stale discovery.
 Secondary holder explanations live in expandable help. Keyboard focus,

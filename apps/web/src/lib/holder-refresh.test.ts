@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { WalletSession } from "@/components/wallet-session";
-const api = vi.hoisted(() => ({ status: vi.fn() }));
-vi.mock("./public-api", () => ({ publicAPI: { transactionStatus: api.status } }));
+const api = vi.hoisted(() => ({ status: vi.fn(), recover: vi.fn() }));
+vi.mock("./public-api", () => ({ publicAPI: { transactionStatus: api.status, recoverTransaction: api.recover } }));
+import { pendingConfirmed, rememberPending } from "./pending-transaction";
 import { clearHolderBenefits, ensureFreshHolderDiscovery, holderAcquisitionPending, holderWalletFields, refreshWalletBenefits, saveHolderHints, skipHolderBenefits, watchWalletBenefits } from "./holder-benefits";
 const row = (index: number) => ({ outRef: { txHash: "aa".repeat(32), index }, unit: "bb".repeat(28) + "01", address: "addr1held" });
 const wallet = (discoverHolderHints?: WalletSession["discoverHolderHints"]) => ({ address: "addr1refresh", stakeAddress: "stake1u80fcwkvn0cdy2zn8hlw7vf4v4sq4q23khj4z39wtvflr5cmyn8n7", networkId: 1, discoverHolderHints } as WalletSession);
@@ -48,6 +49,20 @@ it("observes the exact successful submission hash and discovers the first acquis
   await vi.advanceTimersByTimeAsync(5000);
   expect(discover).toHaveBeenCalledTimes(1); expect(holderAcquisitionPending(session, policy)).toBe(false);
   expect(holderWalletFields(session)).toEqual({ holderHints: [{ outRef: row(1).outRef, unit: row(1).unit }] });
+});
+it("releases only the authenticated expired body's acquisition observer", async () => {
+  const session = wallet(vi.fn().mockResolvedValue([]));
+  const hash = "cc".repeat(32), other = "dd".repeat(32);
+  api.status.mockResolvedValue({ confirmed: false, txHash: hash });
+  api.recover.mockResolvedValue({ txHash: hash, expiredUnspent: true });
+  watchWalletBenefits(session, hash, ["bb".repeat(28)]);
+  watchWalletBenefits(session, other, ["ee".repeat(28)]);
+  const entry = { kind: "market" as const, wallet: session.address!, hash, request: { cbor: "00" } };
+  rememberPending(entry);
+  await expect(pendingConfirmed(entry)).rejects.toThrow("expired with all inputs still unspent");
+  expect(holderAcquisitionPending(session, "bb".repeat(28))).toBe(false);
+  expect(holderAcquisitionPending(session, "ee".repeat(28))).toBe(true);
+  expect(sessionStorage.getItem(`aggro.pending.v1:${session.address}`)).toBeNull();
 });
 it("wallet cancellation stops confirmation refresh and base-only wallets remain usable", async () => {
   let resolve!: (value: { confirmed: boolean }) => void; api.status.mockImplementationOnce(() => new Promise(done => { resolve = done; }));

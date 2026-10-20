@@ -1,7 +1,7 @@
 "use client";
 import { Badge } from "@/components/badge";
 import { Button } from "@/components/ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { publicAPI } from "@/lib/public-api";
 import { useWalletSession } from "./wallet-session";
 import { loyaltyKey, loyaltyToken, loyaltyWallet, verifyLoyalty, forgetLoyaltyProof } from "@/lib/loyalty";
@@ -15,9 +15,15 @@ export function LoyaltyFees() {
   const session = useWalletSession();
   const key = loyaltyKey(session);
   const discoverHolderHints = session.discoverHolderHints;
-  const [result, setResult] = useState<{ key: string; data?: Summary; error?: string }>({ key: "" });
+  const [result, setResult] = useState<{ key: string; data?: Summary; error?: string; refreshing?: boolean }>({ key: "" });
   const [revision, setRevision] = useState(0);
-  useEffect(() => { const refresh = () => { setResult({ key: "" }); setRevision(value => value + 1); }; window.addEventListener(BENEFITS_CHANGED, refresh); return () => window.removeEventListener(BENEFITS_CHANGED, refresh); }, []);
+  const refresh = useCallback(() => {
+    // Retain the child that owns an open purchase review, while withholding
+    // stale prices and eligibility until the new summary arrives.
+    setResult(current => ({ ...current, error: undefined, refreshing: true }));
+    setRevision(value => value + 1);
+  }, []);
+  useEffect(() => { window.addEventListener(BENEFITS_CHANGED, refresh); return () => window.removeEventListener(BENEFITS_CHANGED, refresh); }, [refresh]);
   const [verifyingKey, setVerifying] = useState<string | null>(null);
   const verifying = verifyingKey === key;
   const currentKey = useRef<string | null>(key);
@@ -36,10 +42,11 @@ export function LoyaltyFees() {
     const controller = new AbortController();
     Promise.resolve().then(async () => { await ensureFreshHolderDiscovery(snapshot, controller.signal); return publicAPI.loyaltySummary({ body: { wallet: loyaltyWallet(snapshot), sessionToken: loyaltyToken(snapshot) }, signal: controller.signal }); })
       .then(data => { if (!cancelled) setResult({ key, data }); })
-      .catch(error => { if (!cancelled) setResult({ key, error: error instanceof Error ? error.message : "Fee history is unavailable." }); });
+      .catch(error => { if (!cancelled) setResult(current => ({ key, data: current.key === key ? current.data : undefined, error: error instanceof Error ? error.message : "Fee history is unavailable." })); });
     return () => { cancelled = true; controller.abort(); };
   }, [key, revision, networkError, identity, connected, discoverHolderHints]);
-  const summary = result.key === key ? result.data : undefined;
+  const retainedSummary = result.key === key ? result.data : undefined;
+  const summary = !result.refreshing && !result.error ? retainedSummary : undefined;
   const error = result.key === key ? result.error : undefined;
   async function verify() {
     verificationAbort.current?.abort();
@@ -53,8 +60,6 @@ export function LoyaltyFees() {
   function chooseBaseFees() {
     forgetLoyaltyProof(session);
     skipHolderBenefits(session);
-    setResult({key:""});
-    setRevision(value=>value+1);
   }
   const validSchedule = summary?.tiers?.length === 4 && summary.tiers.every((tier, index) => tier.minimumConfirmedCount === index * 100 && /^[0-9]+$/.test(tier.singleLovelace) && /^[0-9]+$/.test(tier.batchLovelace));
   const categoryCount = summary?.holderCategories?.length ?? 0;
@@ -132,7 +137,7 @@ export function LoyaltyFees() {
         )}
       </div>
 
-      {summary && !networkError && !error ? <HolderBenefits summary={summary} onRefresh={() => { setResult({ key: "" }); setRevision(value => value + 1); }} isCurrent={() => currentKey.current === key} /> : null}
+      {retainedSummary && !networkError ? <HolderBenefits summary={retainedSummary} refreshing={!summary} onRefresh={refresh} isCurrent={() => currentKey.current === key} /> : null}
       <table className="w-full table-fixed text-left text-sm">
         <caption className="sr-only">Aggro service fee tiers</caption>
         <thead className="border-y border-border bg-background/25 text-xs text-muted">

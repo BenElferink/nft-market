@@ -1,5 +1,6 @@
 import { APIError } from "@aggro/api";
 import { publicAPI } from "./public-api";
+import { releaseExpiredAcquisition } from "./holder-benefits";
 
 export type PendingTransaction = { kind: "market" | "registry"; hash: string; wallet: string; request: unknown };
 const keyFor = (wallet: string) => `aggro.pending.v1:${wallet}`;
@@ -31,13 +32,16 @@ const lookupRecovery = (entry: PendingTransaction) => {
   return publicAPI.recoverTransaction({ path: { hash: entry.hash }, body: { cbor: request.cbor }, deadlineMs: 5000 });
 };
 export type RecoveryLookup = (entry: PendingTransaction) => Promise<{ txHash: string; expiredUnspent: boolean }>;
-export async function pendingConfirmed(entry: PendingTransaction, status: (hash: string) => Promise<{ confirmed: boolean }> = lookupStatus, recover: RecoveryLookup | undefined = status === lookupStatus ? lookupRecovery : undefined) {
+export async function pendingConfirmed(entry: PendingTransaction, status: (hash: string) => Promise<{ confirmed: boolean; txHash?: string }> = lookupStatus, recover: RecoveryLookup | undefined = status === lookupStatus ? lookupRecovery : undefined) {
   try {
-    if ((await status(entry.hash)).confirmed) { forgetPending(entry.wallet, entry.hash); return true; }
+    const observed = await status(entry.hash);
+    if (observed.txHash !== undefined && observed.txHash !== entry.hash) return false;
+    if (observed.confirmed) { forgetPending(entry.wallet, entry.hash); return true; }
     if (recover) {
       const result = await recover(entry);
       if (result.txHash === entry.hash && result.expiredUnspent) {
         forgetPending(entry.wallet, entry.hash);
+        releaseExpiredAcquisition(entry.wallet, entry.hash);
         throw new ExpiredSubmissionError();
       }
     }

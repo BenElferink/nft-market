@@ -78,7 +78,7 @@ test("QA fee tiers and unhealthy/error scenarios use authoritative fixture state
   try {
     for (const count of [99, 100, 199, 200, 299, 300]) {
       await post("/__qa/scenario", { count, holder: "eligible" });
-      const summary = await (await post("/loyalty/summary")).json();
+      const summary = await (await post("/loyalty/summary", { wallet: { changeAddress: "addr1qa", stakeAddress: "stake1qa" } })).json();
       assert.equal(summary.tier, Math.min(3, Math.floor(count / 100)));
       assert.equal(summary.confirmedCount, count);
       assert.equal(summary.pendingCount, 2);

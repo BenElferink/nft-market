@@ -1,7 +1,7 @@
 import { SERVICE_ADDRESS, type TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIError, type Validation } from "@aggro/api";
-import { type RecoveryLookup } from "./pending-transaction";
+import { pendingTransaction, type RecoveryLookup } from "./pending-transaction";
 import { evaluateSubmit } from "./submit-intent";
 
 afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
@@ -68,10 +68,11 @@ describe("evaluateSubmit", () => {
           buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }),
           validateUnsigned: async () => validValidation(),
           submitSigned: async () => ({ hash: "11".repeat(32) }),
+          transactionStatus: async () => ({ confirmed: true }),
         },
       });
       expect(result).toMatchObject({ status: "ok" });
-      expect(result.status === "ok" && result.message).toMatch(/submitted/i);
+      expect(result.status === "ok" && result.message).toMatch(/confirmed/i);
     }
   });
 
@@ -120,9 +121,56 @@ function submitFixture() {
  const signTx = vi.fn(async () => "aabb"), submitSigned = vi.fn(async () => ({ hash: "11".repeat(32) })), validateUnsigned = vi.fn(async () => validValidation());
  return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned, transactionStatus: async () => ({confirmed:false}) } } };
 }
+describe("checkout cancellation when the wallet session changes", () => {
+ it("does not open signing after the wallet changes during a delayed build", async () => {
+  const f = submitFixture();
+  let current = true;
+  let finishBuild!: (built: { cbor: string; hash: string }) => void;
+  const build = vi.fn(() => new Promise<{ cbor: string; hash: string }>(resolve => { finishBuild = resolve; }));
+  const result = evaluateSubmit({ ...f.opts, isCurrent: () => current, hooks: { ...f.opts.hooks, buildUnsigned: build } });
+  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+  current = false;
+  finishBuild({ cbor: "deadbeef", hash: "11".repeat(32) });
+  expect(await result).toMatchObject({ status: "error", message: expect.stringMatching(/changed|cancel/i) });
+  expect(f.signTx).not.toHaveBeenCalled();
+  expect(f.submitSigned).not.toHaveBeenCalled();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toBeNull();
+ });
+ it("does not open signing after the wallet changes during delayed validation", async () => {
+  const f = submitFixture();
+  let current = true;
+  let finishValidation!: (validation: Validation) => void;
+  f.validateUnsigned.mockImplementation(() => new Promise<Validation>(resolve => { finishValidation = resolve; }));
+  const result = evaluateSubmit({ ...f.opts, isCurrent: () => current });
+  await vi.waitFor(() => expect(f.validateUnsigned).toHaveBeenCalledOnce());
+  current = false;
+  finishValidation(validValidation());
+  expect(await result).toMatchObject({ status: "error", message: expect.stringMatching(/changed|cancel/i) });
+  expect(f.signTx).not.toHaveBeenCalled();
+  expect(f.submitSigned).not.toHaveBeenCalled();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toBeNull();
+ });
+ it("preserves an already signed body without submitting after the wallet changes during signing", async () => {
+  const f = submitFixture();
+  let current = true;
+  let finishSignature!: (witnesses: string) => void;
+  f.signTx.mockImplementation(() => new Promise<string>(resolve => { finishSignature = resolve; }));
+  const result = evaluateSubmit({ ...f.opts, isCurrent: () => current });
+  await vi.waitFor(() => expect(f.signTx).toHaveBeenCalledOnce());
+  current = false;
+  finishSignature("aabb");
+  expect((await result).status).not.toBe("ok");
+  expect(f.submitSigned).not.toHaveBeenCalled();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toMatchObject({
+   kind: "market", hash: "11".repeat(32), wallet: SERVICE_ADDRESS,
+   request: { cbor: "deadbeef", bodyHash: "11".repeat(32), witnesses: "aabb", intent },
+  });
+  expect(f.signTx).toHaveBeenCalledOnce();
+ });
+});
 describe("browser validation before CIP-30 signing", () => {
  it("validates the exact unsigned request before opening wallet signing", async () => {
-  const f = submitFixture(); const order: string[] = []; f.validateUnsigned.mockImplementation(async () => { order.push("validate"); return validValidation(); }); f.signTx.mockImplementation(async () => { order.push("sign"); return "aabb"; }); f.submitSigned.mockImplementation(async () => { order.push("submit"); return { hash: "11".repeat(32) }; });
+  const f = submitFixture(); f.opts.hooks.transactionStatus = async () => ({ confirmed: true }); const order: string[] = []; f.validateUnsigned.mockImplementation(async () => { order.push("validate"); return validValidation(); }); f.signTx.mockImplementation(async () => { order.push("sign"); return "aabb"; }); f.submitSigned.mockImplementation(async () => { order.push("submit"); return { hash: "11".repeat(32) }; });
   expect((await evaluateSubmit(f.opts)).status).toBe("ok"); expect(order).toEqual(["validate", "sign", "submit"]); expect(f.validateUnsigned).toHaveBeenCalledWith(expect.objectContaining({ cbor: "deadbeef", bodyHash: "11".repeat(32), intent, wallet: expect.objectContaining({ changeAddress: SERVICE_ADDRESS }) })); expect(f.signTx).toHaveBeenCalledWith("deadbeef", true); expect(f.submitSigned).toHaveBeenCalledWith(expect.objectContaining({ unsignedCbor: "deadbeef", witnessCbor: "aabb", request: expect.objectContaining({ bodyHash: "11".repeat(32) }) }));
  });
  for (const mismatch of ["body hash", "service", "seller", "royalty", "NFT deposit", "expiry", "required keys"] as const) it(`rejects ${mismatch} mismatch before wallet signing`, async () => {
@@ -139,7 +187,7 @@ describe("default public API submission boundary", () => {
  it("sends unsigned CBOR, validated intent and key witnesses then verifies submitted body hash", async () => {
   const f = submitFixture(); const validate = vi.spyOn(publicAPI, "validateTransaction").mockResolvedValue(validValidation()), submit = vi.spyOn(publicAPI, "submitTransaction").mockResolvedValue({ txHash: "11".repeat(32) });
   try {
-   expect((await evaluateSubmit({ ...f.opts, hooks: { buildUnsigned: f.opts.hooks.buildUnsigned } })).status).toBe("ok");
+   expect((await evaluateSubmit({ ...f.opts, hooks: { buildUnsigned: f.opts.hooks.buildUnsigned, transactionStatus: async () => ({ confirmed: true }) } })).status).toBe("ok");
    expect(validate).toHaveBeenCalledWith({ body: expect.objectContaining({ cbor: "deadbeef", bodyHash: "11".repeat(32) }) }); expect(submit).toHaveBeenCalledWith({ deadlineMs:35000, body: expect.objectContaining({ cbor: "deadbeef", witnesses: "aabb", bodyHash: "11".repeat(32), intent }) });
   } finally { validate.mockRestore(); submit.mockRestore(); }
  });
@@ -151,6 +199,18 @@ describe("default public API submission boundary", () => {
 
 
 describe("ambiguous signed transaction recovery", () => {
+ it("retains an acknowledged provider submission until ledger confirmation", async () => {
+  const f = submitFixture();
+  const status = vi.fn(async () => ({ confirmed: false }));
+  f.opts.hooks.transactionStatus = status;
+  expect(await evaluateSubmit(f.opts)).toMatchObject({ status: "pending", hash: "11".repeat(32) });
+  expect(pendingTransaction(SERVICE_ADDRESS)?.request).toMatchObject({ cbor: "deadbeef", witnesses: "aabb", intent });
+  status.mockResolvedValue({ confirmed: true });
+  expect(await evaluateSubmit(f.opts)).toMatchObject({ status: "ok", message: expect.stringContaining("confirmed") });
+  expect(f.signTx).toHaveBeenCalledOnce();
+  expect(f.submitSigned).toHaveBeenCalledOnce();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toBeNull();
+ });
  it("retains signed CBOR across retries and checks status without rebuilding or signing again", async () => {
   const f=submitFixture();
   const build=vi.fn(f.opts.hooks.buildUnsigned); f.opts.hooks.buildUnsigned=build;
@@ -187,6 +247,7 @@ it("clears an undelivered expired transaction only after authenticated unspent p
  expect(await evaluateSubmit({...f.opts,hooks:{...f.opts.hooks,recoverPending:recover}})).toMatchObject({status:"error",message:expect.stringContaining("expired with all inputs still unspent")});
  expect(f.signTx).toHaveBeenCalledTimes(1);expect(f.submitSigned).toHaveBeenCalledTimes(1);
  expect(sessionStorage.getItem(`aggro.pending.v1:${SERVICE_ADDRESS}`)).toBeNull();
+ f.opts.hooks.transactionStatus = async () => ({ confirmed: true });
  expect((await evaluateSubmit(f.opts)).status).toBe("ok");expect(f.signTx).toHaveBeenCalledTimes(2);
 });
 

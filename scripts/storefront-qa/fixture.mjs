@@ -128,10 +128,10 @@ export async function createQAAPI({ port, sourceURL }) {
           );
         if (scenario.loyaltyError)
           return send(res, 503, { error: "QA fee history unavailable." });
-        const count = scenario.count ?? 99,
+        const count = scenario.verified === false ? 0 : scenario.count ?? 99,
           tier = Math.min(3, Math.floor(count / 100)),
           eligible =
-            scenario.holder === "eligible" && !input.wallet?.holderOptOut,
+            scenario.holder === "eligible" && scenario.verified !== false && scenario.health !== "suspended" && Boolean(input.wallet?.stakeAddress) && !input.wallet?.holderOptOut,
           discount = eligible ? 1 : 0;
         const tiers = [0, 1, 2, 3].map((index) => ({
           tier: index,
@@ -207,12 +207,13 @@ export async function createQAAPI({ port, sourceURL }) {
             });
           const action =
             input.intent?.build?.action ?? input.operation?.action ?? "buy";
-          const count =
+          const assetCount =
             action === "list"
               ? input.intent.build.items.length
               : ["buy", "unlist"].includes(action)
                 ? input.intent.build.listings.length
                 : 1;
+          const holderEvidence = eligible ? [{ categoryId: "bad-fox-3d", policyId: policy, unit: policy + "01", outRef: { txHash: QA_HASH, index: 0 }, holderPaymentKey: "12".repeat(28), holderAddress: input.wallet.changeAddress }] : [];
           return send(res, 200, {
             id: "qa-quote",
             network: "mainnet",
@@ -220,13 +221,19 @@ export async function createQAAPI({ port, sourceURL }) {
             releaseId: "qa-release",
             changeAddress: input.wallet?.changeAddress,
             action,
-            assetCount: count,
-            confirmedCount: scenario.count ?? 99,
+            assetCount,
+            confirmedCount: count,
             tier,
             serviceLovelace:
-              count > 1
+              assetCount > 1
                 ? tiers[tier].batchLovelace
                 : tiers[tier].singleLovelace,
+            baseServiceLovelace: String((assetCount > 1 ? 25 - tier * 5 : 5 - tier) * 1e6),
+            holderDiscountLovelace: String(discount * (assetCount > 1 ? 5 : 1) * 1e6),
+            holderCategories: eligible ? ["bad-fox-3d"] : [],
+            holderEvidence,
+            benefitsConfigVersion: "qa-benefits-v1",
+            ...(eligible ? { feeAuthorizationKeyHash: "56".repeat(28) } : {}),
             expiresAt: new Date(
               Date.now() + (scenario.quoteExpired ? -1000 : 300000),
             ).toISOString(),

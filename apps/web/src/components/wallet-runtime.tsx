@@ -2,7 +2,7 @@
 import { Check } from "lucide-react";
 import { Badge } from "@/components/badge";
 import { useExtensions, useWallet } from "@ada-anvil/weld/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CHAIN_LABEL, DEFAULT_CHAIN, CONNECTOR_FOR_CHAIN, connectDrawerMode, isChainLive, MARKET_IS_LIVE, type ChainId, type TxIntent } from "@aggro/types";
 import { discoverConfiguredHolderHints } from "@/lib/configured-holder-discovery";
 import type { Cip30NetworkId } from "@aggro/tx";
@@ -136,9 +136,19 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
     [sessionSlice.isConnected, cardano.balanceDecoded],
   );
 
+  const walletApi = cardano.handler?.enabledApi;
+  const submissionScope = JSON.stringify([sessionSlice.isConnected, sessionSlice.connectedChain, sessionSlice.networkId, sessionSlice.address, sessionSlice.stakeAddress, sessionSlice.addresses]);
+  const liveSubmission = useRef<{ scope: string; api: typeof walletApi } | null>(null);
+  useLayoutEffect(() => {
+    liveSubmission.current = { scope: submissionScope, api: walletApi };
+    return () => { liveSubmission.current = null; };
+  }, [submissionScope, walletApi]);
+
   const submitIntent = useCallback(
     async (intent: TxIntent) => {
-      const api = cardano.handler?.enabledApi;
+      const api = walletApi;
+      const active = liveSubmission.current;
+      if (!active || active.scope !== submissionScope || active.api !== api) return { status: "error" as const, message: "The wallet session changed. Review this action again." };
       if (!cip30Addresses || cip30Addresses.change !== sessionSlice.address || cip30Addresses.error) {
         return { status: "error" as const, message: cip30Addresses?.error ?? "Wallet addresses are still loading. Try again shortly." };
       }
@@ -149,6 +159,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
         networkId: sessionSlice.networkId,
         addresses: sessionSlice.addresses,
         stakeAddress: sessionSlice.stakeAddress,
+        isCurrent: () => liveSubmission.current === active,
         walletApi: api
           ? {
               signTx: (tx, partial) => api.signTx(tx, partial ?? true),
@@ -156,7 +167,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
           : null,
       });
     },
-    [cardano.handler, sessionSlice, cip30Addresses],
+    [walletApi, submissionScope, sessionSlice, cip30Addresses],
   );
 
   const submitRegistry = useCallback<WalletSession["submitRegistry"]>(async (request, reviewedServiceLovelace) => {

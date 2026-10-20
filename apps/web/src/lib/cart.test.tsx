@@ -5,12 +5,14 @@ import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 beforeEach(mockBaseLoyalty);
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider } from "./cart";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
+import { evaluateSubmit } from "@/lib/submit-intent";
+import { SERVICE_ADDRESS } from "@aggro/types";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -346,6 +348,38 @@ it("preserves pending checkout and retries only the saved signature", async () =
   expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
 });
 
+it("keeps an acknowledged real submission in the cart until its exact ledger confirmation", async () => {
+  const { publicAPI } = await import("./public-api");
+  const hash = "11".repeat(32);
+  const status = vi.spyOn(publicAPI, "transactionStatus").mockResolvedValue({ txHash: hash, confirmed: false });
+  vi.spyOn(publicAPI, "recoverTransaction").mockResolvedValue({ txHash: hash, expiredUnspent: false });
+  const sign = vi.fn(async () => "aabb");
+  const send = vi.fn(async () => ({ hash }));
+  const submit = vi.fn((intent: TxIntent) => evaluateSubmit({
+    intent, connected: true, address: SERVICE_ADDRESS, networkId: 1, walletApi: { signTx: sign },
+    hooks: {
+      buildUnsigned: async () => ({ cbor: "deadbeef", hash }),
+      validateUnsigned: async () => ({ bodyHash: hash, expiresAtSlot: "999999", requiredKeys: ["aa".repeat(28)], confirmation: { serviceLovelace: "5000000", sellerLovelace: "83600000", royaltyLovelace: "4400000", nftDepositLovelace: "2000000", askLovelace: "0", bidLovelace: "0" } }),
+      submitSigned: send,
+    },
+  }));
+  await addToCart([alpha], SERVICE_ADDRESS, submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(recovery.pendingTransaction(SERVICE_ADDRESS)?.request).toMatchObject({ cbor: "deadbeef", witnesses: "aabb", bodyHash: hash });
+  act(() => {
+    localStorage.setItem(CART_STORAGE_KEY, JSON.stringify([alpha, relic]));
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY }));
+  });
+  status.mockResolvedValue({ txHash: hash, confirmed: true });
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(localStorage.getItem(CART_STORAGE_KEY)).not.toContain(alpha.id));
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(relic.id);
+  expect(sign).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it("removes a confirmed signed purchase and closes the cart", async () => {
   const hash = "e".repeat(64);
   vi.spyOn(recovery, "pendingConfirmed").mockImplementation(async (entry) => {
@@ -435,6 +469,28 @@ it("ignores a previous wallet's late confirmation after a switch", async () => {
   await waitFor(() => expect(screen.queryByTestId("cart-pending")).not.toBeInTheDocument());
   resolveStatus(true);
   await waitFor(() => expect(screen.getByTestId("cart-sign")).not.toBeDisabled());
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+  expect(hide).not.toHaveBeenCalled();
+  expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("ignores a delayed checkout result after the same address changes network", async () => {
+  let resolveSubmit!: (result: SubmitIntentResult) => void;
+  const result = new Promise<SubmitIntentResult>(resolve => { resolveSubmit = resolve; });
+  const submit = vi.fn(() => result);
+  const hide = vi.spyOn(spentListings, "hideIntentListings");
+  const view = await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  view.rerender(
+    <ToastProvider>
+      <MockWalletSession address="addr_buyer" chain="cardano" networkId={0} submitIntent={submit}>
+        <CartProvider collections={collections}><CartLink /><AddToCart listing={alpha} /></CartProvider>
+      </MockWalletSession>
+    </ToastProvider>,
+  );
+  await act(async () => { resolveSubmit({ status: "ok", message: "Bought Alpha" }); });
   expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
   expect(hide).not.toHaveBeenCalled();
   expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
