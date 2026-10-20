@@ -353,6 +353,18 @@ make status
 
 Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds all three service targets in `backend/Dockerfile`, sharing the Go compiler and runtime layers. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing all three images, deployment configuration, embedded SQL checksums and the optional public contract release. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
+For a reviewed `holder-v1` release, `deploy-api` also prepares the private fee
+authorizer in `cardano` using dedicated `fee-authorizer-config` and
+`fee-authorizer-release` ConfigMaps. It preserves the indexers' shared
+configuration, reuses the existing schema-matched restore proof, and waits for
+the authorizer rollout before changing the API configuration/Deployment. Missing
+reviewed TLS/CA/backend Secret objects or failed authorizer rollout blocks the
+API cutover. It does not provision KMS/IAM/TLS identities, rewrite Secrets, run
+migrations, trigger a restore, sign transactions or enable trading. Null-release
+and non-holder API releases keep their API-only scope; `deploy-indexers` does not
+roll the authorizer. See [private authorizer cold rollout](fee-authorizer.md#scoped-cold-rollout)
+for prerequisites, exact object scope and the separate acceptance gates.
+
 ### Build health, cache verification and recovery
 
 The dependency-download and compile steps mount the same Go module cache;

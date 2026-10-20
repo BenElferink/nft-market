@@ -245,6 +245,38 @@ def ca_config(a,namespaces=('public','cardano','postgres')):
     apply(a,[resources.obj('ConfigMap','database-ca',n,data={'ca.crt':ca}) for n in namespaces])
 
 
+def authorizer_prerequisites(a, backend=True):
+    # Presence checks only: never fetch Secret contents or provision TLS/IAM.
+    required=[('secret','fee-authorizer-tls','cardano'),('configmap','fee-authorizer-ca','public')]
+    if backend: required.append(('secret','backend-fee-authorizer','cardano'))
+    for kind,name,namespace in required:
+        run(kc(a,'get',kind,name,'-n',namespace,'--no-headers','--request-timeout=10s'),private=kind=='secret',timeout=15)
+
+
+def deploy_applications(a, scope):
+    objects=resources.applications(a,scope)
+    authorizer=[o for o in objects if o['metadata']['name']=='fee-authorizer']
+    if authorizer:
+        # Wait for the exact authorizer rollout before installing API config or
+        # clients. Its startup pins the KMS public key; TCP readiness alone is
+        # not proof of authorization, live signing, ownership or settlement.
+        apply(a,resources.authorizer_infrastructure(a)+resources.authorizer_configuration(a))
+        ca_config(a,('cardano',))
+        apply(a,authorizer)
+        run(kc(a,'rollout','status','deployment/fee-authorizer','-n','cardano','--timeout=600s'),timeout=615)
+    namespaces={'public'} if scope=='api' else {'cardano'} if scope=='indexers' else {'public','cardano','postgres'}
+    private_config_names={'fee-authorizer-config','fee-authorizer-release'}
+    config=[o for o in resources.infrastructure(a) if o['kind']=='ConfigMap' and o['metadata'].get('namespace') in namespaces and o['metadata']['name'] not in private_config_names]
+    apply(a,config)
+    ca_config(a,namespaces)
+    remaining=[o for o in objects if o not in authorizer]
+    apply(a,remaining)
+    for obj in remaining:
+        if obj['kind']=='Deployment':
+            run(kc(a,'rollout','status','deployment/'+obj['metadata']['name'],'-n',obj['metadata']['namespace'],'--timeout=600s'),timeout=615)
+    if scope!='indexers': wait_public_api(a)
+
+
 def secret(a):
     verify_context(a)
     env=read_env(a.env_file)
@@ -969,23 +1001,20 @@ def main():
         import replay
         verify_context(a);record=image_reference(a)
         replay.guard(sys.modules[__name__],a)
+        holder=resources.holder_release(a) and c!='deploy-indexers'
+        if holder: authorizer_prerequisites(a,backend=c!='deploy')
         if c=='deploy':
             secret(a)
-            apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap'])
+            if holder: authorizer_prerequisites(a)
+            # Only the migration namespace is needed before authorizer readiness.
+            apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap' and v['metadata']['namespace']=='postgres'])
             migrate(a)
             proof=run(kc(a,'get','configmap','verified-restore','-n','postgres','-o','name'),check=False)
             if proof.returncode: restore_check(a)
         schema_compatible(a,record)
-        if c!='deploy-api': require_restore(a)
+        if c!='deploy-api' or holder: require_restore(a)
         scope='api' if c=='deploy-api' else 'indexers' if c=='deploy-indexers' else 'all'
-        namespaces={'public'} if scope=='api' else {'cardano'} if scope=='indexers' else {'public','cardano','postgres'}
-        apply(a,[v for v in resources.infrastructure(a) if v['kind']=='ConfigMap' and v['metadata'].get('namespace') in namespaces])
-        ca_config(a,namespaces)
-        apply(a,resources.applications(a,scope))
-        for command,ns in [('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]:
-            if scope=='api' and command!='api' or scope=='indexers' and command=='api': continue
-            run(kc(a,'rollout','status','deployment/'+command,'-n',ns,'--timeout=600s'))
-        if scope!='indexers': wait_public_api(a)
+        deploy_applications(a,scope)
         print('Applied compatible immutable '+a.version+'; no SQL or data was reversed')
     elif c=='backup-check': backup_check(a)
     elif c=='restore-check': restore_check(a)

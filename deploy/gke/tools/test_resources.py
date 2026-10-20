@@ -211,6 +211,19 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(resources.infrastructure(self.a), original, "recovery must not mutate the primary definition")
 
 
+    def test_authorizer_config_and_release_are_isolated_from_indexer_config(self):
+        a = arguments(contract_release=json.dumps({'serviceFeeVersion': 'holder-v1'}))
+        infra = resources.infrastructure(a)
+        authorizer = resources.pod(a, 'fee-authorizer', 'cardano')
+        self.assertIn({'configMapRef': {'name': 'fee-authorizer-config'}}, authorizer['containers'][0]['envFrom'])
+        self.assertIn({'name': 'contract-release', 'configMap': {'name': 'fee-authorizer-release'}}, authorizer['volumes'])
+        self.assertTrue(any(o['kind'] == 'ConfigMap' and o['metadata']['name'] == 'fee-authorizer-config' for o in infra))
+        self.assertTrue(any(o['kind'] == 'ConfigMap' and o['metadata']['name'] == 'fee-authorizer-release' and o['data']['release.json'] == a.contract_release for o in infra))
+        indexer = resources.pod(a, 'chain-indexer', 'cardano')
+        self.assertIn({'configMapRef': {'name': 'backend-config'}}, indexer['containers'][0]['envFrom'])
+        self.assertIn({'name': 'contract-release', 'configMap': {'name': 'contract-release'}}, indexer['volumes'])
+        self.assertFalse(any(o['metadata']['name'].startswith('fee-authorizer-') and o['kind'] == 'ConfigMap' for o in self.infra))
+
     def test_holder_authorizer_is_private_pinned_and_separately_credentialed(self):
         a=arguments(contract_release=json.dumps({'serviceFeeVersion':'holder-v1'}))
         objects=resources.applications(a)

@@ -16,13 +16,38 @@ def namespaces():
     return [obj('Namespace', n, metadata={'name':n,'labels':{'pod-security.kubernetes.io/enforce':'restricted'}}) for n in ['public','cardano','postgres']]
 
 
+def backend_configuration(a, namespace, authorizer=False):
+    config={'GOOGLE_CLOUD_PROJECT':a.project,'NETWORK':'mainnet','HISTORY_SOURCE':'ogmios','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
+    if getattr(a,'gateway_ip',''):
+        config.update(TRUSTED_PROXY_CIDRS='35.191.0.0/16,130.211.0.0/22',TRUSTED_FRONTEND_IP=a.gateway_ip)
+    data={k:v for k,v in config.items() if namespace=='public' or k not in ['MEDIA_BUCKET','TRUSTED_PROXY_CIDRS']}
+    if a.contract_release: data['CONTRACT_RELEASE_FILE']='/contract-release/release.json'
+    name='fee-authorizer-config' if authorizer else 'backend-config'
+    release_name='fee-authorizer-release' if authorizer else 'contract-release'
+    objects=[obj('ConfigMap',name,namespace,data=data)]
+    if a.contract_release: objects.append(obj('ConfigMap',release_name,namespace,data={'release.json':a.contract_release}))
+    return objects
+
+
+def authorizer_configuration(a):
+    # A scoped API release must not change the ConfigMaps read by indexers.
+    return backend_configuration(a,'cardano',authorizer=True) if holder_release(a) else []
+
+
+def authorizer_infrastructure(a):
+    # Only these three secret-free objects belong to the authorizer bring-up.
+    return [obj('ServiceAccount','fee-authorizer','cardano',metadata={'name':'fee-authorizer','annotations':{'iam.gke.io/gcp-service-account':f'aggro-fee-authorizer@{a.project}.iam.gserviceaccount.com'}}),
+        obj('NetworkPolicy','fee-authorizer-ingress','cardano',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'fee-authorizer'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'public'}},'podSelector':{'matchLabels':{'app':'api'}}}],'ports':[{'protocol':'TCP','port':8443}]}]}),
+        obj('NetworkPolicy','api-to-fee-authorizer','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'cardano'}},'podSelector':{'matchLabels':{'app':'fee-authorizer'}}}],'ports':[{'protocol':'TCP','port':8443}]}]})]
+
+
 def infrastructure(a):
     project=a.project
     resources=namespaces()
     resources += [obj('ServiceAccount','api','public',annotations={'iam.gke.io/gcp-service-account':f'aggro-media@{project}.iam.gserviceaccount.com'})]
     resources[-1]['metadata']['annotations']=resources[-1].pop('annotations')
     resources += [obj('ServiceAccount',n,'cardano') for n in ['chain-indexer','market-indexer']]
-    resources += [obj('ServiceAccount','fee-authorizer','cardano',metadata={'name':'fee-authorizer','annotations':{'iam.gke.io/gcp-service-account':f'aggro-fee-authorizer@{project}.iam.gserviceaccount.com'}})]
+    resources += authorizer_infrastructure(a)
     resources += [obj('ServiceAccount','migrator','postgres')]
     resources += [obj('ObjectStore','aggro-backups','postgres',api='barmancloud.cnpg.io/v1',spec={
         'configuration':{'destinationPath':f'gs://{a.backup_bucket}/postgres','googleCredentials':{'gkeEnvironment':True},'wal':{'compression':'gzip'},'data':{'compression':'lz4'}},
@@ -64,18 +89,11 @@ def infrastructure(a):
     for ns in ['public','cardano']:
         resources.append(obj('NetworkPolicy','database-egress',ns,api='networking.k8s.io/v1',spec={'podSelector':{},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'postgres'}}}],'ports':[{'protocol':'TCP','port':5432}]}]}))
     resources.append(obj('NetworkPolicy','gateway-ingress','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'ipBlock':{'cidr':cidr}} for cidr in ['35.191.0.0/16','130.211.0.0/22']],'ports':[{'protocol':'TCP','port':8080}]}]}))
-    config={'GOOGLE_CLOUD_PROJECT':project,'NETWORK':'mainnet','HISTORY_SOURCE':'ogmios','STOREFRONT_ORIGIN':f'https://{a.storefront_host}','API_ORIGIN':f'https://{a.api_host}','MEDIA_BUCKET':a.media_bucket,'DATABASE_SSL_CA_FILE':'/db-ca/ca.crt','DATABASE_SSL_SERVERNAME':'aggro-pg-rw.postgres.svc'}
-    if getattr(a,'gateway_ip',''):
-        config.update(TRUSTED_PROXY_CIDRS='35.191.0.0/16,130.211.0.0/22',TRUSTED_FRONTEND_IP=a.gateway_ip)
     for ns in ['public','cardano','postgres']:
-        data={k:v for k,v in config.items() if ns=='public' or k not in ['MEDIA_BUCKET','TRUSTED_PROXY_CIDRS']}
-        if a.contract_release: data['CONTRACT_RELEASE_FILE']='/contract-release/release.json'
-        resources.append(obj('ConfigMap','backend-config',ns,data=data))
-        if a.contract_release: resources.append(obj('ConfigMap','contract-release',ns,data={'release.json':a.contract_release}))
+        resources += backend_configuration(a,ns)
+    resources += authorizer_configuration(a)
     # No public route targets the authorizer. Network policy allows only the
     # public API workload to reach its private TLS port; OIDC authenticates it.
-    resources.append(obj('NetworkPolicy','fee-authorizer-ingress','cardano',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'fee-authorizer'}},'policyTypes':['Ingress'],'ingress':[{'from':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'public'}},'podSelector':{'matchLabels':{'app':'api'}}}],'ports':[{'protocol':'TCP','port':8443}]}]}))
-    resources.append(obj('NetworkPolicy','api-to-fee-authorizer','public',api='networking.k8s.io/v1',spec={'podSelector':{'matchLabels':{'app':'api'}},'policyTypes':['Egress'],'egress':[{'to':[{'namespaceSelector':{'matchLabels':{'kubernetes.io/metadata.name':'cardano'}},'podSelector':{'matchLabels':{'app':'fee-authorizer'}}}],'ports':[{'protocol':'TCP','port':8443}]}]}))
     resources.append(obj('Gateway','api','public',api='gateway.networking.k8s.io/v1',spec={
         'gatewayClassName':'gke-l7-global-external-managed','addresses':[{'type':'NamedAddress','value':'aggro-api'}],
         'listeners':[{'name':'https','protocol':'HTTPS','port':443,'hostname':a.api_host,'allowedRoutes':{'namespaces':{'from':'Same'}}}]}))
@@ -90,11 +108,11 @@ def pod(a, command, namespace):
     image=getattr(a,'images',{}).get(service,a.image)
     container={'name':'backend','image':image,'args':[command], 'resources':resources,
         'securityContext':{'allowPrivilegeEscalation':False,'readOnlyRootFilesystem':True,'runAsNonRoot':True,'runAsUser':65532,'capabilities':{'drop':['ALL']},'seccompProfile':{'type':'RuntimeDefault'}},
-        'envFrom':[{'configMapRef':{'name':'backend-config'}},{'secretRef':{'name':f'backend-{command if command!="migrate" else "migrator"}'}}],
+        'envFrom':[{'configMapRef':{'name':'fee-authorizer-config' if command=='fee-authorizer' else 'backend-config'}},{'secretRef':{'name':f'backend-{command if command!="migrate" else "migrator"}'}}],
         'volumeMounts':[{'name':'db-ca','mountPath':'/db-ca','readOnly':True}]}
     volumes=[{'name':'db-ca','configMap':{'name':'database-ca'}}]
     if a.contract_release:
-        volumes.append({'name':'contract-release','configMap':{'name':'contract-release'}})
+        volumes.append({'name':'contract-release','configMap':{'name':'fee-authorizer-release' if command=='fee-authorizer' else 'contract-release'}})
         container['volumeMounts'].append({'name':'contract-release','mountPath':'/contract-release','readOnly':True})
     if command in ['api','fee-authorizer'] and holder_release(a):
         container.setdefault('env',[]).extend([{'name':'FEE_AUTHORIZER_URL','value':'https://fee-authorizer.cardano.svc:8443'},{'name':'FEE_AUTHORIZER_AUDIENCE','value':'https://fee-authorizer.cardano.svc:8443'}])

@@ -657,6 +657,157 @@ class OperatorTests(unittest.TestCase):
                     self.assertNotIn("migrate", events)
                     self.assertNotIn("secret", events)
 
+    def holder_deploy_mocks(self, events, reject_rollout=False, missing=None):
+        self.deploy_mocks(events)
+        def image(a):
+            a.image = self.a.image
+            a.contract_release = json.dumps({'network': 'mainnet', 'serviceFeeVersion': 'holder-v1'})
+            return {'migrations': {'001_init.sql': 'checksum'}}
+        def execute(argv, **kwargs):
+            events.append(('run', argv, kwargs))
+            if missing and 'get' in argv and missing in argv:
+                raise RuntimeError('missing prerequisite')
+            if reject_rollout and 'deployment/fee-authorizer' in argv and 'rollout' in argv:
+                raise RuntimeError('authorizer not ready')
+            return result()
+        for name, side_effect in [('image_reference', image), ('run', execute),
+                                  ('ca_config', lambda a, namespaces=('public', 'cardano', 'postgres'): events.append(('ca', set(namespaces))))]:
+            mocked = patch.object(operations, name, side_effect=side_effect)
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    def test_holder_api_prepares_dedicated_authorizer_inputs_without_touching_indexers(self):
+        events = []
+        self.holder_deploy_mocks(events)
+        self.invoke('deploy-api')
+        applied = [o for e in events if isinstance(e, tuple) and e[0] == 'apply' for o in e[1]]
+        identities = {(o['kind'], o['metadata']['namespace'], o['metadata']['name']) for o in applied}
+        expected = {('ConfigMap', 'cardano', 'fee-authorizer-config'),
+                    ('ConfigMap', 'cardano', 'fee-authorizer-release'),
+                    ('ServiceAccount', 'cardano', 'fee-authorizer'),
+                    ('NetworkPolicy', 'cardano', 'fee-authorizer-ingress'),
+                    ('NetworkPolicy', 'public', 'api-to-fee-authorizer')}
+        self.assertTrue(expected <= identities)
+        self.assertNotIn(('ConfigMap', 'cardano', 'backend-config'), identities)
+        self.assertNotIn(('ConfigMap', 'cardano', 'contract-release'), identities)
+        self.assertEqual({o['metadata']['name'] for o in applied if o['kind'] == 'Deployment'}, {'api', 'fee-authorizer'})
+        self.assertFalse(any(o['kind'] in {'Secret', 'Cluster', 'ObjectStore', 'Job'} for o in applied))
+        self.assertTrue(any(e == ('ca', {'cardano'}) for e in events))
+        self.assertNotIn('secret', events)
+        self.assertNotIn('migrate', events)
+        self.assertNotIn('restore_check', events)
+        self.assertIn('require_restore', events)
+
+    def test_holder_authorizer_rollout_precedes_target_api_application_for_every_api_scope(self):
+        for command in ['deploy-api', 'deploy', 'rollback']:
+            with self.subTest(command=command):
+                events = []
+                self.holder_deploy_mocks(events)
+                self.invoke(command)
+                ready = next(i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'run' and 'rollout' in e[1] and 'deployment/fee-authorizer' in e[1])
+                # This asserts target-release application ordering. Full deploy's
+                # separately mocked credential/migration side effects remain broad.
+                api_changes = [i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'apply' and any(o['metadata'].get('namespace') == 'public' and o['kind'] in {'ConfigMap', 'Deployment'} for o in e[1])]
+                self.assertTrue(api_changes)
+                self.assertLess(ready, min(api_changes))
+                authorizer = next(i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'apply' and any(o['kind'] == 'Deployment' and o['metadata']['name'] == 'fee-authorizer' for o in e[1]))
+                private_config = next(i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'apply' and any(o['kind'] == 'ConfigMap' and o['metadata']['name'] == 'fee-authorizer-config' for o in e[1]))
+                self.assertLess(private_config, authorizer)
+                self.assertLess(authorizer, ready)
+
+    def test_failed_holder_authorizer_never_wires_or_reports_ready_api(self):
+        events = []
+        self.holder_deploy_mocks(events, reject_rollout=True)
+        with self.assertRaisesRegex(RuntimeError, 'authorizer not ready'):
+            self.invoke('deploy-api')
+        self.assertNotIn('wait_public_api', events)
+        applied = [o for e in events if isinstance(e, tuple) and e[0] == 'apply' for o in e[1]]
+        self.assertFalse(any(o['metadata'].get('namespace') == 'public' and o['kind'] in {'ConfigMap', 'Deployment'} for o in applied))
+
+    def test_missing_holder_inputs_fail_before_any_mutation(self):
+        for missing in ['fee-authorizer-tls', 'backend-fee-authorizer', 'fee-authorizer-ca']:
+            with self.subTest(missing=missing):
+                events = []
+                self.holder_deploy_mocks(events, missing=missing)
+                with self.assertRaisesRegex(RuntimeError, 'missing prerequisite'):
+                    self.invoke('deploy-api')
+                self.assertFalse(any(isinstance(e, tuple) and e[0] in {'apply', 'ca'} for e in events))
+                self.assertNotIn('wait_public_api', events)
+
+    def test_holder_api_restore_gate_is_read_only_and_precedes_preparation(self):
+        events = []
+        self.holder_deploy_mocks(events)
+        denied = patch.object(operations, 'require_restore', side_effect=ValueError('restore proof mismatch'))
+        with denied, self.assertRaisesRegex(ValueError, 'restore proof mismatch'):
+            self.invoke('deploy-api')
+        self.assertFalse(any(isinstance(e, tuple) and e[0] in {'apply', 'ca'} for e in events))
+        self.assertNotIn('restore_check', events)
+
+    def test_holder_indexer_scope_never_prepares_or_waits_for_authorizer(self):
+        events = []
+        self.holder_deploy_mocks(events, missing='fee-authorizer-tls')
+        self.invoke('deploy-indexers')
+        applied = [o for e in events if isinstance(e, tuple) and e[0] == 'apply' for o in e[1]]
+        self.assertFalse(any(o['metadata']['name'].startswith('fee-authorizer') or o['metadata']['name'] == 'api-to-fee-authorizer' for o in applied))
+        self.assertFalse(any(isinstance(e, tuple) and e[0] == 'run' and 'deployment/fee-authorizer' in e[1] for e in events))
+
+    def test_null_api_release_does_not_prepare_or_require_authorizer(self):
+        events = []
+        self.holder_deploy_mocks(events, missing='fee-authorizer-tls')
+        def image(a):
+            a.image = self.a.image
+            a.contract_release = None
+            return {'migrations': {'001_init.sql': 'checksum'}}
+        with patch.object(operations, 'image_reference', side_effect=image):
+            self.invoke('deploy-api')
+        applied = [o for e in events if isinstance(e, tuple) and e[0] == 'apply' for o in e[1]]
+        self.assertEqual({o['metadata']['namespace'] for o in applied}, {'public'})
+        self.assertNotIn('require_restore', events)
+        self.assertFalse(any(isinstance(e, tuple) and e[0] == 'run' and 'fee-authorizer-tls' in e[1] for e in events))
+
+    def test_holder_metadata_preflight_is_bounded_and_never_requests_secret_values(self):
+        events = []
+        self.holder_deploy_mocks(events)
+        self.invoke('deploy-api')
+        reads = [e for e in events if isinstance(e, tuple) and e[0] == 'run' and 'get' in e[1] and any(x in e[1] for x in ['fee-authorizer-tls', 'backend-fee-authorizer', 'fee-authorizer-ca'])]
+        self.assertEqual(len(reads), 3)
+        for _, argv, kwargs in reads:
+            self.assertIn('--no-headers', argv)
+            self.assertIn('--request-timeout=10s', argv)
+            self.assertEqual(kwargs['timeout'], 15)
+            self.assertNotIn('json', argv)
+            self.assertNotIn('jsonpath', ' '.join(argv))
+            self.assertEqual(kwargs['private'], 'secret' in argv)
+
+    def test_holder_private_preparation_failure_leaves_api_configuration_untouched(self):
+        for failed in ['apply', 'ca']:
+            with self.subTest(failed=failed):
+                events = []
+                self.holder_deploy_mocks(events)
+                def apply(a, objects, **kwargs):
+                    if failed == 'apply' and any(o['metadata']['name'] == 'fee-authorizer-config' for o in objects):
+                        raise RuntimeError('private preparation failed')
+                    events.append(('apply', objects))
+                def ca(a, namespaces=('public', 'cardano', 'postgres')):
+                    if failed == 'ca' and set(namespaces) == {'cardano'}:
+                        raise RuntimeError('private preparation failed')
+                    events.append(('ca', set(namespaces)))
+                with patch.object(operations, 'apply', side_effect=apply), patch.object(operations, 'ca_config', side_effect=ca), self.assertRaisesRegex(RuntimeError, 'private preparation failed'):
+                    self.invoke('deploy-api')
+                applied = [o for e in events if isinstance(e, tuple) and e[0] == 'apply' for o in e[1]]
+                self.assertFalse(any(o['metadata'].get('namespace') == 'public' and o['kind'] in {'ConfigMap', 'Deployment'} for o in applied))
+                self.assertNotIn('wait_public_api', events)
+
+    def test_full_holder_deploy_keeps_explicit_broader_credential_migration_semantics(self):
+        events = []
+        self.holder_deploy_mocks(events)
+        self.invoke('deploy')
+        ready = next(i for i, e in enumerate(events) if isinstance(e, tuple) and e[0] == 'run' and 'rollout' in e[1] and 'deployment/fee-authorizer' in e[1])
+        # Full deploy is intentionally not the bounded cold-deploy command:
+        # secret() may roll existing clients, migrate() also refreshes their CA.
+        self.assertLess(events.index('secret'), ready)
+        self.assertLess(events.index('migrate'), ready)
+
     def test_private_network_nat_and_readonly_restore_bucket_iam_precede_install(self):
         def execute(argv, **kwargs):
             return result(returncode=1 if "describe" in argv else 0)

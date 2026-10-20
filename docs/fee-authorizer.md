@@ -55,6 +55,52 @@ Health probes use private TCP readiness after startup key verification. Authenti
 `GET /health/ready` checks the process dependencies. Provider/database secrets remain
 server-side; the API receives no KMS resource or signing credentials.
 
+## Scoped cold rollout
+
+A reviewed holder release, dedicated GSA/Workload Identity binding, KMS public
+identity and permissions, internal serving certificate/CA, and existing scoped
+backend/database credentials are operator prerequisites. The deployment command
+does not create a Google identity or KMS key, issue a certificate, rewrite Secret
+values, grant signing access, initialize contracts or authorize trading. A null
+release generates no authorizer Deployment. Do not substitute fixture keys or a
+placeholder release to bypass startup verification.
+
+After the separate release/deployment approvals, `make deploy-api VERSION=...`
+uses the immutable release record and checks the current schema and existing
+UID/schema-matched restore proof for a holder release. It never triggers a new
+restore or migration. Missing `cardano/fee-authorizer-tls`,
+`cardano/backend-fee-authorizer` or `public/fee-authorizer-ca` blocks the scoped
+rollout before configuration or workload changes. These are bounded presence
+checks only; they do not certify Secret contents, IAM, CA validity or credential
+mapping. Secret checks use the server's metadata table, with output withheld.
+
+The scoped rollout then:
+
+1. Applies only the authorizer KSA, its ingress/API egress policies, and dedicated
+   `cardano/fee-authorizer-config` and `cardano/fee-authorizer-release` ConfigMaps.
+   It prepares the existing database CA in `cardano`, then applies the private
+   Service/Deployment. It does not touch the indexers' shared
+   `cardano/backend-config` or `cardano/contract-release`, or roll the indexers.
+2. Waits, with a finite deadline, for the authorizer Deployment rollout. Failure
+   stops before the API's configuration/Deployment is changed; no public-ready
+   success is reported. TCP readiness means startup/public-key pinning and a
+   listener, not a successful authenticated authorization or ledger settlement.
+3. Applies the public API configuration/CA and application objects, waits for its
+   rollout, then verifies the public HTTPS release configuration. The same
+   authorizer-before-target-API application ordering also applies to holder full
+   deploys and compatible rollbacks. Indexer-only and non-holder scoped rollouts
+   do not prepare or wait for the authorizer.
+
+Generic `make secrets` and `make deploy` retain their broader credential,
+workload, migration and recovery behavior. Full deploy can rotate credentials,
+restart existing API clients and refresh their database CA before the authorizer
+wait; the ordering above does not make that command non-disruptive. These commands
+are not substitutes for this bounded cold-rollout path. Before any approved cutover, pause incompatible
+writers and follow the program/credit/candidate preservation rules below. A
+rollback does not revoke already signed bodies. Keep signing permission/use,
+real wallet/transaction acceptance and final trading activation separately gated;
+listener readiness and `tradingAvailable=false` do not prove signing is disabled.
+
 ## Database cutover
 
 `DB_AUTHORIZER_PASSWORD` is a fourth distinct generated database password in the
