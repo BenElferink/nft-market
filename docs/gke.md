@@ -422,7 +422,7 @@ does not replace the required explicit rollback compatibility record.
 
 ## Backups, restore and rollback
 
-PostgreSQL starts with one instance and continuous WAL archiving, a five-minute archive timeout, daily backups and 14-day recovery retention. Monitor archival status as well as the scheduled backup object.
+PostgreSQL starts with one instance and continuous WAL archiving, a five-minute archive timeout, daily backups and seven-day recovery retention. Monitor archival status as well as the scheduled backup object. Barman expires complete backup/WAL chains according to this recovery window; do not independently age-delete individual objects. Bucket soft-delete retention is separate and can keep deleted objects billable until that period expires.
 
 Full database backups use LZ4 compression; WAL archives retain gzip compression.
 This reduces compression CPU work for future full backups without increasing
