@@ -49,6 +49,7 @@ import { connectedNetworkError } from "@/lib/listing-access";
 import { offersForCollection } from "@/lib/offers";
 import { useWalletSession } from "@/components/wallet-session";
 import { stakeAddressFrom } from "@/lib/cardano-address";
+import type { CollectionDiscovery } from "@/lib/collection-discovery";
 
 type OfferAction = "accept" | "cancel";
 type Pending =
@@ -72,6 +73,7 @@ export function CollectionDesk({
   events,
   latestMintImage,
   infinite,
+  discovery,
 }: {
   collection: CollectionRecord;
   listings: Listing[];
@@ -79,6 +81,7 @@ export function CollectionDesk({
   events: ActivityEvent[];
   latestMintImage?: string;
   infinite?: { hasMoreAssets: boolean; hasMoreOffers: boolean; facets: { trait: string; values: string[] }[] };
+  discovery?: CollectionDiscovery;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -113,7 +116,12 @@ export function CollectionDesk({
   const [activityOpen, setActivityOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [assetActiveFilters, setAssetActiveFilters] = useState(0);
-  const [venue, setVenue] = useState<Venue | undefined>();
+  const [localVenue, setLocalVenue] = useState<Venue | undefined>();
+  const venue = discovery ? discovery.filters.venue : localVenue;
+  const setVenue = (next?: Venue) => {
+    if (discovery) discovery.onChange({ ...discovery.filters, venue: next });
+    else setLocalVenue(next);
+  };
   const [pending, setPending] = useState<Pending | null>(null);
   const filteredListings = useMemo(
     () => listings.filter((listing) => matchesVenue(listing.venue, venue)),
@@ -283,6 +291,7 @@ export function CollectionDesk({
       <TabPanel id="collection-market" value="assets" selectedValue={tab}>
       {tab === "assets" ? (
         <AssetExplorer
+          discovery={discovery}
           collectionTitle={collection.title}
           listings={infinite ? listings : filteredListings}
           infinite={infinite ? { policy: collection.policyId, hasMore: infinite.hasMoreAssets, facets: infinite.facets } : undefined}

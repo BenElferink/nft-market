@@ -16,6 +16,7 @@ import { VirtualGrid } from "@/components/virtual-grid";
 import { publicAPI } from "@/lib/public-api";
 import { useInfiniteResults } from "@/lib/use-infinite-results";
 import { InfiniteResultsStatus } from "@/components/infinite-results-status";
+import { collectionTraitsError, defaultCollectionFilters, type CollectionDiscovery, type CollectionFilters } from "@/lib/collection-discovery";
 import {
   ASSET_SORTS,
   COLLECTION_SORTS,
@@ -262,6 +263,7 @@ export function AssetExplorer({
   onActiveFiltersChange,
   filterButtonTestId = "asset-filters-open",
   infinite,
+  discovery,
 }: {
   listings: Listing[];
   collectionTitle?: string;
@@ -274,13 +276,17 @@ export function AssetExplorer({
   onActiveFiltersChange?: (count: number) => void;
   filterButtonTestId?: string;
   infinite?: { policy: string; hasMore: boolean; facets: { trait: string; values: string[] }[] };
+  discovery?: CollectionDiscovery;
 }) {
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<AssetSort>("price");
-  const [dir, setDir] = useState<SortDir>("asc");
-  const [traits, setTraits] = useState<Record<string, string>>({});
+  const [localFilters, setLocalFilters] = useState(defaultCollectionFilters);
+  const { query, sort, dir, traits } = discovery?.filters ?? localFilters;
+  function updateFilters(patch: Partial<CollectionFilters>) {
+    if (discovery) discovery.onChange({ ...discovery.filters, ...patch });
+    else setLocalFilters((current) => ({ ...current, ...patch }));
+  }
   const [filtersOpenLocal, setFiltersOpenLocal] = useState(false);
   const [facetQuery, setFacetQuery] = useState("");
+  const [traitError, setTraitError] = useState("");
   const filtersOpen = filtersOpenProp ?? filtersOpenLocal;
   const setFiltersOpen = onFiltersOpenChange ?? setFiltersOpenLocal;
   const showVenueFilter = onVenueChange !== undefined;
@@ -306,12 +312,16 @@ export function AssetExplorer({
   );
   const traitCount = Object.values(traits).filter(Boolean).length;
   const activeFilters = [
+    discovery && query.trim() !== "",
     sort !== "price",
     dir !== "asc",
     traitCount > 0,
     showVenueFilter && venue !== undefined,
   ].filter(Boolean).length;
   const hasFiltersAboveSort = showVenueFilter || facets.length > 0;
+  const missingTraits = Object.entries(traits).some(([trait, value]) =>
+    !facets.some((facet) => facet.trait === trait && facet.values.includes(value)),
+  );
 
   useEffect(() => {
     onActiveFiltersChange?.(activeFilters);
@@ -327,26 +337,33 @@ export function AssetExplorer({
   }, [facets, facetQuery]);
 
   function setTrait(trait: string, value: string) {
-    setTraits((current) => {
-      const next = { ...current, [trait]: value };
-      if (!value) delete next[trait];
-      return next;
-    });
+    const next = { ...traits, [trait]: value };
+    if (!value) delete next[trait];
+    // Older/shared URLs may exceed the new-save budget. Always allow removal.
+    const error = discovery && value ? collectionTraitsError(next) : undefined;
+    if (error) {
+      setTraitError(error);
+      return;
+    }
+    setTraitError("");
+    updateFilters({ traits: next });
   }
 
   function clearFilters() {
-    setSort("price");
-    setDir("asc");
-    setTraits({});
+    if (discovery) discovery.onChange(defaultCollectionFilters());
+    else {
+      setLocalFilters((current) => ({ ...defaultCollectionFilters(), query: current.query }));
+      if (showVenueFilter) onVenueChange(undefined);
+    }
     setFacetQuery("");
-    if (showVenueFilter) onVenueChange(undefined);
+    setTraitError("");
   }
 
   return (
     <div className="space-y-4">
       <DeskTools
         query={query}
-        onQuery={setQuery}
+        onQuery={(query) => updateFilters({ query })}
         placeholder="Search assets"
         maxLength={200}
         actions={
@@ -359,6 +376,9 @@ export function AssetExplorer({
           )
         }
       />
+      {discovery && missingTraits ? (
+        <p role="status" className="text-sm text-muted">Some restored attributes are unavailable. Clear filters to start again.</p>
+      ) : null}
       <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
@@ -367,6 +387,7 @@ export function AssetExplorer({
         clearDisabled={activeFilters === 0}
         onClear={clearFilters}
       >
+        {traitError ? <p role="status" className="text-sm text-muted">{traitError}</p> : null}
         {showVenueFilter ? (
           <VenueFilter value={venue} onChange={onVenueChange} stacked className="w-full" />
         ) : null}
@@ -396,12 +417,12 @@ export function AssetExplorer({
           <ToolSelect
             label="Sort"
             value={sort}
-            onChange={(value) => setSort(value as AssetSort)}
+            onChange={(value) => updateFilters({ sort: value as AssetSort })}
             options={ASSET_SORTS}
             testId="asset-sort"
             stacked
           />
-          <SortDirToggle value={dir} onChange={setDir} testId="asset-sort-dir" stacked />
+          <SortDirToggle value={dir} onChange={(dir) => updateFilters({ dir })} testId="asset-sort-dir" stacked />
         </FilterDrawerSection>
       </FilterDrawer>
       <div aria-busy={results.loading}>

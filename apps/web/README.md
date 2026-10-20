@@ -37,6 +37,20 @@ public Pinata only, without credentials; final failures show local stock artwork
 See [media delivery](../../docs/media-delivery.md) for behavior and verification.
 The storefront needs only its API URL and network.
 
+Collection asset discovery keeps search (`q`), sort, direction (`dir`), venue and
+selected traits in that collection's URL. Browser Back/Forward and refresh
+restore these controls; editing them replaces the current history entry so
+typing does not create a trail of entries. Clear resets search and filters
+together. Another collection's ordinary link starts with defaults. Unknown or
+malformed URL values are ignored; unavailable restored traits remain selected
+with a clearable notice instead of silently broadening the results. Attribute
+selections that exceed API or shareable-URL limits retain the current filters
+and show an explanation. Prices and pagination are fetched through the existing
+API rather than restored from the URL. This uses no local storage, wallet
+identity, saved-search library or browsing-history collection. Restoration needs
+only the current URL and does not promise persistence after a private window
+closes.
+
 See [storefront design and interaction](../../docs/storefront-design.md) for shared
 visual tokens, keyboard controls, reduced-motion behavior, and the isolated local
 UI QA harness.
