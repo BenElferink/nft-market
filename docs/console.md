@@ -47,8 +47,12 @@ DNS and the private pooler. Collector adds the Kubernetes API on 443, discovered
 CNPG PostgreSQL Pods on 9187 and operator-supplied public IPv4 Ogmios CIDRs on
 443. It has no metadata-service or generic internet path. NetworkPolicy cannot
 follow DNS names: use the managed provider's reviewed stable egress destinations
-and update the explicit CIDRs when those destinations change. Do not use
-`0.0.0.0/0`. Only web receives a ClusterIP Service and Gateway route.
+and update the explicit CIDRs when those destinations change. Validation rejects
+`0.0.0.0/0`, IPv6, and any range overlapping private, shared, loopback,
+link-local, protocol-assignment, documentation, benchmark, deprecated relay,
+multicast or reserved IPv4 space, including supernets containing those ranges.
+Wholly public unicast provider networks remain supported; use the narrowest
+reviewed destinations. Only web receives a ClusterIP Service and Gateway route.
 
 ## Authentication and configuration
 

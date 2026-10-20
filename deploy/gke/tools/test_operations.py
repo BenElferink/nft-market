@@ -1054,6 +1054,22 @@ class ConsoleOperatorTests(unittest.TestCase):
     def console_args(self):
         return arguments(console_host='console.aggro.pro',console_namespaces=operations.resources.CONSOLE_DEFAULT_NAMESPACES,console_ogmios_cidrs='8.8.8.8/32')
 
+    def test_console_commands_reject_unsafe_provider_ranges_before_side_effects(self):
+        for command in ['console-image-build','console-image-push','console-release',
+                        'console-secrets','console-bootstrap','console-render','console-infra',
+                        'console-migrate','deploy-console']:
+            for cidr in ['0.0.0.0/0','8.0.0.0/6','224.0.0.0/4']:
+                a=self.console_args();a.command=command;a.console_ogmios_cidrs=cidr
+                with self.subTest(command=command,cidr=cidr), \
+                     patch.object(operations,'console_image_reference') as record, \
+                     patch.object(operations,'verify_context') as context, \
+                     patch.object(operations,'console_publish') as publish, \
+                     patch.object(operations,'console_secret') as secret, \
+                     patch.object(operations,'apply') as apply, \
+                     patch.object(operations,'run') as run:
+                    with self.assertRaises(ValueError): operations.console_execute(a)
+                    for boundary in [record,context,publish,secret,apply,run]: boundary.assert_not_called()
+
     def test_ordinary_secret_ignores_console_config_without_distributing_it(self):
         env=self.secret_env() | {'CONSOLE_PASSWORD_HASH':'$argon2id$v=19$literal','DB_CONSOLE_WEB_PASSWORD':'web'*12,'DB_CONSOLE_COLLECTOR_PASSWORD':'collector'*6}
         with patch.object(operations,'verify_context'),patch.object(operations,'read_env',return_value=env),patch.object(operations,'apply') as apply,patch.object(operations,'run',return_value=result(returncode=1)),contextlib.redirect_stdout(io.StringIO()):
