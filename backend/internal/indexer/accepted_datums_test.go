@@ -355,6 +355,38 @@ func TestAcceptedFullCohortClaimStillReachesNewWork(t *testing.T) {
 	}
 }
 
+func TestAcceptedAcceptanceFencesEveryQueueIdentity(t *testing.T) {
+	for _, identity := range []string{"canonical", "dependency", "payload"} {
+		t.Run(identity, func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx := context.Background()
+			m, raw := acceptedFixture(t, e, strings.Repeat("a", 64), "1801")
+			name, key, payload := "market-indexer-item", "other-key", `{}`
+			var ref *string
+			switch identity {
+			case "canonical":
+				key = "market-datum:" + m.UTxO().Ref.String()
+			case "dependency":
+				name = "chain-indexer-asset"
+				value := m.UTxO().Ref.String()
+				ref = &value
+			case "payload":
+				payload = string(store.JSON(Work{Kind: "scan-output", Match: &m}))
+			}
+			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,waiting_datum_outref,locked_until) VALUES($1,$2::jsonb,$3,$4,now()+interval '1 minute')`, name, payload, key, ref); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.AcceptUnavailableDatums(ctx, raw, true); err == nil {
+				t.Fatal("active matching claim accepted")
+			}
+			var count int
+			if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM accepted_unavailable_datums`).Scan(&count); err != nil || count != 0 {
+				t.Fatal("refused claim wrote a disposition")
+			}
+		})
+	}
+}
+
 func TestAcceptedFullRecordedManifestReconciliation(t *testing.T) {
 	e := integrationEngine(t)
 	ctx := context.Background()
@@ -373,16 +405,30 @@ func TestAcceptedFullRecordedManifestReconciliation(t *testing.T) {
 	if _, err = e.DB.Pool.Exec(ctx, `INSERT INTO index_sync_failures(id,chain,pipeline,entity_type,entity_key,venue_address,reason,retryable,attempts,first_failed_at,last_failed_at,body) SELECT 'market-datum:'||outref,'cardano','market','market_datum',outref,address,'market_datum_unavailable',true,1,1,1,jsonb_build_object('datumHash',hash,'outref',outref) FROM jsonb_to_recordset($1::jsonb) d(outref text,hash text,address text)`, entries); err != nil {
 		t.Fatal(err)
 	}
+	// A real queue contains unrelated unfinished work. Repeated per-entry
+	// queue scans make the full operator command exceed its production budget.
+	if _, err = e.DB.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,waiting_datum_outref) SELECT 'market-indexer-item',jsonb_build_object('match',jsonb_build_object('transaction_id',h,'output_index',0),'metadata',repeat('x',128)),'market-datum:'||h||'#0',h||'#0' FROM (SELECT repeat('f',56)||lpad(to_hex(i),8,'0') h FROM generate_series(1,100000) i)s`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.DB.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,idempotency_key,waiting_datum_hash,waiting_datum_outref) SELECT 'market-indexer-item',jsonb_build_object('match',jsonb_build_object('transaction_id',split_part(outref,'#',1),'output_index',split_part(outref,'#',2)::integer,'datum_hash',hash)),'market-datum:'||outref,hash,outref FROM jsonb_to_recordset($1::jsonb) d(outref text,hash text,address text)`, entries); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
-	if r, err := e.AcceptUnavailableDatums(ctx, raw, false); err != nil || r["awaitingBytes"] != 3266 {
+	checkCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if r, err := e.AcceptUnavailableDatums(checkCtx, raw, false); err != nil || r["awaitingBytes"] != 3266 {
 		t.Fatalf("full dryrun: %v %v", r, err)
 	}
-	if r, err := e.AcceptUnavailableDatums(ctx, raw, true); err != nil || r["entries"] != 3266 {
+	if r, err := e.AcceptUnavailableDatums(checkCtx, raw, true); err != nil || r["entries"] != 3266 {
 		t.Fatalf("full apply: %v %v", r, err)
 	}
 	var outputs, hashes, receipts int
 	if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM accepted_unavailable_datums),(SELECT count(DISTINCT datum_hash) FROM accepted_unavailable_datums),(SELECT count(*) FROM index_sync_failures WHERE resolved_at IS NULL AND retryable AND last_failed_at=1)`).Scan(&outputs, &hashes, &receipts); err != nil || outputs != 3266 || hashes != 3240 || receipts != 3266 {
 		t.Fatalf("full reconciliation changed evidence: %d/%d/%d %v", outputs, hashes, receipts, err)
+	}
+	var jobs, claims int
+	if err = e.DB.Pool.QueryRow(ctx, `SELECT count(*),sum(claim_token) FROM indexer_jobs`).Scan(&jobs, &claims); err != nil || jobs != 103266 || claims != 0 {
+		t.Fatalf("reconciliation changed queue work: %d/%d %v", jobs, claims, err)
 	}
 	t.Logf("full recorded cohort dryrun+apply: %s", time.Since(start))
 }
