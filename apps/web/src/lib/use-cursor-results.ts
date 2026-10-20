@@ -15,7 +15,7 @@ type Results<T> = {
 type Action<T> =
   | { type: "start"; key: string; append: boolean; generation: number }
   | { type: "page"; key: string; page: CursorPage<T>; append: boolean; getKey: (item: T) => string }
-  | { type: "error"; key: string; append: boolean };
+  | { type: "error"; key: string; append: boolean; label: string };
 
 function initial<T>(key: string, generation = 0): Results<T> {
   return { key, items: [], nextCursor: undefined, loaded: false, loading: true, error: "", generation };
@@ -27,7 +27,7 @@ function reduce<T>(state: Results<T>, action: Action<T>): Results<T> {
     return action.append ? { ...state, loading: true, error: "" } : initial(action.key, action.generation);
   }
   if (action.key !== state.key) return state;
-  if (action.type === "error") return { ...state, loading: false, error: action.append ? "More activity could not be loaded." : "Activity could not be loaded." };
+  if (action.type === "error") return { ...state, loading: false, error: action.append ? `More ${action.label.toLowerCase()} could not be loaded.` : `${action.label} could not be loaded.` };
   const items = action.append ? [...state.items] : [];
   const seen = new Set(items.map(action.getKey));
   for (const item of action.page.items) {
@@ -38,8 +38,9 @@ function reduce<T>(state: Results<T>, action: Action<T>): Results<T> {
 }
 
 /** Each filter scope owns its cursor and requests; failed appends retain cards. */
-export function useCursorResults<T>({ queryKey, loadPage, getKey }: {
+export function useCursorResults<T>({ queryKey, loadPage, getKey, label = "Activity" }: {
   queryKey: string;
+  label?: string;
   loadPage: (cursor: string | undefined, signal: AbortSignal) => Promise<CursorPage<T>>;
   getKey: (item: T) => string;
 }) {
@@ -58,9 +59,9 @@ export function useCursorResults<T>({ queryKey, loadPage, getKey }: {
       if (page.nextCursor !== null && page.nextCursor === cursor) throw new Error("Activity cursor did not advance");
       dispatch({ type: "page", key: queryKey, page, append, getKey });
     }).catch(() => {
-      if (!controller.signal.aborted && current === generation.current) dispatch({ type: "error", key: queryKey, append });
+      if (!controller.signal.aborted && current === generation.current) dispatch({ type: "error", key: queryKey, append, label });
     }).finally(() => { if (pending.current === controller) pending.current = null; });
-  }, [queryKey, loadPage, getKey]);
+  }, [queryKey, loadPage, getKey, label]);
 
   useEffect(() => {
     const current = ++generation.current;

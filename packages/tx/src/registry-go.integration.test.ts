@@ -18,6 +18,8 @@ import mainnetProtocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import { parseRegistryDatum, registryDatum, serviceTag } from "./plutus-data.ts";
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
+import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
+const hasTestDatabase = databaseBackedIntegrationEnabled();
 const seed = "11".repeat(32), policy = "aa".repeat(28), metadata = "99".repeat(32);
 const protocol = { minFeeA: 44, minFeeB: 155381, maxTxSize: 16384, maxValSize: 5000, keyDeposit: "2000000", poolDeposit: "500000000", drepDeposit: "500000000", govActionDeposit: "100000000000", priceMem: 0.0577, priceStep: 0.0000721, maxTxExMem: "14000000", maxTxExSteps: "10000000000", coinsPerUtxoByte: "4310", collateralPercentage: 150, maxCollateralInputs: 3, minFeeRefScriptCostPerByte: 15, costModels: { PlutusV1: { "0": 1 }, PlutusV2: { "0": 1 }, PlutusV3: { "0": 1 } } };
 const authorizationSeed = "79".repeat(32);
@@ -71,7 +73,7 @@ describe("actual browser operator construction → private Go validation/signatu
 });
 
 
-it.skipIf(!process.env.TEST_DATABASE_URL)("quoted registry update preserves the owner signer and adds a distinct payer for production Go loyalty",async()=>{
+it.skipIf(!hasTestDatabase)("quoted registry update preserves the owner signer and adds a distinct payer for production Go loyalty",async()=>{
  vi.useFakeTimers({toFake:["Date"]});vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
  const f=fixture("update","77".repeat(32));
  const quote:FeeQuote={id:"client-display-metadata",programId:"browser-program",network:"mainnet",releaseId:f.release.id,changeAddress:f.wallet,action:"update",assetCount:1,confirmedCount:0,tier:0,serviceLovelace:"5000000",expiresAt:new Date(Date.now()+300_000).toISOString(),expiresAtSlot:(Time.unixTimeToSlot(BigInt(Date.now()),mainnet.slotConfig)+300n).toString(),identityVerified:false};
@@ -83,7 +85,7 @@ it.skipIf(!process.env.TEST_DATABASE_URL)("quoted registry update preserves the 
 
 
 describe("holder-v1 browser publication → private Go authorization and stable credit", () => {
- for (const categories of [1, 2]) for (const mixed of [false, true]) it.skipIf(!process.env.TEST_DATABASE_URL)(`publishes with ${categories === 1 ? "one ADA" : "zero"} service fee and ${mixed ? "mixed proof funding" : "reference proofs"}`, async () => {
+ for (const categories of [1, 2]) for (const mixed of [false, true]) it.skipIf(!hasTestDatabase)(`publishes with ${categories === 1 ? "one ADA" : "zero"} service fee and ${mixed ? "mixed proof funding" : "reference proofs"}`, async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-14T12:00:00Z"));
   privateFixture.releases.mainnet = holderRelease;
   const f = fixture("publish", seed, mainnetProtocol), holderSeed = "39".repeat(32);

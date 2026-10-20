@@ -110,6 +110,66 @@ silently swap an NFT/listing to make an old signature usable. Rollback suspends 
 until reviewed canonical recovery; retain candidates for replay and preserve exact
 network/program/hash deduplication, including legitimately zero-fee transactions.
 
+### Controlled outage rehearsal
+
+Use an isolated, explicitly approved target stack for operational failure tests.
+Do not use production liveness checks to infer successful KMS, caller identity,
+TLS or rollback recovery. Keep trading disabled and preserve the original
+database, pending candidates and immutable release throughout the exercise.
+
+Before each failure, record the release/image digests, pinned key version and
+public hash, trusted CA, database migration checksums, canonical checkpoint and
+the exact quote/body/candidate identities. Retain timestamps and redacted
+authorization state; never include wallet secrets, caller tokens or raw signed
+bodies in general logs. A signed body is a usable artifact until its ledger TTL,
+even while signing is disabled.
+
+Exercise these boundaries separately so a failure has one attributable cause:
+
+1. Race two different bodies against one quote; exactly one body may bind. Retry
+   that body concurrently and after a process restart, retaining one candidate
+   and one durable authorization. Expired/incompatible quotes must require a
+   new reviewed quote/body rather than extending their lifetime.
+2. Deny signing, caller authentication or CA trust, and interrupt database or
+   provider access. New requests must fail closed. Restore each dependency and
+   retry only the original identity; a missing dependency must never become a
+   zero-fee quote, fabricated ownership or replacement transaction.
+3. Lose the provider response after dispatch. Preserve the original final signed
+   bytes/hash and candidate before restarting the authorizer and indexer. Check
+   transaction status and consumed inputs without resigning or silently rebuilding.
+   A pending response is uncertainty, not settlement or safe expiry.
+4. Change ownership/holder evidence before signing and immediately after KMS
+   returns. Reject dispatch and preserve any already created artifact; disabling
+   signing or failing this check cannot revoke its signature. Never substitute
+   another NFT or increase the reviewed service fee.
+5. Rehearse a canonical rollback on the isolated stack. Verify quote suspension,
+   credit rewind, pending/stable separation and once-only replay, including
+   zero-service-fee, creation and registry paths. Preserve original pending
+   identities. Re-enablement must use the privileged operator path after
+   canonical verification, never an API role or automatic health recovery.
+
+Capture the actual operational alert/log and before/after checkpoint, candidate,
+authorization and credit state for each case. Verify CA/key rotation and image
+rollback against the frozen release: a mismatched pinned key, incompatible SQL
+or untrusted CA must prevent startup/requests. Follow the normal reviewed CA
+rollover; do not bypass TLS. A database restore is a separately approved operation
+under [indexer recovery](indexer-recovery.md), not a prerequisite for every outage.
+
+The local recovery suite uses disposable loopback PostgreSQL (`aggro_go_ci`)
+and deterministic provider/KMS fixtures. It can be run with:
+
+```bash
+cd backend
+TEST_DATABASE_URL=postgres://USER:PASSWORD@127.0.0.1:PORT/aggro_go_ci \
+  go test -race -count=1 ./internal/feeauthorizer ./internal/loyalty ./internal/transactions
+```
+
+These tests intentionally recreate that test database's schemas. They cover
+local persistence, concurrency, trust failures and restart recovery; they cannot
+prove actual IAM, deployed CA/key rotation, operational alerts, provider behavior,
+canonical ledger settlement or recovery of the target environment. Record those
+remaining gates independently before accepting the controlled rehearsal.
+
 ## Release verification boundary
 
 Local Aiken, protocol-budget, browser, Go/PostgreSQL/race and mocked KMS tests are

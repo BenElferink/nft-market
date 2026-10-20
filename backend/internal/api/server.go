@@ -73,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	}, 0))
 	mux.HandleFunc("GET /config", s.wrap(s.publicConfig, 120))
 	mux.HandleFunc("GET /home", s.wrap(func(r *http.Request) (any, error) { return s.DB.Home(r.Context()) }, 6000))
+	mux.HandleFunc("GET /listings/page", s.wrap(s.feedPage("listings"), 6000))
+	mux.HandleFunc("GET /sales/page", s.wrap(s.feedPage("sales"), 6000))
 	mux.HandleFunc("GET /listings", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentListings(r.Context(), 500) }, 6000))
 	mux.HandleFunc("GET /offers", s.wrap(func(r *http.Request) (any, error) { return s.DB.RecentOffers(r.Context(), 500) }, 6000))
 	mux.HandleFunc("GET /collections", s.wrap(s.collections, 6000))

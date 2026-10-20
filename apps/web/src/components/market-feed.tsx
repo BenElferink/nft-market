@@ -39,6 +39,8 @@ export function MarketFeed<T extends MarketFeedItem>({
   source,
   empty,
   render,
+  pagination,
+  filters,
 }: {
   title: string;
   testId: string;
@@ -50,9 +52,20 @@ export function MarketFeed<T extends MarketFeedItem>({
   source: string;
   empty: string;
   render: (item: T) => ReactNode;
+  pagination?: { hasMore: boolean; loadMore: () => void; retry: () => void };
+  filters?: {
+    query: string;
+    venue?: Venue;
+    onQuery: (query: string) => void;
+    onVenue: (venue?: Venue) => void;
+  };
 }) {
-  const [query, setQuery] = useState("");
-  const [venue, setVenue] = useState<Venue>();
+  const [localQuery, setLocalQuery] = useState("");
+  const [localVenue, setLocalVenue] = useState<Venue>();
+  const query = filters?.query ?? localQuery;
+  const venue = filters ? filters.venue : localVenue;
+  const setQuery = filters?.onQuery ?? setLocalQuery;
+  const setVenue = filters?.onVenue ?? setLocalVenue;
   const [chain, setChain] = useFeedChainFilter();
   const [range, setRange] = useActivityRange();
   const clearShared = useActivityRangeClear(() => {
@@ -61,13 +74,13 @@ export function MarketFeed<T extends MarketFeedItem>({
   });
   const [open, setOpen] = useState(false);
   const deferred = useDeferredValue(query);
+  const paginated = Boolean(pagination);
   const visible = useMemo(
-    () =>
-      filterMarketFeed(items, { query: deferred, venue, chain, range, asOf }),
-    [items, deferred, venue, chain, range, asOf],
+    () => paginated ? items : filterMarketFeed(items, { query: deferred, venue, chain, range, asOf }),
+    [items, deferred, venue, chain, range, asOf, paginated],
   );
   const excludedDates =
-    range === "all"
+    pagination || range === "all"
       ? 0
       : items.filter((item) => !Number.isFinite(marketFeedTime(item))).length;
   const label =
@@ -81,6 +94,13 @@ export function MarketFeed<T extends MarketFeedItem>({
     chain !== undefined,
     range !== "all",
   ].filter(Boolean).length;
+
+  const count = pagination
+    ? `${items.length} loaded${pagination.hasMore ? " · More available" : ""}`
+    : `${visible.length} matching · ${items.length} available`;
+  const errorMessage = items.length
+    ? pagination ? "Could not load more. Showing loaded results." : "Could not refresh. Showing previous results."
+    : `${title} are temporarily unavailable.`;
 
   return (
     <section
@@ -122,7 +142,7 @@ export function MarketFeed<T extends MarketFeedItem>({
               ? "Loading…"
               : error
                 ? "Update unavailable"
-                : `${visible.length} matching · ${items.length} available`}
+                : count}
           </span>
           <span>{label}</span>
         </div>
@@ -140,7 +160,7 @@ export function MarketFeed<T extends MarketFeedItem>({
         clearDisabled={activeCount === 0}
       >
         <p className="text-sm text-muted">
-          Chain applies to the whole market. Time applies to both activity
+          Chain applies to the whole market. Time applies to both chronological
           panels. Search and venue apply here. Clear resets these filters, not
           the ranking window.
         </p>
@@ -184,14 +204,12 @@ export function MarketFeed<T extends MarketFeedItem>({
             className={items.length ? "px-3 py-2 text-xs" : styles.state}
           >
             <p>
-              {items.length
-                ? "Could not refresh. Showing previous results."
-                : `${title} are temporarily unavailable.`}
+              {errorMessage}
             </p>
             <button
               type="button"
-              className="btn-ghost mt-2 px-3 py-2"
-              onClick={onRefresh}
+              className="btn-ghost mt-2 min-h-11 px-3 py-2"
+              onClick={pagination?.retry ?? onRefresh}
             >
               Retry {title.toLowerCase()}
             </button>
@@ -222,7 +240,8 @@ export function MarketFeed<T extends MarketFeedItem>({
               key={`${deferred}:${venue}:${chain}:${range}`}
               label={`${title} results`}
               items={visible}
-              getKey={(item) => item.id}
+              getKey={(item) => `${item.chain || "cardano"}:${item.id}`}
+              onEndReached={pagination && !loading && !error && pagination.hasMore ? pagination.loadMore : undefined}
               estimateRowHeight={108}
               height="100%"
               empty={
@@ -250,9 +269,12 @@ export function MarketFeed<T extends MarketFeedItem>({
         ) : null}
       </div>
       <footer className="space-y-1 border-t border-border px-3 py-2 text-[11px] text-muted">
-        {!loading && !error ? (
+        {pagination?.hasMore && !error ? <button type="button" className="btn-ghost min-h-11 px-3 py-2" disabled={loading} onClick={pagination.loadMore}>
+          {loading ? "Loading…" : `Load more ${title.toLowerCase()}`}
+        </button> : null}
+        {!loading && !error && !pagination?.hasMore ? (
           <p data-testid={`${testId}-end`}>
-            All available results shown · {visible.length}{" "}
+            {pagination ? "End of matching records" : "All available results shown"} · {visible.length}{" "}
             {visible.length === 1 ? "result" : "results"}.
           </p>
         ) : null}

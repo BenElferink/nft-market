@@ -31,6 +31,24 @@ renames count. The selector's focused tests run before selection.
 Required check names are preserved. Do not remove post-merge verification or
 rename a required check without verifying the repository's branch policy.
 
+## Database-backed transaction integration
+
+The browser transaction job has its own PostgreSQL 16 service and supplies
+`TEST_DATABASE_URL` for all seven loyalty/persistence cases: quoted list and offer,
+quoted registry update, and the four holder publication combinations. The
+storefront job has a separate service; the jobs never share a database. Both use
+an isolated loopback database named `aggro_go_ci`, whose schemas fixtures reset.
+The Go quoted-fixture advisory lock serializes schema resets across concurrent
+Vitest files. Do not point these tests at a development or production database.
+
+Run `TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:PORT/aggro_go_ci pnpm test:integration`
+locally with Go and Aiken available. Without a database, these seven cases may
+skip only in an optional local run. `CI`, `GITHUB_ACTIONS=true`, or
+`REQUIRE_TX_DATABASE=1` makes missing database configuration fail at test
+collection; malformed or nonlocal targets always fail. An unavailable database
+fails the actual fixture execution rather than skipping it. Keep the job's
+required flag when changing runner environment configuration.
+
 ## Go caches
 
 `.github/actions/setup-go` installs the toolchain declared in `backend/go.mod`.

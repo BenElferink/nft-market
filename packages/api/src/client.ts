@@ -46,5 +46,7 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  loyaltyPaymentChallenge(input: RequestOptions & { body: operations["loyaltyPaymentChallenge"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyPaymentChallenge"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/holder/challenge", input); },
  loyaltyPaymentVerify(input: RequestOptions & { body: operations["loyaltyPaymentVerify"]["requestBody"]["content"]["application/json"] }) { return transport<operations["loyaltyPaymentVerify"]["responses"][200]["content"]["application/json"]>("POST", "/loyalty/holder/verify", input); },
  activityPage(input: RequestOptions & { query?: operations["activityPage"]["parameters"]["query"] } = {}) { return transport<operations["activityPage"]["responses"][200]["content"]["application/json"]>("GET", "/activity/page", input); },
+ listingsPage(input: RequestOptions & { query?: operations["listingsPage"]["parameters"]["query"] } = {}) { return transport<operations["listingsPage"]["responses"][200]["content"]["application/json"]>("GET", "/listings/page", input); },
+ salesPage(input: RequestOptions & { query?: operations["salesPage"]["parameters"]["query"] } = {}) { return transport<operations["salesPage"]["responses"][200]["content"]["application/json"]>("GET", "/sales/page", input); },
  };
 }

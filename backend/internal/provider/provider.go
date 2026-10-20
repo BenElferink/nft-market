@@ -648,6 +648,16 @@ func (c *Client) ByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error
 	}
 	return c.UTxOs(ctx, unit[:56]+"."+unit[56:], unit)
 }
+
+// RawByUnit resolves values and addresses without loading unrelated datum or
+// reference-script bytes. Callers that interpret a known script load its datum
+// explicitly; transaction construction continues to use hydrated ByUnit.
+func (c *Client) RawByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error) {
+	if !cardano.Unit.MatchString(unit) {
+		return nil, errors.New("invalid native asset unit")
+	}
+	return c.RawUTxOs(ctx, unit[:56]+"."+unit[56:], unit)
+}
 func (c *Client) Datum(ctx context.Context, hash string) (string, error) {
 	hash = strings.ToLower(hash)
 	value, err := c.lookupCache.get(ctx, "datum:"+hash, func() (any, int, error) { value, err := c.datum(ctx, hash); return value, len(value), err })

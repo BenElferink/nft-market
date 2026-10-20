@@ -68,3 +68,50 @@ test database; never point it at another database. Browser scenarios use the
 public API fixture with history exceeding 200 events, all event types, failure
 injection, and responsive/theme checks. Fixture evidence does not establish
 production deployment or chain completeness.
+
+## Listing and sales feeds
+
+`GET /listings/page` and `GET /sales/page` return
+`{items, nextCursor, hasMore, asOf}`. The generated clients are `listingsPage` and
+`salesPage`; existing array endpoints retain their contracts. Sales are ordered
+by sale time, independently of the homepage's highest-price-per-unit rankings.
+
+Both accept `chain`, `venue`, `limit` (default 36, range 1–100), `cursor`, `q`,
+`from`, `to`, and `asOf`. Times are inclusive epoch milliseconds within JavaScript's
+safe integer range; `from` defaults to zero, `asOf` to the first request's current
+time, and `to` to `asOf`. Required ordering is timestamp descending, ID ascending.
+Time zero represents an undated listing: all-time includes it; a positive `from`
+excludes it. `q` is a case-insensitive literal substring over asset name,
+collection title, unit, policy and record ID; whitespace is trimmed/collapsed.
+JPG v2/v3 share one venue scope, and Midnight currently returns an empty page.
+
+Continue with the same normalized search, chain, venue and time bounds. Preserve
+`asOf` from the first page, or omit it on continuation to use the cursor's value.
+Changing any scope field requires clearing the cursor. Cursors are opaque,
+strictly validated positions; malformed, duplicate or incompatible inputs return
+400. `hasMore` is exactly `nextCursor !== null`. There is no expensive total
+count: the UI reports loaded items and whether another page exists.
+
+Feed reads share the public search budget of two concurrent requests per API
+replica and have a two-second database/pool-wait deadline. Invalid filters return
+400 before admission; a busy budget returns 429 and an interrupted read returns
+503. Sparse filters cannot retain the entire API database pool. Retry preserves
+the same cursor and time window.
+
+Listing eligibility and metadata enrichment match the existing listing feed:
+quantity one, excluding reference/fungible CIP-68 labels, with current available
+metadata over the retained listing. The paginated listings feed selects positive
+integral asks with a nonempty seller before pagination, excluding auction/non-ask
+records that its row UI cannot display. Seller and price come from authoritative
+columns; missing metadata does not hide an eligible ask.
+
+Prices remain integer strings, and display dates come from the same authoritative
+timestamp columns used for ordering (undated listings omit their date). The
+timestamp ceiling prevents newer current rows from shifting a session; historical backfill, removals, reorganizations or
+metadata changes can still alter the indexed result set. This is not an immutable
+historical snapshot.
+
+The additive concurrent `listings_page_order` and `sales_page_order` indexes must
+be installed with the existing migration runner before an authorized API rollout;
+then deploy the API before the storefront that uses the new routes. No schema
+reset or production migration is part of local implementation verification.
