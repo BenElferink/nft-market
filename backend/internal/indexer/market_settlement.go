@@ -18,6 +18,14 @@ type SpendEvidence struct {
 }
 
 func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue string, produced []provider.Match) (SpendEvidence, error) {
+	proof, err := e.marketSpendEvidence(ctx, m, venue, produced)
+	if err == nil && len(proof.Unit) >= 56 && e.isFeeReceiptPolicy(proof.Unit[:56]) {
+		return SpendEvidence{}, nil
+	}
+	return proof, err
+}
+
+func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venue string, produced []provider.Match) (SpendEvidence, error) {
 	none := SpendEvidence{}
 	if m.Spent == nil || m.Spent.Redeemer == "" {
 		return none, nil
@@ -51,7 +59,14 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 		if venue == "tokenriot" {
 			return e.tokenRiotSaleEvidence(ctx, m, outputs)
 		}
-		return e.externalSaleEvidence(m, venue, u, branch, fields, outputs), nil
+		actor := ""
+		if order, decodeErr := cardano.ParseLegacyJPGOrder(u, e.Provider.Config.Public.Network); branch == 1 && len(fields) == 0 && decodeErr == nil && order.Kind != "ask" {
+			actor, err = e.legacyFillActor(ctx, m)
+			if err != nil {
+				return none, err
+			}
+		}
+		return e.externalSaleEvidence(m, venue, u, branch, fields, outputs, actor), nil
 	}
 	release := e.Provider.Config.Public.Release
 	if release == nil || release.Network != e.Provider.Config.Public.Network {
@@ -199,7 +214,7 @@ func coins(u cardano.UTxO) *big.Int {
 
 // Foreign settlement recognition is keyed by exact script ABI. Venue names and
 // generic redeemer numbers are insufficient evidence of a purchase.
-func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input cardano.UTxO, branch uint64, fields []any, produced []provider.Match) SpendEvidence {
+func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input cardano.UTxO, branch uint64, fields []any, produced []provider.Match, legacyActor string) SpendEvidence {
 	none := SpendEvidence{}
 	if m.Address == cardano.LegacyJPGAddress {
 		if venue != "jpg-v2" {
@@ -223,7 +238,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		case "jpg-legacy-buysell", "genesis-v3":
 			return e.legacyAskSaleEvidence(input, branch, len(fields), outputMap)
 		case "jpg-legacy-offers":
-			return e.legacyJPGExpectedSaleEvidence(input, branch, len(fields), outputMap)
+			return e.legacyJPGExpectedSaleEvidence(input, branch, len(fields), outputMap, legacyActor)
 		default:
 			return none
 		}

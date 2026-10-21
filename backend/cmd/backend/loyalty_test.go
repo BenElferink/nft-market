@@ -71,7 +71,7 @@ func TestLoyaltyOperatorActivationAndRecoveryGuards(t *testing.T) {
 	db := loyaltyOperatorFixture(t)
 	ctx := context.Background()
 	hash := strings.Repeat("a", 64)
-	watchHash := sha256.Sum256([]byte("historical-references-v1\nmainnet"))
+	watchHash := sha256.Sum256([]byte("historical-references-and-body-signers-v2\nmainnet"))
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',1,100,$1,$2,100,0)`, hash, hex.EncodeToString(watchHash[:])); err != nil {
 		t.Fatal(err)
 	}

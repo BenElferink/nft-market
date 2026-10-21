@@ -30,4 +30,3 @@ export function assertLegacyFeeReceipt(tx: Transaction.Transaction, receipt: Leg
   if (condition._tag !== "ScriptPubKey" || tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === bytesToHex(condition.keyHash))) throw new Error("The native authorization key cannot become a legacy body signatory.");
   if (tx.witnessSet.redeemers && (tx.witnessSet.redeemers._tag === "RedeemerMap" ? tx.witnessSet.redeemers.toArray() : tx.witnessSet.redeemers.value).some(redeemer => redeemer.tag === "mint")) throw new Error("A native authorization receipt cannot have a Plutus mint redeemer.");
 }
-

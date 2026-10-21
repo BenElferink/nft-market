@@ -81,8 +81,10 @@ Failed phase-2
 transactions consume collateral only and cannot produce ordinary listings or mint
 supply; collateral-return indices retain their actual ledger positions.
 
-Migration SQL024 also retains successful transaction reference outrefs and each
-transaction's ordinal within its block. Watched/configuration output creation
+Migration SQL024 also retains successful transaction reference outrefs, body
+required-signers and each transaction's ordinal within its block. Body actors
+come from [Ogmios requiredExtraSignatories](https://ogmios.dev/typescript/api/interfaces/_cardano_ogmios_schema.Transaction.html),
+separately from actual signature witnesses. Watched/configuration output creation
 and consumption carry the same ordinal. Token Riot configuration outputs are
 retained by their pinned address or configuration NFT even outside the order
 watch set, so malformed configuration evidence remains distinguishable from
@@ -92,7 +94,7 @@ before the buy and consumption after it at `(slot, ordinal)` granularity. Its
 repeatable-read lookup is bounded and cannot substitute a live configuration.
 
 Old rows have no authenticated ordinal/reference evidence. The
-`historical-references-v1` watch fingerprint intentionally invalidates that old
+`historical-references-and-body-signers-v2` watch fingerprint intentionally invalidates that old
 coverage. Installing this indexer requires the reviewed isolated replay/cutover
 procedure in [indexer recovery](indexer-recovery.md), including configuration
 creation history; changing only the cursor hash cannot establish coverage. Do
@@ -170,7 +172,10 @@ datum and `C1[]`, preserves complete payout addresses/ExpectedValue maps, and
 distinguishes an ADA ask from an existing exact/collection offer. Repeated payout
 recipients are aggregated. Offer acceptance requires the matching NFT at the
 offeror's full address and the remaining escrow paid to a distinct seller,
-without reusing ADA already required by the datum. Native Aggro authorization
+without reusing ADA already required by the datum. The seller is the exact sole
+body actor retained with the successful canonical source spend and ordinal;
+missing or inconsistent actor evidence cannot be inferred from wallet change.
+Native Aggro authorization
 receipts may accompany delivered NFTs but never count as another sold NFT or
 become a requirement for genuine older purchases. Missing proof, cancellation
 and self-transfer produce no sale or volume. See [venue protocols](third-party-venues.md)

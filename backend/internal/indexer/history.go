@@ -122,8 +122,8 @@ func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, erro
 func (e *Engine) historyEnabled() bool { return e.Provider.Config.HistorySource == "ogmios" }
 func (e *Engine) historyWatchHash() string {
 	// Retention changes invalidate old coverage: an installed cursor cannot
-	// authenticate historical references/ordinals acquired only after this version.
-	keys := []string{e.Provider.Config.Public.Network, "historical-references-v1"}
+	// authenticate references, ordinals or body signers acquired after this version.
+	keys := []string{e.Provider.Config.Public.Network, "historical-references-and-body-signers-v2"}
 	for _, v := range e.Watch() {
 		keys = append(keys, v.Venue+":"+v.Address)
 	}
@@ -303,7 +303,11 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			knownOutputs[m.UTxO().Ref.String()] = m
 		}
 		if relevant {
-			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful); err != nil {
+			var bodySignatories any
+			if t.RequiredExtraSignatories != nil {
+				bodySignatories = store.JSON(t.RequiredExtraSignatories)
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories); err != nil {
 				return err
 			}
 		}

@@ -24,7 +24,7 @@ func TestSignedResyncAdmissionWaitsForHistoryCatalogAfterMarketFinishes(t *testi
 	e := indexer.Engine{DB: db, Queue: queue.Queue{DB: db}, Provider: f.server.Provider}
 	t.Cleanup(e.Close)
 	e.Provider.Config.HistorySource = "ogmios"
-	keys := []string{"mainnet", "historical-references-v1"}
+	keys := []string{"mainnet", "historical-references-and-body-signers-v2"}
 	for _, v := range e.Watch() {
 		keys = append(keys, v.Venue+":"+v.Address)
 	}

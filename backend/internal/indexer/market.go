@@ -341,6 +341,9 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errUnsupportedMarketOutput, err)
 	}
+	if (listing != nil && e.isFeeReceiptPolicy(store.String(listing, "collectionPolicyId"))) || (offer != nil && e.isFeeReceiptPolicy(store.String(offer, "policyId"))) {
+		return nil, nil, fmt.Errorf("%w: fee authorization receipts cannot be market targets", errUnsupportedMarketOutput)
+	}
 	if listing != nil {
 		listing["listedAt"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).Format(time.RFC3339)
 		listing["listedAtMs"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).UnixMilli()

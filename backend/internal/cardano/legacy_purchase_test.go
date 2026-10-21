@@ -330,6 +330,11 @@ func TestLegacyJPGOriginalOfferFullExpectedMapsAndReceiptTolerance(t *testing.T)
 		}
 	}
 	assert("original offer acceptance", outputs, []string{seller}, false, false, true)
+	withoutSeller := append([]UTxO(nil), outputs[:len(outputs)-1]...)
+	assert("missing seller proceeds with same sole body actor", withoutSeller, []string{seller}, false, false, true)
+	unrelatedChange := append([]UTxO(nil), outputs...)
+	unrelatedChange[len(unrelatedChange)-1].Address, _ = FromKeys(strings.Repeat("66", 28), strings.Repeat("88", 28), "mainnet")
+	assert("seller proceeds redirected to unrelated change with same body actor", unrelatedChange, []string{seller}, false, false, true)
 	if err := evaluate(witness.Source, cbor.Tag{Number: 122, Content: []any{int64(0)}}, outputs, []string{seller}, false, false); err != nil {
 		t.Fatal("deployed acceptance decoder boundary changed", err)
 	}

@@ -218,6 +218,14 @@ Understood orders store exact profile/address/terms. Unknown schemas are not
 quoted using generic field guesses. Sale/acceptance classification requires the
 matched ABI, authenticated datum, confirmed redeemer and full payout/NFT proof.
 Unknown spends remove consumed book entries without manufacturing sales/volume.
+Legacy JPG offer fills additionally require exactly one retained canonical body
+signatory from Ogmios `requiredExtraSignatories`. Residual seller ADA must reach
+that actor's payment credential, separately from any fixed fee/royalty it is
+already owed. Extra wallet change cannot substitute for seller proceeds. Missing,
+ambiguous or inconsistent historical actor evidence leaves the fill unproven.
+Receipt policies from the current approved release and reviewed key history are
+excluded from book and sale targets across all venues; ancillary receipt assets
+and raw ledger value remain retained.
 Token Riot historical `C6` buys use the exact reference outrefs retained with the
 successful spending transaction. Original configuration datum bytes/hash,
 script address and configuration NFT quantity are authenticated from retained
@@ -228,8 +236,8 @@ delivery; absent or inconsistent historical evidence produces no sale. It never
 queries today's configuration. Live construction still resolves the current
 configuration separately.
 
-Migration `024_historical_reference_inputs.sql` adds nullable historical reference
-and ordinal evidence; existing rows stay unproven. The versioned watch fingerprint
+Migration `024_historical_reference_inputs.sql` adds nullable historical reference,
+body-signatory and ordinal evidence; existing rows stay unproven. The versioned watch fingerprint
 requires a reviewed canonical replay under [the recovery runbook](indexer-recovery.md)
 before existing coverage can be reused. The replay must include the configuration's
 creation, not only its buy transaction (the retained mainnet vectors use a

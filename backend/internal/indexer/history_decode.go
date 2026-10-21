@@ -17,16 +17,17 @@ import (
 )
 
 type historyTransaction struct {
-	ID                  string
-	Inputs              []cardano.Ref
-	References          []cardano.Ref
-	Successful          bool
-	Outputs             []provider.Match
-	Mints               map[string]*big.Int
-	Metadata            store.Document
-	MetadataUnsupported bool
-	Datums              map[string]string
-	Redeemers           map[int]string
+	ID                       string
+	Inputs                   []cardano.Ref
+	References               []cardano.Ref
+	RequiredExtraSignatories []string
+	Successful               bool
+	Outputs                  []provider.Match
+	Mints                    map[string]*big.Int
+	Metadata                 store.Document
+	MetadataUnsupported      bool
+	Datums                   map[string]string
+	Redeemers                map[int]string
 }
 
 // Ogmios returns ledger-applied transactions, including phase-2 failures.
@@ -73,6 +74,24 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 	// Ogmios calls CIP-31 reference inputs `references`. Failed phase-2
 	// transactions do not apply their ordinary input/reference evidence.
 	if t.Successful {
+		// This is the body required-signers field, not all vkey witnesses. Missing
+		// historical evidence stays nil and cannot authenticate a fill actor.
+		if value, present := raw["requiredExtraSignatories"]; present {
+			keys, ok := value.([]any)
+			if !ok || len(keys) > 65535 {
+				return t, errors.New("invalid history required extra signatories")
+			}
+			t.RequiredExtraSignatories = make([]string, 0, len(keys))
+			seenKeys := map[string]bool{}
+			for _, value := range keys {
+				key, ok := value.(string)
+				if !ok || !cardano.Policy.MatchString(key) || key != strings.ToLower(key) || seenKeys[key] {
+					return t, errors.New("invalid or duplicate history required extra signatory")
+				}
+				seenKeys[key] = true
+				t.RequiredExtraSignatories = append(t.RequiredExtraSignatories, key)
+			}
+		}
 		if value, present := raw["references"]; present {
 			references, ok := value.([]any)
 			if !ok || len(references) > 65535 {

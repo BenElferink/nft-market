@@ -185,7 +185,7 @@ func TestLegacyQualifiedSyntheticSettlementsAndReceiptTolerance(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%s/receipt=%t", form.profile, form.kind, receipt), func(t *testing.T) {
 				e, source, outputs, unit := legacySettlementContext(t, form.profile, form.kind, receipt)
 				venue := e.Venues[0].Venue
-				proof, err := e.spendEvidence(context.Background(), source, venue, outputs)
+				proof, err := legacySettlementPureEvidence(e, source, venue, outputs, strings.Repeat("22", 28))
 				want := "buy"
 				if form.kind != "ask" {
 					want = "accept"
@@ -224,7 +224,7 @@ func TestLegacyQualifiedSyntheticSettlementsAndReceiptTolerance(t *testing.T) {
 func TestLegacyGenesisOriginalCancellationIsNotSyntheticBuyEvidence(t *testing.T) {
 	e, m, outputs, _ := legacySettlementContext(t, "genesis-v3", "ask", false)
 	m.Spent.Redeemer = legacySettlementOriginal(t, "genesis-v3").RedeemerCBOR
-	proof, err := e.spendEvidence(context.Background(), m, "genesishouse", outputs)
+	proof, err := legacySettlementPureEvidence(e, m, "genesishouse", outputs, strings.Repeat("22", 28))
 	if err != nil || proof.Action != "" {
 		t.Fatal("original Genesis cancellation was treated as a buy", proof, err)
 	}
@@ -319,7 +319,7 @@ func TestLegacyQualifiedSettlementNegativeBoundaries(t *testing.T) {
 				case "duplicate-output":
 					outputs = append(outputs, outputs[0])
 				}
-				proof, err := e.spendEvidence(context.Background(), source, e.Venues[0].Venue, outputs)
+				proof, err := legacySettlementPureEvidence(e, source, e.Venues[0].Venue, outputs, strings.Repeat("22", 28))
 				if err != nil || proof.Action != "" {
 					t.Fatal("incomplete legacy settlement fabricated a sale", proof, err)
 				}
@@ -391,13 +391,30 @@ func TestLegacyOffersFullAddressAndResidualAggregation(t *testing.T) {
 						outputs[1].Value.Coins = "0"
 					}
 				}
-				proof, err := e.spendEvidence(context.Background(), source, "jpg-v2", outputs)
+				proof, err := legacySettlementPureEvidence(e, source, "jpg-v2", outputs, strings.Repeat("22", 28))
 				if err != nil || (proof.Action != "") != want {
 					t.Fatal("full payout addresses or residual aggregation changed", proof, err)
 				}
 			})
 		}
 	}
+}
+
+// Pure synthetic contexts seed the actual body actor explicitly. Production
+// obtains this argument only from legacyFillActor's canonical retained row.
+func legacySettlementPureEvidence(e *Engine, source provider.Match, venue string, outputs []provider.Match, actor string) (SpendEvidence, error) {
+	if source.Spent == nil {
+		return SpendEvidence{}, nil
+	}
+	data, err := cardano.Datum(source.Spent.Redeemer)
+	if err != nil {
+		return SpendEvidence{}, nil
+	}
+	branch, fields, ok := cardano.Constr(data)
+	if !ok {
+		return SpendEvidence{}, nil
+	}
+	return e.externalSaleEvidence(source, venue, source.UTxO(), branch, fields, outputs, actor), nil
 }
 
 func legacySettlementHistory(t *testing.T, e *Engine, profile, kind string) (provider.Match, string, SpendEvidence) {
@@ -437,6 +454,7 @@ func legacySettlementHistory(t *testing.T, e *Engine, profile, kind string) (pro
 	}
 	consume := historyRawTx(source.Spent.TxHash, []any{store.Document{"transaction": store.Document{"id": source.TxHash}, "index": int64(source.Index)}}, produced, mint)
 	consume["redeemers"] = []any{historyBatchRedeemer(0, source.Spent.Redeemer)}
+	consume["requiredExtraSignatories"] = []any{strings.Repeat("22", 28)}
 	persistHistoryFixture(t, e, Block{Slot: 200, Hash: strings.Repeat("e", 64), Transactions: []store.Document{consume}})
 	rows, err := e.historyMatches(context.Background(), source.Address, url.Values{"spent": {""}})
 	if err != nil || len(rows) != 1 || rows[0].DatumHash != source.DatumHash {

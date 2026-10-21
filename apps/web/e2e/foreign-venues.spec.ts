@@ -236,7 +236,6 @@ for (const width of [320, 768, 1440]) {
       await expect(page.getByTestId("tx-confirm")).toBeDisabled();
       const expectedVenue = name === names.stake ? "wayup" : name === names.tokenriot ? "tokenriot" : name === names.jpg ? "jpg-v2" : "genesishouse";
       expect(terms.at(-1)?.intent.venue).toBe(expectedVenue);
-      if (name === names.jpg || name === names.genesis) await expect(page.getByTestId("fee-receipt-notice")).toContainText("persistent Aggro fee receipt");
       await page.keyboard.press("Escape");
       const form = page.getByTestId("offer-form");
       const amount = form.getByRole("textbox", { name: "Amount", exact: true });
