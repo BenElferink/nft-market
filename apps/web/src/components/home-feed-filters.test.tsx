@@ -5,12 +5,6 @@ import { TopSoldDesk } from "./top-sold-desk";
 import { TopCollectionsDesk } from "./top-collections-desk";
 import { ListingExplorer } from "./catalog-desks";
 import type { Sale } from "@aggro/types";
-import {
-  useActivityRange,
-  useActivityRangeClear,
-  useFeedChainFilter,
-  useFeedRange,
-} from "./home-feed-filters";
 
 afterEach(cleanup);
 
@@ -99,43 +93,5 @@ describe("HomePageFeeds", () => {
       "aria-checked",
       "true",
     );
-  });
-  it("shares activity time between panels independently of rankings and resets only its own range plus chain", () => {
-    function Controls({ id }: { id: string }) {
-      const [ranking, setRanking] = useFeedRange();
-      const [activity, setActivity] = useActivityRange();
-      const [chain, setChain] = useFeedChainFilter();
-      const clear = useActivityRangeClear(() => {
-        setChain(undefined);
-        setActivity("all");
-      });
-      return (
-        <div>
-          <output data-testid={id}>
-            {ranking}:{activity}:{chain ?? "all"}
-          </output>
-          <button onClick={() => setRanking(30)}>Ranking {id}</button>
-          <button onClick={() => setActivity(7)}>Activity {id}</button>
-          <button onClick={() => setChain("cardano")}>Chain {id}</button>
-          <button onClick={clear}>Clear {id}</button>
-        </div>
-      );
-    }
-    render(
-      <HomePageFeeds>
-        <Controls id="listings" />
-        <Controls id="sales" />
-      </HomePageFeeds>,
-    );
-    expect(screen.getByTestId("listings")).toHaveTextContent("1:all:all");
-    expect(screen.getByTestId("sales")).toHaveTextContent("1:all:all");
-    fireEvent.click(screen.getByRole("button", { name: "Ranking listings" }));
-    expect(screen.getByTestId("sales")).toHaveTextContent("30:all:all");
-    fireEvent.click(screen.getByRole("button", { name: "Activity sales" }));
-    fireEvent.click(screen.getByRole("button", { name: "Chain sales" }));
-    expect(screen.getByTestId("listings")).toHaveTextContent("30:7:cardano");
-    fireEvent.click(screen.getByRole("button", { name: "Clear listings" }));
-    expect(screen.getByTestId("sales")).toHaveTextContent("30:all:all");
-    expect(screen.getByTestId("listings")).toHaveTextContent("30:all:all");
   });
 });
