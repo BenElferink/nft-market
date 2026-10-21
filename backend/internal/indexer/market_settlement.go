@@ -48,6 +48,9 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 				return none, err
 			}
 		}
+		if venue == "tokenriot" {
+			return e.tokenRiotSaleEvidence(ctx, m, outputs)
+		}
 		return e.externalSaleEvidence(m, venue, u, branch, fields, outputs), nil
 	}
 	release := e.Provider.Config.Public.Release
@@ -214,6 +217,16 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 	outputMap, validOutputs := externalOutputMap(m, produced)
 	if !validOutputs {
 		return none
+	}
+	if order.Legacy != nil {
+		switch order.Legacy.Profile {
+		case "jpg-legacy-buysell", "genesis-v3":
+			return e.legacyAskSaleEvidence(input, branch, len(fields), outputMap)
+		case "jpg-legacy-offers":
+			return e.legacyJPGExpectedSaleEvidence(input, branch, len(fields), outputMap)
+		default:
+			return none
+		}
 	}
 	if order.Kind != "ask" {
 		return e.foreignOfferEvidence(order, input, branch, fields, outputMap)

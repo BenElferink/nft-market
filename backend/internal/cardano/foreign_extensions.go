@@ -37,7 +37,7 @@ func parseForeignLegacy(u UTxO, network string) (*ForeignOrder, error) {
 	}
 	order := &ForeignOrder{Legacy: datum, Owner: datum.Owner, Seller: owner, Deposit: u.Quantity("lovelace"), Price: new(big.Int)}
 	if datum.Profile == "jpg-legacy-offers" {
-		order, err = parseJPGV2(u, network)
+		order, err = ParseLegacyJPGOrder(u, network)
 		if err != nil {
 			return nil, err
 		}

@@ -40,7 +40,7 @@ import { OfferRowActions } from "@/components/offer-row-actions";
 import { listingAccessForSession } from "@/lib/listing-access";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
-import { sessionHoldsPolicy } from "@/lib/wallet-balance";
+import { sessionHoldsPolicy, sessionHoldsUnit } from "@/lib/wallet-balance";
 import { ChainBadge } from "@/components/venue-badge";
 import { VenueFilter } from "@/components/venue-filter";
 import { FilterButton, FilterDrawer } from "@/components/filter-drawer";
@@ -97,7 +97,7 @@ export function CollectionDesk({
   const heldHere = useMemo(
     () =>
       [...session.heldUnits].filter(
-        (unit) => unit.startsWith(collection.policyId) && unit.length > collection.policyId.length,
+        (unit) => unit.startsWith(collection.policyId) && unit.length > collection.policyId.length && sessionHoldsUnit(session.heldUnits, unit),
       ),
     [session.heldUnits, collection.policyId],
   );
@@ -146,7 +146,7 @@ export function CollectionDesk({
       ? buyIntent([pending.listing], collectionRoyalty(pending.listing, [collection]))
       : pending.action === "accept"
       ? acceptOfferIntent(pending.offer, {
-          sellerAddress: offerFillPayoutAddress({ identity, listingSeller: pending.listing ? assetOwnerAddress(pending.listing) : undefined, holdsAsset: !pending.listing && Boolean(pending.assetUnit && session.heldUnits.has(pending.assetUnit)) }),
+          sellerAddress: offerFillPayoutAddress({ identity, listingSeller: pending.listing ? assetOwnerAddress(pending.listing) : undefined, holdsAsset: !pending.listing && sessionHoldsUnit(session.heldUnits, pending.assetUnit) }),
           royalty,
           listing: pending.listing,
           assetUnit: pending.assetUnit,

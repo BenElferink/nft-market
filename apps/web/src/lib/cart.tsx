@@ -24,9 +24,11 @@ import {
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk, resolveChain } from "@aggro/types";
 import { buyIntent, collectionRoyalty, intentHasForeignOrders } from "@aggro/tx";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { CartGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
+import { FeeReceiptNotice } from "@/components/fee-receipt-notice";
 import { ListingCard } from "@/components/listing-card";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
@@ -87,7 +89,7 @@ function parseStoredCart(raw: string | null): Listing[] {
     const listings: Listing[] = [];
     const seen = new Set<string>();
     for (const row of parsed) {
-      if (!isStoredListing(row) || seen.has(row.id)) continue;
+      if (!isStoredListing(row) || isAggroFeeReceiptUnit(row.asset.unit) || seen.has(row.id)) continue;
       seen.add(row.id);
       listings.push(row);
       if (listings.length >= BULK_TX_ASSET_CAP) break;
@@ -194,7 +196,7 @@ export function CartProvider({
       setOpen,
       add: (listing) => {
         const cur = getCartSnapshot();
-        if (!listingHasAsk(listing)) return;
+        if (!listingHasAsk(listing) || isAggroFeeReceiptUnit(listing.asset.unit)) return;
         if (cur.some((item) => item.id === listing.id)) return;
         if (cur.length >= BULK_TX_ASSET_CAP) {
           toast.error(`Cart is full (${BULK_TX_ASSET_CAP} assets per transaction)`);
@@ -252,7 +254,7 @@ export function AddToCart({
       aria-label={iconOnly ? label : undefined}
       aria-pressed={inCart}
       title={iconOnly ? label : undefined}
-      disabled={disabled || !ready}
+      disabled={disabled || !ready || isAggroFeeReceiptUnit(listing.asset.unit)}
       onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
     >
       <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
@@ -483,7 +485,7 @@ function CartDrawer({
             <Button type="button" className="w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button>
           </> : null}
           {fee.needsWallet ? <p className="text-sm text-muted">Connect your wallet to load current transaction terms.</p> : reviewed ? (
-          <FeeBreakdown intent={reviewed} collapsible={false} combine />
+          <><FeeBreakdown intent={reviewed} collapsible={false} combine /><FeeReceiptNotice intent={reviewed} /></>
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
           {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />{intent && intentHasForeignOrders(intent) ? "Refresh transaction and review again" : "Refresh service fee and review again"}</Button> : null}

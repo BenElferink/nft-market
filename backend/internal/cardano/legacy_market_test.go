@@ -221,8 +221,9 @@ func TestLegacyBuyExactRationalAndDenominatorMath(t *testing.T) {
 	}
 	datum, u := legacySaleFixture(t, "jpg-legacy-buysell", 100_000_000, 50)
 	datum.Owner = datum.Sale.FeeKey
-	if _, err := PlanLegacyBuy(datum, u); err == nil {
-		t.Fatal("unreviewed alias accepted")
+	aliased, err := PlanLegacyBuy(datum, u)
+	if err != nil || aliased.Price.String() != "100000000" || aliased.SellerLovelace.String() != "95000000" || aliased.VenueFeeLovelace.Sign() != 0 {
+		t.Fatal("seller fee share charged twice", err)
 	}
 	datum, u = legacySaleFixture(t, "jpg-legacy-buysell", 100_000_000, 50)
 	u.Assets[0].Unit = strings.Repeat("aa", 28) + "42"

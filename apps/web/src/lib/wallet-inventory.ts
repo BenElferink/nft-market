@@ -1,5 +1,6 @@
 import type { Listing } from "@aggro/types";
 import { assetKindFromQuantity, parseAssetQuantity } from "@aggro/types";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import {
   identityFromAddresses,
   identitySameAccount,
@@ -71,11 +72,11 @@ export function splitWalletInventory(
     return { listed: [], unlisted: [] };
   }
   const listed = listings
-    .filter((listing) => identitySameAccount(identity, listing.seller))
+    .filter((listing) => !isAggroFeeReceiptUnit(listing.asset.unit) && identitySameAccount(identity, listing.seller))
     .map((listing) => ({ status: "listed" as const, listing }));
   const listedUnits = new Set(listed.map((item) => item.listing.asset.unit));
   const unlisted = holdings
-    .filter((holding) => holding.unit && !listedUnits.has(holding.unit))
+    .filter((holding) => holding.unit && !isAggroFeeReceiptUnit(holding.unit) && !listedUnits.has(holding.unit))
     .map((holding) => ({ status: "unlisted" as const, holding }));
   return { listed, unlisted };
 }

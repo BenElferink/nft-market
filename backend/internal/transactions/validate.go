@@ -18,19 +18,20 @@ import (
 )
 
 type check struct {
-	s              Service
-	r              Request
-	tx             *cardano.Transaction
-	inputs         map[string]cardano.UTxO
-	reference      map[string]cardano.UTxO
-	usedReferences map[string]bool
-	walletKeys     map[string]bool
-	required       map[string]bool
-	scriptInputs   map[string]bool
-	usedOutputs    map[int]bool
-	summary        amounts
-	protocol       provider.Protocol
-	serviceAmount  *big.Int
+	s                Service
+	r                Request
+	tx               *cardano.Transaction
+	inputs           map[string]cardano.UTxO
+	reference        map[string]cardano.UTxO
+	usedReferences   map[string]bool
+	walletKeys       map[string]bool
+	required         map[string]bool
+	scriptInputs     map[string]bool
+	usedOutputs      map[int]bool
+	summary          amounts
+	protocol         provider.Protocol
+	serviceAmount    *big.Int
+	legacySettlement *legacySettlementContext
 }
 
 func paymentKey(raw, network string) (string, error) {
@@ -192,6 +193,9 @@ func (c *check) ask(l Listing) (cardano.UTxO, *cardano.Ask, error) {
 	if err != nil {
 		return u, nil, err
 	}
+	if c.r.Intent.Build != nil && c.r.Intent.Build.Action != "unlist" && c.s.isFeeReceiptPolicy(a.Policy) {
+		return u, nil, errors.New("fee authorization receipts cannot be traded")
+	}
 	if a.Price.String() != l.Price {
 		return u, nil, fmt.Errorf("Listing price changed. Live price: %s lovelace.", a.Price)
 	}
@@ -274,7 +278,7 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if len(t.Inputs()) == 0 || len(t.Inputs()) > 100 || len(t.Outputs()) == 0 || len(t.Outputs()) > 80 || len(t.ReferenceInputs()) > 20 || len(t.Collateral()) > 10 {
 		return result, errors.New("transaction dimensions exceed the market limits")
 	}
-	if len(t.Certificates()) > 0 || len(t.Withdrawals()) > 0 || t.AssetMint() != nil && registryOperation == nil || len(t.VotingProcedures()) > 0 || len(t.ProposalProcedures()) > 0 || t.Donation() != nil && t.Donation().Sign() != 0 {
+	if len(t.Certificates()) > 0 || len(t.Withdrawals()) > 0 || len(t.VotingProcedures()) > 0 || len(t.ProposalProcedures()) > 0 || t.Donation() != nil && t.Donation().Sign() != 0 {
 		return result, errors.New("transaction contains unrelated ledger operations")
 	}
 	var tip int64
@@ -325,15 +329,6 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		if s.Release.ServiceFeeVersion == "holder-v1" {
 			if quote.FeeAuthorizationKeyHash != s.Release.FeeAuthorizationKeyHash || !cardano.Policy.MatchString(quote.FeeAuthorizationKeyHash) {
 				return result, errors.New("quote authorization release differs")
-			}
-			found := false
-			for _, key := range t.RequiredSigners() {
-				if key.String() == quote.FeeAuthorizationKeyHash {
-					found = true
-				}
-			}
-			if !found {
-				return result, errors.New("pinned fee authorization signer missing from body")
 			}
 			c.required[quote.FeeAuthorizationKeyHash] = true
 		} else if len(quote.HolderEvidence) > 0 || c.serviceAmount.Cmp(twoADA) < 0 {
@@ -407,6 +402,31 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	}
 	for _, in := range t.ReferenceInputs() {
 		c.reference[ref(in).String()] = all[ref(in).String()]
+	}
+	if registryOperation == nil {
+		if err = c.bindLegacySettlement(ctx); err != nil {
+			return result, err
+		}
+		if t.AssetMint() != nil && (c.legacySettlement == nil || c.legacySettlement.Receipt == nil) {
+			return result, errors.New("market minting requires an authenticated legacy fee receipt purchase")
+		}
+		var witnesses map[uint64]cbor.RawMessage
+		if err = cardano.Decode(tx.Witness, &witnesses); err != nil {
+			return result, err
+		}
+		if _, present := witnesses[1]; present && (c.legacySettlement == nil || c.legacySettlement.Receipt == nil) {
+			return result, errors.New("unrelated native policy witnesses are not allowed")
+		}
+	}
+	if needsService && s.Loyalty != nil && s.Release.ServiceFeeVersion == "holder-v1" {
+		found := false
+		for _, key := range t.RequiredSigners() {
+			found = found || key.String() == s.Release.FeeAuthorizationKeyHash
+		}
+		legacy := c.legacySettlement != nil && c.legacySettlement.Receipt != nil
+		if found == legacy {
+			return result, errors.New("fee authorization body signer differs from the authenticated operation")
+		}
 	}
 	if err = c.bindHolderInputs(holderQuote); err != nil {
 		return result, err
@@ -711,7 +731,7 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 		}
 	}
 	if missingAuth != "" {
-		signed, err = s.authorizeBody(ctx, r, registryOperation, signed, tx, protocol)
+		signed, err = s.authorizeBody(ctx, r, registryOperation, signed, tx, protocol, validation.RequiredKeys)
 		if err != nil {
 			return "", err
 		}

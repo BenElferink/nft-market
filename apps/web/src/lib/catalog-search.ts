@@ -1,5 +1,6 @@
 import type { CollectionRecord, Listing } from "@aggro/types";
 import { assetPath, collectionHasNfts, collectionPath, isCatalogNft } from "@aggro/types";
+import { isAggroFeeReceiptPolicy, isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 
 export type SearchHit = {
   kind: "collection" | "asset";
@@ -39,7 +40,7 @@ export function searchCatalog(
   if (!needle) return [];
   const hits: SearchHit[] = [];
   for (const collection of catalog.collections) {
-    if (!collectionHasNfts(collection)) continue;
+    if (!collectionHasNfts(collection) || isAggroFeeReceiptPolicy(collection.policyId)) continue;
     if (matchesSearch(query, collection.title, collection.policyId)) {
       hits.push({
         kind: "collection",
@@ -51,7 +52,7 @@ export function searchCatalog(
     if (hits.length >= limit) return hits;
   }
   for (const listing of catalog.listings) {
-    if (!isCatalogNft(listing.asset)) continue;
+    if (!isCatalogNft(listing.asset) || isAggroFeeReceiptUnit(listing.asset.unit)) continue;
     if (
       matchesSearch(
         query,

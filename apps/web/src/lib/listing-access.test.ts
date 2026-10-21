@@ -1,8 +1,10 @@
 import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listingAccess, listingAccessForSession, sameAddress } from "./listing-access";
+import { legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 const listing = {
   seller: "addr1seller",
@@ -12,6 +14,16 @@ const listing = {
 };
 
 describe("listingAccess", () => {
+  it("rejects receipt listing, cart and offer actions even if a caller claims wallet ownership", () => {
+    const key = "ab".repeat(28), policy = legacyFeePolicy(key);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    const receipt = { ...listing, venue: "aggro" as const, priceLovelace: "1000000", asset: { quantity: "1", unit: policy + "01".repeat(32) } };
+    for (const access of [listingAccess({ listing: receipt }), listingAccess({ listing: receipt, connectedAddress: "addr1buyer", connectedChain: "cardano", holdsAsset: true })]) {
+      expect(access).toMatchObject({ canBuy: false, canList: false, canCart: false, canOffer: false, showOffer: false, canMigrate: false, canUpdatePrice: false });
+    }
+    expect(listingAccess({ listing: receipt, connectedAddress: receipt.seller, connectedChain: "cardano", networkError: "Wrong network" }).canUnlist).toBe(false);
+  });
+
   it("lets a guest offer on a JPG listing and buy an escrow listing", () => {
     const access = listingAccess({ listing });
     expect(access.canBuy).toBe(false);

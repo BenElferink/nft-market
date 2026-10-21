@@ -9,6 +9,8 @@ import { ToastProvider } from "@/components/toast";
 import type { Listing, Offer } from "@aggro/types";
 import { VENUE_ADDRESSES } from "@aggro/types";
 import { publicAPI } from "@/lib/public-api";
+import { legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
 
 afterEach(() => {
   cleanup();
@@ -84,6 +86,17 @@ function renderOffers(
 }
 
 describe("AssetOffers", () => {
+  it("does not offer receipt acceptance through the listing-owner fallback", () => {
+    const key = "ab".repeat(28), policyId = legacyFeePolicy(key), assetName = "01".repeat(32);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    const receipt = { ...listing, asset: { policyId, assetName, unit: policyId + assetName, quantity: "1" } };
+    const bid = { ...offer, policyId, assetName };
+    render(<ToastProvider><MockWalletSession address={receipt.seller} chain="cardano" heldUnits={[receipt.asset.unit]}><AssetOffers listing={receipt} offers={[bid]} /></MockWalletSession></ToastProvider>);
+    expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  });
+
   it("lets a guest bid any amount and hides accept/reject", () => {
     renderOffers();
     expect(screen.getByTestId("offer-form")).toBeInTheDocument();

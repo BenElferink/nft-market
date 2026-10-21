@@ -19,6 +19,8 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/fxamacker/cbor/v2"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -185,6 +187,14 @@ func TestBrowserProducedTransactionFixture(t *testing.T) {
 	if fixture.Loyalty {
 		loyaltyStore := quotedBrowserDatabase(t, fixture.Tip)
 		s.Loyalty = &loyaltyStore
+		if fixture.Release.ServiceFeeVersion == "holder-v1" {
+			signer := &boundaryFeeSigner{key: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x79}, 32))}
+			if signer.KeyHash() != fixture.Release.FeeAuthorizationKeyHash {
+				t.Fatal("fixture authorizer differs from release")
+			}
+			s.Signer = signer
+			s.Loyalty.FeeAuthorizationKeyHash = signer.KeyHash()
+		}
 		var operation *RegistryOperation
 		action := ""
 		if fixture.RegistryRequest != nil {
@@ -271,6 +281,42 @@ func TestBrowserProducedTransactionFixture(t *testing.T) {
 	}
 	if !bytes.Equal(signed.Body, tx.Body) {
 		t.Fatal("Go witness merge changed browser-produced body")
+	}
+	legacyReceipt := false
+	if fixture.Release.ServiceFeeVersion == "holder-v1" {
+		legacyReceipt, e = hasLegacyFeeAuthorization(signed, fixture.Release.FeeAuthorizationKeyHash)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	if legacyReceipt {
+		if len(signed.Ledger.RequiredSigners()) != 1 {
+			t.Fatal("legacy authorization changed the one-signer body")
+		}
+		if err := cardano.VerifyLegacyFeeAuthorization(signed, fixture.Release.FeeAuthorizationKeyHash); err != nil {
+			t.Fatal(err)
+		}
+		// Reuse the identical body and native policy, retaining only valid wallet
+		// signatures. Removing private authority must make ledger policy fail.
+		var nativeWitnesses map[uint64]cbor.RawMessage
+		if err := cardano.Decode(signed.Witness, &nativeWitnesses); err != nil {
+			t.Fatal(err)
+		}
+		nativeWitnesses[0] = enc(t, witnesses)
+		// The body and original datum preimages can contain valid indefinite
+		// arrays. Preserve those bytes with the general ledger wire encoder.
+		strippedWire, err := cbor.Marshal([]any{cbor.RawMessage(signed.Body), nativeWitnesses, true, nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stripped, err := cardano.ParseTransaction(hex.EncodeToString(strippedWire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, invalid := common.FirstInvalidNativeScript(stripped.Ledger, stripped.Ledger.ValidityIntervalStart()); !invalid {
+			t.Fatal("wallet-only transaction bypassed native fee authorization")
+		}
+		fmt.Println("LEGACY_AUTHORIZATION: exact one-signer body; private witness mandatory")
 	}
 	if fixture.HolderPublication != nil {
 		var authorizerPresent bool

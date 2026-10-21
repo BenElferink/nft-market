@@ -7,6 +7,8 @@ import { planJabBuy, planJabAcceptOffer, type JabSettlementPlan } from "./jab-ma
 import { wayupPayments, wayupPayoutTag } from "./wayup-market.ts";
 import { planTokenRiotBuy, planTokenRiotRemove, type TokenRiotOutput, type TokenRiotValidity } from "./tokenriot-market.ts";
 import { tokenRiotInputFromUtxo } from "./venue-spend.ts";
+import { legacyJpgPayoutLabel, planLegacyBuy } from "./legacy-market.ts";
+import type { LegacyFeeReceipt } from "./legacy-fee-authorization.ts";
 
 export type ForeignOutput = { address: string; assets: Assets.Assets; datum?: Data.Data; label: string };
 export type ForeignTerms = NonNullable<Listing["marketTerms"]>;
@@ -49,11 +51,28 @@ export function planForeignJpgBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO,
   if (!order || order.kind !== "ask") throw new Error("A single-NFT JPG listing is required.");
   const outputs: ForeignOutput[] = [];
   if (order.abi === "jpg-v3-ask") outputs.push(normalizeForeignOutput({ address: JPG_FEE_ADDRESS, assets: Assets.fromLovelace(jpgMarketplaceFee(order)), datum: jpgPayoutTag({ txHash: TransactionHash.toHex(utxo.transactionId), index: Number(utxo.index) }), label: "Venue fee" }, protocol));
-  for (const payout of order.payouts) outputs.push(normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), label: label(payout.address, order.owner) }, protocol));
+  for (const payout of order.payouts) outputs.push(normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), label: resolved.legacy ? legacyJpgPayoutLabel(payout.address, order.owner) : label(payout.address, order.owner) }, protocol));
   const refund = normalizeForeignOutput({ address: ownerAddress(order), assets: Assets.fromLovelace(Assets.lovelaceOf(utxo.assets)), label: "Source escrow returned to owner" }, protocol);
   outputs.push(refund);
   const delivery = normalizeForeignOutput({ address: buyerAddress, assets: Assets.fromHexStrings(order.unit.slice(0, 56), order.unit.slice(56), 1n, 2_000_000n), label: "ADA with your NFT" }, protocol);
   return summary(outputs, Assets.lovelaceOf(refund.assets), Assets.lovelaceOf(delivery.assets), Assets.lovelaceOf(utxo.assets));
+}
+
+export function planForeignLegacyBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, protocol: ProtocolParameters, buyerAddress: string, receipt: LegacyFeeReceipt): ForeignSettlement {
+  if (!resolved.legacy || !resolved.legacyAsk) throw new Error("A verified single-NFT legacy ask is required.");
+  let settlement: ForeignSettlement;
+  const unit = resolved.legacyAsk.unit;
+  if (resolved.jpg) settlement = planForeignJpgBuy(resolved, utxo, protocol, buyerAddress);
+  else {
+    const pure = planLegacyBuy({ datum: resolved.legacy, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() })) });
+    const outputs = pure.payouts.map(payout => normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), label: payout.label }, protocol));
+    const refund = outputs.find(output => output.label === "Source escrow returned to owner");
+    if (!refund) throw new Error("The source legacy escrow refund is missing.");
+    settlement = summary(outputs, Assets.lovelaceOf(refund.assets), 0n, Assets.lovelaceOf(utxo.assets));
+  }
+  const nftOutput = normalizeForeignOutput({ address: buyerAddress, assets: Assets.merge(Assets.fromHexStrings(unit.slice(0, 56), unit.slice(56), 1n, 2_000_000n), Assets.fromHexStrings(receipt.policy, receipt.unit.slice(56), 1n, 0n)), label: "ADA with your NFT" }, protocol);
+  const nftDeposit = Assets.lovelaceOf(nftOutput.assets);
+  return { ...settlement, nftOutput, nftDeposit, terms: { ...settlement.terms, nftDepositLovelace: nftDeposit.toString() } };
 }
 
 export function planForeignWayupBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, protocol: ProtocolParameters, buyerAddress: string): ForeignSettlement {
@@ -101,7 +120,7 @@ export function planForeignJpgOffer(resolved: ResolvedVenueOrder, utxo: UTxO.UTx
   for (const payout of order.payouts) {
     const wantsNft = payout.tokens.size > 0 || payout.wildcards.size > 0;
     const assets = wantsNft ? Assets.fromHexStrings(selectedUnit.slice(0, 56), selectedUnit.slice(56), 1n, payout.lovelace > 2_000_000n ? payout.lovelace : 2_000_000n) : Assets.fromLovelace(payout.lovelace);
-    const output = normalizeForeignOutput({ address: payout.address, assets, label: wantsNft ? "ADA with the offeror's NFT" : label(payout.address, order.owner) }, protocol);
+    const output = normalizeForeignOutput({ address: payout.address, assets, label: wantsNft ? "ADA with the offeror's NFT" : resolved.legacy ? legacyJpgPayoutLabel(payout.address, order.owner) : label(payout.address, order.owner) }, protocol);
     if (wantsNft) nftDeposit += Assets.lovelaceOf(output.assets);
     outputs.push(output);
   }

@@ -169,7 +169,7 @@ for (const width of [320, 768, 1440]) {
     await noSubmission(page);
   });
 
-  test(`legacy recovery-only owners retain Unlist with purchase and migration gated at ${width}px`, async ({ page }, info) => {
+  test(`legacy owners retain Unlist and self-buy and atomic migration remain gated at ${width}px`, async ({ page }, info) => {
     await prepare(page, width);
     await refuseTerms(page);
     for (const name of [names.jpg, names.genesis, names.flipr]) {
@@ -202,7 +202,7 @@ for (const width of [320, 768, 1440]) {
         await expect(actions.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
         await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
         const buy = actions.getByRole("button", { name: "Buy", exact: true });
-        if (wallet || name === names.jpg) {
+        if (wallet) {
           await expect(buy).toBeDisabled();
           await expect(actions.getByTestId("add-to-cart")).toBeDisabled();
         } else {
@@ -227,14 +227,16 @@ for (const width of [320, 768, 1440]) {
       quotes.push(route.request().postDataJSON() as PreparedRequest);
       await route.fulfill({ status: 503, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ error: "Private fee quote unavailable." }) });
     });
-    for (const name of [names.stake, names.tokenriot]) {
+    for (const name of [names.stake, names.tokenriot, names.jpg, names.genesis]) {
       await open(page, name);
       const buy = page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true });
       await expect(buy).toBeEnabled();
       await buy.click();
       await expect(page.getByTestId("tx-confirm-error")).toContainText("Private venue terms unavailable.");
       await expect(page.getByTestId("tx-confirm")).toBeDisabled();
-      expect(terms.at(-1)?.intent.venue).toBe(name === names.stake ? "wayup" : "tokenriot");
+      const expectedVenue = name === names.stake ? "wayup" : name === names.tokenriot ? "tokenriot" : name === names.jpg ? "jpg-v2" : "genesishouse";
+      expect(terms.at(-1)?.intent.venue).toBe(expectedVenue);
+      if (name === names.jpg || name === names.genesis) await expect(page.getByTestId("fee-receipt-notice")).toContainText("persistent Aggro fee receipt");
       await page.keyboard.press("Escape");
       const form = page.getByTestId("offer-form");
       const amount = form.getByRole("textbox", { name: "Amount", exact: true });
@@ -250,7 +252,7 @@ for (const width of [320, 768, 1440]) {
       await noSubmission(page);
       await page.keyboard.press("Escape");
     }
-    expect(terms).toHaveLength(2);
-    expect(quotes).toHaveLength(2);
+    expect(terms).toHaveLength(4);
+    expect(quotes).toHaveLength(4);
   });
 }

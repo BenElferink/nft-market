@@ -10,7 +10,7 @@ import { jabAddressToBech32, jabOrderAddressMatches, parseJabInstantBuyDatum, pa
 import { classifyWayupOrder, parseWayupDatum, wayupOrderAddressMatches, type WayupDatum, type WayupOrder } from "./wayup-market.ts";
 import { TOKENRIOT_CONFIG_HASH, TOKENRIOT_CONFIG_UNIT, authenticateTokenRiotConfig, authenticateTokenRiotOrder, tokenRiotPayToAddress, type TokenRiotAuthenticatedConfig, type TokenRiotAuthenticatedOrder, type TokenRiotInput } from "./tokenriot-market.ts";
 import { rawInlineDatum } from "./public-provider.ts";
-import { legacyMarketAskPrice, legacyMarketProfileForAddress, parseLegacyMarketDatum, type LegacyMarketDatum } from "./legacy-market.ts";
+import { legacyMarketAskPrice, legacyMarketProfileForAddress, parseLegacyMarketDatum, parseLegacyJpgOrder, planLegacyBuy, type LegacyMarketDatum } from "./legacy-market.ts";
 
 export type ListingFields = { sellerVkh: string; policyId: string; assetName: string; price: bigint; sellerAddress?: string; stakeHex?: string | null; maxRoyaltyBps?: bigint };
 export type VenueScript = PlutusV1.PlutusV1 | PlutusV2.PlutusV2 | PlutusV3.PlutusV3;
@@ -137,20 +137,23 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
   const result: ResolvedVenueOrder = { profile, script, data, datumWitness };
   const legacyProfile = legacyMarketProfileForAddress(Address.toBech32(utxo.address), network);
   if (legacyProfile) {
-    if (script._tag !== "PlutusV1" || utxo.datumOption?._tag !== "DatumHash" || !datumWitness || legacyProfile !== profile.id || (action !== "unlist" && action !== "cancelOffer")) fail("Legacy venues currently support only separate owner recovery transactions.");
+    if (utxo.index < 0n || utxo.index > 65535n) fail("Legacy source output index exceeds the supported bound.");
+    const settlement = (action === "buy" && ["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v3"].includes(legacyProfile)) || (action === "acceptOffer" && legacyProfile === "jpg-legacy-offers");
+    if (script._tag !== "PlutusV1" || utxo.datumOption?._tag !== "DatumHash" || !datumWitness || legacyProfile !== profile.id || (!settlement && action !== "unlist" && action !== "cancelOffer")) fail("This legacy action has no verified V1 settlement adapter.");
     const datum = parseLegacyMarketDatum(data, legacyProfile);
     if (!datum) fail("The live legacy datum does not match its exact versioned ABI.");
     result.legacy = datum;
     if (expected.marketOwnerKey !== undefined && expected.marketOwnerKey !== datum.owner) fail("Legacy owner changed. Refresh the source order before signing.");
     if (legacyProfile === "jpg-legacy-offers") {
-      const parsed = parseJpgDatum(data, "jpg-v2-swap", network), order = parsed ? classifyJpgOrder(parsed, utxo.assets) : null;
-      if (!parsed || !order || (action === "cancelOffer" ? order.kind !== "offer" : order.kind !== "ask")) fail("This legacy JPG order is not the requested existing ask or offer.");
+      const order = parseLegacyJpgOrder({ profile: legacyProfile, sourceAddress: Address.toBech32(utxo.address), datumType: "hash", datumCbor: datumWitness.cbor, datumHash: datumWitness.hash, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() })), network }), parsed = order;
+      if (!parsed || !order || (action === "cancelOffer" || action === "acceptOffer" ? order.kind !== "offer" : order.kind !== "ask")) fail("This legacy JPG order is not the requested existing ask or offer.");
       result.jpgDatum = parsed;
       result.jpg = order;
+      if (order.kind === "ask") result.legacyAsk = { unit: order.unit, price: order.price };
     } else {
       const assets = Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() }));
-      const price = legacyMarketAskPrice(data, legacyProfile, assets);
-      if (action !== "unlist" || price === null) fail("This legacy recovery requires its reviewed single-NFT ADA ask form.");
+      const price = action === "buy" ? planLegacyBuy({ datum, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: assets }).price : legacyMarketAskPrice(data, legacyProfile, assets);
+      if ((action !== "unlist" && action !== "buy") || price === null) fail("This legacy action requires its reviewed single-NFT ADA ask form.");
       result.legacyAsk = { unit: assets[0]!.unit, price };
     }
   } else if (profile.abi === "jpg-v2-swap" || profile.abi === "jpg-v3-ask") {

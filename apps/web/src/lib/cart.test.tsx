@@ -13,6 +13,9 @@ import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 import { evaluateSubmit } from "@/lib/submit-intent";
 import { SERVICE_ADDRESS } from "@aggro/types";
+import { legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
+import * as feeQuote from "@/lib/use-fee-quote";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -104,6 +107,35 @@ async function addToCart(
 }
 
 describe("cart breakdown", () => {
+  it("discloses the receipt alongside prepared legacy cart terms before signing", async () => {
+    const legacy: Listing = { ...alpha, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell" };
+    const reviewed: TxIntent = { kind: "buy", venue: "jpg-v2", aggroService: true, payouts: [{ address: "addr_buyer", label: "ADA with your NFT", lovelace: "1500000" }], notes: [], description: "Legacy purchase", build: { action: "buy", listings: [legacy] } };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    const raw = JSON.stringify([legacy]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(null, "addr_buyer"));
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(within(drawer).getByTestId("fee-receipt-notice")).toHaveTextContent("persistent Aggro fee receipt");
+    expect(within(drawer).getByTestId("fee-breakdown")).toHaveTextContent("ADA with your NFT");
+  });
+
+  it("rejects current and recovered receipt targets while retaining ordinary cart assets", async () => {
+    const key = "ab".repeat(28), policyId = legacyFeePolicy(key), assetName = "01".repeat(32);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    const receipt = { ...alpha, id: "receipt", name: "Receipt", asset: { policyId, assetName, unit: policyId + assetName, quantity: "1" } };
+    const raw = JSON.stringify([receipt, alpha]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(<AddToCart listing={receipt} />));
+    expect(screen.getByTestId("add-to-cart")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(drawer).toHaveTextContent("Alpha");
+    expect(drawer).not.toHaveTextContent("Receipt");
+  });
+
   it("shows collection royalties for the listing's policy", async () => {
     await addToCart([alpha]);
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collections royalties");

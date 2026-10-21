@@ -93,7 +93,7 @@
       "role": "ask",
       "abi": "jpg-v1-sale",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
         "acceptOffer": false,
@@ -108,7 +108,7 @@
           "0575f36cb22b2120d9e23e74c065d7626129c1b16ae40aab8c37fd592b722b15"
         ],
         "ticket": "NFT-160",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
       },
       "maxOrders": 1
     },
@@ -121,10 +121,10 @@
       "role": "swap",
       "abi": "jpg-v1-offer",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
-        "acceptOffer": false,
+        "acceptOffer": true,
         "cancelOffer": true
       },
       "migration": "staged",
@@ -134,7 +134,7 @@
           "ef1ab287ef8b9edaf226407d9830eb0bb8ff621a1b74820c6969bfe789297972"
         ],
         "ticket": "NFT-160",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask or existing JPG offer only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. Existing exact/collection JPG offers also support service-free fills with one NFT-owner body signer. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
       },
       "maxOrders": 1
     },
@@ -540,7 +540,7 @@
       "role": "ask",
       "abi": "genesis-v3",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
         "acceptOffer": false,
@@ -555,7 +555,7 @@
           "54170a3a05f14ed2206d3381c7e622b34300521d352348322efa6e3330b288dc"
         ],
         "ticket": "NFT-165",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
       },
       "maxOrders": 1
     },

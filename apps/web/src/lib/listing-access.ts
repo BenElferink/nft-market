@@ -18,6 +18,7 @@ import {
 import { cardanoBech32ToHex, inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
 import { walletOwnerAddress } from "@/lib/asset-owner";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import {
   controlsPayment,
   identityFromAddresses,
@@ -142,6 +143,16 @@ export function listingAccess(opts: {
   const isSeller = Boolean(connected && chainMatch && (opts.listing.venue === "wayup" ? wayupOwner : owner && controlsPayment(identity, owner)));
   const flags = tradeFlags(opts.listing);
   const listed = listingHasAsk(opts.listing);
+
+  if (isAggroFeeReceiptUnit(opts.listing.asset?.unit)) {
+    return {
+      chain, isSeller: false, ownAccount, chainMatch,
+      canBuy: false, canOffer: false, showOffer: false,
+      canUnlist: !opts.networkError && listed && isSeller && marketOrderCan(opts.listing, "unlist"),
+      canMigrate: false, canUpdatePrice: false, canList: false, canCart: false,
+      reason: ownAccount ? "seller" : connected ? "buyer" : "guest",
+    };
+  }
 
   if (opts.networkError) {
     return {

@@ -143,12 +143,12 @@ describe("deployed Plutus V1 recovery through browser, exact evaluation and inde
     const signerCbor = serializeDatumTransaction(withDatumWitnesses(extraSigner, [authenticateDatum(result.env.rawDatum, result.env.source.datumHash!)], p));
     await expect(harness.run(fixture(result.env, result.prepared, { cbor: signerCbor, hash: TransactionHash.toHex(TransactionBody.toHash(extraSigner.body)) }), "TestBrowserLegacyUnsignedValidationFixture")).rejects.toThrow(/one owner signer|recovery|signer/i);
   }, 180_000);
-  it("keeps legacy buys, accepts and atomic migration closed", async () => {
+  it("keeps purchases on incompatible fee releases and atomic migration closed", async () => {
     const env = environment("jpg-legacy-buysell", true), intent = env.intent;
     if (intent.build?.action !== "unlist") throw new Error("Expected ask fixture");
     for (const action of ["buy", "migrate"] as const) {
       const changed: TxIntent = { ...intent, kind: action, aggroService: true, build: action === "buy" ? { action, listings: intent.build.listings } : { action, listing: intent.build.listings[0]! } };
-      await expect(harness.run(fixture(env, changed), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/disabled|staged|verified|capability|action|recovery/i);
+      await expect(harness.run(fixture(env, changed), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/disabled|staged|verified|capability|action|recovery|private fee authorization/i);
     }
   }, 180_000);
 });

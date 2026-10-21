@@ -36,7 +36,17 @@ func (c *check) bindHolderInputs(q loyalty.ValidatedQuote) error {
 			return errors.New("holder NFT cannot be minted or burned")
 		}
 		c.walletKeys[key] = true
-		if err = c.requireSigner(key); err != nil {
+		if c.legacySettlement != nil {
+			if referenced {
+				return errors.New("legacy holder evidence must be consumed without references")
+			}
+			if err = c.walletRole(key); err != nil {
+				return err
+			}
+			// The ordinary consumed input requires this actual wallet witness.
+			// Adding it to required_signers would change the legacy V1 context.
+			c.required[key] = true
+		} else if err = c.requireSigner(key); err != nil {
 			return err
 		}
 		if referenced {

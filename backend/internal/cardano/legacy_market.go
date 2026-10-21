@@ -39,12 +39,14 @@ type LegacyMarketDatum struct {
 	Sale           *LegacySale
 }
 type LegacyRecoveryPlan struct {
-	Datum                                           *LegacyMarketDatum
-	RefundAddress                                   string
-	InputLovelace                                   *big.Int
-	InputAssets                                     []Asset
-	Redeemer                                        any
-	RequiresOwnerInput                              bool
+	Datum              *LegacyMarketDatum
+	RefundAddress      string
+	InputLovelace      *big.Int
+	InputAssets        []Asset
+	Redeemer           any
+	RequiresOwnerInput bool
+	// Conservative adapter policy. The deployed JPG/Genesis/Flipr owner-cancel
+	// branches allow additional signers; JPG Offers cancel itself rejects them.
 	RequiresSingleSigner, RequiresSingleScriptInput bool
 	ForbidsInlineDatums, ForbidsReferenceInputs     bool
 	Migration                                       string
@@ -56,7 +58,10 @@ type LegacyBuyPlan struct {
 	Payouts                                                            []ForeignPayout
 	Redeemer                                                           any
 	RequiresSingleSigner                                               bool
-	AggroFeeSignerCompatible                                           bool
+	// False means a second body required signer is incompatible. Additional
+	// vkey witnesses and native-script authorization are separate constraints.
+	AggroFeeSignerCompatible                                               bool
+	RequiresSingleScriptInput, ForbidsInlineDatums, ForbidsReferenceInputs bool
 }
 
 func legacyFields(v any, index uint64, count int) ([]any, bool) {
@@ -295,8 +300,11 @@ func LegacyMarketRedeemer(profile, action string) (any, error) {
 	if legacyMarketHashes[profile] == "" {
 		return nil, errors.New("unproven legacy deployment")
 	}
-	if action == "buy" {
-		if profile != "jpg-legacy-buysell" && profile != "genesis-v3" {
+	if action == "buy" || action == "fill" || action == "accept" {
+		if profile == "jpg-legacy-offers" {
+			return cbor.Tag{Number: 122, Content: []any{}}, nil
+		}
+		if action != "buy" || (profile != "jpg-legacy-buysell" && profile != "genesis-v3") {
 			return nil, errors.New("legacy buy remains unverified")
 		}
 		return cbor.Tag{Number: 121, Content: []any{}}, nil
@@ -458,9 +466,11 @@ func legacyCeil(n, d *big.Int) *big.Int {
 	return new(big.Int).Quo(new(big.Int).Add(n, new(big.Int).Sub(d, big.NewInt(1))), d)
 }
 
-// Pure arithmetic for deployed-program proofs. Charged Aggro buys currently
-// require a second authorizer signer and cannot satisfy these one-signer buys.
-// Aliased recipients deliberately remain recovery-only.
+// Pure arithmetic for deployed-program proofs. Exactly one body required signer
+// identifies the NFT buyer. An additional vkey witness is not a body signer;
+// callers must enforce the separate fee-authorization witness policy themselves.
+// A seller who is also a fee/royalty recipient receives that share as seller
+// proceeds, rather than charging it twice as an additional payout.
 func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 	if datum == nil || datum.Sale == nil || (datum.Profile != "jpg-legacy-buysell" && datum.Profile != "genesis-v3") {
 		return nil, errors.New("legacy ADA buy remains unverified")
@@ -473,10 +483,14 @@ func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 	if len(assets) != 1 || assets[0].Unit != sale.Policy+sale.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
 		return nil, errors.New("legacy buy requires exactly its datum NFT")
 	}
-	if datum.Owner == sale.FeeKey || datum.Owner == sale.RoyaltyKey || sale.FeeKey == sale.RoyaltyKey {
-		return nil, errors.New("legacy buy recipient aliases remain recovery-only")
+	validKey := func(key string) bool { return Policy.MatchString(key) && key == strings.ToLower(key) }
+	if !validKey(datum.Owner) || !validKey(sale.FeeKey) || !validKey(sale.RoyaltyKey) || !validKey(sale.Policy) ||
+		sale.Price == nil || sale.Price.Sign() <= 0 || !sale.Price.IsUint64() ||
+		sale.FeeParameter == nil || sale.FeeParameter.Sign() <= 0 || !sale.FeeParameter.IsUint64() ||
+		sale.RoyaltyParameter == nil || sale.RoyaltyParameter.Sign() < 0 || !sale.RoyaltyParameter.IsUint64() {
+		return nil, errors.New("invalid legacy buy parameters")
 	}
-	if sale.Price == nil || sale.Price.Sign() <= 0 || !sale.Price.IsUint64() || sale.FeeParameter == nil || sale.FeeParameter.Sign() <= 0 || sale.RoyaltyParameter == nil || sale.RoyaltyParameter.Sign() < 0 {
+	if datum.Profile == "jpg-legacy-buysell" && (sale.FeeKey != LegacyJPGMarketplaceKey || sale.FeeParameter.Cmp(big.NewInt(20)) != 0 || sale.RoyaltyParameter.Cmp(big.NewInt(1000)) > 0) {
 		return nil, errors.New("invalid legacy buy parameters")
 	}
 	fee, royalty, minimum := new(big.Int), new(big.Int), new(big.Int)
@@ -494,18 +508,106 @@ func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 		if sale.RoyaltyParameter.Sign() > 0 {
 			royalty = legacyMax(big.NewInt(1_000_000), new(big.Int).Quo(new(big.Int).Mul(sale.Price, big.NewInt(10)), sale.RoyaltyParameter))
 		}
-		minimum = legacyMax(big.NewInt(1_000_000), new(big.Int).Sub(new(big.Int).Sub(sale.Price, fee), royalty))
+		minimum.Set(sale.Price)
+		if datum.Owner != sale.FeeKey {
+			minimum.Sub(minimum, fee)
+		}
+		if datum.Owner != sale.RoyaltyKey {
+			minimum.Sub(minimum, royalty)
+		}
+		minimum = legacyMax(big.NewInt(1_000_000), minimum)
+	}
+	// Preserve all validator thresholds before removing shares already paid to
+	// the seller. This also handles unusual inverse parameters without underpaying.
+	aliasedMinimum := new(big.Int)
+	if datum.Owner == sale.FeeKey {
+		aliasedMinimum = legacyMax(aliasedMinimum, fee)
+		fee = new(big.Int)
+	}
+	if datum.Owner == sale.RoyaltyKey {
+		aliasedMinimum = legacyMax(aliasedMinimum, royalty)
+		royalty = new(big.Int)
 	}
 	seller := legacyMax(minimum, new(big.Int).Sub(new(big.Int).Sub(sale.Price, fee), royalty))
-	if seller.Sign() <= 0 {
+	seller = legacyMax(seller, aliasedMinimum)
+	total := new(big.Int).Add(new(big.Int).Add(seller, fee), royalty)
+	if seller.Sign() <= 0 || !seller.IsUint64() || !fee.IsUint64() || !royalty.IsUint64() || !total.IsUint64() {
 		return nil, errors.New("legacy seller proceeds must be positive")
 	}
 	address := func(key string) string { a, _ := FromKeys(key, "", "mainnet"); return a }
-	payouts := []ForeignPayout{{Address: address(datum.Owner), Lovelace: seller, Label: "Seller"}, {Address: address(sale.FeeKey), Lovelace: fee, Label: "Venue fee"}}
+	payouts := []ForeignPayout{{Address: address(datum.Owner), Lovelace: seller, Label: "Seller"}}
+	if fee.Sign() > 0 {
+		payouts = append(payouts, ForeignPayout{Address: address(sale.FeeKey), Lovelace: fee, Label: "Venue fee"})
+	}
 	if royalty.Sign() > 0 {
 		payouts = append(payouts, ForeignPayout{Address: address(sale.RoyaltyKey), Lovelace: royalty, Label: "Collection royalties"})
 	}
 	payouts = append(payouts, ForeignPayout{Address: address(datum.Owner), Lovelace: new(big.Int).Set(coins), Label: "Source escrow returned to owner"})
 	redeemer, _ := LegacyMarketRedeemer(datum.Profile, "buy")
-	return &LegacyBuyPlan{Datum: datum, NominalPrice: new(big.Int).Set(sale.Price), Price: new(big.Int).Add(new(big.Int).Add(seller, fee), royalty), ValidatorSellerMinimum: minimum, SellerLovelace: seller, RoyaltyLovelace: royalty, VenueFeeLovelace: fee, DepositLovelace: coins, Payouts: payouts, Redeemer: redeemer, RequiresSingleSigner: true, AggroFeeSignerCompatible: false}, nil
+	return &LegacyBuyPlan{Datum: datum, NominalPrice: new(big.Int).Set(sale.Price), Price: total, ValidatorSellerMinimum: minimum, SellerLovelace: seller, RoyaltyLovelace: royalty, VenueFeeLovelace: fee, DepositLovelace: coins, Payouts: payouts, Redeemer: redeemer, RequiresSingleSigner: true, AggroFeeSignerCompatible: false, RequiresSingleScriptInput: true, ForbidsInlineDatums: true, ForbidsReferenceInputs: true}, nil
+}
+
+// LegacyJPGPayoutLabel retains the complete payout address; only its payment
+// credential determines whether it is the original JPG fee receiver. It must
+// not be confused with the newer JPG marketplace script address.
+func LegacyJPGPayoutLabel(address, owner string) (string, error) {
+	a, err := Address(address, "mainnet", false)
+	if err != nil {
+		return "", err
+	}
+	if key, ok := a.PayloadPayload().(common.AddressPayloadKeyHash); ok {
+		if key.Hash.String() == owner {
+			return "Seller", nil
+		}
+		if key.Hash.String() == LegacyJPGMarketplaceKey {
+			return "Venue fee", nil
+		}
+	}
+	return "Collection royalties", nil
+}
+
+// ParseLegacyJPGOrder authenticates the original hash datum and exact V1
+// deployment before reusing JPG's expected-value ABI. It accepts only the
+// single-NFT ADA ask and exact/collection NFT offer forms understood by the
+// shared parser. Full payout addresses and expected maps remain unchanged.
+func ParseLegacyJPGOrder(u UTxO, network string) (*ForeignOrder, error) {
+	datum, err := DecodeLegacyMarket(u, network)
+	if err != nil {
+		return nil, err
+	}
+	if datum.Profile != "jpg-legacy-offers" {
+		return nil, errors.New("legacy JPG expected-value order requires its exact Offers deployment")
+	}
+	if _, _, err = legacyInputValue(u); err != nil {
+		return nil, err
+	}
+	order, err := parseJPGV2(u, network)
+	if err != nil {
+		return nil, err
+	}
+	order.Legacy = datum
+	maximumExpected := big.NewInt(100_000_000_000_000) // Same bound as the browser's shared JPG ABI.
+	if order.Kind == "ask" && order.Price.Cmp(maximumExpected) > 0 {
+		return nil, errors.New("legacy JPG ask price exceeds the supported bound")
+	}
+	for i := range order.Payouts {
+		if len(order.Payouts[i].Expected) > 64 {
+			return nil, errors.New("legacy JPG expected map exceeds the supported bound")
+		}
+		for _, expected := range order.Payouts[i].Expected {
+			if expected.Wildcard.Cmp(maximumExpected) > 0 || len(expected.Tokens) > 64 {
+				return nil, errors.New("legacy JPG expected policy exceeds the supported bound")
+			}
+			for _, quantity := range expected.Tokens {
+				if quantity.Cmp(maximumExpected) > 0 {
+					return nil, errors.New("legacy JPG expected quantity exceeds the supported bound")
+				}
+			}
+		}
+		order.Payouts[i].Label, err = LegacyJPGPayoutLabel(order.Payouts[i].Address, order.Owner)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return order, nil
 }

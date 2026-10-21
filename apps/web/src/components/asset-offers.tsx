@@ -14,6 +14,7 @@ import { listingAccessForSession } from "@/lib/listing-access";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForAsset } from "@/lib/offers";
 import { OfferForm } from "@/components/offer-form";
@@ -49,7 +50,7 @@ export function AssetOffers({
   const identity = sessionIdentity(session);
   const access = listingAccessForSession(listing, session);
   const holdsAsset = sessionHoldsUnit(session.heldUnits, listing.asset.unit);
-  const canFill = sessionCanFillOffer({
+  const canFill = !isAggroFeeReceiptUnit(listing.asset.unit) && sessionCanFillOffer({
     identity,
     connectedChain: session.connectedChain,
     chain: listing.chain,

@@ -16,6 +16,7 @@ import { VirtualGrid } from "@/components/virtual-grid";
 import { publicAPI } from "@/lib/public-api";
 import { useInfiniteResults } from "@/lib/use-infinite-results";
 import { InfiniteResultsStatus } from "@/components/infinite-results-status";
+import { isAggroFeeReceiptPolicy, isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { collectionTraitsError, defaultCollectionFilters, type CollectionDiscovery, type CollectionFilters } from "@/lib/collection-discovery";
 import {
   ASSET_SORTS,
@@ -58,6 +59,7 @@ export function ListingExplorer({
   const visible = useMemo(() => {
     const needle = deferred.trim().toLowerCase();
     const filtered = listings.filter((listing) => {
+      if (isAggroFeeReceiptUnit(listing.asset.unit)) return false;
       if (!matchesChain(listing.chain, chain)) return false;
       if (!matchesVenue(listing.venue, venue)) return false;
       if (!needle) return true;
@@ -169,7 +171,7 @@ export function CollectionExplorer({
     getKey: (collection: CollectionRecord) => collection.policyId });
   const visible = useMemo(
     () =>
-      hasMore !== undefined ? results.items : sortCollections(
+      hasMore !== undefined ? results.items.filter(item => !isAggroFeeReceiptPolicy(item.policyId)) : sortCollections(
         filterCollections(results.items, { query: deferred, policy, chain }),
         sort,
         dir,
@@ -307,7 +309,7 @@ export function AssetExplorer({
     initialItems: listings, initialHasMore: infinite?.hasMore ?? false, pageSize: 50, loadPage,
     getKey: (listing: Listing) => listing.id });
   const visible = useMemo(
-    () => infinite ? results.items : sortAssets(filterAssets(results.items, { query: deferred, traits }), sort, dir),
+    () => infinite ? results.items.filter(item => !isAggroFeeReceiptUnit(item.asset.unit)) : sortAssets(filterAssets(results.items, { query: deferred, traits }), sort, dir),
     [infinite, results.items, deferred, traits, sort, dir],
   );
   const traitCount = Object.values(traits).filter(Boolean).length;

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { TxIntent } from "@aggro/types";
+import type { Listing, TxIntent } from "@aggro/types";
+import * as feeQuote from "@/lib/use-fee-quote";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
@@ -20,6 +21,32 @@ function review(submit: (intent: TxIntent) => Promise<SubmitIntentResult>) {
   render(<ToastProvider><MockWalletSession address="addr_buyer" chain="cardano" networkId={1} submitIntent={submit}><TxConfirmDrawer open onClose={() => {}} intent={intent} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>);
 }
 describe("confirmation before wallet signing", () => {
+  it.each(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v3"])("discloses the persistent receipt for a reviewed %s purchase even with a zero service fee", (marketProfile) => {
+    const listing: Listing = { id: "legacy", venue: marketProfile === "genesis-v3" ? "genesishouse" : "jpg-v2", marketProfile, utxo: { txHash: "ab".repeat(32), index: 0 }, asset: { policyId: "cd".repeat(28), assetName: "01", unit: "cd".repeat(28) + "01", quantity: "1" }, name: "Legacy NFT", image: "", priceLovelace: "1000000", seller: "addr_seller", collectionPolicyId: "cd".repeat(28) };
+    const reviewed: TxIntent = { ...intent, venue: listing.venue, build: { action: "buy", listings: [listing] }, payouts: [{ label: "Aggro service fee", address: "addr_service", lovelace: "0" }, { label: "NFT output deposit", address: "addr_buyer", lovelace: "1500000" }] };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    review(vi.fn());
+    const note = screen.getByTestId("fee-receipt-notice");
+    expect(note).toHaveTextContent("persistent Aggro fee receipt");
+    expect(note).toHaveTextContent("Other wallets may display it");
+    expect(note).toHaveTextContent("cannot be burned with your wallet signature alone");
+    expect(note).toHaveClass("break-words");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("NFT output deposit");
+    expect(screen.getByTestId("tx-confirm")).toBeEnabled();
+  });
+
+  it("keeps ordinary purchase confirmation free of receipt terms", () => {
+    review(vi.fn());
+    expect(screen.queryByTestId("fee-receipt-notice")).not.toBeInTheDocument();
+  });
+
+  it("does not attach a receipt disclosure to service-free foreign offer fills", () => {
+    const reviewed: TxIntent = { ...intent, aggroService: false, kind: "accept-offer", venue: "jpg-v2", build: { action: "accept-offer", offer: { id: "legacy-offer", venue: "jpg-v2", marketProfile: "jpg-legacy-offers", utxo: { txHash: "ab".repeat(32), index: 1 }, kind: "asset", policyId: "cd".repeat(28), assetName: "01", offeror: "addr_offeror", amountLovelace: "1000000" }, assetUnit: "cd".repeat(28) + "01" } };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    review(vi.fn());
+    expect(screen.queryByTestId("fee-receipt-notice")).not.toBeInTheDocument();
+  });
+
   it("latches a reentrant sign attempt before the disabled state paints", async () => {
     const submit = vi.fn(async () => {
       if (submit.mock.calls.length === 1) screen.getByTestId("tx-confirm").click();

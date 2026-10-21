@@ -10,6 +10,8 @@ import { MockWalletSession } from "@/components/wallet-session";
 import { SERVICE_ADDRESS, VENUE_ADDRESSES, type CollectionRecord, type Listing, type Offer } from "@aggro/types";
 import { publicAPI } from "@/lib/public-api";
 import type { ActivityEvent } from "@/lib/catalog-types";
+import { legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -91,6 +93,16 @@ function renderDesk(offers: Offer[], listings: Listing[] = []) {
 }
 
 describe("CollectionDesk", () => {
+  it("excludes persistent receipts from wallet offer-fill selectors", () => {
+    const key = "ab".repeat(28), policyId = legacyFeePolicy(key), unit = policyId + "01".repeat(32);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    render(<ToastProvider><CartProvider><MockWalletSession address="addr_alex" chain="cardano" networkId={1} heldUnits={[unit]}><CollectionDesk collection={collection({ policyId })} listings={[]} offers={[offer({ id: "receipt-bid", kind: "collection", amountLovelace: "1000000", policyId })]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.queryByRole("combobox", { name: "NFT to sell" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+  });
+
   it("lists collection offers only, charts depth, and opens activity in a drawer", async () => {
     renderDesk([
       offer({

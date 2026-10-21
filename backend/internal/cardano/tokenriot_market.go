@@ -489,6 +489,19 @@ func tokenRiotService(config *TokenRiotConfig, price *big.Int) *big.Int {
 	return fee
 }
 func TokenRiotPlanBuy(order, configuration UTxO, buyerAddress string, validity TokenRiotValidity, network string) (*TokenRiotPlan, error) {
+	return tokenRiotBuySettlement(order, configuration, buyerAddress, &validity, network)
+}
+
+// TokenRiotBuySettlement reconstructs payments for a confirmed historical C6
+// spend. Its caller must prove the transaction's successful ledger inclusion and
+// the configuration reference's identity and lifetime at that transaction. It
+// does not authorize construction: live buys must use TokenRiotPlanBuy, which
+// additionally checks the finite final validity interval against the lock.
+func TokenRiotBuySettlement(order, configuration UTxO, buyerAddress, network string) (*TokenRiotPlan, error) {
+	return tokenRiotBuySettlement(order, configuration, buyerAddress, nil, network)
+}
+
+func tokenRiotBuySettlement(order, configuration UTxO, buyerAddress string, validity *TokenRiotValidity, network string) (*TokenRiotPlan, error) {
 	auth, err := AuthenticateTokenRiotOrder(order, network)
 	if err != nil {
 		return nil, err
@@ -511,8 +524,10 @@ func TokenRiotPlanBuy(order, configuration UTxO, buyerAddress string, validity T
 	if err := tokenRiotOrdinaryADA(d.Payment, true); err != nil {
 		return nil, err
 	}
-	if err := tokenRiotOutside(d, validity); err != nil {
-		return nil, err
+	if validity != nil {
+		if err := tokenRiotOutside(d, *validity); err != nil {
+			return nil, err
+		}
 	}
 	if err := tokenRiotOneNFT(order); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package indexer
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/fxamacker/cbor/v2"
+	"golang.org/x/crypto/blake2b"
 )
 
 func legacyJPGEngine() *Engine {
@@ -195,6 +197,14 @@ func TestLegacyJPGPaymentBoundaries(t *testing.T) {
 					want = false
 				}
 			}
+			// Synthetic V1 contexts must retain the original hash-datum form.
+			m.DatumType = "hash"
+			raw, err := hex.DecodeString(m.Datum.(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := blake2b.Sum256(raw)
+			m.DatumHash = hex.EncodeToString(sum[:])
 			proof, err := e.spendEvidence(context.Background(), m, "jpg-v2", out)
 			if err != nil || (proof.Action == "buy") != want {
 				t.Fatal("incorrect legacy settlement", scenario, proof, err)

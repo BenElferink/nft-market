@@ -1,7 +1,7 @@
 import { Address, Assets, Data, KeyHash, ScriptHash } from "@evolution-sdk/evolution";
 import { authenticateDatum } from "./datum-witness.ts";
 import { bytesToHex } from "./hex.ts";
-import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
+import { classifyJpgOrder, parseJpgDatum, type JpgOrder, type JpgPayment } from "./jpg-market.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
 import type { NetworkId } from "./network.ts";
 
@@ -32,6 +32,7 @@ export type LegacyRecoveryInput = {
 export type LegacyRecoveryPlan = {
   datum: LegacyMarketDatum; refundAddress: string; inputLovelace: bigint;
   inputAssets: LegacyAsset[]; redeemer: Data.Constr; requiresOwnerInput: boolean;
+  /** Adapter policy; JPG/Genesis/Flipr owner-cancel programs allow extra signers. */
   requiresSingleSigner: true; requiresSingleScriptInput: true;
   forbidsInlineDatums: true; forbidsReferenceInputs: true; migration: "two-step";
 };
@@ -40,7 +41,10 @@ export type LegacyBuyPlan = {
   validatorSellerMinimum: bigint; sellerLovelace: bigint; royaltyLovelace: bigint;
   venueFeeLovelace: bigint; depositLovelace: bigint;
   payouts: Array<{ address: string; lovelace: bigint; label: "Seller" | "Collection royalties" | "Venue fee" | "Source escrow returned to owner" }>;
-  redeemer: Data.Constr; requiresSingleSigner: true; aggroFeeSignerCompatible: false;
+  redeemer: Data.Constr; requiresSingleSigner: true;
+  /** A second body required signer is incompatible; extra vkey witnesses are separate. */
+  aggroFeeSignerCompatible: false;
+  requiresSingleScriptInput: true; forbidsInlineDatums: true; forbidsReferenceInputs: true;
 };
 
 const maximum = 0xffffffffffffffffn;
@@ -166,10 +170,11 @@ export function legacyMarketAskPrice(data: Data.Data, profile: LegacyMarketProfi
   return ownerPaid && price > 0n && price <= maximum ? price : null;
 }
 
-export function legacyMarketRedeemer(profile: LegacyMarketProfile, action: "buy" | "cancel"): Data.Constr {
+export function legacyMarketRedeemer(profile: LegacyMarketProfile, action: "buy" | "fill" | "accept" | "cancel"): Data.Constr {
   if (!Object.hasOwn(LEGACY_MARKET_HASHES, profile)) throw new Error("Unproven legacy marketplace deployment.");
-  if (action === "buy") {
-    if (profile !== "jpg-legacy-buysell" && profile !== "genesis-v3") throw new Error("This legacy buy remains unverified.");
+  if (action === "buy" || action === "fill" || action === "accept") {
+    if (profile === "jpg-legacy-offers") return c(1n);
+    if (action !== "buy" || (profile !== "jpg-legacy-buysell" && profile !== "genesis-v3")) throw new Error("This legacy buy remains unverified.");
     return c(0n);
   }
   if (action !== "cancel") throw new Error("Unsupported legacy marketplace action.");
@@ -200,16 +205,17 @@ export function planLegacyRecovery(input: LegacyRecoveryInput): LegacyRecoveryPl
 const max = (x: bigint, y: bigint) => x > y ? x : y;
 const ceil = (numerator: bigint, denominator: bigint) => numerator >= 0n ? (numerator + denominator - 1n) / denominator : numerator / denominator;
 
-/** Pure buy arithmetic for program proofs. Current charged Aggro buys add a
- * fee-authorizer signer and therefore cannot satisfy these one-signer programs.
- * Recipient aliases stay recovery-only until their financial presentation has
- * its own review. Output minimum ADA must be applied before confirmation. */
+/** Pure buy arithmetic for program proofs. Exactly one body required signer
+ * identifies the NFT buyer. Extra vkey witnesses do not change that field;
+ * callers must enforce the separate fee-authorization witness policy.
+ * Output minimum ADA must be applied before confirmation. */
 export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): LegacyBuyPlan {
   const { datum } = input, sale = datum.sale;
   if (!sale || (datum.profile !== "jpg-legacy-buysell" && datum.profile !== "genesis-v3")) throw new Error("This legacy ADA buy remains unverified.");
   const assets = inputValue(input.inputLovelace, input.inputAssets), unit = sale.policyId + sale.assetName;
   if (assets.length !== 1 || assets[0]!.unit !== unit || assets[0]!.quantity !== "1" || unit.slice(56).startsWith("000643b0")) throw new Error("Legacy buy requires exactly its datum NFT.");
-  if (new Set([datum.owner, sale.feeKey, sale.royaltyKey]).size !== 3) throw new Error("Legacy buy recipient aliases remain recovery-only.");
+  if (![datum.owner, sale.feeKey, sale.royaltyKey, sale.policyId].every(key => /^[a-f0-9]{56}$/.test(key)) || number(sale.price) === null || number(sale.feeParameter) === null || number(sale.royaltyParameter, true) === null) throw new Error("Invalid legacy buy parameters.");
+  if (datum.profile === "jpg-legacy-buysell" && (sale.feeKey !== LEGACY_JPG_FEE_KEY || sale.feeParameter !== 20n || sale.royaltyParameter > 1000n)) throw new Error("Invalid legacy buy parameters.");
   let venueFee: bigint, royalty: bigint, sellerMinimum: bigint;
   if (datum.profile === "jpg-legacy-buysell") {
     const feeNumerator = max(1_000_000_000n, sale.price * 20n), royaltyNumerator = max(1_000_000_000n, sale.price * sale.royaltyParameter);
@@ -222,13 +228,43 @@ export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: 
   } else {
     venueFee = max(1_000_000n, sale.price * 10n / sale.feeParameter);
     royalty = sale.royaltyParameter === 0n ? 0n : max(1_000_000n, sale.price * 10n / sale.royaltyParameter);
-    sellerMinimum = max(1_000_000n, sale.price - venueFee - royalty);
+    sellerMinimum = max(1_000_000n, sale.price - (datum.owner === sale.feeKey ? 0n : venueFee) - (datum.owner === sale.royaltyKey ? 0n : royalty));
   }
-  const seller = max(sellerMinimum, sale.price - venueFee - royalty);
-  if (seller <= 0n) throw new Error("Legacy seller proceeds are not a supported positive ADA payout.");
+  let aliasedMinimum = 0n;
+  if (datum.owner === sale.feeKey) { aliasedMinimum = max(aliasedMinimum, venueFee); venueFee = 0n; }
+  if (datum.owner === sale.royaltyKey) { aliasedMinimum = max(aliasedMinimum, royalty); royalty = 0n; }
+  const seller = max(aliasedMinimum, max(sellerMinimum, sale.price - venueFee - royalty));
+  const total = seller + venueFee + royalty;
+  if (seller <= 0n || seller > maximum || venueFee > maximum || royalty > maximum || total > maximum) throw new Error("Legacy seller proceeds are not a supported positive ADA payout.");
   const address = (key: string) => addressFromPaymentStake(key, null, "mainnet");
-  const payouts: LegacyBuyPlan["payouts"] = [{ address: address(datum.owner), lovelace: seller, label: "Seller" }, { address: address(sale.feeKey), lovelace: venueFee, label: "Venue fee" }];
+  const payouts: LegacyBuyPlan["payouts"] = [{ address: address(datum.owner), lovelace: seller, label: "Seller" }];
+  if (venueFee > 0n) payouts.push({ address: address(sale.feeKey), lovelace: venueFee, label: "Venue fee" });
   if (royalty > 0n) payouts.push({ address: address(sale.royaltyKey), lovelace: royalty, label: "Collection royalties" });
   payouts.push({ address: address(datum.owner), lovelace: input.inputLovelace, label: "Source escrow returned to owner" });
-  return { datum, nominalPrice: sale.price, price: seller + venueFee + royalty, validatorSellerMinimum: sellerMinimum, sellerLovelace: seller, royaltyLovelace: royalty, venueFeeLovelace: venueFee, depositLovelace: input.inputLovelace, payouts, redeemer: legacyMarketRedeemer(datum.profile, "buy"), requiresSingleSigner: true, aggroFeeSignerCompatible: false };
+  return { datum, nominalPrice: sale.price, price: total, validatorSellerMinimum: sellerMinimum, sellerLovelace: seller, royaltyLovelace: royalty, venueFeeLovelace: venueFee, depositLovelace: input.inputLovelace, payouts, redeemer: legacyMarketRedeemer(datum.profile, "buy"), requiresSingleSigner: true, aggroFeeSignerCompatible: false, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true };
+}
+
+/** Classify the original fee payment key while preserving its full address. */
+export function legacyJpgPayoutLabel(address: string, owner: string): JpgPayment["label"] {
+  const parsed = Address.fromBech32(address);
+  if (parsed.networkId !== 1) throw new Error("Legacy JPG payouts require mainnet addresses.");
+  if (parsed.paymentCredential._tag === "KeyHash") {
+    const key = KeyHash.toHex(parsed.paymentCredential);
+    if (key === owner) return "Seller";
+    if (key === LEGACY_JPG_FEE_KEY) return "Venue fee";
+  }
+  return "Collection royalties";
+}
+
+/** Reuse the expected-value ABI only after authenticating its V1 deployment
+ * and original datum. Bundles and token swaps stay outside the supported form. */
+export function parseLegacyJpgOrder(input: Omit<LegacyRecoveryInput, "ownerAddress">): JpgOrder {
+  if (input.profile !== "jpg-legacy-offers" || input.datumType !== "hash" || legacyMarketProfileForAddress(input.sourceAddress, input.network) !== input.profile) throw new Error("Legacy JPG expected-value order requires its exact Offers hash-datum deployment.");
+  const authenticated = authenticateDatum(input.datumCbor, input.datumHash), datum = parseJpgDatum(authenticated.data, "jpg-v2-swap", input.network);
+  const assets = inputValue(input.inputLovelace, input.inputAssets);
+  let value = Assets.fromLovelace(input.inputLovelace);
+  for (const asset of assets) value = Assets.merge(value, Assets.fromHexStrings(asset.unit.slice(0, 56), asset.unit.slice(56), BigInt(asset.quantity), 0n));
+  const order = datum && datum.payouts.length <= 20 ? classifyJpgOrder(datum, value) : null;
+  if (!order || (order.kind === "ask" && order.unit.slice(56).startsWith("000643b0")) || (order.kind === "offer" && order.target.kind === "asset" && order.target.assetName.startsWith("000643b0"))) throw new Error("Unsupported legacy JPG ask, NFT offer or collection offer.");
+  return order;
 }

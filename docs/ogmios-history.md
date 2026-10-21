@@ -81,6 +81,24 @@ Failed phase-2
 transactions consume collateral only and cannot produce ordinary listings or mint
 supply; collateral-return indices retain their actual ledger positions.
 
+Migration SQL024 also retains successful transaction reference outrefs and each
+transaction's ordinal within its block. Watched/configuration output creation
+and consumption carry the same ordinal. Token Riot configuration outputs are
+retained by their pinned address or configuration NFT even outside the order
+watch set, so malformed configuration evidence remains distinguishable from
+missing evidence. Configuration lookup uses only the buy's retained references,
+validates the original datum hash/address/NFT quantity, and requires creation
+before the buy and consumption after it at `(slot, ordinal)` granularity. Its
+repeatable-read lookup is bounded and cannot substitute a live configuration.
+
+Old rows have no authenticated ordinal/reference evidence. The
+`historical-references-v1` watch fingerprint intentionally invalidates that old
+coverage. Installing this indexer requires the reviewed isolated replay/cutover
+procedure in [indexer recovery](indexer-recovery.md), including configuration
+creation history; changing only the cursor hash cannot establish coverage. Do
+not reset an installed database in place. The original Token Riot vectors'
+configuration was created at slot `106195598`.
+
 Loyalty accounting shares this stable history commit. Validated, wallet-signed
 submission candidates are persisted before provider dispatch; ingestion matches
 all transaction hashes before selective output retention. A successful matching
@@ -145,6 +163,18 @@ in its applied marketplace payment-key parameter. A venue label or another
 deployment address alone is insufficient to select this adapter. Missing or
 inconsistent evidence produces no sale; it never authorizes guessed payments,
 provider fallbacks, history resets or synthetic production records.
+
+The Genesis v3 adapter uses its authenticated eight-field hash datum and exact
+`C0[]` purchase branch. The legacy JPG Offers adapter uses its original hash
+datum and `C1[]`, preserves complete payout addresses/ExpectedValue maps, and
+distinguishes an ADA ask from an existing exact/collection offer. Repeated payout
+recipients are aggregated. Offer acceptance requires the matching NFT at the
+offeror's full address and the remaining escrow paid to a distinct seller,
+without reusing ADA already required by the datum. Native Aggro authorization
+receipts may accompany delivered NFTs but never count as another sold NFT or
+become a requirement for genuine older purchases. Missing proof, cancellation
+and self-transfer produce no sale or volume. See [venue protocols](third-party-venues.md)
+for builder/signing rules; local proofs do not activate production trading.
 
 History-dependent workers wait for the first committed cursor before claiming
 jobs, preserving their bounded retry attempts during initial startup. Each

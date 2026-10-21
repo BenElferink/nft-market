@@ -13,6 +13,7 @@ import { sameIntentAction } from "@/lib/submit-intent";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
+import { FeeReceiptNotice } from "@/components/fee-receipt-notice";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
 import { connectedNetworkError } from "@/lib/listing-access";
@@ -31,6 +32,7 @@ function ConfirmBody({ intent }: { intent: TxIntent }) {
       <p className="text-sm text-muted">{intent.description}</p>
       {intent.build?.action === "accept-offer" ? <p className="break-all text-sm" data-testid="confirm-asset-unit">NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</p> : null}
       <FeeBreakdown intent={intent} collapsible={false} />
+      <FeeReceiptNotice intent={intent} />
       {notes.length ? (
         <ul data-testid="tx-confirm-notes" className="space-y-1 text-sm text-muted">
           {notes.map((note) => (

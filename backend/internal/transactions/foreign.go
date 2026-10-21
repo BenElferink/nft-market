@@ -190,6 +190,9 @@ func resolveForeign(ctx context.Context, s Service, id cardano.Ref, venue, profi
 		}
 	}
 	order, err := cardano.DecodeForeignOrder(u, s.Network)
+	if err == nil && (action == "buy" || action == "migrate") && s.isFeeReceiptPolicy(order.Policy) {
+		return u, nil, errors.New("fee authorization receipts cannot be traded")
+	}
 	return u, order, err
 }
 
@@ -249,7 +252,14 @@ func planForeign(u cardano.UTxO, order *cardano.ForeignOrder, action, selectedUn
 		return nil, errors.New("unsupported foreign action")
 	}
 	requestedADA := new(big.Int)
-	for i, payout := range order.Payouts {
+	payouts, err := legacyBuyOutputs(u, order)
+	if err != nil {
+		return nil, err
+	}
+	for i, payout := range payouts {
+		if payout.Label == "Source escrow returned to owner" {
+			continue
+		}
 		value := map[string]*big.Int{}
 		coins := new(big.Int).Set(payout.Lovelace)
 		label := payout.Label
@@ -440,7 +450,7 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 					return intent, err
 				}
 			}
-			plan, err := planForeign(u, order, build.Action, "", r.Wallet.ChangeAddress, protocol)
+			plan, err := planForeignForService(s, u, order, build.Action, "", r.Wallet.ChangeAddress, protocol)
 			if err != nil {
 				return intent, err
 			}
@@ -478,7 +488,7 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 				return intent, err
 			}
 		}
-		plan, err := planForeign(u, order, build.Action, unit, r.Wallet.ChangeAddress, protocol)
+		plan, err := planForeignForService(s, u, order, build.Action, unit, r.Wallet.ChangeAddress, protocol)
 		if err != nil {
 			return intent, err
 		}
@@ -565,6 +575,9 @@ func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile
 	order, err := cardano.DecodeForeignOrder(u, c.s.Network)
 	if err != nil {
 		return u, nil, err
+	}
+	if (action == "buy" || action == "migrate") && c.s.isFeeReceiptPolicy(order.Policy) {
+		return u, nil, errors.New("fee authorization receipts cannot be traded")
 	}
 	ownerAddress := c.r.Wallet.ChangeAddress
 	if (action == "unlist" || action == "cancel-offer") && (order.Legacy != nil || order.TokenRiot != nil) {
@@ -757,10 +770,14 @@ func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, act
 				}
 			}
 		case "jpg-v1-sale", "jpg-v1-offer", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
-			if !cancel || order.Legacy == nil {
-				return errors.New("legacy buy and offer fills remain disabled")
+			if order.Legacy == nil {
+				return errors.New("legacy order datum is missing")
 			}
-			expected, err := cardano.LegacyMarketRedeemer(order.Legacy.Profile, "cancel")
+			legacyAction := "buy"
+			if cancel {
+				legacyAction = "cancel"
+			}
+			expected, err := cardano.LegacyMarketRedeemer(order.Legacy.Profile, legacyAction)
 			if err != nil {
 				return err
 			}
@@ -881,7 +898,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 					return err
 				}
 			}
-			plan, err := planForeign(u, order, b.Action, "", c.r.Wallet.ChangeAddress, c.protocol)
+			plan, err := planForeignForService(c.s, u, order, b.Action, "", c.r.Wallet.ChangeAddress, c.protocol)
 			if err != nil {
 				return err
 			}
@@ -960,7 +977,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				return err
 			}
 		}
-		plan, err := planForeign(u, order, b.Action, unit, c.r.Wallet.ChangeAddress, c.protocol)
+		plan, err := planForeignForService(c.s, u, order, b.Action, unit, c.r.Wallet.ChangeAddress, c.protocol)
 		if err != nil {
 			return err
 		}

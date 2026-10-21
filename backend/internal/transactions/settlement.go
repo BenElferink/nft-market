@@ -25,7 +25,7 @@ func (c *check) transactionService(fallback *big.Int) error {
 	}
 	if fee.Sign() == 0 {
 		for _, out := range c.tx.Ledger.Outputs() {
-			ref, role, ok := tag(out)
+			ref, role, ok := c.serviceTag(out)
 			if ok && ref == "transaction-service" && role == 5 {
 				return errors.New("zero service fee must omit service output")
 			}
@@ -35,7 +35,7 @@ func (c *check) transactionService(fallback *big.Int) error {
 	}
 	c.summary.Service.Set(fee)
 	return c.expectedOutput(c.s.Release.ServiceAddress, fee, map[string]*big.Int{}, func(out common.TransactionOutput) bool {
-		ref, role, ok := tag(out)
+		ref, role, ok := c.serviceTag(out)
 		return ok && ref == "transaction-service" && role == 5
 	})
 }
@@ -146,7 +146,7 @@ func mustAmount(raw string) *big.Int {
 	return n
 }
 func (c *check) walletNFT(unit string) (cardano.UTxO, error) {
-	if !cardano.Unit.MatchString(unit) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") || strings.HasPrefix(unit[56:], "001bc280") {
+	if !cardano.Unit.MatchString(unit) || c.s.isFeeReceiptPolicy(unit[:56]) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") || strings.HasPrefix(unit[56:], "001bc280") {
 		return cardano.UTxO{}, errors.New("bid settlement requires an NFT")
 	}
 	var hit *cardano.UTxO
@@ -197,7 +197,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
-			if !cardano.Unit.MatchString(item.Unit) || seen[item.Unit] {
+			if !cardano.Unit.MatchString(item.Unit) || c.s.isFeeReceiptPolicy(item.Unit[:56]) || seen[item.Unit] {
 				return errors.New("invalid or repeated listing unit")
 			}
 			seen[item.Unit] = true
@@ -365,7 +365,7 @@ func (c *check) settlement(ctx context.Context) error {
 		c.summary.Ask.Set(next)
 		fee.Set(serviceFee(1))
 	case "offer":
-		if spec.Target == nil || !cardano.Policy.MatchString(spec.Target.PolicyID) || (spec.Target.Kind != "asset" && spec.Target.Kind != "collection") {
+		if spec.Target == nil || !cardano.Policy.MatchString(spec.Target.PolicyID) || c.s.isFeeReceiptPolicy(spec.Target.PolicyID) || (spec.Target.Kind != "asset" && spec.Target.Kind != "collection") {
 			return errors.New("invalid offer target")
 		}
 		target := spec.Target

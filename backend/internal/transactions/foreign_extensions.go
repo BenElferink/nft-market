@@ -46,13 +46,17 @@ func migrationOwner(order *cardano.ForeignOrder, wallet Wallet, network string) 
 }
 
 // V1 context translation rejects inline datums and reference inputs anywhere
-// in the body. One owner signer/order also prevents accidental co-spending.
+// in the body. One operation signer/order also prevents accidental co-spending.
 func (c *check) legacyContext(source cardano.UTxO, order *cardano.ForeignOrder) error {
 	if order.Legacy == nil || order.Profile.Language != "PlutusV1" || source.DatumType != "hash" {
 		return errors.New("legacy recovery requires its hash-datum V1 output")
 	}
-	if len(c.tx.Ledger.ReferenceInputs()) != 0 || len(c.tx.Ledger.RequiredSigners()) != 1 || c.tx.Ledger.RequiredSigners()[0].String() != order.Owner {
-		return errors.New("legacy recovery requires one owner signer and no reference inputs")
+	signer := order.Owner
+	if c.legacySettlement != nil && c.legacySettlement.Source == source.Ref {
+		signer = c.legacySettlement.Signer
+	}
+	if len(c.tx.Ledger.ReferenceInputs()) != 0 || len(c.tx.Ledger.RequiredSigners()) != 1 || c.tx.Ledger.RequiredSigners()[0].String() != signer {
+		return errors.New("legacy operation requires exactly its operation signer and no reference inputs")
 	}
 	for _, input := range c.inputs {
 		if input.DatumType == "inline" {
@@ -61,6 +65,9 @@ func (c *check) legacyContext(source cardano.UTxO, order *cardano.ForeignOrder) 
 		if input.Ref != source.Ref {
 			if _, err := paymentKey(input.Address, c.s.Network); err != nil {
 				return errors.New("legacy recovery requires a single script input")
+			}
+			if input.Datum != nil && input.Datum != "" || input.DatumHash != "" || input.ReferenceScript != nil {
+				return errors.New("legacy wallet funding must be ordinary and have no datum or script")
 			}
 		}
 	}

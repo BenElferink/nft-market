@@ -36,7 +36,7 @@ describe("versioned legacy deployment and raw datum evidence", () => {
     expect(legacyMarketProfileForAddress(historical.witnesses[0]!.source.address, "preprod")).toBeNull();
     expect(() => legacyMarketRedeemer("cnft-v3-direct", "buy")).toThrow(/unverified/);
     expect(() => legacyMarketRedeemer("flipr-v2", "buy")).toThrow(/unverified/);
-    expect(() => legacyMarketRedeemer("cnft-v2", "accept" as "cancel")).toThrow(/Unsupported/);
+    expect(() => legacyMarketRedeemer("cnft-v2", "close" as "cancel")).toThrow(/Unsupported/);
   });
   it.each(historical.witnesses)("rejects wrong constructors, arity and owner bytes for $profile", w => {
     const data = Data.fromCBORHex(w.datumCbor) as Data.Constr, profile = w.profile as LegacyMarketProfile;
@@ -86,7 +86,7 @@ describe("legacy owner recovery retains the complete source value", () => {
   });
 });
 
-describe("pure V1 buy mathematics remain incompatible with the current fee-authorizer signer", () => {
+describe("pure V1 buy mathematics preserve one body required signer", () => {
   function plan(profile: "jpg-legacy-buysell" | "genesis-v3", price: bigint, royaltyParameter: bigint) {
     return planLegacyBuy({ datum: parseLegacyMarketDatum(sale(profile, price, royaltyParameter), profile)!, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }] });
   }
@@ -101,9 +101,9 @@ describe("pure V1 buy mathematics remain incompatible with the current fee-autho
     expect(plan("genesis-v3", 100_000_001n, 200n)).toMatchObject({ venueFeeLovelace: 2_500_000n, royaltyLovelace: 5_000_000n, sellerLovelace: 92_500_001n, price: 100_000_001n });
     expect(plan("genesis-v3", 1_000_000n, 0n)).toMatchObject({ venueFeeLovelace: 1_000_000n, royaltyLovelace: 0n, sellerLovelace: 1_000_000n, price: 2_000_000n });
   });
-  it("keeps alias recipients, wrong NFTs, bundles and unproven profile buys recovery-only", () => {
+  it("includes seller fee shares without charging twice and rejects wrong or unproven NFTs", () => {
     const datum = parseLegacyMarketDatum(sale("jpg-legacy-buysell"), "jpg-legacy-buysell")!;
-    expect(() => planLegacyBuy({ datum: { ...datum, owner: LEGACY_JPG_FEE_KEY }, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }] })).toThrow(/aliases/);
+    expect(planLegacyBuy({ datum: { ...datum, owner: LEGACY_JPG_FEE_KEY }, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }] })).toMatchObject({ sellerLovelace: 95_000_000n, venueFeeLovelace: 0n, royaltyLovelace: 5_000_000n, price: 100_000_000n });
     expect(() => planLegacyBuy({ datum, inputLovelace: 2_000_000n, inputAssets: [{ unit: policy + "42", quantity: "1" }] })).toThrow(/datum NFT/);
     expect(() => planLegacyBuy({ datum: { profile: "cnft-v3-direct", owner, sale: null }, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }] })).toThrow(/unverified/);
   });

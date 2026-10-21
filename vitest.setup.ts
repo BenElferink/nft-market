@@ -3,9 +3,10 @@ import { afterEach, vi } from "vitest";
 
 // Private immutable scripts only; the production manifests remain uninstalled.
 process.env.NEXT_PUBLIC_NETWORK = "mainnet";
-vi.mock("./packages/tx/src/approved-release.ts", async () => {
+vi.mock("./packages/tx/src/approved-release.ts", async importOriginal => {
+  const actual = await importOriginal<typeof import("./packages/tx/src/approved-release.ts")>();
   const { default: approvedReleases } = await import("./packages/tx/test-fixtures/releases.json");
-  return { approvedReleases };
+  return { ...actual, approvedReleases, approvedFeeAuthorizationKeys: (network: string, release = approvedReleases[network as keyof typeof approvedReleases]) => actual.approvedFeeAuthorizationKeys(network, release) };
 });
 
 class MemoryStorage implements Storage {

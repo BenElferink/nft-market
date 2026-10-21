@@ -97,11 +97,19 @@ collector is excluded from the order book.
   ordinary owner payment input. Complete source ADA/assets return to the owner;
   wallet inputs fund network fees or minimum-ADA increases. Original tag-102
   constructors and proven bignum-zero encodings survive witness assembly.
+- **Legacy V1 purchases/fills:** JPG BuySell, JPG Offers ADA asks and Genesis v3
+  single-NFT asks support buys with their exact `C0[]` / Offers `C1[]` branches.
+  Existing exact/collection JPG Offers support service-free `C1[]` fills.
+  Full payout addresses, deployed integer rounding and minimum fees/royalties
+  are preserved; aliased payment roles are aggregated before settlement.
+  Source escrow is returned separately, and Go requires delivery of the source
+  NFT even where the old validator does not. One source and one operation body
+  signer are permitted, with no other datum-bearing funding inputs.
 
 The enabled action catalog includes JPG V2 buy/unlist/migrate/accept/cancel,
 JPG V3 buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, JOB Offer
 accept/cancel, Wayup buy/unlist/migrate, Token Riot buy/unlist, and the verified
-legacy owner recovery actions above. The catalog booleans remain authoritative
+legacy owner recovery and purchase/fill actions above. The catalog booleans remain authoritative
 for each exact deployment and form. The reviewed limits are two JPG V2 orders,
 ten JPG V3 orders, and one order for each other adapter. Final aggregate execution budgets must also fit current
 protocol limits; larger V2 batches remain disabled under NFT-173.
@@ -137,6 +145,35 @@ redeemers, minimum outputs, budgets and confirmed amounts before CIP-30.
 Submission repeats validation and authenticates signatures. Pending/retry flows
 reuse the original body; wallet/network changes fence late responses.
 
+Legacy charged buys require the approved `holder-v1` release and a private fee
+quote, including when holder discounts reduce service to zero. Their V1 context
+contains only the buyer's required body signer. A native `requireSig` minting
+policy makes the pinned private fee key's actual signature mandatory without
+exposing a second body signer to V1. The policy hash includes the native language
+prefix; its one receipt name is BLAKE2b-256 of UTF-8
+`aggro-fee-authorization-v1:<lowercase-source-tx-hash>#<decimal-index>`.
+The one minted receipt is delivered beside the bought NFT. Go binds that mint,
+script, source and recipient before authorization and checks exact valid wallet
+and fee witnesses after signing and on durable retries. The fee key cannot
+control wallet funding, collateral or holder proof inputs.
+
+The buyer receives a persistent fee receipt that other wallets can display;
+burning it also requires the private authorizer. The confirmation discloses this
+asset, and its actual minimum ADA is included in `nftDepositLovelace`. Collectible
+selectors exclude only receipt policies derived from the current approved key
+and reviewed [key history](../backend/registry/fee-authorization-history.json);
+ordinary wallet value accounting and return keep those assets. Before rotating
+an approved fee key, archive the previous key under its network in that reviewed
+file so old receipts remain classified. No production key is invented while
+release manifests are null.
+
+V1 buys consume qualifying holder evidence as ordinary wallet inputs and return
+the complete assets to verified active change. Those input keys require actual
+wallet signatures, without adding V1 body signers. References and inline datums
+remain prohibited. The service output uses the hash of the canonical ServiceTag
+without an extra datum witness. Other transaction paths keep their existing
+signer and inline-tag rules; new listings and offers still use Aggro.
+
 `marketTerms.payouts` contains actual ledger legs. Separate financial fields
 handle merged JOB treasury outputs and seller outputs returning a deposit:
 
@@ -158,12 +195,10 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 
 | Scope kept disabled | Required evidence / issue |
 | --- | --- |
-| Legacy buys and offer fills requiring one signer | Compatibility with private Aggro fee authorization and V1 output rules; [NFT-175](https://linear.app/yulegent/issue/NFT-175) |
 | JOB legacy V1 | Original payout/authority and recovery proof; [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
 | Token Riot active-lock exits, paired-ask offers and token prices | Separate fee/time and coupled input proof; [NFT-163](https://linear.app/yulegent/issue/NFT-163), [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
-| Token Riot historical sale/volume recognition | Historical authenticated reference configuration; [NFT-176](https://linear.app/yulegent/issue/NFT-176) |
 | CNFT v1, Escrow/Exchanger, DirectSale buy/close/offer forms | Versioned execution and authenticated mint/exchange dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
-| Genesis House v1/v2/v4 and v3 buys | Version-specific deployment/ABI and fee-signing compatibility; [NFT-165](https://linear.app/yulegent/issue/NFT-165), [NFT-175](https://linear.app/yulegent/issue/NFT-175) |
+| Genesis House v1/v2/v4 | Version-specific deployment/ABI and execution proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | Flipr v1/v2 buys and token-priced forms | Exact purchase fees, royalty units and token obligations; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
 | Wayup operator bypass construction and multiple/bundled orders | Separate authority/composition proof; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
@@ -183,9 +218,25 @@ Understood orders store exact profile/address/terms. Unknown schemas are not
 quoted using generic field guesses. Sale/acceptance classification requires the
 matched ABI, authenticated datum, confirmed redeemer and full payout/NFT proof.
 Unknown spends remove consumed book entries without manufacturing sales/volume.
-Token Riot history currently follows this rule until its historical configuration
-is retained under NFT-176; live transaction construction uses the independently
-authenticated current configuration.
+Token Riot historical `C6` buys use the exact reference outrefs retained with the
+successful spending transaction. Original configuration datum bytes/hash,
+script address and configuration NFT quantity are authenticated from retained
+outputs, using `(slot, transaction index)` for creation and consumption bounds.
+Same-block updates therefore cannot substitute a later configuration. A bounded,
+repeatable-read lookup proves seller/venue/royalty outputs and distinct buyer NFT
+delivery; absent or inconsistent historical evidence produces no sale. It never
+queries today's configuration. Live construction still resolves the current
+configuration separately.
+
+Migration `024_historical_reference_inputs.sql` adds nullable historical reference
+and ordinal evidence; existing rows stay unproven. The versioned watch fingerprint
+requires a reviewed canonical replay under [the recovery runbook](indexer-recovery.md)
+before existing coverage can be reused. The replay must include the configuration's
+creation, not only its buy transaction (the retained mainnet vectors use a
+configuration created at slot `106195598`). Do not patch the cursor fingerprint,
+copy a live configuration into history or reset production history in place.
+Fresh ingestion and rollback preserve the same evidence and sale/volume
+idempotency. Deployment, replay/cutover and operator activation are separate gates.
 
 Deploy the matching Go API/authorizer/indexer before the new frontend. Older
 browsers may ignore optional order fields; new preparation requires the matching
