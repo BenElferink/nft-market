@@ -557,7 +557,14 @@ function CartDrawer({
                     return;
                   }
                   if (result.status === "pending") {
-                    if (session.address) setPendingNotice({ wallet: session.address, message: result.message, intent: reviewed });
+                    if (session.address) {
+                      const entry = pendingTransaction(session.address);
+                      setPendingNotice({
+                        wallet: session.address,
+                        message: entry && entry.hash !== result.hash ? pendingMessage(entry.hash) : result.message,
+                        intent: entry?.kind === "market" ? (entry.request as { intent?: TxIntent }).intent : undefined,
+                      });
+                    }
                     return;
                   }
                   finishPurchase(reviewed, result.message);

@@ -13,7 +13,7 @@ import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 import { evaluateSubmit } from "@/lib/submit-intent";
 import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
-import { legacyFeePolicy } from "@aggro/tx";
+import { buyIntent, legacyFeePolicy } from "@aggro/tx";
 import * as approved from "@aggro/tx/approved-release";
 import * as feeQuote from "@/lib/use-fee-quote";
 
@@ -520,6 +520,61 @@ it("preserves pending checkout and retries only the saved signature", async () =
   expect(submit).toHaveBeenCalledOnce();
   expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
   expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it("shows an earlier saved purchase that becomes pending after the cart opens", async () => {
+  const hash = "21".repeat(32);
+  const original = buyIntent([relic], 0n);
+  const sign = vi.fn(async () => "aabb");
+  const build = vi.fn(async () => ({ cbor: "deadbeef", hash: "22".repeat(32) }));
+  const submit = vi.fn(async (intent: TxIntent) => {
+    recovery.rememberPending({ kind: "market", hash, wallet: SERVICE_ADDRESS, request: { intent: original, cbor: "00", witnesses: "00" } });
+    return evaluateSubmit({
+      intent, connected: true, address: SERVICE_ADDRESS, networkId: 1,
+      walletApi: { signTx: sign },
+      hooks: { buildUnsigned: build, transactionStatus: async () => ({ confirmed: false }) },
+    });
+  });
+  await addToCart([alpha], SERVICE_ADDRESS, submit);
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Alpha");
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash));
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Relic #1");
+  expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Alpha");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳62");
+  expect(build).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it.each(["registry", "missing"] as const)("hides the new review when a pending result has %s recovery", async (kind) => {
+  const hash = "23".repeat(32);
+  const submit = vi.fn(async (): Promise<SubmitIntentResult> => {
+    if (kind === "registry") recovery.rememberPending({ kind, hash, wallet: "addr_buyer", request: { cbor: "00", witnesses: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+  expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status");
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it("keeps a newer saved hash and purchase together when a pending result arrives late", async () => {
+  const hash = "24".repeat(32), older = "25".repeat(32);
+  const original = buyIntent([relic], 0n);
+  const submit = vi.fn(async (): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent: original, cbor: "00", witnesses: "00" } });
+    return { status: "pending", hash: older, message: recovery.pendingMessage(older) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash);
+  expect(screen.getByTestId("cart-pending")).not.toHaveTextContent(older);
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Relic #1");
+  expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Alpha");
 });
 
 it("keeps an acknowledged real submission in the cart until its exact ledger confirmation", async () => {
