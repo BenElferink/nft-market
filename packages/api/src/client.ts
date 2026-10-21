@@ -48,5 +48,6 @@ export function createAPIClient(base: string, options: RequestOptions & { fetche
  activityPage(input: RequestOptions & { query?: operations["activityPage"]["parameters"]["query"] } = {}) { return transport<operations["activityPage"]["responses"][200]["content"]["application/json"]>("GET", "/activity/page", input); },
  listingsPage(input: RequestOptions & { query?: operations["listingsPage"]["parameters"]["query"] } = {}) { return transport<operations["listingsPage"]["responses"][200]["content"]["application/json"]>("GET", "/listings/page", input); },
  salesPage(input: RequestOptions & { query?: operations["salesPage"]["parameters"]["query"] } = {}) { return transport<operations["salesPage"]["responses"][200]["content"]["application/json"]>("GET", "/sales/page", input); },
+ prepareTransaction(input: RequestOptions & { body: operations["prepareTransaction"]["requestBody"]["content"]["application/json"] }) { return transport<operations["prepareTransaction"]["responses"][200]["content"]["application/json"]>("POST", "/transactions/prepare", input); },
  };
 }

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
 import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
+import { intentHasForeignOrders } from "@aggro/tx";
 import { sameIntentAction } from "@/lib/submit-intent";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
@@ -203,8 +204,8 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
               {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
-          {quoteError || error && reviewed?.feeQuote ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
-          {quoteError ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          {quoteError || error && reviewed?.build ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />{intent && intentHasForeignOrders(intent) ? "Refresh transaction and review again" : "Refresh service fee and review again"}</Button> : null}
+          {quoteError && fee.errorStage !== "terms" && intent?.aggroService ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
           <Button
             type="button"
             data-testid="tx-confirm"
@@ -221,7 +222,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         </div>
       }
     >
-      {reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">Checking your current service fee…</p> : null}
+      {fee.needsWallet ? <p className="text-sm text-muted">Connect your wallet to load current transaction terms.</p> : reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">{intent && intentHasForeignOrders(intent) ? "Checking current transaction terms…" : "Checking your current service fee…"}</p> : null}
       {reviewed?.feeQuote ? <p className="mt-3 text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. This quote expires in a few minutes; an expired quote requires a fresh review.</p> : null}
       {reviewed?.feeQuote?.holderCategories?.length ? <p className="mt-2 text-sm text-muted">Holder benefits applied: {reviewed.feeQuote.holderCategories.join(", ")}. Final service fee: {Number(reviewed.feeQuote.serviceLovelace) / 1_000_000} ADA.</p> : null}
       {session.address ? <Link className="mt-3 inline-block text-sm underline" href="/discounts" onClick={onClose}>Your Aggro fees and progress</Link> : null}

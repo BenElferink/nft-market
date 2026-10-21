@@ -52,7 +52,7 @@ func TestLegacyJPGPublishedProgramMatchesExactDeployment(t *testing.T) {
 func legacyJPGFixture(t *testing.T, name []byte) (UTxO, []any) {
 	t.Helper()
 	fields := []any{bytes.Repeat([]byte{0x11}, 28), uint64(60000000), bytes.Repeat([]byte{0xaa}, 28), name, bytes.Repeat([]byte{0x33}, 28), uint64(50)}
-	u := UTxO{Address: LegacyJPGAddress, Assets: []Asset{{Unit: strings.Repeat("aa", 28) + hex.EncodeToString(name), Quantity: "1"}}, Datum: cbor.Tag{Number: 121, Content: fields}}
+	u := UTxO{Address: LegacyJPGAddress, Lovelace: "2000000", Assets: []Asset{{Unit: strings.Repeat("aa", 28) + hex.EncodeToString(name), Quantity: "1"}}, Datum: cbor.Tag{Number: 121, Content: fields}}
 	return u, fields
 }
 

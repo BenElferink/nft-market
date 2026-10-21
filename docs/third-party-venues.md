@@ -1,0 +1,166 @@
+# Third-party venue protocols
+
+New listings and new asset/collection offers always use Aggro Ask/Bid. Existing
+foreign orders can be bought, cancelled, migrated to Aggro or filled only when
+their deployment profile and exact order form pass validation. Foreign price
+updates and offer rejection have no adapter.
+
+## Deployment identity and gates
+
+[`market-profiles.json`](../backend/registry/market-profiles.json) is the shared
+browser/Go catalog. It binds network, full payment script hash, Plutus language,
+ABI, order/dependency role, five action gates, migration/composition rules,
+public provenance and the issue owning remaining proof. The five `actions`
+booleans are authoritative. A venue label, address prefix or historical spend
+never authorizes an action. No environment variable or public API approves a
+profile. Candidate tests approve only a disposable backend copy.
+
+Third-party profiles target mainnet. Unknown networks, hashes, languages and
+order forms fail closed. Dependencies cannot authorize orders. In particular,
+JPG `84cc25ea4c29951d40b443b95bbc5676bc425470f96376d1984af9ab` is a native fee
+collector; `c727443d77df6cff95dca383994f4c3024d03ff56b02ecc22b0f3f65` is V3 Ask.
+Discovery checks complete checksummed script credentials. The
+[watch registry](../backend/registry/venues.json) includes the actual JPG Ask
+base, observed Token Riot base and separate Genesis House versions; the fee
+collector is excluded from the order book.
+
+| Profile | Full payment script hash | Language / role | Proof owner |
+| --- | --- | --- | --- |
+| [jpg-v2-swap](https://github.com/jpg-store/contract-v2/tree/bedd4274622e3f77afb57c42aa08833cd7a0daa7) | `9068a7a3f008803edac87af1619860f2cdcde40c26987325ace138ad` | PlutusV2 / swap | [NFT-160](https://linear.app/yulegent/issue/NFT-160) |
+| [jpg-v3-ask](https://github.com/jpg-store/contracts-v3/tree/de7365cb3f06421002cb692b1f86631c9e6c1a9e) | `c727443d77df6cff95dca383994f4c3024d03ff56b02ecc22b0f3f65` | PlutusV2 / ask | [NFT-161](https://linear.app/yulegent/issue/NFT-161) |
+| [jpg-fee-collector](https://github.com/jpg-store/contracts-v3/blob/de7365cb3f06421002cb692b1f86631c9e6c1a9e/lib/jpg/constants.ak) | `84cc25ea4c29951d40b443b95bbc5676bc425470f96376d1984af9ab` | Native / fee | [NFT-161](https://linear.app/yulegent/issue/NFT-161) |
+| [jpg-legacy-buysell](https://github.com/jpg-store/contracts-v1/tree/2113993ee7bca2c73551a092724c39fd647f1872) | `4a59ebd93ea53d1bbf7f82232c7b012700a0cf4bb78d879dabb1a20a` | PlutusV1 / ask | [NFT-160](https://linear.app/yulegent/issue/NFT-160) |
+| jpg-legacy-offers | `a55f409501bf65805bb0dc76f6f9ae90b61e19ed870bc00256813608` | PlutusV1 / swap | [NFT-160](https://linear.app/yulegent/issue/NFT-160) |
+| jab-legacy | `821b4bf7aaf48d3e641cd70355f86de9ff6bf1ef97950a8b1c97729c` | PlutusV1 / market | [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
+| [jab-instant-buy](https://github.com/JamOnBread/contract/tree/9b67ca4b103bfded5417a89bd0f148fb1efc7f3d) | `ceb5d9e9b6a10ecea85712a32cd1ecc21245b24af76416855f130c68` | PlutusV2 / ask | [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
+| [jab-offer](https://github.com/JamOnBread/contract/tree/9b67ca4b103bfded5417a89bd0f148fb1efc7f3d) | `f93ccc5c684e2d936d6a5b21fb54fa14de86c62adccf916f31d0bf95` | PlutusV2 / offer | [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
+| [jab-treasury](https://github.com/JamOnBread/contract/tree/9b67ca4b103bfded5417a89bd0f148fb1efc7f3d) | `2ebc898f717d90206abe59b91c5e54fbae8744e16d4abe5a521f8588` | PlutusV2 / treasury | [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
+| wayup-ask | `a76f0fb801a29f591e9871576508d85b0b5f3c38774f65032f58fdad` | PlutusV2 / ask | [NFT-167](https://linear.app/yulegent/issue/NFT-167) |
+| flipr-v1 | `ac036d365ea5d81f7cfbffc067a7c519041c79e47b68b0b883b7bd11` | PlutusV1 / ask | [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
+| flipr-v2 | `f16f90ccb2795b16c55e59898203b5126c506c729207192c9760e18d` | PlutusV1 / ask | [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
+| tokhun-v1 | `3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3a` | PlutusV1 / market | [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
+| cnft-v1 | `a27b0572bf383c751e13597a600538e465bf9f4eb2df497b15101b27` | PlutusV1 / ask | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| [cnft-v2](https://github.com/elRaulito/cnft-delist/tree/417fc51d9c43b36be86e4d4d09f391b90eb695bf) | `483788748bd6129043bfc87fba9c0b5bc7e49b892efdc9dd783e3285` | PlutusV1 / ask | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| [cnft-v3-direct](https://github.com/Canonical-LLC/cnft-io-marketplace/tree/b3be3865cfb5fa4175c06bbae74575896de9023f) | `cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a` | PlutusV1 / swap | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| cnft-v3-escrow | `8ea445f8c91b71a539d276d4fa6002ca2df1d9edac3ceff987d8c7b4` | PlutusV1 / market | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| cnft-v3-exchanger | `438a0728b3fa87565f2afd0d97e3eba82471d98da138cdffb5fe9121` | PlutusV1 / configuration | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| genesis-v1 | `cb40e79f9719a8cccfecce30f77461f456b492e5307231e66157c925` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| genesis-v2 | `fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| [genesis-v3](https://github.com/Canonical-LLC/Genesis-Auction-House/tree/36af5fd29fd3c714104e0fa13735924fbd0780cb) | `85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| genesis-v4 | `ddfe3afc2489187680a006800475d7781341793ab1432bf7fefb37bf` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| [tokenriot-market](https://github.com/TokenRiot/token-riot-contracts/tree/9b10c035bd9f672d8a171c3a15b66aecdb6cea84) | `387756888f0016dbcdf5a1d77816aca87e666002075cf2221a612cbf` | PlutusV2 / market | [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
+| [tokenriot-config](https://github.com/TokenRiot/token-riot-contracts/tree/9b10c035bd9f672d8a171c3a15b66aecdb6cea84) | `15b6269723881b5ab53ffaccbd142dbec125cde76abf7fc0ba70f534` | PlutusV2 / configuration | [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
+| [crashr-market](https://github.com/Crashr-io/contracts/tree/e84e8bbc9bc3ea46a7e599a46e2870ec6c26120d) | `1e9fb7b37ebd6b54488031575fc78771d7f921c6b088c891565395eb` | PlutusV2 / swap | [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
+
+## Adapter forms
+
+- **JPG V2 Swap:** exact owner and `ExpectedValue` payout maps, full addresses,
+  explicit quantities followed by residual wildcard quantities, single-NFT asks
+  and existing asset/collection offers. Cancel `C0[]`, Accept `C1[]`. All spending
+  scripts must have the same payment hash, including on cancellation.
+- **JPG V3 Ask:** ordered ADA payouts and owner, Buy `C0[outputOffset]`, Cancel
+  `C1[]`. The exact fee collector receives a BLAKE2b-256 serialized-OutRef datum
+  tag; no-datum payouts follow consecutively.
+- **Jam on Bread V2 InstantBuy/Offer:** exact full addresses, published treasury
+  stakes, withdrawal methods and integer provisions/royalties. Accept uses
+  `C0[empty selling-portions list]`, Cancel `C1[]`. One source order is spent at a
+  time. New treasury outputs are created; treasury-input reuse is excluded.
+  Existing asset/collection offers require a wallet-held NFT. Independent Go
+  validation enforces seller proceeds and NFT delivery even where the venue
+  validator alone permits a weaker transaction.
+
+The enabled actions are JPG V2 buy/unlist/migrate/accept/cancel, JPG V3
+buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, and JOB Offer accept/cancel.
+The reviewed limits are two JPG V2 orders, ten JPG V3 orders, and one JOB order
+per transaction. Final aggregate execution budgets must also fit current
+protocol limits; larger V2 batches remain disabled under NFT-173.
+
+An approved profile action remains conditional on strict decoding, authenticated
+datum availability, ownership, exact value and composition. Empty native asset
+names are valid bytestrings, distinct from missing/malformed fields.
+
+## Preparation, confirmation and signing
+
+`POST /transactions/prepare` resolves live foreign terms before review, including
+service-free cancellation and offer acceptance. The public API forwards a typed
+intent/wallet request to the private validator. Preparation cannot sign or
+submit. Go authenticates outrefs, profile, raw datum and source value, then
+converges each output's current protocol minimum ADA. Buy/migration obtain the
+Aggro fee quote after preparation. Pure foreign unlist, offer cancellation and
+acceptance are service-free and cannot obtain Aggro fee authority. Existing
+chain/release/trading readiness gates still apply.
+
+The browser independently authenticates the script and live data and compares
+its entire settlement with prepared terms. Changed payouts/minima require a
+fresh review. Hash inputs remain hash inputs. Original datum CBOR, datum hashes,
+`scriptDataHash`, cost models, fees, collateral, execution budgets and the exact
+final evaluated/returned CBOR are bound together. Wallet witness assembly
+preserves body hash and original datum encoding.
+
+Go independently checks inputs, script/hash/language/witnesses, signing
+authority, conservation, every recipient/amount/asset/datum, ordered tags and
+redeemers, minimum outputs, budgets and confirmed amounts before CIP-30.
+Submission repeats validation and authenticates signatures. Pending/retry flows
+reuse the original body; wallet/network changes fence late responses.
+
+`marketTerms.payouts` contains actual ledger legs. Separate financial fields
+handle merged JOB treasury outputs and seller outputs returning a deposit:
+
+| Field | Meaning |
+| --- | --- |
+| `sellerLovelace` | Seller proceeds, excluding a returned listing deposit on buys |
+| `royaltyLovelace` | Underlying collection royalty component |
+| `venueFeeLovelace` | Venue obligations plus fresh-treasury minimum funding beyond the royalty component |
+| `depositLovelace` | Returned deposit component, or new Aggro deposit for migration |
+| `escrowLovelace` | Actual ADA already in the consumed foreign input |
+| `nftDepositLovelace` | Actual ADA accompanying the receiver's NFT output |
+
+Buy totals subtract actual source escrow, not a normalized refund. Offer fills
+show seller credit and additional wallet funding separately. Migration shows
+the ask as information and any deposit increase as a debit. Network fees are
+additional. JOB's fee row explicitly includes required new treasury funding.
+
+## Disabled forms and proof owners
+
+| Scope kept disabled | Required evidence / issue |
+| --- | --- |
+| JPG legacy V1 BuySell/Offers | Exact authority/ABI and deployed lifecycle; [NFT-160](https://linear.app/yulegent/issue/NFT-160) |
+| JOB legacy V1 | Original payout/authority and recovery proof; [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
+| Token Riot | Live configuration NFT/reference script, times and coupled offer/ask refs; [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
+| CNFT versions, Escrow/Exchanger | Versioned recovery/direct-sale and authenticated dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| Genesis House V1–V4 | Versioned deployment and executed payout/recovery proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| Flipr V1/V2 | Exact ABI, fees, royalty units and authority; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
+| Wayup / Anvil | Indexed marker preimage, fees and owner/input rules; [NFT-167](https://linear.app/yulegent/issue/NFT-167) |
+| Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
+| Crashr | Mainnet deployment/use and executed lifecycle; source/audit identity alone is insufficient; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
+| CBOR forms the SDK cannot preserve exactly | Lossless witnesses and final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
+| Staged legacy migration | Confirmed recovery then separately reviewed Aggro listing; [NFT-172](https://linear.app/yulegent/issue/NFT-172) |
+| Mixed Aggro/foreign sources; listed-NFT foreign fills | Per-contract composition and settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
+| Bundles, token-priced swaps, unsupported payouts, underfunded JOB orders and their recovery | Dedicated exact-value/authority decoding and deployed recovery tests; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+
+No cart is silently partitioned, signed or submitted. V1 cannot combine inline
+datums/reference inputs with Aggro creation, and Token Riot Remove returns the
+complete value to the wallet. These profiles cannot claim atomic migration.
+
+## Indexer, verification and rollout
+
+Understood orders store exact profile/address/terms. Unknown schemas are not
+quoted using generic field guesses. Sale/acceptance classification requires the
+matched ABI, authenticated datum, confirmed redeemer and full payout/NFT proof.
+Unknown spends remove consumed book entries without manufacturing sales/volume.
+
+Deploy the matching Go API/authorizer/indexer before the new frontend. Older
+browsers may ignore optional order fields; new preparation requires the matching
+server. Public bytecode/provenance and historical witnesses are under
+[`packages/tx/test-fixtures`](../packages/tx/test-fixtures) and Go Cardano testdata.
+Protocol modules independently implement public ABI/math. JOB upstream also has
+a NOTICE covering treasury/stake choices; retain published protocol destinations
+and consult that NOTICE when using its SDK/source.
+
+`pnpm test:integration` with `GO_TEST_BINARY` set exercises browser construction,
+actual pinned deployed programs and independent Go preparation/validation.
+`pnpm test:unit`, `pnpm typecheck`, web lint/build and Go race tests cover adjacent
+behavior. Persistence tests require a guarded loopback PostgreSQL database
+named `aggro_go_ci`. Local evaluation/synthetic witnesses do not establish
+mainnet settlement, deployment readiness or operator activation. See
+[deployment gates](deploy.md).

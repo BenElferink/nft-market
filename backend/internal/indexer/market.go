@@ -747,8 +747,10 @@ func listingEvent(d store.Document, at string) store.Document {
 	return store.Document{"id": "list:" + store.String(d, "id"), "kind": "list", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["collectionPolicyId"], "unit": listingUnit(d), "name": d["name"], "image": d["image"], "amountLovelace": d["priceLovelace"], "listingId": d["id"], "txHash": mapOf(d["utxo"])["txHash"]}
 }
 func offerUnit(d store.Document) string {
-	if d["kind"] == "asset" && store.String(d, "assetName") != "" {
-		return store.String(d, "policyId") + store.String(d, "assetName")
+	name, named := d["assetName"].(string)
+	policy := store.String(d, "policyId")
+	if d["kind"] == "asset" && named && cardano.Policy.MatchString(policy) && cardano.Unit.MatchString(policy+name) {
+		return policy + name
 	}
 	return ""
 }
@@ -790,7 +792,7 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				if u == exact {
 					return u
 				}
-			} else if strings.HasPrefix(u, store.String(d, "policyId")) && len(u) > 56 {
+			} else if d["kind"] == "collection" && cardano.Policy.MatchString(store.String(d, "policyId")) && cardano.Unit.MatchString(u) && strings.HasPrefix(u, store.String(d, "policyId")) {
 				return u
 			}
 		}

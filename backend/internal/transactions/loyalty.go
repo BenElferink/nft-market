@@ -38,7 +38,11 @@ func feeOperation(r Request, registry *RegistryOperation) (string, int, error) {
 }
 
 func (s Service) feeQuote(ctx context.Context, r Request, registry *RegistryOperation, bodyHash string, ttl uint64) (loyalty.ValidatedQuote, error) {
-	if s.Loyalty == nil || registry != nil && registry.Action == "initialize" {
+	needsService, policyErr := serviceRequired(r, registry)
+	if policyErr != nil {
+		return loyalty.ValidatedQuote{}, policyErr
+	}
+	if !needsService || s.Loyalty == nil {
 		return loyalty.ValidatedQuote{}, nil
 	}
 	fingerprint, count, err := feeOperation(r, registry)

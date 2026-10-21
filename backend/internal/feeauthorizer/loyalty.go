@@ -115,7 +115,7 @@ func (s *Server) loyaltyQuote(r *http.Request) (any, error) {
 				}
 				seen[item.Asset.Unit] = true
 			}
-		case "offer", "update-price", "cancel-offer", "accept-offer", "reject-offer":
+		case "offer", "update-price", "cancel-offer", "accept-offer", "reject-offer", "migrate":
 		default:
 			return nil, invalid("Unsupported fee action.")
 		}

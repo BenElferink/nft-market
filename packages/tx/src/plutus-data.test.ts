@@ -22,6 +22,12 @@ const policy = "bb".repeat(28);
 const name = "416c706861";
 
 describe("Aggro Plutus datums", () => {
+  it("preserves a valid empty asset name in Aggro ask and asset-bid datums", () => {
+    const ask = askDatum({ sellerVkh: seller, policyId: policy, assetName: "", price: 88_000_000n, stakeHex: null });
+    expect(parseAskDatum(Data.fromCBORHex(Data.toCBORHex(ask)))?.assetName).toBe("");
+    const bid = bidDatum({ offerorVkh: seller, amount: 88_000_000n, kind: "asset", policyId: policy, assetName: "", stakeHex: null });
+    expect(parseBidDatum(Data.fromCBORHex(Data.toCBORHex(bid)))).toMatchObject({ kind: "asset", policyId: policy, assetName: "" });
+  });
   it("round-trips an Ask datum", () => {
     const encoded = askDatum({
       sellerVkh: seller,

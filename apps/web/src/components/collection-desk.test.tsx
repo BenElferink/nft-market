@@ -7,7 +7,8 @@ import { CollectionDesk } from "./collection-desk";
 import { CartProvider } from "@/lib/cart";
 import { ToastProvider } from "@/components/toast";
 import { MockWalletSession } from "@/components/wallet-session";
-import { SERVICE_ADDRESS, type CollectionRecord, type Listing, type Offer } from "@aggro/types";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES, type CollectionRecord, type Listing, type Offer } from "@aggro/types";
+import { publicAPI } from "@/lib/public-api";
 import type { ActivityEvent } from "@/lib/catalog-types";
 
 vi.mock("next/navigation", () => ({
@@ -17,6 +18,7 @@ vi.mock("next/navigation", () => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const policy = "a".repeat(56);
@@ -255,6 +257,23 @@ describe("CollectionDesk", () => {
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(screen.getByTestId("tx-confirm")).toHaveTextContent("Confirm accept"));
     expect(screen.getByTestId("tx-confirm-notes")).toHaveTextContent(/current holder/i);
+  });
+
+  it("carries the selected wallet NFT through preparation of an existing foreign collection offer", async () => {
+    const selectedUnit = policy + "416c706861";
+    const external = offer({ id: "foreign-col", kind: "collection", venue: "jamonbread", marketProfile: "jab-offer", marketAddress: VENUE_ADDRESSES["jamonbread-offer"], amountLovelace: "35000000" });
+    const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => ({ ...body.intent, payouts: [{ address: "addr_alex", label: "Seller", lovelace: "32500000", side: "credit" }] }));
+    render(<ToastProvider><CartProvider><MockWalletSession address="addr_alex" chain="cardano" networkId={1} heldUnits={[selectedUnit]}><CollectionDesk collection={collection()} listings={[]} offers={[external]} events={events} /></MockWalletSession></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: `unit:${selectedUnit}` } });
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    const build = prepare.mock.calls[0][0].body.intent.build;
+    expect(build).toMatchObject({ action: "accept-offer", assetUnit: selectedUnit, offer: external });
+    expect(build && "listing" in build ? build.listing : undefined).toBeUndefined();
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+    expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳0");
   });
 
   it("opens the buy checkout drawer from an asset card", async () => {

@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/blake2b"
 )
 
-// This synthetic integration fixture proves foreign history remains readable
+// This synthetic exact legacy-JPG ABI fixture proves foreign history remains readable
 // without an installed Aggro release. It is not evidence of live chain coverage.
 func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *testing.T) {
 	for _, scenario := range []string{"paid-buy", "paid-buy-hash-datum", "underpaid", "cancel", "missing-redeemer"} {
@@ -33,7 +33,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			}
 			address := ""
 			for _, venue := range e.Watch() {
-				if venue.Venue == "flipr" {
+				if venue.Venue == "jpg-v2" && venue.Address == cardano.LegacyJPGAddress {
 					address = venue.Address
 					break
 				}
@@ -45,7 +45,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			unit := policy + "41"
 			policyBytes, _ := hex.DecodeString(policy)
 			createHash, spendHash := strings.Repeat("b", 64), strings.Repeat("c", 64)
-			datum := cborHex(t, cbor.Tag{Number: 121, Content: []any{bytes.Repeat([]byte{0x11}, 28), uint64(10000000), policyBytes, []byte{0x41}}})
+			datum := cborHex(t, cbor.Tag{Number: 121, Content: []any{bytes.Repeat([]byte{0x11}, 28), uint64(10000000), policyBytes, []byte{0x41}, bytes.Repeat([]byte{0x33}, 28), uint64(0)}})
 			output := historyRawOutput(address, "2000000", unit, "1", datum)
 			datumHash := ""
 			if scenario == "paid-buy-hash-datum" {
@@ -64,17 +64,18 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			persistHistoryFixture(t, e, Block{Height: 1, Slot: 100, Hash: strings.Repeat("d", 64), Transactions: []store.Document{create}})
 			seller, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
 			buyer, _ := cardano.FromKeys(strings.Repeat("22", 28), "", "mainnet")
-			payment := "10000000"
-			redeemer := cborHex(t, cbor.Tag{Number: 122, Content: []any{}})
+			payment := "9000000"
+			redeemer := cborHex(t, cbor.Tag{Number: 121, Content: []any{}})
 			switch scenario {
 			case "underpaid":
-				payment = "9999999"
+				payment = "8999999"
 			case "cancel":
-				redeemer = cborHex(t, cbor.Tag{Number: 121, Content: []any{}})
+				redeemer = cborHex(t, cbor.Tag{Number: 122, Content: []any{}})
 			case "missing-redeemer":
 				redeemer = ""
 			}
-			spend := historyRawTx(spendHash, []any{store.Document{"transaction": store.Document{"id": createHash}, "index": 0}}, []any{historyRawOutput(seller, payment, "", "", ""), historyRawOutput(buyer, "2000000", unit, "1", "")}, nil)
+			marketAddress, _ := cardano.FromKeys(cardano.LegacyJPGMarketplaceKey, "", "mainnet")
+			spend := historyRawTx(spendHash, []any{store.Document{"transaction": store.Document{"id": createHash}, "index": 0}}, []any{historyRawOutput(seller, payment, "", "", ""), historyRawOutput(buyer, "2000000", unit, "1", ""), historyRawOutput(marketAddress, "1000000", "", "", "")}, nil)
 			if datumHash != "" {
 				spend["datums"] = store.Document{datumHash: datum}
 			}
@@ -104,7 +105,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			}
 			// No book is preseeded: the spent window must hydrate retained history
 			// and enqueue an ordinary durable child before projecting its events.
-			if err := e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: address, Venue: "flipr", Stream: "spent"})); err != nil {
+			if err := e.Process(ctx, claimWork(t, e, Work{Kind: "market-window", Address: address, Venue: "jpg-v2", Stream: "spent"})); err != nil {
 				t.Fatal(err)
 			}
 			child, err := e.Queue.Claim(ctx, "market-indexer-item")
@@ -112,7 +113,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 				t.Fatal("missing durable foreign spend work", child, err)
 			}
 			var work Work
-			if err = json.Unmarshal(child.Payload, &work); err != nil || work.Kind != "spend-tx" || work.Venue != "flipr" || work.Window == "" {
+			if err = json.Unmarshal(child.Payload, &work); err != nil || work.Kind != "spend-tx" || work.Venue != "jpg-v2" || work.Window == "" {
 				t.Fatal("incorrect foreign window child", work, err)
 			}
 			if err = e.Process(ctx, child); err != nil {
@@ -150,7 +151,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 				for _, event := range activity {
 					if event["kind"] == "sale" {
 						foundSale++
-						if event["txHash"] != spendHash || event["venue"] != "flipr" || event["amountLovelace"] != "10000000" {
+						if event["txHash"] != spendHash || event["venue"] != "jpg-v2" || event["amountLovelace"] != "10000000" {
 							t.Fatal("sale read model lost settlement identity", event)
 						}
 					}

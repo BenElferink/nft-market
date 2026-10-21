@@ -23,7 +23,7 @@ import {
 } from "react";
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk, resolveChain } from "@aggro/types";
-import { buyIntent, collectionRoyalty } from "@aggro/tx";
+import { buyIntent, collectionRoyalty, intentHasForeignOrders } from "@aggro/tx";
 import { CartGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
@@ -482,14 +482,14 @@ function CartDrawer({
             <p role="status" data-testid="cart-pending" className="break-all text-sm text-muted">{pending}</p>
             <Button type="button" className="w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button>
           </> : null}
-          {reviewed ? (
+          {fee.needsWallet ? <p className="text-sm text-muted">Connect your wallet to load current transaction terms.</p> : reviewed ? (
           <FeeBreakdown intent={reviewed} collapsible={false} combine />
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
-          {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
-          {fee.error ? <Button type="button" className="px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
-          {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
+          {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />{intent && intentHasForeignOrders(intent) ? "Refresh transaction and review again" : "Refresh service fee and review again"}</Button> : null}
+          {fee.error && fee.errorStage !== "terms" && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
+          {fee.error && fee.errorStage !== "terms" ? <Button type="button" className="px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          {fee.loading ? <p role="status" className="text-sm text-muted">{intent && intentHasForeignOrders(intent) ? "Checking current transaction terms…" : "Checking your current service fee…"}</p> : null}
           {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
           {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">

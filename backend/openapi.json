@@ -4908,6 +4908,105 @@
           }
         }
       }
+    },
+    "/transactions/prepare": {
+      "post": {
+        "operationId": "prepareTransaction",
+        "summary": "Resolve live foreign order terms before confirmation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TxIntent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareTransactionInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5038,6 +5137,16 @@
             "items": {
               "$ref": "#/components/schemas/AssetTrait"
             }
+          },
+          "marketProfile": {
+            "type": "string",
+            "description": "Reviewed script deployment identity. Display metadata is independently checked against live inputs."
+          },
+          "marketAddress": {
+            "type": "string"
+          },
+          "marketTerms": {
+            "$ref": "#/components/schemas/MarketTerms"
           }
         },
         "required": [
@@ -5086,6 +5195,16 @@
           },
           "offeror": {
             "type": "string"
+          },
+          "marketProfile": {
+            "type": "string",
+            "description": "Reviewed script deployment identity. Display metadata is independently checked against live inputs."
+          },
+          "marketAddress": {
+            "type": "string"
+          },
+          "marketTerms": {
+            "$ref": "#/components/schemas/MarketTerms"
           }
         },
         "required": [
@@ -6533,6 +6652,14 @@
           "bidLovelace": {
             "type": "string",
             "pattern": "^[0-9]+$"
+          },
+          "venueFeeLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "escrowContributionLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
           }
         },
         "required": [
@@ -7430,6 +7557,68 @@
           "nextCursor",
           "hasMore",
           "asOf"
+        ],
+        "additionalProperties": false
+      },
+      "MarketTerms": {
+        "type": "object",
+        "properties": {
+          "payouts": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/Payout"
+            }
+          },
+          "sellerLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "royaltyLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "venueFeeLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "depositLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "escrowLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "nftDepositLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "payouts",
+          "sellerLovelace",
+          "royaltyLovelace",
+          "venueFeeLovelace",
+          "depositLovelace",
+          "escrowLovelace",
+          "nftDepositLovelace"
+        ],
+        "additionalProperties": false
+      },
+      "PrepareTransactionInput": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/TxIntent"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "intent",
+          "wallet"
         ],
         "additionalProperties": false
       }

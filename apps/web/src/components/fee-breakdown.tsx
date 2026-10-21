@@ -1,4 +1,4 @@
-import { formatAda, payoutSum } from "@aggro/tx";
+import { formatAda, payoutSum, escrowContribution } from "@aggro/tx";
 import type { Payout, TxIntent } from "@aggro/types";
 import { UsdHint } from "@/components/ada-usd";
 
@@ -61,7 +61,10 @@ export function breakdownLines(
     }
   }
   rows.push(...rest);
-  let total = payoutSum(intent.payouts);
+  const locked = intent.kind === "buy" ? escrowContribution(intent) : 0n;
+  let total = payoutSum(intent.payouts) - locked;
+  if (total < 0n) throw new Error("Order funding differs from its confirmed terms.");
+  if (locked > 0n) rows.push({ label: "ADA already locked in the order", value: money(locked), side: "info" });
   const received = payoutSum(intent.payouts, "credit");
   if (networkFeeLovelace) {
     const amount = BigInt(networkFeeLovelace);

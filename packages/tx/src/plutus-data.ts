@@ -84,11 +84,17 @@ function hexField(data: Data.Data): string | null {
   return bytes ? bytesToHex(bytes) : null;
 }
 
+function assetNameBytes(name: string): Uint8Array {
+  // Cardano permits a zero-byte asset name; an empty name is distinct from a
+  // missing field and remains bound to its nonempty policy ID.
+  return name === "" ? new Uint8Array() : hexToBytes(name);
+}
+
 export function askDatum(fields: AskDatumFields): Data.Constr {
   return constr(0, [
     hexToBytes(fields.sellerVkh),
     hexToBytes(fields.policyId),
-    hexToBytes(fields.assetName),
+    assetNameBytes(fields.assetName),
     fields.price,
     optionHex(fields.stakeHex),
     fields.continuation ? constr(0, [outputReference(fields.continuation)]) : constr(1, []),
@@ -100,7 +106,7 @@ export function bidKindData(kind: BidKindFields): Data.Constr {
   if (kind.kind === "collection") {
     return constr(1, [hexToBytes(kind.policyId)]);
   }
-  return constr(0, [hexToBytes(kind.policyId), hexToBytes(kind.assetName)]);
+  return constr(0, [hexToBytes(kind.policyId), assetNameBytes(kind.assetName)]);
 }
 
 export function bidDatum(fields: BidDatumFields): Data.Constr {
@@ -125,7 +131,7 @@ export const bidRedeemer = {
   accept: () => constr(2, []),
 };
 
-/** Flipr v2, JPG, Wayup, Crashr, Jam on Bread InstantBuy, Genesis House, Token Riot. */
+/** Legacy fixture helper only. Live venue redeemers require their script-specific ABI. */
 export const marketRedeemer = {
   buy: () => constr(1, []),
   cancel: () => constr(0, []),
@@ -171,7 +177,7 @@ export type EscrowListingDatumFields = {
   assetName: string;
 };
 
-/** Flipr / CNFT.io listing datum: Constr 0 [seller, price, policy, name, seller, reserved]. */
+/** Historical escrow fixture shape; this alone never authorizes a venue spending action. */
 export function parseEscrowListingDatum(data: Data.Data): EscrowListingDatumFields | null {
   const body = asConstr(data);
   if (!body || body.index !== 0n || body.fields.length < 4) return null;
@@ -179,7 +185,7 @@ export function parseEscrowListingDatum(data: Data.Data): EscrowListingDatumFiel
   const price = asInt(body.fields[1]!);
   const policyId = hexField(body.fields[2]!);
   const assetName = hexField(body.fields[3]!);
-  if (sellerVkh?.length !== 56 || price == null || price <= 0n || policyId?.length !== 56 || !assetName || assetName.length > 64) return null;
+  if (sellerVkh?.length !== 56 || price == null || price <= 0n || policyId?.length !== 56 || assetName === null || assetName.length > 64) return null;
   return { sellerVkh, price, policyId, assetName };
 }
 
@@ -199,7 +205,7 @@ export function parseAskDatum(data: Data.Data): AskDatumFields | null {
   const stakeHex = parseOptionHex(body.fields[4]!);
   const maxRoyaltyBps = asInt(body.fields[6]!);
   if (maxRoyaltyBps == null || maxRoyaltyBps < 0n || maxRoyaltyBps > 2500n) return null;
-  if (sellerVkh?.length !== 56 || policyId?.length !== 56 || !assetName || assetName.length > 64 || price == null || price <= 0n) return null;
+  if (sellerVkh?.length !== 56 || policyId?.length !== 56 || assetName === null || assetName.length > 64 || price == null || price <= 0n) return null;
   if (!validOption(body.fields[4]!, 28)) return null;
   const option = asConstr(body.fields[5]!);
   if (!option) return null;
@@ -220,7 +226,7 @@ export function parseBidKind(data: Data.Data): BidKindFields | null {
   if (body.index === 1n && body.fields.length === 1) return { kind: "collection", policyId };
   if (body.index !== 0n) return null;
   const assetName = hexField(body.fields[1]!);
-  if (!assetName || assetName.length > 64 || body.fields.length !== 2) return null;
+  if (assetName === null || assetName.length > 64 || body.fields.length !== 2) return null;
   return { kind: "asset", policyId, assetName };
 }
 

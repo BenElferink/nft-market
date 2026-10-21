@@ -232,7 +232,11 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if err := cardano.VerifyRelease(s.Release); err != nil {
 		return result, err
 	}
-	if registryOperation == nil && (r.Intent.Chain != "" && r.Intent.Chain != "cardano" || r.Intent.Build == nil || r.Intent.Kind != r.Intent.Build.Action || !r.Intent.AggroService || len(r.Intent.Payouts) > 40) {
+	needsService, policyErr := serviceRequired(r, registryOperation)
+	if policyErr != nil {
+		return result, policyErr
+	}
+	if registryOperation == nil && (r.Intent.Chain != "" && r.Intent.Chain != "cardano" || r.Intent.Build == nil || r.Intent.Kind != r.Intent.Build.Action || r.Intent.AggroService != needsService || len(r.Intent.Payouts) > 80) {
 		return result, errors.New("invalid transaction intent")
 	}
 	tx, err := cardano.ParseTransaction(r.CBOR)
@@ -298,7 +302,17 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		return result, errors.New("transaction validity interval is expired or unbounded")
 	}
 	var holderQuote loyalty.ValidatedQuote
-	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+	if !needsService {
+		if r.FeeQuoteID != "" {
+			return result, errors.New("service-free foreign operations cannot use a fee quote")
+		}
+		for _, key := range t.RequiredSigners() {
+			if key.String() == s.Release.FeeAuthorizationKeyHash {
+				return result, errors.New("service-free foreign operations cannot require the fee authorization key")
+			}
+		}
+	}
+	if needsService && s.Loyalty != nil {
 		quote, err := s.feeQuote(ctx, r, registryOperation, "", t.TTL())
 		if err != nil {
 			return result, err
@@ -338,6 +352,9 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		return result, err
 	}
 	c.protocol = p
+	if err = checkExecutionLimits(tx, p); err != nil {
+		return result, err
+	}
 	if len(r.CBOR)/2 > int(p.MaxTxSize) {
 		return result, errors.New("transaction exceeds protocol size")
 	}
@@ -423,6 +440,11 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 	if err != nil {
 		return result, err
 	}
+	if hasForeignBuild(r.Intent.Build) {
+		if err = checkScriptDataIntegrity(tx, p, resolved); err != nil {
+			return result, err
+		}
+	}
 	if err = c.checkHolderRetention(holderQuote); err != nil {
 		return result, err
 	}
@@ -464,8 +486,12 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 			return result, err
 		}
 	}
-	if _, err = s.Provider.Evaluate(ctx, r.CBOR); err != nil {
+	evaluated, evaluationErr := s.Provider.Evaluate(ctx, r.CBOR)
+	if evaluationErr != nil {
 		return result, errors.New("transaction evaluation failed")
+	}
+	if err = checkEvaluatedBudgets(tx, evaluated); err != nil {
+		return result, err
 	}
 	if _, err = s.feeQuote(ctx, r, registryOperation, tx.Hash, t.TTL()); err != nil {
 		return result, err
@@ -587,6 +613,9 @@ func (c *check) confirmation() error {
 		}
 		return sum
 	}
+	if shown("Venue fee", "Venue fees and treasury funding").Cmp(c.summary.VenueFee) != 0 {
+		return errors.New("confirmation venue fee differs from settlement")
+	}
 	if shown("Aggro service fee").Cmp(c.summary.Service) != 0 {
 		return errors.New("confirmation service amount differs from settlement")
 	}
@@ -602,7 +631,7 @@ func (c *check) confirmation() error {
 	if action == "accept-offer" && shown("ADA with the offeror's NFT").Cmp(c.summary.NFTDeposit) != 0 {
 		return errors.New("confirmation NFT deposit changed")
 	}
-	if action == "list" || action == "unlist" || action == "update-price" {
+	if action == "list" || action == "unlist" || action == "update-price" || action == "migrate" {
 		if shown("Ask", "Asks", "New ask").Cmp(c.summary.Ask) != 0 {
 			return errors.New("confirmation ask price changed")
 		}
@@ -619,8 +648,15 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	if r.Witnesses == "" || r.BodyHash == "" {
 		return "", errors.New("validated body hash and wallet witnesses are required")
 	}
+	needsService, policyErr := serviceRequired(r, registryOperation)
+	if policyErr != nil {
+		return "", policyErr
+	}
 	validation, err := s.validate(ctx, r, registryOperation)
 	if err != nil {
+		if !needsService {
+			return "", err
+		}
 		recovered, recoveryErr := s.recoverAuthorized(ctx, r)
 		if recoveryErr != nil {
 			return "", recoveryErr
@@ -631,7 +667,7 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 		return "", err
 	}
 	missingAuth := ""
-	if s.Release.ServiceFeeVersion == "holder-v1" && s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+	if needsService && s.Release.ServiceFeeVersion == "holder-v1" && s.Loyalty != nil {
 		missingAuth = s.Release.FeeAuthorizationKeyHash
 	}
 	var signed string
@@ -663,7 +699,7 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	if len(signed)/2 > int(protocol.MaxTxSize) {
 		return "", errors.New("signed transaction exceeds the protocol size limit")
 	}
-	if s.Loyalty != nil && !(registryOperation != nil && registryOperation.Action == "initialize") {
+	if needsService && s.Loyalty != nil {
 		quote, err := s.feeQuote(ctx, r, registryOperation, tx.Hash, tx.Ledger.TTL())
 		if err != nil {
 			return "", err

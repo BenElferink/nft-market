@@ -185,6 +185,9 @@ func solePolicyNFT(u cardano.UTxO, unit string) error {
 	return nil
 }
 func (c *check) settlement(ctx context.Context) error {
+	if hasForeignBuild(c.r.Intent.Build) {
+		return c.foreignSettlement(ctx)
+	}
 	spec := c.r.Intent.Build
 	fee := new(big.Int)
 	switch spec.Action {
@@ -372,7 +375,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		if target.Kind == "asset" {
 			unit := target.PolicyID + target.Name
-			if !cardano.Unit.MatchString(unit) || target.Name == "" || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") || strings.HasPrefix(target.Name, "001bc280") {
+			if !cardano.Unit.MatchString(unit) || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") || strings.HasPrefix(target.Name, "001bc280") {
 				return errors.New("invalid NFT offer target")
 			}
 			rows, err := c.liveUnit(ctx, unit)

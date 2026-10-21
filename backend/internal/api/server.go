@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /loyalty/holder/challenge", s.wrap(s.holderChallenge, 10))
 	mux.HandleFunc("POST /loyalty/holder/verify", s.wrap(s.holderVerify, 10))
 	mux.HandleFunc("POST /transactions/validate", s.wrap(s.validateTransaction, 20))
+	mux.HandleFunc("POST /transactions/prepare", s.wrap(s.prepareTransaction, 20))
 	mux.HandleFunc("POST /transactions/submit", s.wrap(s.submitTransaction, 10))
 	mux.HandleFunc("POST /registry/validate", s.wrap(s.validateRegistry, 10))
 	mux.HandleFunc("POST /registry/submit", s.wrap(s.submitRegistry, 10))

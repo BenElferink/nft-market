@@ -17,6 +17,7 @@ import (
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/blinklabs-io/gouroboros/ledger/common/script"
 	"github.com/blinklabs-io/gouroboros/ledger/shelley"
+	"github.com/blinklabs-io/plutigo/cek"
 	"github.com/blinklabs-io/plutigo/data"
 	"github.com/blinklabs-io/plutigo/lang"
 	"github.com/fxamacker/cbor/v2"
@@ -39,7 +40,7 @@ func (evaluationClock) TimeToSlot(t time.Time) (uint64, error) {
 
 // Test-only unsigned evaluation; no endpoint accepts synthetic chain inputs.
 // Unlike a typed Aiken test, this executes the applied release against a ledger
-// V3 context built from actual browser-produced CBOR and resolved UTxOs.
+// language-appropriate context built from actual browser-produced CBOR and resolved UTxOs.
 func TestBrowserScriptEvaluationFixture(t *testing.T) {
 	file := os.Getenv("NFT_MARKET_PRIVATE_BROWSER_FIXTURE")
 	if file == "" {
@@ -59,6 +60,9 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 	}
 	tx, err := cardano.ParseTransaction(f.CBOR)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkScriptDataIntegrity(tx, f.Protocol, f.Rows); err != nil {
 		t.Fatal(err)
 	}
 	var resolved []common.Utxo
@@ -82,6 +86,26 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := map[uint64]any{0: addressBytes(t, row.Address), 1: []any{coins, value}}
+		if row.DatumType == "hash" {
+			if !cardano.Hash.MatchString(row.DatumHash) {
+				t.Fatal("fixture hashed datum requires its hash")
+			}
+			out[2] = []any{uint64(0), decodeHex(t, row.DatumHash)}
+		}
+		if row.ReferenceScript != nil {
+			var language uint64
+			switch row.ReferenceScript.Language {
+			case "PlutusV1":
+				language = 1
+			case "PlutusV2":
+				language = 2
+			case "PlutusV3":
+				language = 3
+			default:
+				t.Fatal("unsupported fixture reference language")
+			}
+			out[3] = cbor.Tag{Number: 24, Content: enc(t, []any{language, decodeHex(t, row.ReferenceScript.CBOR)})}
+		}
 		if row.DatumType == "inline" {
 			datum, ok := row.Datum.(string)
 			if !ok {
@@ -103,25 +127,35 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 		}
 		resolved = append(resolved, u)
 	}
-	info, err := script.NewTxInfoV3FromTransaction(evaluationClock{}, tx.Ledger, resolved, 11)
-	if err != nil {
-		t.Fatal(err)
-	}
-	models := f.Protocol.CostModels["PlutusV3"]
-	params := make([]int64, len(models))
-	for i := range params {
-		v, ok := models[strconv.Itoa(i)]
-		if !ok {
-			t.Fatalf("missing cost model parameter %d", i)
-		}
-		params[i] = v
-	}
-	ctx, err := common.PooledEvalContext(lang.LanguageVersionV3, 11, params)
-	if err != nil {
-		t.Fatal(err)
-	}
 	scripts := script.AvailablePlutusScripts(tx.Ledger, resolved)
 	inputs := script.SortInputs(tx.Ledger.Inputs())
+	witnessDatums := map[common.Blake2b256]data.PlutusData{}
+	for _, datum := range tx.Ledger.Witnesses().PlutusData() {
+		witnessDatums[datum.Hash()] = datum.Data
+	}
+	contextFor := func(language string) *cek.EvalContext {
+		models := f.Protocol.CostModels[language]
+		params := make([]int64, len(models))
+		for i := range params {
+			value, ok := models[strconv.Itoa(i)]
+			if !ok {
+				t.Fatalf("missing %s cost model parameter %d", language, i)
+			}
+			params[i] = value
+		}
+		version := lang.LanguageVersionV3
+		if language == "PlutusV1" {
+			version = lang.LanguageVersionV1
+		}
+		if language == "PlutusV2" {
+			version = lang.LanguageVersionV2
+		}
+		ctx, err := common.PooledEvalContext(version, 11, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ctx
+	}
 	results := []provider.Evaluation{}
 	for key, value := range tx.Ledger.Witnesses().Redeemers().Iter() {
 		var purpose script.ScriptPurpose
@@ -132,10 +166,19 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 				t.Fatal("spend index outside fixture inputs")
 			}
 			u := byRef[inputs[key.Index].String()]
-			if u.Output == nil || u.Output.Datum() == nil {
-				t.Fatal("fixture spending datum missing")
+			if u.Output == nil {
+				t.Fatal("fixture spending output missing")
 			}
-			purpose = script.ScriptPurposeSpending{Input: u, Datum: u.Output.Datum().Data}
+			var datum data.PlutusData
+			if u.Output.Datum() != nil {
+				datum = u.Output.Datum().Data
+			} else if u.Output.DatumHash() != nil {
+				datum = witnessDatums[*u.Output.DatumHash()]
+			}
+			if datum == nil {
+				t.Fatal("fixture spending datum witness missing")
+			}
+			purpose = script.ScriptPurposeSpending{Input: u, Datum: datum}
 		case common.RedeemerTagMint:
 			tag = "mint"
 			if tx.Ledger.AssetMint() == nil {
@@ -151,12 +194,37 @@ func TestBrowserScriptEvaluationFixture(t *testing.T) {
 			t.Fatal("fixture evaluator supports spend and mint redeemers only")
 		}
 		redeemer := script.Redeemer{Tag: key.Tag, Index: key.Index, Data: data.Normalize(value.Data.Data), ExUnits: value.ExUnits}
-		scriptCtx := script.NewScriptContextV3(info, redeemer, purpose)
-		program, ok := scripts[purpose.ScriptHash()].(common.PlutusV3Script)
-		if !ok {
-			t.Fatal("missing applied V3 script")
+		var units common.ExUnits
+		budget := common.ExUnits{Memory: 100_000_000, Steps: 100_000_000_000}
+		var datum data.PlutusData
+		if spend, ok := purpose.(script.ScriptPurposeSpending); ok {
+			datum = spend.Datum
 		}
-		units, err := program.Evaluate(scriptCtx.ToPlutusData(), common.ExUnits{Memory: 100_000_000, Steps: 100_000_000_000}, ctx)
+		switch program := scripts[purpose.ScriptHash()].(type) {
+		case common.PlutusV1Script:
+			info, buildErr := script.NewTxInfoV1FromTransaction(evaluationClock{}, tx.Ledger, resolved, script.StrictValidityUpperBoundForTransaction(tx.Ledger), 11)
+			if buildErr != nil {
+				t.Fatal(buildErr)
+			}
+			ctx := script.NewScriptContextV1V2(info, purpose)
+			units, err = program.Evaluate(datum, redeemer.Data, ctx.ToPlutusData(), budget, contextFor("PlutusV1"))
+		case common.PlutusV2Script:
+			info, buildErr := script.NewTxInfoV2FromTransaction(evaluationClock{}, tx.Ledger, resolved, script.StrictValidityUpperBoundForTransaction(tx.Ledger), 11)
+			if buildErr != nil {
+				t.Fatal(buildErr)
+			}
+			ctx := script.NewScriptContextV1V2(info, purpose)
+			units, err = program.Evaluate(datum, redeemer.Data, ctx.ToPlutusData(), budget, contextFor("PlutusV2"))
+		case common.PlutusV3Script:
+			info, buildErr := script.NewTxInfoV3FromTransaction(evaluationClock{}, tx.Ledger, resolved, 11)
+			if buildErr != nil {
+				t.Fatal(buildErr)
+			}
+			ctx := script.NewScriptContextV3(info, redeemer, purpose)
+			units, err = program.Evaluate(ctx.ToPlutusData(), budget, contextFor("PlutusV3"))
+		default:
+			t.Fatal("missing applied Plutus script")
+		}
 		if err != nil {
 			t.Fatalf("compiled %s %d rejected: %v", tag, key.Index, err)
 		}

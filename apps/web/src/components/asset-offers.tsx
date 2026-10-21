@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Listing, Offer } from "@aggro/types";
+import { marketOrderCan } from "@aggro/types";
 import {
   acceptOfferIntent,
   cancelOfferIntent,
@@ -68,7 +69,8 @@ export function AssetOffers({
       ? acceptOfferIntent(pending.offer, {
           sellerAddress: ownerAddress,
           royalty,
-          listing: aggroAsk(listing),
+          listing: pending.offer.venue === "aggro" ? aggroAsk(listing) : undefined,
+          assetUnit: listing.asset.unit,
         })
       : pending.action === "reject"
         ? rejectOfferIntent(pending.offer, { listing: aggroAsk(listing) })
@@ -80,6 +82,7 @@ export function AssetOffers({
       <div>
         <h2 className="text-sm font-semibold tracking-tight">Offers</h2>
       </div>
+      {canFill && !holdsAsset && rows.some(offer => offer.venue !== "aggro" && marketOrderCan(offer, "acceptOffer")) ? <p className="text-sm text-muted">Unlist this NFT before accepting a third-party offer.</p> : null}
       {access.showOffer && !canFill ? (
         <OfferForm
           policyId={listing.asset.policyId}
@@ -101,6 +104,7 @@ export function AssetOffers({
           {rows.map((offer) => {
             const isOfferor = controlsPayment(identity, offer.offeror);
             const aggroBid = offer.venue === "aggro";
+            const canAccept = marketOrderCan(offer, "acceptOffer") && canFill && (holdsAsset || aggroBid && listing.venue === "aggro");
             return (
               <li
                 key={offer.id}
@@ -115,13 +119,13 @@ export function AssetOffers({
                   venue={offer.venue}
                   chain={offer.chain ?? listing.chain}
                   onAccept={
-                    aggroBid && canFill ? () => setPending({ action: "accept", offer }) : undefined
+                    canAccept ? () => setPending({ action: "accept", offer }) : undefined
                   }
                   onReject={
                     aggroBid && canFill ? () => setPending({ action: "reject", offer }) : undefined
                   }
                   onCancel={
-                    aggroBid && isOfferor && !canFill
+                    marketOrderCan(offer, "cancelOffer") && isOfferor
                       ? () => setPending({ action: "cancel", offer })
                       : undefined
                   }

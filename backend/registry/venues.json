@@ -21,7 +21,7 @@
   },
   {
     "venue": "jpg-v3",
-    "address": "addr1xxzvcf02fs5e282qk3pmjkau2emtcsj5wrukxak3np90n2evjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8eksg6pw3p"
+    "address": "addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7efvjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8ekstg4qrx"
   },
   {
     "venue": "jpg-v3",
@@ -77,11 +77,43 @@
   },
   {
     "venue": "genesishouse",
+    "address": "addr1w895peuljuv63nx0an8rpam5v869ddyju5c8yv0xv9tujfg706num"
+  },
+  {
+    "venue": "genesishouse",
     "address": "addr1w8l8v25scnn68s5ppad5u2ehl9hsf8p94ytjq38gdu3lgnscg4pa8"
+  },
+  {
+    "venue": "genesishouse",
+    "address": "addr1wxz62xuzeujtuuzn2ewkrzwmm2pf79kfc84lrnjsd9ja2jscv3gy0"
+  },
+  {
+    "venue": "genesishouse",
+    "address": "addr1w8wluwhuyjy3sa5q5qrgqpr46aupxste82c5x2lhlman00c8yu5p2"
   },
   {
     "venue": "tokenriot",
     "address": "addr1wyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje0cu7alse"
+  },
+  {
+    "venue": "tokenriot",
+    "address": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v"
+  },
+  {
+    "venue": "wayup",
+    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtwnqgzujmzrm0fg8l869kgq5p3jj09a6f88qtcwga9we20q0d25pg"
+  },
+  {
+    "venue": "wayup",
+    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt0pcdsfkg3utp0vc86err6pers6axfqpffwwq2758qak7dsm8rr2z"
+  },
+  {
+    "venue": "wayup",
+    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt2emz96ge24vtxj6zv4qedvavcgr0ywlqyu520fnl0d35tqhq5stm"
+  },
+  {
+    "venue": "wayup",
+    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtwgsty63nwsyxy8z9c7p09swtrs9ukeezhsyx4pz2yghu4qjwe36m"
   },
   {
     "venue": "jamonbread",
@@ -162,21 +194,5 @@
   {
     "venue": "jamonbread",
     "address": "addr1x8unenzudp8zmymddfdjr765lg2dapkx9twvlyt0x8gtl9wwmsmglg0fq27yrn76cqp37amretgwxh8kzsjqac49spaqdppezu"
-  },
-  {
-    "venue": "wayup",
-    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtwnqgzujmzrm0fg8l869kgq5p3jj09a6f88qtcwga9we20q0d25pg"
-  },
-  {
-    "venue": "wayup",
-    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt0pcdsfkg3utp0vc86err6pers6axfqpffwwq2758qak7dsm8rr2z"
-  },
-  {
-    "venue": "wayup",
-    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt2emz96ge24vtxj6zv4qedvavcgr0ywlqyu520fnl0d35tqhq5stm"
-  },
-  {
-    "venue": "wayup",
-    "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtwgsty63nwsyxy8z9c7p09swtrs9ukeezhsyx4pz2yghu4qjwe36m"
   }
 ]

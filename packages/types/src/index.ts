@@ -2,6 +2,7 @@ export * from "./constants.ts";
 export * from "./brand.ts";
 export * from "./x.ts";
 export * from "./venues.ts";
+export * from "./market-profile.ts";
 export * from "./asset-kind.ts";
 export * from "./token-amount.ts";
 export * from "./chains.ts";

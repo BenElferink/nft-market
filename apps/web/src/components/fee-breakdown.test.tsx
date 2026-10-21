@@ -15,9 +15,35 @@ import {
   updatePriceIntent,
 } from "@aggro/tx";
 import { BULK_TX_SERVICE_FEE, TX_SERVICE_FEE } from "@aggro/types";
-import type { Listing, Offer } from "@aggro/types";
+import type { Listing, Offer, TxIntent } from "@aggro/types";
 
 afterEach(cleanup);
+
+it("deducts actual source ADA rather than a normalized refund from foreign buy funding", () => {
+  const terms = { payouts: [], sellerLovelace: "50000000", royaltyLovelace: "0", venueFeeLovelace: "1000000", depositLovelace: "1000000", escrowLovelace: "800000", nftDepositLovelace: "2000000" };
+  const listing: Listing = { ...aggro, venue: "jpg-v3", marketTerms: terms };
+  const intent: TxIntent = { kind: "buy", venue: "jpg-v3", description: "Buy", aggroService: true, notes: [], build: { action: "buy", listings: [listing] }, payouts: [
+    { address: "seller", lovelace: "50000000", label: "Seller" },
+    { address: "fee", lovelace: "1000000", label: "Venue fee" },
+    { address: "seller", lovelace: "1000000", label: "Source escrow returned to owner" },
+    { address: "buyer", lovelace: "2000000", label: "ADA with your NFT" },
+    { address: "aggro", lovelace: "5000000", label: "Aggro service fee" },
+  ] };
+  expect(breakdownLines(intent).total).toBe(58_200_000n);
+});
+
+it("keeps foreign offer escrow out of the accepting wallet's additional funding", () => {
+  const offer: Offer = { id: "external", venue: "jamonbread", utxo: { txHash: "cc", index: 0 }, kind: "collection", policyId: "aa".repeat(28), offeror: "offeror", amountLovelace: "100000000", marketTerms: { payouts: [], sellerLovelace: "97500000", royaltyLovelace: "0", venueFeeLovelace: "2500000", depositLovelace: "2000000", escrowLovelace: "102000000", nftDepositLovelace: "3000000" } };
+  const intent: TxIntent = { kind: "accept-offer", venue: offer.venue, description: "Accept", aggroService: false, notes: [], build: { action: "accept-offer", offer }, payouts: [
+    { address: "seller", label: "Seller", lovelace: "97500000", side: "credit" },
+    { address: "treasury", label: "Venue fee", lovelace: "2500000", side: "info" },
+    { address: "offeror", label: "ADA with the offeror's NFT", lovelace: "3000000", side: "info" },
+    { address: "", label: "Additional output funding", lovelace: "1000000" },
+  ] };
+  const result = breakdownLines(intent, "200000");
+  expect(result.total).toBe(1_200_000n);
+  expect(result.received).toBe(97_500_000n);
+});
 
 const aggro: Listing = {
   id: "a",
@@ -265,7 +291,7 @@ describe("breakdown conservation", () => {
     const update = breakdownLines(updatePriceIntent(aggro, "88000000"));
     expect(update.rows[0]).toEqual({ label: "New ask", value: "₳88", side: "info" });
     expect(update.total).toBe(TX_SERVICE_FEE);
-    expect(() => migrateIntent({ ...aggro, venue: "cnftio" })).toThrow(/not available/);
+    expect(() => migrateIntent({ ...aggro, venue: "cnftio" })).toThrow(/awaiting verification/);
   });
 
   it("does not show contract notes in the checkout breakdown", () => {

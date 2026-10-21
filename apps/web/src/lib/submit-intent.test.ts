@@ -1,8 +1,8 @@
-import { SERVICE_ADDRESS, type TxIntent } from "@aggro/types";
+import { SERVICE_ADDRESS, type Listing, type TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIError, type Validation } from "@aggro/api";
 import { pendingTransaction, type RecoveryLookup } from "./pending-transaction";
-import { evaluateSubmit } from "./submit-intent";
+import { evaluateSubmit, sameIntentAction } from "./submit-intent";
 
 afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
@@ -257,4 +257,30 @@ it("matches pending actions across requotes while distinguishing different build
  const requoted={...base,payouts:[{label:"Aggro service fee",lovelace:"4000000"}],feeQuote:{id:"new"}} as TxIntent;
  expect(sameIntentAction(base,requoted)).toBe(true);
  expect(sameIntentAction(base,{...requoted,build:{action:"list",items:[{unit:"bb",priceLovelace:"10000000"}]}})).toBe(false);
+});
+
+it("matches prepared foreign orders by outref while keeping selected offer NFTs distinct", () => {
+  const listing: Listing = { id: "ask", venue: "jpg-v3", chain: "cardano", marketProfile: "jpg-v3-ask", marketAddress: "script", utxo: { txHash: "bb".repeat(32), index: 1 }, asset: { policyId: "aa".repeat(28), assetName: "01", unit: "aa".repeat(28) + "01" }, name: "NFT", image: "", priceLovelace: "50000000", seller: "seller", collectionPolicyId: "aa".repeat(28) };
+  const base: TxIntent = { ...intent, venue: "jpg-v3", build: { action: "buy", listings: [listing] } };
+  const prepared: TxIntent = { ...base, build: { action: "buy", listings: [{ ...listing, priceLovelace: "51000000", marketTerms: { payouts: [], sellerLovelace: "50000000", royaltyLovelace: "0", venueFeeLovelace: "1000000", depositLovelace: "2000000", escrowLovelace: "2000000", nftDepositLovelace: "2000000" } }] } };
+  expect(sameIntentAction(base, prepared)).toBe(true);
+  expect(sameIntentAction(base, { ...prepared, build: { action: "buy", listings: [{ ...listing, utxo: { ...listing.utxo, index: 2 } }] } })).toBe(false);
+  const offer = { id: "offer", venue: "jpg-v2" as const, kind: "collection" as const, utxo: listing.utxo, policyId: listing.collectionPolicyId, offeror: "offeror", amountLovelace: "50000000" };
+  const accept: TxIntent = { ...intent, kind: "accept-offer", venue: "jpg-v2", aggroService: false, build: { action: "accept-offer", offer, assetUnit: listing.asset.unit } };
+  expect(sameIntentAction(accept, { ...accept, build: { action: "accept-offer", offer, assetUnit: offer.policyId + "02" } })).toBe(false);
+});
+
+it("checks merged venue financial components before opening wallet signing", async () => {
+  const f = submitFixture();
+  const terms = { payouts: [{ address: "treasury", label: "Venue fee and royalties", lovelace: "3500000" }], sellerLovelace: "96500000", royaltyLovelace: "1000000", venueFeeLovelace: "2500000", depositLovelace: "2000000", escrowLovelace: "102000000", nftDepositLovelace: "2000000" };
+  const offer = { id: "offer", venue: "jamonbread" as const, kind: "collection" as const, utxo: { txHash: "aa".repeat(32), index: 0 }, policyId: "aa".repeat(28), amountLovelace: "100000000", offeror: "other", marketTerms: terms };
+  const reviewed: TxIntent = { ...intent, kind: "accept-offer", venue: "jamonbread", aggroService: false, build: { action: "accept-offer", offer }, payouts: [{ address: "treasury", label: "Venue fee and royalties", lovelace: "3500000", side: "info" }] };
+  f.validateUnsigned.mockResolvedValue({ ...validValidation(), confirmation: { ...validValidation().confirmation, sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: terms.venueFeeLovelace, nftDepositLovelace: terms.nftDepositLovelace, escrowContributionLovelace: terms.escrowLovelace } });
+  expect((await evaluateSubmit({ ...f.opts, intent: reviewed })).status).toBe("pending");
+  expect(f.signTx).toHaveBeenCalledTimes(1);
+  sessionStorage.clear();
+  f.signTx.mockClear();
+  f.validateUnsigned.mockResolvedValue({ ...validValidation(), confirmation: { ...validValidation().confirmation, sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: "2500001", nftDepositLovelace: terms.nftDepositLovelace, escrowContributionLovelace: terms.escrowLovelace } });
+  expect(await evaluateSubmit({ ...f.opts, intent: reviewed })).toMatchObject({ status: "error", message: expect.stringMatching(/confirmation amounts changed/i) });
+  expect(f.signTx).not.toHaveBeenCalled();
 });

@@ -2,7 +2,7 @@ import { Address, Assets, Data, InlineDatum, KeyHash, Transaction, TransactionBo
 import { describe, expect, it, vi } from "vitest";
 import { SERVICE_ADDRESS } from "@aggro/types";
 import type { Listing } from "@aggro/types";
-import { buildUnsignedTx, type BuildWallet } from "./build-tx.ts";
+import { buildUnsignedTx, finishTransaction, type BuildWallet } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
 import { buyIntent, updatePriceIntent, offerIntent, acceptOfferIntent, listIntent, unlistIntent } from "./intents.ts";
 import { aggroScripts, addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
@@ -67,6 +67,11 @@ function tagged(tx: Transaction.Transaction, role: number) {
 }
 
 describe("finished market transaction settlement", () => {
+  it("requires fee authorization for a zero-fee Aggro discount while allowing explicit service-free foreign policy", async () => {
+    const f = fixture();
+    await expect(finishTransaction(f.client, f.client.newTx(), { ...wallet, expectedServiceLovelace: 0n, operationServiceRequired: true }, [f.cash])).rejects.toThrow(/authorization key/);
+    await expect(finishTransaction(f.client, f.client.newTx(), { ...wallet, expectedServiceLovelace: 0n, operationServiceRequired: false }, [f.cash])).resolves.toMatchObject({ cbor: expect.any(String) });
+  });
   it("decodes a 500bps buy: seller receives 95 ADA plus its 2 ADA deposit, royalty receives 5 ADA at the stored base address", async () => {
     const f = fixture();
     const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: buyIntent([row], { bps: 500n, address: owner }) });

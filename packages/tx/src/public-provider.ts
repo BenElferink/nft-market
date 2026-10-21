@@ -7,6 +7,7 @@ import type { Provider, ProviderEffect, ProtocolParameters } from "@evolution-sd
 import { makeTxBuilder, type ReadOnlyTransactionBuilder } from "@evolution-sdk/evolution/sdk/builders/TransactionBuilder";
 import type { NetworkId } from "./network.ts";
 import { hexToBytes } from "./hex.ts";
+import { authenticateDatum, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
 
 export type PublicAPI = ReturnType<typeof createAPIClient>;
 
@@ -49,7 +50,7 @@ export function makePublicProvider(api: PublicAPI): Provider {
       return (await api.utxos({ body: { refs: inputs.map(input => ({ txHash: TransactionHash.toHex(input.transactionId), index: Number(input.index) })) } })).map(decodeUTxO);
     },
     async getDelegation() { throw new Error("Delegation is outside marketplace transaction construction."); },
-    async getDatum(hash) { return Data.fromCBORHex((await api.datum({ path: { hash: DatumHash.toHex(hash) } })).cbor); },
+    async getDatum(hash) { const expected = DatumHash.toHex(hash); return authenticateDatum((await api.datum({ path: { hash: expected } })).cbor, expected).data; },
     async awaitTx(hash, interval = 3000, timeout = 120000) {
       const deadline = Date.now() + Math.min(Math.max(timeout, 0), 300000);
       do {
@@ -63,7 +64,15 @@ export function makePublicProvider(api: PublicAPI): Provider {
     async submitTx() { throw new Error("Submit unsigned CBOR and key witnesses through validated marketplace submission."); },
     async evaluateTx(tx, additional) {
       if (additional?.length) throw new Error("Synthetic UTxOs are forbidden on the public API.");
-      return (await api.evaluate({ body: { cbor: Transaction.toCBORHex(tx) } })).map(row => ({
+      // Evolution 0.5.13 has no hash-datum witness resolution. Resolve actual
+      // chain inputs here; never replace the spent output with an inline datum.
+      const rows = tx.body.inputs.length && tx.witnessSet.redeemers?.size ? await api.utxos({ body: { refs: tx.body.inputs.map(input => ({ txHash: TransactionHash.toHex(input.transactionId), index: Number(input.index) })) } }) : [];
+      const datums = await Promise.all(rows.filter(row => row.datumType === "hash" && Address.fromBech32(row.address).paymentCredential._tag === "ScriptHash" && tx.body.inputs.some(input => TransactionHash.toHex(input.transactionId) === row.txHash && input.index === BigInt(row.index))).map(async row => {
+        if (!row.datumHash) throw new Error("Chain hash-datum output is missing its datum hash.");
+        return authenticateDatum((await api.datum({ path: { hash: row.datumHash } })).cbor, row.datumHash);
+      }));
+      const evaluated = datums.length ? withDatumWitnesses(tx, datums, await promises.getProtocolParameters()) : tx;
+      return (await api.evaluate({ body: { cbor: serializeDatumTransaction(evaluated) } })).map(row => ({
         redeemer_tag: row.tag as Redeemer.RedeemerTag, redeemer_index: row.index,
         ex_units: new Redeemer.ExUnits({ mem: BigInt(row.memory), steps: BigInt(row.cpu) }),
       }));
@@ -76,7 +85,7 @@ export function makePublicProvider(api: PublicAPI): Provider {
   return { ...promises, effect };
 }
 
-export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]>; getUtxosForAddresses?: (addresses: string[]) => Promise<UTxO.UTxO[]>; getCurrentTime?: () => Promise<bigint> };
+export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]>; datumByHash?: (hash: string) => ReturnType<PublicAPI["datum"]>; getUtxosForAddresses?: (addresses: string[]) => Promise<UTxO.UTxO[]>; getCurrentTime?: () => Promise<bigint> };
 export function makePublicChainClient(api: PublicAPI, network: NetworkId): PublicChainClient {
   const provider = makePublicProvider(api);
   const chain = network === "mainnet" ? mainnet : network === "preprod" ? preprod : preview;
@@ -88,5 +97,5 @@ export function makePublicChainClient(api: PublicAPI, network: NetworkId): Publi
       if (Time.unixTimeToSlot(time,chain.slotConfig)!==slot || block>slot+30n || slot-block>900n) throw new Error("Chain clock and provider tip disagree.");
       return time;
     },
-    getUtxosForAddresses: async addresses => (await api.utxos({ body: { addresses } })).map(decodeUTxO), newTx: () => makeTxBuilder({ provider, chain }), scriptByHash: hash => api.script({ path: { hash } }) };
+    getUtxosForAddresses: async addresses => (await api.utxos({ body: { addresses } })).map(decodeUTxO), newTx: () => makeTxBuilder({ provider, chain }), scriptByHash: hash => api.script({ path: { hash } }), datumByHash: hash => api.datum({ path: { hash } }) };
 }

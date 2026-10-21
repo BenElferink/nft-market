@@ -135,7 +135,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		return store.Document{"ok": true}, nil
 	}))
-	for path, fn := range map[string]operation{"/loyalty/challenge": s.loyaltyChallenge, "/loyalty/verify": s.loyaltyVerify, "/loyalty/summary": s.loyaltySummary, "/loyalty/quote": s.loyaltyQuote, "/loyalty/holder/challenge": s.holderChallenge, "/loyalty/holder/verify": s.holderVerify, "/transactions/validate": s.validateTransaction, "/transactions/submit": s.submitTransaction, "/registry/validate": s.validateRegistry, "/registry/submit": s.submitRegistry} {
+	for path, fn := range map[string]operation{"/loyalty/challenge": s.loyaltyChallenge, "/loyalty/verify": s.loyaltyVerify, "/loyalty/summary": s.loyaltySummary, "/loyalty/quote": s.loyaltyQuote, "/loyalty/holder/challenge": s.holderChallenge, "/loyalty/holder/verify": s.holderVerify, "/transactions/prepare": s.prepareTransaction, "/transactions/validate": s.validateTransaction, "/transactions/submit": s.submitTransaction, "/registry/validate": s.validateRegistry, "/registry/submit": s.submitRegistry} {
 		mux.HandleFunc("POST "+path, s.wrap(fn))
 	}
 	return mux

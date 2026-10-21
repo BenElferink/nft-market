@@ -123,7 +123,7 @@ describe("intents", () => {
   });
 
   it("refuses a foreign buy without a verified script-hash spending profile", () => {
-    expect(() => buyIntent([listing({ venue: "cnftio" })], 0n, "")).toThrow(/not available/);
+    expect(() => buyIntent([listing({ venue: "cnftio" })], 0n, "")).toThrow(/verified contract profile/);
   });
 
   it("gives the seller the full listing minus royalties and adds 5 ADA for the buyer", () => {

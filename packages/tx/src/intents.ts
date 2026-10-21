@@ -15,6 +15,9 @@ import {
   venueActionUnavailable,
   venueCan,
   type VenueAction,
+  marketOrderCan,
+  marketComposition,
+  type MarketAction,
 } from "@aggro/types";
 import {
   aggroServiceFee,
@@ -34,6 +37,41 @@ function requireVenue(venue: Venue, action: VenueAction): void {
   if (!venueCan(venue, action)) {
     throw new Error(venueActionUnavailable(venue, action));
   }
+}
+
+function requireMarketOrder(order: Listing | Offer, action: MarketAction): void {
+  if (order.venue === "aggro" && action === "migrate") throw new Error(venueActionUnavailable("aggro", "migrate"));
+  if (!marketOrderCan(order, action)) throw new Error("This contract action is awaiting verification.");
+}
+
+export function intentHasForeignOrders(intent: TxIntent): boolean {
+  const spec = intent.build;
+  if (!spec) return false;
+  if (spec.action === "buy" || spec.action === "unlist") return spec.listings.some(listing => listing.venue !== "aggro");
+  if (spec.action === "migrate") return spec.listing.venue !== "aggro";
+  if (spec.action === "accept-offer" || spec.action === "reject-offer") return spec.offer.venue !== "aggro" || Boolean(spec.listing && spec.listing.venue !== "aggro");
+  return spec.action === "cancel-offer" && spec.offer.venue !== "aggro";
+}
+
+/** Source escrow independently bound by the live preparation and body validator. */
+export function escrowContribution(intent: TxIntent): bigint {
+  const spec = intent.build;
+  if (spec?.action === "buy") return spec.listings.reduce((sum, listing) => sum + (listing.venue !== "aggro" && listing.marketTerms ? BigInt(listing.marketTerms.escrowLovelace) : 0n), 0n);
+  if (spec?.action === "accept-offer" && spec.offer.venue !== "aggro") return BigInt(spec.offer.marketTerms?.escrowLovelace ?? "0");
+  if (spec?.action === "migrate") return BigInt(spec.listing.marketTerms?.escrowLovelace ?? "0");
+  return 0n;
+}
+
+/** Financial components need not correspond one-to-one to ledger outputs. */
+export function intentSettlementAmounts(intent: TxIntent): { seller: bigint; royalty: bigint; venueFee: bigint; nftDeposit: bigint } {
+  const shown = (label: string) => intent.payouts.reduce((sum, row) => sum + (row.label === label ? BigInt(row.lovelace) : 0n), 0n);
+  const spec = intent.build;
+  const foreignTerms = spec?.action === "buy" ? spec.listings.filter(listing => listing.venue !== "aggro").map(listing => listing.marketTerms) : spec?.action === "accept-offer" && spec.offer.venue !== "aggro" ? [spec.offer.marketTerms] : [];
+  if (foreignTerms.length) {
+    if (foreignTerms.some(terms => !terms)) throw new Error("Refresh this order to review its live settlement.");
+    return foreignTerms.reduce((sum, terms) => ({ seller: sum.seller + BigInt(terms!.sellerLovelace), royalty: sum.royalty + BigInt(terms!.royaltyLovelace), venueFee: sum.venueFee + BigInt(terms!.venueFeeLovelace), nftDeposit: sum.nftDeposit + BigInt(terms!.nftDepositLovelace) }), { seller: 0n, royalty: 0n, venueFee: 0n, nftDeposit: 0n });
+  }
+  return { seller: shown("Seller") + shown("Sellers"), royalty: shown("Collection royalties") + shown("Collections royalties"), venueFee: shown("Venue fee"), nftDeposit: shown(intent.kind === "accept-offer" ? "ADA with the offeror's NFT" : "ADA with your NFT") };
 }
 
 function requireNotBurned(quantity: string | undefined, action: "buy" | "offer" | "list" | "migrate" | "updatePrice"): void {
@@ -179,8 +217,10 @@ export function listIntent(
 
 export function unlistIntent(listings: Listing[]): TxIntent {
   needItems(listings.length, "unlist");
+  const composition = marketComposition(listings, "unlist");
+  if (!composition.compatible) throw new Error(composition.reason);
   for (const listing of listings) {
-    requireVenue(listing.venue, "unlist");
+    requireMarketOrder(listing, "unlist");
   }
   const foreign = listings.filter((l) => l.venue !== "aggro");
   const aggro = listings.some((l) => l.venue === "aggro");
@@ -263,17 +303,21 @@ export function buyIntent(
         : royaltyBpsOrRoyalty;
   const payouts: TxIntent["payouts"] = [];
   const notes: string[] = [];
+  const composition = marketComposition(listings, "buy");
+  if (!composition.compatible) throw new Error(composition.reason);
 
   for (const listing of listings) {
-    requireVenue(listing.venue, "buy");
+    requireMarketOrder(listing, "buy");
     requireNotBurned(listing.asset.quantity, "buy");
     const price = BigInt(listing.priceLovelace);
+    if (listing.venue !== "aggro") {
+      payouts.push(...(listing.marketTerms?.payouts ?? []));
+      notes.push(`Payments follow the existing ${VENUE_LABEL[listing.venue]} order. Its locked ADA contributes to these outputs.`);
+      continue;
+    }
     const { bps, address } = resolveRoyalty(listing, royalty);
     const split = listing.venue === "aggro" ? { bps, address } : { bps: 0n, address: "" };
     payouts.push(...saleSplit(price, listing.seller, split));
-    if (listing.venue !== "aggro") {
-      notes.push(`Buy on the ${VENUE_LABEL[listing.venue]} third-party contract: their payouts only`);
-    }
     if (assetKindFromQuantity(listing.asset.quantity) === "token") {
       notes.push("Buy transfers the full token quantity in this UTxO");
     }
@@ -346,8 +390,8 @@ export function offerIntent(
     throw new Error("offer requires a policy");
   }
   if (target.kind === "asset") {
-    if (!target.assetName) {
-      throw new Error("asset offer requires an asset name");
+    if (!/^(?:[a-f0-9]{2}){0,32}$/.test(target.assetName)) {
+      throw new Error("asset offer requires a valid asset name");
     }
     if (sameAddr(parties?.offeror, parties?.ownerAddress)) {
       throw new Error("asset owner cannot place an offer");
@@ -386,6 +430,7 @@ export function offerIntent(
 }
 
 export function cancelOfferIntent(offer: Offer): TxIntent {
+  requireMarketOrder(offer, "cancelOffer");
   const amount = BigInt(offer.amountLovelace);
   return {
     kind: "cancel-offer",
@@ -406,6 +451,7 @@ export function rejectOfferIntent(
   offer: Offer,
   opts?: { listing?: Listing },
 ): TxIntent {
+  if (offer.venue !== "aggro") throw new Error("This venue does not support rejecting offers.");
   if (offer.kind === "collection") {
     throw new Error("collection offers can be accepted or canceled, not rejected");
   }
@@ -435,6 +481,8 @@ export function acceptOfferIntent(
   offer: Offer,
   opts?: { sellerAddress?: string; royalty?: SaleRoyalty; listing?: Listing; assetUnit?: string },
 ): TxIntent {
+  requireMarketOrder(offer, "acceptOffer");
+  if (offer.venue !== "aggro" && opts?.listing) throw new Error("Unlist this NFT first, then accept the existing offer from your wallet.");
   const amount = BigInt(offer.amountLovelace);
   if (amount <= 0n) {
     throw new Error("offer amount must be positive");
@@ -452,7 +500,7 @@ export function acceptOfferIntent(
         : "Accept collection offer",
     aggroService: offer.venue === "aggro",
     payouts: [
-      ...saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }),
+      ...(offer.venue === "aggro" ? saleSplit(amount, seller, royalty, { seller: "credit", royalty: "info" }) : (offer.marketTerms?.payouts ?? []).map(payout => ({ ...payout, side: payout.label === "Seller" ? "credit" as const : "info" as const }))),
       ...(offer.venue === "aggro" ? [pay(offer.offeror, 2_000_000n, "ADA with the offeror's NFT", "debit")] : []),
       ...(offer.venue === "aggro" ? [servicePay()] : []),
     ],
@@ -465,7 +513,7 @@ export function acceptOfferIntent(
 }
 
 export function migrateIntent(listing: Listing): TxIntent {
-  requireVenue(listing.venue, "migrate");
+  requireMarketOrder(listing, "migrate");
   requireNotBurned(listing.asset.quantity, "migrate");
   return {
     kind: "migrate",

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { loadAssetPage } from "@/lib/catalog-loaders";
 import { buyIntent, collectionRoyalty, migrateIntent, unlistIntent, formatAda } from "@aggro/tx";
-import { assetPath, collectionPath, isCatalogNft, SITE_DESCRIPTION, venueCan } from "@aggro/types";
+import { assetPath, collectionPath, isCatalogNft, SITE_DESCRIPTION, marketOrderCan } from "@aggro/types";
 import { AssetOffers } from "@/components/asset-offers";
 import { AssetMarketControls } from "@/components/asset-market-controls";
 import { AssetOwner } from "@/components/asset-owner";
@@ -55,12 +55,12 @@ export default async function AssetPage({
   );
   const royalty = collectionRoyalty(listing, catalog.collections);
   const buy =
-    listed && venueCan(listing.venue, "buy")
+    listed && marketOrderCan(listing, "buy")
       ? buyIntent([listing], royalty.bps, royalty.address)
       : undefined;
-  const unlist = listed && venueCan(listing.venue, "unlist") ? unlistIntent([listing]) : undefined;
+  const unlist = listed && marketOrderCan(listing, "unlist") ? unlistIntent([listing]) : undefined;
   const migrateTx =
-    listed && venueCan(listing.venue, "migrate") ? migrateIntent(listing) : undefined;
+    listed && marketOrderCan(listing, "migrate") ? migrateIntent(listing) : undefined;
 
   const owner = assetOwnerAddress(listing);
 

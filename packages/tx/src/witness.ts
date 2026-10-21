@@ -6,6 +6,7 @@ import {
   TransactionWitnessSet,
   VKey,
 } from "@evolution-sdk/evolution";
+import { walletWitnessFormat } from "./datum-witness.ts";
 
 function validateWitnesses(tx: Transaction.Transaction): void {
   if (tx.isValid !== true) throw new Error("Collateral-only transactions are not supported.");
@@ -59,7 +60,11 @@ export function assembleSignedCbor(unsignedCbor: string, witnessCbor: string): {
     auxiliaryData: tx.auxiliaryData,
   });
   validateWitnesses(signed);
-  return { cbor: Transaction.toCBORHex(signed), hash: TransactionHash.toHex(TransactionBody.toHash(tx.body)) };
+  // Preserve the exact datum/redeemer encodings evaluated before CIP-30
+  // signing. A new domain object alone loses the transaction's format cache.
+  const format = walletWitnessFormat(unsignedCbor);
+  const cbor = Transaction.toCBORHexWithFormat(signed, format);
+  return { cbor, hash: TransactionHash.toHex(TransactionBody.toHash(tx.body)) };
 }
 
 export function signedTxFromCbor(cbor: string): { tx: Transaction.Transaction; hash: string } {

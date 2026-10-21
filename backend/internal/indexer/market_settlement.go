@@ -7,7 +7,6 @@ import (
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/provider"
-	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
 // Only confirmed branch and settlement evidence may populate sales/volume.
@@ -38,7 +37,17 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 		}
 	}
 	if venue != "aggro" {
-		return e.externalSaleEvidence(m, venue, u, branch, len(fields), produced), nil
+		outputs := append([]provider.Match(nil), produced...)
+		for i, row := range outputs {
+			if row.DatumType != "inline" || row.Datum != nil || row.DatumHash == "" || (row.Address != cardano.JPGMarketplaceAddress && !cardano.JabTreasuryAddressIsValid(row.Address)) {
+				continue
+			}
+			outputs[i].Datum, err = e.historyDatum(ctx, row.DatumHash)
+			if err != nil {
+				return none, err
+			}
+		}
+		return e.externalSaleEvidence(m, venue, u, branch, fields, outputs), nil
 	}
 	release := e.Provider.Config.Public.Release
 	if release == nil || release.Network != e.Provider.Config.Public.Network {
@@ -184,52 +193,126 @@ func coins(u cardano.UTxO) *big.Int {
 	return n
 }
 
-func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input cardano.UTxO, branch uint64, fieldCount int, produced []provider.Match) SpendEvidence {
+// Foreign settlement recognition is keyed by exact script ABI. Venue names and
+// generic redeemer numbers are insufficient evidence of a purchase.
+func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input cardano.UTxO, branch uint64, fields []any, produced []provider.Match) SpendEvidence {
+	none := SpendEvidence{}
 	if m.Address == cardano.LegacyJPGAddress {
 		if venue != "jpg-v2" {
-			return SpendEvidence{}
+			return none
 		}
-		return e.legacyJPGSaleEvidence(m, input, branch, fieldCount, produced)
+		return e.legacyJPGSaleEvidence(m, input, branch, len(fields), produced)
 	}
-	// These pinned venue interfaces distinguish InstantBuy (Constr 1)
-	// from Cancel (Constr 0). Shared/unknown redeemers remain unverified.
-	supported := map[string]bool{"flipr": true, "jpg-v2": true, "jpg-v3": true, "wayup": true, "crashr": true, "jamonbread": true, "genesishouse": true, "tokenriot": true}
-	if !supported[venue] || branch != 1 || fieldCount != 0 {
-		return SpendEvidence{}
+	if m.Spent == nil || !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
+		return none
 	}
-	pinned := false
-	for _, v := range e.Venues {
-		if v.Venue == venue && v.Address == m.Address {
-			pinned = true
-		}
+	order, err := cardano.DecodeForeignOrder(input, e.Provider.Config.Public.Network)
+	if err != nil || order.Profile.Venue != venue {
+		return none
 	}
-	if !pinned {
-		return SpendEvidence{}
+	outputMap, validOutputs := externalOutputMap(m, produced)
+	if !validOutputs {
+		return none
 	}
-	listing, _, err := cardano.DecodeMarket(venue, input, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
-	if err != nil || listing == nil {
-		return SpendEvidence{}
+	if order.Kind != "ask" {
+		return e.foreignOfferEvidence(order, input, branch, fields, outputMap)
 	}
-	unit := listingUnit(listing)
-	price, ok := new(big.Int).SetString(store.String(listing, "priceLovelace"), 10)
-	if !ok || price.Sign() <= 0 {
-		return SpendEvidence{}
-	}
-	paid := new(big.Int)
+	unit := order.Policy + order.Name
+	outputs := map[uint32]cardano.UTxO{}
 	moved := false
 	for _, row := range produced {
 		out := row.UTxO()
-		if SameWallet(out.Address, store.String(listing, "seller")) {
-			paid.Add(paid, coins(out))
+		if out.Ref.TxHash != m.Spent.TxHash {
+			return none
 		}
-		if out.Quantity(unit).Cmp(input.Quantity(unit)) == 0 && input.Quantity(unit).Sign() > 0 && !SameWallet(out.Address, store.String(listing, "seller")) {
-			if _, err := cardano.Address(out.Address, e.Provider.Config.Public.Network, true); err == nil {
-				moved = true
+		if _, exists := outputs[out.Ref.Index]; exists {
+			return none
+		}
+		outputs[out.Ref.Index] = out
+		if out.Quantity(unit).Sign() > 0 {
+			if moved || out.Quantity(unit).Cmp(input.Quantity(unit)) != 0 || SameWallet(out.Address, order.Seller) {
+				return none
 			}
+			if _, err := cardano.Address(out.Address, e.Provider.Config.Public.Network, true); err != nil {
+				return none
+			}
+			moved = true
 		}
 	}
-	if !moved || paid.Cmp(price) < 0 {
-		return SpendEvidence{}
+	if !moved {
+		return none
+	}
+	switch order.Profile.ABI {
+	case "jpg-v3-ask":
+		if branch != 0 || len(fields) != 1 {
+			return none
+		}
+		offset, ok := fields[0].(uint64)
+		if !ok || offset > 80 {
+			return none
+		}
+		tag, err := cardano.JPGV3PaymentTag(input.Ref)
+		if err != nil {
+			return none
+		}
+		for i, payout := range order.Payouts {
+			out, exists := outputs[uint32(offset)+uint32(i)]
+			if !exists || out.Address != payout.Address || coins(out).Cmp(payout.Lovelace) < 0 || len(out.Assets) != 0 {
+				return none
+			}
+			if i == 0 {
+				if out.DatumType != "inline" {
+					return none
+				}
+				datum, err := cardano.AuthenticatedDatum(out)
+				raw, ok := datum.([]byte)
+				if err != nil || !ok || hex.EncodeToString(raw) != hex.EncodeToString(tag) {
+					return none
+				}
+			} else if out.Datum != nil || out.DatumHash != "" {
+				return none
+			}
+		}
+	case "jab-v2-ib":
+		if branch != 0 || !foreignJabNewTreasuries(fields) || order.JabPlan == nil || !foreignJabProvisionsPaid(order.JabPlan, outputs) {
+			return none
+		}
+		sellerPaid := false
+		for _, out := range outputs {
+			if out.Address == order.Seller && len(out.Assets) == 0 && out.Datum == nil && out.DatumHash == "" && coins(out).Cmp(order.JabPlan.SellerLovelace) >= 0 {
+				sellerPaid = true
+			}
+		}
+		if !sellerPaid {
+			return none
+		}
+	case "jpg-v2-swap":
+		if branch != 1 || len(fields) != 0 {
+			return none
+		}
+		required := map[string]*big.Int{}
+		paid := map[string]*big.Int{}
+		for _, payout := range order.Payouts {
+			if required[payout.Address] == nil {
+				required[payout.Address] = new(big.Int)
+			}
+			required[payout.Address].Add(required[payout.Address], payout.Lovelace)
+		}
+		for _, out := range outputs {
+			if required[out.Address] != nil {
+				if paid[out.Address] == nil {
+					paid[out.Address] = new(big.Int)
+				}
+				paid[out.Address].Add(paid[out.Address], coins(out))
+			}
+		}
+		for address, minimum := range required {
+			if paid[address] == nil || paid[address].Cmp(minimum) < 0 {
+				return none
+			}
+		}
+	default:
+		return none
 	}
 	return SpendEvidence{Action: "buy", Unit: unit}
 }

@@ -25,20 +25,36 @@ type Asset struct {
 	Quantity string `json:"quantity,omitempty"`
 	Decimals *int   `json:"decimals,omitempty"`
 }
+type MarketTerms struct {
+	Escrow     string   `json:"escrowLovelace"`
+	NFTDeposit string   `json:"nftDepositLovelace"`
+	Payouts    []Payout `json:"payouts"`
+	Seller     string   `json:"sellerLovelace"`
+	Royalty    string   `json:"royaltyLovelace"`
+	VenueFee   string   `json:"venueFeeLovelace"`
+	Deposit    string   `json:"depositLovelace"`
+}
+type PrepareRequest struct {
+	Intent Intent `json:"intent"`
+	Wallet Wallet `json:"wallet"`
+}
 type Listing struct {
-	ID          string      `json:"id"`
-	Venue       string      `json:"venue"`
-	Chain       string      `json:"chain,omitempty"`
-	UTxO        cardano.Ref `json:"utxo"`
-	Asset       Asset       `json:"asset"`
-	Name        string      `json:"name"`
-	Image       string      `json:"image"`
-	Price       string      `json:"priceLovelace"`
-	Seller      string      `json:"seller"`
-	PolicyID    string      `json:"collectionPolicyId"`
-	ListedAt    string      `json:"listedAt,omitempty"`
-	Description string      `json:"description,omitempty"`
-	Files       []struct {
+	MarketProfile string       `json:"marketProfile,omitempty"`
+	MarketAddress string       `json:"marketAddress,omitempty"`
+	MarketTerms   *MarketTerms `json:"marketTerms,omitempty"`
+	ID            string       `json:"id"`
+	Venue         string       `json:"venue"`
+	Chain         string       `json:"chain,omitempty"`
+	UTxO          cardano.Ref  `json:"utxo"`
+	Asset         Asset        `json:"asset"`
+	Name          string       `json:"name"`
+	Image         string       `json:"image"`
+	Price         string       `json:"priceLovelace"`
+	Seller        string       `json:"seller"`
+	PolicyID      string       `json:"collectionPolicyId"`
+	ListedAt      string       `json:"listedAt,omitempty"`
+	Description   string       `json:"description,omitempty"`
+	Files         []struct {
 		Src  string `json:"src"`
 		Mime string `json:"mime,omitempty"`
 		Name string `json:"name,omitempty"`
@@ -49,15 +65,18 @@ type Listing struct {
 	} `json:"traits,omitempty"`
 }
 type Offer struct {
-	ID       string      `json:"id"`
-	Venue    string      `json:"venue"`
-	Chain    string      `json:"chain,omitempty"`
-	UTxO     cardano.Ref `json:"utxo"`
-	Kind     string      `json:"kind"`
-	PolicyID string      `json:"policyId"`
-	Name     string      `json:"assetName,omitempty"`
-	Amount   string      `json:"amountLovelace"`
-	Offeror  string      `json:"offeror"`
+	MarketProfile string       `json:"marketProfile,omitempty"`
+	MarketAddress string       `json:"marketAddress,omitempty"`
+	MarketTerms   *MarketTerms `json:"marketTerms,omitempty"`
+	ID            string       `json:"id"`
+	Venue         string       `json:"venue"`
+	Chain         string       `json:"chain,omitempty"`
+	UTxO          cardano.Ref  `json:"utxo"`
+	Kind          string       `json:"kind"`
+	PolicyID      string       `json:"policyId"`
+	Name          string       `json:"assetName,omitempty"`
+	Amount        string       `json:"amountLovelace"`
+	Offeror       string       `json:"offeror"`
 }
 type Item struct {
 	Unit     string `json:"unit"`
@@ -109,12 +128,14 @@ type Request struct {
 	Witnesses  string `json:"witnesses,omitempty"`
 }
 type Confirmation struct {
-	Service    string `json:"serviceLovelace"`
-	Seller     string `json:"sellerLovelace"`
-	Royalty    string `json:"royaltyLovelace"`
-	NFTDeposit string `json:"nftDepositLovelace"`
-	Ask        string `json:"askLovelace"`
-	Bid        string `json:"bidLovelace"`
+	VenueFee           string `json:"venueFeeLovelace,omitempty"`
+	EscrowContribution string `json:"escrowContributionLovelace,omitempty"`
+	Service            string `json:"serviceLovelace"`
+	Seller             string `json:"sellerLovelace"`
+	Royalty            string `json:"royaltyLovelace"`
+	NFTDeposit         string `json:"nftDepositLovelace"`
+	Ask                string `json:"askLovelace"`
+	Bid                string `json:"bidLovelace"`
 }
 type Validation struct {
 	BodyHash      string       `json:"bodyHash"`
@@ -156,11 +177,11 @@ func (e *PendingSubmissionError) Error() string {
 	return "signed transaction submission outcome is pending"
 }
 
-type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid *big.Int }
+type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid, VenueFee, EscrowContribution *big.Int }
 
 func newAmounts() amounts {
-	return amounts{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
+	return amounts{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
 }
 func (a amounts) confirmation() Confirmation {
-	return Confirmation{a.Service.String(), a.Seller.String(), a.Royalty.String(), a.NFTDeposit.String(), a.Ask.String(), a.Bid.String()}
+	return Confirmation{Service: a.Service.String(), Seller: a.Seller.String(), Royalty: a.Royalty.String(), NFTDeposit: a.NFTDeposit.String(), Ask: a.Ask.String(), Bid: a.Bid.String(), VenueFee: a.VenueFee.String(), EscrowContribution: a.EscrowContribution.String()}
 }

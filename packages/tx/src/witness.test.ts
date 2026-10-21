@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { KeyHash, PrivateKey, Transaction, TransactionBody, TransactionHash, TransactionWitnessSet, VKey } from "@evolution-sdk/evolution";
+import { Data, DatumHash, KeyHash, PlutusV2, PrivateKey, Redeemer, Redeemers, Transaction, TransactionBody, TransactionHash, TransactionWitnessSet, VKey } from "@evolution-sdk/evolution";
 import { assembleSignedCbor, signedTxFromCbor } from "./witness.ts";
+import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
+import protocolFixture from "../test-fixtures/mainnet-protocol-2026-10-14.json";
+import jpgDeployments from "../test-fixtures/jpg-deployments.json";
+import { historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
+import { hexToBytes } from "./hex.ts";
+import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 
 const key = PrivateKey.fromHex("11".repeat(32));
 const other = PrivateKey.fromHex("22".repeat(32));
@@ -51,5 +57,21 @@ describe("wallet witnesses", () => {
     expect(() => signedTxFromCbor(cbor(tx))).toThrow(/signature is required/);
     const again = assembleSignedCbor(signed.cbor, keys(tx));
     expect(signedTxFromCbor(again.cbor).tx.witnessSet.vkeyWitnesses).toHaveLength(1);
+  });
+  it.each(["default", "historical JPG v2"])("retains exact %s datum bytes and body encoding through wallet signature assembly", form => {
+    const data = new Data.Constr({ index: 0n, fields: [new Uint8Array(28), [1n, 2n], new Map<Data.Data, Data.Data>([[new Uint8Array(), new Data.Constr({ index: 0n, fields: [1n] })]])] });
+    const historical = jpgDeployments.profiles[0]!.historicalWitnesses[0]!.datum;
+    const raw = form === "default" ? Data.toCBORHex(data) : historicalJpgPreimage(historical).cbor;
+    const datum = authenticateDatum(raw, form === "default" ? DatumHash.toHex(Data.toDatumHash(data)) : historical.hash);
+    const initial = unsigned();
+    const tx = new Transaction.Transaction({ ...initial, witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ plutusV2Scripts: [new PlutusV2.PlutusV2({ bytes: new Uint8Array([0x41, 0]) })], redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ tag: "spend", index: 0n, data: 0n, exUnits: new Redeemer.ExUnits({ mem: 1n, steps: 1n }) })]) }) });
+    const protocol = { ...protocolFixture, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocolFixture.maxTxExMem), maxTxExSteps: BigInt(protocolFixture.maxTxExSteps), coinsPerUtxoByte: BigInt(protocolFixture.coinsPerUtxoByte) } satisfies ProtocolParameters;
+    const prepared = withDatumWitnesses(tx, [datum], protocol), unsignedCbor = serializeDatumTransaction(prepared);
+    expect(datumWitnessPreimages(unsignedCbor)).toEqual([raw]);
+    const signed = assembleSignedCbor(unsignedCbor, keys(prepared));
+    expect(datumWitnessPreimages(signed.cbor)).toEqual([raw]);
+    expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(unsignedCbor)));
+    expect(signed.hash).toBe(TransactionHash.toHex(TransactionBody.toHash(prepared.body)));
+    expect(signedTxFromCbor(signed.cbor).tx.body.scriptDataHash).toEqual(prepared.body.scriptDataHash);
   });
 });

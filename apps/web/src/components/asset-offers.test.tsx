@@ -8,10 +8,35 @@ import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import type { Listing, Offer } from "@aggro/types";
 import { VENUE_ADDRESSES } from "@aggro/types";
+import { publicAPI } from "@/lib/public-api";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("prepares a wallet-held NFT for an existing foreign asset offer without consuming a listing", async () => {
+  const external: Offer = { ...offer, venue: "jamonbread", marketProfile: "jab-offer", marketAddress: VENUE_ADDRESSES["jamonbread-offer"] };
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => ({ ...body.intent, payouts: [{ address: "addr_seller", label: "Seller", lovelace: "67500000", side: "credit" }] }));
+  const submit = vi.fn(async () => ({ status: "error" as const, message: "Wallet fixture stopped" }));
+  render(<ToastProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1} heldUnits={[listing.asset.unit]} submitIntent={submit}><AssetOffers listing={listing} offers={[external]} /></MockWalletSession></ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+  const build = prepare.mock.calls[0][0].body.intent.build;
+  expect(build).toMatchObject({ action: "accept-offer", assetUnit: listing.asset.unit, offer: external });
+  expect(build && "listing" in build ? build.listing : undefined).toBeUndefined();
+  await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("tx-confirm"));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ aggroService: false, build: expect.objectContaining({ assetUnit: listing.asset.unit }) })));
+});
+
+it("keeps foreign offer fills disabled while the matching NFT is still listed", () => {
+  const external: Offer = { ...offer, venue: "jamonbread", marketProfile: "jab-offer", marketAddress: VENUE_ADDRESSES["jamonbread-offer"] };
+  render(<ToastProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1} heldUnits={[]}><AssetOffers listing={listing} offers={[external]} /></MockWalletSession></ToastProvider>);
+  expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
 });
 
 const listing: Listing = {

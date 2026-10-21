@@ -15,7 +15,7 @@ describe("listingAccess", () => {
   it("lets a guest offer on a JPG listing and buy an escrow listing", () => {
     const access = listingAccess({ listing });
     expect(access.canBuy).toBe(false);
-    expect(access.buyDisabledReason).toMatch(/not available/i);
+    expect(access.buyDisabledReason).toMatch(/unavailable/i);
     expect(access.canOffer).toBe(true);
     expect(access.showOffer).toBe(true);
     expect(access.offerDisabledReason).toBeUndefined();

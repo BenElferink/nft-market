@@ -5,8 +5,6 @@ import {
   InlineDatum,
   KeyHash,
   Mint,
-  PlutusV2,
-  PlutusV3,
   ScriptHash,
   Transaction,
   TransactionBody,
@@ -22,7 +20,7 @@ import type {
   TxIntent,
   Venue,
 } from "@aggro/types";
-import { SERVICE_ADDRESS, TX_SERVICE_FEE, NFT_OUTPUT_LOVELACE, VENUE_LABEL, BULK_TX_ASSET_CAP, venueCan } from "@aggro/types";
+import { SERVICE_ADDRESS, TX_SERVICE_FEE, NFT_OUTPUT_LOVELACE, VENUE_LABEL, BULK_TX_ASSET_CAP, venueCan, marketComposition } from "@aggro/types";
 import { aggroServiceFee, feeQuoteServiceFee, type FeeQuote, royaltyAmount, sellerProceeds } from "./fees.ts";
 import { type ChainClient } from "./evolution.ts";
 import { splitUnit } from "./hex.ts";
@@ -50,10 +48,17 @@ import {
 } from "./scripts.ts";
 import {
   listingFieldsFrom,
-  resolveVenueScript,
-  venueRedeemer,
+  resolveVenueOrder,
+  venueOrderOwner,
   type ListingFields,
+  type ResolvedVenueOrder,
+  type VenueScriptCache,
 } from "./venue-spend.ts";
+import { assertEvaluationBudgets, serializeDatumTransaction, transactionRedeemers, withDatumWitnesses, type AuthenticatedDatum } from "./datum-witness.ts";
+import { jpgRedeemer } from "./jpg-market.ts";
+import { jabRedeemer } from "./jab-market.ts";
+import { assertPreparedForeignTerms, planForeignJpgBuy, planForeignJpgOffer, planForeignJabBuy, planForeignJabOffer, normalizeForeignOutput, type ForeignOutput } from "./foreign-settlement.ts";
+import { intentSettlementAmounts } from "./intents.ts";
 
 export type BuildWallet = {
   changeAddress: string;
@@ -63,6 +68,9 @@ export type BuildWallet = {
   expectedServiceAddress?: string;
   /** Internal operation inputs; reset by buildUnsignedTx before construction. */
   operationWalletSpends?: Map<string, Set<string>>;
+  operationDatums?: AuthenticatedDatum[];
+  operationOutputCount?: number;
+  operationServiceRequired?: boolean;
   addresses?: string[];
   stakeAddress?: string | null;
 };
@@ -135,12 +143,9 @@ function assertShownAmount(label: string, onChain: bigint, shown: bigint) {
 
 function assertShownSplit(intent: TxIntent | undefined, seller: bigint, royalty: bigint) {
   if (!intent) return;
-  assertShownAmount(
-    "royalty",
-    royalty,
-    shownLovelace(intent, ["Collection royalties", "Collections royalties"]),
-  );
-  assertShownAmount("proceeds", seller, shownLovelace(intent, ["Seller", "Sellers"]));
+  const shown = intentSettlementAmounts(intent);
+  assertShownAmount("royalty", royalty, shown.royalty);
+  assertShownAmount("proceeds", seller, shown.seller);
 }
 
 function assertShownBuy(intent: TxIntent | undefined, seller: bigint, royalty: bigint, service: bigint) {
@@ -213,6 +218,32 @@ function sellerValue(utxo: UTxO.UTxO, policyId: string, assetName: string, lovel
 
 function utxoId(utxo: UTxO.UTxO): string {
   return `${TransactionHash.toHex(utxo.transactionId)}#${utxo.index}`;
+}
+
+function recordVenueDatum(wallet: BuildWallet, resolved: ResolvedVenueOrder): void {
+  if (resolved.datumWitness && !wallet.operationDatums?.some(item => item.hash === resolved.datumWitness!.hash)) (wallet.operationDatums ??= []).push(resolved.datumWitness);
+}
+
+function requireWalletOwner(wallet: BuildWallet, key: string): void {
+  if (![wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => paymentKeyHashHex(address) === key)) fail("This connected wallet does not control the live marketplace owner key.");
+}
+
+function foreignRedeemer(resolved: ResolvedVenueOrder, action: "buy" | "cancel", offset = 0): Data.Data {
+  const jpg = resolved.jpgDatum ?? resolved.jpg;
+  if (jpg) return action === "buy" ? jpgRedeemer.buy(jpg.abi, offset) : jpgRedeemer.cancel(jpg.abi);
+  if (resolved.jabAsk || resolved.jabOffer) return action === "buy" ? jabRedeemer.accept() : jabRedeemer.cancel();
+  fail("The live script has no verified action redeemer.");
+}
+
+function payForeignOutput(builder: ReturnType<QueryClient["newTx"]>, output: ForeignOutput) {
+  return builder.payToAddress({ address: addr(output.address), assets: output.assets, datum: output.datum === undefined ? undefined : inlineDatum(output.datum), autoMinUtxo: false });
+}
+
+function assertForeignOutputs(tx: Transaction.Transaction, expected: readonly { index: number; output: ForeignOutput }[]): void {
+  for (const { index, output } of expected) {
+    const actual = tx.body.outputs[index];
+    if (!actual || Address.toBech32(actual.address) !== output.address || actual.scriptRef || Assets.getUnits(actual.assets).length !== Assets.getUnits(output.assets).length || Assets.getUnits(output.assets).some(unit => Assets.getByUnit(actual.assets, unit) !== Assets.getByUnit(output.assets, unit)) || (output.datum === undefined ? actual.datumOption !== undefined : actual.datumOption?._tag !== "InlineDatum" || Data.toCBORHex(actual.datumOption.data) !== Data.toCBORHex(output.datum))) fail("Finished transaction changed a marketplace recipient, ordered payout, value, or datum.");
+  }
 }
 
 /** Track wallet inputs already collected by an operation, with assets sent to its outputs. */
@@ -356,7 +387,7 @@ export async function finishTransaction(
   const authorization = wallet.feeQuote?.feeAuthorizationKeyHash;
   const release = authorization ? contractRelease(wallet.feeQuote!.network as NetworkId) : undefined;
   if (authorization && (release?.serviceFeeVersion !== "holder-v1" || authorization !== release.feeAuthorizationKeyHash)) fail("Fee quote authorization key differs from the approved release.");
-  if (wallet.expectedServiceLovelace !== undefined && wallet.expectedServiceLovelace < 2_000_000n && !authorization) fail("Discounted fee needs the approved release authorization key.");
+  if (wallet.expectedServiceLovelace !== undefined && wallet.expectedServiceLovelace < 2_000_000n && wallet.operationServiceRequired !== false && !authorization) fail("Discounted fee needs the approved release authorization key.");
   // addSigner reserves a complete Ed25519 witness in the SDK's fee estimator.
   if (authorization) builder = builder.addSigner({ keyHash: KeyHash.fromHex(authorization) });
   const evidenceIds = new Set(evidence.map(item => `${item.outRef.txHash}#${item.outRef.index}`));
@@ -422,6 +453,28 @@ export async function finishTransaction(
     // below enforces the actual fee × protocol collateral percentage.
     tx = await complete(fallbackBuilder, boundedCollateralTarget());
   }
+  if (wallet.operationDatums?.length) {
+    const originalBytes = Transaction.toCBORBytes(tx).length;
+    tx = withDatumWitnesses(tx, wallet.operationDatums, protocol);
+    if (!Number.isSafeInteger(protocol.minFeeA) || protocol.minFeeA <= 0) fail("Protocol fee coefficient is unavailable.");
+    // The SDK fee estimator omits hash-datum witnesses. Reserve their exact
+    // extra bytes, plus the bounded CBOR width increase, from ordinary change.
+    const extraFee = BigInt(serializeDatumTransaction(tx).length / 2 - originalBytes + 128) * BigInt(protocol.minFeeA);
+    const outputs = [...tx.body.outputs];
+    let changeIndex = -1;
+    for (let index = outputs.length - 1; index >= (wallet.operationOutputCount ?? outputs.length); index--) {
+      const output = outputs[index]!;
+      if (Address.toBech32(output.address) === wallet.changeAddress && !output.datumOption && !output.scriptRef && Assets.lovelaceOf(output.assets) > extraFee) { changeIndex = index; break; }
+    }
+    if (changeIndex < 0) fail("Hash-datum witnesses need ordinary wallet change to fund their additional network fee.");
+    const change = outputs[changeIndex]!;
+    outputs[changeIndex] = new TxOut.TransactionOutput({ ...change, assets: Assets.merge(change.assets, Assets.fromLovelace(-extraFee)) });
+    tx = new Transaction.Transaction({ ...tx, body: new TransactionBody.TransactionBody({ ...tx.body, outputs, fee: tx.body.fee + extraFee }) });
+    tx = withDatumWitnesses(tx, wallet.operationDatums, protocol);
+    if (serializeDatumTransaction(tx).length / 2 + (tx.body.requiredSigners?.length ?? 0) * 112 > protocol.maxTxSize) fail("Authenticated datum witnesses exceed the protocol transaction size limit.");
+    const evaluated = await client.evaluateTx(tx);
+    assertEvaluationBudgets(tx, evaluated);
+  }
   if (payerKey && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === payerKey)) fail("Finished transaction is missing the quoted payer's required signer.");
   for (const item of evidence) {
     const matches = (input: { transactionId: TransactionHash.TransactionHash; index: bigint }) => TransactionHash.toHex(input.transactionId) === item.outRef.txHash && Number(input.index) === item.outRef.index;
@@ -433,6 +486,8 @@ export async function finishTransaction(
     }
   }
   if (authorization && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === authorization)) fail("Finished transaction is missing the fee authorization signer.");
+  const budgets = transactionRedeemers(tx);
+  if ((protocol.maxTxExMem !== undefined && budgets.reduce((sum, redeemer) => sum + redeemer.exUnits.mem, 0n) > protocol.maxTxExMem) || (protocol.maxTxExSteps !== undefined && budgets.reduce((sum, redeemer) => sum + redeemer.exUnits.steps, 0n) > protocol.maxTxExSteps)) fail("This marketplace batch exceeds the current protocol execution budget. Review a smaller separate transaction.");
   for (const output of tx.body.outputs) {
     if (output.address.networkId !== addr(wallet.changeAddress).networkId) fail("Transaction outputs and wallet belong to different networks.");
     const minimum = protocol.coinsPerUtxoByte * (160n + BigInt(TxOut.toCBORBytes(output).length));
@@ -455,7 +510,7 @@ export async function finishTransaction(
   }
   check?.(tx);
   return {
-    cbor: Transaction.toCBORHex(tx),
+    cbor: serializeDatumTransaction(tx),
     hash: TransactionHash.toHex(TransactionBody.toHash(tx.body)),
   };
 }
@@ -572,20 +627,29 @@ async function buildBuy(
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Buy needs 1–${BULK_TX_ASSET_CAP} listings.`);
   if (new Set(listings.map((listing) => `${listing.asset.policyId}${listing.asset.assetName}`)).size !== listings.length) fail("Each purchased unit must be unique. Split purchases of the same unit into separate transactions.");
   const exact: Array<{ datum: Data.Data; lovelace: bigint }> = [];
+  const foreignExact: Array<{ index: number; output: ForeignOutput }> = [];
+  const scriptCache: VenueScriptCache = new Map();
+  const entries: Array<{ listing: Listing; utxo: UTxO.UTxO; resolved?: ResolvedVenueOrder; fields: ListingFields }> = [];
+  for (const listing of listings) {
+    if (listing.venue === "aggro" && !venueCan("aggro", "buy")) fail("Aggro buying is unavailable.");
+    const utxo = await fetchUtxo(client, listing.utxo);
+    const resolved = listing.venue === "aggro" ? undefined : await resolveVenueOrder(client, utxo, listing, scripts.network, "buy", scriptCache);
+    entries.push({ listing, utxo, resolved, fields: listingFieldsFrom(utxo, listing, resolved) });
+  }
+  const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "buy");
+  if (!composition.compatible) fail(composition.reason);
+  const protocol = entries.some(entry => entry.resolved) ? await client.getProtocolParameters() : undefined;
+  let outputIndex = 0, venueFeePaid = 0n, nftDeposit = 0n;
   let builder = client.newTx();
   const buyerBech = wallet.changeAddress;
   const buyerVkh = paymentKeyHashHex(buyerBech);
   const buyerStake = stakeKeyHex(buyerBech);
   const buyer = payKey(buyerVkh, buyerStake, scripts.network);
   const seenRegistry = new Set<string>();
-  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
   let sellerPaid = 0n;
   let royaltyPaid = 0n;
   builder = builder.addSigner({ keyHash: KeyHash.fromHex(buyerVkh) });
-  for (const listing of listings) {
-    if (!venueCan(listing.venue, "buy")) fail("This venue has no verified mainnet spending profile.");
-    const utxo = await fetchUtxo(client, listing.utxo);
-    const fields = listingFieldsFrom(utxo, listing);
+  for (const { listing, utxo, resolved, fields } of entries) {
     const quantity = quantityOf(listing);
     if (fields.assetName !== listing.asset.assetName || fields.policyId !== listing.asset.policyId) {
       fail("The listing asset does not match the ask datum.");
@@ -640,31 +704,41 @@ async function buildBuy(
           datum: tagDatum(utxo, PayRole.Royalty),
         });
       }
+      outputIndex += royalty > 0n ? 3 : 2;
+      nftDeposit += NFT_OUTPUT_LOVELACE;
     } else {
-      const script = await resolveVenueScript(client, utxo, scriptCache, scripts.network);
-      builder = builder.attachScript({ script }).collectFrom({
-        inputs: [utxo],
-        redeemer: venueRedeemer(listing.venue, "buy"),
-        label: `buy ${listing.name}`,
-      });
-      builder = builder
-        .payToAddress({
-          address: buyer,
-          assets: nftAssets(fields.policyId, fields.assetName, quantity),
-          autoMinUtxo: true,
-        })
-        .payToAddress({
-          address: payKey(fields.sellerVkh, fields.stakeHex, scripts.network),
-          assets: Assets.fromLovelace(fields.price),
-        });
-      sellerPaid += fields.price;
+      if (!resolved || !protocol) fail("Missing authenticated marketplace settlement.");
+      const settlement = resolved.jpg ? planForeignJpgBuy(resolved, utxo, protocol, buyerBech) : planForeignJabBuy(resolved, utxo, protocol, buyerBech);
+      assertPreparedForeignTerms(listing, settlement);
+      recordVenueDatum(wallet, resolved);
+      builder = builder.attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "buy", outputIndex), label: `buy ${listing.name}` });
+      for (const output of settlement.outputs) {
+        foreignExact.push({ index: outputIndex++, output });
+        builder = payForeignOutput(builder, output);
+      }
+      const nftOutput = normalizeForeignOutput({ address: Address.toBech32(buyer), assets: nftAssets(fields.policyId, fields.assetName, quantity), label: "ADA with your NFT" }, protocol);
+      foreignExact.push({ index: outputIndex++, output: nftOutput });
+      builder = payForeignOutput(builder, nftOutput);
+      sellerPaid += settlement.seller;
+      royaltyPaid += settlement.royalty;
+      venueFeePaid += settlement.venueFee;
+      nftDeposit += Assets.lovelaceOf(nftOutput.assets);
     }
   }
-  builder = payService(builder, builderFee(wallet, listings.length), scripts.network);
+  const fee = builderFee(wallet, listings.length);
+  builder = payService(builder, fee, scripts.network);
+  wallet.operationOutputCount = outputIndex + (fee > 0n ? 1 : 0);
   return finishTransaction(client, builder, wallet, available.filter((utxo) => !listings.some((listing) => utxoHasUnit(utxo, listing.asset.unit))), (tx) => {
     assertExactOutputs(tx, exact);
+    assertForeignOutputs(tx, foreignExact);
     assertShownBuy(intent, sellerPaid, royaltyPaid, serviceTotal(tx));
-    if (intent) assertShownAmount("ADA with your NFT", NFT_OUTPUT_LOVELACE * BigInt(listings.length), shownLovelace(intent, ["ADA with your NFT"]));
+    if (intent) {
+      const summary = intentSettlementAmounts(intent);
+      assertShownAmount("ADA with your NFT", nftDeposit, summary.nftDeposit);
+      if (entries.some(entry => entry.resolved)) {
+        assertShownAmount("venue fee", venueFeePaid, summary.venueFee);
+      }
+    }
   });
 }
 
@@ -676,45 +750,34 @@ async function buildUnlist(
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Unlist needs 1–${BULK_TX_ASSET_CAP} listings.`);
-  let builder = client.newTx();
-  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
+  if (new Set(listings.map(listing => `${listing.utxo.txHash}#${listing.utxo.index}`)).size !== listings.length) fail("Each cancelled marketplace output must be unique.");
+  const scriptCache: VenueScriptCache = new Map();
+  const entries: Array<{ listing: Listing; utxo: UTxO.UTxO; resolved?: ResolvedVenueOrder; owner: string }> = [];
   for (const listing of listings) {
-    if (!venueCan(listing.venue, "unlist")) fail("This venue has no verified mainnet spending profile.");
     const utxo = await fetchUtxo(client, listing.utxo);
-    const fields = listingFieldsFrom(utxo, listing);
-    if (listing.venue === "aggro") {
-      builder = builder.attachScript({ script: scripts.ask }).collectFrom({
-        inputs: [utxo],
-        redeemer: askRedeemer.cancel(),
-        label: `unlist ${listing.name}`,
-      });
-    } else {
-      const script = await resolveVenueScript(
-        client,
-        utxo,
-        scriptCache,
-        scripts.network,
-      );
-      builder = builder.attachScript({ script }).collectFrom({
-        inputs: [utxo],
-        redeemer: venueRedeemer(listing.venue, "cancel"),
-        label: `unlist ${listing.name}`,
-      });
+    if (listing.venue === "aggro") entries.push({ listing, utxo, owner: listingFieldsFrom(utxo, listing).sellerVkh });
+    else {
+      const resolved = await resolveVenueOrder(client, utxo, listing, scripts.network, "unlist", scriptCache), owner = venueOrderOwner(resolved).key;
+      requireWalletOwner(wallet, owner);
+      recordVenueDatum(wallet, resolved);
+      entries.push({ listing, utxo, resolved, owner });
     }
-    builder = builder
-      .addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) })
-      .payToAddress({
-        address: addr(wallet.changeAddress),
-        // Cancel returns the entire input, including its deposit, extra assets,
-        // and a burned listing's remaining ADA.
-        assets: utxo.assets,
-        autoMinUtxo: true,
-      });
   }
-  if (listings.some(listing => listing.venue === "aggro")) {
-    builder = payService(builder, builderFee(wallet, listings.length), scripts.network);
+  const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "unlist");
+  if (!composition.compatible) fail(composition.reason);
+  let builder = client.newTx();
+  const expected: Array<{ index: number; output: ForeignOutput }> = [];
+  const protocol = entries.some(entry => entry.resolved) ? await client.getProtocolParameters() : undefined;
+  for (const { listing, utxo, resolved, owner } of entries) {
+    builder = builder.attachScript({ script: resolved?.script ?? scripts.ask }).collectFrom({ inputs: [utxo], redeemer: resolved ? foreignRedeemer(resolved, "cancel") : askRedeemer.cancel(), label: `unlist ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(owner) });
+    const output = protocol ? normalizeForeignOutput({ address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" };
+    expected.push({ index: expected.length, output });
+    builder = payForeignOutput(builder, output);
   }
-  return finishTransaction(client, builder, wallet, available);
+  const fee = listings.some(listing => listing.venue === "aggro") ? builderFee(wallet, listings.length) : 0n;
+  builder = payService(builder, fee, scripts.network);
+  wallet.operationOutputCount = entries.length + (fee > 0n ? 1 : 0);
+  return finishTransaction(client, builder, wallet, available, tx => assertForeignOutputs(tx, expected));
 }
 
 async function buildUpdatePrice(
@@ -817,6 +880,18 @@ async function buildCancelOffer(
   wallet: BuildWallet,
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
+  if (offer.venue !== "aggro") {
+    const utxo = await fetchUtxo(client, offer.utxo), resolved = await resolveVenueOrder(client, utxo, offer, scripts.network, "cancelOffer", new Map());
+    if (resolved.jpg?.kind !== "offer" && !resolved.jabOffer) fail("The live output is not an existing supported marketplace offer.");
+    const owner = venueOrderOwner(resolved);
+    requireWalletOwner(wallet, owner.key);
+    recordVenueDatum(wallet, resolved);
+    const output = normalizeForeignOutput({ address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, await client.getProtocolParameters());
+    let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "cancel"), label: "cancel-existing-venue-offer" }).addSigner({ keyHash: KeyHash.fromHex(owner.key) });
+    builder = payForeignOutput(builder, output);
+    wallet.operationOutputCount = 1;
+    return finishTransaction(client, builder, wallet, available, tx => { assertForeignOutputs(tx, [{ index: 0, output }]); if (serviceTotal(tx) !== 0n) fail("Cancelling an existing foreign offer must not charge an Aggro service fee."); });
+  }
   requireAggro(offer.venue, "Cancel offer");
   const utxo = await fetchUtxo(client, offer.utxo);
   const fields = bidFieldsFrom(utxo, offer);
@@ -853,12 +928,42 @@ function nftPiece(utxo: UTxO.UTxO, policyId: string, assetName?: string) {
   const unit = Assets.getUnits(utxo.assets).find(
     (item) =>
       item.startsWith(policyId) &&
-      item.length > 56 &&
+      item.length >= 56 &&
       Assets.getByUnit(utxo.assets, item) === 1n,
   );
   if (!unit) fail("That UTxO does not hold a matching NFT.");
   const split = splitUnit(unit);
   return { policyId: split.policyId, assetName: split.assetName, quantity: 1n };
+}
+
+async function buildAcceptForeignOffer(client: QueryClient, scripts: AggroScripts, offer: Offer, listing: Listing | undefined, selectedUnit: string | undefined, wallet: BuildWallet, available: UTxO.UTxO[], intent?: TxIntent): Promise<BuiltTx> {
+  if (listing) fail("Recover this listed NFT to your wallet before filling this venue's existing offer. Its contract composition requires a separate reviewed transaction.");
+  const utxo = await fetchUtxo(client, offer.utxo), resolved = await resolveVenueOrder(client, utxo, offer, scripts.network, "acceptOffer", new Map());
+  const order = resolved.jpg, target = order?.kind === "offer" ? order.target : resolved.jabOffer?.wanted, amount = order?.kind === "offer" ? order.amount : resolved.jabOffer?.price;
+  if (!target || amount === undefined) fail("This existing offer has no verified transaction adapter.");
+  if (offer.policyId !== target.policyId || offer.kind !== target.kind || (target.kind === "asset" && offer.assetName !== target.assetName) || BigInt(offer.amountLovelace) !== amount) fail("The existing offer target or amount changed. Refresh before signing.");
+  const unit = selectedUnit ?? (target.kind === "asset" ? target.policyId + target.assetName : "");
+  if (!unit) fail("Choose the NFT to sell into this collection offer.");
+  const nft = findExactNft(available, unit), holder = Address.toBech32(nft.address), holderKey = paymentKeyHashHex(holder);
+  requireWalletOwner(wallet, holderKey);
+  const protocol = await client.getProtocolParameters(), settlement = resolved.jpg ? planForeignJpgOffer(resolved, utxo, unit, wallet.changeAddress, protocol) : planForeignJabOffer(resolved, utxo, unit, wallet.changeAddress, protocol);
+  assertPreparedForeignTerms(offer, settlement);
+  recordWalletSpend(wallet, nft, unit);
+  recordVenueDatum(wallet, resolved);
+  let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "buy"), label: "accept-existing-venue-offer" }).collectFrom({ inputs: [nft] }).addSigner({ keyHash: KeyHash.fromHex(holderKey) });
+  const expected = settlement.outputs.map((output, index) => ({ output, index }));
+  for (const output of settlement.outputs) builder = payForeignOutput(builder, output);
+  wallet.operationOutputCount = settlement.outputs.length;
+  return finishTransaction(client, builder, wallet, available.filter(input => utxoId(input) === utxoId(nft) || !Assets.getUnits(input.assets).some(asset => asset !== "lovelace" && asset.slice(0, 56) === target.policyId)), tx => {
+    assertForeignOutputs(tx, expected);
+    if (serviceTotal(tx) !== 0n) fail("Filling an existing foreign offer must not charge an Aggro service fee.");
+    if (intent) {
+      assertShownSplit(intent, settlement.seller, settlement.royalty);
+      const summary = intentSettlementAmounts(intent);
+      assertShownAmount("venue fee", settlement.venueFee, summary.venueFee);
+      assertShownAmount("ADA with the offeror's NFT", settlement.nftDeposit, summary.nftDeposit);
+    }
+  });
 }
 
 async function buildAcceptOffer(
@@ -871,6 +976,7 @@ async function buildAcceptOffer(
   available: UTxO.UTxO[],
   intent?: TxIntent,
 ): Promise<BuiltTx> {
+  if (offer.venue !== "aggro") return buildAcceptForeignOffer(client, scripts, offer, listing, assetUnit, wallet, available, intent);
   requireAggro(offer.venue, "Accept offer");
   const bidUtxo = await fetchUtxo(client, offer.utxo);
   const fields = bidFieldsFrom(bidUtxo, offer);
@@ -909,7 +1015,7 @@ async function buildAcceptOffer(
     if (!unit) fail("Choose the NFT to sell into this collection offer.");
     nftUtxo = findExactNft(available, unit);
     recordWalletSpend(wallet, nftUtxo, unit);
-    if (!assetName) assetName = splitUnit(unit).assetName;
+    if (assetName === undefined) assetName = splitUnit(unit).assetName;
     const holder = Address.toBech32(nftUtxo.address);
     ownerVkh = paymentKeyHashHex(holder);
     ownerStake = stakeKeyHex(holder);
@@ -919,7 +1025,7 @@ async function buildAcceptOffer(
   } else {
     fail("Choose the NFT to sell into this collection offer.");
   }
-  if (!assetName) fail("Choose the NFT to sell into this collection offer.");
+  if (assetName === undefined) fail("Choose the NFT to sell into this collection offer.");
   requireSolePolicyNft(nftUtxo, fields.policyId, assetName);
   const nft = nftPiece(nftUtxo, fields.policyId, assetName);
   if (nft.quantity !== 1n) fail("Aggro bids can only be filled with one NFT.");
@@ -980,51 +1086,29 @@ async function buildMigrate(
   wallet: BuildWallet,
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
-  if (!venueCan(listing.venue, "migrate")) fail("This venue has no verified mainnet migration profile.");
+  if (listing.venue === "aggro") fail("This listing already uses Aggro.");
   const utxo = await fetchUtxo(client, listing.utxo);
-  const fields = listingFieldsFrom(utxo, listing);
-  const scriptCache = new Map<string, PlutusV2.PlutusV2 | PlutusV3.PlutusV3>();
-  const foreignScript = await resolveVenueScript(
-    client,
-    utxo,
-    scriptCache,
-    scripts.network,
-  );
-  const builder = payService(
-    client
-      .newTx()
-      .attachScript({ script: foreignScript })
-      .attachScript({ script: scripts.ask })
-      .collectFrom({
-        inputs: [utxo],
-        redeemer: venueRedeemer(listing.venue, "cancel"),
-        label: `migrate ${listing.name}`,
-      })
-      .addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) })
-      .payToAddress({
-        address: addr(scripts.askAddress),
-        assets: nftAssets(
-          fields.policyId,
-          fields.assetName,
-          Assets.getByUnit(utxo.assets, `${fields.policyId}${fields.assetName}`),
-          Assets.lovelaceOf(utxo.assets),
-        ),
-        datum: inlineDatum(
-          askDatum({
-            sellerVkh: fields.sellerVkh,
-            policyId: fields.policyId,
-            assetName: fields.assetName,
-            price: fields.price,
-            maxRoyaltyBps: fields.maxRoyaltyBps,
-            stakeHex: matchingSellerStake(wallet, fields),
-          }),
-        ),
-        autoMinUtxo: true,
-      }),
-    builderFee(wallet),
-    scripts.network,
-  );
-  return finishTransaction(client, builder, wallet, available);
+  const resolved = await resolveVenueOrder(client, utxo, listing, scripts.network, "migrate", new Map());
+  if (resolved.profile.migration !== "atomic" || resolved.script._tag === "PlutusV1") fail("This legacy venue requires confirmed recovery to your wallet before a new Aggro listing.");
+  const fields = listingFieldsFrom(utxo, listing, resolved);
+  requireWalletOwner(wallet, fields.sellerVkh);
+  const quantity = Assets.getByUnit(utxo.assets, fields.policyId + fields.assetName);
+  if (quantity !== 1n || quantity !== quantityOf(listing)) fail("Migration requires one live matching NFT.");
+  const registry = await loadRegistry(client, scripts, fields.policyId);
+  const price = BigInt(listing.priceLovelace), protocol = await client.getProtocolParameters();
+  if (price <= 0n) fail("The new Aggro ask price must be positive.");
+  const sourceAda = Assets.lovelaceOf(utxo.assets), deposit = sourceAda > NFT_OUTPUT_LOVELACE ? sourceAda : NFT_OUTPUT_LOVELACE;
+  const output = normalizeForeignOutput({ address: scripts.askAddress, assets: Assets.merge(utxo.assets, Assets.fromLovelace(deposit - sourceAda)), datum: askDatum({ sellerVkh: fields.sellerVkh, policyId: fields.policyId, assetName: fields.assetName, price, maxRoyaltyBps: registry.bps, stakeHex: matchingSellerStake(wallet, fields) }), label: "Aggro listing" }, protocol);
+  const prepared = listing.marketTerms;
+  if (!prepared || prepared.payouts.length !== 0 || prepared.sellerLovelace !== "0" || prepared.royaltyLovelace !== "0" || prepared.venueFeeLovelace !== "0" || prepared.escrowLovelace !== sourceAda.toString() || prepared.nftDepositLovelace !== "0" || BigInt(prepared.depositLovelace) !== Assets.lovelaceOf(output.assets)) fail("Refresh migration to review the new Aggro deposit before signing.");
+  await requireFillable(client, scripts, registry, price, addressFromPaymentStake(fields.sellerVkh, matchingSellerStake(wallet, fields), scripts.network), Assets.lovelaceOf(output.assets), PayRole.Seller);
+  recordVenueDatum(wallet, resolved);
+  let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "cancel"), label: `migrate ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) });
+  builder = payForeignOutput(builder, output);
+  const fee = builderFee(wallet);
+  builder = payService(builder, fee, scripts.network);
+  wallet.operationOutputCount = 1 + (fee > 0n ? 1 : 0);
+  return finishTransaction(client, builder, wallet, available, tx => assertForeignOutputs(tx, [{ index: 0, output }]));
 }
 
 async function buildRejectOffer(
@@ -1108,10 +1192,13 @@ export async function buildUnsignedTx(opts: {
   const spec = specFromIntent(opts.intent);
   const feeQuote = (opts.intent as TxIntent & { feeQuote?: FeeQuote }).feeQuote;
   const count = spec.action === "list" ? spec.items.length : spec.action === "buy" || spec.action === "unlist" ? spec.listings.length : 1;
+  const serviceRequired = spec.action === "unlist" ? spec.listings.some(listing => listing.venue === "aggro") : spec.action === "cancel-offer" || spec.action === "accept-offer" ? spec.offer.venue === "aggro" : true;
+  if (opts.intent.aggroService !== serviceRequired) fail("The confirmed service policy does not match this market operation.");
+  if (feeQuote && !serviceRequired) fail("This existing foreign action does not use an Aggro service quote.");
   if (feeQuote) {
     feeQuoteServiceFee(feeQuote, { assetCount: count, action: spec.action, network: opts.network, changeAddress: opts.wallet.changeAddress, releaseId: contractRelease(opts.network).id });
   }
-  opts = { ...opts, wallet: { ...opts.wallet, operationWalletSpends: new Map(), feeQuote, expectedServiceAddress: contractRelease(opts.network).serviceAddress, expectedServiceLovelace: opts.intent.aggroService ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : undefined } };
+  opts = { ...opts, wallet: { ...opts.wallet, operationWalletSpends: new Map(), operationDatums: [], operationOutputCount: undefined, operationServiceRequired: serviceRequired, feeQuote, expectedServiceAddress: contractRelease(opts.network).serviceAddress, expectedServiceLovelace: serviceRequired ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : 0n } };
   if (addr(opts.wallet.changeAddress).networkId !== (opts.network === "mainnet" ? 1 : 0)) fail("Wallet and application belong to different networks.");
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);

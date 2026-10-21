@@ -11,6 +11,8 @@ import {
   resolveChain,
   venueActionUnavailable,
   venueCan,
+  marketOrderCan,
+  marketActionReason,
 } from "@aggro/types";
 import { inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
 import { walletOwnerAddress } from "@/lib/asset-owner";
@@ -45,6 +47,8 @@ export type ListingAccess = {
 };
 
 type ListingKey = Pick<Listing, "seller" | "venue"> & {
+  marketProfile?: string;
+  marketAddress?: string;
   chain?: ChainId;
   priceLovelace?: string;
   asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
@@ -54,7 +58,7 @@ function tradeFlags(listing: ListingKey) {
   const kind = assetKindFromQuantity(listing.asset?.quantity);
   const burned = kind === "burned";
   const nft = kind === "nft";
-  const buyOk = venueCan(listing.venue, "buy") && !burned;
+  const buyOk = marketOrderCan(listing, "buy") && !burned;
   const offerOk = venueCan("aggro", "offer") && nft;
   return {
     kind,
@@ -64,8 +68,8 @@ function tradeFlags(listing: ListingKey) {
     offerOk,
     buyDisabledReason: burned
       ? "This asset is burned"
-      : !venueCan(listing.venue, "buy")
-        ? venueActionUnavailable(listing.venue, "buy")
+      : !marketOrderCan(listing, "buy")
+        ? marketActionReason(listing, "buy") ?? venueActionUnavailable(listing.venue, "buy")
         : undefined,
     offerDisabledReason: assetKindActionReason(kind, "offer") ?? undefined,
   };
@@ -183,8 +187,8 @@ export function listingAccess(opts: {
       canBuy: false,
       canOffer: false,
       showOffer: false,
-      canUnlist: listed && isSeller && venueCan(opts.listing.venue, "unlist"),
-      canMigrate: listed && isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
+      canUnlist: listed && isSeller && marketOrderCan(opts.listing, "unlist"),
+      canMigrate: listed && isSeller && marketOrderCan(opts.listing, "migrate") && !flags.burned,
       canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
       canList: false,
       canCart: false,

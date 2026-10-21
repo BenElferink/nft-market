@@ -49,6 +49,16 @@ func (s *Server) validateTransaction(r *http.Request) (any, error) {
 	}
 	return s.forwardFee(r, "/transactions/validate", b)
 }
+
+// Preparation resolves public live terms before confirmation. It grants no
+// wallet or fee-signing authority; validation independently repeats the checks.
+func (s *Server) prepareTransaction(r *http.Request) (any, error) {
+	var body transactions.PrepareRequest
+	if err := readJSON(r, &body, 300000); err != nil {
+		return nil, err
+	}
+	return s.forwardFee(r, "/transactions/prepare", body)
+}
 func (s *Server) submitTransaction(r *http.Request) (any, error) {
 	var b transactions.Request
 	if e := readJSON(r, &b, 360000); e != nil {

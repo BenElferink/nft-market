@@ -4,7 +4,7 @@ import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { Activity, Grid2X2, HandCoins } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
-import { matchesVenue } from "@aggro/types";
+import { matchesVenue, marketOrderCan } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import {
   acceptOfferIntent,
@@ -334,6 +334,7 @@ export function CollectionDesk({
                 </select>
               </label>
             ) : null}
+            {ownAsks.length > 0 && collectionOffers.some(offer => offer.venue !== "aggro" && marketOrderCan(offer, "acceptOffer")) ? <p className="text-sm text-muted">Third-party offers require an NFT in your wallet. Unlist it first if it is listed.</p> : null}
             <VirtualList
               key={offerQueryKey}
               items={collectionOffers}
@@ -344,8 +345,8 @@ export function CollectionDesk({
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
                 const aggroBid = offer.venue === "aggro";
-                const canFill = aggroBid && canFillOffers && !isOfferor && !networkError;
-                const chosen = ownAsks.find((item) => item.id === chosenAskId);
+                const canFill = marketOrderCan(offer, "acceptOffer") && canFillOffers && !isOfferor && !networkError;
+                const chosen = aggroBid ? ownAsks.find((item) => item.id === chosenAskId) : undefined;
                 const unit = heldHere.includes(chosenUnit) ? chosenUnit : undefined;
                 return (
                   <div
@@ -372,7 +373,7 @@ export function CollectionDesk({
                           : undefined
                       }
                       onCancel={
-                        aggroBid && isOfferor && !networkError
+                        marketOrderCan(offer, "cancelOffer") && isOfferor && !networkError
                           ? () => setPending({ kind: "offer", action: "cancel", offer })
                           : undefined
                       }

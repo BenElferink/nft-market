@@ -214,12 +214,12 @@ describe("buy settlement conservation", () => {
   });
 
   it("refuses a mixed cart containing an unverified foreign script", () => {
-    expect(() => buyIntent([listing(), listing({ venue: "cnftio" })], 500n, "addr_royalty")).toThrow(/not available/);
+    expect(() => buyIntent([listing(), listing({ venue: "cnftio" })], 500n, "addr_royalty")).toThrow(/verified contract profile|awaiting verification/);
   });
 
-  it("refuses every foreign buy until a script-hash spending vector is verified", () => {
+  it("refuses foreign buys that omit the reviewed script profile", () => {
     const venues: Venue[] = ["flipr", "cnftio", "jpg-v2", "jpg-v3", "wayup", "jamonbread", "crashr", "tokhun", "genesishouse", "tokenriot"];
-    for (const venue of venues) expect(() => buyIntent([listing({ venue })], 200n, "addr_relic")).toThrow(/not available/);
+    for (const venue of venues) expect(() => buyIntent([listing({ venue })], 200n, "addr_relic")).toThrow(/verified contract profile|awaiting verification/);
   });
 
   it("unknown collection pays 0 royalty and does not invent an output", () => {
@@ -330,7 +330,7 @@ describe("other intents and service outputs", () => {
       { priceLovelace: item.priceLovelace, name: item.name },
     ]);
     const unlisted = unlistIntent([item]);
-    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/not available/);
+    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/verified contract profile|awaiting verification/);
     const offered = offerIntent(String(35n * ADA), {
       kind: "collection",
       policyId: item.collectionPolicyId,
@@ -373,7 +373,7 @@ describe("other intents and service outputs", () => {
   });
 
   it("refuses foreign unlist until its script-hash spending vector is verified", () => {
-    expect(() => unlistIntent([listing({ venue: "cnftio" })])).toThrow(/not available/);
+    expect(() => unlistIntent([listing({ venue: "cnftio" })])).toThrow(/verified contract profile|awaiting verification/);
   });
 
   it("accept-offer credits the seller split and charges 5 ADA with no seller tax", () => {
@@ -401,16 +401,8 @@ describe("other intents and service outputs", () => {
     expect(intent.notes.some((note) => /tax|1%/i.test(note))).toBe(false);
   });
 
-  it("foreign accept-offer does not attach an Aggro service output", () => {
-    const intent = acceptOfferIntent(
-      offer({ venue: "jpg-v3", amountLovelace: String(70n * ADA) }),
-      {
-        sellerAddress: "addr_seller",
-      },
-    );
-    expect(intent.aggroService).toBe(false);
-    expect(payoutSum(intent.payouts)).toBe(0n);
-    expect(payoutSum(intent.payouts, "credit")).toBe(70n * ADA);
+  it("refuses foreign offer fills without a reviewed contract profile", () => {
+    expect(() => acceptOfferIntent(offer({ venue: "jpg-v3" }), { sellerAddress: "addr_seller" })).toThrow(/awaiting verification/);
   });
 
   it("cancel-offer on Aggro returns ADA to the offeror in the notes and charges 5 ADA", () => {
@@ -493,7 +485,7 @@ describe("per-asset offers", () => {
     ).toMatch(/◆70/);
   });
 
-  it("refuses an asset offer with no policy or asset name", () => {
+  it("refuses an asset offer with no policy or a malformed asset name", () => {
     expect(() =>
       offerIntent("1000000", { kind: "asset", policyId: "", assetName: "01" }),
     ).toThrow(/policy/);
@@ -501,9 +493,10 @@ describe("per-asset offers", () => {
       offerIntent("1000000", {
         kind: "asset",
         policyId: policy,
-        assetName: "",
+        assetName: "not-hex",
       }),
     ).toThrow(/asset name/);
+    expect(offerIntent("1000000", { kind: "asset", policyId: policy, assetName: "" }).build).toMatchObject({ action: "offer", target: { kind: "asset", assetName: "" } });
   });
 
   it("refuses the current holder placing an offer on their own NFT", () => {
@@ -538,7 +531,7 @@ describe("per-asset offers", () => {
     ).toBe(true);
   });
 
-  it("reject-offer refunds the offeror, charges 5 ADA on Aggro, and skips service on foreign bids", () => {
+  it("reject-offer refunds on Aggro and refuses unsupported foreign rejection", () => {
     const aggro = rejectOfferIntent(offer());
     expect(aggro.kind).toBe("reject-offer");
     expect(aggro.description).toBe("Reject asset offer");
@@ -553,13 +546,7 @@ describe("per-asset offers", () => {
     ).toBe(true);
     expect(aggro.notes.some((note) => /holder/i.test(note))).toBe(true);
 
-    const foreign = rejectOfferIntent(offer({ venue: "jpg-v3" }));
-    expect(foreign.aggroService).toBe(false);
-    expect(payoutSum(foreign.payouts)).toBe(0n);
-    expect(
-      foreign.payouts.find((payout) => payout.label === "Returned to offeror")
-        ?.side,
-    ).toBe("info");
+    expect(() => rejectOfferIntent(offer({ venue: "jpg-v3" }))).toThrow(/does not support rejecting/);
   });
 
   it("does not allow collection offers to be rejected", () => {
@@ -668,7 +655,7 @@ describe("venue and quantity guards", () => {
       listIntent([{ name: "Dust", priceLovelace: "2000000", quantity: "0" }]),
     ).toThrow(/burned/);
     expect(() => migrateIntent({ ...burned, venue: "cnftio" })).toThrow(
-      /not available/,
+      /verified contract profile|awaiting verification/,
     );
     expect(() =>
       offerIntent(String(10n * ADA), asset, { quantity: "50" }),
@@ -687,7 +674,7 @@ describe("venue and quantity guards", () => {
 
   it("migrates only from a third-party ask", () => {
     expect(() => migrateIntent(listing())).toThrow(/not available on Aggro/);
-    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/not available/);
+    expect(() => migrateIntent(listing({ venue: "cnftio" }))).toThrow(/verified contract profile|awaiting verification/);
   });
 });
 

@@ -902,6 +902,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/transactions/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve live foreign order terms before confirmation */
+        post: operations["prepareTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -941,6 +958,10 @@ export interface components {
             listedAt?: string;
             description?: string;
             traits?: components["schemas"]["AssetTrait"][];
+            /** @description Reviewed script deployment identity. Display metadata is independently checked against live inputs. */
+            marketProfile?: string;
+            marketAddress?: string;
+            marketTerms?: components["schemas"]["MarketTerms"];
         };
         Offer: {
             id: string;
@@ -953,6 +974,10 @@ export interface components {
             assetName?: string;
             amountLovelace: string;
             offeror: string;
+            /** @description Reviewed script deployment identity. Display metadata is independently checked against live inputs. */
+            marketProfile?: string;
+            marketAddress?: string;
+            marketTerms?: components["schemas"]["MarketTerms"];
         };
         CollectionRecord: {
             policyId: string;
@@ -1286,6 +1311,8 @@ export interface components {
             nftDepositLovelace: string;
             askLovelace: string;
             bidLovelace: string;
+            venueFeeLovelace?: string;
+            escrowContributionLovelace?: string;
         };
         Validation: {
             bodyHash: string;
@@ -1493,6 +1520,19 @@ export interface components {
             nextCursor: string | null;
             hasMore: boolean;
             asOf: number;
+        };
+        MarketTerms: {
+            payouts: components["schemas"]["Payout"][];
+            sellerLovelace: string;
+            royaltyLovelace: string;
+            venueFeeLovelace: string;
+            depositLovelace: string;
+            escrowLovelace: string;
+            nftDepositLovelace: string;
+        };
+        PrepareTransactionInput: {
+            intent: components["schemas"]["TxIntent"];
+            wallet: components["schemas"]["Wallet"];
         };
     };
     responses: never;
@@ -5092,6 +5132,93 @@ export interface operations {
             };
             /** @description Invalid or incompatible feed scope or cursor. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    prepareTransaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareTransactionInput"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TxIntent"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

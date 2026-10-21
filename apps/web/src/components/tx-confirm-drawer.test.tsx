@@ -9,6 +9,13 @@ import { rememberPending } from "@/lib/pending-transaction";
 import { TxConfirmDrawer } from "./tx-confirm-drawer";
 const intent: TxIntent = { kind: "buy", venue: "aggro", chain: "cardano", description: "Buy NFT", aggroService: true, payouts: [], notes: [] };
 afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks();});
+
+it("does not present unprepared foreign output amounts to a disconnected wallet", () => {
+  const external: TxIntent = { ...intent, venue: "jpg-v3", payouts: [{ address: "seller", lovelace: "100000000", label: "Seller" }], build: { action: "buy", listings: [{ id: "ask", venue: "jpg-v3", utxo: { txHash: "bb", index: 0 }, asset: { policyId: "aa".repeat(28), assetName: "01", unit: "aa".repeat(28) + "01" }, name: "NFT", image: "", priceLovelace: "100000000", seller: "other", collectionPolicyId: "aa".repeat(28) }] } };
+  render(<ToastProvider><MockWalletSession address={null} chain={null}><TxConfirmDrawer open onClose={() => {}} intent={external} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>);
+  expect(screen.getByText("Connect your wallet to load current transaction terms.")).toBeInTheDocument();
+  expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+});
 function review(submit: (intent: TxIntent) => Promise<SubmitIntentResult>) {
   render(<ToastProvider><MockWalletSession address="addr_buyer" chain="cardano" networkId={1} submitIntent={submit}><TxConfirmDrawer open onClose={() => {}} intent={intent} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>);
 }
