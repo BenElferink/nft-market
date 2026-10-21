@@ -1,4 +1,4 @@
-import { Address, Assets, Bytes, Data, DatumHash, PlutusV1, PlutusV2, PlutusV3, ScriptHash, type UTxO } from "@evolution-sdk/evolution";
+import { Address, Assets, Bytes, Data, DatumHash, PlutusV1, PlutusV2, PlutusV3, ScriptHash, TransactionHash, TransactionInput, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type MarketAction, type MarketProfile } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
 import type { NetworkId } from "./network.ts";
@@ -7,11 +7,15 @@ import { addressFromPaymentStake } from "./scripts.ts";
 import { authenticateDatum, type AuthenticatedDatum } from "./datum-witness.ts";
 import { classifyJpgOrder, parseJpgDatum, type JpgDatum, type JpgOrder } from "./jpg-market.ts";
 import { jabAddressToBech32, jabOrderAddressMatches, parseJabInstantBuyDatum, parseJabOfferDatum, planJabBuy, type JabInstantBuyDatum, type JabOfferDatum } from "./jab-market.ts";
+import { classifyWayupOrder, parseWayupDatum, wayupOrderAddressMatches, type WayupDatum, type WayupOrder } from "./wayup-market.ts";
+import { TOKENRIOT_CONFIG_HASH, TOKENRIOT_CONFIG_UNIT, authenticateTokenRiotConfig, authenticateTokenRiotOrder, tokenRiotPayToAddress, type TokenRiotAuthenticatedConfig, type TokenRiotAuthenticatedOrder, type TokenRiotInput } from "./tokenriot-market.ts";
+import { rawInlineDatum } from "./public-provider.ts";
+import { legacyMarketAskPrice, legacyMarketProfileForAddress, parseLegacyMarketDatum, type LegacyMarketDatum } from "./legacy-market.ts";
 
 export type ListingFields = { sellerVkh: string; policyId: string; assetName: string; price: bigint; sellerAddress?: string; stakeHex?: string | null; maxRoyaltyBps?: bigint };
 export type VenueScript = PlutusV1.PlutusV1 | PlutusV2.PlutusV2 | PlutusV3.PlutusV3;
 export type VenueScriptCache = Map<string, VenueScript>;
-export type ResolvedVenueOrder = { profile: MarketProfile; script: VenueScript; data: Data.Data; datumWitness?: AuthenticatedDatum; jpgDatum?: JpgDatum; jpg?: JpgOrder; jabAsk?: JabInstantBuyDatum; jabOffer?: JabOfferDatum };
+export type ResolvedVenueOrder = { profile: MarketProfile; script: VenueScript; data: Data.Data; datumWitness?: AuthenticatedDatum; jpgDatum?: JpgDatum; jpg?: JpgOrder; jabAsk?: JabInstantBuyDatum; jabOffer?: JabOfferDatum; wayupDatum?: WayupDatum; wayup?: WayupOrder; tokenRiot?: TokenRiotAuthenticatedOrder; tokenRiotConfiguration?: { utxo: UTxO.UTxO; authenticated: TokenRiotAuthenticatedConfig }; legacy?: LegacyMarketDatum; legacyAsk?: { unit: string; price: bigint } };
 
 function fail(message: string): never { throw new Error(message); }
 
@@ -30,6 +34,10 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing, resolved?: 
     return withListingAsset({ ...ask }, listing);
   }
   if (!resolved) fail("A foreign listing requires an authenticated script-specific spending profile.");
+  if (resolved.legacyAsk && resolved.legacy) {
+    const { unit, price } = resolved.legacyAsk;
+    return withListingAsset({ sellerVkh: resolved.legacy.owner, policyId: unit.slice(0, 56), assetName: unit.slice(56), price }, listing);
+  }
   if (resolved.jpg) {
     if (resolved.jpg.kind !== "ask") fail("This live output is an offer, not a single-NFT listing.");
     const order = resolved.jpg;
@@ -42,6 +50,19 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing, resolved?: 
   if (resolved.jabAsk) {
     const plan = planJabBuy({ datum: resolved.jabAsk, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit) })) });
     return withListingAsset({ sellerVkh: resolved.jabAsk.seller.payment.hash, sellerAddress: plan.sellerAddress, policyId: plan.asset.policyId, assetName: plan.asset.assetName, price: plan.price }, listing);
+  }
+  if (resolved.wayup) {
+    const order = resolved.wayup, payment = Address.fromBech32(order.sellerAddress).paymentCredential;
+    if (payment._tag !== "KeyHash") fail("Wayup seller payout requires a payment-key address.");
+    // The seller payment key is deliberately separate from the datum's cancel
+    // owner, which can be this address's stake key.
+    return withListingAsset({ sellerVkh: Bytes.toHex(payment.hash), sellerAddress: order.sellerAddress, policyId: order.unit.slice(0, 56), assetName: order.unit.slice(56), price: order.price }, listing);
+  }
+  if (resolved.tokenRiot) {
+    const order = resolved.tokenRiot;
+    if (order.datum.kind !== "ask" || order.input.assets.length !== 1 || BigInt(order.input.assets[0]!.quantity) !== 1n) fail("Token Riot requires a single-NFT Swappable ask.");
+    const unit = order.input.assets[0]!.unit;
+    return withListingAsset({ sellerVkh: order.datum.owner.payment, sellerAddress: tokenRiotPayToAddress(order.datum.owner), policyId: unit.slice(0, 56), assetName: unit.slice(56), price: order.datum.payment.amount }, listing);
   }
   fail("This script's listing ABI has no verified transaction adapter.");
 }
@@ -79,8 +100,28 @@ export async function resolveVenueScript(client: ChainClient, utxo: UTxO.UTxO, c
   return script;
 }
 
+/** Only the public provider's original chain CBOR can authenticate these inline datums. */
+export function tokenRiotInputFromUtxo(utxo: UTxO.UTxO): TokenRiotInput {
+  const raw = rawInlineDatum(utxo);
+  if (utxo.datumOption?._tag !== "InlineDatum" || !raw) fail("Token Riot requires original authenticated inline datum CBOR from the chain provider.");
+  return { txHash: TransactionHash.toHex(utxo.transactionId), index: Number(utxo.index), address: Address.toBech32(utxo.address), lovelace: Assets.lovelaceOf(utxo.assets), assets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit) })), datumType: "inline", datumCbor: raw.cbor, ...(raw.hash ? { datumHash: raw.hash } : {}) };
+}
+
+/** Resolve the singleton by unit, then authenticate a fresh exact-outref read. */
+export async function resolveTokenRiotConfiguration(client: ChainClient, network: NetworkId, cache: VenueScriptCache): Promise<{ utxo: UTxO.UTxO; authenticated: TokenRiotAuthenticatedConfig }> {
+  const discovered = await client.getUtxoByUnit(TOKENRIOT_CONFIG_UNIT);
+  const first = authenticateTokenRiotConfig(tokenRiotInputFromUtxo(discovered), network);
+  const rows = await client.getUtxosByOutRef([new TransactionInput.TransactionInput({ transactionId: discovered.transactionId, index: discovered.index })]);
+  if (rows.length !== 1) fail("Token Riot configuration reference is no longer live.");
+  const utxo = rows[0]!, authenticated = authenticateTokenRiotConfig(tokenRiotInputFromUtxo(utxo), network);
+  if (authenticated.input.txHash !== first.input.txHash || authenticated.input.index !== first.input.index || authenticated.input.address !== first.input.address || authenticated.input.lovelace !== first.input.lovelace || authenticated.datumCbor !== first.datumCbor || authenticated.datumHash !== first.datumHash) fail("Token Riot configuration changed during resolution. Refresh before signing.");
+  const script = await resolveVenueScript(client, utxo, cache, network);
+  if (script._tag !== "PlutusV2" || paymentScriptHash(utxo) !== TOKENRIOT_CONFIG_HASH) fail("Token Riot configuration script identity differs from its immutable deployment.");
+  return { utxo, authenticated };
+}
+
 /** Match actual address/hash/language before consulting catalog capabilities. Request fields cannot select an ABI. */
-export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, expected: { venue: string; marketProfile?: string; marketAddress?: string }, network: NetworkId, action: MarketAction, cache: VenueScriptCache): Promise<ResolvedVenueOrder> {
+export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, expected: { venue: string; marketProfile?: string; marketAddress?: string; marketOwnerKey?: string }, network: NetworkId, action: MarketAction, cache: VenueScriptCache): Promise<ResolvedVenueOrder> {
   const script = await resolveVenueScript(client, utxo, cache, network), hash = paymentScriptHash(utxo);
   const profile = marketProfileByHash(hash, script._tag, network);
   if (!profile || profile.venue !== expected.venue || (expected.marketProfile && profile.id !== expected.marketProfile) || (expected.marketAddress && Address.toBech32(utxo.address) !== expected.marketAddress)) fail("The live marketplace output does not match its script-specific profile.");
@@ -94,7 +135,25 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
     data = datumWitness.data;
   } else fail("Marketplace output has no spending datum.");
   const result: ResolvedVenueOrder = { profile, script, data, datumWitness };
-  if (profile.abi === "jpg-v2-swap" || profile.abi === "jpg-v3-ask") {
+  const legacyProfile = legacyMarketProfileForAddress(Address.toBech32(utxo.address), network);
+  if (legacyProfile) {
+    if (script._tag !== "PlutusV1" || utxo.datumOption?._tag !== "DatumHash" || !datumWitness || legacyProfile !== profile.id || (action !== "unlist" && action !== "cancelOffer")) fail("Legacy venues currently support only separate owner recovery transactions.");
+    const datum = parseLegacyMarketDatum(data, legacyProfile);
+    if (!datum) fail("The live legacy datum does not match its exact versioned ABI.");
+    result.legacy = datum;
+    if (expected.marketOwnerKey !== undefined && expected.marketOwnerKey !== datum.owner) fail("Legacy owner changed. Refresh the source order before signing.");
+    if (legacyProfile === "jpg-legacy-offers") {
+      const parsed = parseJpgDatum(data, "jpg-v2-swap", network), order = parsed ? classifyJpgOrder(parsed, utxo.assets) : null;
+      if (!parsed || !order || (action === "cancelOffer" ? order.kind !== "offer" : order.kind !== "ask")) fail("This legacy JPG order is not the requested existing ask or offer.");
+      result.jpgDatum = parsed;
+      result.jpg = order;
+    } else {
+      const assets = Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() }));
+      const price = legacyMarketAskPrice(data, legacyProfile, assets);
+      if (action !== "unlist" || price === null) fail("This legacy recovery requires its reviewed single-NFT ADA ask form.");
+      result.legacyAsk = { unit: assets[0]!.unit, price };
+    }
+  } else if (profile.abi === "jpg-v2-swap" || profile.abi === "jpg-v3-ask") {
     const datum = parseJpgDatum(data, profile.abi, network);
     if (!datum) fail("The live JPG datum does not match its pinned ABI.");
     const jpg = classifyJpgOrder(datum, utxo.assets);
@@ -111,11 +170,30 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
     const datum = parseJabOfferDatum(data);
     if (!datum) fail("The live JOB offer datum does not match its pinned ABI.");
     result.jabOffer = datum;
+  } else if (profile.abi === "wayup-v2") {
+    if (!wayupOrderAddressMatches(Address.toBech32(utxo.address), network)) fail("Wayup listing has an unsupported script address.");
+    const datum = parseWayupDatum(data, network);
+    if (!datum) fail("The live Wayup datum does not match its pinned ABI.");
+    const order = classifyWayupOrder(datum, utxo.assets);
+    if (!order || (action !== "buy" && action !== "unlist" && action !== "migrate")) fail("Wayup supports only the reviewed single-NFT ADA buy and owner recovery forms.");
+    result.wayupDatum = datum;
+    result.wayup = order;
+    if (expected.marketOwnerKey !== undefined && expected.marketOwnerKey !== datum.owner) fail("Wayup owner changed. Refresh the live order before signing.");
+  } else if (profile.abi === "tokenriot-v2") {
+    const order = authenticateTokenRiotOrder(tokenRiotInputFromUtxo(utxo), network);
+    if (order.datum.kind !== "ask" || (action !== "buy" && action !== "unlist") || order.input.assets.length !== 1 || BigInt(order.input.assets[0]!.quantity) !== 1n) fail("Token Riot currently supports only single-NFT Swappable buys and owner recovery. Paired-ask offers require separate verification.");
+    if (order.datum.payment.policyId !== "" || order.datum.payment.assetName !== "" || order.datum.payment.anyToken !== 0n || order.datum.payment.amount <= 0n) fail("This Token Riot profile requires an explicit positive ADA ask. Other order forms remain disabled.");
+    if (expected.marketOwnerKey !== undefined && expected.marketOwnerKey !== order.datum.owner.payment) fail("Token Riot owner changed. Refresh before signing.");
+    result.tokenRiot = order;
+    if (action === "buy") result.tokenRiotConfiguration = await resolveTokenRiotConfiguration(client, network, cache);
   } else fail("This script's transaction adapter remains disabled pending independent acceptance evidence.");
   return result;
 }
 
 export function venueOrderOwner(resolved: ResolvedVenueOrder): { key: string; address?: string } {
+  if (resolved.legacy) return { key: resolved.legacy.owner };
+  if (resolved.tokenRiot) return { key: resolved.tokenRiot.datum.owner.payment, address: tokenRiotPayToAddress(resolved.tokenRiot.datum.owner) };
+  if (resolved.wayup) return { key: resolved.wayup.owner, address: resolved.wayup.sellerAddress };
   const jpg = resolved.jpgDatum ?? resolved.jpg;
   if (jpg) return { key: jpg.owner, address: jpg.payouts.find(payout => { const credential = Address.fromBech32(payout.address).paymentCredential; return credential._tag === "KeyHash" && Bytes.toHex(credential.hash) === jpg.owner; })?.address };
   const owner = resolved.jabAsk?.seller ?? resolved.jabOffer?.offeror;

@@ -76,16 +76,18 @@ async function build(action: Action, collection = false, hashed = false): Promis
   const env = environment(action, collection, hashed);
   const prepared = marker<TxIntent>(await harness.run(fixture(env.rows, env.intent), "TestBrowserForeignPreparedFixture"), "PREPARED_INTENT:");
   let calls = 0;
+  const evaluated: string[] = [];
   const api = {
     chainContext: async () => ({ network: "mainnet", slot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), blockSlot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), unixTimeMs: Date.now().toString() }),
     protocol: async () => protocol,
     script: async ({ path }: { path: { hash: string } }) => { const cbor = deployed[path.hash]; if (!cbor) throw new Error("Unapproved test script hash."); return { cbor, language: "PlutusV2" as const }; },
     datum: async ({ path }: { path: { hash: string } }) => { if (path.hash !== env.datumHash) throw new Error("Unknown fixture datum."); return { cbor: env.rawDatum }; },
     utxos: async (input: { body: { address?: string; addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => env.rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.address ? row.address === input.body.address : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)),
-    evaluate: async (input: { body: { cbor: string } }) => { calls++; return marker<Evaluation[]>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); },
+    evaluate: async (input: { body: { cbor: string } }) => { calls++; evaluated.push(input.body.cbor); return marker<Evaluation[]>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); },
   };
   const built = await buildUnsignedTx({ intent: prepared, wallet: { changeAddress: wallet, addresses: [wallet] }, client: makePublicChainClient(api as unknown as PublicAPI, "mainnet"), network: "mainnet" });
   expect(calls).toBeGreaterThan(0);
+  expect(evaluated.at(-1)).toBe(built.cbor);
   const finalUnits = await api.evaluate({ body: { cbor: built.cbor } });
   expect(finalUnits).toHaveLength(1);
   const tx = Transaction.fromCBORHex(built.cbor);
@@ -191,10 +193,10 @@ describe("deployed JOB V2 browser → Go preparation, ledger execution and valid
 
   it("keeps an unapproved contract disabled on the normal Go preparation path", async () => {
     const env = environment("buy");
-    const wayup = "addr1wxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtg578qlk";
-    env.source.address = wayup;
+    const tokhun = jabAddressToBech32({ payment: { kind: "script", hash: "3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3a" }, stake: null });
+    env.source.address = tokhun;
     if (env.intent.build?.action !== "buy") throw new Error("Expected buy fixture.");
-    env.intent.build.listings[0] = { ...env.intent.build.listings[0]!, venue: "wayup", marketProfile: "wayup-ask", marketAddress: wayup };
-    await expect(harness.run(fixture(env.rows, env.intent), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/disabled.*wayup-ask/);
+    env.intent.build.listings[0] = { ...env.intent.build.listings[0]!, venue: "tokhun", marketProfile: "tokhun-v1", marketAddress: tokhun };
+    await expect(harness.run(fixture(env.rows, env.intent), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/disabled.*tokhun-v1/);
   }, 90_000);
 });

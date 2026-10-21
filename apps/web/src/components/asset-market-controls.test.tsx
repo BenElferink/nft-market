@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Listing, TxIntent } from "@aggro/types";
+import { VENUE_ADDRESSES, type Listing, type TxIntent } from "@aggro/types";
+import { unlistIntent } from "@aggro/tx";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
+import { CartProvider } from "@/lib/cart";
 import { AssetMarketControls } from "./asset-market-controls";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
@@ -27,6 +30,24 @@ const listing: Listing = {
 const intent = { kind: "buy", venue: "jpg-v3", description: "Buy", payouts: [], notes: [] } as TxIntent;
 
 describe("AssetMarketControls", () => {
+  const owner = addressFromPaymentStake("33".repeat(28), null, "mainnet");
+  const recovery: Listing = { ...listing, id: "legacy-recovery", venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"], seller: owner };
+
+  it("shows verified owner recovery when buying this contract is disabled", () => {
+    render(<ToastProvider><MockWalletSession address={owner} chain="cardano"><AssetMarketControls listing={recovery} listed unlist={unlistIntent([recovery])} /></MockWalletSession></ToastProvider>);
+    expect(screen.getByRole("button", { name: "Unlist" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Migrate to Aggro" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("asset-venue-unavailable")).not.toBeInTheDocument();
+  });
+
+  it("keeps unavailable buy and cart actions disabled for a recovery-only guest", () => {
+    render(<ToastProvider><CartProvider><AssetMarketControls listing={recovery} listed unlist={unlistIntent([recovery])} /></CartProvider></ToastProvider>);
+    expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
+    expect(screen.getByTestId("add-to-cart")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
+  });
+
   it("describes unsupported venue trading without mislabeling a listed asset", () => {
     render(<AssetMarketControls listing={listing} listed />);
     expect(screen.getByTestId("asset-venue-unavailable")).toHaveTextContent("Listed on JPG Store.");

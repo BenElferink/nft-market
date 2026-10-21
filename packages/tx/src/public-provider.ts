@@ -11,6 +11,13 @@ import { authenticateDatum, serializeDatumTransaction, withDatumWitnesses } from
 
 export type PublicAPI = ReturnType<typeof createAPIClient>;
 
+// The SDK datum value does not expose its original wire preimage. Retain that
+// public chain evidence without changing the UTxO or normalizing its CBOR.
+const inlineDatumWire = new WeakMap<UTxO.UTxO, Readonly<{ cbor: string; hash?: string }>>();
+export function rawInlineDatum(utxo: UTxO.UTxO): Readonly<{ cbor: string; hash?: string }> | undefined {
+  return inlineDatumWire.get(utxo);
+}
+
 export function decodeUTxO(row: PublicUTxO): UTxO.UTxO {
   let assets = Assets.fromLovelace(BigInt(row.lovelace));
   for (const asset of row.assets) assets = Assets.merge(assets, Assets.fromHexStrings(asset.unit.slice(0, 56), asset.unit.slice(56), BigInt(asset.quantity), 0n));
@@ -20,10 +27,12 @@ export function decodeUTxO(row: PublicUTxO): UTxO.UTxO {
     : script.language === "PlutusV1" ? new PlutusV1.PlutusV1({ bytes: hexToBytes(script.cbor) })
     : script.language === "Native" ? NativeScripts.fromCBORHex(script.cbor) : (() => { throw new Error("Unsupported reference script language."); })() : undefined;
   if (row.datumType === "inline" && typeof row.datum !== "string") throw new Error("Malformed inline chain datum.");
-  return new UTxO.UTxO({ transactionId: TransactionHash.fromHex(row.txHash), index: BigInt(row.index), address: Address.fromBech32(row.address), assets,
+  const utxo = new UTxO.UTxO({ transactionId: TransactionHash.fromHex(row.txHash), index: BigInt(row.index), address: Address.fromBech32(row.address), assets,
     datumOption: row.datumType === "inline" ? new InlineDatum.InlineDatum({ data: Data.fromCBORHex(row.datum as string) }) : row.datumHash ? DatumHash.fromHex(row.datumHash) : undefined,
     scriptRef,
   });
+  if (row.datumType === "inline" && typeof row.datum === "string") inlineDatumWire.set(utxo, Object.freeze({ cbor: row.datum, ...(row.datumHash ? { hash: row.datumHash } : {}) }));
+  return utxo;
 }
 
 /** Public SDK interfaces only. No authenticated provider, signing key or synthetic chain input. */

@@ -909,6 +909,9 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				proof := proofs[store.String(listing, "id")]
 				if proof.Action == "buy" && proof.Unit == unit && !SameWallet(out.Address, store.String(listing, "seller")) {
 					kind = "sale"
+					if proof.PriceLovelace != "" && positiveAmount(proof.PriceLovelace) {
+						base["amountLovelace"] = proof.PriceLovelace
+					}
 				}
 				base["id"] = kind + ":" + hash + ":" + unit
 				base["kind"] = kind

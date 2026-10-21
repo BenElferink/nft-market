@@ -39,22 +39,23 @@ type PrepareRequest struct {
 	Wallet Wallet `json:"wallet"`
 }
 type Listing struct {
-	MarketProfile string       `json:"marketProfile,omitempty"`
-	MarketAddress string       `json:"marketAddress,omitempty"`
-	MarketTerms   *MarketTerms `json:"marketTerms,omitempty"`
-	ID            string       `json:"id"`
-	Venue         string       `json:"venue"`
-	Chain         string       `json:"chain,omitempty"`
-	UTxO          cardano.Ref  `json:"utxo"`
-	Asset         Asset        `json:"asset"`
-	Name          string       `json:"name"`
-	Image         string       `json:"image"`
-	Price         string       `json:"priceLovelace"`
-	Seller        string       `json:"seller"`
-	PolicyID      string       `json:"collectionPolicyId"`
-	ListedAt      string       `json:"listedAt,omitempty"`
-	Description   string       `json:"description,omitempty"`
-	Files         []struct {
+	MarketOwnerKey string       `json:"marketOwnerKey,omitempty"`
+	MarketProfile  string       `json:"marketProfile,omitempty"`
+	MarketAddress  string       `json:"marketAddress,omitempty"`
+	MarketTerms    *MarketTerms `json:"marketTerms,omitempty"`
+	ID             string       `json:"id"`
+	Venue          string       `json:"venue"`
+	Chain          string       `json:"chain,omitempty"`
+	UTxO           cardano.Ref  `json:"utxo"`
+	Asset          Asset        `json:"asset"`
+	Name           string       `json:"name"`
+	Image          string       `json:"image"`
+	Price          string       `json:"priceLovelace"`
+	Seller         string       `json:"seller"`
+	PolicyID       string       `json:"collectionPolicyId"`
+	ListedAt       string       `json:"listedAt,omitempty"`
+	Description    string       `json:"description,omitempty"`
+	Files          []struct {
 		Src  string `json:"src"`
 		Mime string `json:"mime,omitempty"`
 		Name string `json:"name,omitempty"`

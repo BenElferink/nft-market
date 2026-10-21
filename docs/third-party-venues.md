@@ -69,10 +69,41 @@ collector is excluded from the order book.
   validation enforces seller proceeds and NFT delivery even where the venue
   validator alone permits a weaker transaction.
 
-The enabled actions are JPG V2 buy/unlist/migrate/accept/cancel, JPG V3
-buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, and JOB Offer accept/cancel.
-The reviewed limits are two JPG V2 orders, ten JPG V3 orders, and one JOB order
-per transaction. Final aggregate execution budgets must also fit current
+- **Wayup V2:** exact deployed `C0[payouts, owner]`. Normal buy uses
+  `C0[outputOffset]`, an inline serialized-OutRef hash at the pinned fee address,
+  then consecutive ADA-only no-datum payouts. Fee is at least 1 ADA and capped
+  at 10 ADA, with the deployed integer gross-up below the cap. Cancellation is
+  `C1[]`; the authenticated owner can be a payment or stake key. The API exposes
+  `marketOwnerKey` for UI eligibility; builders and Go recheck live authority.
+  Migration signs with that source owner and makes the connected payment key
+  the new Aggro Ask owner. Operator fee bypasses are never constructed. The
+  indexer also recognizes confirmed operator purchases using their distinct
+  first-payout marker and records the actual fee-exempt payout price. Self
+  transfers do not create sales.
+- **Token Riot V2:** explicit ADA single-NFT `Swappable` asks only. Buy is
+  `C6[buyer, specificToken]`; empty specific token selects ADA. The configuration
+  NFT is located and freshly resolved at its pinned script. Fees come from its
+  exact current datum, never published defaults. Seller ADA must equal the datum
+  price; a price below the actual compact output minimum is rejected. Royalties
+  and venue minimum funding are shown before signing. The buyer receives the NFT
+  with all source ADA. Owner `C0[]` recovery returns the entire original Value to
+  the datum's full owner address. Active locks, coupled offers and atomic
+  migration stay disabled. Finite ledger validity is checked against lock bounds.
+- **Legacy V1 recovery:** JPG BuySell/Offers V1, Genesis v3, CNFT v2/DirectSale,
+  and Flipr v1/v2 use their own strict datums and owner cancel branches. Only
+  understood single-NFT asks and existing JPG offers are eligible. Recovery is
+  service-free, requires one owner signer and one script input, and excludes
+  all inline datums and reference inputs. CNFT v2 additionally consumes an
+  ordinary owner payment input. Complete source ADA/assets return to the owner;
+  wallet inputs fund network fees or minimum-ADA increases. Original tag-102
+  constructors and proven bignum-zero encodings survive witness assembly.
+
+The enabled action catalog includes JPG V2 buy/unlist/migrate/accept/cancel,
+JPG V3 buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, JOB Offer
+accept/cancel, Wayup buy/unlist/migrate, Token Riot buy/unlist, and the verified
+legacy owner recovery actions above. The catalog booleans remain authoritative
+for each exact deployment and form. The reviewed limits are two JPG V2 orders,
+ten JPG V3 orders, and one order for each other adapter. Final aggregate execution budgets must also fit current
 protocol limits; larger V2 batches remain disabled under NFT-173.
 
 An approved profile action remains conditional on strict decoding, authenticated
@@ -85,7 +116,8 @@ names are valid bytestrings, distinct from missing/malformed fields.
 service-free cancellation and offer acceptance. The public API forwards a typed
 intent/wallet request to the private validator. Preparation cannot sign or
 submit. Go authenticates outrefs, profile, raw datum and source value, then
-converges each output's current protocol minimum ADA. Buy/migration obtain the
+converges each output's current protocol minimum ADA using its actual wire form.
+Equality-constrained seller legs are rejected when below that minimum. Buy/migration obtain the
 Aggro fee quote after preparation. Pure foreign unlist, offer cancellation and
 acceptance are service-free and cannot obtain Aggro fee authority. Existing
 chain/release/trading readiness gates still apply.
@@ -95,7 +127,9 @@ its entire settlement with prepared terms. Changed payouts/minima require a
 fresh review. Hash inputs remain hash inputs. Original datum CBOR, datum hashes,
 `scriptDataHash`, cost models, fees, collateral, execution budgets and the exact
 final evaluated/returned CBOR are bound together. Wallet witness assembly
-preserves body hash and original datum encoding.
+preserves body hash and original datum encoding. Every foreign adapter evaluates
+the exact returned CBOR and verifies all declared execution budgets after the
+SDK finishes balancing.
 
 Go independently checks inputs, script/hash/language/witnesses, signing
 authority, conservation, every recipient/amount/asset/datum, ordered tags and
@@ -124,13 +158,14 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 
 | Scope kept disabled | Required evidence / issue |
 | --- | --- |
-| JPG legacy V1 BuySell/Offers | Exact authority/ABI and deployed lifecycle; [NFT-160](https://linear.app/yulegent/issue/NFT-160) |
+| Legacy buys and offer fills requiring one signer | Compatibility with private Aggro fee authorization and V1 output rules; [NFT-175](https://linear.app/yulegent/issue/NFT-175) |
 | JOB legacy V1 | Original payout/authority and recovery proof; [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
-| Token Riot | Live configuration NFT/reference script, times and coupled offer/ask refs; [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
-| CNFT versions, Escrow/Exchanger | Versioned recovery/direct-sale and authenticated dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
-| Genesis House V1–V4 | Versioned deployment and executed payout/recovery proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
-| Flipr V1/V2 | Exact ABI, fees, royalty units and authority; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
-| Wayup / Anvil | Indexed marker preimage, fees and owner/input rules; [NFT-167](https://linear.app/yulegent/issue/NFT-167) |
+| Token Riot active-lock exits, paired-ask offers and token prices | Separate fee/time and coupled input proof; [NFT-163](https://linear.app/yulegent/issue/NFT-163), [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
+| Token Riot historical sale/volume recognition | Historical authenticated reference configuration; [NFT-176](https://linear.app/yulegent/issue/NFT-176) |
+| CNFT v1, Escrow/Exchanger, DirectSale buy/close/offer forms | Versioned execution and authenticated mint/exchange dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| Genesis House v1/v2/v4 and v3 buys | Version-specific deployment/ABI and fee-signing compatibility; [NFT-165](https://linear.app/yulegent/issue/NFT-165), [NFT-175](https://linear.app/yulegent/issue/NFT-175) |
+| Flipr v1/v2 buys and token-priced forms | Exact purchase fees, royalty units and token obligations; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
+| Wayup operator bypass construction and multiple/bundled orders | Separate authority/composition proof; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
 | Crashr | Mainnet deployment/use and executed lifecycle; source/audit identity alone is insufficient; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
 | CBOR forms the SDK cannot preserve exactly | Lossless witnesses and final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
@@ -140,7 +175,7 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 
 No cart is silently partitioned, signed or submitted. V1 cannot combine inline
 datums/reference inputs with Aggro creation, and Token Riot Remove returns the
-complete value to the wallet. These profiles cannot claim atomic migration.
+complete value to its original full datum owner address. These profiles cannot claim atomic migration.
 
 ## Indexer, verification and rollout
 
@@ -148,6 +183,9 @@ Understood orders store exact profile/address/terms. Unknown schemas are not
 quoted using generic field guesses. Sale/acceptance classification requires the
 matched ABI, authenticated datum, confirmed redeemer and full payout/NFT proof.
 Unknown spends remove consumed book entries without manufacturing sales/volume.
+Token Riot history currently follows this rule until its historical configuration
+is retained under NFT-176; live transaction construction uses the independently
+authenticated current configuration.
 
 Deploy the matching Go API/authorizer/indexer before the new frontend. Older
 browsers may ignore optional order fields; new preparation requires the matching

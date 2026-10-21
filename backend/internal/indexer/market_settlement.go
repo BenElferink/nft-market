@@ -12,8 +12,9 @@ import (
 // Only confirmed branch and settlement evidence may populate sales/volume.
 // Historical provider rows without a redeemer still reconcile the book.
 type SpendEvidence struct {
-	Action string
-	Unit   string
+	Action        string
+	Unit          string
+	PriceLovelace string // Proven settlement price when a contract branch waives its normal fee.
 }
 
 func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue string, produced []provider.Match) (SpendEvidence, error) {
@@ -39,7 +40,7 @@ func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue stri
 	if venue != "aggro" {
 		outputs := append([]provider.Match(nil), produced...)
 		for i, row := range outputs {
-			if row.DatumType != "inline" || row.Datum != nil || row.DatumHash == "" || (row.Address != cardano.JPGMarketplaceAddress && !cardano.JabTreasuryAddressIsValid(row.Address)) {
+			if row.DatumType != "inline" || row.Datum != nil || row.DatumHash == "" || (row.Address != cardano.JPGMarketplaceAddress && row.Address != cardano.WayupFeeAddress && !cardano.JabTreasuryAddressIsValid(row.Address)) {
 				continue
 			}
 			outputs[i].Datum, err = e.historyDatum(ctx, row.DatumHash)
@@ -233,6 +234,11 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 			if moved || out.Quantity(unit).Cmp(input.Quantity(unit)) != 0 || SameWallet(out.Address, order.Seller) {
 				return none
 			}
+			if order.Wayup != nil {
+				if _, err := cardano.WayupCancellationAuthority(order.Wayup, out.Address); err == nil {
+					return none // A stake-owner transfer to another payment key is not a sale.
+				}
+			}
 			if _, err := cardano.Address(out.Address, e.Provider.Config.Public.Network, true); err != nil {
 				return none
 			}
@@ -243,7 +249,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		return none
 	}
 	switch order.Profile.ABI {
-	case "jpg-v3-ask":
+	case "jpg-v3-ask", "wayup-v2":
 		if branch != 0 || len(fields) != 1 {
 			return none
 		}
@@ -255,24 +261,22 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		if err != nil {
 			return none
 		}
-		for i, payout := range order.Payouts {
-			out, exists := outputs[uint32(offset)+uint32(i)]
-			if !exists || out.Address != payout.Address || coins(out).Cmp(payout.Lovelace) < 0 || len(out.Assets) != 0 {
-				return none
-			}
-			if i == 0 {
-				if out.DatumType != "inline" {
-					return none
-				}
-				datum, err := cardano.AuthenticatedDatum(out)
-				raw, ok := datum.([]byte)
-				if err != nil || !ok || hex.EncodeToString(raw) != hex.EncodeToString(tag) {
-					return none
-				}
-			} else if out.Datum != nil || out.DatumHash != "" {
-				return none
-			}
+		if orderedExternalPayouts(outputs, uint32(offset), order.Payouts, tag) {
+			break
 		}
+		// Only the pinned Wayup program has this second branch. A confirmed
+		// successful execution authenticates its hardcoded operator signer;
+		// the first datum payout carries the outref tag and the separate normal
+		// service output is waived. This is recognition only: builders always
+		// construct the ordinary fee-paying branch.
+		if order.Wayup == nil || !orderedExternalPayouts(outputs, uint32(offset), order.Wayup.Payouts, tag) {
+			return none
+		}
+		price := new(big.Int)
+		for _, payout := range order.Wayup.Payouts {
+			price.Add(price, payout.Lovelace)
+		}
+		return SpendEvidence{Action: "buy", Unit: unit, PriceLovelace: price.String()}
 	case "jab-v2-ib":
 		if branch != 0 || !foreignJabNewTreasuries(fields) || order.JabPlan == nil || !foreignJabProvisionsPaid(order.JabPlan, outputs) {
 			return none
@@ -315,4 +319,29 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		return none
 	}
 	return SpendEvidence{Action: "buy", Unit: unit}
+}
+
+func orderedExternalPayouts(outputs map[uint32]cardano.UTxO, offset uint32, payouts []cardano.ForeignPayout, tag []byte) bool {
+	if len(payouts) == 0 {
+		return false
+	}
+	for i, payout := range payouts {
+		out, exists := outputs[offset+uint32(i)]
+		if !exists || out.Address != payout.Address || coins(out).Cmp(payout.Lovelace) < 0 || len(out.Assets) != 0 {
+			return false
+		}
+		if i == 0 {
+			if out.DatumType != "inline" {
+				return false
+			}
+			datum, err := cardano.AuthenticatedDatum(out)
+			raw, ok := datum.([]byte)
+			if err != nil || !ok || hex.EncodeToString(raw) != hex.EncodeToString(tag) {
+				return false
+			}
+		} else if out.Datum != nil || out.DatumHash != "" || (out.DatumType != "" && out.DatumType != "none") {
+			return false
+		}
+	}
+	return true
 }

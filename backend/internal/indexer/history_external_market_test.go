@@ -46,21 +46,20 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			policyBytes, _ := hex.DecodeString(policy)
 			createHash, spendHash := strings.Repeat("b", 64), strings.Repeat("c", 64)
 			datum := cborHex(t, cbor.Tag{Number: 121, Content: []any{bytes.Repeat([]byte{0x11}, 28), uint64(10000000), policyBytes, []byte{0x41}, bytes.Repeat([]byte{0x33}, 28), uint64(0)}})
-			output := historyRawOutput(address, "2000000", unit, "1", datum)
-			datumHash := ""
-			if scenario == "paid-buy-hash-datum" {
-				// Alonzo-era listings precede inline datums. The verified spending
-				// witness must hydrate their hash from retained history as well.
-				raw, err := hex.DecodeString(datum)
-				if err != nil {
-					t.Fatal(err)
-				}
-				hash := blake2b.Sum256(raw)
-				datumHash = hex.EncodeToString(hash[:])
-				delete(output, "datum")
-				output["datumHash"] = datumHash
+			// Plutus V1 orders use hash datums. Exercise both a preimage retained
+			// at creation and one first authenticated by the spending witness.
+			raw, err := hex.DecodeString(datum)
+			if err != nil {
+				t.Fatal(err)
 			}
+			hash := blake2b.Sum256(raw)
+			datumHash := hex.EncodeToString(hash[:])
+			output := historyRawOutput(address, "2000000", unit, "1", "")
+			output["datumHash"] = datumHash
 			create := historyRawTx(createHash, []any{}, []any{output}, store.Document{policy: store.Document{"41": "1"}})
+			if scenario != "paid-buy-hash-datum" {
+				create["datums"] = store.Document{datumHash: datum}
+			}
 			persistHistoryFixture(t, e, Block{Height: 1, Slot: 100, Hash: strings.Repeat("d", 64), Transactions: []store.Document{create}})
 			seller, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
 			buyer, _ := cardano.FromKeys(strings.Repeat("22", 28), "", "mainnet")
@@ -76,9 +75,7 @@ func TestHistoryForeignColdMarketWithoutReleasePersistsConfirmedActivity(t *test
 			}
 			marketAddress, _ := cardano.FromKeys(cardano.LegacyJPGMarketplaceKey, "", "mainnet")
 			spend := historyRawTx(spendHash, []any{store.Document{"transaction": store.Document{"id": createHash}, "index": 0}}, []any{historyRawOutput(seller, payment, "", "", ""), historyRawOutput(buyer, "2000000", unit, "1", ""), historyRawOutput(marketAddress, "1000000", "", "", "")}, nil)
-			if datumHash != "" {
-				spend["datums"] = store.Document{datumHash: datum}
-			}
+			spend["datums"] = store.Document{datumHash: datum}
 			if redeemer != "" {
 				spend["redeemers"] = []any{store.Document{"validator": store.Document{"purpose": "spend", "index": 0}, "redeemer": redeemer}}
 			}

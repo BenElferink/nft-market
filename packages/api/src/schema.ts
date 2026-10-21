@@ -962,6 +962,8 @@ export interface components {
             marketProfile?: string;
             marketAddress?: string;
             marketTerms?: components["schemas"]["MarketTerms"];
+            /** @description Authenticated source datum cancellation key. It can be a stake key for Wayup; never grants authority without live revalidation. */
+            marketOwnerKey?: string;
         };
         Offer: {
             id: string;

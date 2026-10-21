@@ -11,8 +11,8 @@ export function ListingDesk({
   preferMigrate = false,
 }: {
   listing: Listing;
-  buy: TxIntent;
-  unlist: TxIntent;
+  buy?: TxIntent;
+  unlist?: TxIntent;
   migrate?: TxIntent;
   preferMigrate?: boolean;
 }) {

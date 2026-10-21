@@ -32,6 +32,11 @@ type ForeignPayout struct {
 	Expected ExpectedValue
 }
 type ForeignOrder struct {
+	RecoveryAddress                   string
+	TokenRiot                         *TokenRiotDatum
+	TokenRiotPlan                     *TokenRiotPlan
+	Wayup                             *WayupDatum
+	Legacy                            *LegacyMarketDatum
 	JabBuy                            *JabInstantBuyDatum
 	JabOffer                          *JabOfferDatum
 	JabPlan                           *JabSettlementPlan
@@ -444,16 +449,12 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 		order, err = parseForeignJab(u, network, false)
 	case "jab-v2-offer":
 		order, err = parseForeignJab(u, network, true)
-	case "jpg-v1-sale":
-		if _, e := AuthenticatedDatum(u); e != nil {
-			return nil, e
-		}
-		var sale *LegacyJPGSale
-		sale, err = DecodeLegacyJPGSale(u, network)
-		if err == nil {
-			order = &ForeignOrder{Owner: sale.Seller, Kind: "ask", Policy: sale.Policy, Name: sale.AssetName, Price: sale.Price, Deposit: u.Quantity("lovelace")}
-			order.Seller, _ = FromKeys(sale.Seller, "", network)
-		}
+	case "tokenriot-v2":
+		order, err = parseForeignTokenRiot(u, network)
+	case "wayup-v2":
+		order, err = parseForeignWayup(u, network)
+	case "jpg-v1-sale", "jpg-v1-offer", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
+		order, err = parseForeignLegacy(u, network)
 	default:
 		return nil, errors.New("market deployment has no verified datum decoder")
 	}

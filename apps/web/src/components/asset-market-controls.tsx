@@ -92,7 +92,7 @@ export function AssetMarketControls({
   const spent = useListingSpent(listing.id);
   if (spent) return <p role="status" className="text-sm text-muted">Transaction submitted. Waiting for the market to update.</p>;
   if (access.canList) return <ListForm listing={listing} />;
-  if (listed && buy && unlist) {
+  if (listed && (buy || unlist || migrate)) {
     return (
       <ListingDesk
         listing={listing}

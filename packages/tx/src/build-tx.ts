@@ -2,15 +2,18 @@ import {
   Address,
   Assets,
   Data,
+  DatumHash,
   InlineDatum,
   KeyHash,
   Mint,
   ScriptHash,
+  Time,
   Transaction,
   TransactionBody,
   TransactionHash,
   TransactionInput,
   TxOut,
+  mainnet,
   type UTxO,
 } from "@evolution-sdk/evolution";
 import type {
@@ -49,6 +52,8 @@ import {
 import {
   listingFieldsFrom,
   resolveVenueOrder,
+  resolveTokenRiotConfiguration,
+  tokenRiotInputFromUtxo,
   venueOrderOwner,
   type ListingFields,
   type ResolvedVenueOrder,
@@ -57,8 +62,12 @@ import {
 import { assertEvaluationBudgets, serializeDatumTransaction, transactionRedeemers, withDatumWitnesses, type AuthenticatedDatum } from "./datum-witness.ts";
 import { jpgRedeemer } from "./jpg-market.ts";
 import { jabRedeemer } from "./jab-market.ts";
-import { assertPreparedForeignTerms, planForeignJpgBuy, planForeignJpgOffer, planForeignJabBuy, planForeignJabOffer, normalizeForeignOutput, type ForeignOutput } from "./foreign-settlement.ts";
+import { wayupCancellationAuthority, wayupRedeemer } from "./wayup-market.ts";
+import { assertTokenRiotInputComposition, authenticateTokenRiotOrder, tokenRiotPayToFromAddress, tokenRiotRedeemer, type TokenRiotAuthenticatedOrder, type TokenRiotValidity } from "./tokenriot-market.ts";
+import { sameWallet } from "./address.ts";
+import { assertPreparedForeignTerms, planForeignJpgBuy, planForeignJpgOffer, planForeignJabBuy, planForeignJabOffer, planForeignWayupBuy, planForeignTokenRiotBuy, planForeignTokenRiotRemove, normalizeForeignOutput, type ForeignOutput } from "./foreign-settlement.ts";
 import { intentSettlementAmounts } from "./intents.ts";
+import { legacyMarketRedeemer, planLegacyRecovery } from "./legacy-market.ts";
 
 export type BuildWallet = {
   changeAddress: string;
@@ -71,6 +80,10 @@ export type BuildWallet = {
   operationDatums?: AuthenticatedDatum[];
   operationOutputCount?: number;
   operationServiceRequired?: boolean;
+  operationForeign?: boolean;
+  operationValidity?: TokenRiotValidity;
+  operationTokenRiot?: { address: string; network: NetworkId; cache: VenueScriptCache; order: TokenRiotAuthenticatedOrder; configuration?: ResolvedVenueOrder["tokenRiotConfiguration"] };
+  operationLegacy?: { owner: string; refundAddress: string; sourceId: string; datumHash: string; requiresOwnerInput: boolean };
   addresses?: string[];
   stakeAddress?: string | null;
 };
@@ -221,6 +234,7 @@ function utxoId(utxo: UTxO.UTxO): string {
 }
 
 function recordVenueDatum(wallet: BuildWallet, resolved: ResolvedVenueOrder): void {
+  wallet.operationForeign = true;
   if (resolved.datumWitness && !wallet.operationDatums?.some(item => item.hash === resolved.datumWitness!.hash)) (wallet.operationDatums ??= []).push(resolved.datumWitness);
 }
 
@@ -228,11 +242,61 @@ function requireWalletOwner(wallet: BuildWallet, key: string): void {
   if (![wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => paymentKeyHashHex(address) === key)) fail("This connected wallet does not control the live marketplace owner key.");
 }
 
-function foreignRedeemer(resolved: ResolvedVenueOrder, action: "buy" | "cancel", offset = 0): Data.Data {
+function requireVenueWalletOwner(wallet: BuildWallet, resolved: ResolvedVenueOrder): string {
+  const owner = venueOrderOwner(resolved).key;
+  if (resolved.wayupDatum) {
+    if (![wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => wayupCancellationAuthority(resolved.wayupDatum!, address))) fail("This connected wallet does not control the live Wayup payment or stake owner key.");
+  } else requireWalletOwner(wallet, owner);
+  return owner;
+}
+
+function foreignRedeemer(resolved: ResolvedVenueOrder, action: "buy" | "cancel", offset = 0, buyerAddress?: string): Data.Data {
+  if (resolved.legacy) return legacyMarketRedeemer(resolved.legacy.profile, action);
   const jpg = resolved.jpgDatum ?? resolved.jpg;
   if (jpg) return action === "buy" ? jpgRedeemer.buy(jpg.abi, offset) : jpgRedeemer.cancel(jpg.abi);
   if (resolved.jabAsk || resolved.jabOffer) return action === "buy" ? jabRedeemer.accept() : jabRedeemer.cancel();
+  if (resolved.wayup) return action === "buy" ? wayupRedeemer.buy(offset) : wayupRedeemer.cancel();
+  if (resolved.tokenRiot) {
+    if (action === "cancel") return tokenRiotRedeemer.remove();
+    if (!buyerAddress) fail("Token Riot buy requires its exact buyer address.");
+    return tokenRiotRedeemer.buy(tokenRiotPayToFromAddress(buyerAddress));
+  }
   fail("The live script has no verified action redeemer.");
+}
+
+function prepareLegacyRecovery(wallet: BuildWallet, resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, network: NetworkId): void {
+  if (!resolved.legacy || !resolved.datumWitness || utxo.datumOption?._tag !== "DatumHash") fail("Legacy recovery requires the original authenticated hash datum.");
+  if (wallet.operationLegacy && wallet.operationLegacy.sourceId !== utxoId(utxo)) fail("Legacy recovery requires a separate transaction for each source order.");
+  const ownerAddress = [wallet.changeAddress, ...(wallet.addresses ?? [])].find(address => { const parsed = addr(address); return parsed.networkId === 1 && parsed.paymentCredential._tag === "KeyHash" && KeyHash.toHex(parsed.paymentCredential) === resolved.legacy!.owner; });
+  if (!ownerAddress) fail("This wallet has no matching legacy owner payment address.");
+  const plan = planLegacyRecovery({ profile: resolved.legacy.profile, sourceAddress: Address.toBech32(utxo.address), datumType: "hash", datumCbor: resolved.datumWitness.cbor, datumHash: DatumHash.toHex(utxo.datumOption), inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() })), ownerAddress, network });
+  wallet.operationLegacy = { owner: plan.datum.owner, refundAddress: plan.refundAddress, sourceId: utxoId(utxo), datumHash: resolved.datumWitness.hash, requiresOwnerInput: plan.requiresOwnerInput };
+}
+
+function legacyOrdinaryOwnerInput(input: UTxO.UTxO, owner: string): boolean {
+  return !input.datumOption && !input.scriptRef && input.address.networkId === 1 && input.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(input.address.paymentCredential) === owner;
+}
+
+function collectLegacyOwnerInput(builder: ReturnType<QueryClient["newTx"]>, wallet: BuildWallet, available: UTxO.UTxO[]) {
+  const legacy = wallet.operationLegacy;
+  if (!legacy?.requiresOwnerInput) return builder;
+  const ordinary = available.filter(input => legacyOrdinaryOwnerInput(input, legacy.owner)).sort((a, b) => Assets.lovelaceOf(a.assets) > Assets.lovelaceOf(b.assets) ? -1 : 1);
+  const adaOnly = ordinary.filter(input => Assets.getUnits(input.assets).every(unit => unit === "lovelace"));
+  // Reserve the sole ADA-only output for collateral when funding must share
+  // a wallet output with native assets; return those assets explicitly below.
+  const input = adaOnly.length > 1 ? adaOnly[0] : ordinary.find(input => Assets.getUnits(input.assets).some(unit => unit !== "lovelace")) ?? adaOnly[0];
+  if (!input) fail("CNFT v2 recovery requires an ordinary owner wallet input and separate collateral.");
+  return recordWalletSpend(wallet, input) ? builder.collectFrom({ inputs: [input] }) : builder;
+}
+
+async function tokenRiotOperationValidity(client: QueryClient, wallet: BuildWallet): Promise<TokenRiotValidity> {
+  if (wallet.operationValidity) return wallet.operationValidity;
+  if (!client.getCurrentTime) fail("Token Riot requires the authoritative mainnet chain clock.");
+  const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
+  const validity = { from: now / 1000n * 1000n, until: (expiry < now + 300_000n ? expiry : now + 300_000n) / 1000n * 1000n };
+  if (validity.until <= now) fail("Token Riot validity has expired. Refresh before signing.");
+  wallet.operationValidity = validity;
+  return validity;
 }
 
 function payForeignOutput(builder: ReturnType<QueryClient["newTx"]>, output: ForeignOutput) {
@@ -379,7 +443,8 @@ export async function finishTransaction(
 ): Promise<BuiltTx> {
   const now = client.getCurrentTime ? await client.getCurrentTime() : BigInt(Date.now());
   const quoteExpiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
-  const to = quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n;
+  const from = wallet.operationValidity?.from ?? now;
+  const to = wallet.operationValidity?.until ?? (quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n);
   if (to <= now) fail("Fee quote has expired; refresh before signing.");
   const payerKey = wallet.feeQuote ? paymentKeyHashHex(wallet.changeAddress) : undefined;
   if (payerKey) builder = builder.addSigner({ keyHash: KeyHash.fromHex(payerKey) });
@@ -412,6 +477,23 @@ export async function finishTransaction(
   const references: UTxO.UTxO[] = [];
   const explicitProofs: Array<{ input: UTxO.UTxO; outgoing: ReadonlySet<string> }> = [];
   let fallbackBuilder: ReturnType<QueryClient["newTx"]> | undefined;
+  if (wallet.operationLegacy) {
+    const legacy = wallet.operationLegacy;
+    if (wallet.operationServiceRequired !== false || wallet.feeQuote || wallet.expectedServiceLovelace !== 0n) fail("Legacy owner recovery must be service-free and independently confirmed.");
+    available = available.filter(input => legacyOrdinaryOwnerInput(input, legacy.owner));
+    for (const [id, outgoing] of wallet.operationWalletSpends ?? []) {
+      const input = available.find(input => utxoId(input) === id);
+      if (!input) fail("Legacy recovery selected an incompatible wallet input.");
+      explicitProofs.push({ input, outgoing });
+    }
+    const nativeProofs = explicitProofs.filter(proof => Assets.getUnits(proof.input.assets).some(unit => unit !== "lovelace"));
+    if (nativeProofs.length) {
+      builder = returnOrdinaryAssets(builder, nativeProofs);
+      wallet.operationOutputCount = (wallet.operationOutputCount ?? 0) + 1;
+    }
+    const explicitIds = new Set(explicitProofs.map(proof => utxoId(proof.input)));
+    available = available.filter(input => !explicitIds.has(utxoId(input)));
+  }
   if (evidence.length) {
     const resolved = await client.getUtxosByOutRef(evidence.map(item => new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(item.outRef.txHash), index: BigInt(item.outRef.index) })));
     for (const item of evidence) {
@@ -432,7 +514,7 @@ export async function finishTransaction(
     }
     available = available.filter(input => !evidenceIds.has(utxoId(input)));
   }
-  const complete = async (selected: ReturnType<QueryClient["newTx"]>, collateralTarget?: bigint) => (await selected.setValidity({ from: now, to }).build({ changeAddress: addr(wallet.changeAddress), availableUtxos: available, autoMinUtxo: false, ...(collateralTarget ? { setCollateral: collateralTarget } : {}) })).toTransaction();
+  const complete = async (selected: ReturnType<QueryClient["newTx"]>, collateralTarget?: bigint) => (await selected.setValidity({ from, to }).build({ changeAddress: addr(wallet.changeAddress), availableUtxos: available, autoMinUtxo: false, ...(collateralTarget ? { setCollateral: collateralTarget } : {}) })).toTransaction();
   const boundedCollateralTarget = () => {
     if (!Number.isSafeInteger(protocol.maxCollateralInputs) || protocol.maxCollateralInputs < 1) fail("Protocol collateral input limit is unavailable.");
     // Evolution selects at most three inputs, ordered by descending ADA value.
@@ -475,6 +557,12 @@ export async function finishTransaction(
     const evaluated = await client.evaluateTx(tx);
     assertEvaluationBudgets(tx, evaluated);
   }
+  if (wallet.operationForeign && !wallet.operationDatums?.length) {
+    // The SDK may rebalance fees/change after evaluating a draft. Every foreign
+    // adapter binds its exact final body and budgets before wallet review.
+    const evaluated = await client.evaluateTx(tx);
+    assertEvaluationBudgets(tx, evaluated);
+  }
   if (payerKey && !tx.body.requiredSigners?.some(key => KeyHash.toHex(key) === payerKey)) fail("Finished transaction is missing the quoted payer's required signer.");
   for (const item of evidence) {
     const matches = (input: { transactionId: TransactionHash.TransactionHash; index: bigint }) => TransactionHash.toHex(input.transactionId) === item.outRef.txHash && Number(input.index) === item.outRef.index;
@@ -507,6 +595,33 @@ export async function finishTransaction(
     if (serviceTotal(tx) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
     const marker = tx.body.outputs.find(output => output.datumOption?._tag === "InlineDatum" && Data.toCBORHex(output.datumOption.data) === Data.toCBORHex(serviceTag()));
     if (marker && ((wallet.expectedServiceAddress && Address.toBech32(marker.address) !== wallet.expectedServiceAddress) || Assets.getUnits(marker.assets).some(unit => unit !== "lovelace"))) fail("Finished transaction changed the exact service recipient or native assets.");
+  }
+  if (wallet.operationTokenRiot) {
+    const operation = wallet.operationTokenRiot;
+    if (!wallet.operationValidity || tx.body.validityIntervalStart == null || tx.body.ttl == null || Time.slotToUnixTime(tx.body.validityIntervalStart, mainnet.slotConfig) !== wallet.operationValidity.from || Time.slotToUnixTime(tx.body.ttl, mainnet.slotConfig) !== wallet.operationValidity.until) fail("Finished Token Riot validity changed from its checked lock interval.");
+    const inputs = await client.getUtxosByOutRef([...tx.body.inputs]);
+    if (inputs.length !== tx.body.inputs.length || new Set(inputs.map(utxoId)).size !== inputs.length || inputs.some(input => !tx.body.inputs.some(ref => TransactionHash.toHex(ref.transactionId) === TransactionHash.toHex(input.transactionId) && ref.index === input.index))) fail("Token Riot input liveness changed before signing.");
+    assertTokenRiotInputComposition(inputs.map(input => ({ address: Address.toBech32(input.address), datumType: input.datumOption?._tag === "InlineDatum" ? "inline" : "other" })), operation.address, 1);
+    const source = inputs.find(input => utxoId(input) === `${operation.order.input.txHash}#${operation.order.input.index}`);
+    if (!source) fail("Token Riot source is no longer live.");
+    const liveOrder = authenticateTokenRiotOrder(tokenRiotInputFromUtxo(source), operation.network);
+    if (liveOrder.datumCbor !== operation.order.datumCbor || liveOrder.datumHash !== operation.order.datumHash || liveOrder.input.address !== operation.order.input.address || liveOrder.input.lovelace !== operation.order.input.lovelace || liveOrder.input.assets.length !== operation.order.input.assets.length || liveOrder.input.assets.some(asset => !operation.order.input.assets.some(original => original.unit === asset.unit && BigInt(original.quantity) === BigInt(asset.quantity)))) fail("Token Riot source value or original datum changed before signing.");
+    if (operation.configuration) {
+      const original = operation.configuration.authenticated;
+      const current = await resolveTokenRiotConfiguration(client, operation.network, operation.cache);
+      if (current.authenticated.input.txHash !== original.input.txHash || current.authenticated.input.index !== original.input.index || current.authenticated.input.address !== original.input.address || current.authenticated.input.lovelace !== original.input.lovelace || current.authenticated.datumCbor !== original.datumCbor || current.authenticated.datumHash !== original.datumHash || !tx.body.referenceInputs?.some(ref => TransactionHash.toHex(ref.transactionId) === original.input.txHash && ref.index === BigInt(original.input.index))) fail("Token Riot configuration changed after confirmation. Refresh and review its live fee.");
+    }
+  }
+  if (wallet.operationLegacy) {
+    const legacy = wallet.operationLegacy;
+    if (tx.body.referenceInputs?.length || tx.body.requiredSigners?.length !== 1 || KeyHash.toHex(tx.body.requiredSigners[0]!) !== legacy.owner || [...tx.body.outputs, ...(tx.body.collateralReturn ? [tx.body.collateralReturn] : [])].some(output => output.datumOption?._tag === "InlineDatum" || output.scriptRef)) fail("Legacy recovery requires one owner signer, no reference inputs and no inline output datums.");
+    // Ordinary funding and collateral may share an out-ref: ledger success
+    // and failure consume different branches. Resolve each live output once.
+    const refs = [...new Map([...tx.body.inputs, ...(tx.body.collateralInputs ?? [])].map(ref => [`${TransactionHash.toHex(ref.transactionId)}#${ref.index}`, ref])).values()], inputs = await client.getUtxosByOutRef(refs);
+    if (inputs.length !== refs.length || new Set(inputs.map(utxoId)).size !== inputs.length || inputs.some(input => !refs.some(ref => TransactionHash.toHex(ref.transactionId) === TransactionHash.toHex(input.transactionId) && ref.index === input.index))) fail("Legacy recovery input liveness changed before signing.");
+    const source = inputs.find(input => utxoId(input) === legacy.sourceId);
+    if (!source || source.datumOption?._tag !== "DatumHash" || DatumHash.toHex(source.datumOption) !== legacy.datumHash || inputs.some(input => utxoId(input) !== legacy.sourceId && !legacyOrdinaryOwnerInput(input, legacy.owner))) fail("Legacy recovery requires exactly its source and ordinary owner funding/collateral inputs.");
+    if (legacy.requiresOwnerInput && !tx.body.inputs.some(ref => inputs.some(input => utxoId(input) !== legacy.sourceId && legacyOrdinaryOwnerInput(input, legacy.owner) && TransactionHash.toHex(ref.transactionId) === TransactionHash.toHex(input.transactionId) && ref.index === input.index))) fail("CNFT v2 recovery is missing its consumed ordinary owner input.");
   }
   check?.(tx);
   return {
@@ -634,6 +749,12 @@ async function buildBuy(
     if (listing.venue === "aggro" && !venueCan("aggro", "buy")) fail("Aggro buying is unavailable.");
     const utxo = await fetchUtxo(client, listing.utxo);
     const resolved = listing.venue === "aggro" ? undefined : await resolveVenueOrder(client, utxo, listing, scripts.network, "buy", scriptCache);
+    if (resolved?.tokenRiot) {
+      if (utxoId(utxo) !== `${listing.utxo.txHash}#${listing.utxo.index}`) fail("Token Riot provider returned a different source output.");
+      await tokenRiotOperationValidity(client, wallet);
+      wallet.operationTokenRiot = { address: Address.toBech32(utxo.address), network: scripts.network, cache: scriptCache, order: resolved.tokenRiot, configuration: resolved.tokenRiotConfiguration };
+      available = available.filter(input => input.datumOption?._tag !== "InlineDatum");
+    }
     entries.push({ listing, utxo, resolved, fields: listingFieldsFrom(utxo, listing, resolved) });
   }
   const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "buy");
@@ -650,6 +771,7 @@ async function buildBuy(
   let royaltyPaid = 0n;
   builder = builder.addSigner({ keyHash: KeyHash.fromHex(buyerVkh) });
   for (const { listing, utxo, resolved, fields } of entries) {
+    if (resolved?.wayup && [wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => wayupCancellationAuthority(resolved.wayup!, address) || sameWallet(address, resolved.wayup!.sellerAddress))) fail("This wallet cannot buy its own Wayup listing.");
     const quantity = quantityOf(listing);
     if (fields.assetName !== listing.asset.assetName || fields.policyId !== listing.asset.policyId) {
       fail("The listing asset does not match the ask datum.");
@@ -708,15 +830,16 @@ async function buildBuy(
       nftDeposit += NFT_OUTPUT_LOVELACE;
     } else {
       if (!resolved || !protocol) fail("Missing authenticated marketplace settlement.");
-      const settlement = resolved.jpg ? planForeignJpgBuy(resolved, utxo, protocol, buyerBech) : planForeignJabBuy(resolved, utxo, protocol, buyerBech);
+      const settlement = resolved.jpg ? planForeignJpgBuy(resolved, utxo, protocol, buyerBech) : resolved.wayup ? planForeignWayupBuy(resolved, utxo, protocol, buyerBech) : resolved.tokenRiot ? planForeignTokenRiotBuy(resolved, utxo, protocol, buyerBech, wallet.operationValidity!) : planForeignJabBuy(resolved, utxo, protocol, buyerBech);
       assertPreparedForeignTerms(listing, settlement);
       recordVenueDatum(wallet, resolved);
-      builder = builder.attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "buy", outputIndex), label: `buy ${listing.name}` });
+      builder = builder.attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "buy", outputIndex, buyerBech), label: `buy ${listing.name}` });
+      if (resolved.tokenRiotConfiguration) builder = builder.readFrom({ referenceInputs: [resolved.tokenRiotConfiguration.utxo] });
       for (const output of settlement.outputs) {
         foreignExact.push({ index: outputIndex++, output });
         builder = payForeignOutput(builder, output);
       }
-      const nftOutput = normalizeForeignOutput({ address: Address.toBech32(buyer), assets: nftAssets(fields.policyId, fields.assetName, quantity), label: "ADA with your NFT" }, protocol);
+      const nftOutput = settlement.nftOutput ?? normalizeForeignOutput({ address: Address.toBech32(buyer), assets: nftAssets(fields.policyId, fields.assetName, quantity), label: "ADA with your NFT" }, protocol);
       foreignExact.push({ index: outputIndex++, output: nftOutput });
       builder = payForeignOutput(builder, nftOutput);
       sellerPaid += settlement.seller;
@@ -757,23 +880,33 @@ async function buildUnlist(
     const utxo = await fetchUtxo(client, listing.utxo);
     if (listing.venue === "aggro") entries.push({ listing, utxo, owner: listingFieldsFrom(utxo, listing).sellerVkh });
     else {
-      const resolved = await resolveVenueOrder(client, utxo, listing, scripts.network, "unlist", scriptCache), owner = venueOrderOwner(resolved).key;
-      requireWalletOwner(wallet, owner);
+      const resolved = await resolveVenueOrder(client, utxo, listing, scripts.network, "unlist", scriptCache), owner = requireVenueWalletOwner(wallet, resolved);
+      if (resolved.legacy) prepareLegacyRecovery(wallet, resolved, utxo, scripts.network);
+      if (resolved.tokenRiot) {
+        if (utxoId(utxo) !== `${listing.utxo.txHash}#${listing.utxo.index}`) fail("Token Riot provider returned a different source output.");
+        await tokenRiotOperationValidity(client, wallet);
+        wallet.operationTokenRiot = { address: Address.toBech32(utxo.address), network: scripts.network, cache: scriptCache, order: resolved.tokenRiot };
+        available = available.filter(input => input.datumOption?._tag !== "InlineDatum");
+      }
       recordVenueDatum(wallet, resolved);
       entries.push({ listing, utxo, resolved, owner });
     }
   }
   const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "unlist");
   if (!composition.compatible) fail(composition.reason);
+  if (wallet.operationLegacy && entries.length !== 1) fail("Each legacy recovery requires a separate transaction.");
   let builder = client.newTx();
   const expected: Array<{ index: number; output: ForeignOutput }> = [];
   const protocol = entries.some(entry => entry.resolved) ? await client.getProtocolParameters() : undefined;
   for (const { listing, utxo, resolved, owner } of entries) {
     builder = builder.attachScript({ script: resolved?.script ?? scripts.ask }).collectFrom({ inputs: [utxo], redeemer: resolved ? foreignRedeemer(resolved, "cancel") : askRedeemer.cancel(), label: `unlist ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(owner) });
-    const output = protocol ? normalizeForeignOutput({ address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" };
+    const ownerWalletAddress = resolved?.tokenRiot ? [wallet.changeAddress, ...(wallet.addresses ?? [])].find(address => paymentKeyHashHex(address) === owner) : undefined;
+    const refundAddress = resolved?.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress;
+    const output = resolved?.tokenRiot && protocol && ownerWalletAddress ? planForeignTokenRiotRemove(resolved, utxo, protocol, ownerWalletAddress, wallet.operationValidity!) : protocol ? normalizeForeignOutput({ address: refundAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: refundAddress, assets: utxo.assets, label: "Returned to you" };
     expected.push({ index: expected.length, output });
     builder = payForeignOutput(builder, output);
   }
+  builder = collectLegacyOwnerInput(builder, wallet, available);
   const fee = listings.some(listing => listing.venue === "aggro") ? builderFee(wallet, listings.length) : 0n;
   builder = payService(builder, fee, scripts.network);
   wallet.operationOutputCount = entries.length + (fee > 0n ? 1 : 0);
@@ -885,10 +1018,12 @@ async function buildCancelOffer(
     if (resolved.jpg?.kind !== "offer" && !resolved.jabOffer) fail("The live output is not an existing supported marketplace offer.");
     const owner = venueOrderOwner(resolved);
     requireWalletOwner(wallet, owner.key);
+    if (resolved.legacy) prepareLegacyRecovery(wallet, resolved, utxo, scripts.network);
     recordVenueDatum(wallet, resolved);
-    const output = normalizeForeignOutput({ address: wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, await client.getProtocolParameters());
+    const output = normalizeForeignOutput({ address: resolved.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, await client.getProtocolParameters());
     let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "cancel"), label: "cancel-existing-venue-offer" }).addSigner({ keyHash: KeyHash.fromHex(owner.key) });
     builder = payForeignOutput(builder, output);
+    builder = collectLegacyOwnerInput(builder, wallet, available);
     wallet.operationOutputCount = 1;
     return finishTransaction(client, builder, wallet, available, tx => { assertForeignOutputs(tx, [{ index: 0, output }]); if (serviceTotal(tx) !== 0n) fail("Cancelling an existing foreign offer must not charge an Aggro service fee."); });
   }
@@ -1090,7 +1225,11 @@ async function buildMigrate(
   const utxo = await fetchUtxo(client, listing.utxo);
   const resolved = await resolveVenueOrder(client, utxo, listing, scripts.network, "migrate", new Map());
   if (resolved.profile.migration !== "atomic" || resolved.script._tag === "PlutusV1") fail("This legacy venue requires confirmed recovery to your wallet before a new Aggro listing.");
-  const fields = listingFieldsFrom(utxo, listing, resolved);
+  const originalFields = listingFieldsFrom(utxo, listing, resolved);
+  const cancelOwner = requireVenueWalletOwner(wallet, resolved);
+  // Stake-authorized Wayup recovery may come from an older payment address.
+  // The new Aggro ask is always owned by this connected wallet's payment key.
+  const fields = resolved.wayup ? { ...originalFields, sellerVkh: paymentKeyHashHex(wallet.changeAddress), stakeHex: stakeKeyHex(wallet.changeAddress) } : originalFields;
   requireWalletOwner(wallet, fields.sellerVkh);
   const quantity = Assets.getByUnit(utxo.assets, fields.policyId + fields.assetName);
   if (quantity !== 1n || quantity !== quantityOf(listing)) fail("Migration requires one live matching NFT.");
@@ -1104,6 +1243,7 @@ async function buildMigrate(
   await requireFillable(client, scripts, registry, price, addressFromPaymentStake(fields.sellerVkh, matchingSellerStake(wallet, fields), scripts.network), Assets.lovelaceOf(output.assets), PayRole.Seller);
   recordVenueDatum(wallet, resolved);
   let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "cancel"), label: `migrate ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(fields.sellerVkh) });
+  if (cancelOwner !== fields.sellerVkh) builder = builder.addSigner({ keyHash: KeyHash.fromHex(cancelOwner) });
   builder = payForeignOutput(builder, output);
   const fee = builderFee(wallet);
   builder = payService(builder, fee, scripts.network);
@@ -1198,7 +1338,7 @@ export async function buildUnsignedTx(opts: {
   if (feeQuote) {
     feeQuoteServiceFee(feeQuote, { assetCount: count, action: spec.action, network: opts.network, changeAddress: opts.wallet.changeAddress, releaseId: contractRelease(opts.network).id });
   }
-  opts = { ...opts, wallet: { ...opts.wallet, operationWalletSpends: new Map(), operationDatums: [], operationOutputCount: undefined, operationServiceRequired: serviceRequired, feeQuote, expectedServiceAddress: contractRelease(opts.network).serviceAddress, expectedServiceLovelace: serviceRequired ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : 0n } };
+  opts = { ...opts, wallet: { ...opts.wallet, operationWalletSpends: new Map(), operationDatums: [], operationOutputCount: undefined, operationForeign: false, operationValidity: undefined, operationTokenRiot: undefined, operationLegacy: undefined, operationServiceRequired: serviceRequired, feeQuote, expectedServiceAddress: contractRelease(opts.network).serviceAddress, expectedServiceLovelace: serviceRequired ? feeQuote ? BigInt(feeQuote.serviceLovelace) : aggroServiceFee(count) : 0n } };
   if (addr(opts.wallet.changeAddress).networkId !== (opts.network === "mainnet" ? 1 : 0)) fail("Wallet and application belong to different networks.");
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);

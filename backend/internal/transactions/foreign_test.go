@@ -142,9 +142,9 @@ func TestForeignServicePolicyAndAggroOnlyCreation(t *testing.T) {
 func TestPrepareDoesNotOverrideUnverifiedVenueActionGate(t *testing.T) {
 	f := newFixture(t)
 	u, order := foreignTestJPG(t, false)
-	unverified, ok := registry.MarketProfileByID("wayup-ask")
+	unverified, ok := registry.MarketProfileByID("tokhun-v1")
 	if !ok || unverified.Allows("buy") {
-		t.Fatal("fixture requires an unverified Wayup deployment")
+		t.Fatal("fixture requires an unverified Tokhun deployment")
 	}
 	order.Profile = unverified
 	u.Address = foreignTestAddress(t, unverified.PaymentHash)

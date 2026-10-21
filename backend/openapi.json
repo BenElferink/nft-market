@@ -5147,6 +5147,11 @@
           },
           "marketTerms": {
             "$ref": "#/components/schemas/MarketTerms"
+          },
+          "marketOwnerKey": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$",
+            "description": "Authenticated source datum cancellation key. It can be a stake key for Wayup; never grants authority without live revalidation."
           }
         },
         "required": [

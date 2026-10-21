@@ -20,8 +20,8 @@ export function ListingActions({
   preferMigrate = false,
 }: {
   listing: Listing;
-  buy: TxIntent;
-  unlist: TxIntent;
+  buy?: TxIntent;
+  unlist?: TxIntent;
   migrate?: TxIntent;
   preferMigrate?: boolean;
 }) {
@@ -33,15 +33,15 @@ export function ListingActions({
     session.openConnect({ chain: access.chain });
   };
   const intent =
-    action === "unlist" ? unlist : action === "migrate" ? migrate ?? buy : buy;
+    action === "unlist" ? unlist : action === "migrate" ? migrate : buy;
   const confirmLabel =
     action === "unlist" ? "Confirm unlist" : action === "migrate" ? "Confirm migrate" : "Confirm buy";
 
   const drawer = (
     <TxConfirmDrawer
-      open={action !== null}
+      open={action !== null && intent !== undefined}
       onClose={() => setAction(null)}
-      intent={intent}
+      intent={intent ?? null}
       confirmLabel={confirmLabel}
     />
   );
@@ -71,7 +71,7 @@ export function ListingActions({
   if (access.isSeller) {
     return (
       <div className="flex flex-wrap gap-2" data-testid="listing-actions">
-        {access.canUnlist ? (
+        {access.canUnlist && unlist ? (
           <button type="button" className="btn-primary px-5 py-2.5 text-sm" onClick={() => setAction("unlist")}>
             <PackageMinus className="size-4 shrink-0" aria-hidden="true" />Unlist
           </button>
@@ -97,12 +97,12 @@ export function ListingActions({
         type="button"
         className="btn-primary px-5 py-2.5 text-sm"
         onClick={() => setAction("buy")}
-        disabled={!access.canBuy}
+        disabled={!access.canBuy || !buy}
         title={access.buyDisabledReason}
       >
         <ShoppingBag className="size-4 shrink-0" aria-hidden="true" />Buy
       </button>
-      <AddToCart listing={listing} size="desk" disabled={!access.canCart} />
+      <AddToCart listing={listing} size="desk" disabled={!access.canCart || !buy} />
       {drawer}
     </div>
   );

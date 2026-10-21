@@ -11,6 +11,7 @@ import (
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
+	"golang.org/x/crypto/blake2b"
 )
 
 func TestLegacyJPGPublishedProgramMatchesExactDeployment(t *testing.T) {
@@ -63,6 +64,14 @@ func TestLegacyJPGTypedDatumAndListing(t *testing.T) {
 		if err != nil || sale.Royalty != strings.Repeat("33", 28) || sale.RoyaltyPerMille.Cmp(big.NewInt(50)) != 0 {
 			t.Fatal("typed royalty datum lost", sale, err)
 		}
+		raw, err := PlutusDataCBOR(u.Datum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := blake2b.Sum256(raw)
+		u.Datum = hex.EncodeToString(raw)
+		u.DatumHash = hex.EncodeToString(hash[:])
+		u.DatumType = "hash"
 		listing, _, err := DecodeMarket("jpg-v2", u, "mainnet", nil)
 		seller, _ := FromKeys(strings.Repeat("11", 28), "", "mainnet")
 		if err != nil || listing["seller"] != seller || listing["priceLovelace"] != "60000000" || Stake(listing["seller"].(string)) != "" {

@@ -4,10 +4,13 @@ import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/P
 import { JPG_FEE_ADDRESS, jpgMarketplaceFee, jpgPayoutTag, type JpgOrder } from "./jpg-market.ts";
 import type { ResolvedVenueOrder } from "./venue-spend.ts";
 import { planJabBuy, planJabAcceptOffer, type JabSettlementPlan } from "./jab-market.ts";
+import { wayupPayments, wayupPayoutTag } from "./wayup-market.ts";
+import { planTokenRiotBuy, planTokenRiotRemove, type TokenRiotOutput, type TokenRiotValidity } from "./tokenriot-market.ts";
+import { tokenRiotInputFromUtxo } from "./venue-spend.ts";
 
 export type ForeignOutput = { address: string; assets: Assets.Assets; datum?: Data.Data; label: string };
 export type ForeignTerms = NonNullable<Listing["marketTerms"]>;
-export type ForeignSettlement = { outputs: ForeignOutput[]; terms: ForeignTerms; price: bigint; seller: bigint; royalty: bigint; venueFee: bigint; deposit: bigint; nftDeposit: bigint };
+export type ForeignSettlement = { outputs: ForeignOutput[]; terms: ForeignTerms; price: bigint; seller: bigint; royalty: bigint; venueFee: bigint; deposit: bigint; nftDeposit: bigint; nftOutput?: ForeignOutput };
 
 /** Current ledger minimum, converged after lovelace's CBOR width changes. */
 export function normalizeForeignOutput(output: ForeignOutput, protocol: ProtocolParameters): ForeignOutput {
@@ -51,6 +54,43 @@ export function planForeignJpgBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO,
   outputs.push(refund);
   const delivery = normalizeForeignOutput({ address: buyerAddress, assets: Assets.fromHexStrings(order.unit.slice(0, 56), order.unit.slice(56), 1n, 2_000_000n), label: "ADA with your NFT" }, protocol);
   return summary(outputs, Assets.lovelaceOf(refund.assets), Assets.lovelaceOf(delivery.assets), Assets.lovelaceOf(utxo.assets));
+}
+
+export function planForeignWayupBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, protocol: ProtocolParameters, buyerAddress: string): ForeignSettlement {
+  const order = resolved.wayup;
+  if (!order) throw new Error("A pinned single-NFT Wayup ask is required.");
+  const marker = wayupPayoutTag({ txHash: TransactionHash.toHex(utxo.transactionId), index: Number(utxo.index) });
+  const outputs = wayupPayments(order).map((payout, index) => normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), ...(index === 0 ? { datum: marker } : {}), label: payout.label }, protocol));
+  // The contract does not require deposit return or NFT delivery itself. The
+  // independently reviewed plan preserves both before the wallet can sign.
+  const refund = normalizeForeignOutput({ address: order.sellerAddress, assets: Assets.fromLovelace(Assets.lovelaceOf(utxo.assets)), label: "Source escrow returned to owner" }, protocol);
+  outputs.push(refund);
+  const delivery = normalizeForeignOutput({ address: buyerAddress, assets: Assets.fromHexStrings(order.unit.slice(0, 56), order.unit.slice(56), 1n, 2_000_000n), label: "ADA with your NFT" }, protocol);
+  return summary(outputs, Assets.lovelaceOf(refund.assets), Assets.lovelaceOf(delivery.assets), Assets.lovelaceOf(utxo.assets));
+}
+
+function tokenRiotOutput(output: TokenRiotOutput, protocol: ProtocolParameters): ForeignOutput {
+  let assets = Assets.fromLovelace(output.lovelace);
+  for (const asset of output.assets) assets = Assets.merge(assets, Assets.fromHexStrings(asset.unit.slice(0, 56), asset.unit.slice(56), BigInt(asset.quantity), 0n));
+  const normalized = normalizeForeignOutput({ address: output.address, assets, label: output.label === "NFT delivery" ? "ADA with your NFT" : output.label === "Order returned" ? "Returned to you" : output.label }, protocol);
+  if (output.exactLovelace && Assets.lovelaceOf(normalized.assets) !== output.lovelace) throw new Error("Token Riot's exact seller price is below the current minimum UTxO. This price cannot be increased after confirmation.");
+  return normalized;
+}
+
+export function planForeignTokenRiotBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, protocol: ProtocolParameters, buyerAddress: string, validity: TokenRiotValidity): ForeignSettlement {
+  if (!resolved.tokenRiot || !resolved.tokenRiotConfiguration) throw new Error("Token Riot buy requires its live NFT-authenticated configuration.");
+  const plan = planTokenRiotBuy({ order: tokenRiotInputFromUtxo(utxo), configuration: resolved.tokenRiotConfiguration.authenticated.input, buyerAddress, validity });
+  const outputs = plan.outputs.filter(output => output.label !== "NFT delivery").map(output => tokenRiotOutput(output, protocol));
+  const delivery = plan.outputs.find(output => output.label === "NFT delivery");
+  if (!delivery) throw new Error("Token Riot's complete source NFT value is missing.");
+  const nftOutput = tokenRiotOutput(delivery, protocol);
+  return { ...summary(outputs, plan.escrowLovelace, Assets.lovelaceOf(nftOutput.assets), plan.escrowLovelace), nftOutput };
+}
+
+export function planForeignTokenRiotRemove(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, protocol: ProtocolParameters, walletAddress: string, validity: TokenRiotValidity): ForeignOutput {
+  if (!resolved.tokenRiot) throw new Error("Token Riot recovery requires its authenticated datum.");
+  const plan = planTokenRiotRemove({ order: tokenRiotInputFromUtxo(utxo), walletAddress, validity });
+  return tokenRiotOutput(plan.outputs[0]!, protocol);
 }
 
 export function planForeignJpgOffer(resolved: ResolvedVenueOrder, utxo: UTxO.UTxO, selectedUnit: string, seller: string, protocol: ProtocolParameters): ForeignSettlement {

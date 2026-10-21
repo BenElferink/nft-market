@@ -13,8 +13,9 @@ import {
   venueCan,
   marketOrderCan,
   marketActionReason,
+  marketProfileById,
 } from "@aggro/types";
-import { inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
+import { cardanoBech32ToHex, inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
 import { walletOwnerAddress } from "@/lib/asset-owner";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import {
@@ -49,10 +50,29 @@ export type ListingAccess = {
 type ListingKey = Pick<Listing, "seller" | "venue"> & {
   marketProfile?: string;
   marketAddress?: string;
+  marketOwnerKey?: string;
   chain?: ChainId;
   priceLovelace?: string;
   asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
 };
+
+/** Only Wayup's authenticated datum owner can authorize its stake-key recovery. */
+function controlsWayupOwner(listing: ListingKey, identity: WalletIdentity): boolean {
+  if (listing.venue !== "wayup" || !listing.marketOwnerKey || !/^[0-9a-f]{56}$/.test(listing.marketOwnerKey)) return false;
+  const profile = listing.marketProfile ? marketProfileById(listing.marketProfile) : null;
+  if (profile?.id !== "wayup-ask" || profile.abi !== "wayup-v2" || profile.venue !== "wayup" || profile.network !== "mainnet" || profile.language !== "PlutusV2") return false;
+  try {
+    const market = cardanoBech32ToHex(listing.marketAddress ?? ""), header = Number.parseInt(market.slice(0, 2), 16), kind = header >> 4;
+    if ((header & 15) !== 1 || ![1, 3, 7].includes(kind) || market.slice(2, 58) !== profile.paymentHash || market.length !== (kind === 7 ? 58 : 114)) return false;
+  } catch { return false; }
+  return identity.addresses.some(address => {
+    try {
+      const raw = cardanoBech32ToHex(address), header = Number.parseInt(raw.slice(0, 2), 16), kind = header >> 4;
+      if ((header & 15) !== 1 || ![0, 2, 6].includes(kind) || raw.length !== (kind === 6 ? 58 : 114)) return false;
+      return raw.slice(2, 58) === listing.marketOwnerKey || (kind === 0 && raw.slice(58) === listing.marketOwnerKey);
+    } catch { return false; }
+  });
+}
 
 function tradeFlags(listing: ListingKey) {
   const kind = assetKindFromQuantity(listing.asset?.quantity);
@@ -117,8 +137,9 @@ export function listingAccess(opts: {
   const connected = Boolean((identity.address || identity.addresses.length > 0) && opts.connectedChain);
   const chainMatch = !opts.connectedChain || opts.connectedChain === chain;
   const owner = walletOwnerAddress(opts.listing.seller);
-  const ownAccount = Boolean(connected && chainMatch && owner && identitySameAccount(identity, owner));
-  const isSeller = Boolean(connected && chainMatch && owner && controlsPayment(identity, owner));
+  const wayupOwner = controlsWayupOwner(opts.listing, identity);
+  const ownAccount = Boolean(connected && chainMatch && (wayupOwner || (owner && identitySameAccount(identity, owner))));
+  const isSeller = Boolean(connected && chainMatch && (opts.listing.venue === "wayup" ? wayupOwner : owner && controlsPayment(identity, owner)));
   const flags = tradeFlags(opts.listing);
   const listed = listingHasAsk(opts.listing);
 
