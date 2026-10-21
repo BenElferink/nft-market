@@ -137,8 +137,19 @@ for (const [width, columns] of [[320, 2], [639, 2], [640, 3], [1023, 3], [1024, 
     await prepareDesign(page, theme);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
+    const feedRequests: string[] = [];
+    page.on("request", request => {
+      if (/\/(listings|sales)\/page(?:\?|$)/.test(request.url())) feedRequests.push(request.url());
+    });
     await open(page);
+    await expect(page.getByRole("heading", { name: "Live listings", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Recent sales", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("live-listings")).toHaveCount(0);
+    await expect(page.getByTestId("recent-sales")).toHaveCount(0);
     const host = page.getByTestId("home-activity-grid");
+    expect(await page.getByTestId("home-market").evaluate(element =>
+      element.nextElementSibling?.getAttribute("data-testid"),
+    )).toBe("home-activity-grid");
     const cards = host.getByTestId("activity-card");
     await expect(cards).toHaveCount(36);
     const boxes = await cards.evaluateAll(elements => elements.slice(0, 4).map(element => ({ top: element.getBoundingClientRect().top, left: element.getBoundingClientRect().left })));
@@ -166,6 +177,7 @@ for (const [width, columns] of [[320, 2], [639, 2], [640, 3], [1023, 3], [1024, 
       await page.screenshot({ path: test.info().outputPath(`homepage-overview-${theme}-${width}.png`), animations: "disabled" });
     }
     await page.screenshot({ path: test.info().outputPath(`homepage-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+    expect(feedRequests).toEqual([]);
     expect(errors).toEqual([]);
   });
 }
