@@ -12,6 +12,7 @@
     "./scripts": "./src/scripts.ts",
     "./plutus-data": "./src/plutus-data.ts",
     "./venue-spend": "./src/venue-spend.ts",
+    "./staged-recovery": "./src/staged-recovery.ts",
     "./witness": "./src/witness.ts",
     "./registry-build": "./src/registry-build.ts",
     "./address": "./src/address.ts",

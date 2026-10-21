@@ -24,6 +24,13 @@ export type Cip30SignApi = {
   submitTx?: (txCborHex: string) => Promise<string>;
 };
 
+/** Persist workflow progress after signing, before any network submission. */
+export type ObservedIntentSubmission = { intent: TxIntent; cbor: string; hash: string; wallet: ValidationInput["wallet"] };
+export type SubmissionObserver = {
+  beforeSign?: (submission: ObservedIntentSubmission) => void | Promise<void>;
+  onSigned?: (submission: ObservedIntentSubmission) => void | Promise<void>;
+};
+
 export type SubmitHooks = {
   validateUnsigned?: (input: ValidationInput) => Promise<Validation>;
   buildUnsigned?: (input: {
@@ -108,6 +115,7 @@ export async function evaluateSubmit(opts: {
   hooks?: SubmitHooks;
   /** Fences every asynchronous step to the wallet session that began review. */
   isCurrent?: () => boolean;
+  observer?: SubmissionObserver;
 }): Promise<SubmitIntentResult> {
   if (!opts.connected) return { status: "need-wallet" };
   if (!cip30CanSignIntent(opts.intent)) {
@@ -165,9 +173,12 @@ export async function evaluateSubmit(opts: {
     const validation = await (opts.hooks?.validateUnsigned ?? (input => publicAPI.validateTransaction({ body: input })))(request);
     assertCurrent();
     assertConfirmation(opts.intent, built.hash, validation);
+    await opts.observer?.beforeSign?.({ intent: opts.intent, cbor: built.cbor, hash: built.hash, wallet: request.wallet });
+    assertCurrent();
     const witness = await opts.walletApi.signTx(built.cbor, true);
     const entry = { kind: "market" as const, hash: built.hash, wallet: changeAddress, request: { ...request, witnesses: witness } };
     rememberPending(entry);
+    await opts.observer?.onSigned?.({ intent: opts.intent, cbor: built.cbor, hash: built.hash, wallet: request.wallet });
     // A wallet may change while its signature prompt is open. Preserve that
     // exact signed body for explicit recovery, without sending it automatically.
     if (opts.isCurrent?.() === false) return { status: "pending", hash: built.hash, message: pendingMessage(built.hash) };

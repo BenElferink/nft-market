@@ -32,7 +32,7 @@ import Link from "next/link";
 import { WalletGlyphMark } from "@/components/brand-marks";
 import { MediaImage } from "@/components/media-image";
 import type { DisplayedWallet } from "@/lib/use-displayed-wallets";
-import { evaluateSubmit, type SubmitIntentResult } from "@/lib/submit-intent";
+import { evaluateSubmit, type SubmitIntentResult, type SubmissionObserver } from "@/lib/submit-intent";
 import { shortAddr, walletPath } from "@/lib/address";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 import { clearHolderBenefits, watchWalletBenefits } from "@/lib/holder-benefits";
@@ -56,7 +56,11 @@ export type WalletSession = {
   heldUnits: ReadonlySet<string>;
   displayName: string | null;
   disconnect: () => void;
-  submitIntent: (intent: TxIntent) => Promise<SubmitIntentResult>;
+  submitIntent: (intent: TxIntent, observer?: SubmissionObserver) => Promise<SubmitIntentResult>;
+  /** Fresh CIP-30 UTxOs; a cached balance cannot establish recovery ownership. */
+  refreshUtxos?: () => Promise<string[]>;
+  /** Opaque provider/session generation; never persisted as wallet authority. */
+  sessionToken?: object;
   submitRegistry: (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => Promise<{ txHash: string; pending?: boolean }>;
   signLoyaltyData?: (address: string, message: string, expectedIdentity?: string) => Promise<{ signature: string; key: string }>;
   canSignData?: boolean;
@@ -110,6 +114,7 @@ export function MockWalletSession({
   signPayload,
   signLoyaltyData,
   discoverHolderHints,
+  refreshUtxos,
   children,
 }: {
   address?: string | null;
@@ -123,6 +128,7 @@ export function MockWalletSession({
   signLoyaltyData?: WalletSession["signLoyaltyData"];
   signPayload?: WalletSession["signPayload"];
   discoverHolderHints?: WalletSession["discoverHolderHints"];
+  refreshUtxos?: WalletSession["refreshUtxos"];
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -155,7 +161,7 @@ export function MockWalletSession({
       setConnectTarget,
       submitIntent:
         submitIntent ??
-        (async (intent) =>
+        (async (intent, observer) =>
           evaluateSubmit({
             intent,
             connected: Boolean(address),
@@ -163,18 +169,20 @@ export function MockWalletSession({
             networkId,
             addresses: payment,
             stakeAddress: stake,
+            observer,
           })),
       submitRegistry: submitRegistry ?? GUEST.submitRegistry,
       signLoyaltyData,
       canSignData: Boolean(signLoyaltyData),
       discoverHolderHints: discoverHolderHints ?? emptyDiscovery,
+      refreshUtxos,
       signPayload:
         signPayload ??
         (async () => {
           throw new Error("Connect the collection owner wallet.");
         }),
     };
-  }, [address, addresses, chain, connectTarget, discoverHolderHints, held, networkId, open, signLoyaltyData, signPayload, stakeAddress, submitIntent, submitRegistry]);
+  }, [address, addresses, chain, connectTarget, discoverHolderHints, held, networkId, open, signLoyaltyData, signPayload, stakeAddress, submitIntent, submitRegistry, refreshUtxos]);
   return (
     <WalletSessionContext.Provider value={value}>
       {children}
@@ -191,14 +199,21 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   const onSession = useCallback((next: WalletSession) => {
     if (!live.current || loyaltyKey(live.current) !== loyaltyKey(next)) clearHolderBenefits();
     live.current = next;
-    setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget", "canSignData"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
+    setRuntime((current) => current && ["open", "isConnected", "isConnecting", "connectedChain", "networkId", "address", "stakeAddress", "displayName", "connectTarget", "canSignData", "sessionToken"].every((key) => current[key as keyof WalletSession] === next[key as keyof WalletSession]) && current.addresses.join("|") === next.addresses.join("|") && [...current.heldUnits].join("|") === [...next.heldUnits].join("|") ? current : next);
   }, []);
   const submitAttempt = useRef(false);
-  const submitIntent = useCallback(async (intent: TxIntent): Promise<SubmitIntentResult> => {
+  const submitIntent = useCallback(async (intent: TxIntent, observer?: SubmissionObserver): Promise<SubmitIntentResult> => {
     if (submitAttempt.current) return { status: "error", message: "A transaction is already awaiting wallet confirmation." };
     submitAttempt.current = true;
-    try { const active = live.current ?? GUEST; const result = await active.submitIntent(intent); if ((result.status === "ok" || result.status === "pending") && result.hash && live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.hash, intent.build?.action === "buy" ? intent.build.listings.map(row => row.asset.policyId) : []); return result; }
+    try { const active = live.current ?? GUEST; const result = observer ? await active.submitIntent(intent, observer) : await active.submitIntent(intent); if ((result.status === "ok" || result.status === "pending") && result.hash && live.current && loyaltyKey(live.current) === loyaltyKey(active)) watchWalletBenefits(active, result.hash, intent.build?.action === "buy" ? intent.build.listings.map(row => row.asset.policyId) : []); return result; }
     finally { submitAttempt.current = false; }
+  }, []);
+  const refreshUtxos = useCallback(async () => {
+    const active = live.current;
+    if (!active?.refreshUtxos) throw new Error("Reconnect your wallet to refresh the recovered output.");
+    const rows = await active.refreshUtxos();
+    if (!live.current || live.current.sessionToken !== active.sessionToken || loyaltyKey(live.current) !== loyaltyKey(active)) throw new Error("The wallet changed during ownership refresh. Review this action again.");
+    return rows;
   }, []);
   const submitRegistry = useCallback(async (request: components["schemas"]["RegistryRequest"], reviewedServiceLovelace?: string) => {
     if (submitAttempt.current) throw new Error("A signature is already awaiting wallet confirmation.");
@@ -228,7 +243,7 @@ export function WalletSessionProvider({ children, restoreWallet = false }: { chi
   const connectWallet = useCallback((wallet: DisplayedWallet) => (live.current ?? GUEST).connectWallet(wallet), []);
   const disconnect = useCallback(() => { clearHolderBenefits(); (live.current ?? GUEST).disconnect(); }, []);
   const setConnectTarget = useCallback((chain: ChainId) => (live.current ?? GUEST).setConnectTarget(chain), []);
-  const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData]);
+  const value = useMemo<WalletSession>(() => ({ ...(runtime ?? GUEST), openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData, refreshUtxos }), [runtime, openConnect, closeConnect, connectWallet, disconnect, setConnectTarget, submitIntent, submitRegistry, signPayload, signLoyaltyData, refreshUtxos]);
   return <WalletSessionContext.Provider value={value}>
     {children}
     {request ? <WalletRuntime request={request} onSession={onSession} /> : null}

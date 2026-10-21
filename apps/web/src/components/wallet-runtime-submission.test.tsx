@@ -5,7 +5,7 @@ import type { TxIntent } from "@aggro/types";
 
 const mocks = vi.hoisted(() => ({
   build: vi.fn(), validate: vi.fn(), submit: vi.fn(),
-  api: { getUsedAddresses: vi.fn(async () => []), getUnusedAddresses: vi.fn(async () => []), signTx: vi.fn(async () => "aabb") },
+  api: { getUsedAddresses: vi.fn(async () => []), getUnusedAddresses: vi.fn(async () => []), getUtxos: vi.fn(async (): Promise<string[]> => []), signTx: vi.fn(async () => "aabb") },
   wallet: { isConnected: true, isConnecting: false, changeAddressBech32: "addr1test", stakeAddressBech32: "stake1test", networkId: 1, handler: null as null | { enabledApi: unknown }, disconnect: vi.fn(), balanceDecoded: null },
 }));
 vi.mock("@aggro/types", async original => ({ ...await original<typeof import("@aggro/types")>(), MARKET_IS_LIVE: true }));
@@ -54,4 +54,26 @@ it.each(["disconnect", "network", "provider", "away-and-back", "unmount"])("canc
   expect(mocks.submit).not.toHaveBeenCalled();
   // Even a stale callback invoked later must not adopt the new session token.
   if (change !== "away-and-back") expect(await originalSubmit(intent)).toMatchObject({ status: "error" });
+});
+
+it.each(["provider", "network", "away-and-back"])("fences fresh recovery ownership after %s during CIP-30 refresh", async change => {
+  mocks.wallet.isConnected=true;mocks.wallet.networkId=1;mocks.wallet.handler={enabledApi:mocks.api};
+  let finish!: (rows:string[])=>void;
+  mocks.api.getUtxos.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  let session:WalletSession|undefined;
+  const onSession=(value:WalletSession)=>{session=value;};
+  const node=()=> <WalletRuntime request={{chain:"cardano",id:0}} onSession={onSession}/>;
+  const view=render(node());
+  await waitFor(()=>expect(session?.isConnected).toBe(true));
+  const originalToken=session!.sessionToken;
+  const result=session!.refreshUtxos!();
+  if(change==="provider")mocks.wallet.handler={enabledApi:{...mocks.api}};
+  if(change==="network")mocks.wallet.networkId=0;
+  if(change==="away-and-back")mocks.wallet.isConnected=false;
+  view.rerender(node());
+  if(change==="away-and-back"){mocks.wallet.isConnected=true;view.rerender(node());}
+  expect(session?.sessionToken).not.toBe(originalToken);
+  const rejected=expect(result).rejects.toThrow(/wallet changed/);
+  await act(async()=>{finish(["aabb"]);await rejected;});
+  expect(mocks.api.signTx).not.toHaveBeenCalled();expect(mocks.submit).not.toHaveBeenCalled();
 });

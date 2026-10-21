@@ -6,14 +6,18 @@ import { useWalletSession } from "@/components/wallet-session";
 import { publicAPI } from "./public-api";
 import { BENEFITS_CHANGED, ensureFreshHolderDiscovery } from "./holder-benefits";
 import { loyaltyKey, loyaltyToken, loyaltyWallet } from "./loyalty";
+import { walletSessionKey } from "./wallet-session-key";
+function needsPreparation(intent: TxIntent): boolean {
+  return intentHasForeignOrders(intent) || intent.build?.action === "list" && intent.build.items.some(item => item.sourceUtxo);
+}
 export function useFeeQuote(intent: TxIntent | null, enabled: boolean) {
   const session = useWalletSession();
   const discoverHolderHints = session.discoverHolderHints;
   const serialized = JSON.stringify(intent);
-  const identity = JSON.stringify({address:session.address,stakeAddress:session.stakeAddress,networkId:session.networkId,addresses:session.address ? [session.address] : []});
+  const identity = JSON.stringify({address:session.address,stakeAddress:session.stakeAddress,networkId:session.networkId,addresses:session.address ? [...new Set([session.address, ...session.addresses])] : []});
   const [revision,setRevision] = useState(0);
   useEffect(() => { const refresh = () => setRevision(value => value + 1); window.addEventListener(BENEFITS_CHANGED, refresh); return () => window.removeEventListener(BENEFITS_CHANGED, refresh); }, []);
-  const scope = JSON.stringify([loyaltyKey(session),serialized]);
+  const scope = JSON.stringify([loyaltyKey(session),walletSessionKey(session),serialized]);
   const [opening,setOpening] = useState({enabled,scope,epoch:0});
   if (opening.enabled !== enabled || opening.scope !== scope) setOpening({enabled,scope,epoch:opening.epoch+1});
   const key = JSON.stringify([scope, revision, opening.epoch]);
@@ -27,12 +31,13 @@ export function useFeeQuote(intent: TxIntent | null, enabled: boolean) {
     let cancelled = false;
     const controller = new AbortController();
     let expiry: ReturnType<typeof setTimeout> | undefined;
-    let stage: "terms" | "quote" = intentHasForeignOrders(draft) ? "terms" : "quote";
+    let stage: "terms" | "quote" = needsPreparation(draft) ? "terms" : "quote";
     Promise.resolve().then(async () => {
+      if (snapshot.addresses.length > 200 || snapshot.addresses.some(address => address.length > 200)) throw new Error("Wallet addresses exceed the transaction review limit. Reconnect and try again.");
       const wallet = loyaltyWallet(snapshot);
       // Resolve exact live recipients, escrow contributions and protocol minima
       // before the user reviews either a charged or service-free venue action.
-      const prepared = intentHasForeignOrders(draft)
+      const prepared = needsPreparation(draft)
         ? await publicAPI.prepareTransaction({ body: { intent: draft, wallet }, signal: controller.signal })
         : draft;
       if (!prepared.aggroService) {

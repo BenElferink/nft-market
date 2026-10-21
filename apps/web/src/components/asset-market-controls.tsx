@@ -1,12 +1,13 @@
 "use client";
 
 import { Tag } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { Listing, TxIntent } from "@aggro/types";
 import { CHAIN_LABEL, VENUE_LABEL, chainCurrencySymbol } from "@aggro/types";
 import { listIntent } from "@aggro/tx";
 import { ListingDesk } from "@/components/listing-desk";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { StagedMigrationControl } from "@/components/staged-migration-control";
 import { useWalletSession } from "@/components/wallet-session";
 import { listingAccessForSession } from "@/lib/listing-access";
 import { useListingSpent } from "@/lib/spent-listings";
@@ -88,12 +89,16 @@ export function AssetMarketControls({
   preferMigrate?: boolean;
 }) {
   const session = useWalletSession();
+  const [stagedActive, setStagedActive] = useState(false);
   const access = listingAccessForSession(listing, session);
   const spent = useListingSpent(listing.id);
-  if (spent) return <p role="status" className="text-sm text-muted">Transaction submitted. Waiting for the market to update.</p>;
-  if (access.canList) return <ListForm listing={listing} />;
-  if (listed && (buy || unlist || migrate)) {
-    return (
+  let controls: ReactNode;
+  if (spent) {
+    controls = <p role="status" className="text-sm text-muted">Transaction submitted. Waiting for the market to update.</p>;
+  } else if (access.canList && !stagedActive) {
+    controls = <ListForm listing={listing} />;
+  } else if (listed && (buy || unlist || migrate)) {
+    controls = (
       <ListingDesk
         listing={listing}
         buy={buy}
@@ -102,19 +107,25 @@ export function AssetMarketControls({
         preferMigrate={preferMigrate}
       />
     );
-  }
-  if (listed) {
-    return (
+  } else if (listed) {
+    controls = (
       <p role="status" className="max-w-sm text-sm leading-relaxed text-muted" data-testid="asset-venue-unavailable">
         Listed on {VENUE_LABEL[listing.venue]}. {access.buyDisabledReason ?? (access.reason === "soon"
           ? `${CHAIN_LABEL[access.chain]} trading is coming soon.`
           : "Trading controls are currently unavailable. Refresh the listing to try again.")}
       </p>
     );
+  } else {
+    controls = (
+      <p className="text-sm text-muted" data-testid="asset-unlisted">
+        Unlisted. Open offers stay live for the current owner.
+      </p>
+    );
   }
   return (
-    <p className="text-sm text-muted" data-testid="asset-unlisted">
-      Unlisted. Open offers stay live for the current owner.
-    </p>
+    <div className="space-y-3">
+      <StagedMigrationControl listing={listing} preferMigrate={preferMigrate} onActiveChange={setStagedActive} />
+      {controls}
+    </div>
   );
 }

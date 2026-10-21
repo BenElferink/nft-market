@@ -357,7 +357,12 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 		return intent, errors.New("too many wallet addresses")
 	}
 	if intent.Chain != "" && intent.Chain != "cardano" {
-		return intent, errors.New("foreign preparation requires the Cardano network")
+		return intent, errors.New("market preparation requires the Cardano network")
+	}
+	if item, err := constrainedList(intent.Build, false); err != nil {
+		return intent, err
+	} else if item != nil {
+		return s.prepareConstrainedList(ctx, r)
 	}
 	if intent.Build == nil || intent.Kind != intent.Build.Action || !hasForeignBuild(intent.Build) {
 		return intent, errors.New("preparation requires a foreign market operation")

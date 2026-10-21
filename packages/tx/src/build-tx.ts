@@ -34,6 +34,7 @@ import {
   askRedeemer,
   bidDatum,
   bidRedeemer,
+  parseAskDatum,
   parseBidDatum,
   parseRegistryDatum,
   payTag,
@@ -192,6 +193,7 @@ async function loadRegistry(
   client: QueryClient,
   scripts: AggroScripts,
   policyId: string,
+  authoritative = false,
 ): Promise<RegistryHit> {
   const policy = ScriptHash.toHex(ScriptHash.fromScript(scripts.registry));
   const unit = `${policy}${policyId}`;
@@ -203,13 +205,19 @@ async function loadRegistry(
       return false;
     }
   });
-  const hit = hits[0];
+  let hit = hits[0];
   if (!hit || hits.length !== 1) {
     fail(
       hits.length > 1
         ? "This collection has more than one royalty registry token."
         : "This collection has no royalty registry yet.",
     );
+  }
+  if (authoritative) {
+    const expected = utxoId(hit);
+    const current = await client.getUtxosByOutRef([new TransactionInput.TransactionInput({ transactionId: hit.transactionId, index: hit.index })]);
+    hit = current[0];
+    if (current.length !== 1 || !hit || utxoId(hit) !== expected || Address.toBech32(hit.address) !== scripts.registryAddress || Assets.getByUnit(hit.assets, unit) !== 1n) fail("The royalty registry changed or is no longer current. Review the exact-source listing again.");
   }
   const data = inlineData(hit);
   const parsed = data ? parseRegistryDatum(data) : null;
@@ -776,6 +784,12 @@ async function buildList(
   available: UTxO.UTxO[],
 ): Promise<BuiltTx> {
   if (!items.length || items.length > BULK_TX_ASSET_CAP) fail(`List needs 1–${BULK_TX_ASSET_CAP} assets.`);
+  const constrained = items.some(item => item.sourceUtxo !== undefined);
+  if (constrained && (items.length !== 1 || items[0]!.quantity !== "1")) fail("An exact-source listing requires one NFT in a separate transaction.");
+  for (const item of items) {
+    if (item.maxRoyaltyBps !== undefined && !item.sourceUtxo) fail("A reviewed royalty ceiling requires an exact listing source.");
+    if (item.sourceUtxo && (!/^[a-f0-9]{64}$/.test(item.sourceUtxo.txHash) || !Number.isSafeInteger(item.sourceUtxo.index) || item.sourceUtxo.index < 0 || item.sourceUtxo.index > 65535 || item.maxRoyaltyBps === undefined || !/^[0-9]{1,4}$/.test(item.maxRoyaltyBps) || BigInt(item.maxRoyaltyBps) > 2500n)) fail("Refresh the exact-source listing to review its source and royalty ceiling.");
+  }
   let builder = client.newTx();
   const registries = new Map<string,RegistryHit>();
   for (const item of items) {
@@ -783,11 +797,18 @@ async function buildList(
     const quantity = BigInt(item.quantity ?? "0");
     if (BigInt(item.priceLovelace) <= 0n) fail("price must be positive");
     if (quantity <= 0n) fail("Cannot list a burned asset.");
-    const nft = findUnit(available, item.unit, quantity);
+    const nft = item.sourceUtxo ? await fetchUtxo(client, item.sourceUtxo) : findUnit(available, item.unit, quantity);
+    if (item.sourceUtxo) {
+      const expected = `${item.sourceUtxo.txHash}#${item.sourceUtxo.index}`;
+      if (utxoId(nft) !== expected || nft.datumOption || nft.scriptRef || nft.address.networkId !== addr(wallet.changeAddress).networkId || nft.address.paymentCredential._tag !== "KeyHash" || ![wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => paymentKeyHashHex(address) === paymentKeyHashHex(Address.toBech32(nft.address))) || Assets.getByUnit(nft.assets, item.unit) !== 1n) fail("The exact recovered output is spent or no longer an ordinary NFT output in this wallet.");
+      // Use the fresh exact node result for selection and fee/holder retention.
+      available = [...available.filter(input => utxoId(input) !== expected), nft];
+    }
     const holder = Address.toBech32(nft.address);
     const seller = paymentKeyHashHex(holder);
-    const registry = registries.get(policyId) ?? await loadRegistry(client,scripts,policyId);
+    const registry = registries.get(policyId) ?? await loadRegistry(client,scripts,policyId,constrained);
     registries.set(policyId,registry);
+    if (item.sourceUtxo && registry.bps !== BigInt(item.maxRoyaltyBps!)) fail("The royalty registry changed. Review the exact-source listing again.");
     await requireFillable(client,scripts,registry,BigInt(item.priceLovelace),holder,NFT_OUTPUT_LOVELACE,PayRole.Seller);
     if (recordWalletSpend(wallet, nft, item.unit)) builder = builder.collectFrom({ inputs: [nft] });
     builder = builder.payToAddress({
@@ -809,6 +830,12 @@ async function buildList(
   builder = payService(builder, builderFee(wallet, items.length), scripts.network);
   return finishTransaction(client, builder, wallet, available, (tx) => {
     assertShownAmount("service fee", serviceTotal(tx), builderFee(wallet, items.length));
+    for (const item of items) if (item.sourceUtxo) {
+      if (!tx.body.inputs.some(input => TransactionHash.toHex(input.transactionId) === item.sourceUtxo!.txHash && input.index === BigInt(item.sourceUtxo!.index))) fail("Finished listing does not consume its exact recovered output.");
+      const asks = tx.body.outputs.filter(output => Address.toBech32(output.address) === scripts.askAddress && Assets.getByUnit(output.assets, item.unit) === 1n);
+      const ask = asks.length === 1 && asks[0]!.datumOption?._tag === "InlineDatum" ? parseAskDatum(asks[0]!.datumOption.data) : null;
+      if (!ask || ask.maxRoyaltyBps !== BigInt(item.maxRoyaltyBps!)) fail("Finished listing changed the reviewed royalty ceiling.");
+    }
   });
 }
 

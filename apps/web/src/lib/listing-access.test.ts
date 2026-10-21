@@ -1,7 +1,9 @@
-import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES, marketProfileById } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listingAccess, listingAccessForSession, sameAddress } from "./listing-access";
 import { legacyFeePolicy } from "@aggro/tx";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
+import { cardanoHexToBech32 } from "@aggro/tx/address";
 import * as approved from "@aggro/tx/approved-release";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
@@ -19,7 +21,7 @@ describe("listingAccess", () => {
     vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
     const receipt = { ...listing, venue: "aggro" as const, priceLovelace: "1000000", asset: { quantity: "1", unit: policy + "01".repeat(32) } };
     for (const access of [listingAccess({ listing: receipt }), listingAccess({ listing: receipt, connectedAddress: "addr1buyer", connectedChain: "cardano", holdsAsset: true })]) {
-      expect(access).toMatchObject({ canBuy: false, canList: false, canCart: false, canOffer: false, showOffer: false, canMigrate: false, canUpdatePrice: false });
+      expect(access).toMatchObject({ canBuy: false, canList: false, canCart: false, canOffer: false, showOffer: false, canMigrate: false, canStagedMigrate: false, canUpdatePrice: false });
     }
     expect(listingAccess({ listing: receipt, connectedAddress: receipt.seller, connectedChain: "cardano", networkError: "Wrong network" }).canUnlist).toBe(false);
   });
@@ -224,5 +226,69 @@ describe("listingAccess", () => {
     expect(access.isSeller).toBe(false);
     expect(access.ownAccount).toBe(false);
     expect(access.reason).toBe("buyer");
+  });
+});
+
+describe("staged recovery presentation", () => {
+  const owner = addressFromPaymentStake("33".repeat(28), "44".repeat(28), "mainnet");
+  const staged = {
+    ...listing, venue: "jpg-v2" as const, seller: owner, priceLovelace: "10000000",
+    marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"],
+  };
+  const profiles = [
+    ["jpg-legacy-buysell", "jpg-v2"], ["jpg-legacy-offers", "jpg-v2"],
+    ["flipr-v1", "flipr"], ["flipr-v2", "flipr"],
+    ["cnft-v2", "cnftio"], ["cnft-v3-direct", "cnftio"],
+    ["genesis-v3", "genesishouse"], ["tokenriot-market", "tokenriot"],
+  ] as const;
+
+  it.each(profiles)("offers separate confirmed steps for an owner of %s", (id, venue) => {
+    const profile = marketProfileById(id)!;
+    const access = listingAccess({
+      listing: { ...staged, venue, marketProfile: id, marketAddress: cardanoHexToBech32("71" + profile.paymentHash)! },
+      connectedAddress: owner, connectedChain: "cardano",
+    });
+    expect(access).toMatchObject({ canUnlist: true, canMigrate: false, canStagedMigrate: true, canBuy: false, canOffer: false });
+    expect(profile.actions.migrate).toBe(false);
+  });
+
+  it("does not infer staged authority from shared stake, guest, wallet holdings, wrong chain or network", () => {
+    const sibling = addressFromPaymentStake("55".repeat(28), "44".repeat(28), "mainnet");
+    for (const changed of [
+      { connectedAddress: undefined, connectedChain: undefined },
+      { connectedAddress: sibling },
+      { holdsAsset: true },
+      { connectedChain: "midnight" as const },
+      { networkError: "Wrong network" },
+    ]) {
+      expect(listingAccess({ listing: staged, connectedAddress: owner, connectedChain: "cardano", ...changed }).canStagedMigrate).toBe(false);
+    }
+    expect(listingAccess({ listing: staged, connectedAddress: sibling, connectedAddresses: [sibling, owner], connectedChain: "cardano" }).canStagedMigrate).toBe(true);
+  });
+
+  it("requires an NFT ask with exact verified profile and script identity", () => {
+    for (const changed of [
+      { asset: { ...staged.asset, quantity: "0" } },
+      { asset: { ...staged.asset, quantity: "2" } },
+      { asset: { ...staged.asset, quantity: undefined } },
+      { priceLovelace: "0" },
+      { marketProfile: undefined },
+      { marketAddress: undefined },
+      { marketAddress: VENUE_ADDRESSES["jpg-v3"] },
+      { venue: "cnftio" as const },
+      { marketProfile: "jab-legacy" },
+      { venue: "aggro" as const },
+    ]) {
+      expect(listingAccess({ listing: { ...staged, ...changed }, connectedAddress: owner, connectedChain: "cardano" }).canStagedMigrate).toBe(false);
+    }
+    const atomic = listingAccess({ listing: { ...staged, venue: "jpg-v3", marketProfile: "jpg-v3-ask", marketAddress: VENUE_ADDRESSES["jpg-v3"] }, connectedAddress: owner, connectedChain: "cardano" });
+    expect(atomic).toMatchObject({ canMigrate: true, canStagedMigrate: false });
+  });
+
+  it("never recovers a protocol receipt into a new listing", () => {
+    const key = "ab".repeat(28);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    const receipt = { ...staged, asset: { quantity: "1", unit: legacyFeePolicy(key) + "01".repeat(32) } };
+    expect(listingAccess({ listing: receipt, connectedAddress: owner, connectedChain: "cardano" })).toMatchObject({ canUnlist: true, canMigrate: false, canStagedMigrate: false, canList: false });
   });
 });

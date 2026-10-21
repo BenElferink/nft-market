@@ -8,7 +8,7 @@ import { buyIntent, updatePriceIntent, offerIntent, acceptOfferIntent, listInten
 import { aggroScripts, addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { applyFeeQuote, type FeeQuote } from "./fees.ts";
 import releases from "../test-fixtures/releases.json";
-import { askDatum, bidDatum, registryDatum, PayRole } from "./plutus-data.ts";
+import { askDatum, bidDatum, registryDatum, parseAskDatum, PayRole } from "./plutus-data.ts";
 
 const policy = "ab".repeat(28), name = "01", unit = `${policy}${name}`;
 const seller = addressFromPaymentStake("11".repeat(28), "22".repeat(28), "mainnet");
@@ -114,6 +114,63 @@ describe("finished market transaction settlement", () => {
     const built = await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: listIntent([{ name: "One", unit, priceLovelace: "100000000", quantity: "1" }]) });
     const tx = Transaction.fromCBORHex(built.cbor);
     expect(tx.body.outputs.some((output) => Assets.lovelaceOf(output.assets) === 5_000_000n && output.address.paymentCredential._tag === "KeyHash" && KeyHash.toHex(output.address.paymentCredential) === paymentKeyHashHex(SERVICE_ADDRESS))).toBe(true);
+  });
+
+  it("consumes the exact freshly resolved recovered output with its reviewed royalty ceiling", async () => {
+    const f = fixture();
+    const earlier = utxo("04", buyer, Assets.fromHexStrings(policy, name, 1n, 2_000_000n));
+    const recovered = utxo("05", buyer, Assets.fromHexStrings(policy, name, 1n, 4_000_000n));
+    f.refs.push(recovered);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash, earlier, recovered]);
+    const sourceUtxo = { txHash: "05".repeat(32), index: 0 };
+    const intent = listIntent([{ name: "Recovered", unit, quantity: "1", priceLovelace: "100000000", sourceUtxo, maxRoyaltyBps: "500" }]);
+    expect(intent.build).toMatchObject({ action: "list", items: [{ sourceUtxo, maxRoyaltyBps: "500" }] });
+    const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
+    expect(tx.body.inputs.map(input => TransactionHash.toHex(input.transactionId))).toContain(sourceUtxo.txHash);
+    expect(tx.body.inputs.map(input => TransactionHash.toHex(input.transactionId))).not.toContain("04".repeat(32));
+    const output = tx.body.outputs.find(output => Address.toBech32(output.address) === aggroScripts("mainnet").askAddress)!;
+    expect(output.datumOption?._tag === "InlineDatum" ? parseAskDatum(output.datumOption.data)?.maxRoyaltyBps : null).toBe(500n);
+  });
+
+  it("lists a recovered full-address alias using its controlled payment key and retains the source stake credential", async () => {
+    const f = fixture();
+    const refundAddress = addressFromPaymentStake(paymentKeyHashHex(buyer), "66".repeat(28), "mainnet");
+    const recovered = utxo("05", refundAddress, Assets.fromHexStrings(policy, name, 1n, 4_000_000n));
+    f.refs.push(recovered);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash]);
+    const intent = listIntent([{ name: "Recovered alias", unit, quantity: "1", priceLovelace: "100000000", sourceUtxo: { txHash: "05".repeat(32), index: 0 }, maxRoyaltyBps: "500" }]);
+    const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet: { changeAddress: buyer, addresses: [buyer] }, network: "mainnet", intent })).cbor);
+    expect(tx.body.inputs.some(input => TransactionHash.toHex(input.transactionId) === "05".repeat(32))).toBe(true);
+    const output = tx.body.outputs.find(output => Address.toBech32(output.address) === aggroScripts("mainnet").askAddress)!;
+    const ask = output.datumOption?._tag === "InlineDatum" ? parseAskDatum(output.datumOption.data) : null;
+    expect(ask?.sellerVkh).toBe(paymentKeyHashHex(buyer));
+    expect(ask?.stakeHex).toBe("66".repeat(28));
+  });
+
+  it("rejects a recovered output with another payment key even when its stake credential matches the wallet", async () => {
+    const f = fixture();
+    const recovered = utxo("05", addressFromPaymentStake(paymentKeyHashHex(seller), "44".repeat(28), "mainnet"), Assets.fromHexStrings(policy, name, 1n, 4_000_000n));
+    f.refs.push(recovered);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash]);
+    const intent = listIntent([{ name: "Uncontrolled alias", unit, quantity: "1", priceLovelace: "100000000", sourceUtxo: { txHash: "05".repeat(32), index: 0 }, maxRoyaltyBps: "500" }]);
+    await expect(buildUnsignedTx({ client: f.client, wallet: { changeAddress: buyer, addresses: [buyer] }, network: "mainnet", intent })).rejects.toThrow(/no longer an ordinary NFT output in this wallet/);
+  });
+
+  it.each(["missing source", "missing ceiling", "stale ceiling", "source datum", "source owner", "batch", "stale registry", "changed node registry"])("rejects an exact-source listing with %s before returning a transaction", async problem => {
+    const f = fixture();
+    let recovered = utxo("05", buyer, Assets.fromHexStrings(policy, name, 1n, 4_000_000n));
+    if (problem === "source datum") recovered = utxo("05", buyer, recovered.assets, new Data.Constr({ index: 0n, fields: [] }));
+    if (problem === "source owner") recovered = utxo("05", seller, recovered.assets);
+    if (problem !== "missing source") f.refs.push(recovered);
+    vi.spyOn(f.client, "getUtxos").mockImplementation(async address => Address.toBech32(address as Address.Address) === aggroScripts("mainnet").registryAddress ? [f.refs[1]!] : [f.cash, utxo("04", buyer, recovered.assets)]);
+    const item = { name: "Recovered", unit, quantity: "1", priceLovelace: "100000000", sourceUtxo: { txHash: "05".repeat(32), index: 0 }, ...(problem === "missing ceiling" ? {} : { maxRoyaltyBps: problem === "stale ceiling" ? "400" : "500" }) };
+    const intent = listIntent(problem === "batch" ? [item, { ...item, sourceUtxo: undefined, maxRoyaltyBps: undefined, unit: policy + "02" }] : [item]);
+    if (problem === "stale registry") vi.spyOn(f.client, "getUtxosByOutRef").mockImplementation(async refs => refs.some(input => TransactionHash.toHex(input.transactionId) === "02".repeat(32)) ? [] : [recovered]);
+    if (problem === "changed node registry") {
+      const changedRegistry = new UTxO.UTxO({ ...f.refs[1]!, datumOption: new InlineDatum.InlineDatum({ data: registryDatum({ policyId: policy, ownerVkh: paymentKeyHashHex(owner), royaltyBps: 600n, metadataHash: "99".repeat(32), ownerStake: "66".repeat(28), nextPolicy: null }) }) });
+      vi.spyOn(f.client, "getUtxosByOutRef").mockImplementation(async refs => refs.some(input => TransactionHash.toHex(input.transactionId) === "02".repeat(32)) ? [changedRegistry] : [recovered]);
+    }
+    await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).rejects.toThrow(/gone|royalty|recovered|separate transaction/);
   });
 
   it("decodes a collection accept and excludes sibling NFTs from balancing", async () => {

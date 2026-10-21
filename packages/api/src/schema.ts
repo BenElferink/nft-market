@@ -911,7 +911,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve live foreign order terms before confirmation */
+        /** Resolve live foreign order or exact-source listing terms before confirmation */
         post: operations["prepareTransaction"];
         delete?: never;
         options?: never;
@@ -1057,6 +1057,10 @@ export interface components {
             priceLovelace: string;
             quantity?: string;
             name?: string;
+            /** @description Exact confirmed wallet output to consume for a separately reviewed single-NFT Aggro listing. Cannot be batched with another listing. */
+            sourceUtxo?: components["schemas"]["UtxoRef"];
+            /** @description Royalty ceiling returned by exact-source listing preparation. Must still equal the current registry at build and validation. */
+            maxRoyaltyBps?: string;
         };
         TxBuildSpec: {
             /** @enum {string} */

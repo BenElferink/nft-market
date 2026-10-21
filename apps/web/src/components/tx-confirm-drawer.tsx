@@ -6,10 +6,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
-import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { intentHasForeignOrders } from "@aggro/tx";
-import { sameIntentAction } from "@/lib/submit-intent";
+import { sameIntentAction, type SubmissionObserver } from "@/lib/submit-intent";
+import { walletSessionKey } from "@/lib/wallet-session-key";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
@@ -33,6 +33,7 @@ function ConfirmBody({ intent }: { intent: TxIntent }) {
       {intent.build?.action === "accept-offer" ? <p className="break-all text-sm" data-testid="confirm-asset-unit">NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</p> : null}
       <FeeBreakdown intent={intent} collapsible={false} />
       <FeeReceiptNotice intent={intent} />
+      {intent.build?.action === "list" && intent.build.items[0]?.sourceUtxo ? <p className="break-words text-sm" data-testid="staged-list-terms">Recovered NFT output: {intent.build.items[0].sourceUtxo.txHash}#{intent.build.items[0].sourceUtxo.index}. Royalty ceiling: {Number(intent.build.items[0].maxRoyaltyBps) / 100}%.</p> : null}
       {notes.length ? (
         <ul data-testid="tx-confirm-notes" className="space-y-1 text-sm text-muted">
           {notes.map((note) => (
@@ -50,17 +51,18 @@ type TxConfirmDrawerProps = {
   intent: TxIntent | null;
   confirmLabel: string;
   onPending?: (pending: boolean) => void;
-  onConfirmed?: () => void;
+  onConfirmed?: (hash?: string) => void;
+  submissionObserver?: SubmissionObserver;
   returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
 export function TxConfirmDrawer(props: TxConfirmDrawerProps) {
   const session = useWalletSession();
-  const identity = JSON.stringify([session.isConnected, session.connectedChain, loyaltyKey(session)]);
+  const identity = walletSessionKey(session);
   return <WalletTxConfirmDrawer key={identity} {...props} />;
 }
 
-function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, onConfirmed, returnFocusRef }: TxConfirmDrawerProps) {
+function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, onConfirmed, submissionObserver, returnFocusRef }: TxConfirmDrawerProps) {
   const session = useWalletSession();
   const toast = useToast();
   const networkError = connectedNetworkError(session);
@@ -108,7 +110,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
       hideIntentListings(intent);
       refreshWalletBenefits(session);
       onPending?.(false);
-      onConfirmed?.();
+      onConfirmed?.(entry.hash);
       onClose();
     } else setError("Previous transaction confirmed. Review this action again.");
   }, [intent, toast, onClose, onPending, onConfirmed, session]);
@@ -126,7 +128,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         return;
       }
       if (!reviewed) return;
-      const result = await session.submitIntent(reviewed);
+      const result = submissionObserver ? await session.submitIntent(reviewed, submissionObserver) : await session.submitIntent(reviewed);
       if (!active.current) return;
       if (result.status === "need-wallet") {
         if (visible.current) session.openConnect({ chain: "cardano" });
@@ -141,7 +143,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
       toast.ok(result.message);
       hideIntentListings(reviewed);
       onPending?.(false);
-      onConfirmed?.();
+      onConfirmed?.(result.hash);
       onClose();
     } catch (cause) {
       if (!active.current) return;
@@ -150,7 +152,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
     } finally {
       if (active.current) { attempt.current = false; setBusy(false); }
     }
-  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending,onConfirmed]);
+  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending,onConfirmed,submissionObserver]);
 
   const retrySigned = async () => {
     if (attempt.current || !session.address) return;

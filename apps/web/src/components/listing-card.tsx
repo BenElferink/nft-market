@@ -8,7 +8,7 @@ import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { AssetKindBadge, ChainBadge, VenueBadge } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
-import { listingAccessForSession } from "@/lib/listing-access";
+import { listingAccessForSession, migrateHint } from "@/lib/listing-access";
 import { useListingSpent } from "@/lib/spent-listings";
 import { useWalletSession } from "@/components/wallet-session";
 
@@ -112,8 +112,8 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy, compac
               View
             </Link>
           ) : null}
-          {listed && showMigrate && access.canMigrate ? (
-            <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs">
+          {listed && showMigrate && (access.canMigrate || access.canStagedMigrate) ? (
+            <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs" title={migrateHint(listing.venue, access.canStagedMigrate)}>
               Migrate
             </Link>
           ) : null}

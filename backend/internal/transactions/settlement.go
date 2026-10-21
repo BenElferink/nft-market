@@ -195,6 +195,10 @@ func (c *check) settlement(ctx context.Context) error {
 		if len(spec.Items) < 1 || len(spec.Items) > 10 {
 			return errors.New("list requires one to ten assets")
 		}
+		constrained, err := constrainedList(spec, true)
+		if err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
 			if !cardano.Unit.MatchString(item.Unit) || c.s.isFeeReceiptPolicy(item.Unit[:56]) || seen[item.Unit] {
@@ -211,9 +215,17 @@ func (c *check) settlement(ctx context.Context) error {
 			}
 			holder := ""
 			for _, u := range c.inputs {
+				if constrained != nil && u.Ref != *item.SourceUTxO {
+					continue
+				}
 				if u.Quantity(item.Unit).Cmp(qty) >= 0 {
 					key, err := paymentKey(u.Address, c.s.Network)
 					if err == nil && c.walletKeys[key] {
+						if constrained != nil {
+							if err = ordinaryListingSource(u, item, c.r.Wallet, c.s.Network); err != nil {
+								return err
+							}
+						}
 						holder = u.Address
 						break
 					}
@@ -227,6 +239,9 @@ func (c *check) settlement(ctx context.Context) error {
 			record, err := c.liveRegistry(ctx, item.Unit[:56])
 			if err != nil {
 				return err
+			}
+			if constrained != nil && mustAmount(item.MaxRoyaltyBPS).Cmp(big.NewInt(record.RoyaltyBPS)) != 0 {
+				return errors.New("the royalty registry changed; review the exact-source listing again")
 			}
 			if err = c.fillable(price, record, holder, twoADA, 0); err != nil {
 				return err

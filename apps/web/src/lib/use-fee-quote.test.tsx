@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import type { Offer, TxIntent } from "@aggro/types";
-import { MockWalletSession } from "@/components/wallet-session";
+import { MockWalletSession, useWalletSession, WalletSessionContext } from "@/components/wallet-session";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
 import { publicAPI } from "./public-api";
 import { useFeeQuote } from "./use-fee-quote";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
@@ -10,7 +11,12 @@ import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const offer: Offer = { id: "external-offer", venue: "jamonbread", utxo: { txHash: "ab".repeat(32), index: 0 }, kind: "collection", policyId: "cd".repeat(28), amountLovelace: "100000000", offeror: "addr_offeror" };
 const draft: TxIntent = { kind: "accept-offer", venue: "jamonbread", description: "Accept collection offer", aggroService: false, payouts: [], notes: [], build: { action: "accept-offer", offer, assetUnit: "cd".repeat(28) + "01" } };
+const exactList: TxIntent = { kind: "list", venue: "aggro", chain: "cardano", description: "List recovered NFT", aggroService: true, notes: [], payouts: [{ address: "", lovelace: "10000000", label: "Ask", side: "info" }, { address: "addr_fee", lovelace: "5000000", label: "Aggro service fee" }], build: { action: "list", items: [{ name: "NFT", unit: "cd".repeat(28) + "01", quantity: "1", priceLovelace: "10000000", sourceUtxo: { txHash: "ab".repeat(32), index: 1 } }] } };
 function wrapper({ children }: PropsWithChildren) { return <MockWalletSession address="addr_buyer" chain="cardano" networkId={1}>{children}</MockWalletSession>; }
+function ProviderToken({ token, children }: PropsWithChildren<{ token: object }>) {
+  const session = useWalletSession();
+  return <WalletSessionContext.Provider value={{ ...session, sessionToken: token }}>{children}</WalletSessionContext.Provider>;
+}
 
 it("requests a wallet before presenting foreign settlement as current", () => {
   const prepare = vi.spyOn(publicAPI, "prepareTransaction");
@@ -65,4 +71,74 @@ it("keeps signing unavailable after a failed preparation", async () => {
   expect(result.current.intent).toBeUndefined();
   expect(result.current.loading).toBe(false);
   expect(result.current.errorStage).toBe("terms");
+});
+
+it.each([draft, exactList])("prepares $kind using every controlled payment address, including a non-change owner", async (intent) => {
+  mockBaseLoyalty();
+  const change = addressFromPaymentStake("11".repeat(28), "22".repeat(28), "mainnet");
+  const owner = addressFromPaymentStake("33".repeat(28), "22".repeat(28), "mainnet");
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => {
+    if (!body.wallet.addresses.includes(owner)) throw new Error("The connected wallet does not control the exact listing source.");
+    return body.intent.build?.action === "list" ? { ...body.intent, build: { ...body.intent.build, items: body.intent.build.items.map(item => ({ ...item, maxRoyaltyBps: "500" })) } } : body.intent;
+  });
+  function hd({ children }: PropsWithChildren) { return <MockWalletSession address={change} addresses={[owner, change, owner]} chain="cardano" networkId={1}>{children}</MockWalletSession>; }
+  const { result } = renderHook(() => useFeeQuote(intent, true), { wrapper: hd });
+  await waitFor(() => expect(result.current.intent?.build?.action).toBe(intent.build?.action));
+  expect(result.current.error).toBeUndefined();
+  expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ wallet: expect.objectContaining({ changeAddress: change, addresses: [change, owner] }) }) }));
+  if (intent.aggroService) {
+    expect(publicAPI.loyaltyQuote).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ wallet: expect.objectContaining({ addresses: [change, owner] }), intent: expect.objectContaining({ build: expect.objectContaining({ items: [expect.objectContaining({ sourceUtxo: { txHash: "ab".repeat(32), index: 1 }, maxRoyaltyBps: "500" })] }) }) }) }));
+    expect(result.current.intent?.feeQuote).toBeDefined();
+  }
+});
+
+it("rejects an oversized CIP-30 address set before preparation or quoting", async () => {
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction");
+  const quote = vi.spyOn(publicAPI, "loyaltyQuote");
+  const addresses = Array.from({ length: 200 }, (_, index) => `addr_owner_${index}`);
+  function oversized({ children }: PropsWithChildren) { return <MockWalletSession address="addr_change" addresses={addresses} chain="cardano" networkId={1}>{children}</MockWalletSession>; }
+  const { result } = renderHook(() => useFeeQuote(exactList, true), { wrapper: oversized });
+  await waitFor(() => expect(result.current.error).toMatch(/addresses exceed/));
+  expect(result.current.intent).toBeUndefined();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(quote).not.toHaveBeenCalled();
+});
+
+it.each(["provider", "address-set", "away-and-back"])("ignores a late fee quote after a %s session change", async (change) => {
+  mockBaseLoyalty();
+  vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => body.intent);
+  type Quote = Awaited<ReturnType<typeof publicAPI.loyaltyQuote>>;
+  const calls: { finish: (quote: Quote) => void; changeAddress: string; signal?: AbortSignal }[] = [];
+  vi.spyOn(publicAPI, "loyaltyQuote").mockImplementation(({ body, signal }) => new Promise(resolve => { calls.push({ finish: resolve, changeAddress: body.wallet.changeAddress, signal }); }));
+  let token = {}, address = "addr_buyer", addresses = [address];
+  function scoped({ children }: PropsWithChildren) { return <MockWalletSession address={address} addresses={addresses} chain="cardano" networkId={1}><ProviderToken token={token}>{children}</ProviderToken></MockWalletSession>; }
+  const { result, rerender } = renderHook(() => useFeeQuote(exactList, true), { wrapper: scoped });
+  await waitFor(() => expect(calls).toHaveLength(1));
+  if (change === "address-set") addresses = [address, "addr_another_owner"];
+  else token = {};
+  if (change === "away-and-back") {
+    address = "addr_other"; addresses = [address];
+    rerender();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    address = "addr_buyer"; addresses = [address]; token = {};
+  }
+  rerender();
+  const expectedCalls = change === "away-and-back" ? 3 : 2;
+  await waitFor(() => expect(calls).toHaveLength(expectedCalls));
+  const quote = (id: string, owner: string): Quote => ({ id, programId: "test-program", network: "mainnet", releaseId: "test-release", changeAddress: owner, action: "list", assetCount: 1, confirmedCount: 0, tier: 0, serviceLovelace: "5000000", expiresAt: new Date(Date.now() + 300000).toISOString(), expiresAtSlot: "999999999", identityVerified: false });
+  await act(async () => { for (const call of calls.slice(0, -1)) call.finish(quote("stale", call.changeAddress)); });
+  expect(result.current.intent?.feeQuote).toBeUndefined();
+  expect(calls[0]?.signal?.aborted).toBe(true);
+  const latest = calls.at(-1)!;
+  await act(async () => { latest.finish(quote("current", latest.changeAddress)); });
+  await waitFor(() => expect(result.current.intent?.feeQuote?.id).toBe("current"));
+});
+
+it("keeps ordinary Aggro fee quotes compatible without a preparation request", async () => {
+  mockBaseLoyalty();
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction");
+  const ordinary: TxIntent = { ...exactList, build: { action: "list", items: [{ name: "NFT", unit: "cd".repeat(28) + "01", quantity: "1", priceLovelace: "10000000" }] } };
+  const { result } = renderHook(() => useFeeQuote(ordinary, true), { wrapper });
+  await waitFor(() => expect(result.current.intent?.feeQuote).toBeDefined());
+  expect(prepare).not.toHaveBeenCalled();
 });

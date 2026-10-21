@@ -8,6 +8,7 @@ import evidence from "../test-fixtures/tokenriot-mainnet.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import releases from "../test-fixtures/releases.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
+import { assertStagedBrowserRelisting } from "../test-fixtures/staged-browser-harness.ts";
 import { approvedReleases } from "./approved-release.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
@@ -17,8 +18,10 @@ import { addressFromPaymentStake } from "./scripts.ts";
 import { resolveVenueOrder } from "./venue-spend.ts";
 import { planForeignTokenRiotBuy } from "./foreign-settlement.ts";
 import { TOKENRIOT_CONFIG_HASH, TOKENRIOT_CONFIG_UNIT, TOKENRIOT_MARKET_HASH, decodeTokenRiotDatum, tokenRiotPayToAddress, tokenRiotPayToData } from "./tokenriot-market.ts";
+import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
 
 const seed = "11".repeat(32), walletKey = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(seed)));
+const hasTestDatabase = databaseBackedIntegrationEnabled();
 const wallet = addressFromPaymentStake(walletKey, "22".repeat(28), "mainnet");
 const originalOwnerAddress = addressFromPaymentStake(walletKey, "66".repeat(28), "mainnet");
 const c = (index: number, fields: Data.Data[]) => new Data.Constr({ index: BigInt(index), fields });
@@ -129,6 +132,11 @@ async function build(env: Environment, intent: TxIntent, options: ApiOptions = {
 
 describe("Token Riot browser → Go live preparation, deployed program and independent validation", () => {
   const completed = new Map<Action, Built>();
+  it.skipIf(!hasTestDatabase)("confirms unlocked recovery then separately quotes, builds, signs and submits an exact-source Aggro listing", async () => {
+    const env = environment("unlist"), intent = await prepare(env), result = await build(env, intent);
+    if (intent.build?.action !== "unlist") throw new Error("Staged relisting requires an ask recovery.");
+    await assertStagedBrowserRelisting({ harness, recovery: result.built, listing: intent.build.listings[0]!, rows: env.rows, wallet: env.walletContext, release: releases.mainnet as ContractRelease, protocol, seed });
+  }, 180_000);
   it("retains immutable original inline evidence without accepting unregistered SDK objects", () => {
     const env = environment("buy"), input = decodeUTxO(env.source);
     expect(rawInlineDatum(input)).toEqual({ cbor: env.source.datum, hash: env.source.datumHash });

@@ -42,6 +42,8 @@ export type ListingAccess = {
   offerDisabledReason?: string;
   canUnlist: boolean;
   canMigrate: boolean;
+  /** Separate confirmed recovery and Aggro listing, never an atomic migrate intent. */
+  canStagedMigrate: boolean;
   canUpdatePrice: boolean;
   canList: boolean;
   canCart: boolean;
@@ -122,6 +124,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -143,13 +146,14 @@ export function listingAccess(opts: {
   const isSeller = Boolean(connected && chainMatch && (opts.listing.venue === "wayup" ? wayupOwner : owner && controlsPayment(identity, owner)));
   const flags = tradeFlags(opts.listing);
   const listed = listingHasAsk(opts.listing);
+  const profile = opts.listing.marketProfile ? marketProfileById(opts.listing.marketProfile) : null;
 
   if (isAggroFeeReceiptUnit(opts.listing.asset?.unit)) {
     return {
       chain, isSeller: false, ownAccount, chainMatch,
       canBuy: false, canOffer: false, showOffer: false,
       canUnlist: !opts.networkError && listed && isSeller && marketOrderCan(opts.listing, "unlist"),
-      canMigrate: false, canUpdatePrice: false, canList: false, canCart: false,
+      canMigrate: false, canStagedMigrate: false, canUpdatePrice: false, canList: false, canCart: false,
       reason: ownAccount ? "seller" : connected ? "buyer" : "guest",
     };
   }
@@ -167,6 +171,7 @@ export function listingAccess(opts: {
       offerDisabledReason: opts.networkError,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -185,6 +190,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -203,6 +209,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: !flags.burned,
       canCart: false,
@@ -221,6 +228,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: listed && isSeller && marketOrderCan(opts.listing, "unlist"),
       canMigrate: listed && isSeller && marketOrderCan(opts.listing, "migrate") && !flags.burned,
+      canStagedMigrate: listed && isSeller && flags.nft && opts.listing.venue !== "aggro" && profile?.migration === "staged" && marketOrderCan(opts.listing, "unlist"),
       canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
       canList: false,
       canCart: false,
@@ -241,6 +249,7 @@ export function listingAccess(opts: {
       offerDisabledReason: flags.offerDisabledReason,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: listed && flags.buyOk,
@@ -260,6 +269,7 @@ export function listingAccess(opts: {
     offerDisabledReason: flags.offerDisabledReason,
     canUnlist: false,
     canMigrate: false,
+    canStagedMigrate: false,
     canUpdatePrice: false,
     canList: false,
     canCart: listed && flags.buyOk,
@@ -314,6 +324,8 @@ export function chainConnectHint(chain: ChainId = DEFAULT_CHAIN): string {
   return `Connect ${names[chain]} to trade this NFT.`;
 }
 
-export function migrateHint(venue: Listing["venue"]): string {
-  return `Migrate from ${VENUE_LABEL[venue]} onto Aggro`;
+export function migrateHint(venue: Listing["venue"], staged = false): string {
+  return staged
+    ? `Recover from ${VENUE_LABEL[venue]}, then review a separate Aggro listing`
+    : `Migrate from ${VENUE_LABEL[venue]} onto Aggro`;
 }

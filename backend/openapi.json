@@ -4912,7 +4912,7 @@
     "/transactions/prepare": {
       "post": {
         "operationId": "prepareTransaction",
-        "summary": "Resolve live foreign order terms before confirmation",
+        "summary": "Resolve live foreign order or exact-source listing terms before confirmation",
         "parameters": [],
         "responses": {
           "200": {
@@ -5501,6 +5501,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "sourceUtxo": {
+            "$ref": "#/components/schemas/UtxoRef",
+            "description": "Exact confirmed wallet output to consume for a separately reviewed single-NFT Aggro listing. Cannot be batched with another listing."
+          },
+          "maxRoyaltyBps": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Royalty ceiling returned by exact-source listing preparation. Must still equal the current registry at build and validation."
           }
         },
         "required": [

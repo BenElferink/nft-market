@@ -19,6 +19,7 @@ export default defineConfig({
     alias: {
       "@aggro/types": path.resolve(__dirname, "packages/types/src/index.ts"),
       "@aggro/tx/approved-release": path.resolve(__dirname, "packages/tx/src/approved-release.ts"),
+      "@aggro/tx/staged-recovery": path.resolve(__dirname, "packages/tx/src/staged-recovery.ts"),
       "@aggro/tx/registry-build": path.resolve(__dirname, "packages/tx/src/registry-build.ts"),
       "@aggro/tx/address": path.resolve(__dirname, "packages/tx/src/address.ts"),
       "@aggro/tx/public-provider": path.resolve(__dirname, "packages/tx/src/public-provider.ts"),

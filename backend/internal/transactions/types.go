@@ -80,10 +80,12 @@ type Offer struct {
 	Offeror       string       `json:"offeror"`
 }
 type Item struct {
-	Unit     string `json:"unit"`
-	Price    string `json:"priceLovelace"`
-	Quantity string `json:"quantity,omitempty"`
-	Name     string `json:"name,omitempty"`
+	Unit          string       `json:"unit"`
+	Price         string       `json:"priceLovelace"`
+	Quantity      string       `json:"quantity,omitempty"`
+	Name          string       `json:"name,omitempty"`
+	SourceUTxO    *cardano.Ref `json:"sourceUtxo,omitempty"`
+	MaxRoyaltyBPS string       `json:"maxRoyaltyBps,omitempty"`
 }
 type Target struct {
 	Kind     string `json:"kind"`

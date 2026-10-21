@@ -122,6 +122,12 @@ obtain fee authorization witnesses. All new listings and offers use Aggro. See
 the [venue protocol reference](third-party-venues.md) for profile gates, escrow
 funding and treasury minimum ADA in confirmations.
 
+Staged recovery/relisting uses two explicit intents. The foreign recovery has no
+Aggro service fee. Only after exact-output confirmation and fresh wallet
+ownership checks does the separate Aggro listing obtain its current royalty
+ceiling and a new private service quote. A rejected listing review retains the
+completed recovery; no fee quote or second signature is obtained automatically.
+
 The public API cannot write proofs, sessions, quotes, candidates, authorization
 records, program configuration or earned credits. It may only forward requests
 and request one-way accounting suspension. The private authorizer owns these

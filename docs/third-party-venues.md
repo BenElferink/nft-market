@@ -11,7 +11,10 @@ updates and offer rejection have no adapter.
 browser/Go catalog. It binds network, full payment script hash, Plutus language,
 ABI, order/dependency role, five action gates, migration/composition rules,
 public provenance and the issue owning remaining proof. The five `actions`
-booleans are authoritative. A venue label, address prefix or historical spend
+booleans authorize individual transaction adapters. `actions.migrate` means an
+atomic transaction; a staged workflow instead requires `migration: staged` and
+an enabled, independently verified `unlist` action. It never enables the atomic
+adapter. A venue label, address prefix or historical spend
 never authorizes an action. No environment variable or public API approves a
 profile. Candidate tests approve only a disposable backend copy.
 
@@ -204,13 +207,65 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 | Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
 | Crashr | Mainnet deployment/use and executed lifecycle; source/audit identity alone is insufficient; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
 | CBOR forms the SDK cannot preserve exactly | Lossless witnesses and final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
-| Staged legacy migration | Confirmed recovery then separately reviewed Aggro listing; [NFT-172](https://linear.app/yulegent/issue/NFT-172) |
 | Mixed Aggro/foreign sources; listed-NFT foreign fills | Per-contract composition and settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
 | Bundles, token-priced swaps, unsupported payouts, underfunded JOB orders and their recovery | Dedicated exact-value/authority decoding and deployed recovery tests; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 
 No cart is silently partitioned, signed or submitted. V1 cannot combine inline
 datums/reference inputs with Aggro creation, and Token Riot Remove returns the
 complete value to its original full datum owner address. These profiles cannot claim atomic migration.
+
+## Confirmed recovery and separate Aggro listing
+
+The asset page and owned-wallet cards expose **Migrate in two steps** for NFT
+asks on JPG BuySell/Offers V1, Genesis v3, CNFT v2/DirectSale, Flipr v1/v2 and
+unlocked Token Riot. Cards and compact feeds link to that asset flow. Staged
+descriptors without verified cancellation remain unavailable; existing offers,
+bundles, locked/coupled Token Riot orders and other unsupported forms do not gain
+recovery authority. Every source is prepared and checked live before signing.
+
+1. Choose a new Aggro price and explicitly review the ordinary service-free
+   recovery. The existing deployed cancellation program returns the full source
+   Value to its owner. V1 recovery has no inline datums or reference inputs.
+   Wallet funding pays its network fee independently of the returned deposit.
+2. Persist the original recovery CBOR/body hash, source outref, unit, wallet,
+   network and planned price before submission. Acknowledgement or a timeout is
+   not confirmation. Status checks never build or sign; an explicit retry sends
+   only the saved body/witnesses. An expired-unspent proof permits a fresh review.
+3. Rederive the exact owner refund output from the original CBOR. A fresh
+   authenticated node lookup must find that same body-hash/index, full address,
+   ADA and all ancillary assets, without a datum or reference script. Fresh
+   CIP-30 UTxOs must contain the same complete output. This node proof establishes
+   inclusion even when Kupo's wallet-output view lags. A replacement output
+   containing the same NFT cannot substitute for it.
+4. Explicitly open a second Aggro listing review. `TxBuildListItem.sourceUtxo`
+   binds the recovered outref; `/transactions/prepare` checks current ownership
+   and returns `maxRoyaltyBps` from the current registry. Preparation supports
+   only one quantity-one NFT for this constrained operation. The review displays
+   that ceiling, chosen price and a fresh private service quote. Browser build
+   and Go validation/submission independently require that exact input and the
+   still-current ceiling. A changed registry requires a new review.
+
+The two confirmations produce separate wallet intents and network fees; step
+two is never automatically signed or submitted. Rejecting or closing its review
+retains completed recovery. The user can keep the NFT in their wallet after a
+fresh ownership check. The returned deposit remains wallet value; the Aggro ask
+has its own minimum ADA and service fee.
+
+Progress lives in this browser tab's session storage, separately from the signed
+transaction retry journal. Reloading or refreshing the asset from listed to
+unlisted preserves the workflow. Original CBOR is rechecked on restoration;
+stored flags are progress hints, not ledger or ownership evidence. Operation and
+revision checks prevent delayed responses from replacing newer progress.
+Wallet/payment-address/network/provider changes invalidate active reviews,
+including away-and-back switches; reconnecting the controlling wallet can resume
+saved progress after fresh node and wallet checks. Full bounded CIP-30 address
+sets support owners whose payment key differs from the change key. Corrupt or
+unresolved signed records block replacement signatures rather than guessing
+success. New listings and offers remain Aggro-only.
+
+Deploy the matching transaction API/authorizer before exposing this frontend;
+older preparation cannot authorize exact-source listings. No schema migration,
+history replay or activation is implied by staged orchestration itself.
 
 ## Indexer, verification and rollout
 

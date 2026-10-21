@@ -43,6 +43,7 @@ import {
 } from "@/components/venue-badge";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { StagedMigrationControl } from "@/components/staged-migration-control";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
@@ -256,6 +257,20 @@ function WalletAsset({
   const holding =
     item.status === "unlisted" ? item.holding : listingToHolding(item.listing);
   const deskChain = listing?.chain ?? chain;
+  // An unlisted holding carries display identity only. The staged controller
+  // resumes its saved source by unit; this stub cannot authorize recovery.
+  const stagedListing: Listing = listing ?? {
+    id: `holding:${holding.unit}`,
+    venue: "aggro",
+    chain: deskChain,
+    utxo: { txHash: "", index: 0 },
+    asset: { unit: holding.unit, policyId: holding.policyId, assetName: holding.assetName, quantity: holding.quantity },
+    name: holding.name,
+    image: holding.image ?? "",
+    priceLovelace: "0",
+    seller: pageAddress,
+    collectionPolicyId: holding.policyId,
+  };
   const assetHref = assetPath(holding.unit, deskChain);
   const collection = collections.find(
     (row) => row.policyId.toLowerCase() === holding.policyId.toLowerCase(),
@@ -265,12 +280,14 @@ function WalletAsset({
     collection?.title ?? defaultCollectionTitle(holding.policyId);
   const access = listing ? listingAccessForSession(listing, session) : null;
   const networkError = connectedNetworkError(session);
+  const [stagedActive, setStagedActive] = useState(false);
   const canUnlist = Boolean(ownPage && listing && access?.canUnlist);
   const canUpdatePrice = Boolean(ownPage && listing && access?.canUpdatePrice);
   const canMigrate = Boolean(ownPage && listing && access?.canMigrate);
   const canList =
     ownPage &&
     !networkError &&
+    !stagedActive &&
     item.status === "unlisted" &&
     assetKindFromQuantity(holding.quantity) !== "burned" &&
     sessionHoldsUnit(session.heldUnits, holding.unit);
@@ -334,6 +351,7 @@ function WalletAsset({
           <p className="text-xs text-danger">{parsed.error}</p>
         ) : null}
         <div className="mt-auto flex flex-wrap gap-1.5">
+          {ownPage ? <StagedMigrationControl listing={stagedListing} compact onActiveChange={setStagedActive} /> : null}
           {canList ? (
             <Button variant="primary"
               type="button"

@@ -183,6 +183,8 @@ export function listIntent(
     quantity?: string;
     chain?: ChainId;
     unit?: string;
+    sourceUtxo?: { txHash: string; index: number };
+    maxRoyaltyBps?: string;
   }[],
 ): TxIntent {
   needItems(listings.length, "list");
@@ -194,7 +196,7 @@ export function listIntent(
   const tokens = listings.filter((item) => assetKindFromQuantity(item.quantity) === "token");
   const items = listings.flatMap((item) =>
     item.unit
-      ? [{ unit: item.unit, priceLovelace: item.priceLovelace, quantity: item.quantity, name: item.name }]
+      ? [{ unit: item.unit, priceLovelace: item.priceLovelace, quantity: item.quantity, name: item.name, ...(item.sourceUtxo ? { sourceUtxo: item.sourceUtxo } : {}), ...(item.maxRoyaltyBps !== undefined ? { maxRoyaltyBps: item.maxRoyaltyBps } : {}) }]
       : [],
   );
   return {

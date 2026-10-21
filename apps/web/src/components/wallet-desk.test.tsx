@@ -8,10 +8,25 @@ import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import { CartProvider } from "@/lib/cart";
 import type { Listing } from "@aggro/types";
+import { VENUE_ADDRESSES } from "@aggro/types";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
+
+const staged = vi.hoisted(() => ({ activeUnit: "" }));
+vi.mock("@/components/staged-migration-control", async () => {
+  const { useEffect } = await import("react");
+  return {
+    StagedMigrationControl({ listing, compact, onActiveChange }: { listing: Listing; compact?: boolean; onActiveChange?: (active: boolean) => void }) {
+      const active = staged.activeUnit === listing.asset.unit;
+      useEffect(() => { onActiveChange?.(active); }, [active, onActiveChange]);
+      return <div data-testid="wallet-staged-entry" data-unit={listing.asset.unit} data-profile={listing.marketProfile} data-compact={compact}>Staged recovery</div>;
+    },
+  };
+});
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  staged.activeUnit = "";
 });
 
 const listing: Listing = {
@@ -42,6 +57,34 @@ function mockHoldings(assets: unknown[] = []) {
 }
 
 describe("WalletDesk", () => {
+  it("mounts the compact shared staged flow for an owned recoverable legacy ask", async () => {
+    const owner = addressFromPaymentStake("33".repeat(28), null, "mainnet");
+    mockHoldings();
+    render(<ToastProvider><MockWalletSession address={owner} chain="cardano" networkId={1}>
+      <WalletDesk address={owner} listings={[{ ...listing, seller: owner, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"] }]} />
+    </MockWalletSession></ToastProvider>);
+    const entry = await screen.findByTestId("wallet-staged-entry");
+    expect(entry).toHaveAttribute("data-profile", "jpg-legacy-buysell");
+    expect(entry).toHaveAttribute("data-unit", listing.asset.unit);
+    expect(entry).toHaveAttribute("data-compact", "true");
+    expect(screen.queryByRole("button", { name: "Migrate to Aggro", exact: true })).not.toBeInTheDocument();
+  });
+
+  it("preserves staged resume on an unlisted holding and suppresses competing ordinary listing", async () => {
+    const unit = "b".repeat(56) + "01";
+    staged.activeUnit = unit;
+    mockHoldings([{ unit, policyId: "b".repeat(56), assetName: "01", name: "Recovered", quantity: "1" }]);
+    render(<ToastProvider><MockWalletSession address="addr1mine" chain="cardano" networkId={1} heldUnits={[unit]}>
+      <WalletDesk address="addr1mine" listings={[]} />
+    </MockWalletSession></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
+    const entry = await screen.findByTestId("wallet-staged-entry");
+    expect(entry).toHaveAttribute("data-unit", unit);
+    expect(entry).not.toHaveAttribute("data-profile");
+    expect(entry).toHaveAttribute("data-compact", "true");
+    expect(screen.queryByRole("button", { name: "List", exact: true })).not.toBeInTheDocument();
+  });
+
   it("lets anyone view listed asks without connecting", async () => {
     mockHoldings();
     render(

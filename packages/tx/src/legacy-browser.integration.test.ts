@@ -10,6 +10,7 @@ import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import releases from "../test-fixtures/releases.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
+import { assertStagedBrowserRelisting } from "../test-fixtures/staged-browser-harness.ts";
 import { approvedReleases } from "./approved-release.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
 import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers, withDatumWitnesses } from "./datum-witness.ts";
@@ -18,8 +19,10 @@ import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
 import { decodeLegacyMarketDatum, legacyMarketAskPrice, type LegacyMarketProfile } from "./legacy-market.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
+import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
 
 const ownerSeed = "11".repeat(32), activeSeed = "22".repeat(32);
+const hasTestDatabase = databaseBackedIntegrationEnabled();
 const syntheticOwner = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(ownerSeed))), activeKey = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(activeSeed)));
 const venue = (profile: LegacyMarketProfile): Venue => profile.startsWith("jpg-") ? "jpg-v2" : profile.startsWith("cnft-") ? "cnftio" : profile.startsWith("flipr-") ? "flipr" : "genesishouse";
 const hashDatum = (raw: string) => bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
@@ -123,6 +126,12 @@ describe("deployed Plutus V1 recovery through browser, exact evaluation and inde
   for (const deployment of deployments.profiles) {
     it(`${deployment.id} preserves the original recorded mainnet datum in final unsigned CBOR`, async () => { await build(environment(deployment.id as LegacyMarketProfile)); }, 180_000);
     it(`${deployment.id} validates synthetic owner signatures and the private submission path`, async () => { await build(environment(deployment.id as LegacyMarketProfile, true)); }, 180_000);
+    it.skipIf(!hasTestDatabase)(`${deployment.id} confirms recovery then separately quotes, builds, signs and submits an exact-source Aggro listing`, async () => {
+      const profile = deployment.id as LegacyMarketProfile;
+      const result = await build(environment(profile, true, false, false, profile === "jpg-legacy-offers"));
+      if (result.prepared.build?.action !== "unlist") throw new Error("Staged relisting requires an ask recovery.");
+      await assertStagedBrowserRelisting({ harness, recovery: result.built, listing: result.prepared.build.listings[0]!, rows: result.env.rows, wallet: result.env.wallet, release: releases.mainnet as ContractRelease, protocol, seed: ownerSeed });
+    }, 180_000);
   }
   it("recovers to the matching HD owner address while the active change payment key differs", async () => { await build(environment("jpg-legacy-buysell", true, true)); }, 180_000);
   it("consumes a CNFT owner funding input and preserves every accompanying wallet asset", async () => {

@@ -121,6 +121,45 @@ function submitFixture() {
  const signTx = vi.fn(async () => "aabb"), submitSigned = vi.fn(async () => ({ hash: "11".repeat(32) })), validateUnsigned = vi.fn(async () => validValidation());
  return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned, transactionStatus: async () => ({confirmed:false}) } } };
 }
+describe("staged workflow signing journal", () => {
+ it("validates workflow proof before opening a signature", async () => {
+  const fixture=submitFixture();
+  const result=await evaluateSubmit({...fixture.opts,observer:{beforeSign:()=>{throw new Error("Recovery proof changed");}}});
+  expect(result).toMatchObject({status:"error",message:"Recovery proof changed"});
+  expect(fixture.signTx).not.toHaveBeenCalled();
+  expect(fixture.submitSigned).not.toHaveBeenCalled();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toBeNull();
+ });
+ it("fences an asynchronous workflow check before signing", async () => {
+  const fixture=submitFixture();let current=true;
+  const result=await evaluateSubmit({...fixture.opts,isCurrent:()=>current,observer:{beforeSign:async()=>{current=false;}}});
+  expect(result).toMatchObject({status:"error",message:expect.stringMatching(/session changed/)});
+  expect(fixture.signTx).not.toHaveBeenCalled();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+ it("persists the original signed journal before workflow bookkeeping and submission", async () => {
+  const fixture=submitFixture();
+  const onSigned=vi.fn(async submission=>{
+   expect(submission).toMatchObject({hash:"11".repeat(32),cbor:"deadbeef",intent,wallet:{changeAddress:SERVICE_ADDRESS}});
+   expect(pendingTransaction(SERVICE_ADDRESS)).toMatchObject({hash:submission.hash,request:{cbor:"deadbeef",witnesses:"aabb"}});
+   expect(fixture.submitSigned).not.toHaveBeenCalled();
+  });
+  expect(await evaluateSubmit({...fixture.opts,observer:{onSigned}})).toMatchObject({status:"pending"});
+  expect(onSigned).toHaveBeenCalledOnce();expect(fixture.submitSigned).toHaveBeenCalledOnce();
+ });
+ it("keeps the identical signed body recoverable if workflow persistence fails", async () => {
+  const fixture=submitFixture();
+  expect(await evaluateSubmit({...fixture.opts,observer:{onSigned:()=>{throw new Error("Progress could not be saved");}}})).toMatchObject({status:"error",message:"Progress could not be saved"});
+  expect(pendingTransaction(SERVICE_ADDRESS)).toMatchObject({hash:"11".repeat(32),request:{cbor:"deadbeef",witnesses:"aabb"}});
+  expect(fixture.signTx).toHaveBeenCalledOnce();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+ it("retains workflow evidence without submitting after a wallet change in its prompt", async () => {
+  const fixture=submitFixture();let current=true;
+  fixture.signTx.mockImplementationOnce(async()=>{current=false;return "aabb";});
+  const onSigned=vi.fn();
+  expect(await evaluateSubmit({...fixture.opts,isCurrent:()=>current,observer:{onSigned}})).toMatchObject({status:"pending",hash:"11".repeat(32)});
+  expect(onSigned).toHaveBeenCalledOnce();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+});
 describe("checkout cancellation when the wallet session changes", () => {
  it("does not open signing after the wallet changes during a delayed build", async () => {
   const f = submitFixture();
