@@ -84,7 +84,7 @@ for (const width of [320, 768, 1440]) {
     const requests = await refuseTerms(page);
     for (const [name, ownerKey] of [[names.stake, stake], [names.payment, payment]]) {
       await open(page, name);
-      const actions = page.getByTestId("listing-actions");
+      const actions = page.getByRole("main").getByTestId("listing-actions");
       const unlist = actions.getByRole("button", { name: "Unlist", exact: true });
       const migrate = actions.getByRole("button", { name: "Migrate to Aggro", exact: true });
       await expect(unlist).toBeEnabled();
@@ -125,7 +125,7 @@ for (const width of [320, 768, 1440]) {
     await prepare(page, width);
     for (const name of [names.missing, names.wrong]) {
       await open(page, name);
-      const actions = page.getByTestId("listing-actions");
+      const actions = page.getByRole("main").getByTestId("listing-actions");
       await expect(actions.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
       await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
       await expect(actions.getByRole("button", { name: "Buy", exact: true })).toBeDisabled();
@@ -140,7 +140,7 @@ for (const width of [320, 768, 1440]) {
     await prepare(page, width);
     const requests = await refuseTerms(page);
     await open(page, names.tokenriot);
-    const actions = page.getByTestId("listing-actions");
+    const actions = page.getByRole("main").getByTestId("listing-actions");
     const unlist = actions.getByRole("button", { name: "Unlist", exact: true });
     await expect(unlist).toBeEnabled();
     await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
@@ -161,7 +161,7 @@ for (const width of [320, 768, 1440]) {
   test(`Token Riot shared stake alone cannot recover or self-buy at ${width}px`, async ({ page }) => {
     await prepare(page, width, address("33".repeat(28), "66".repeat(28)));
     await open(page, names.tokenriot);
-    const actions = page.getByTestId("listing-actions");
+    const actions = page.getByRole("main").getByTestId("listing-actions");
     await expect(actions.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
     await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
     await expect(actions.getByRole("button", { name: "Buy", exact: true })).toBeDisabled();
@@ -175,7 +175,7 @@ for (const width of [320, 768, 1440]) {
     await refuseTerms(page);
     for (const name of [names.jpg, names.genesis, names.genesisV2, names.flipr, names.fliprV2]) {
       await open(page, name);
-      const actions = page.getByTestId("listing-actions");
+      const actions = page.getByRole("main").getByTestId("listing-actions");
       const unlist = actions.getByRole("button", { name: "Unlist", exact: true });
       await expect(unlist).toBeEnabled();
       await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
@@ -200,7 +200,7 @@ for (const width of [320, 768, 1440]) {
       const requests = await refuseTerms(page);
       for (const name of [names.stake, names.tokenriot, names.jpg, names.genesisV2, names.flipr, names.fliprV2]) {
         await open(page, name);
-        const actions = page.getByTestId("listing-actions");
+        const actions = page.getByRole("main").getByTestId("listing-actions");
         await expect(actions.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
         await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
         const buy = actions.getByRole("button", { name: "Buy", exact: true });
@@ -231,7 +231,7 @@ for (const width of [320, 768, 1440]) {
     });
     for (const name of [names.stake, names.tokenriot, names.jpg, names.genesis, names.genesisV2, names.flipr, names.fliprV2]) {
       await open(page, name);
-      const buy = page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true });
+      const buy = page.getByRole("main").getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true });
       await expect(buy).toBeEnabled();
       await buy.click();
       await expect(page.getByTestId("tx-confirm-error")).toContainText("Private venue terms unavailable.");

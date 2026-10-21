@@ -22,7 +22,7 @@ function review(submit: (intent: TxIntent) => Promise<SubmitIntentResult>) {
 }
 describe("confirmation before wallet signing", () => {
   it.each(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"])("discloses the persistent receipt for a reviewed %s purchase even with a zero service fee", (marketProfile) => {
-    const listing: Listing = { id: "legacy", venue: marketProfile.startsWith("genesis-") ? "genesishouse" : "jpg-v2", marketProfile, utxo: { txHash: "ab".repeat(32), index: 0 }, asset: { policyId: "cd".repeat(28), assetName: "01", unit: "cd".repeat(28) + "01", quantity: "1" }, name: "Legacy NFT", image: "", priceLovelace: "1000000", seller: "addr_seller", collectionPolicyId: "cd".repeat(28) };
+    const listing: Listing = { id: "legacy", venue: marketProfile.startsWith("genesis-") ? "genesishouse" : marketProfile.startsWith("flipr-") ? "flipr" : "jpg-v2", marketProfile, utxo: { txHash: "ab".repeat(32), index: 0 }, asset: { policyId: "cd".repeat(28), assetName: "01", unit: "cd".repeat(28) + "01", quantity: "1" }, name: "Legacy NFT", image: "", priceLovelace: "1000000", seller: "addr_seller", collectionPolicyId: "cd".repeat(28) };
     const reviewed: TxIntent = { ...intent, venue: listing.venue, build: { action: "buy", listings: [listing] }, payouts: [{ label: "Aggro service fee", address: "addr_service", lovelace: "0" }, { label: "NFT output deposit", address: "addr_buyer", lovelace: "1500000" }] };
     vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
     review(vi.fn());
