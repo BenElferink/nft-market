@@ -3,6 +3,7 @@
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { rmSync } from "node:fs";
 import { access, cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import http from "node:http";
@@ -13,6 +14,8 @@ const apiPort = Number(process.env.PLAYWRIGHT_STAGED_API_PORT ?? 43240);
 const webPort = Number(process.env.PLAYWRIGHT_STAGED_WEB_PORT ?? 43241);
 if (![apiPort, webPort].every(port => Number.isInteger(port) && port > 1024 && port <= 65535) || apiPort === webPort) throw new Error("Distinct nonprivileged private QA ports are required.");
 const root = await mkdtemp(resolve(tmpdir(), "aggro-staged-venues-qa-"));
+// Next may exit before async signal cleanup completes; remove only our own copy.
+process.once("exit", () => rmSync(root, { recursive: true, force: true }));
 let app, server, closing = false;
 async function close() {
   if (closing) return;

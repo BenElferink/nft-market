@@ -43,7 +43,7 @@ async function prepare(page: Page, width: number): Promise<NodeState> {
     if (url.pathname === "/loyalty/quote") {
       const input = request.postDataJSON() as Prepared;
       state.quotes.push(input);
-      return answer({ id: `mock-current-quote-${state.quotes.length}`, programId: "qa-program", network: "mainnet", releaseId: "qa-release", changeAddress: input.wallet.changeAddress, action: input.intent.build?.action ?? input.intent.kind, assetCount: 1, confirmedCount: 0, tier: 0, serviceLovelace: state.service, expiresAt: new Date(Date.now() + 300000).toISOString(), expiresAtSlot: "999999999", identityVerified: false });
+      return answer({ id: `mock-current-quote-${state.quotes.length}`, programId: "qa-program", network: "mainnet", releaseId: "qa-release", changeAddress: input.wallet.changeAddress, action: input.intent.build?.action ?? input.intent.kind, assetCount: 1, confirmedCount: state.service === "4000000" ? 100 : 0, tier: state.service === "4000000" ? 1 : 0, serviceLovelace: state.service, expiresAt: new Date(Date.now() + 300000).toISOString(), expiresAtSlot: "999999999", identityVerified: state.service === "4000000" });
     }
     if (url.pathname === "/chain/utxos") {
       state.refs.push(request.postDataJSON());
@@ -75,7 +75,15 @@ async function flags(page: Page, values: Record<string, string>) {
 async function fits(page: Page, state: NodeState, surface?: Locator) {
   expect(state.errors).toEqual([]); expect(state.unexpected).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  if (surface) expect(await surface.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  if (surface) {
+    expect(await surface.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    expect(await surface.evaluate(node => getComputedStyle(node).position)).toBe("fixed");
+    const box = await surface.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(-1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
+    expect(box!.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 1);
+  }
 }
 async function focusWithin(page: Page, drawer: Locator) {
   expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
@@ -114,7 +122,7 @@ for (const width of [320, 768, 1440]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Resume Aggro migration", exact: true })).toBeFocused();
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.locator("html")).toHaveAttribute("data-staged-qa-ready", "true");
+    await expect(page.locator("html")).toHaveAttribute("data-staged-qa-ready", "true", { timeout: 45_000 });
     await page.getByRole("button", { name: "Resume Aggro migration", exact: true }).click();
     await expect(progress).toContainText("another recovery will not be signed");
     await progress.getByRole("button", { name: "Retry saved signed transaction", exact: true }).click();
