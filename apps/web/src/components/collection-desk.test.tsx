@@ -12,6 +12,7 @@ import { publicAPI } from "@/lib/public-api";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import { legacyFeePolicy } from "@aggro/tx";
 import * as approved from "@aggro/tx/approved-release";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -232,7 +233,7 @@ describe("CollectionDesk", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:t1" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:aa#0" } });
     expect(screen.getByRole("button", { name: "Accept" })).toHaveClass("btn-up");
     expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
     expect(screen.getByTestId("offer-row-actions").lastElementChild).toHaveAttribute(
@@ -286,6 +287,64 @@ describe("CollectionDesk", () => {
     expect(build && "listing" in build ? build.listing : undefined).toBeUndefined();
     await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳0");
+  });
+
+  it("requires an exact compatible listed source for an existing JPG collection offer", async () => {
+    const source = listing({ venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"], utxo: { txHash: "source", index: 2 } });
+    const external = offer({ id: "jpg-collection", kind: "collection", venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"], amountLovelace: "35000000", utxo: { txHash: "offer", index: 1 } });
+    const terms = { payouts: [], sellerLovelace: "32500000", royaltyLovelace: "0", venueFeeLovelace: "2500000", depositLovelace: "0", escrowLovelace: "38000000", nftDepositLovelace: "3000000" };
+    const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => {
+      if (body.intent.build?.action !== "accept-offer") throw new Error("Unexpected review");
+      return { ...body.intent, build: { ...body.intent.build, offer: { ...external, marketTerms: terms }, listing: { ...source, marketTerms: { ...terms, sellerLovelace: "0", venueFeeLovelace: "0", escrowLovelace: "3000000", depositLovelace: "3000000", nftDepositLovelace: "0" } } }, payouts: [{ address: source.seller, label: "Seller", lovelace: "32500000", side: "credit" }] };
+    });
+    render(<ToastProvider><CartProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[source, listing({ id: "aggro", utxo: { txHash: "aggro", index: 0 } })]} offers={[external]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "NFT to sell" });
+    fireEvent.change(picker, { target: { value: "ask:aggro#0" } });
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("offer-source-unavailable")).toHaveTextContent(/new offer review/);
+    expect(prepare).not.toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: "ask:source#2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+    expect(prepare.mock.calls[0][0].body.intent.build).toMatchObject({ action: "accept-offer", listing: source, offer: external });
+    expect(screen.getByTestId("confirm-asset-unit")).toHaveTextContent(source.asset.unit);
+    expect(screen.getAllByTestId("order-review")).toHaveLength(2);
+  });
+
+  it("does not silently select a new outref when a chosen listed NFT changes", () => {
+    const source = listing();
+    const bid = offer({ id: "col", kind: "collection", amountLovelace: "35000000", utxo: { txHash: "offer", index: 0 } });
+    const view = (item: Listing) => <ToastProvider><CartProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[item]} offers={[bid]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>;
+    const { rerender } = render(view(source));
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:aa#0" } });
+    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();
+    rerender(view({ ...source, utxo: { txHash: "replacement", index: 1 } }));
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:replacement#1" } });
+    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();
+  });
+
+  it("uses the selected JPG source authority when a stake-controlled Wayup source sorts first", async () => {
+    const wallet = addressFromPaymentStake("11".repeat(28), "77".repeat(28), "mainnet");
+    const otherPayment = addressFromPaymentStake("22".repeat(28), "77".repeat(28), "mainnet");
+    const wayup = listing({ id: "wayup-first", name: "Wayup first", venue: "wayup", marketProfile: "wayup-ask", marketAddress: VENUE_ADDRESSES.wayup, marketOwnerKey: "77".repeat(28), seller: otherPayment, utxo: { txHash: "wayup", index: 0 }, asset: { policyId: policy, assetName: "42", unit: policy + "42", quantity: "1" } });
+    const source = listing({ id: "jpg-second", name: "Selected JPG NFT", venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"], seller: wallet, utxo: { txHash: "jpg", index: 1 } });
+    const external = offer({ id: "jpg-offer", kind: "collection", venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"], amountLovelace: "35000000", utxo: { txHash: "offer", index: 0 } });
+    const terms = { payouts: [], sellerLovelace: "32500000", royaltyLovelace: "0", venueFeeLovelace: "2500000", depositLovelace: "0", escrowLovelace: "38000000", nftDepositLovelace: "3000000" };
+    const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => {
+      if (body.intent.build?.action !== "accept-offer") throw new Error("Unexpected review");
+      return { ...body.intent, build: { ...body.intent.build, offer: { ...external, marketTerms: terms }, listing: { ...source, marketTerms: { ...terms, sellerLovelace: "0", venueFeeLovelace: "0", escrowLovelace: "3000000", depositLovelace: "3000000", nftDepositLovelace: "0" } } }, payouts: [{ address: wallet, label: "Seller", lovelace: "32500000", side: "credit" }] };
+    });
+    render(<ToastProvider><CartProvider><MockWalletSession address={wallet} addresses={[wallet]} chain="cardano" networkId={1}><CollectionDesk collection={collection()} listings={[wayup, source]} offers={[external]} events={[]} /></MockWalletSession></CartProvider></ToastProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: "Offers" }));
+    expect(screen.getByRole("option", { name: /Wayup first/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "NFT to sell" }), { target: { value: "ask:jpg#1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+    expect(prepare.mock.calls[0][0].body.intent.build).toMatchObject({ action: "accept-offer", listing: source, offer: external });
   });
 
   it("opens the buy checkout drawer from an asset card", async () => {

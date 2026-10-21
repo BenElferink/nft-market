@@ -1,6 +1,8 @@
 import { formatAda, payoutSum, escrowContribution } from "@aggro/tx";
 import type { Payout, TxIntent } from "@aggro/types";
 import { UsdHint } from "@/components/ada-usd";
+import { orderReviews, ORDER_FINANCIAL_LABELS } from "@/lib/order-review";
+import { VenueBadge } from "@/components/venue-badge";
 
 type PayoutSide = NonNullable<Payout["side"]>;
 
@@ -91,16 +93,28 @@ export function FeeBreakdown({
   const { rows, total, received, networkPending } = breakdownLines(intent, networkFeeLovelace, {
     combine,
   });
+  const groups = combine || (intent.build?.action === "buy" || intent.build?.action === "unlist") && intent.build.listings.length > 1 || intent.build?.action === "accept-offer" && Boolean(intent.build.listing) ? orderReviews(intent) : [];
+  const groupedLabels = new Set([...ORDER_FINANCIAL_LABELS, ...groups.flatMap(group => group.rows.map(row => row.label))]);
+  if (intent.build?.action === "unlist") groupedLabels.add("Asks");
+  const transactionRows = groups.length ? rows.filter(row => !groupedLabels.has(row.label)) : rows;
   const body = (
     <>
+      {groups.length ? <div className="space-y-3" data-testid="order-reviews">
+        {groups.map(group => <section key={group.key} data-testid="order-review" data-source={group.key} className="min-w-0 space-y-2 border-b border-border pb-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words font-medium">{group.name}</h3><VenueBadge venue={group.venue} chain={intent.chain} size="s" /></div>
+          <p className="break-all text-xs text-muted">Source: {group.key}</p>
+          <p className="break-all text-xs text-muted">NFT: {group.unit}</p>
+          <ul className="space-y-1">{group.rows.map((payout, index) => <li key={`${payout.label}-${index}`} data-side={sideOf(payout)} className="flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1 text-muted"><span className="min-w-0 break-words">{payout.label}</span><span className="shrink-0 tabular">{formatAda(payout.lovelace, intent.chain)}</span></li>)}</ul>
+        </section>)}
+      </div> : null}
       <ul className={collapsible ? "mt-3 space-y-1" : "space-y-1"}>
-        {rows.map((row, index) => (
+        {transactionRows.map((row, index) => (
           <li
             key={`${row.label}-${index}`}
             data-side={row.side}
-            className="flex justify-between gap-4 text-muted"
+            className="flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1 text-muted"
           >
-            <span className="truncate">{row.label}</span>
+            <span className="min-w-0 break-words">{row.label}</span>
             <span className="shrink-0 tabular">{row.value}</span>
           </li>
         ))}

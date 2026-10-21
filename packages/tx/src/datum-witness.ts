@@ -135,7 +135,9 @@ export function withDatumWitnesses(tx: Transaction.Transaction, datums: readonly
     const authenticated = authenticateDatum(datum.cbor, datum.hash);
     byHash.set(authenticated.hash, authenticated);
   }
-  const witnesses = [...byHash.values()], data = witnesses.map(witness => witness.data);
+  // Provider resolution order is not stable. A deterministic set order keeps
+  // draft/final evaluation and returned scriptDataHash on the identical body.
+  const witnesses = [...byHash.values()].sort((left, right) => left.hash < right.hash ? -1 : left.hash > right.hash ? 1 : 0), data = witnesses.map(witness => witness.data);
   if (tx.witnessSet.plutusData?.some(existing => !data.some(authenticated => Data.equals(existing, authenticated)))) throw new Error("Unexpected unauthenticated datum witness in marketplace transaction.");
   const empty = () => new CostModel.CostModel({ costs: [] });
   // Venue builders attach the authenticated bytecode; this narrow bridge does

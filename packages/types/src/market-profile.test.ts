@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARKET_PROFILES, marketComposition, marketOrderCan, marketProfileByHash, marketProfileById } from "./market-profile.ts";
+import { MARKET_PROFILES, marketComposition, marketOrderCan, marketProfileByHash, marketProfileById, sourceOfferCompatibility } from "./market-profile.ts";
 import { marketAddressIdentity } from "./market-address.ts";
 import { VENUE_ADDRESSES, defaultWatchAddresses, venueFromAddress } from "./venues.ts";
 
@@ -54,9 +54,48 @@ describe("reviewed marketplace deployments", () => {
       expect(marketComposition([swap, ask], action).compatible).toBe(false);
       expect(marketComposition([swap, swap], action).compatible).toBe(true);
     }
-    expect(marketComposition([ask, { venue: "aggro" }], "buy").compatible).toBe(false);
+    expect(marketComposition([ask, { venue: "aggro" }], "buy").compatible).toBe(true);
     expect(marketComposition([swap, swap, swap], "buy").compatible).toBe(false);
     expect(marketComposition(Array.from({ length: 10 }, () => ask), "buy").compatible).toBe(true);
     expect(marketComposition([{ venue: "jamonbread", marketProfile: "jab-instant-buy" }, { venue: "jamonbread", marketProfile: "jab-instant-buy" }], "unlist").compatible).toBe(false);
+  });
+
+  it("binds every composition to verified actions, venue identity and the aggregate cap", () => {
+    const aggro = { venue: "aggro" }, jpg = { venue: "jpg-v3", marketProfile: "jpg-v3-ask" };
+    expect(marketComposition([aggro, jpg], "unlist").compatible).toBe(true);
+    expect(marketComposition([jpg], "acceptOffer").compatible).toBe(false);
+    expect(marketComposition([{ venue: "tokhun", marketProfile: "tokhun-v1" }], "buy").compatible).toBe(false);
+    expect(marketComposition([{ venue: "wayup", marketProfile: "jpg-v3-ask" }], "buy").compatible).toBe(false);
+    expect(marketComposition([{ venue: "aggro", marketProfile: "jpg-v3-ask" }], "buy").compatible).toBe(false);
+    expect(marketComposition([{ venue: "aggro", marketProfile: "" }], "buy").compatible).toBe(true);
+    expect(marketComposition(Array.from({ length: 10 }, () => aggro), "buy").compatible).toBe(true);
+    expect(marketComposition(Array.from({ length: 11 }, () => aggro), "buy").compatible).toBe(false);
+    expect(marketComposition([aggro, ...Array.from({ length: 9 }, () => jpg)], "buy").compatible).toBe(true);
+    expect(marketComposition([aggro, ...Array.from({ length: 10 }, () => jpg)], "buy").compatible).toBe(false);
+  });
+
+  it("allows listed offer fills only for the exact proven source and offer pair", () => {
+    const aggro = { venue: "aggro" }, swap = { venue: "jpg-v2", marketProfile: "jpg-v2-swap" };
+    expect(sourceOfferCompatibility(undefined, aggro).compatible).toBe(true);
+    expect(sourceOfferCompatibility(undefined, swap).compatible).toBe(true);
+    expect(sourceOfferCompatibility(aggro, aggro).compatible).toBe(true);
+    expect(sourceOfferCompatibility(swap, swap).compatible).toBe(true);
+    for (const source of [aggro, swap, { venue: "jpg-v3", marketProfile: "jpg-v3-ask" }, { venue: "wayup", marketProfile: "wayup-ask" }, { venue: "tokenriot", marketProfile: "tokenriot-market" }]) {
+      expect(sourceOfferCompatibility(source, source === aggro ? swap : aggro).compatible).toBe(false);
+    }
+    expect(sourceOfferCompatibility(undefined, { venue: "jpg-v2", marketProfile: "jpg-v3-ask" }).compatible).toBe(false);
+    expect(sourceOfferCompatibility(undefined, { venue: "tokenriot", marketProfile: "tokenriot-market" }).compatible).toBe(false);
+  });
+
+  it("admits proven exact profile sets while retaining per-profile and incompatible input rules", () => {
+    const aggro = { venue: "aggro" }, jpg = { venue: "jpg-v3", marketProfile: "jpg-v3-ask" }, wayup = { venue: "wayup", marketProfile: "wayup-ask" };
+    for (const action of ["buy", "unlist"] as const) {
+      for (const orders of [[aggro, jpg], [aggro, wayup], [jpg, wayup], [aggro, jpg, wayup]]) expect(marketComposition(orders, action).compatible).toBe(true);
+      expect(marketComposition([aggro, wayup, wayup], action).compatible).toBe(false);
+      expect(marketComposition([jpg, ...Array.from({ length: 8 }, () => aggro), wayup], action).compatible).toBe(true);
+      for (const order of [{ venue: "jamonbread", marketProfile: "jab-instant-buy" }, { venue: "tokenriot", marketProfile: "tokenriot-market" }, { venue: "jpg-v2", marketProfile: "jpg-v2-swap" }, { venue: "jpg-v2", marketProfile: "jpg-legacy-buysell" }]) expect(marketComposition([aggro, order], action).compatible).toBe(false);
+    }
+    expect(marketComposition([jpg, wayup], "acceptOffer").compatible).toBe(false);
+    expect(marketComposition([aggro, wayup], "migrate").compatible).toBe(false);
   });
 });

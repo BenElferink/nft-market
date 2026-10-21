@@ -59,6 +59,15 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 		if venue == "tokenriot" {
 			return e.tokenRiotSaleEvidence(ctx, m, outputs)
 		}
+		if profile, profileErr := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); profileErr == nil && profile.ID == "jpg-v2-swap" {
+			order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network)
+			if decodeErr != nil {
+				return none, nil
+			}
+			if proof, handled, proofErr := e.jpgV2PairedEvidence(ctx, m, order, outputs); proofErr != nil || handled {
+				return proof, proofErr
+			}
+		}
 		actor := ""
 		if order, decodeErr := cardano.ParseLegacyJPGOrder(u, e.Provider.Config.Public.Network); branch == 1 && len(fields) == 0 && decodeErr == nil && order.Kind != "ask" {
 			actor, err = e.legacyFillActor(ctx, m)

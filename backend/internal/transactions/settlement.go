@@ -289,7 +289,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		seenUnits := map[string]bool{}
 		for _, l := range spec.Listings {
-			u, a, err := c.ask(l)
+			_, a, err := c.aggroListingSettlement(l)
 			if err != nil {
 				return err
 			}
@@ -298,51 +298,6 @@ func (c *check) settlement(ctx context.Context) error {
 				return errors.New("duplicate purchased unit")
 			}
 			seenUnits[unit] = true
-			c.summary.Ask.Add(c.summary.Ask, a.Price)
-			seller, err := cardano.FromKeys(a.Seller, a.Stake, c.s.Network)
-			if err != nil {
-				return err
-			}
-			if spec.Action == "unlist" {
-				if err = c.requireSigner(a.Seller); err != nil {
-					return err
-				}
-				found := -1
-				for i, out := range c.tx.Ledger.Outputs() {
-					if !c.usedOutputs[i] && out.Address().String() == c.r.Wallet.ChangeAddress && out.Datum() == nil && out.DatumHash() == nil && out.ScriptRef() == nil && equalAssets(assets(out), inputAssets(u)) && out.Amount().Cmp(mustAmount(u.Lovelace)) >= 0 {
-						found = i
-						break
-					}
-				}
-				if found < 0 {
-					return errors.New("unlist does not return the entire script value")
-				}
-				c.usedOutputs[found] = true
-				continue
-			}
-			buyerKey, _ := paymentKey(c.r.Wallet.ChangeAddress, c.s.Network)
-			if err = c.requireSigner(buyerKey); err != nil {
-				return err
-			}
-			if a.Seller == buyerKey {
-				return errors.New("seller cannot buy their own listing")
-			}
-			extra := inputAssets(u)
-			record, err := c.registry(a.Policy)
-			if err != nil {
-				return err
-			}
-			if big.NewInt(record.RoyaltyBPS).Cmp(a.MaxRoyaltyBPS) > 0 {
-				return errors.New("royalty exceeds the seller-authorized ceiling")
-			}
-			delete(extra, unit)
-			if err = c.payRoyalties(u, a.Price, a.Policy, seller, 0, mustAmount(u.Lovelace), extra); err != nil {
-				return err
-			}
-			if err = c.tagged(u, 3, c.r.Wallet.ChangeAddress, twoADA, map[string]*big.Int{unit: u.Quantity(unit)}); err != nil {
-				return err
-			}
-			c.summary.NFTDeposit.Add(c.summary.NFTDeposit, twoADA)
 		}
 		fee = serviceFee(len(spec.Listings))
 	case "update-price":

@@ -88,9 +88,8 @@ func TestJPGV3ExactOrderedSettlementControlsHistoricalSales(t *testing.T) {
 	}
 }
 func TestJPGV2ExistingOfferNeedsExactTargetAndFullResidual(t *testing.T) {
-	for _, scenario := range []string{"accept", "wrong-target", "underpaid-seller", "underpaid-royalty", "cancel", "offeror-only"} {
+	for _, scenario := range []string{"accept", "wrong-target", "underpaid-seller", "underpaid-royalty", "cancel", "offeror-only", "normalized-seller-residual"} {
 		t.Run(scenario, func(t *testing.T) {
-			e := legacyJPGEngine()
 			m := marketMatch(t, "41", 0, strings.Repeat("b", 64))
 			m.Address = "addr1wxgx3far7qygq0k6epa0zcvcvrevmn0ypsnfsue94nsn3tgdf3chh"
 			m.Value.Coins = "100000000"
@@ -115,10 +114,21 @@ func TestJPGV2ExistingOfferNeedsExactTargetAndFullResidual(t *testing.T) {
 				m.Spent.Redeemer = cborHex(t, cbor.Tag{Number: 121, Content: []any{}})
 			case "offeror-only":
 				outputs[2].Address = offeror
+			case "normalized-seller-residual":
+				// The parser admits positive residuals below a current minimum
+				// output. A planner top-up must not become guessed sale proof.
+				m.Value.Coins, outputs[2].Value.Coins = "6000000", "2000000"
 			}
-			proof, err := e.spendEvidence(context.Background(), m, "jpg-v2", outputs)
+			order, err := cardano.DecodeForeignOrder(m.UTxO(), "mainnet")
 			if err != nil {
 				t.Fatal(err)
+			}
+			proof := SpendEvidence{}
+			if jpgV2Accept(m.Spent) {
+				byIndex, valid := externalOutputMap(m, outputs)
+				if valid {
+					proof = jpgV2OfferSettlement(order, m.UTxO(), strings.Repeat("22", 28), nil, nil, byIndex, "mainnet")
+				}
 			}
 			if scenario == "accept" {
 				if proof.Action != "accept" || proof.Unit != policy+"41" {

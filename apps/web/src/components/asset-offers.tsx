@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Listing, Offer } from "@aggro/types";
-import { marketOrderCan } from "@aggro/types";
+import { listingHasAsk, marketOrderCan, sourceOfferCompatibility } from "@aggro/types";
 import {
   acceptOfferIntent,
   cancelOfferIntent,
@@ -64,14 +64,15 @@ export function AssetOffers({
     () => offersForAsset(offers, listing.asset),
     [offers, listing.asset],
   );
-  const [pending, setPending] = useState<{ action: OfferAction; offer: Offer } | null>(null);
+  const source = !holdsAsset && listingHasAsk(listing) && access.canUnlist ? listing : undefined;
+  const [pending, setPending] = useState<{ action: OfferAction; offer: Offer; source?: Listing; assetUnit?: string; sellerAddress?: string } | null>(null);
   const intent = pending
     ? pending.action === "accept"
       ? acceptOfferIntent(pending.offer, {
-          sellerAddress: ownerAddress,
+          sellerAddress: pending.sellerAddress ?? ownerAddress,
           royalty,
-          listing: pending.offer.venue === "aggro" ? aggroAsk(listing) : undefined,
-          assetUnit: listing.asset.unit,
+          listing: pending.source,
+          assetUnit: pending.assetUnit ?? listing.asset.unit,
         })
       : pending.action === "reject"
         ? rejectOfferIntent(pending.offer, { listing: aggroAsk(listing) })
@@ -83,7 +84,6 @@ export function AssetOffers({
       <div>
         <h2 className="text-sm font-semibold tracking-tight">Offers</h2>
       </div>
-      {canFill && !holdsAsset && rows.some(offer => offer.venue !== "aggro" && marketOrderCan(offer, "acceptOffer")) ? <p className="text-sm text-muted">Unlist this NFT before accepting a third-party offer.</p> : null}
       {access.showOffer && !canFill ? (
         <OfferForm
           policyId={listing.asset.policyId}
@@ -105,7 +105,8 @@ export function AssetOffers({
           {rows.map((offer) => {
             const isOfferor = controlsPayment(identity, offer.offeror);
             const aggroBid = offer.venue === "aggro";
-            const canAccept = marketOrderCan(offer, "acceptOffer") && canFill && (holdsAsset || aggroBid && listing.venue === "aggro");
+            const compatibility = sourceOfferCompatibility(!holdsAsset && listingHasAsk(listing) ? listing : undefined, offer);
+            const canAccept = marketOrderCan(offer, "acceptOffer") && canFill && !isOfferor && (holdsAsset || Boolean(source)) && compatibility.compatible;
             return (
               <li
                 key={offer.id}
@@ -120,10 +121,10 @@ export function AssetOffers({
                   venue={offer.venue}
                   chain={offer.chain ?? listing.chain}
                   onAccept={
-                    canAccept ? () => setPending({ action: "accept", offer }) : undefined
+                    canAccept ? () => setPending({ action: "accept", offer, source, assetUnit: listing.asset.unit, sellerAddress: ownerAddress }) : undefined
                   }
                   onReject={
-                    aggroBid && canFill ? () => setPending({ action: "reject", offer }) : undefined
+                    aggroBid && canFill && (holdsAsset || listing.venue === "aggro") ? () => setPending({ action: "reject", offer }) : undefined
                   }
                   onCancel={
                     marketOrderCan(offer, "cancelOffer") && isOfferor
@@ -131,6 +132,7 @@ export function AssetOffers({
                       : undefined
                   }
                 />
+                {canFill && !holdsAsset && !isOfferor && !compatibility.compatible ? <p data-testid="offer-source-unavailable" className="basis-full break-words text-xs text-muted">{compatibility.reason}{marketOrderCan(offer, "acceptOffer") ? " For a supported recovery, return the NFT to your wallet first, then open a new offer review if the offer still applies. Each transaction needs your confirmation." : ""}</p> : null}
               </li>
             );
           })}

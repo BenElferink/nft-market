@@ -57,13 +57,18 @@ func serviceRequired(r Request, registry *RegistryOperation) (bool, error) {
 	case "unlist":
 		for _, l := range b.Listings {
 			if l.Venue == "aggro" {
-				return false, errors.New("mixed venue unlisting requires separate confirmations")
+				return true, nil
 			}
 		}
 		return false, nil
 	case "accept-offer", "cancel-offer":
-		if b.Offer == nil || b.Offer.Venue == "aggro" || b.Listing != nil {
+		if b.Offer == nil || b.Offer.Venue == "aggro" {
 			return false, errors.New("foreign offers require a wallet NFT and a separate source confirmation")
+		}
+		if b.Listing != nil {
+			if err := sourceOfferComposition(b); err != nil {
+				return false, err
+			}
 		}
 		return false, nil
 	default:
@@ -190,7 +195,7 @@ func resolveForeign(ctx context.Context, s Service, id cardano.Ref, venue, profi
 		}
 	}
 	order, err := cardano.DecodeForeignOrder(u, s.Network)
-	if err == nil && (action == "buy" || action == "migrate") && s.isFeeReceiptPolicy(order.Policy) {
+	if err == nil && (action == "buy" || action == "migrate" || action == "accept-offer") && s.isFeeReceiptPolicy(order.Policy) {
 		return u, nil, errors.New("fee authorization receipts cannot be traded")
 	}
 	return u, order, err
@@ -409,14 +414,27 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 		if len(build.Listings) < 1 || len(build.Listings) > 10 {
 			return intent, errors.New("foreign listing batch requires one to ten orders")
 		}
+		if err = listingComposition(build.Listings, build.Action); err != nil {
+			return intent, err
+		}
 		seen := map[string]bool{}
 		batchHash := ""
 		restricted := false
 		for i, l := range build.Listings {
-			if l.Venue == "aggro" || seen[l.UTxO.String()] {
-				return intent, errors.New("mixed or repeated foreign orders require separate confirmations")
+			if seen[l.UTxO.String()] {
+				return intent, errors.New("repeated source orders are not allowed")
 			}
 			seen[l.UTxO.String()] = true
+			if l.Venue == "aggro" {
+				_, terms, shown, e := s.aggroPreparedTerms(ctx, l, build.Action, r.Wallet)
+				if e != nil {
+					return intent, e
+				}
+				l.MarketTerms = terms
+				build.Listings[i] = l
+				payouts = append(payouts, shown...)
+				continue
+			}
 			u, order, err := resolveForeign(ctx, s, l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, build.Action)
 			if err != nil {
 				return intent, err
@@ -487,18 +505,67 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 		if order.Kind == "asset" {
 			unit = order.Policy + order.Name
 		}
+		settlementWallet := r.Wallet.ChangeAddress
+		var sourcePlan *foreignPlan
+		if build.Listing != nil {
+			if err = sourceOfferComposition(&build); err != nil {
+				return intent, err
+			}
+			l := build.Listing
+			source, sourceOrder, e := resolveForeign(ctx, s, l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, "unlist")
+			if e != nil {
+				return intent, e
+			}
+			if e = checkForeignListing(*l, source, sourceOrder); e != nil {
+				return intent, e
+			}
+			if l.Price != sourceOrder.Price.String() {
+				return intent, errors.New("source ask price changed; refresh and review")
+			}
+			if unit == "" {
+				unit = l.Asset.Unit
+			}
+			sourcePlan, e = planJPGV2Source(source, sourceOrder, u, order, unit)
+			if e != nil {
+				return intent, e
+			}
+			controls := false
+			for _, address := range append([]string{r.Wallet.ChangeAddress}, r.Wallet.Addresses...) {
+				key, e := paymentKey(address, s.Network)
+				if e != nil {
+					return intent, e
+				}
+				if key == order.Owner {
+					return intent, errors.New("offeror cannot accept their own offer")
+				}
+				controls = controls || key == sourceOrder.Owner
+			}
+			if !controls {
+				return intent, errors.New("connected wallet cannot authorize the listed NFT source")
+			}
+			l.MarketOwnerKey, l.MarketTerms = sourceOrder.Owner, sourcePlan.Terms
+			settlementWallet = sourceOrder.Seller
+		}
 		if build.Action == "cancel-offer" && order.Legacy != nil {
 			order.RecoveryAddress, err = foreignPaymentOwnerAddress(order, r.Wallet, s.Network)
 			if err != nil {
 				return intent, err
 			}
 		}
-		plan, err := planForeignForService(s, u, order, build.Action, unit, r.Wallet.ChangeAddress, protocol)
+		plan, err := planForeignForService(s, u, order, build.Action, unit, settlementWallet, protocol)
 		if err != nil {
 			return intent, err
 		}
+		if sourcePlan != nil {
+			if err = exactJPGV2PairProceeds(plan); err != nil {
+				return intent, err
+			}
+		}
 		o.MarketTerms = plan.Terms
 		addPlan(plan)
+		if sourcePlan != nil {
+			payouts = append(payouts, jpgV2SourcePresentation(sourcePlan)...)
+		}
 	} else if build.Action == "migrate" {
 		l := build.Listing
 		if l == nil {
@@ -581,7 +648,7 @@ func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile
 	if err != nil {
 		return u, nil, err
 	}
-	if (action == "buy" || action == "migrate") && c.s.isFeeReceiptPolicy(order.Policy) {
+	if (action == "buy" || action == "migrate" || action == "accept-offer") && c.s.isFeeReceiptPolicy(order.Policy) {
 		return u, nil, errors.New("fee authorization receipts cannot be traded")
 	}
 	ownerAddress := c.r.Wallet.ChangeAddress
@@ -852,10 +919,22 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 		if len(b.Listings) < 1 || len(b.Listings) > 10 {
 			return errors.New("foreign batch requires one to ten orders")
 		}
+		if err = listingComposition(b.Listings, b.Action); err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for _, l := range b.Listings {
 			if l.Venue == "aggro" {
-				return errors.New("mixed Aggro and foreign orders require separate confirmations")
+				unit, shown, e := c.mixedAggroListing(l)
+				if e != nil {
+					return e
+				}
+				if seen[unit] && b.Action == "buy" {
+					return errors.New("duplicate purchased asset")
+				}
+				seen[unit] = true
+				expectedPayouts = append(expectedPayouts, shown...)
+				continue
 			}
 			u, order, err := c.foreignInput(ctx, l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, b.Action)
 			if err != nil {
@@ -865,7 +944,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				return err
 			}
 			unit := order.Policy + order.Name
-			if seen[unit] {
+			if seen[unit] && b.Action == "buy" {
 				return errors.New("duplicate purchased foreign asset")
 			}
 			seen[unit] = true
@@ -941,8 +1020,13 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 		}
 	} else if b.Action == "accept-offer" || b.Action == "cancel-offer" {
 		o := b.Offer
-		if o == nil || b.Listing != nil {
+		if o == nil {
 			return errors.New("foreign offer needs a wallet NFT")
+		}
+		if b.Listing != nil {
+			if err = sourceOfferComposition(b); err != nil {
+				return err
+			}
 		}
 		u, order, err := c.foreignInput(ctx, o.UTxO, o.Venue, o.MarketProfile, o.MarketAddress, b.Action)
 		if err != nil {
@@ -956,6 +1040,9 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				if other.Ref == u.Ref {
 					continue
 				}
+				if b.Listing != nil && other.Ref == b.Listing.UTxO && order.Profile.ID == "jpg-v2-swap" {
+					continue
+				}
 				if _, err := paymentKey(other.Address, c.s.Network); err != nil {
 					return errors.New("foreign offer fill requires exactly one script order")
 				}
@@ -965,10 +1052,47 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 		if order.Kind == "asset" {
 			unit = order.Policy + order.Name
 		}
+		var sourcePlan *foreignPlan
+		settlementWallet := c.r.Wallet.ChangeAddress
 		if b.Action == "cancel-offer" {
 			if err = c.requireForeignOwner(order); err != nil {
 				return err
 			}
+		} else if b.Listing != nil {
+			l := b.Listing
+			source, sourceOrder, e := c.foreignInput(ctx, l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, "unlist")
+			if e != nil {
+				return e
+			}
+			if e = checkForeignListing(*l, source, sourceOrder); e != nil {
+				return e
+			}
+			if l.Price != sourceOrder.Price.String() {
+				return errors.New("source ask price changed; refresh and review")
+			}
+			if unit == "" {
+				unit = l.Asset.Unit
+			}
+			sourcePlan, e = planJPGV2Source(source, sourceOrder, u, order, unit)
+			if e != nil {
+				return e
+			}
+			if c.walletControlsForeignOwner(order) {
+				return errors.New("offeror cannot accept their own offer")
+			}
+			if e = c.requireForeignOwner(sourceOrder); e != nil {
+				return e
+			}
+			if len(c.tx.Ledger.RequiredSigners()) != 1 || c.tx.Ledger.RequiredSigners()[0].String() != sourceOrder.Owner {
+				return errors.New("listed JPG V2 fill requires only its source owner as operation signer")
+			}
+			if !reflect.DeepEqual(l.MarketTerms, sourcePlan.Terms) {
+				return errors.New("source refund changed; refresh and confirm")
+			}
+			if e = c.foreignRedeemer(source, sourceOrder, "buy", 0); e != nil {
+				return e
+			}
+			settlementWallet = sourceOrder.Seller
 		} else {
 			nft, err := c.walletNFT(unit)
 			if err != nil {
@@ -982,17 +1106,32 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				return err
 			}
 		}
-		plan, err := planForeignForService(c.s, u, order, b.Action, unit, c.r.Wallet.ChangeAddress, c.protocol)
+		plan, err := planForeignForService(c.s, u, order, b.Action, unit, settlementWallet, c.protocol)
 		if err != nil {
 			return err
 		}
+		if sourcePlan != nil {
+			if err = exactJPGV2PairProceeds(plan); err != nil {
+				return err
+			}
+		}
 		expectedPayouts = append(expectedPayouts, foreignPresentation(b.Action, c.r.Wallet.ChangeAddress, plan)...)
+		if sourcePlan != nil {
+			expectedPayouts = append(expectedPayouts, jpgV2SourcePresentation(sourcePlan)...)
+		}
 		if !reflect.DeepEqual(o.MarketTerms, plan.Terms) {
 			return errors.New("foreign offer settlement or protocol minima changed; refresh and confirm")
 		}
 		for _, p := range plan.Outputs {
 			if _, err = c.matchForeignOutput(p); err != nil {
 				return err
+			}
+		}
+		if sourcePlan != nil {
+			for _, p := range sourcePlan.Outputs {
+				if _, err = c.matchForeignOutput(p); err != nil {
+					return err
+				}
 			}
 		}
 		if err = c.foreignRedeemer(u, order, b.Action, 0); err != nil {
@@ -1007,6 +1146,9 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 			c.summary.VenueFee.Set(mustAmount(plan.Terms.VenueFee))
 			c.summary.NFTDeposit.Set(plan.NFTDeposit)
 			c.summary.EscrowContribution.Set(mustAmount(u.Lovelace))
+			if sourcePlan != nil {
+				c.summary.EscrowContribution.Add(c.summary.EscrowContribution, mustAmount(sourcePlan.UTxO.Lovelace))
+			}
 		}
 	} else if b.Action == "migrate" {
 		l := b.Listing

@@ -262,7 +262,7 @@
         "cancelOffer": false
       },
       "migration": "atomic",
-      "composition": "single-order",
+      "composition": "open",
       "evidence": {
         "vectors": [
           "2180b4ad7b348900c85901deb074f742643de0a31a883e1b7717b0b0a80e2db5"

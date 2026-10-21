@@ -45,6 +45,40 @@ it("keeps foreign offer escrow out of the accepting wallet's additional funding"
   expect(result.received).toBe(97_500_000n);
 });
 
+it("keeps same-recipient mixed order amounts and source funding separate", () => {
+  const terms = (seller: string, royalty: string, venueFee: string, deposit: string, escrow: string) => ({ payouts: [{ address: "same-seller", label: "Seller", lovelace: seller }, { address: "same-seller", label: "Collection royalties", lovelace: royalty }, { address: "same-seller", label: "Venue fee", lovelace: venueFee }, { address: "same-seller", label: "Source escrow returned to owner", lovelace: deposit }, { address: "buyer", label: "ADA with your NFT", lovelace: "2000000" }], sellerLovelace: seller, royaltyLovelace: royalty, venueFeeLovelace: venueFee, depositLovelace: deposit, escrowLovelace: escrow, nftDepositLovelace: "2000000" });
+  const first: Listing = { ...aggro, name: "First source", utxo: { txHash: "first", index: 0 }, priceLovelace: "88000000", marketTerms: terms("83600000", "4400000", "0", "3000000", "3000000") };
+  const second: Listing = { ...aggro, name: "Second source", venue: "jpg-v3", utxo: { txHash: "second", index: 1 }, priceLovelace: "55000000", marketTerms: terms("50000000", "2000000", "3000000", "2000000", "1000000") };
+  const intent: TxIntent = { kind: "buy", venue: "aggro", description: "Buy mixed sources", aggroService: true, notes: [], build: { action: "buy", listings: [first, second] }, payouts: [...first.marketTerms!.payouts, ...second.marketTerms!.payouts, { address: "aggro", label: "Aggro service fee", lovelace: "25000000" }] };
+  render(<FeeBreakdown intent={intent} collapsible={false} combine />);
+  const groups = screen.getAllByTestId("order-review");
+  expect(groups).toHaveLength(2);
+  expect(groups[0]).toHaveAttribute("data-source", "first#0");
+  expect(groups[1]).toHaveAttribute("data-source", "second#1");
+  expect(groups[0]).toHaveTextContent("Seller₳83.6");
+  expect(groups[0]).toHaveTextContent("Collection royalties₳4.4");
+  expect(groups[1]).toHaveTextContent("Seller₳50");
+  expect(groups[1]).toHaveTextContent("Venue fee₳3");
+  expect(groups[1]).toHaveTextContent("Source escrow returned to owner₳2");
+  expect(groups[1]).toHaveTextContent("ADA already locked in this source₳1");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳173");
+  expect(screen.getAllByText("Aggro service fee")).toHaveLength(1);
+});
+
+it("shows every mixed unlist refund and keeps asks informational with one service fee", () => {
+  const first: Listing = { ...aggro, name: "Aggro refund", utxo: { txHash: "first", index: 0 }, marketTerms: { payouts: [], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "0", depositLovelace: "3000000", escrowLovelace: "3000000", nftDepositLovelace: "0" } };
+  const second: Listing = { ...first, venue: "wayup", name: "Wayup refund", utxo: { txHash: "second", index: 1 }, marketTerms: { ...first.marketTerms!, depositLovelace: "2000000", escrowLovelace: "1000000" } };
+  const intent: TxIntent = { kind: "unlist", venue: "aggro", description: "Unlist selected sources", aggroService: true, notes: [], build: { action: "unlist", listings: [first, second] }, payouts: [{ address: "owner", label: "Returned to you", lovelace: "3000000", side: "info" }, { address: "owner", label: "Returned to you", lovelace: "2000000", side: "info" }, { address: "owner", label: "Ask", lovelace: first.priceLovelace, side: "info" }, { address: "owner", label: "Ask", lovelace: second.priceLovelace, side: "info" }, { address: "", label: "Additional output funding", lovelace: "1000000" }, { address: "aggro", label: "Aggro service fee", lovelace: "25000000" }] };
+  render(<FeeBreakdown intent={intent} collapsible={false} />);
+  const groups = screen.getAllByTestId("order-review");
+  expect(groups[0]).toHaveTextContent("Returned to you₳3");
+  expect(groups[1]).toHaveTextContent("Returned to you₳2");
+  expect(groups[1]).toHaveTextContent("Additional output funding₳1");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳26");
+  expect(screen.queryByTestId("tx-breakdown-receive")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Aggro service fee")).toHaveLength(1);
+});
+
 const aggro: Listing = {
   id: "a",
   venue: "aggro",

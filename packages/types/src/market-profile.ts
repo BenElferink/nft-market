@@ -1,4 +1,5 @@
 import catalog from "../../../backend/registry/market-profiles.json";
+import compositionCatalog from "../../../backend/registry/market-composition.json";
 import { marketAddressIdentity } from "./market-address.ts";
 
 export type MarketAction = "buy" | "unlist" | "migrate" | "acceptOffer" | "cancelOffer";
@@ -65,18 +66,56 @@ export function marketActionReason(order: { venue: string; marketProfile?: strin
 }
 
 export type MarketComposition = { compatible: true } | { compatible: false; reason: string };
+export type MarketOrderIdentity = { venue: string; marketProfile?: string };
+
+const compositionRules = (() => {
+  if (compositionCatalog.version !== 1 || !Number.isInteger(compositionCatalog.maxOrders) || compositionCatalog.maxOrders < 1 || compositionCatalog.maxOrders > 10) throw new Error("Invalid marketplace composition catalog.");
+  const known = (id: string) => id === "aggro" || marketProfileById(id) !== null;
+  const keys = new Set<string>();
+  for (const rule of compositionCatalog.mixed) {
+    const key = [...rule.profiles].sort().join(",");
+    if (rule.profiles.length < 2 || new Set(rule.profiles).size !== rule.profiles.length || rule.profiles.some(id => !known(id)) || keys.has(key) || rule.actions.length === 0 || rule.actions.some(action => action !== "buy" && action !== "unlist") || !Number.isInteger(rule.maxOrders) || rule.maxOrders < 2 || rule.maxOrders > compositionCatalog.maxOrders) throw new Error("Invalid mixed marketplace composition rule.");
+    keys.add(key);
+  }
+  for (const rule of compositionCatalog.sourceOffers) if (!known(rule.source) || !known(rule.offer)) throw new Error("Invalid listed NFT offer composition rule.");
+  return compositionCatalog;
+})();
+
+function compositionProfile(order: MarketOrderIdentity): MarketProfile | null | undefined {
+  if (order.venue === "aggro") return order.marketProfile === undefined || order.marketProfile === "" ? null : undefined;
+  const profile = order.marketProfile ? marketProfileById(order.marketProfile) : null;
+  return profile?.venue === order.venue ? profile : undefined;
+}
+
+/** Presentation only; live builders and Go independently authenticate each source. */
+export function sourceOfferCompatibility(source: MarketOrderIdentity | undefined, offer: MarketOrderIdentity): MarketComposition {
+  const target = compositionProfile(offer);
+  if (target === undefined || target && !target.actions.acceptOffer) return { compatible: false, reason: "This existing offer has no verified acceptance profile." };
+  if (!source) return { compatible: true };
+  const origin = compositionProfile(source);
+  if (origin === undefined || origin && (!origin.actions.unlist || origin.role !== "ask" && origin.role !== "swap")) return { compatible: false, reason: "This listed NFT has no verified recovery profile." };
+  if (compositionRules.sourceOffers.some(pair => pair.source === (origin?.id ?? "aggro") && pair.offer === (target?.id ?? "aggro"))) return { compatible: true };
+  return { compatible: false, reason: "These source and offer contracts cannot be filled together. Review recovery to your wallet, then accept the offer separately." };
+}
+
 /** No automatic partition/submission: the caller must review each separate transaction. */
-export function marketComposition(orders: readonly { venue: string; marketProfile?: string }[], _action: MarketAction): MarketComposition {
+export function marketComposition(orders: readonly MarketOrderIdentity[], action: MarketAction): MarketComposition {
   if (!orders.length) return { compatible: false, reason: "Choose at least one order." };
-  const profiles = orders.map(order => order.venue === "aggro" ? null : order.marketProfile ? marketProfileById(order.marketProfile) : undefined);
+  if (orders.length > compositionRules.maxOrders) return { compatible: false, reason: `Choose at most ${compositionRules.maxOrders} orders for one transaction. Review a smaller separate transaction.` };
+  const profiles = orders.map(compositionProfile);
   if (profiles.some(p => p === undefined)) return { compatible: false, reason: "An order has no verified contract profile." };
+  if (profiles.some(p => p ? !p.actions[action] : action === "migrate")) return { compatible: false, reason: "This contract action is awaiting verification." };
   for (const p of profiles) if (p && profiles.filter(other => other?.id === p.id).length > p.maxOrders) return { compatible: false, reason: `This contract supports at most ${p.maxOrders} order${p.maxOrders === 1 ? "" : "s"} per transaction. Review separate transactions.` };
   if (orders.length > 1 && profiles.some(p => p?.composition === "single-order")) return { compatible: false, reason: "This contract requires a separate transaction for each order." };
   {
     const restricted = profiles.find(p => p?.composition === "same-script");
     if (restricted && profiles.some(p => p?.id !== restricted.id)) return { compatible: false, reason: "These contracts cannot be spent together. Review separate transactions." };
   }
-  if (orders.some(order => order.venue === "aggro") && orders.some(order => order.venue !== "aggro")) return { compatible: false, reason: "Aggro and third-party orders require separate confirmations." };
   if (profiles.some(p => p?.language === "PlutusV1") && profiles.some(p => p?.language !== "PlutusV1")) return { compatible: false, reason: "Legacy contracts require a separate transaction without inline datums." };
+  const identities = [...new Set(profiles.map(p => p?.id ?? "aggro"))].sort();
+  if (identities.length > 1) {
+    const rule = compositionRules.mixed.find(rule => [...rule.profiles].sort().join(",") === identities.join(",") && rule.actions.includes(action) && orders.length <= rule.maxOrders);
+    if (!rule) return { compatible: false, reason: "This contract combination is awaiting verification. Review separate transactions." };
+  }
   return { compatible: true };
 }

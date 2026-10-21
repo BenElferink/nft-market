@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import type { Offer, TxIntent } from "@aggro/types";
+import type { Listing, Offer, TxIntent } from "@aggro/types";
 import { MockWalletSession, useWalletSession, WalletSessionContext } from "@/components/wallet-session";
 import { addressFromPaymentStake } from "@aggro/tx/scripts";
 import { publicAPI } from "./public-api";
@@ -17,6 +17,65 @@ function ProviderToken({ token, children }: PropsWithChildren<{ token: object }>
   const session = useWalletSession();
   return <WalletSessionContext.Provider value={{ ...session, sessionToken: token }}>{children}</WalletSessionContext.Provider>;
 }
+
+const mixedSources: Listing[] = (["aggro", "jpg-v3"] as const).map((venue, index) => ({ id: `source-${index}`, venue, utxo: { txHash: String(index).repeat(64), index }, asset: { policyId: "cd".repeat(28), assetName: `0${index}`, unit: "cd".repeat(28) + `0${index}`, quantity: "1" }, seller: "addr_seller", collectionPolicyId: "cd".repeat(28), name: `NFT ${index}`, image: "", priceLovelace: "10000000", ...(index ? { marketProfile: "jpg-v3-ask" } : {}) }));
+const mixedTerms = { payouts: [], sellerLovelace: "9500000", royaltyLovelace: "500000", venueFeeLovelace: "0", depositLovelace: "2000000", escrowLovelace: "2000000", nftDepositLovelace: "2000000" };
+const mixed: TxIntent = { kind: "buy", venue: "aggro", description: "Buy selected sources", aggroService: true, notes: [], payouts: [{ address: "fee", label: "Aggro service fee", lovelace: "25000000" }], build: { action: "buy", listings: mixedSources } };
+
+it("reviews and quotes complete mixed source terms only after their exact preparation", async () => {
+  mockBaseLoyalty();
+  const canonical: TxIntent = { ...mixed, build: { action: "buy", listings: mixedSources.map(source => ({ ...source, marketTerms: mixedTerms })) } };
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockResolvedValue(canonical);
+  const { result } = renderHook(() => useFeeQuote(mixed, true), { wrapper });
+  expect(result.current.intent).toBeNull();
+  await waitFor(() => expect(result.current.intent?.feeQuote).toBeDefined());
+  expect(prepare.mock.calls[0][0].body.intent.build).toEqual(mixed.build);
+  expect(publicAPI.loyaltyQuote).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ intent: canonical }) }));
+  expect(result.current.intent?.build).toEqual(canonical.build);
+});
+
+it.each(["missing terms", "changed outref", "missing source"])("keeps a mixed review disabled after preparation returns %s", async failure => {
+  const canonical: TxIntent = { ...mixed, build: { action: "buy", listings: mixedSources.map(source => ({ ...source, marketTerms: mixedTerms })) } };
+  if (canonical.build?.action !== "buy") throw new Error("Invalid test fixture");
+  if (failure === "missing terms") canonical.build.listings[0].marketTerms = undefined;
+  else if (failure === "changed outref") canonical.build.listings[0].utxo = { txHash: "replacement", index: 0 };
+  else canonical.build.listings.pop();
+  vi.spyOn(publicAPI, "prepareTransaction").mockResolvedValue(canonical);
+  const quote = vi.spyOn(publicAPI, "loyaltyQuote");
+  const { result } = renderHook(() => useFeeQuote(mixed, true), { wrapper });
+  await waitFor(() => expect(result.current.errorStage).toBe("terms"));
+  expect(result.current.intent).toBeUndefined();
+  expect(result.current.error).toMatch(/selected source|selected sources/);
+  expect(quote).not.toHaveBeenCalled();
+});
+
+it("discards old mixed amounts while refreshing a changed source settlement", async () => {
+  mockBaseLoyalty();
+  let royalty = "500000";
+  vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async () => ({ ...mixed, build: { action: "buy", listings: mixedSources.map(source => ({ ...source, marketTerms: { ...mixedTerms, royaltyLovelace: royalty } })) } }));
+  const { result } = renderHook(() => useFeeQuote(mixed, true), { wrapper });
+  await waitFor(() => expect(result.current.intent?.feeQuote).toBeDefined());
+  royalty = "750000";
+  act(() => { result.current.refresh(); });
+  expect(result.current.intent).toBeNull();
+  await waitFor(() => expect(result.current.intent?.build?.action === "buy" && result.current.intent.build.listings[0].marketTerms?.royaltyLovelace).toBe("750000"));
+});
+
+it.each(["complete", "missing terms", "changed outref"])("requires exact canonical mixed unlist sources: %s", async scenario => {
+  mockBaseLoyalty();
+  const intent: TxIntent = { ...mixed, kind: "unlist", build: { action: "unlist", listings: mixedSources } };
+  const sources: Listing[] = mixedSources.map(source => ({ ...source, marketTerms: { ...mixedTerms, sellerLovelace: "0", royaltyLovelace: "0", depositLovelace: "3000000", escrowLovelace: "3000000", nftDepositLovelace: "0" } }));
+  if (scenario === "missing terms") sources[1].marketTerms = undefined;
+  if (scenario === "changed outref") sources[1].utxo = { txHash: "replacement", index: 0 };
+  vi.spyOn(publicAPI, "prepareTransaction").mockResolvedValue({ ...intent, build: { action: "unlist", listings: sources } });
+  const { result } = renderHook(() => useFeeQuote(intent, true), { wrapper });
+  if (scenario === "complete") await waitFor(() => expect(result.current.intent?.feeQuote).toBeDefined());
+  else {
+    await waitFor(() => expect(result.current.errorStage).toBe("terms"));
+    expect(result.current.intent).toBeUndefined();
+    expect(publicAPI.loyaltyQuote).not.toHaveBeenCalled();
+  }
+});
 
 it("requests a wallet before presenting foreign settlement as current", () => {
   const prepare = vi.spyOn(publicAPI, "prepareTransaction");

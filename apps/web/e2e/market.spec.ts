@@ -656,7 +656,7 @@ test("cart breakdown includes collection royalties", async ({ page }) => {
   await page.locator("header").getByRole("button", { name: /^cart/i }).click();
   await expect(page.getByTestId("cart-drawer")).toBeVisible();
   await expect(page.getByTestId("fee-breakdown")).toContainText(
-    "Collections royalties",
+    "Collection royalties",
   );
   await expect(page.getByTestId("fee-breakdown")).toContainText("₳4.4");
   await expectBaseSingleFee(page);

@@ -7,6 +7,7 @@ import { publicAPI } from "./public-api";
 import { BENEFITS_CHANGED, ensureFreshHolderDiscovery } from "./holder-benefits";
 import { loyaltyKey, loyaltyToken, loyaltyWallet } from "./loyalty";
 import { walletSessionKey } from "./wallet-session-key";
+import { assertPreparedOrderReview } from "./order-review";
 function needsPreparation(intent: TxIntent): boolean {
   return intentHasForeignOrders(intent) || intent.build?.action === "list" && intent.build.items.some(item => item.sourceUtxo);
 }
@@ -40,6 +41,7 @@ export function useFeeQuote(intent: TxIntent | null, enabled: boolean) {
       const prepared = needsPreparation(draft)
         ? await publicAPI.prepareTransaction({ body: { intent: draft, wallet }, signal: controller.signal })
         : draft;
+      assertPreparedOrderReview(draft, prepared);
       if (!prepared.aggroService) {
         if (!cancelled) setResult({ key, intent: prepared });
         return;

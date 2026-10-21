@@ -17,6 +17,7 @@ import {
   type VenueAction,
   marketOrderCan,
   marketComposition,
+  sourceOfferCompatibility,
   type MarketAction,
 } from "@aggro/types";
 import {
@@ -56,8 +57,8 @@ export function intentHasForeignOrders(intent: TxIntent): boolean {
 /** Source escrow independently bound by the live preparation and body validator. */
 export function escrowContribution(intent: TxIntent): bigint {
   const spec = intent.build;
-  if (spec?.action === "buy") return spec.listings.reduce((sum, listing) => sum + (listing.venue !== "aggro" && listing.marketTerms ? BigInt(listing.marketTerms.escrowLovelace) : 0n), 0n);
-  if (spec?.action === "accept-offer" && spec.offer.venue !== "aggro") return BigInt(spec.offer.marketTerms?.escrowLovelace ?? "0");
+  if (spec?.action === "buy") return spec.listings.reduce((sum, listing) => sum + BigInt(listing.marketTerms?.escrowLovelace ?? "0"), 0n);
+  if (spec?.action === "accept-offer" && spec.offer.venue !== "aggro") return BigInt(spec.offer.marketTerms?.escrowLovelace ?? "0") + BigInt(spec.listing?.marketTerms?.escrowLovelace ?? "0");
   if (spec?.action === "migrate") return BigInt(spec.listing.marketTerms?.escrowLovelace ?? "0");
   return 0n;
 }
@@ -66,7 +67,7 @@ export function escrowContribution(intent: TxIntent): bigint {
 export function intentSettlementAmounts(intent: TxIntent): { seller: bigint; royalty: bigint; venueFee: bigint; nftDeposit: bigint } {
   const shown = (label: string) => intent.payouts.reduce((sum, row) => sum + (row.label === label ? BigInt(row.lovelace) : 0n), 0n);
   const spec = intent.build;
-  const foreignTerms = spec?.action === "buy" ? spec.listings.filter(listing => listing.venue !== "aggro").map(listing => listing.marketTerms) : spec?.action === "accept-offer" && spec.offer.venue !== "aggro" ? [spec.offer.marketTerms] : [];
+  const foreignTerms = spec?.action === "buy" && spec.listings.some(listing => listing.venue !== "aggro") ? spec.listings.map(listing => listing.marketTerms) : spec?.action === "accept-offer" && spec.offer.venue !== "aggro" ? [spec.offer.marketTerms, ...(spec.listing ? [spec.listing.marketTerms] : [])] : [];
   if (foreignTerms.length) {
     if (foreignTerms.some(terms => !terms)) throw new Error("Refresh this order to review its live settlement.");
     return foreignTerms.reduce((sum, terms) => ({ seller: sum.seller + BigInt(terms!.sellerLovelace), royalty: sum.royalty + BigInt(terms!.royaltyLovelace), venueFee: sum.venueFee + BigInt(terms!.venueFeeLovelace), nftDeposit: sum.nftDeposit + BigInt(terms!.nftDepositLovelace) }), { seller: 0n, royalty: 0n, venueFee: 0n, nftDeposit: 0n });
@@ -218,6 +219,7 @@ export function listIntent(
 }
 
 export function unlistIntent(listings: Listing[]): TxIntent {
+  if (listings.every(listing => listing.venue === "aggro")) listings = listings.map(({ marketTerms: _prepared, ...listing }) => listing);
   needItems(listings.length, "unlist");
   const composition = marketComposition(listings, "unlist");
   if (!composition.compatible) throw new Error(composition.reason);
@@ -296,6 +298,7 @@ export function buyIntent(
   royaltyBpsOrRoyalty?: bigint | RoyaltyInput,
   royaltyAddress?: string,
 ): TxIntent {
+  if (listings.every(listing => listing.venue === "aggro")) listings = listings.map(({ marketTerms: _prepared, ...listing }) => listing);
   needItems(listings.length, "buy");
   const royalty: RoyaltyInput =
     royaltyBpsOrRoyalty === undefined
@@ -484,7 +487,8 @@ export function acceptOfferIntent(
   opts?: { sellerAddress?: string; royalty?: SaleRoyalty; listing?: Listing; assetUnit?: string },
 ): TxIntent {
   requireMarketOrder(offer, "acceptOffer");
-  if (offer.venue !== "aggro" && opts?.listing) throw new Error("Unlist this NFT first, then accept the existing offer from your wallet.");
+  const composition = sourceOfferCompatibility(opts?.listing, offer);
+  if (!composition.compatible) throw new Error(composition.reason);
   const amount = BigInt(offer.amountLovelace);
   if (amount <= 0n) {
     throw new Error("offer amount must be positive");

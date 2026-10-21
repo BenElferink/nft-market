@@ -304,10 +304,17 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 		}
 		if relevant {
 			var bodySignatories any
+			var spendingInputs any
+			var spendingRedeemers any
 			if t.RequiredExtraSignatories != nil {
 				bodySignatories = store.JSON(t.RequiredExtraSignatories)
 			}
-			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories); err != nil {
+			if t.Successful {
+				refs := append([]cardano.Ref{}, t.Inputs...)
+				spendingInputs = store.JSON(refs)
+				spendingRedeemers = store.JSON(t.Redeemers)
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories, spendingInputs, spendingRedeemers); err != nil {
 				return err
 			}
 		}

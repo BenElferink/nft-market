@@ -39,6 +39,36 @@ it("keeps foreign offer fills disabled while the matching NFT is still listed", 
   render(<ToastProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1} heldUnits={[]}><AssetOffers listing={listing} offers={[external]} /></MockWalletSession></ToastProvider>);
   expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  expect(screen.getByTestId("offer-source-unavailable")).toHaveTextContent(/new offer review/);
+});
+
+it("reviews a compatible JPG V2 listed NFT and existing asset offer together", async () => {
+  const source: Listing = { ...listing, venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"] };
+  const shown: Offer = { ...offer, venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"] };
+  const terms = { payouts: [], sellerLovelace: "67500000", royaltyLovelace: "0", venueFeeLovelace: "2500000", depositLovelace: "0", escrowLovelace: "73000000", nftDepositLovelace: "3000000" };
+  const sourceTerms = { ...terms, sellerLovelace: "0", venueFeeLovelace: "0", depositLovelace: "3000000", escrowLovelace: "3000000", nftDepositLovelace: "0" };
+  const prepare = vi.spyOn(publicAPI, "prepareTransaction").mockImplementation(async ({ body }) => {
+    if (body.intent.build?.action !== "accept-offer") throw new Error("Unexpected review");
+    return { ...body.intent, build: { ...body.intent.build, offer: { ...shown, marketTerms: terms }, listing: { ...source, marketTerms: sourceTerms } }, payouts: [{ address: source.seller, label: "Seller", lovelace: "67500000", side: "credit" }, { address: source.seller, label: "Source escrow returned to owner", lovelace: "3000000", side: "info" }] };
+  });
+  const submit = vi.fn(async () => ({ status: "error" as const, message: "Mock wallet rejected signature" }));
+  render(<ToastProvider><MockWalletSession address="addr_seller" chain="cardano" networkId={1} heldUnits={[]} submitIntent={submit}><AssetOffers listing={source} offers={[shown]} /></MockWalletSession></ToastProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+  expect(prepare.mock.calls[0][0].body.intent.build).toMatchObject({ action: "accept-offer", listing: source, offer: shown, assetUnit: source.asset.unit });
+  expect(screen.getAllByTestId("order-review")).toHaveLength(2);
+  expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sale proceeds₳67.5");
+  expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Original listing ADA returned₳3");
+  expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Aggro service fee");
+  fireEvent.click(screen.getByTestId("tx-confirm"));
+  await waitFor(() => expect(screen.getByTestId("tx-confirm-error")).toHaveTextContent("Mock wallet rejected"));
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("does not let the offeror fill their own existing offer", () => {
+  render(<ToastProvider><MockWalletSession address={offer.offeror} chain="cardano" networkId={1} heldUnits={[listing.asset.unit]}><AssetOffers listing={listing} offers={[offer]} /></MockWalletSession></ToastProvider>);
+  expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 });
 
 const listing: Listing = {

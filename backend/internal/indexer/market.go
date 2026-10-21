@@ -212,6 +212,12 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 				bid, err := cardano.DecodeBid(m.Datum)
 				has = err != nil || bid.Policy == w.Policy
 			}
+			if !has && foreignOfferWindowCandidate(m, w.Venue, e.Provider.Config.Public.Network) {
+				// Foreign bids also escrow only ADA. Hydrate known offer/swap
+				// deployments inside this same bounded address window, then let
+				// scanOutput filter the authenticated target policy before writes.
+				has = true
+			}
 			if !has {
 				continue
 			}
@@ -567,10 +573,15 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	if len(produced) == 0 && !e.historyEnabled() {
 		return errors.New("transaction outputs unavailable from history source")
 	}
+	producedRefs := map[uint32]bool{}
 	for _, m := range produced {
 		if m.TxHash != w.TxHash {
 			return errors.New("mismatched transaction output proof")
 		}
+		if producedRefs[m.Index] {
+			return errors.New("duplicate transaction output proof")
+		}
+		producedRefs[m.Index] = true
 		u := m.UTxO()
 		coins, ok := new(big.Int).SetString(u.Lovelace, 10)
 		if !ok {
@@ -842,6 +853,9 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 		proof := proofs[store.String(offer, "id")]
 		if moved != "" && proof.Action == "accept" && proof.Unit == moved {
 			kind = "accept"
+			if positiveAmount(proof.PriceLovelace) {
+				event["amountLovelace"] = proof.PriceLovelace
+			}
 		} else if moved == "" && refund && (retained || samePrice) {
 			kind = "reject"
 			ids := []string{}
@@ -864,6 +878,11 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 	for _, listing := range listings {
 		add(listingEvent(listing, store.String(listing, "postedAt")))
 		unit := listingUnit(listing)
+		if proof := proofs[store.String(listing, "id")]; proof.Action == "offer-source" && proof.Unit == unit {
+			// The paired offer owns the one acceptance and gross-price record.
+			// Consuming its source ask is not another sale at the old ask price.
+			continue
+		}
 		var successor store.Document
 		for _, next := range createdListings {
 			if listingUnit(next) == unit {

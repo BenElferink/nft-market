@@ -90,40 +90,9 @@ func (e *Engine) foreignOfferEvidence(order *cardano.ForeignOrder, input cardano
 	}
 	switch order.Profile.ABI {
 	case "jpg-v2-swap":
-		if branch != 1 || len(fields) != 0 {
-			return none
-		}
-		ada, assets := sumForeignOutputs(outputs)
-		required := map[string]*big.Int{}
-		requested := new(big.Int)
-		for _, payout := range order.Payouts {
-			if ada[payout.Address] == nil || !payout.Expected.Covers(ada[payout.Address], assets[payout.Address]) {
-				return none
-			}
-			if required[payout.Address] == nil {
-				required[payout.Address] = new(big.Int)
-			}
-			required[payout.Address].Add(required[payout.Address], payout.Lovelace)
-			requested.Add(requested, payout.Lovelace)
-		}
-		for address, q := range required {
-			if ada[address].Cmp(q) < 0 {
-				return none
-			}
-		}
-		residual := new(big.Int).Sub(coins(input), requested)
-		sellerPaid := false
-		for address, q := range ada {
-			if required[address] != nil || SameWallet(address, order.Seller) || q.Cmp(residual) < 0 {
-				continue
-			}
-			if _, err := cardano.Address(address, network, true); err == nil {
-				sellerPaid = true
-			}
-		}
-		if !sellerPaid {
-			return none
-		}
+		// Wallet and listed fills use the retained canonical actor/input
+		// recognizer. Arbitrary wallet change is not seller identity.
+		return none
 	case "jab-v2-offer":
 		if branch != 0 || !foreignJabNewTreasuries(fields) || order.JabOffer == nil {
 			return none

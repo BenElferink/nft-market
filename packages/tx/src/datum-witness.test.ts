@@ -56,4 +56,16 @@ describe("original authenticated legacy constructors survive every serialization
     const witnessValue = (raw: string) => { const root = CBOR.fromCBORHexWithFormat(raw).value; if (!Array.isArray(root) || !(root[1] instanceof Map)) throw new Error("Malformed test fixture"); return root[1].get(5n); };
     expect(witnessValue(after)).toEqual(witnessValue(before));
   });
+  it("keeps distinct original preimages and the complete body identical across provider input orders", () => {
+    const selected = historical.witnesses.slice(0, 2).map(witness => authenticateDatum(witness.datumCbor, witness.datumHash));
+    expect(selected[0]!.hash).not.toBe(selected[1]!.hash);
+    const original = unsigned(historical.witnesses[0]!.profile);
+    const first = withDatumWitnesses(original, selected, protocol), reverse = withDatumWitnesses(original, [...selected].reverse(), protocol);
+    expect(serializeDatumTransaction(first) === serializeDatumTransaction(reverse)).toBe(true);
+    const repeated = withDatumWitnesses(first, [...selected].reverse(), protocol);
+    expect(serializeDatumTransaction(repeated) === serializeDatumTransaction(first)).toBe(true);
+    expect(datumWitnessPreimages(serializeDatumTransaction(first))).toEqual([...selected].sort((a, b) => a.hash.localeCompare(b.hash)).map(witness => witness.cbor));
+    const signed = assembleSignedCbor(serializeDatumTransaction(first), walletKeys(first));
+    expect(datumWitnessPreimages(signed.cbor)).toEqual(datumWitnessPreimages(serializeDatumTransaction(first)));
+  });
 });

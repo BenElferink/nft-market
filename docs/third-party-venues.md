@@ -18,6 +18,12 @@ adapter. A venue label, address prefix or historical spend
 never authorizes an action. No environment variable or public API approves a
 profile. Candidate tests approve only a disposable backend copy.
 
+[`market-composition.json`](../backend/registry/market-composition.json) separately
+gates exact profile sets and actions. An individually enabled action, or an
+`open` profile, does not authorize an unlisted combination. Browser selection,
+preparation and independent Go settlement share this matrix and still validate
+every live source and the final transaction.
+
 Third-party profiles target mainnet. Unknown networks, hashes, languages and
 order forms fail closed. Dependencies cannot authorize orders. In particular,
 JPG `84cc25ea4c29951d40b443b95bbc5676bc425470f96376d1984af9ab` is a native fee
@@ -60,7 +66,16 @@ collector is excluded from the order book.
 - **JPG V2 Swap:** exact owner and `ExpectedValue` payout maps, full addresses,
   explicit quantities followed by residual wildcard quantities, single-NFT asks
   and existing asset/collection offers. Cancel `C0[]`, Accept `C1[]`. All spending
-  scripts must have the same payment hash, including on cancellation.
+  scripts must have the same payment hash, including on cancellation. An owned
+  JPG V2 ask can fill an existing JPG V2 asset/collection offer atomically; both
+  inputs use `C1[]`, irrespective of their ledger input order. The source owner
+  is the sole operation body signer and must differ from the offeror. Offer
+  proceeds and the distinct source ADA/ancillary-asset refund go to the source
+  datum's exact seller address. The refund excludes the sold NFT and never
+  increases sale proceeds or the indexed sale price. Listed fills require the
+  raw offer residual to satisfy its exact seller output; minimum-ADA top-ups to
+  those proceeds stay disabled under NFT-174. Existing owner recovery remains
+  available.
 - **JPG V3 Ask:** ordered ADA payouts and owner, Buy `C0[outputOffset]`, Cancel
   `C1[]`. The exact fee collector receives a BLAKE2b-256 serialized-OutRef datum
   tag; no-datum payouts follow consecutively.
@@ -114,12 +129,52 @@ JPG V3 buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, JOB Offer
 accept/cancel, Wayup buy/unlist/migrate, Token Riot buy/unlist, and the verified
 legacy owner recovery and purchase/fill actions above. The catalog booleans remain authoritative
 for each exact deployment and form. The reviewed limits are two JPG V2 orders,
-ten JPG V3 orders, and one order for each other adapter. Final aggregate execution budgets must also fit current
-protocol limits; larger V2 batches remain disabled under NFT-173.
+ten JPG V3 orders, and one order for each other adapter. Final aggregate execution
+budgets, reserved wallet/private witnesses, size, minimum fees and collateral
+must also fit current protocol limits. An unavailable execution limit fails
+closed. Larger V2 batches remain disabled.
 
 An approved profile action remains conditional on strict decoding, authenticated
 datum availability, ownership, exact value and composition. Empty native asset
 names are valid bytestrings, distinct from missing/malformed fields.
+
+## Atomic composition and explicit separate reviews
+
+The following exact sets support `buy` and `unlist` in one body. Every order
+permutation preserves each contract's output offset, tag and datum witnesses.
+
+| Profiles in one transaction | Count limits |
+| --- | --- |
+| Aggro + JPG V3 Ask | At most ten sources total |
+| Aggro + Wayup | At most ten sources total, one Wayup |
+| JPG V3 Ask + Wayup | At most ten sources total, one Wayup |
+| Aggro + JPG V3 Ask + Wayup | At most ten sources total, one Wayup |
+| JPG V2 Swap only | At most two sources, same payment script hash |
+
+Aggro unlisting requires the ordinary transaction service quote even when other
+sources are foreign. Foreign-only unlisting remains service-free. A mixed buy
+has one service charge for the whole selected batch. Each source's authenticated
+price, sale split, original escrow and NFT deposit appears in the review;
+source escrow is subtracted once when calculating new wallet funding.
+
+| Existing offer contract | Eligible NFT source |
+| --- | --- |
+| Aggro Bid | Wallet-held NFT or Aggro Ask |
+| JPG V2 Swap | Wallet-held NFT or owned JPG V2 Swap ask |
+| JPG Offers V1 | Wallet-held NFT |
+| JOB Offer | Wallet-held NFT |
+| Token Riot Offering | Disabled pending exact paired-target execution evidence |
+
+JPG V2 rejects other spending-script hashes. Aggro Bid authenticates its pinned
+Ask script. JOB and V1 paths retain their one-source/context restrictions.
+Token Riot has its separate exact-target paired protocol. None of these rules
+can be replaced by a generic cancel-then-fill transaction. Other combinations
+stay unavailable and explain that recovery and acceptance need separate reviews.
+
+The cart lets the user choose an exact outref subset for a review. It never
+automatically partitions a cart or opens the next transaction. Pending status
+and explicit retries use the saved original signed subset; confirmation removes
+only those outrefs, preserving unselected sources and later additions.
 
 ## Preparation, confirmation and signing
 
@@ -177,8 +232,10 @@ remain prohibited. The service output uses the hash of the canonical ServiceTag
 without an extra datum witness. Other transaction paths keep their existing
 signer and inline-tag rules; new listings and offers still use Aggro.
 
-`marketTerms.payouts` contains actual ledger legs. Separate financial fields
-handle merged JOB treasury outputs and seller outputs returning a deposit:
+`marketTerms.payouts` contains authenticated payout details. Mixed Aggro terms
+separate financial components even where one tagged seller ledger output
+combines proceeds and returned source ADA. Separate scalar financial fields
+also handle merged JOB treasury outputs:
 
 | Field | Meaning |
 | --- | --- |
@@ -186,11 +243,13 @@ handle merged JOB treasury outputs and seller outputs returning a deposit:
 | `royaltyLovelace` | Underlying collection royalty component |
 | `venueFeeLovelace` | Venue obligations plus fresh-treasury minimum funding beyond the royalty component |
 | `depositLovelace` | Returned deposit component, or new Aggro deposit for migration |
-| `escrowLovelace` | Actual ADA already in the consumed foreign input |
+| `escrowLovelace` | Actual ADA already in the consumed source input, including Aggro in mixed bodies |
 | `nftDepositLovelace` | Actual ADA accompanying the receiver's NFT output |
 
 Buy totals subtract actual source escrow, not a normalized refund. Offer fills
-show seller credit and additional wallet funding separately. Migration shows
+show seller credit and additional wallet funding separately. Listed fills show
+the original source refund as information, apart from offer sale proceeds.
+Migration shows
 the ask as information and any deposit increase as a debit. Network fees are
 additional. JOB's fee row explicitly includes required new treasury funding.
 
@@ -199,15 +258,16 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 | Scope kept disabled | Required evidence / issue |
 | --- | --- |
 | JOB legacy V1 | Original payout/authority and recovery proof; [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
-| Token Riot active-lock exits, paired-ask offers and token prices | Separate fee/time and coupled input proof; [NFT-163](https://linear.app/yulegent/issue/NFT-163), [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
+| Token Riot active-lock exits, paired-ask offers and token prices | Observed C7 ask/C4 offer pair with exact target outrefs, original datums, full values, signers, bounded validity and current configuration; [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
 | CNFT v1, Escrow/Exchanger, DirectSale buy/close/offer forms | Versioned execution and authenticated mint/exchange dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | Genesis House v1/v2/v4 | Version-specific deployment/ABI and execution proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | Flipr v1/v2 buys and token-priced forms | Exact purchase fees, royalty units and token obligations; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
-| Wayup operator bypass construction and multiple/bundled orders | Separate authority/composition proof; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| Wayup operator bypass construction and multiple Wayup/bundled sources | Separate authority/composition proof; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
 | Crashr | Mainnet deployment/use and executed lifecycle; source/audit identity alone is insufficient; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
 | CBOR forms the SDK cannot preserve exactly | Lossless witnesses and final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
-| Mixed Aggro/foreign sources; listed-NFT foreign fills | Per-contract composition and settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) |
+| Other mixed profile sets and listed-source offer pairs | Exact action-specific deployed-body and independent settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) and the respective venue proof owner above |
+| Listed JPG V2 offer proceeds needing minimum-ADA top-ups | Deterministic normalized seller accounting and deployed-body payout proof; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Bundles, token-priced swaps, unsupported payouts, underfunded JOB orders and their recovery | Dedicated exact-value/authority decoding and deployed recovery tests; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 
 No cart is silently partitioned, signed or submitted. V1 cannot combine inline

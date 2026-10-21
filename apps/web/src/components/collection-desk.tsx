@@ -4,7 +4,7 @@ import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { Activity, Grid2X2, HandCoins } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { CollectionRecord, Listing, Offer, TxIntent, Venue } from "@aggro/types";
-import { matchesVenue, marketOrderCan } from "@aggro/types";
+import { matchesVenue, marketOrderCan, sourceOfferCompatibility, listingHasAsk, assetKindFromQuantity, resolveChain, VENUE_LABEL } from "@aggro/types";
 import type { ActivityEvent } from "@/lib/catalog-types";
 import {
   acceptOfferIntent,
@@ -40,13 +40,15 @@ import { OfferRowActions } from "@/components/offer-row-actions";
 import { listingAccessForSession } from "@/lib/listing-access";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { offerFillPayoutAddress, sessionCanFillOffer } from "@/lib/offer-fill";
-import { sessionHoldsPolicy, sessionHoldsUnit } from "@/lib/wallet-balance";
+import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { ChainBadge } from "@/components/venue-badge";
 import { VenueFilter } from "@/components/venue-filter";
 import { FilterButton, FilterDrawer } from "@/components/filter-drawer";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { offersForCollection } from "@/lib/offers";
+import { orderSourceKey } from "@/lib/order-source";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { useWalletSession } from "@/components/wallet-session";
 import { stakeAddressFrom } from "@/lib/cardano-address";
 import type { CollectionDiscovery } from "@/lib/collection-discovery";
@@ -90,9 +92,9 @@ export function CollectionDesk({
   const ownAsks = useMemo(
     () =>
       listings.filter(
-        (item) => item.venue === "aggro" && listingAccessForSession(item, session).isSeller,
+        (item) => item.collectionPolicyId === collection.policyId && resolveChain(item.chain) === resolveChain(collection.chain) && listingHasAsk(item) && assetKindFromQuantity(item.asset.quantity) === "nft" && !isAggroFeeReceiptUnit(item.asset.unit) && listingAccessForSession(item, session).canUnlist,
       ),
-    [listings, session],
+    [listings, session, collection.policyId, collection.chain],
   );
   const heldHere = useMemo(
     () =>
@@ -101,16 +103,17 @@ export function CollectionDesk({
       ),
     [session.heldUnits, collection.policyId],
   );
-  const fillListing = ownAsks[0];
-  const [chosenAskId, setChosenAskId] = useState("");
+  const [chosenSource, setChosenSource] = useState("");
   const [chosenUnit, setChosenUnit] = useState("");
-  const holdsPolicyNft = sessionHoldsPolicy(session.heldUnits, collection.policyId);
-  const canFillOffers = sessionCanFillOffer({
+  const selectedAsk = ownAsks.find(item => orderSourceKey(item) === chosenSource);
+  const selectedUnit = heldHere.includes(chosenUnit) ? chosenUnit : undefined;
+  // Listed candidates already passed their own contract's ownership check.
+  // A different first source must not determine the selected NFT's authority.
+  const canFillOffers = Boolean(selectedAsk) || sessionCanFillOffer({
     identity,
     connectedChain: session.connectedChain,
     chain: collection.chain,
-    listingSeller: fillListing?.seller,
-    holdsAsset: holdsPolicyNft,
+    holdsAsset: Boolean(selectedUnit),
   });
   const [tab, setTab] = useState<Tab>("assets");
   const [activityOpen, setActivityOpen] = useState(false);
@@ -317,16 +320,16 @@ export function CollectionDesk({
                 NFT to sell
                 <select
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2"
-                  value={chosenAskId ? `ask:${chosenAskId}` : chosenUnit ? `unit:${chosenUnit}` : ""}
+                  value={chosenSource ? `ask:${chosenSource}` : chosenUnit ? `unit:${chosenUnit}` : ""}
                   onChange={(event) => {
                     const value = event.target.value;
-                    setChosenAskId(value.startsWith("ask:") ? value.slice(4) : "");
+                    setChosenSource(value.startsWith("ask:") ? value.slice(4) : "");
                     setChosenUnit(value.startsWith("unit:") ? value.slice(5) : "");
                   }}
                 >
                   <option value="">Choose an NFT</option>
                   {ownAsks.map((item) => (
-                    <option key={item.id} value={`ask:${item.id}`}>{item.name} (listed)</option>
+                    <option key={orderSourceKey(item)} value={`ask:${orderSourceKey(item)}`}>{item.name} (listed on {VENUE_LABEL[item.venue]})</option>
                   ))}
                   {heldHere.map((unit) => (
                     <option key={unit} value={`unit:${unit}`}>{unit.slice(collection.policyId.length) || unit} (wallet)</option>
@@ -334,7 +337,7 @@ export function CollectionDesk({
                 </select>
               </label>
             ) : null}
-            {ownAsks.length > 0 && collectionOffers.some(offer => offer.venue !== "aggro" && marketOrderCan(offer, "acceptOffer")) ? <p className="text-sm text-muted">Third-party offers require an NFT in your wallet. Unlist it first if it is listed.</p> : null}
+            {ownAsks.length > 0 ? <p className="text-sm text-muted">Choose the exact NFT to sell. Compatible listed sources use one review. Other supported offers require recovery to your wallet and a new, separate review if the offer still applies.</p> : null}
             <VirtualList
               key={offerQueryKey}
               items={collectionOffers}
@@ -344,10 +347,10 @@ export function CollectionDesk({
               empty={!offerResults.loading && !offerResults.error ? <p className="text-sm text-muted">No collection offers yet.</p> : null}
               render={(offer) => {
                 const isOfferor = controlsPayment(identity, offer.offeror);
-                const aggroBid = offer.venue === "aggro";
                 const canFill = marketOrderCan(offer, "acceptOffer") && canFillOffers && !isOfferor && !networkError;
-                const chosen = aggroBid ? ownAsks.find((item) => item.id === chosenAskId) : undefined;
-                const unit = heldHere.includes(chosenUnit) ? chosenUnit : undefined;
+                const chosen = selectedAsk;
+                const unit = selectedUnit;
+                const compatibility = sourceOfferCompatibility(chosen, offer);
                 return (
                   <div
                     data-testid="offer-row"
@@ -361,7 +364,7 @@ export function CollectionDesk({
                       venue={offer.venue}
                       chain={offer.chain ?? collection.chain}
                       onAccept={
-                        canFill && (chosen || unit)
+                        canFill && (chosen || unit) && compatibility.compatible
                           ? () =>
                               setPending({
                                 kind: "offer",
@@ -378,6 +381,7 @@ export function CollectionDesk({
                           : undefined
                       }
                     />
+                    {canFill && chosen && !compatibility.compatible ? <p data-testid="offer-source-unavailable" className="basis-full break-words text-xs text-muted">{compatibility.reason} Recover this NFT first, then open a new offer review if the offer still applies. Each transaction needs your confirmation.</p> : null}
                   </div>
                 );
               }}
