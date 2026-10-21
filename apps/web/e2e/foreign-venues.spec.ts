@@ -15,6 +15,7 @@ const names = {
   missing: "Wayup missing owner", wrong: "Wayup wrong owner",
   tokenriot: "Token Riot payment owner",
   jpg: "JPG legacy owner recovery", genesis: "Genesis v3 owner recovery", flipr: "Flipr owner recovery",
+  genesisV2: "Genesis v2 owner recovery", fliprV2: "Flipr v2 owner recovery",
 };
 const path = (name: string) => `/asset/cardano/${policy}${Buffer.from(name).toString("hex")}`;
 type PreparedRequest = { intent: { kind: string; venue: string; build: { action: string; listing?: { marketOwnerKey?: string }; listings?: { marketOwnerKey?: string }[] } } };
@@ -172,13 +173,14 @@ for (const width of [320, 768, 1440]) {
   test(`legacy owners retain Unlist and self-buy and atomic migration remain gated at ${width}px`, async ({ page }, info) => {
     await prepare(page, width);
     await refuseTerms(page);
-    for (const name of [names.jpg, names.genesis, names.flipr]) {
+    for (const name of [names.jpg, names.genesis, names.genesisV2, names.flipr, names.fliprV2]) {
       await open(page, name);
       const actions = page.getByTestId("listing-actions");
       const unlist = actions.getByRole("button", { name: "Unlist", exact: true });
       await expect(unlist).toBeEnabled();
       await expect(actions.getByRole("button", { name: "Migrate to Aggro", exact: true })).toHaveCount(0);
       await expect(actions.getByRole("button", { name: "Buy", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Migrate in two steps", exact: true })).toBeEnabled();
       await controlFits(page, unlist);
       await unlist.focus();
       await page.keyboard.press("Enter");
@@ -196,7 +198,7 @@ for (const width of [320, 768, 1440]) {
       const page = await browser.newPage({ baseURL: webURL });
       await prepare(page, width, wallet, wallet ? 0 : 1);
       const requests = await refuseTerms(page);
-      for (const name of [names.stake, names.tokenriot, names.jpg]) {
+      for (const name of [names.stake, names.tokenriot, names.jpg, names.genesisV2, names.flipr, names.fliprV2]) {
         await open(page, name);
         const actions = page.getByTestId("listing-actions");
         await expect(actions.getByRole("button", { name: "Unlist", exact: true })).toHaveCount(0);
@@ -227,14 +229,14 @@ for (const width of [320, 768, 1440]) {
       quotes.push(route.request().postDataJSON() as PreparedRequest);
       await route.fulfill({ status: 503, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify({ error: "Private fee quote unavailable." }) });
     });
-    for (const name of [names.stake, names.tokenriot, names.jpg, names.genesis]) {
+    for (const name of [names.stake, names.tokenriot, names.jpg, names.genesis, names.genesisV2, names.flipr, names.fliprV2]) {
       await open(page, name);
       const buy = page.getByTestId("listing-actions").getByRole("button", { name: "Buy", exact: true });
       await expect(buy).toBeEnabled();
       await buy.click();
       await expect(page.getByTestId("tx-confirm-error")).toContainText("Private venue terms unavailable.");
       await expect(page.getByTestId("tx-confirm")).toBeDisabled();
-      const expectedVenue = name === names.stake ? "wayup" : name === names.tokenriot ? "tokenriot" : name === names.jpg ? "jpg-v2" : "genesishouse";
+      const expectedVenue = name === names.stake ? "wayup" : name === names.tokenriot ? "tokenriot" : name === names.jpg ? "jpg-v2" : name === names.flipr || name === names.fliprV2 ? "flipr" : "genesishouse";
       expect(terms.at(-1)?.intent.venue).toBe(expectedVenue);
       await page.keyboard.press("Escape");
       const form = page.getByTestId("offer-form");
@@ -251,7 +253,7 @@ for (const width of [320, 768, 1440]) {
       await noSubmission(page);
       await page.keyboard.press("Escape");
     }
-    expect(terms).toHaveLength(4);
-    expect(quotes).toHaveLength(4);
+    expect(terms).toHaveLength(7);
+    expect(quotes).toHaveLength(7);
   });
 }

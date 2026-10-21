@@ -453,7 +453,7 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 		order, err = parseForeignTokenRiot(u, network)
 	case "wayup-v2":
 		order, err = parseForeignWayup(u, network)
-	case "jpg-v1-sale", "jpg-v1-offer", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
+	case "jpg-v1-sale", "jpg-v1-offer", "genesis-v2", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
 		order, err = parseForeignLegacy(u, network)
 	default:
 		return nil, errors.New("market deployment has no verified datum decoder")

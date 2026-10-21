@@ -841,7 +841,7 @@ func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, act
 					return errors.New("Token Riot buy recipient differs")
 				}
 			}
-		case "jpg-v1-sale", "jpg-v1-offer", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
+		case "jpg-v1-sale", "jpg-v1-offer", "genesis-v2", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
 			if order.Legacy == nil {
 				return errors.New("legacy order datum is missing")
 			}
@@ -855,7 +855,7 @@ func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, act
 			}
 			i, expectedFields, valid := cardano.Constr(expected)
 			if !valid || branch != i || len(fields) != len(expectedFields) {
-				return errors.New("legacy recovery redeemer differs")
+				return errors.New("legacy action redeemer differs")
 			}
 		case "jpg-v2-swap":
 			expected := uint64(1)

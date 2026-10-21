@@ -281,7 +281,7 @@
       "role": "ask",
       "abi": "flipr-v1",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
         "acceptOffer": false,
@@ -291,10 +291,11 @@
       "composition": "single-order",
       "evidence": {
         "vectors": [
-          "f4fbd19bbc5d118094989ebb311acfa772d14f4a323b0ebbfa91627cff4ea927"
+          "f4fbd19bbc5d118094989ebb311acfa772d14f4a323b0ebbfa91627cff4ea927",
+          "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3"
         ],
         "ticket": "NFT-166",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Exact V1 bytecode qualifies strict single-NFT ADA purchases and full owner recovery through original-datum browser execution and independent Go value, delivery and signature validation. V1 rational-ceiling fee/royalty thresholds, complete source-ADA refund and source-bound private authorization receipt are enforced. One order/body signer; no inline datums or references. Two-step Aggro relisting is separate; token prices, offers, mixed batches and atomic migration remain disabled."
       },
       "maxOrders": 1
     },
@@ -307,7 +308,7 @@
       "role": "ask",
       "abi": "flipr-v2",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
         "acceptOffer": false,
@@ -320,7 +321,7 @@
           "41f2d8a58e270519df72f5f37453a41750c0457b8e1291a09b4a09a222f25557"
         ],
         "ticket": "NFT-166",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Exact V1 bytecode qualifies strict single-NFT ADA purchases and full owner recovery through original-datum browser execution and independent Go value, delivery and signature validation. Integer-floor payouts retain both actual fee recipients. Independent policy requires exact source NFT, sole buyer, NFT/receipt delivery and complete source-ADA refund despite permissive bytecode. One order/body signer; no inline datums or references. Two-step Aggro relisting is separate; token prices, offers, mixed batches and atomic migration remain disabled."
       },
       "maxOrders": 1
     },
@@ -514,8 +515,8 @@
       "role": "ask",
       "abi": "genesis-v2",
       "actions": {
-        "buy": false,
-        "unlist": false,
+        "buy": true,
+        "unlist": true,
         "migrate": false,
         "acceptOffer": false,
         "cancelOffer": false
@@ -523,11 +524,14 @@
       "migration": "staged",
       "composition": "single-order",
       "evidence": {
+        "source": "https://github.com/Canonical-LLC/Genesis-Auction-House/tree/430a413c8b8d5158051d136cc6b543f4818e757b",
+        "revision": "430a413c8b8d5158051d136cc6b543f4818e757b",
         "vectors": [
-          "f1cdad2592aee2feddc62277b9ea3f415b7681caad089b3b12ba8e14a2ba1342"
+          "f1cdad2592aee2feddc62277b9ea3f415b7681caad089b3b12ba8e14a2ba1342",
+          "afc9af28c511dd3ac4bd88d38c78797a841628a30cda640c49885607ea0dedff"
         ],
         "ticket": "NFT-165",
-        "reason": "Six-field source identity differs from proven v3; full semantic/evaluator proof remains open."
+        "reason": "Exact published V1 bytes and observed buy/cancel preimages qualify this strict six-field deployment through final browser-body execution and independent Go settlement/signature validation. Inverse fee minima have no royalties; coincident seller/fee obligations, full source refund and source-bound private receipt authorization are enforced. One script/order/body signer; no inline datums or references. Owner recovery supports separate Aggro relisting; offers, mixed batches and atomic migration remain disabled. V1/v4 do not inherit this ABI."
       },
       "maxOrders": 1
     },

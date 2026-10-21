@@ -3,120 +3,78 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import * as CostModel from "@evolution-sdk/evolution/CostModel";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { bytesToHex, hexToBytes } from "./hex.ts";
+import { rawDatumWitnesses, readCborSlices, replaceTransactionWitness, transactionWitnessField, type CborSlice } from "./cbor-slices.ts";
 
 export type AuthenticatedDatum = { hash: string; cbor: string; data: Data.Data };
-const formats = new WeakMap<Transaction.Transaction, CBOR.CBORFormat>();
 const originalDatums = new WeakMap<Transaction.Transaction, readonly AuthenticatedDatum[]>();
 
-/** The public decoder converts CBOR bignum tags to bigint even when they encode
- * zero. Restore that explicit wrapper before replaying its captured format.
- * The exact-byte comparison below still rejects any form we cannot reconstruct. */
-function originalCborValue(value: CBOR.CBOR, format: CBOR.CBORFormat): CBOR.CBOR {
-  if (typeof value === "bigint" && format._tag === "tag") {
-    const magnitude = value >= 0n ? value : -value - 1n;
-    const raw = magnitude.toString(16);
-    return { _tag: "Tag", tag: value >= 0n ? 2 : 3, value: hexToBytes(raw.length % 2 ? "0" + raw : raw) };
-  }
-  if (CBOR.isTag(value) && format._tag === "tag") return { ...value, value: originalCborValue(value.value, format.child) };
-  if (Array.isArray(value) && format._tag === "array") return value.map((item, index) => originalCborValue(item, format.children[index]!));
-  if (value instanceof Map && format._tag === "map") return new Map([...value].map(([key, item], index) => {
-    const entry = format.entries[index]!;
-    return [originalCborValue(key, entry[0]), originalCborValue(item, entry[1])];
-  }));
-  return value;
-}
-function containsOriginalDataTag(value: CBOR.CBOR): boolean {
-  if (CBOR.isTag(value)) return value.tag === 102 || value.tag === 2 || value.tag === 3 || containsOriginalDataTag(value.value);
-  if (Array.isArray(value)) return value.some(containsOriginalDataTag);
-  if (value instanceof Map) return [...value].some(([key, item]) => containsOriginalDataTag(key) || containsOriginalDataTag(item));
-  return false;
-}
-function originalDatumValue(cbor: string): CBOR.CBOR {
-  const captured = CBOR.fromCBORHexWithFormat(cbor);
-  return originalCborValue(captured.value, captured.format);
-}
-
-function positionalMapFormats(format: CBOR.CBORFormat): CBOR.CBORFormat {
-  if (format._tag === "array") return { ...format, children: format.children.map(positionalMapFormats) };
-  if (format._tag === "tag") return { ...format, child: positionalMapFormats(format.child) };
-  if (format._tag === "map") {
-    // Data.FromCDDL uses BoundedBytes map keys. The SDK's map-key equality
-    // does not equate them with decoded Uint8Arrays, so replay by the original
-    // authenticated insertion positions within datum maps only.
-    const { keyOrder: _keyOrder, ...rest } = format;
-    return { ...rest, entries: format.entries.map(([key, value]) => [positionalMapFormats(key), positionalMapFormats(value)] as const) };
-  }
-  return format;
-}
-
 export function serializeDatumTransaction(tx: Transaction.Transaction): string {
-  const format = formats.get(tx);
-  const datums = originalDatums.get(tx);
-  if (!format || !datums) return format ? Transaction.toCBORHexWithFormat(tx, format) : Transaction.toCBORHex(tx);
-  const captured = CBOR.fromCBORHexWithFormat(Transaction.toCBORHex(tx));
-  if (!Array.isArray(captured.value) || !(captured.value[1] instanceof Map)) throw new Error("Malformed transaction while preserving datum witnesses.");
-  // Format metadata describes container shapes and integer widths; it cannot
-  // change a short constructor into a general tag-102 constructor. Replay the
-  // authenticated CBOR values as well as their encoding metadata.
-  const datumSet = captured.value[1].get(4n);
-  if (!CBOR.isTag(datumSet) || datumSet.tag !== 258) throw new Error("Malformed datum witness set while retaining original preimages.");
-  captured.value[1].set(4n, { ...datumSet, value: datums.map(datum => originalDatumValue(datum.cbor)) });
-  return CBOR.toCBORHexWithFormat(captured.value, format);
+  const encoded = Transaction.toCBORHex(tx), datums = originalDatums.get(tx);
+  if (!datums) return encoded;
+  const set = CBOR.encodeTaggedValue(258, CBOR.encodeArrayAsDefinite(datums.map(datum => hexToBytes(datum.cbor))));
+  return replaceTransactionWitness(encoded, 4n, bytesToHex(set));
 }
 
-/** CIP-30 adds only key witnesses. Keep the original body and every original
- * script/datum/redeemer value, including general constructors, byte-for-byte. */
+/** CIP-30 changes only key witnesses. Copy the original body, scripts, datums,
+ * redeemers and auxiliary data as wire slices instead of re-encoding them. */
 export function serializeWalletWitnessTransaction(signed: Transaction.Transaction, unsignedCbor: string): string {
-  const original = CBOR.fromCBORHexWithFormat(unsignedCbor), updated = CBOR.fromCBORHexWithFormat(Transaction.toCBORHex(signed));
-  original.value = originalCborValue(original.value, original.format);
-  if (!Array.isArray(original.value) || !(original.value[1] instanceof Map) || !Array.isArray(updated.value) || !(updated.value[1] instanceof Map)) throw new Error("Malformed wallet witness transaction.");
-  const keys = updated.value[1].get(0n);
+  const keys = transactionWitnessField(Transaction.toCBORHex(signed), 0n);
   if (keys === undefined) throw new Error("Wallet key witnesses are missing.");
-  original.value[1].set(0n, keys);
-  const cbor = CBOR.toCBORHexWithFormat(original.value, original.format);
+  const cbor = replaceTransactionWitness(unsignedCbor, 0n, keys);
   if (bytesToHex(Transaction.extractBodyBytes(hexToBytes(cbor))) !== bytesToHex(Transaction.extractBodyBytes(hexToBytes(unsignedCbor)))) throw new Error("Wallet witness assembly changed the transaction body.");
   return cbor;
 }
 
-/** Extract actual wire preimages without reconstructing Data's default CBOR. */
-export function datumWitnessPreimages(cbor: string): string[] {
-  const captured = CBOR.fromCBORHexWithFormat(cbor);
-  if (!Array.isArray(captured.value) || captured.format._tag !== "array" || !(captured.value[1] instanceof Map)) throw new Error("Malformed serialized transaction.");
-  const witness = captured.value[1], witnessFormat = captured.format.children[1];
-  if (witnessFormat?._tag !== "map") throw new Error("Malformed serialized witness map.");
-  const datumIndex = [...witness.keys()].findIndex(key => key === 4n);
-  if (datumIndex < 0) return [];
-  const set = witness.get(4n), tagFormat = witnessFormat.entries[datumIndex]?.[1];
-  if (!CBOR.isTag(set) || set.tag !== 258 || !Array.isArray(set.value) || tagFormat?._tag !== "tag" || tagFormat.child._tag !== "array") throw new Error("Malformed serialized datum witness set.");
-  const childFormats = tagFormat.child.children;
-  return set.value.map((value, index) => CBOR.toCBORHexWithFormat(originalCborValue(value, childFormats[index]!), childFormats[index]!));
-}
+/** Extract original preimages, including widths/chunks absent from Data values. */
+export function datumWitnessPreimages(cbor: string): string[] { return rawDatumWitnesses(cbor); }
 
-/** Preserve supplied witness bytes when adding wallet keys to evaluated CBOR. */
+/** Format metadata for existing synthetic mutation fixtures. Actual signing
+ * always uses original wire slices, including forms this encoder cannot replay. */
 export function walletWitnessFormat(cbor: string): CBOR.CBORFormat {
+  function positional(format: CBOR.CBORFormat): CBOR.CBORFormat {
+    if (format._tag === "array") return { ...format, children: format.children.map(positional) };
+    if (format._tag === "tag") return { ...format, child: positional(format.child) };
+    if (format._tag === "map") {
+      const { keyOrder: _keyOrder, ...rest } = format;
+      return { ...rest, entries: format.entries.map(([key, value]) => [positional(key), positional(value)] as const) };
+    }
+    return format;
+  }
   const captured = CBOR.fromCBORHexWithFormat(cbor);
   if (!Array.isArray(captured.value) || captured.format._tag !== "array" || !(captured.value[1] instanceof Map)) throw new Error("Malformed transaction witness encoding.");
   const witness = captured.format.children[1];
   if (witness?._tag !== "map") throw new Error("Malformed transaction witness format.");
   const datumIndex = [...captured.value[1].keys()].findIndex(key => key === 4n);
   if (datumIndex < 0) return captured.format;
-  return { ...captured.format, children: captured.format.children.map((child, index) => index === 1 ? { ...witness, entries: witness.entries.map((entry, position) => position === datumIndex ? [entry[0], positionalMapFormats(entry[1])] as const : entry) } : child) };
+  return { ...captured.format, children: captured.format.children.map((child, index) => index === 1 ? { ...witness, entries: witness.entries.map((entry, position) => position === datumIndex ? [entry[0], positional(entry[1])] as const : entry) } : child) };
 }
 
-/**
- * Authenticate the actual original bytes, then prove the public SDK's format
- * encoder can preserve them. Datum hashes do not authenticate a semantically
- * equivalent re-encoding (JPG v2 uses a different map form from Data defaults).
- */
+function validateDatumWire(bytes: Uint8Array, item: CborSlice): void {
+  if (item.major === 3 || item.major === 7) throw new Error("Marketplace datum contains non-Plutus CBOR.");
+  if (item.major >= 2 && item.major <= 5 && item.headerEnd - item.start === 9) throw new Error("Eight-byte datum length headers remain unsupported by the SDK semantic decoder (NFT-171).");
+  if (item.major === 2 && item.argument !== null && item.argument > 64n) throw new Error("Marketplace datum bytes must use bounded Plutus chunks.");
+  if (item.major === 6 && !(item.argument === 2n || item.argument === 3n || item.argument === 102n || item.argument !== null && (item.argument >= 121n && item.argument <= 127n || item.argument >= 1280n && item.argument <= 1400n))) throw new Error("Marketplace datum contains an unsupported Plutus tag.");
+  for (const child of item.children) validateDatumWire(bytes, child);
+  if (item.major === 5) {
+    const keys = new Set<string>();
+    for (let index = 0; index < item.children.length; index += 2) {
+      const key = item.children[index]!;
+      const semantic = Data.toCBORHex(Data.fromCBORHex(bytesToHex(bytes.subarray(key.start, key.end))), CBOR.CANONICAL_OPTIONS);
+      if (keys.has(semantic)) throw new Error("Marketplace datum contains duplicate semantic map keys.");
+      keys.add(semantic);
+    }
+  }
+}
+
+/** Authenticate original bytes and validate bounded, unambiguous Plutus data.
+ * Witness serialization copies those exact bytes; no SDK round-trip is needed. */
 export function authenticateDatum(cbor: string, hash: string): AuthenticatedDatum {
   if (!/^[a-f0-9]{64}$/i.test(hash) || !/^(?:[a-f0-9]{2}){1,32768}$/i.test(cbor)) throw new Error("Malformed marketplace datum preimage.");
-  const encoded = cbor.toLowerCase(), data = Data.fromCBORHex(encoded);
+  const encoded = cbor.toLowerCase();
   if (bytesToHex(blake2b(hexToBytes(encoded), { dkLen: 32 })) !== hash.toLowerCase()) throw new Error("Marketplace datum hash does not match its original CBOR.");
-  const captured = CBOR.fromCBORHexWithFormat(encoded);
-  const original = originalCborValue(captured.value, captured.format);
-  const normal = CBOR.toCBORHexWithFormat(Data.plutusDataToCBORValue(data), positionalMapFormats(captured.format));
-  if (CBOR.toCBORHexWithFormat(original, captured.format) !== encoded || (normal !== encoded && !containsOriginalDataTag(original))) throw new Error("This datum CBOR form cannot be preserved by the installed SDK. This venue action remains disabled for that output.");
-  return { hash: hash.toLowerCase(), cbor: encoded, data };
+  const wire = readCborSlices(encoded);
+  validateDatumWire(wire.bytes, wire.root);
+  return { hash: hash.toLowerCase(), cbor: encoded, data: Data.fromCBORHex(encoded) };
 }
 
 function costs(model: Record<string, number> | undefined): CostModel.CostModel {
@@ -158,24 +116,9 @@ export function withDatumWitnesses(tx: Transaction.Transaction, datums: readonly
     witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...tx.witnessSet, plutusData: data }),
     body: new TransactionBody.TransactionBody({ ...tx.body, scriptDataHash: new ScriptDataHash.ScriptDataHash({ hash: blake2b(payload, { dkLen: 32 }) }) }),
   });
-  // TransactionWitnessSet's default codec uses definite containers even though
-  // Data.toDatumHash uses the original CML data encoding. Preserve each exact
-  // datum's public CBOR format tree in the final transaction, rather than
-  // treating a decoded semantic equality as proof of byte equality.
-  const captured = CBOR.fromCBORHexWithFormat(Transaction.toCBORHex(result));
-  if (!Array.isArray(captured.value) || captured.format._tag !== "array") throw new Error("Unexpected transaction CBOR format.");
-  const witness = captured.value[1], witnessFormat = captured.format.children[1];
-  if (!(witness instanceof Map) || witnessFormat?._tag !== "map") throw new Error("Unexpected transaction witness format.");
-  const datumIndex = [...witness.keys()].findIndex(key => key === 4n), old = witnessFormat.entries[datumIndex]?.[1];
-  if (datumIndex < 0 || old?._tag !== "tag" || old.child._tag !== "array") throw new Error("Missing tagged datum witness set.");
-  const dataFormat: CBOR.CBORFormat = { ...old, child: { ...old.child, children: witnesses.map(item => positionalMapFormats(CBOR.fromCBORHexWithFormat(item.cbor).format)) } };
-  const entries = witnessFormat.entries.map((entry, index) => index === datumIndex ? [entry[0], dataFormat] as const : entry);
-  const format: CBOR.CBORFormat = { ...captured.format, children: captured.format.children.map((child, index) => index === 1 ? { ...witnessFormat, entries } : child) };
-  formats.set(result, format);
   originalDatums.set(result, witnesses);
-  const encoded = serializeDatumTransaction(result);
-  const wire = datumWitnessPreimages(encoded);
-  for (const datum of datums) if (!wire.includes(datum.cbor)) throw new Error("Serialized transaction changed an authenticated datum preimage.");
+  const wire = datumWitnessPreimages(serializeDatumTransaction(result));
+  for (const datum of witnesses) if (!wire.includes(datum.cbor)) throw new Error("Serialized transaction changed an authenticated datum preimage.");
   return result;
 }
 

@@ -2,6 +2,30 @@
   "note": "Raw datum/redeemer preimages extracted from Koios tx_cbor and body hashes reverified; resolved inputs authenticated with tx_info or retained historical Kupo row. Historical success alone does not enable a new builder.",
   "witnesses": [
     {
+      "profile": "genesis-v2",
+      "txHash": "f1cdad2592aee2feddc62277b9ea3f415b7681caad089b3b12ba8e14a2ba1342",
+      "validContract": true,
+      "scriptHash": "fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e",
+      "source": {
+        "txHash": "129c52c32a4e587986da98150dd41ee3fb3ab54654a361da17a95b67f9e0d57c",
+        "index": 0,
+        "address": "addr1w8l8v25scnn68s5ppad5u2ehl9hsf8p94ytjq38gdu3lgnscg4pa8",
+        "lovelace": "1814813",
+        "assets": [
+          {
+            "unit": "b25dbfc9f384c037cfb1bcc7c346bd49528ad1da9b1105df0c1125166173",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "ba246179f295a18dd3bc3b713ee10f34021180c4b6bb137fecf96aebc015f559",
+      "datumCbor": "d866820086581cb25dbfc9f384c037cfb1bcc7c346bd49528ad1da9b1105df0c1125164261731a004c4b40581cb40e9e80dfbd06dd72e18f3b08389f6ca9b9a62a4228b276a1d705bc190190581cffca0902850c7fe8dae54d30b135c7bf2dcf23b02cc40cc2891ace31",
+      "redeemerCbor": "d866820180",
+      "requiredSigners": [
+        "b40e9e80dfbd06dd72e18f3b08389f6ca9b9a62a4228b276a1d705bc"
+      ]
+    },
+    {
       "profile": "genesis-v3",
       "txHash": "54170a3a05f14ed2206d3381c7e622b34300521d352348322efa6e3330b288dc",
       "validContract": true,

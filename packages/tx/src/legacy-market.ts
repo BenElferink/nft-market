@@ -4,12 +4,14 @@ import { bytesToHex } from "./hex.ts";
 import { classifyJpgOrder, parseJpgDatum, type JpgOrder, type JpgPayment } from "./jpg-market.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
 import type { NetworkId } from "./network.ts";
+import { fliprMarketDatum, parseFliprPurchaseDatum, planFliprBuy, type FliprPurchaseDatum } from "./flipr-purchase.ts";
 
 /** Protocol parsing does not enable a catalog action. Every V1 spend must also
  * pass the independent preparation, final-body and deployed-program checks. */
 export const LEGACY_MARKET_HASHES = {
   "jpg-legacy-buysell": "4a59ebd93ea53d1bbf7f82232c7b012700a0cf4bb78d879dabb1a20a",
   "jpg-legacy-offers": "a55f409501bf65805bb0dc76f6f9ae90b61e19ed870bc00256813608",
+  "genesis-v2": "fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e",
   "genesis-v3": "85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a",
   "cnft-v2": "483788748bd6129043bfc87fba9c0b5bc7e49b892efdc9dd783e3285",
   "cnft-v3-direct": "cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a",
@@ -20,9 +22,10 @@ export type LegacyMarketProfile = keyof typeof LEGACY_MARKET_HASHES;
 export const LEGACY_JPG_FEE_KEY = "70e60f3b5ea7153e0acc7a803e4401d44b8ed1bae1c7baaad1a62a72";
 export type LegacySale = {
   policyId: string; assetName: string; price: bigint;
+  /** Genesis v2 has no royalty fields; its internal royalty key is empty. */
   feeKey: string; feeParameter: bigint; royaltyKey: string; royaltyParameter: bigint;
 };
-export type LegacyMarketDatum = { profile: LegacyMarketProfile; owner: string; sale: LegacySale | null };
+export type LegacyMarketDatum = { profile: LegacyMarketProfile; owner: string; sale: LegacySale | null; flipr?: FliprPurchaseDatum };
 export type LegacyAsset = { unit: string; quantity: string };
 export type LegacyRecoveryInput = {
   profile: LegacyMarketProfile; sourceAddress: string; datumType: "hash";
@@ -77,12 +80,19 @@ function optionIsValid(value: Data.Data | undefined, inner: (value: Data.Data) =
 }
 
 /** Exact versioned ABI. CNFT v2 is restricted to the observed no-option form;
- * DirectSale Buy/Close, other Genesis versions and legacy swaps stay excluded. */
+ * DirectSale Buy/Close, Genesis v1/v4 and legacy swaps stay excluded. */
 export function parseLegacyMarketDatum(data: Data.Data, profile: LegacyMarketProfile): LegacyMarketDatum | null {
   if (!Object.hasOwn(LEGACY_MARKET_HASHES, profile)) return null;
   if (profile === "jpg-legacy-offers") {
     const parsed = parseJpgDatum(data, "jpg-v2-swap", "mainnet");
     return parsed ? { profile, owner: parsed.owner, sale: null } : null;
+  }
+  if (profile === "genesis-v2") {
+    const f = fields(data, 0n, 6);
+    if (!f) return null;
+    const policyId = hex(f[0], 28), assetName = name(f[1]), price = number(f[2]), owner = hex(f[3], 28), feeParameter = number(f[4]), feeKey = hex(f[5], 28);
+    if (policyId === null || assetName === null || price === null || owner === null || feeParameter === null || feeKey === null) return null;
+    return { profile, owner, sale: { policyId, assetName, price, feeKey, feeParameter, royaltyKey: "", royaltyParameter: 0n } };
   }
   if (profile === "flipr-v1" || profile === "flipr-v2") {
     const f = fields(data, 0n, profile === "flipr-v1" ? 6 : 10), owner = f ? hex(f[0], 28) : null;
@@ -92,7 +102,8 @@ export function parseLegacyMarketDatum(data: Data.Data, profile: LegacyMarketPro
       const paymentPolicy = f[6] instanceof Uint8Array && (f[6].length === 0 || f[6].length === 28) ? bytesToHex(f[6]) : null, paymentName = name(f[7]);
       if (paymentPolicy === null || paymentName === null || (paymentPolicy === "" && paymentName !== "") || hex(f[8], 28) === null || number(f[9], true) === null) return null;
     }
-    return { profile, owner, sale: null };
+    const purchase = parseFliprPurchaseDatum(data, profile);
+    return purchase ? fliprMarketDatum(purchase) : { profile, owner, sale: null };
   }
   if (profile === "jpg-legacy-buysell" || profile === "genesis-v3") {
     const jpg = profile === "jpg-legacy-buysell", f = fields(data, 0n, jpg ? 6 : 8);
@@ -174,11 +185,11 @@ export function legacyMarketRedeemer(profile: LegacyMarketProfile, action: "buy"
   if (!Object.hasOwn(LEGACY_MARKET_HASHES, profile)) throw new Error("Unproven legacy marketplace deployment.");
   if (action === "buy" || action === "fill" || action === "accept") {
     if (profile === "jpg-legacy-offers") return c(1n);
-    if (action !== "buy" || (profile !== "jpg-legacy-buysell" && profile !== "genesis-v3")) throw new Error("This legacy buy remains unverified.");
+    if (action !== "buy" || (profile !== "jpg-legacy-buysell" && profile !== "genesis-v2" && profile !== "genesis-v3" && profile !== "flipr-v1" && profile !== "flipr-v2")) throw new Error("This legacy buy remains unverified.");
     return c(0n);
   }
   if (action !== "cancel") throw new Error("Unsupported legacy marketplace action.");
-  return c(profile === "jpg-legacy-buysell" || profile === "genesis-v3" || profile === "flipr-v1" || profile === "flipr-v2" ? 1n : 0n);
+  return c(profile === "jpg-legacy-buysell" || profile === "genesis-v2" || profile === "genesis-v3" || profile === "flipr-v1" || profile === "flipr-v2" ? 1n : 0n);
 }
 
 function inputValue(coins: bigint, assets: readonly LegacyAsset[]): LegacyAsset[] {
@@ -205,16 +216,21 @@ export function planLegacyRecovery(input: LegacyRecoveryInput): LegacyRecoveryPl
 const max = (x: bigint, y: bigint) => x > y ? x : y;
 const ceil = (numerator: bigint, denominator: bigint) => numerator >= 0n ? (numerator + denominator - 1n) / denominator : numerator / denominator;
 
-/** Pure buy arithmetic for program proofs. Exactly one body required signer
- * identifies the NFT buyer. Extra vkey witnesses do not change that field;
+/** Pure buy arithmetic for program proofs. The adapter requires one body buyer
+ * signer; Flipr V2 does not enforce that policy itself. Extra vkey witnesses do not change that field;
  * callers must enforce the separate fee-authorization witness policy.
  * Output minimum ADA must be applied before confirmation. */
 export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): LegacyBuyPlan {
   const { datum } = input, sale = datum.sale;
-  if (!sale || (datum.profile !== "jpg-legacy-buysell" && datum.profile !== "genesis-v3")) throw new Error("This legacy ADA buy remains unverified.");
+  if (datum.profile === "flipr-v1" || datum.profile === "flipr-v2") {
+    if (!datum.flipr || datum.profile !== datum.flipr.profile || datum.owner !== datum.flipr.owner) throw new Error("Unsupported Flipr ADA purchase datum.");
+    return planFliprBuy({ ...input, datum: datum.flipr });
+  }
+  if (!sale || (datum.profile !== "jpg-legacy-buysell" && datum.profile !== "genesis-v2" && datum.profile !== "genesis-v3")) throw new Error("This legacy ADA buy remains unverified.");
   const assets = inputValue(input.inputLovelace, input.inputAssets), unit = sale.policyId + sale.assetName;
   if (assets.length !== 1 || assets[0]!.unit !== unit || assets[0]!.quantity !== "1" || unit.slice(56).startsWith("000643b0")) throw new Error("Legacy buy requires exactly its datum NFT.");
-  if (![datum.owner, sale.feeKey, sale.royaltyKey, sale.policyId].every(key => /^[a-f0-9]{56}$/.test(key)) || number(sale.price) === null || number(sale.feeParameter) === null || number(sale.royaltyParameter, true) === null) throw new Error("Invalid legacy buy parameters.");
+  const genesisV2 = datum.profile === "genesis-v2";
+  if (![datum.owner, sale.feeKey, sale.policyId, ...(genesisV2 ? [] : [sale.royaltyKey])].every(key => /^[a-f0-9]{56}$/.test(key)) || number(sale.price) === null || number(sale.feeParameter) === null || number(sale.royaltyParameter, true) === null || (genesisV2 && (sale.royaltyKey !== "" || sale.royaltyParameter !== 0n))) throw new Error("Invalid legacy buy parameters.");
   if (datum.profile === "jpg-legacy-buysell" && (sale.feeKey !== LEGACY_JPG_FEE_KEY || sale.feeParameter !== 20n || sale.royaltyParameter > 1000n)) throw new Error("Invalid legacy buy parameters.");
   let venueFee: bigint, royalty: bigint, sellerMinimum: bigint;
   if (datum.profile === "jpg-legacy-buysell") {
@@ -229,6 +245,8 @@ export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: 
     venueFee = max(1_000_000n, sale.price * 10n / sale.feeParameter);
     royalty = sale.royaltyParameter === 0n ? 0n : max(1_000_000n, sale.price * 10n / sale.royaltyParameter);
     sellerMinimum = max(1_000_000n, sale.price - (datum.owner === sale.feeKey ? 0n : venueFee) - (datum.owner === sale.royaltyKey ? 0n : royalty));
+    // V2 separately enforces a two-ADA total when seller and fee coincide.
+    if (genesisV2 && datum.owner === sale.feeKey) sellerMinimum = max(2_000_000n, sellerMinimum);
   }
   let aliasedMinimum = 0n;
   if (datum.owner === sale.feeKey) { aliasedMinimum = max(aliasedMinimum, venueFee); venueFee = 0n; }

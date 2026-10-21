@@ -35,6 +35,9 @@ func (e *Engine) legacyAskSaleEvidence(input cardano.UTxO, branch uint64, fieldC
 		key    string
 		amount *big.Int
 	}{{datum.Owner, plan.SellerLovelace}, {datum.Sale.FeeKey, plan.VenueFeeLovelace}, {datum.Sale.RoyaltyKey, plan.RoyaltyLovelace}} {
+		if role.amount.Sign() == 0 {
+			continue
+		}
 		address, _ := cardano.FromKeys(role.key, "", network)
 		if required[address] == nil {
 			required[address] = new(big.Int)

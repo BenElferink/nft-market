@@ -46,8 +46,8 @@ describe("authenticated marketplace spend selection", () => {
   });
   it("rejects unsupported CBOR forms and mismatched preimages instead of changing their bytes", () => {
     expect(() => authenticateDatum("1801", DatumHash.toHex(Data.toDatumHash(1n)))).toThrow(/hash does not match/);
-    const unsupported = "580100", hash = Bytes.toHex(blake2b(hexToBytes(unsupported), { dkLen: 32 }));
-    expect(() => authenticateDatum(unsupported, hash)).toThrow(/CBOR form cannot be preserved/);
+    const unsupported = "5b000000000000000100", hash = Bytes.toHex(blake2b(hexToBytes(unsupported), { dkLen: 32 }));
+    expect(() => authenticateDatum(unsupported, hash)).toThrow(/Eight-byte datum length/);
     expect(authenticateDatum(cbor, datumHash).cbor).toBe(cbor);
   });
   it("preserves V1, V2, and V3 script envelopes and authenticates reference scripts", async () => {

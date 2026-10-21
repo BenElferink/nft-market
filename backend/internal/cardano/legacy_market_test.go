@@ -156,7 +156,7 @@ func TestLegacyRecoveryAuthenticatesEveryRecordedPreimageAndReturnsFullValue(t *
 				}
 			}
 			expected := uint64(0)
-			if witness.Profile == "jpg-legacy-buysell" || witness.Profile == "genesis-v3" || strings.HasPrefix(witness.Profile, "flipr-") {
+			if witness.Profile == "jpg-legacy-buysell" || witness.Profile == "genesis-v2" || witness.Profile == "genesis-v3" || strings.HasPrefix(witness.Profile, "flipr-") {
 				expected = 1
 			}
 			index, fields, ok := Constr(plan.Redeemer)
@@ -188,6 +188,9 @@ func legacySaleFixture(t *testing.T, profile string, price, royalty int64) (*Leg
 	t.Helper()
 	owner, fee, r, policy := bytes.Repeat([]byte{0x11}, 28), bytes.Repeat([]byte{0x22}, 28), bytes.Repeat([]byte{0x33}, 28), bytes.Repeat([]byte{0xaa}, 28)
 	fields := []any{owner, price, policy, []byte{0x41}, r, royalty}
+	if profile == "genesis-v2" {
+		fields = []any{policy, []byte{0x41}, price, owner, int64(400), fee}
+	}
 	if profile == "genesis-v3" {
 		fields = []any{policy, []byte{0x41}, price, owner, int64(400), fee, royalty, r}
 	}
@@ -207,6 +210,8 @@ func TestLegacyBuyExactRationalAndDenominatorMath(t *testing.T) {
 		{"jpg-legacy-buysell", 100_000_001, 25, "2000001", "2500001", "95500001", "95500001", "100000003"},
 		{"genesis-v3", 100_000_001, 200, "2500000", "5000000", "92500001", "92500001", "100000001"},
 		{"genesis-v3", 1_000_000, 0, "1000000", "0", "1000000", "1000000", "2000000"},
+		{"genesis-v2", 100_000_001, 0, "2500000", "0", "97500001", "97500001", "100000001"},
+		{"genesis-v2", 1_000_000, 0, "1000000", "0", "1000000", "1000000", "2000000"},
 	} {
 		t.Run(row.profile+"-"+strconv.FormatInt(row.royalty, 10), func(t *testing.T) {
 			datum, u := legacySaleFixture(t, row.profile, row.price, row.royalty)
@@ -263,7 +268,7 @@ func TestLegacyAskProjectionAndRecoveryValueBoundaries(t *testing.T) {
 	if _, err := LegacyMarketRedeemer("cnft-v3-direct", "buy"); err == nil {
 		t.Fatal("unverified CNFT buy accepted")
 	}
-	if _, err := LegacyMarketRedeemer("genesis-v2", "cancel"); err == nil {
+	if _, err := LegacyMarketRedeemer("genesis-v1", "cancel"); err == nil {
 		t.Fatal("wrong Genesis version accepted")
 	}
 	if _, err := ParseLegacyMarketDatum(cbor.Tag{Number: 121, Content: []any{}}, "cnft-v2", "mainnet"); err == nil {

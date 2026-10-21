@@ -16,7 +16,7 @@ export type StagedRecoveryProof = {
 };
 export type StagedRecoveryWallet = { changeAddress: string; addresses: string[] };
 
-const supportedProfiles = new Set(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2", "tokenriot-market"]);
+const supportedProfiles = new Set(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v2", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2", "tokenriot-market"]);
 const hashPattern = /^[a-f0-9]{64}$/;
 const unitPattern = /^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/;
 const coinMaximum = 0xffffffffffffffffn;
@@ -135,7 +135,7 @@ export function deriveStagedRecoveryProof(options: { cbor: string; hash: string;
   const expectedScript = profile.language === "PlutusV1" ? witness.plutusV1Scripts : witness.plutusV2Scripts;
   if (scripts.length !== 1 || expectedScript?.length !== 1 || ScriptHash.toHex(ScriptHash.fromScript(scripts[0]!)) !== profile.paymentHash || witness.nativeScripts?.length || witness.bootstrapWitnesses?.length) fail("Recovery must contain only its pinned venue script.");
   const redeemers = witness.redeemers?._tag === "RedeemerArray" ? [...witness.redeemers.value] : [...witness.redeemers?.toArray() ?? []];
-  const redeemer = redeemers[0], cancellation = ["jpg-legacy-buysell", "genesis-v3", "flipr-v1", "flipr-v2"].includes(profile.id) ? 1n : 0n;
+  const redeemer = redeemers[0], cancellation = ["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"].includes(profile.id) ? 1n : 0n;
   if (redeemers.length !== 1 || !redeemer || redeemer.tag !== "spend" || redeemer.index !== BigInt(inputRefs.findIndex(ref => sameRef(ref, listing.utxo))) || !(redeemer.data instanceof Data.Constr) || redeemer.data.index !== cancellation || redeemer.data.fields.length !== 0) fail("Recovery requires the exact single owner cancellation redeemer.");
   const allOutputs = [...body.outputs, ...body.collateralReturn ? [body.collateralReturn] : []];
   if (allOutputs.some(output => output.datumOption || output.scriptRef || !known.some(item => item.key === paymentKey(keyAddress(Address.toBech32(output.address), network))))) fail("Recovery outputs must remain ordinary outputs controlled by this wallet.");

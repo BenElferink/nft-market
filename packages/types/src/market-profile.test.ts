@@ -60,6 +60,19 @@ describe("reviewed marketplace deployments", () => {
     expect(marketComposition([{ venue: "jamonbread", marketProfile: "jab-instant-buy" }, { venue: "jamonbread", marketProfile: "jab-instant-buy" }], "unlist").compatible).toBe(false);
   });
 
+  it("admits proven Genesis v2 and Flipr single-order actions without widening composition or offers", () => {
+    for (const [venue, profile] of [["genesishouse", "genesis-v2"], ["flipr", "flipr-v1"], ["flipr", "flipr-v2"]]) {
+      const order = { venue, marketProfile: profile };
+      for (const action of ["buy", "unlist"] as const) {
+        expect(marketComposition([order], action).compatible).toBe(true);
+        expect(marketComposition([order, order], action).compatible).toBe(false);
+        expect(marketComposition([order, { venue: "aggro" }], action).compatible).toBe(false);
+      }
+      for (const action of ["migrate", "acceptOffer", "cancelOffer"] as const) expect(marketComposition([order], action).compatible).toBe(false);
+      expect(marketProfileById(profile)?.migration).toBe("staged");
+    }
+  });
+
   it("binds every composition to verified actions, venue identity and the aggregate cap", () => {
     const aggro = { venue: "aggro" }, jpg = { venue: "jpg-v3", marketProfile: "jpg-v3-ask" };
     expect(marketComposition([aggro, jpg], "unlist").compatible).toBe(true);

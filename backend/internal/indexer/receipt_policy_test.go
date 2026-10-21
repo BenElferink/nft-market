@@ -45,7 +45,7 @@ func legacyReceiptTarget(t *testing.T, profile, kind string) (*Engine, provider.
 	switch profile {
 	case "jpg-legacy-buysell":
 		fields[2], fields[3] = policy, name
-	case "genesis-v3":
+	case "genesis-v2", "genesis-v3":
 		fields[0], fields[1] = policy, name
 	case "jpg-legacy-offers":
 		if kind != "ask" {
@@ -83,7 +83,7 @@ func legacyReceiptTarget(t *testing.T, profile, kind string) (*Engine, provider.
 }
 
 func TestReceiptCannotBecomeExternalLegacySaleTarget(t *testing.T) {
-	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
+	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
 		t.Run(form.profile+"/"+form.kind, func(t *testing.T) {
 			e, source, outputs, receipt := legacyReceiptTarget(t, form.profile, form.kind)
 			// The real decoder accepts this independently created order. Only the
@@ -107,7 +107,7 @@ func TestReceiptCannotBecomeExternalLegacySaleTarget(t *testing.T) {
 }
 
 func TestReceiptBookRejectionPreservesRawLedgerValue(t *testing.T) {
-	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
+	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
 		t.Run(form.profile+"/"+form.kind, func(t *testing.T) {
 			e := integrationEngine(t)
 			fixture, source, _, unit := legacyReceiptTarget(t, form.profile, form.kind)

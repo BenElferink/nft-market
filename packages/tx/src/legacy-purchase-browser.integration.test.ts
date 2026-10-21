@@ -4,8 +4,15 @@ import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/P
 import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Candidate approval never changes the production catalog or public API.
+vi.mock("../../../backend/registry/market-profiles.json", async original => {
+  const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
+  return { default: { ...catalog, profiles: catalog.profiles.map(profile => ["genesis-v2", "flipr-v1", "flipr-v2"].includes(profile.id) ? { ...profile, actions: { ...profile.actions, buy: true, unlist: true } } : profile) } };
+});
 import deployments from "../test-fixtures/legacy-deployments.json";
 import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
+import fliprHistorical from "../test-fixtures/flipr-mainnet-witnesses.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
 import { approvedReleases } from "./approved-release.ts";
@@ -20,6 +27,7 @@ import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
 import { serviceTag } from "./plutus-data.ts";
+import { FLIPR_FEE_KEY } from "./flipr-purchase.ts";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 
@@ -33,19 +41,27 @@ const previous = approvedReleases.mainnet;
 beforeAll(() => {
   release = compileRelease("mainnet", "01".repeat(32) + "#0", "private-legacy-authorized-buy", authorizationKey);
   approvedReleases.mainnet = release;
-  harness = createForeignGoHarness({});
+  harness = createForeignGoHarness({ "genesis-v2": ["buy", "unlist"], "flipr-v1": ["buy"], "flipr-v2": ["buy"] });
 }, 60_000);
 afterAll(() => { harness?.cleanup(); approvedReleases.mainnet = previous; vi.useRealTimers(); });
 function marker<T>(output: string, prefix: string): T {
   const row = output.split("\n").find(row => row.startsWith(prefix)); if (!row) throw new Error(output);
   return JSON.parse(row.slice(prefix.length)) as T;
 }
-function environment(profile: LegacyMarketProfile, fill = false, categories = 0) {
+function environment(profile: LegacyMarketProfile, fill = false, categories = 0, smallSplit = false) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
-  const record = historical.witnesses.find(row => row.profile === profile)!;
+  const observed = fliprHistorical.transactions[0]!;
+  const record = profile === "flipr-v1" ? { ...observed, datumCbor: observed.datumCBOR } : historical.witnesses.find(row => row.profile === profile)!;
   let raw = record.datumCbor;
   const source: PublicUTxO = { ...record.source, assets: record.source.assets.map(asset => ({ ...asset })), datumType: "hash", datum: raw, datumHash: record.datumHash };
   const owner = decodeLegacyMarketDatum(raw, profile)!.owner;
+  if (profile === "flipr-v2") {
+    // Explicit synthetic ADA purchase with the exact V2 field-eight recipient.
+    const original = Data.fromCBORHex(raw) as Data.Constr, fields = [...original.fields];
+    fields[1] = smallSplit ? 2_000_000n : 100_000_001n;
+    fields[5] = smallSplit ? 1n : 100n; fields[8] = hexToBytes("55".repeat(28)); fields[9] = 5n;
+    raw = Data.toCBORHex(c(0, fields)); source.datum = raw; source.datumHash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+  }
   if (profile === "jpg-legacy-offers" && !fill) {
     // Original payout addresses and owner; explicitly synthetic ADA ask form.
     const datum = Data.fromCBORHex(raw) as Data.Constr, payouts = datum.fields[1] as Data.Constr[];
@@ -54,7 +70,7 @@ function environment(profile: LegacyMarketProfile, fill = false, categories = 0)
     raw = Data.toCBORHex(c(0, [datum.fields[0]!, [...payouts.slice(0, -1), c(0, [last.fields[0]!, ada])]]));
     source.datum = raw; source.datumHash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 })); source.lovelace = "2000000"; source.assets = [{ unit: "ab".repeat(28) + "41", quantity: "1" }];
   }
-  const common = { id: "legacy-purchase", chain: "cardano" as const, venue: profile === "genesis-v3" ? "genesishouse" as const : "jpg-v2" as const, marketProfile: profile, marketAddress: source.address, marketOwnerKey: owner, utxo: { txHash: source.txHash, index: source.index } };
+  const common = { id: "legacy-purchase", chain: "cardano" as const, venue: profile.startsWith("flipr-") ? "flipr" as const : profile.startsWith("genesis-") ? "genesishouse" as const : "jpg-v2" as const, marketProfile: profile, marketAddress: source.address, marketOwnerKey: owner, utxo: { txHash: source.txHash, index: source.index } };
   const rows: PublicUTxO[] = [source, { txHash: "aa".repeat(32), index: 0, address: buyer, lovelace: "1000000000", assets: [] }, { txHash: "bb".repeat(32), index: 0, address: buyer, lovelace: "50000000", assets: [] }, { txHash: "dd".repeat(32), index: 0, address: buyer, lovelace: "10000000000", assets: [], datumType: "hash", datumHash: "ff".repeat(32) }];
   let intent: TxIntent;
   if (fill) {
@@ -112,11 +128,11 @@ async function build(env: Environment) {
   return { env, prepared, built, tx };
 }
 describe("legacy one-body-signer purchases and existing offer fills", () => {
-  for (const profile of ["jpg-legacy-buysell", "genesis-v3", "jpg-legacy-offers"] as const) it(`${profile} balances, executes the pinned V1 program and privately authorizes the exact body`, async () => { await build(environment(profile)); }, 180_000);
+  for (const profile of ["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "jpg-legacy-offers", "flipr-v1", "flipr-v2"] as const) it(`${profile} balances, executes the pinned V1 program and privately authorizes the exact body`, async () => { await build(environment(profile)); }, 180_000);
   for (const categories of [1, 2]) it.skipIf(!hasDB)(`consumes HD proof inputs and retains ${categories} holder categories with private authorization`, async () => { await build(environment("jpg-legacy-buysell", false, categories)); }, 180_000);
   it("fills the original existing legacy JPG offer without fee authority or mint", async () => { const result = await build(environment("jpg-legacy-offers", true)); expect(result.tx.body.mint).toBeUndefined(); }, 180_000);
-  it.skipIf(!hasDB)("rejects altered NFT/receipt delivery, additional body authority and missing mint at the private boundary", async () => {
-    const result = await build(environment("jpg-legacy-buysell"));
+  it.skipIf(!hasDB).each(["jpg-legacy-buysell", "genesis-v2", "flipr-v1", "flipr-v2"] as const)("rejects altered %s NFT/receipt delivery, additional authority and missing mint at the private boundary", async profile => {
+    const result = await build(environment(profile));
     const parameters = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
     const receipt = legacyFeeReceipt(authorizationKey, result.env.source), index = result.tx.body.outputs.findIndex(row => Assets.getByUnit(row.assets, receipt.unit) === 1n), output = result.tx.body.outputs[index]!;
     const mutations = [new TransactionBody.TransactionBody({ ...result.tx.body, outputs: result.tx.body.outputs.map((row, i) => i === index ? new TxOut.TransactionOutput({ ...output, address: Address.fromBech32(holder) }) : row) }), new TransactionBody.TransactionBody({ ...result.tx.body, requiredSigners: [...result.tx.body.requiredSigners!, KeyHash.fromHex(authorizationKey)] }), new TransactionBody.TransactionBody({ ...result.tx.body, mint: undefined })];
@@ -124,5 +140,32 @@ describe("legacy one-body-signer purchases and existing offer fills", () => {
       const tx = withDatumWitnesses(new Transaction.Transaction({ ...result.tx, body }), [authenticateDatum(result.env.raw, result.env.source.datumHash!)], parameters);
       await expect(harness.run(result.env.fixture(result.prepared, { cbor: serializeDatumTransaction(tx), hash: TransactionHash.toHex(TransactionBody.toHash(body)) }), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
     }
+  }, 180_000);
+  it.skipIf(!hasDB)("normalizes distinct sub-minimum Flipr V2 fees before review and rejects recipient/refund/source changes", async () => {
+    const result = await build(environment("flipr-v2", false, 0, true));
+    const buildIntent = result.prepared.build;
+    if (buildIntent?.action !== "buy") throw new Error("Expected prepared purchase.");
+    const listing = buildIntent.listings[0]!, terms = listing.marketTerms!;
+    const fixed = terms.payouts.find(p => paymentKeyHashHex(p.address) === FLIPR_FEE_KEY)!;
+    const extra = terms.payouts.find(p => paymentKeyHashHex(p.address) === "55".repeat(28))!;
+    expect(BigInt(fixed.lovelace)).toBeGreaterThan(30_000n); expect(BigInt(extra.lovelace)).toBeGreaterThan(10_000n);
+    expect(fixed.address).not.toBe(extra.address);
+    expect(BigInt(terms.venueFeeLovelace)).toBe(BigInt(fixed.lovelace) + BigInt(extra.lovelace));
+    expect(BigInt(listing.priceLovelace)).toBeGreaterThan(2_000_000n);
+    expect(BigInt(listing.priceLovelace)).toBe(terms.payouts.reduce((n, p) => n + BigInt(p.lovelace), 0n));
+    const parameters = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
+    const extraIndex = result.tx.body.outputs.findIndex(o => Address.toBech32(o.address) === extra.address), fixedIndex = result.tx.body.outputs.findIndex(o => Address.toBech32(o.address) === fixed.address);
+    const refundIndex = result.tx.body.outputs.findIndex(o => paymentKeyHashHex(Address.toBech32(o.address)) === listing.marketOwnerKey && Assets.lovelaceOf(o.assets) === 2_000_000n);
+    expect(extraIndex).toBeGreaterThanOrEqual(0); expect(refundIndex).toBeGreaterThanOrEqual(0);
+    const bodies = [
+      new TransactionBody.TransactionBody({ ...result.tx.body, outputs: result.tx.body.outputs.map((o, i) => i === extraIndex ? new TxOut.TransactionOutput({ ...o, address: Address.fromBech32(fixed.address) }) : o) }),
+      ...[fixedIndex, extraIndex, refundIndex].map(index => new TransactionBody.TransactionBody({ ...result.tx.body, fee: result.tx.body.fee + 1n, outputs: result.tx.body.outputs.map((o, i) => i === index ? new TxOut.TransactionOutput({ ...o, assets: Assets.merge(o.assets, Assets.fromLovelace(-1n)) }) : o) })),
+    ];
+    for (const body of bodies) {
+      const tx = withDatumWitnesses(new Transaction.Transaction({ ...result.tx, body }), [authenticateDatum(result.env.raw, result.env.source.datumHash!)], parameters);
+      await expect(harness.run(result.env.fixture(result.prepared, { cbor: serializeDatumTransaction(tx), hash: TransactionHash.toHex(TransactionBody.toHash(body)) }), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+    }
+    const fixture = result.env.fixture(result.prepared, result.built);
+    await expect(harness.run({ ...fixture, rows: fixture.rows.map(row => row.txHash === result.env.source.txHash && row.index === result.env.source.index ? { ...row, assets: [{ unit: row.assets[0]!.unit, quantity: "2" }] } : row) }, "TestBrowserProducedTransactionFixture")).rejects.toThrow();
   }, 180_000);
 });

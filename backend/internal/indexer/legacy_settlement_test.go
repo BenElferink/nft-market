@@ -71,6 +71,22 @@ func legacySettlementRebind(t *testing.T, input cardano.UTxO, datum any) cardano
 // in cardano/legacy_purchase_test.go and does not imply a submitted transaction.
 func legacySettlementContext(t *testing.T, profile, kind string, receipt bool) (*Engine, provider.Match, []provider.Match, string) {
 	t.Helper()
+	if profile == "flipr-v1" || profile == "flipr-v2" {
+		e, source, outputs, _ := fliprSettlementContext(t, profile)
+		unit := source.UTxO().Assets[0].Unit
+		if receipt {
+			authorization, err := cardano.NewLegacyFeeReceipt(strings.Repeat("55", 28), source.UTxO().Ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range outputs {
+				if outputs[i].UTxO().Quantity(unit).Sign() > 0 {
+					outputs[i].Value.Assets[authorization.Unit] = "1"
+				}
+			}
+		}
+		return e, source, outputs, unit
+	}
 	witness := legacySettlementOriginal(t, profile)
 	input := witness.Source
 	buyer, _ := cardano.FromKeys(strings.Repeat("22", 28), strings.Repeat("77", 28), "mainnet")
@@ -171,7 +187,7 @@ func legacySettlementContext(t *testing.T, profile, kind string, receipt bool) (
 		produced = append(produced, legacySettlementMatch(output))
 	}
 	venue := "jpg-v2"
-	if profile == "genesis-v3" {
+	if profile == "genesis-v2" || profile == "genesis-v3" {
 		venue = "genesishouse"
 	}
 	e := legacyJPGEngine()
@@ -180,7 +196,7 @@ func legacySettlementContext(t *testing.T, profile, kind string, receipt bool) (
 }
 
 func TestLegacyQualifiedSyntheticSettlementsAndReceiptTolerance(t *testing.T) {
-	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
+	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
 		for _, receipt := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/%s/receipt=%t", form.profile, form.kind, receipt), func(t *testing.T) {
 				e, source, outputs, unit := legacySettlementContext(t, form.profile, form.kind, receipt)
@@ -231,9 +247,12 @@ func TestLegacyGenesisOriginalCancellationIsNotSyntheticBuyEvidence(t *testing.T
 }
 
 func TestLegacyQualifiedSettlementNegativeBoundaries(t *testing.T) {
-	forms := []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}}
+	forms := []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}}
 	for _, form := range forms {
 		for _, scenario := range []string{"cancel", "redeemer-fields", "bad-datum-hash", "inline-source", "wrong-deployment", "missing-redeemer", "unconfirmed", "missing-nft", "wrong-target", "owner-transfer", "underpaid-venue", "underpaid-royalty", "underpaid-seller", "wrong-output-transaction", "duplicate-output", "duplicate-nft"} {
+			if form.profile == "genesis-v2" && scenario == "underpaid-royalty" {
+				continue // This exact ABI has no royalty obligation.
+			}
 			t.Run(form.profile+"/"+form.kind+"/"+scenario, func(t *testing.T) {
 				e, source, outputs, unit := legacySettlementContext(t, form.profile, form.kind, false)
 				order, err := cardano.DecodeForeignOrder(source.UTxO(), "mainnet")
@@ -455,6 +474,9 @@ func legacySettlementHistory(t *testing.T, e *Engine, profile, kind string) (pro
 	consume := historyRawTx(source.Spent.TxHash, []any{store.Document{"transaction": store.Document{"id": source.TxHash}, "index": int64(source.Index)}}, produced, mint)
 	consume["redeemers"] = []any{historyBatchRedeemer(0, source.Spent.Redeemer)}
 	consume["requiredExtraSignatories"] = []any{strings.Repeat("22", 28)}
+	if profile == "flipr-v1" || profile == "flipr-v2" {
+		consume["requiredExtraSignatories"] = []any{strings.Repeat("66", 28)}
+	}
 	persistHistoryFixture(t, e, Block{Slot: 200, Hash: strings.Repeat("e", 64), Transactions: []store.Document{consume}})
 	rows, err := e.historyMatches(context.Background(), source.Address, url.Values{"spent": {""}})
 	if err != nil || len(rows) != 1 || rows[0].DatumHash != source.DatumHash {
@@ -477,7 +499,7 @@ func legacySettlementHistory(t *testing.T, e *Engine, profile, kind string) (pro
 }
 
 func TestLegacyQualifiedSyntheticHistoryIdempotentSQLAndAPI(t *testing.T) {
-	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v3", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
+	for _, form := range []struct{ profile, kind string }{{"jpg-legacy-buysell", "ask"}, {"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"flipr-v1", "ask"}, {"flipr-v2", "ask"}, {"jpg-legacy-offers", "ask"}, {"jpg-legacy-offers", "asset"}, {"jpg-legacy-offers", "collection"}} {
 		t.Run(form.profile+"/"+form.kind, func(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()
@@ -522,7 +544,7 @@ func TestLegacyQualifiedSyntheticHistoryIdempotentSQLAndAPI(t *testing.T) {
 }
 
 func TestLegacyQualifiedSyntheticProjectionRollback(t *testing.T) {
-	for _, form := range []struct{ profile, kind string }{{"genesis-v3", "ask"}, {"jpg-legacy-offers", "asset"}} {
+	for _, form := range []struct{ profile, kind string }{{"genesis-v2", "ask"}, {"genesis-v3", "ask"}, {"flipr-v1", "ask"}, {"flipr-v2", "ask"}, {"jpg-legacy-offers", "asset"}} {
 		t.Run(form.profile, func(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()

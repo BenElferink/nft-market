@@ -54,7 +54,7 @@ collector is excluded from the order book.
 | cnft-v3-escrow | `8ea445f8c91b71a539d276d4fa6002ca2df1d9edac3ceff987d8c7b4` | PlutusV1 / market | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | cnft-v3-exchanger | `438a0728b3fa87565f2afd0d97e3eba82471d98da138cdffb5fe9121` | PlutusV1 / configuration | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | genesis-v1 | `cb40e79f9719a8cccfecce30f77461f456b492e5307231e66157c925` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
-| genesis-v2 | `fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| [genesis-v2](https://github.com/Canonical-LLC/Genesis-Auction-House/tree/430a413c8b8d5158051d136cc6b543f4818e757b) | `fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | [genesis-v3](https://github.com/Canonical-LLC/Genesis-Auction-House/tree/36af5fd29fd3c714104e0fa13735924fbd0780cb) | `85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | genesis-v4 | `ddfe3afc2489187680a006800475d7781341793ab1432bf7fefb37bf` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | [tokenriot-market](https://github.com/TokenRiot/token-riot-contracts/tree/9b10c035bd9f672d8a171c3a15b66aecdb6cea84) | `387756888f0016dbcdf5a1d77816aca87e666002075cf2221a612cbf` | PlutusV2 / market | [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
@@ -107,7 +107,7 @@ collector is excluded from the order book.
   with all source ADA. Owner `C0[]` recovery returns the entire original Value to
   the datum's full owner address. Active locks, coupled offers and atomic
   migration stay disabled. Finite ledger validity is checked against lock bounds.
-- **Legacy V1 recovery:** JPG BuySell/Offers V1, Genesis v3, CNFT v2/DirectSale,
+- **Legacy V1 recovery:** JPG BuySell/Offers V1, Genesis v2/v3, CNFT v2/DirectSale,
   and Flipr v1/v2 use their own strict datums and owner cancel branches. Only
   understood single-NFT asks and existing JPG offers are eligible. Recovery is
   service-free, requires one owner signer and one script input, and excludes
@@ -115,7 +115,7 @@ collector is excluded from the order book.
   ordinary owner payment input. Complete source ADA/assets return to the owner;
   wallet inputs fund network fees or minimum-ADA increases. Original tag-102
   constructors and proven bignum-zero encodings survive witness assembly.
-- **Legacy V1 purchases/fills:** JPG BuySell, JPG Offers ADA asks and Genesis v3
+- **Legacy V1 purchases/fills:** JPG BuySell, JPG Offers ADA asks and Genesis v2/v3
   single-NFT asks support buys with their exact `C0[]` / Offers `C1[]` branches.
   Existing exact/collection JPG Offers support service-free `C1[]` fills.
   Full payout addresses, deployed integer rounding and minimum fees/royalties
@@ -123,6 +123,19 @@ collector is excluded from the order book.
   Source escrow is returned separately, and Go requires delivery of the source
   NFT even where the old validator does not. One source and one operation body
   signer are permitted, with no other datum-bearing funding inputs.
+- **Flipr V1/V2 purchases:** the pinned V1-language programs use
+  `C0[]`, with royalty units per thousand and a 20-per-thousand venue share.
+  V1 payout inequalities require rational ceilings; V2 uses integer floors and
+  splits the venue share between its fixed key and datum fields eight/nine.
+  The ADA-only purchase subset bounds royalties at 980 and the extra fee at 20;
+  broader recovery decoding remains separate. Neither program sets a one-ADA
+  payout floor. Current compact-output minima are applied to every distinct
+  recipient before review, and the reviewed funding total includes those top-ups.
+  Construction and Go independently require the exact source NFT, one buyer,
+  NFT/receipt delivery and the separate complete source-ADA refund. V1 does not
+  check its source NFT itself; V2 does not enforce buyer signature or delivery.
+  Catalog approval applies only to this strict subset. Token prices and
+  unverified offer forms remain unavailable.
 
 The enabled action catalog includes JPG V2 buy/unlist/migrate/accept/cancel,
 JPG V3 buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, JOB Offer
@@ -137,6 +150,41 @@ closed. Larger V2 batches remain disabled.
 An approved profile action remains conditional on strict decoding, authenticated
 datum availability, ownership, exact value and composition. Empty native asset
 names are valid bytestrings, distinct from missing/malformed fields.
+
+Hash-datum witnesses retain their authenticated original CBOR slices through
+integrity hashing, final evaluation and CIP-30 key-witness assembly. Supported
+forms include nonpreferred one-, two- and four-byte length headers, bounded
+chunked bytes, wide scalar integers, bignums and both constructor encodings;
+the SDK still decodes the semantic Plutus data. The wire reader bounds bytes,
+nesting and node count before parsing. Non-Plutus values, duplicate semantic
+map keys and malformed chunks fail closed. Wallet assembly replaces only key
+witnesses and retains the original body, scripts, datums, redeemers and
+auxiliary data. Eight-byte **container or bytestring length headers** remain
+disabled because the SDK semantic decoder does not support them; eight-byte
+scalar integers are distinct and supported. NFT-171 retains that remaining gap.
+
+Genesis v2 supports strict ADA buys, full owner recovery and separate Aggro
+relisting. Its exact published program uses six fields: policy, asset
+name, price, seller payment key, inverse fee denominator and fee payment key.
+Buy is `C0[]`; owner cancellation is `C1[]`. Fees are
+`max(1 ADA, floor(price * 10 / denominator))`; seller proceeds are at least
+`max(1 ADA, price - fee)`. A shared seller/fee recipient must receive at least
+`max(2 ADA, price, fee)`. There are no royalty fields or native offer branch.
+The adapter rejects trailing fields even though the deployed decoder ignores
+them. Cancellation checks authority only in the program, so independent
+validation still requires the entire source value back to its owner. Purchases
+retain the existing private quote/native receipt boundary and one buyer body
+signer; recovery precedes a separately reviewed Aggro listing. Genesis v1/v4
+remain unsupported.
+
+CNFT DirectSale purchases remain disabled. Its Exchanger outputs and Activity
+mint must match the exact datum and applied policy program. The upstream
+Activity policy `9902279d9e834859a5fca5b9a334d070aa1ae686be2f49407aae5ea9`
+admits the DirectSale deployment; the observed applied variant
+`525da7e55559e091dd6ed93c115c4b7d53c6416bc7de07af9587daee` admits different
+spending hashes. Matching unparameterized source is insufficient to approve
+that variant. NFT-164 owns final-body mint/exchange, expiry/boost and independent
+settlement proof for each supported pair.
 
 ## Atomic composition and explicit separate reviews
 
@@ -260,12 +308,12 @@ additional. JOB's fee row explicitly includes required new treasury funding.
 | JOB legacy V1 | Original payout/authority and recovery proof; [NFT-162](https://linear.app/yulegent/issue/NFT-162) |
 | Token Riot active-lock exits, paired-ask offers and token prices | Observed C7 ask/C4 offer pair with exact target outrefs, original datums, full values, signers, bounded validity and current configuration; [NFT-163](https://linear.app/yulegent/issue/NFT-163) |
 | CNFT v1, Escrow/Exchanger, DirectSale buy/close/offer forms | Versioned execution and authenticated mint/exchange dependencies; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
-| Genesis House v1/v2/v4 | Version-specific deployment/ABI and execution proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
-| Flipr v1/v2 buys and token-priced forms | Exact purchase fees, royalty units and token obligations; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
+| Genesis House v1/v4 | Version-specific deployment/ABI and execution proof; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
+| Flipr token-priced and other unsupported payout/offer forms | Exact token payment and additional lifecycle obligations; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
 | Wayup operator bypass construction and multiple Wayup/bundled sources | Separate authority/composition proof; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Tokhun | Opaque datum commitments and authorization; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
 | Crashr | Mainnet deployment/use and executed lifecycle; source/audit identity alone is insufficient; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
-| CBOR forms the SDK cannot preserve exactly | Lossless witnesses and final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
+| Eight-byte datum container/bytestring length headers | SDK semantic decoding and exact final-body proof; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
 | Other mixed profile sets and listed-source offer pairs | Exact action-specific deployed-body and independent settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) and the respective venue proof owner above |
 | Listed JPG V2 offer proceeds needing minimum-ADA top-ups | Deterministic normalized seller accounting and deployed-body payout proof; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Bundles, token-priced swaps, unsupported payouts, underfunded JOB orders and their recovery | Dedicated exact-value/authority decoding and deployed recovery tests; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
@@ -277,7 +325,7 @@ complete value to its original full datum owner address. These profiles cannot c
 ## Confirmed recovery and separate Aggro listing
 
 The asset page and owned-wallet cards expose **Migrate in two steps** for NFT
-asks on JPG BuySell/Offers V1, Genesis v3, CNFT v2/DirectSale, Flipr v1/v2 and
+asks on JPG BuySell/Offers V1, Genesis v2/v3, CNFT v2/DirectSale, Flipr v1/v2 and
 unlocked Token Riot. Cards and compact feeds link to that asset flow. Staged
 descriptors without verified cancellation remain unavailable; existing offers,
 bundles, locked/coupled Token Riot orders and other unsupported forms do not gain

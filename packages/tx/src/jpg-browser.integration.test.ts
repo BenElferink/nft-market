@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, PrivateKey, ScriptDataHash, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TxOut, mainnet } from "@evolution-sdk/evolution";
+import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, PrivateKey, ScriptDataHash, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TransactionWitnessSet, TxOut, VKey, mainnet } from "@evolution-sdk/evolution";
+import { blake2b } from "@noble/hashes/blake2.js";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
 import type { PublicUTxO } from "@aggro/api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -10,13 +11,15 @@ import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness
 import { buildUnsignedTx } from "./build-tx.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
-import { hexToBytes } from "./hex.ts";
+import { bytesToHex, hexToBytes } from "./hex.ts";
 import { plutusAddress, JPG_FEE_ADDRESS } from "./jpg-market.ts";
 import { registryDatum } from "./plutus-data.ts";
 import { aggroServiceFee } from "./fees.ts";
 import { historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
 import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
 import { datumWitnessPreimages, walletWitnessFormat } from "./datum-witness.ts";
+import { readCborSlices, type CborSlice } from "./cbor-slices.ts";
+import { assembleSignedCbor } from "./witness.ts";
 
 let harness: ReturnType<typeof createForeignGoHarness>;
 // Exercise the production catalog's reviewed capabilities without overrides.
@@ -81,6 +84,47 @@ const cases = [
   ["jpg-v2-swap", "accept-offer", false, false], ["jpg-v2-swap", "accept-offer", true, false], ["jpg-v2-swap", "cancel-offer", false, false],
 ] as const;
 describe("real JPG bytecode browser → Go preparation, evaluation, and independent validation", () => {
+  // These are synthetic encoding variants of the same supported ask, rather
+  // than claims that each nonpreferred form was observed on mainnet.
+  for (const form of ["bytes-16", "bytes-32", "chunked-bytes", "array-32", "map-32", "integer-64"] as const) it(`evaluates and signs the exact ${form} datum preimage`, async () => {
+    const f = environment("jpg-v2-swap", "buy"), original = f.rawDatum;
+    const { root } = readCborSlices(original);
+    const nodes = (item: CborSlice): CborSlice[] => [item, ...item.children.flatMap(nodes)];
+    const all = nodes(root);
+    let item: CborSlice | undefined, replacement: string;
+    if (form === "bytes-16" || form === "bytes-32" || form === "chunked-bytes") {
+      item = all.find(item => item.major === 2 && item.argument === 28n);
+      if (!item) throw new Error("Missing fixture owner bytes.");
+      const payload = original.slice(item.headerEnd * 2, item.end * 2);
+      replacement = form === "bytes-16" ? "59001c" + payload : form === "bytes-32" ? "5a0000001c" + payload : "5f48" + payload.slice(0, 16) + "54" + payload.slice(16) + "ff";
+    } else if (form === "integer-64") {
+      item = all.find(item => item.major === 0 && item.argument === 2_000_000n);
+      replacement = "1b00000000001e8480";
+    } else {
+      item = all.find(item => item.major === (form === "array-32" ? 4 : 5));
+      if (!item) throw new Error("Missing fixture container.");
+      const count = item.children.length / (item.major === 5 ? 2 : 1);
+      replacement = (item.major === 4 ? "9a" : "ba") + count.toString(16).padStart(8, "0") + original.slice(item.headerEnd * 2, (item.end - (item.argument === null ? 1 : 0)) * 2);
+    }
+    if (!item) throw new Error("Missing fixture scalar.");
+    f.rawDatum = original.slice(0, item.start * 2) + replacement + original.slice(item.end * 2);
+    expect(Data.equals(Data.fromCBORHex(f.rawDatum), Data.fromCBORHex(original))).toBe(true);
+    expect(f.rawDatum).not.toBe(original);
+    f.source.datum = f.rawDatum;
+    f.source.datumHash = bytesToHex(blake2b(hexToBytes(f.rawDatum), { dkLen: 32 }));
+    const { built, tx, intent } = await buildPrepared(f);
+    const key = PrivateKey.fromHex(seed), signatures = TransactionWitnessSet.fromVKeyWitnesses([new TransactionWitnessSet.VKeyWitness({ vkey: VKey.fromPrivateKey(key), signature: PrivateKey.sign(key, TransactionHash.toBytes(TransactionBody.toHash(tx.body))) })]);
+    const signed = assembleSignedCbor(built.cbor, TransactionWitnessSet.toCBORHex(signatures));
+    expect(datumWitnessPreimages(signed.cbor)).toEqual([f.rawDatum]);
+    expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(built.cbor)));
+    await harness.run({ cbor: signed.cbor, rows: f.rows, protocol }, "TestBrowserScriptEvaluationFixture");
+    await harness.run(fixture(f.rows, intent, signed), "TestBrowserProducedTransactionFixture");
+    // Normalizing the datum without rebuilding its integrity commitment must
+    // be rejected even though the semantic Data value is unchanged.
+    const normalized = Transaction.toCBORHex(new Transaction.Transaction({ ...tx }));
+    expect(datumWitnessPreimages(normalized)).not.toEqual([f.rawDatum]);
+    await expect(harness.run({ cbor: normalized, rows: f.rows, protocol }, "TestBrowserScriptEvaluationFixture")).rejects.toThrow(/datum|script data hash/i);
+  }, 180_000);
   for (const action of ["buy", "accept-offer"] as const) it(`jpg-v2-swap ${action} preserves original recorded mainnet datum bytes`, async () => {
     const witness = deployments.profiles[0]!.historicalWitnesses.find(witness => (witness.resolvedInput.assets.length > 0) === (action === "buy"))!;
     const original = historicalJpgPreimage(witness.datum), parsed = parseJpgDatum(original.data, "jpg-v2-swap", "mainnet");

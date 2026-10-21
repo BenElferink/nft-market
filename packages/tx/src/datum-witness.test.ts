@@ -46,9 +46,28 @@ describe("original authenticated legacy constructors survive every serialization
       expect(() => authenticateDatum(canonical, witness.datumHash)).toThrow(/hash does not match/);
     }
   });
-  it("fails closed for byte-string header widths the public CBOR codec cannot preserve", () => {
-    const raw = "580100", hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
-    expect(() => authenticateDatum(raw, hash)).toThrow(/CBOR form cannot be preserved/);
+  it.each([
+    "580100", "59000100", "5a0000000100",
+    "5f58010059000101ff", "1800", "190000", "1a00000000", "1b0000000000000000",
+    "c249000100000000000000", "c24100", "c34100", "d900799fff", "d8668218009fff",
+    "bf5801001801590001015f580102ffff", "5f5840" + "aa".repeat(64) + "5801bbff",
+  ])("preserves original datum %s through integrity hashing and wallet signature assembly", raw => {
+    const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+    const tx = withDatumWitnesses(unsigned("genesis-v3"), [authenticateDatum(raw, hash)], protocol);
+    const before = serializeDatumTransaction(tx), signed = assembleSignedCbor(before, walletKeys(tx));
+    expect(datumWitnessPreimages(before)).toEqual([raw]);
+    expect(datumWitnessPreimages(signed.cbor)).toEqual([raw]);
+    expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(before)));
+    expect(assembleSignedCbor(signed.cbor, walletKeys(tx)).cbor).toBe(signed.cbor);
+    expect(() => authenticateDatum(raw === "580100" ? "4100" : "01", hash)).toThrow(/hash does not match/);
+  });
+  it.each([
+    "01ff", "6161", "f4", "d82080", "5841" + "aa".repeat(65), "5f5f40ffff",
+    "a20001180002", "a240014002", "81".repeat(66) + "00",
+    "5b000000000000000100", "9b0000000000000000", "bb0000000000000000",
+  ])("rejects malformed, ambiguous or unbounded datum %s before signing", raw => {
+    const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+    expect(() => authenticateDatum(raw, hash)).toThrow();
   });
   it("preserves redeemer values and original body bytes when adding wallet keys", () => {
     const witness = historical.witnesses.find(witness => witness.profile === "genesis-v3")!, prepared = withDatumWitnesses(unsigned(witness.profile), [authenticateDatum(witness.datumCbor, witness.datumHash)], protocol);

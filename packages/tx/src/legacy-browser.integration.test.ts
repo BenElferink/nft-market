@@ -5,6 +5,12 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import type { Listing, Offer, TxIntent, Venue } from "@aggro/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Genesis v2 candidate approval is test-local; Go receives a disposable catalog.
+vi.mock("../../../backend/registry/market-profiles.json", async original => {
+  const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
+  return { default: { ...catalog, profiles: catalog.profiles.map(profile => profile.id === "genesis-v2" ? { ...profile, actions: { ...profile.actions, unlist: true } } : profile) } };
+});
 import deployments from "../test-fixtures/legacy-deployments.json";
 import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
@@ -79,7 +85,7 @@ let harness: ReturnType<typeof createForeignGoHarness>;
 const previousRelease = approvedReleases.mainnet;
 beforeAll(() => {
   approvedReleases.mainnet = releases.mainnet as ContractRelease;
-  harness = createForeignGoHarness({});
+  harness = createForeignGoHarness({ "genesis-v2": ["unlist"] });
 });
 afterAll(() => { harness?.cleanup(); approvedReleases.mainnet = previousRelease; vi.useRealTimers(); });
 
@@ -140,8 +146,8 @@ describe("deployed Plutus V1 recovery through browser, exact evaluation and inde
     expect(result.tx.body.outputs.reduce((sum, output) => sum + Assets.getByUnit(output.assets, "ee".repeat(28) + "dead"), 0n)).toBe(17n);
   }, 180_000);
   it("cancels an existing ask in the legacy JPG Offers deployment", async () => { await build(environment("jpg-legacy-offers", true, false, false, true)); }, 180_000);
-  it("rejects changed refunds and additional context features even when owner cancellation itself is permissive", async () => {
-    const result = await build(environment("jpg-legacy-buysell", true));
+  it.each(["jpg-legacy-buysell", "genesis-v2"] as const)("rejects changed %s refunds and additional authority even when owner cancellation itself is permissive", async profile => {
+    const result = await build(environment(profile, true));
     const p = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
     const first = result.tx.body.outputs[0]!;
     const changed = new Transaction.Transaction({ ...result.tx, body: new TransactionBody.TransactionBody({ ...result.tx.body, outputs: [new TxOut.TransactionOutput({ ...first, address: Address.fromBech32(addressFromPaymentStake(activeKey, null, "mainnet")) }), ...result.tx.body.outputs.slice(1)] }) });

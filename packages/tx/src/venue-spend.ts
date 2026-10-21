@@ -138,7 +138,7 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
   const legacyProfile = legacyMarketProfileForAddress(Address.toBech32(utxo.address), network);
   if (legacyProfile) {
     if (utxo.index < 0n || utxo.index > 65535n) fail("Legacy source output index exceeds the supported bound.");
-    const settlement = (action === "buy" && ["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v3"].includes(legacyProfile)) || (action === "acceptOffer" && legacyProfile === "jpg-legacy-offers");
+    const settlement = (action === "buy" && ["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"].includes(legacyProfile)) || (action === "acceptOffer" && legacyProfile === "jpg-legacy-offers");
     if (script._tag !== "PlutusV1" || utxo.datumOption?._tag !== "DatumHash" || !datumWitness || legacyProfile !== profile.id || (!settlement && action !== "unlist" && action !== "cancelOffer")) fail("This legacy action has no verified V1 settlement adapter.");
     const datum = parseLegacyMarketDatum(data, legacyProfile);
     if (!datum) fail("The live legacy datum does not match its exact versioned ABI.");

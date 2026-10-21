@@ -166,8 +166,17 @@ deployment address alone is insufficient to select this adapter. Missing or
 inconsistent evidence produces no sale; it never authorizes guessed payments,
 provider fallbacks, history resets or synthetic production records.
 
-The Genesis v3 adapter uses its authenticated eight-field hash datum and exact
-`C0[]` purchase branch. The legacy JPG Offers adapter uses its original hash
+The Genesis v2/v3 adapters use their authenticated six/eight-field hash datums
+and exact `C0[]` purchase branch. Flipr v1/v2 also use their respective
+authenticated six/ten-field datums and `C0[]`. Flipr settlement aggregates every
+actual fee recipient, including the separate v2 datum recipient, and requires
+one confirmed NFT output at a distinct buyer payment key. The v2 validator does
+not establish a buyer signer; confirmed NFT delivery supplies recipient
+evidence without fabricating a historical signature. Flipr sale price is the
+authenticated nominal datum price, excluding payout rounding, minimum-ADA
+funding, returned escrow and arbitrary overpayment. Missing, ambiguous or
+self-directed NFT delivery cannot establish a sale.
+The legacy JPG Offers adapter uses its original hash
 datum and `C1[]`, preserves complete payout addresses/ExpectedValue maps, and
 distinguishes an ADA ask from an existing exact/collection offer. Repeated payout
 recipients are aggregated. Offer acceptance requires the matching NFT at the

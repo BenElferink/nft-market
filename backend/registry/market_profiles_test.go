@@ -42,3 +42,23 @@ func TestProfileResultsCannotMutateCompiledGate(t *testing.T) {
 		}
 	}
 }
+
+func TestQualifiedGenesisAndFliprActionsKeepCreationAndAtomicMigrationClosed(t *testing.T) {
+	for _, id := range []string{"genesis-v2", "flipr-v1", "flipr-v2"} {
+		p, ok := MarketProfileByID(id)
+		if !ok || !p.Allows("buy") || !p.Allows("unlist") || p.Migration != "staged" || p.MaxOrders != 1 {
+			t.Fatalf("qualified single-order action unavailable: %s", id)
+		}
+		for _, action := range []string{"migrate", "acceptOffer", "cancelOffer", "list", "offer", "collectionOffer"} {
+			if p.Allows(action) {
+				t.Fatalf("unproven action %s became available for %s", action, id)
+			}
+		}
+	}
+	for _, id := range []string{"genesis-v1", "genesis-v4", "cnft-v1", "cnft-v3-direct", "tokhun-v1", "crashr-market"} {
+		p, ok := MarketProfileByID(id)
+		if !ok || p.Allows("buy") {
+			t.Fatalf("unverified purchase became available: %s", id)
+		}
+	}
+}

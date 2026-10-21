@@ -14,6 +14,7 @@ import (
 )
 
 const LegacyJPGOffersHash = "a55f409501bf65805bb0dc76f6f9ae90b61e19ed870bc00256813608"
+const LegacyGenesisV2Hash = "fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e"
 const LegacyGenesisV3Hash = "85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a"
 const LegacyCNFTV2Hash = "483788748bd6129043bfc87fba9c0b5bc7e49b892efdc9dd783e3285"
 const LegacyCNFTV3Hash = "cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a"
@@ -23,6 +24,7 @@ const LegacyFliprV2Hash = "f16f90ccb2795b16c55e59898203b5126c506c729207192c9760e
 var legacyMarketHashes = map[string]string{
 	"jpg-legacy-buysell": LegacyJPGScriptHash,
 	"jpg-legacy-offers":  LegacyJPGOffersHash,
+	"genesis-v2":         LegacyGenesisV2Hash,
 	"genesis-v3":         LegacyGenesisV3Hash,
 	"cnft-v2":            LegacyCNFTV2Hash,
 	"cnft-v3-direct":     LegacyCNFTV3Hash,
@@ -31,12 +33,14 @@ var legacyMarketHashes = map[string]string{
 }
 
 type LegacySale struct {
+	// Genesis v2 has no royalty fields; RoyaltyKey is empty and the amount is zero.
 	Policy, Name, FeeKey, RoyaltyKey      string
 	Price, FeeParameter, RoyaltyParameter *big.Int
 }
 type LegacyMarketDatum struct {
 	Profile, Owner string
 	Sale           *LegacySale
+	Flipr          *FliprPurchaseDatum
 }
 type LegacyRecoveryPlan struct {
 	Datum              *LegacyMarketDatum
@@ -138,6 +142,18 @@ func ParseLegacyMarketDatum(raw any, profile, network string) (*LegacyMarketDatu
 	bad := errors.New("unsupported legacy datum form")
 	result := &LegacyMarketDatum{Profile: profile}
 	switch profile {
+	case "genesis-v2":
+		f, ok := legacyFields(v, 0, 6)
+		if !ok {
+			return nil, bad
+		}
+		result.Owner = hexField(f[3], 28)
+		name, nameOK := legacyName(f[1])
+		sale := &LegacySale{Policy: hexField(f[0], 28), Name: name, Price: legacyNumber(f[2], false), FeeParameter: legacyNumber(f[4], false), FeeKey: hexField(f[5], 28), RoyaltyParameter: new(big.Int)}
+		if result.Owner == "" || !nameOK || sale.Policy == "" || sale.Price == nil || sale.FeeParameter == nil || sale.FeeKey == "" {
+			return nil, bad
+		}
+		result.Sale = sale
 	case "flipr-v1", "flipr-v2":
 		count := 6
 		if profile == "flipr-v2" {
@@ -164,6 +180,9 @@ func ParseLegacyMarketDatum(raw any, profile, network string) (*LegacyMarketDatu
 			if !ok || (len(paymentPolicy) == 0 && paymentName != "") || hexField(f[8], 28) == "" || legacyNumber(f[9], true) == nil {
 				return nil, bad
 			}
+		}
+		if purchase, purchaseErr := ParseFliprPurchaseDatum(v, profile, network); purchaseErr == nil {
+			result = fliprMarketDatum(purchase)
 		}
 	case "jpg-legacy-buysell", "genesis-v3":
 		jpg := profile == "jpg-legacy-buysell"
@@ -304,7 +323,7 @@ func LegacyMarketRedeemer(profile, action string) (any, error) {
 		if profile == "jpg-legacy-offers" {
 			return cbor.Tag{Number: 122, Content: []any{}}, nil
 		}
-		if action != "buy" || (profile != "jpg-legacy-buysell" && profile != "genesis-v3") {
+		if action != "buy" || (profile != "jpg-legacy-buysell" && profile != "genesis-v2" && profile != "genesis-v3" && profile != "flipr-v1" && profile != "flipr-v2") {
 			return nil, errors.New("legacy buy remains unverified")
 		}
 		return cbor.Tag{Number: 121, Content: []any{}}, nil
@@ -313,11 +332,23 @@ func LegacyMarketRedeemer(profile, action string) (any, error) {
 		return nil, errors.New("unsupported legacy action")
 	}
 	index := uint64(121)
-	if profile == "jpg-legacy-buysell" || profile == "genesis-v3" || profile == "flipr-v1" || profile == "flipr-v2" {
+	if profile == "jpg-legacy-buysell" || profile == "genesis-v2" || profile == "genesis-v3" || profile == "flipr-v1" || profile == "flipr-v2" {
 		index++
 	}
 	return cbor.Tag{Number: index, Content: []any{}}, nil
 }
+
+// Historic legacy redeemers also used general constructor tag 102 for C0/C1.
+// Decode only the canonical zero-field action semantics, preserving raw bytes.
+func LegacyMarketRedeemerIndex(v any) (uint64, bool) {
+	for _, index := range []uint64{0, 1} {
+		if _, ok := legacyFields(v, index, 0); ok {
+			return index, true
+		}
+	}
+	return 0, false
+}
+
 func legacyInputValue(u UTxO) (*big.Int, []Asset, error) {
 	coins, ok := new(big.Int).SetString(u.Lovelace, 10)
 	if !ok || !Decimal.MatchString(u.Lovelace) || coins.Sign() <= 0 || !coins.IsUint64() || len(u.Assets) > 64 {
@@ -466,13 +497,23 @@ func legacyCeil(n, d *big.Int) *big.Int {
 	return new(big.Int).Quo(new(big.Int).Add(n, new(big.Int).Sub(d, big.NewInt(1))), d)
 }
 
-// Pure arithmetic for deployed-program proofs. Exactly one body required signer
-// identifies the NFT buyer. An additional vkey witness is not a body signer;
+// Pure arithmetic for deployed-program proofs. The adapter requires one body
+// buyer signer; Flipr V2 does not enforce that policy itself. An additional vkey witness is not a body signer;
 // callers must enforce the separate fee-authorization witness policy themselves.
 // A seller who is also a fee/royalty recipient receives that share as seller
 // proceeds, rather than charging it twice as an additional payout.
 func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
-	if datum == nil || datum.Sale == nil || (datum.Profile != "jpg-legacy-buysell" && datum.Profile != "genesis-v3") {
+	if datum != nil && (datum.Profile == "flipr-v1" || datum.Profile == "flipr-v2") {
+		if datum.Flipr == nil || datum.Profile != datum.Flipr.Profile || datum.Owner != datum.Flipr.Owner {
+			return nil, errors.New("unsupported Flipr ADA purchase datum")
+		}
+		plan, err := PlanFliprBuy(datum.Flipr, u)
+		if err != nil {
+			return nil, err
+		}
+		return plan.LegacyBuyPlan, nil
+	}
+	if datum == nil || datum.Sale == nil || (datum.Profile != "jpg-legacy-buysell" && datum.Profile != "genesis-v2" && datum.Profile != "genesis-v3") {
 		return nil, errors.New("legacy ADA buy remains unverified")
 	}
 	sale := datum.Sale
@@ -484,11 +525,15 @@ func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 		return nil, errors.New("legacy buy requires exactly its datum NFT")
 	}
 	validKey := func(key string) bool { return Policy.MatchString(key) && key == strings.ToLower(key) }
-	if !validKey(datum.Owner) || !validKey(sale.FeeKey) || !validKey(sale.RoyaltyKey) || !validKey(sale.Policy) ||
+	genesisV2 := datum.Profile == "genesis-v2"
+	if !validKey(datum.Owner) || !validKey(sale.FeeKey) || (!genesisV2 && !validKey(sale.RoyaltyKey)) || !validKey(sale.Policy) ||
 		sale.Price == nil || sale.Price.Sign() <= 0 || !sale.Price.IsUint64() ||
 		sale.FeeParameter == nil || sale.FeeParameter.Sign() <= 0 || !sale.FeeParameter.IsUint64() ||
 		sale.RoyaltyParameter == nil || sale.RoyaltyParameter.Sign() < 0 || !sale.RoyaltyParameter.IsUint64() {
 		return nil, errors.New("invalid legacy buy parameters")
+	}
+	if genesisV2 && (sale.RoyaltyKey != "" || sale.RoyaltyParameter.Sign() != 0) {
+		return nil, errors.New("Genesis v2 has no royalty fields")
 	}
 	if datum.Profile == "jpg-legacy-buysell" && (sale.FeeKey != LegacyJPGMarketplaceKey || sale.FeeParameter.Cmp(big.NewInt(20)) != 0 || sale.RoyaltyParameter.Cmp(big.NewInt(1000)) > 0) {
 		return nil, errors.New("invalid legacy buy parameters")
@@ -516,6 +561,9 @@ func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 			minimum.Sub(minimum, royalty)
 		}
 		minimum = legacyMax(big.NewInt(1_000_000), minimum)
+		if genesisV2 && datum.Owner == sale.FeeKey {
+			minimum = legacyMax(big.NewInt(2_000_000), minimum)
+		}
 	}
 	// Preserve all validator thresholds before removing shares already paid to
 	// the seller. This also handles unusual inverse parameters without underpaying.

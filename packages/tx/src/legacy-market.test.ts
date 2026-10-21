@@ -35,14 +35,15 @@ describe("versioned legacy deployment and raw datum evidence", () => {
     expect(legacyMarketProfileForAddress(scriptAddressFromHash(ScriptHash.fromHex(key("ab")), "mainnet"), "mainnet")).toBeNull();
     expect(legacyMarketProfileForAddress(historical.witnesses[0]!.source.address, "preprod")).toBeNull();
     expect(() => legacyMarketRedeemer("cnft-v3-direct", "buy")).toThrow(/unverified/);
-    expect(() => legacyMarketRedeemer("flipr-v2", "buy")).toThrow(/unverified/);
+    expect(legacyMarketRedeemer("flipr-v2", "buy").index).toBe(0n);
+    expect(() => legacyMarketRedeemer("flipr-v2", "accept")).toThrow(/unverified/);
     expect(() => legacyMarketRedeemer("cnft-v2", "close" as "cancel")).toThrow(/Unsupported/);
   });
   it.each(historical.witnesses)("rejects wrong constructors, arity and owner bytes for $profile", w => {
     const data = Data.fromCBORHex(w.datumCbor) as Data.Constr, profile = w.profile as LegacyMarketProfile;
     expect(parseLegacyMarketDatum(c(1, [...data.fields]), profile)).toBeNull();
     expect(parseLegacyMarketDatum(c(0, [...data.fields, 0n]), profile)).toBeNull();
-    const bad = [...data.fields], ownerIndex = profile === "genesis-v3" ? 3 : 0;
+    const bad = [...data.fields], ownerIndex = profile.startsWith("genesis-") ? 3 : 0;
     bad[ownerIndex] = new Uint8Array(27);
     expect(parseLegacyMarketDatum(c(0, bad), profile)).toBeNull();
   });
@@ -70,7 +71,7 @@ describe("legacy owner recovery retains the complete source value", () => {
     expect(plan.inputLovelace).toBe(input.inputLovelace);
     expect(plan.inputAssets).toEqual(input.inputAssets);
     expect(plan).toMatchObject({ requiresSingleSigner: true, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true, migration: "two-step", requiresOwnerInput: w.profile === "cnft-v2" });
-    expect(plan.redeemer.index).toBe(["jpg-legacy-buysell", "genesis-v3", "flipr-v1", "flipr-v2"].includes(w.profile) ? 1n : 0n);
+    expect(plan.redeemer.index).toBe(["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"].includes(w.profile) ? 1n : 0n);
   });
   it("preserves extra assets, quantities and empty names during recovery", () => {
     const input = historicalInput(historical.witnesses.find(w => w.profile === "jpg-legacy-buysell")!);

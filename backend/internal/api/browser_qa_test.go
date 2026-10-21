@@ -261,8 +261,10 @@ func privateVenueBrowserListings(t *testing.T, policy string) []store.Document {
 		{"Wayup wrong owner", "wayup-ask", stakeSeller, strings.Repeat("44", 28)},
 		{"Token Riot payment owner", "tokenriot-market", tokenRiotSeller, strings.Repeat("11", 28)},
 		{"JPG legacy owner recovery", "jpg-legacy-buysell", owner, strings.Repeat("11", 28)},
+		{"Genesis v2 owner recovery", "genesis-v2", owner, strings.Repeat("11", 28)},
 		{"Genesis v3 owner recovery", "genesis-v3", owner, strings.Repeat("11", 28)},
 		{"Flipr owner recovery", "flipr-v1", owner, strings.Repeat("11", 28)},
+		{"Flipr v2 owner recovery", "flipr-v2", owner, strings.Repeat("11", 28)},
 	} {
 		profile, ok := registry.MarketProfileByID(fixture.profile)
 		if !ok {

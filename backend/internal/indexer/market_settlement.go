@@ -36,6 +36,12 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 	}
 	branch, fields, ok := cardano.Constr(data)
 	if !ok {
+		if _, err := cardano.LegacyMarketProfileForAddress(m.Address, e.Provider.Config.Public.Network); err == nil {
+			branch, ok = cardano.LegacyMarketRedeemerIndex(data)
+			fields = nil
+		}
+	}
+	if !ok {
 		return none, nil
 	}
 	u := m.UTxO()
@@ -244,7 +250,9 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 	}
 	if order.Legacy != nil {
 		switch order.Legacy.Profile {
-		case "jpg-legacy-buysell", "genesis-v3":
+		case "flipr-v1", "flipr-v2":
+			return e.fliprAskSaleEvidence(input, branch, len(fields), outputMap)
+		case "jpg-legacy-buysell", "genesis-v2", "genesis-v3":
 			return e.legacyAskSaleEvidence(input, branch, len(fields), outputMap)
 		case "jpg-legacy-offers":
 			return e.legacyJPGExpectedSaleEvidence(input, branch, len(fields), outputMap, legacyActor)

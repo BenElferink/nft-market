@@ -165,7 +165,7 @@ func TestLegacyPurchaseOriginalPreimagesAndNativeReceiptTolerance(t *testing.T) 
 	buyer := strings.Repeat("22", 28)
 	buyerAddress, _ := FromKeys(buyer, strings.Repeat("77", 28), "mainnet")
 	for _, witness := range legacyWitnesses(t) {
-		if witness.Profile != "jpg-legacy-buysell" && witness.Profile != "genesis-v3" {
+		if witness.Profile != "jpg-legacy-buysell" && witness.Profile != "genesis-v2" && witness.Profile != "genesis-v3" {
 			continue
 		}
 		t.Run(witness.Profile, func(t *testing.T) {

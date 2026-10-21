@@ -78,7 +78,7 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 		return errors.New("legacy signing requires its authenticated V1 order")
 	}
 	if b.Action == "buy" {
-		if p.ID != "jpg-legacy-buysell" && p.ID != "genesis-v3" && p.ID != "jpg-legacy-offers" {
+		if p.ID != "jpg-legacy-buysell" && p.ID != "genesis-v2" && p.ID != "genesis-v3" && p.ID != "jpg-legacy-offers" && p.ID != "flipr-v1" && p.ID != "flipr-v2" {
 			return errors.New("unverified legacy purchase")
 		}
 		if order.Kind != "ask" || c.s.Release.ServiceFeeVersion != "holder-v1" || c.s.Loyalty == nil {

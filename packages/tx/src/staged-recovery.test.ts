@@ -2,7 +2,13 @@ import type { PublicUTxO } from "@aggro/api";
 import { marketProfileById, type Listing, type Venue } from "@aggro/types";
 import { Address, Assets, CBOR, Data, DatumHash, InlineDatum, KeyHash, Mint, PlutusV1, PlutusV2, PrivateKey, Redeemer, Redeemers, Script, ScriptHash, ScriptRef, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet, TxOut } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Candidate capability exists only in this isolated test module.
+vi.mock("../../../backend/registry/market-profiles.json", async original => {
+  const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
+  return { default: { ...catalog, profiles: catalog.profiles.map(profile => profile.id === "genesis-v2" ? { ...profile, actions: { ...profile.actions, unlist: true } } : profile) } };
+});
 import legacyDeployments from "../test-fixtures/legacy-deployments.json";
 import tokenRiot from "../test-fixtures/tokenriot-mainnet.json";
 import { bytesToHex, hexToBytes } from "./hex.ts";
@@ -23,7 +29,7 @@ function fixture(profileId = "jpg-legacy-buysell") {
   const script = profileId === "tokenriot-market" ? new PlutusV2.PlutusV2({ bytes: hexToBytes(tokenRiot.programs.market.cbor) }) : new PlutusV1.PlutusV1({ bytes: hexToBytes(legacyDeployments.profiles.find(item => item.id === profileId)!.cbor) });
   const output = new TxOut.TransactionOutput({ address: Address.fromBech32(address), assets: Assets.merge(Assets.fromHexStrings(unit.slice(0, 56), unit.slice(56), 1n, 3_000_000n), Assets.fromHexStrings(ancillary, "", 7n, 0n)) });
   const inputs = [new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex("11".repeat(32)), index: 0n }), new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(source.txHash), index: BigInt(source.index) })];
-  const tx = new Transaction.Transaction({ body: new TransactionBody.TransactionBody({ inputs, outputs: [new TxOut.TransactionOutput({ address: Address.fromBech32(otherAddress), assets: Assets.fromLovelace(9_000_000n) }), output], fee: 500_000n, ttl: 10_000n, requiredSigners: [KeyHash.fromHex(key)] }), witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...(script._tag === "PlutusV1" ? { plutusV1Scripts: [script] } : { plutusV2Scripts: [script] }), redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ tag: "spend", index: 1n, data: new Data.Constr({ index: ["jpg-legacy-buysell", "genesis-v3", "flipr-v1", "flipr-v2"].includes(profileId) ? 1n : 0n, fields: [] }), exUnits: new Redeemer.ExUnits({ mem: 1000n, steps: 10000n }) })]) }), isValid: true, auxiliaryData: null });
+  const tx = new Transaction.Transaction({ body: new TransactionBody.TransactionBody({ inputs, outputs: [new TxOut.TransactionOutput({ address: Address.fromBech32(otherAddress), assets: Assets.fromLovelace(9_000_000n) }), output], fee: 500_000n, ttl: 10_000n, requiredSigners: [KeyHash.fromHex(key)] }), witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...(script._tag === "PlutusV1" ? { plutusV1Scripts: [script] } : { plutusV2Scripts: [script] }), redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ tag: "spend", index: 1n, data: new Data.Constr({ index: ["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"].includes(profileId) ? 1n : 0n, fields: [] }), exUnits: new Redeemer.ExUnits({ mem: 1000n, steps: 10000n }) })]) }), isValid: true, auxiliaryData: null });
   function derive(changed = tx, listingOverride = listing, selectedWallet = wallet) { const cbor = Transaction.toCBORHex(changed); return deriveStagedRecoveryProof({ cbor, hash: bytesToHex(blake2b(Transaction.extractBodyBytes(hexToBytes(cbor)), { dkLen: 32 })), listing: listingOverride, network: "mainnet", wallet: selectedWallet }); }
   return { tx, listing, output, derive };
 }
