@@ -32,6 +32,7 @@ type ForeignPayout struct {
 	Expected ExpectedValue
 }
 type ForeignOrder struct {
+	JPGValueAsk                       *JPGValueAsk
 	FliprNative                       *FliprNativeDatum
 	RecoveryOnly                      bool
 	RecoveryAddress                   string
@@ -448,6 +449,9 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 		order, err = parseJPGV3(u, network)
 	case "jpg-v2-swap":
 		order, err = parseJPGV2(u, network)
+		if err != nil {
+			order, err = ForeignJPGValueAsk(u, network)
+		}
 	case "jab-v1":
 		order, err = ParseJabLegacyOrder(u, network)
 	case "jab-v2-ib":
@@ -482,6 +486,9 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 }
 
 func (o *ForeignOrder) Terms() store.Document {
+	if o.JPGValueAsk != nil {
+		return JPGValueAskTerms(o.JPGValueAsk)
+	}
 	if o.FliprNative != nil {
 		return FliprNativeOrderTerms(o)
 	}

@@ -5,8 +5,9 @@ import { ListingActions } from "./listing-actions";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
 import { CartProvider } from "@/lib/cart";
+import { ListingNativeConsideration } from "./native-assets";
 
-vi.mock("./tx-confirm-drawer", () => ({ TxConfirmDrawer: ({ open, intent }: { open: boolean; intent: TxIntent | null }) => open ? <output data-testid="reviewed-token">{intent?.build?.action === "buy" ? intent.build.selectedPaymentUnit ?? "" : ""}</output> : null }));
+vi.mock("./tx-confirm-drawer", () => ({ TxConfirmDrawer: ({ open, intent }: { open: boolean; intent: TxIntent | null }) => open ? <output data-testid="reviewed-token" data-listings={intent?.build?.action === "buy" ? JSON.stringify(intent.build.listings) : undefined}>{intent?.build?.action === "buy" ? intent.build.selectedPaymentUnit ?? "" : ""}</output> : null }));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 const policy = "ab".repeat(28);
@@ -22,6 +23,28 @@ function view(heldUnits: readonly string[], address: string | null = SERVICE_ADD
 }
 
 describe("explicit native payment selection", () => {
+  it.each(["0", "12000000"])("preserves an exact JPG raw native price with %s lovelace through purchase review", priceLovelace => {
+    vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
+    const jpg: Listing = {
+      ...listing, id: "jpg-native-ask", venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2"],
+      priceLovelace, nativePrice: priceLovelace === "0" ? { policyId: policy, assetName: "", quantity: "18446744073709551615", anyToken: false } : undefined,
+      priceAssets: [{ unit: policy, quantity: "18446744073709551615" }],
+    };
+    const intent: TxIntent = { ...buy, venue: "jpg-v2", build: { action: "buy", listings: [jpg] } };
+    render(<ToastProvider><CartProvider><MockWalletSession address={SERVICE_ADDRESS} chain="cardano" networkId={1} heldUnits={[policy]}>
+      <ListingNativeConsideration listing={jpg} /><ListingActions listing={jpg} buy={intent} />
+    </MockWalletSession></CartProvider></ToastProvider>);
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByText(/18446744073709551615/)).toBeInTheDocument();
+    expect(screen.getByText(/Asset name \(hex\): \(empty\)/)).toBeInTheDocument();
+    if (priceLovelace === "0") expect(screen.queryByText(/ADA consideration/)).not.toBeInTheDocument();
+    else expect(screen.getByText("₳12 ADA consideration")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /add to cart/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    expect(JSON.parse(screen.getByTestId("reviewed-token").getAttribute("data-listings")!)).toEqual([jpg]);
+  });
+
   it("requires an explicit choice, supports empty asset names, and passes only that exact unit to review", () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
     render(view([policy + "4142", "ef".repeat(28) + "41", policy]));

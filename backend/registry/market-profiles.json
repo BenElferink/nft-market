@@ -25,7 +25,7 @@
           "df26a8ba63090b9e242be9335a9a08a329112c8af7c4c5f7b2422b81e3e20fd4"
         ],
         "ticket": "NFT-160",
-        "reason": "Pinned mainnet V2 Swap bytecode; strict single-NFT asks and existing asset/collection offers pass browser build, recorded raw-datum authentication, exact final-body execution, independent Go integrity/settlement validation and signature merge. At most two orders; unsupported datum/value forms remain rejected."
+        "reason": "Pinned mainnet V2 Swap bytecode; single-NFT ADA and exact named native/mixed-price asks, plus existing asset/collection offers, pass browser build, raw-datum authentication, exact deployed-body execution, independent Go validation and settlement. Native purchases preserve full source ADA refunds and separate current output minimums. At most two orders; wildcard prices, pointer payouts and source baskets require their separate adapters."
       },
       "maxOrders": 2
     },

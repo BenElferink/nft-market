@@ -128,6 +128,9 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 // Full live plans bind the receipt to the buyer's NFT output. No new source
 // value or service payment is hidden in the protocol token.
 func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol) (*foreignPlan, error) {
+	if order.JPGValueAsk != nil {
+		return planForeignJPGValueAsk(s, u, order, action, wallet, p)
+	}
 	if isFliprNativeOrder(order) {
 		return planForeignFliprNativeForService(s, u, order, action, wallet, p)
 	}

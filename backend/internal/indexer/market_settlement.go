@@ -86,6 +86,9 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 			if decodeErr != nil {
 				return none, nil
 			}
+			if order.JPGValueAsk != nil {
+				return e.jpgValueAskHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+			}
 			if proof, handled, proofErr := e.jpgV2PairedEvidence(ctx, m, order, outputs); proofErr != nil || handled {
 				return proof, proofErr
 			}

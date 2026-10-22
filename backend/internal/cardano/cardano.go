@@ -569,6 +569,12 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		}
 		unit := order.Policy + order.Name
 		listing := store.Document{"id": venue + ":" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": order.Policy, "assetName": order.Name, "unit": unit, "quantity": u.Quantity(unit).String()}, "name": DisplayName(order.Name, unit[len(unit)-16:]), "image": "", "priceLovelace": order.Price.String(), "seller": order.Seller, "collectionPolicyId": order.Policy, "marketOwnerKey": order.Owner, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+		if order.JPGValueAsk != nil {
+			listing["priceAssets"] = order.JPGValueAsk.PriceAssets
+			if order.JPGValueAsk.NativePrice != nil {
+				listing["nativePrice"] = order.JPGValueAsk.NativePrice
+			}
+		}
 		if order.RecoveryOnly {
 			listing["recoveryOnly"] = true
 		}

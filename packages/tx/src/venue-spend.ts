@@ -1,3 +1,4 @@
+import { parseJpgValueAsk, jpgValueSourceFromUtxo, jpgValueAskDatum } from "./jpg-value-ask.ts";
 import { Address, Assets, Bytes, Data, DatumHash, PlutusV1, PlutusV2, PlutusV3, ScriptHash, TransactionHash, TransactionInput, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type MarketAction, type MarketProfile } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
@@ -166,7 +167,10 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
       result.legacyAsk = { unit: assets[0]!.unit, price };
     }
   } else if (profile.abi === "jpg-v2-swap" || profile.abi === "jpg-v3-ask") {
-    const datum = parseJpgDatum(data, profile.abi, network);
+    let datum = parseJpgDatum(data, profile.abi, network);
+    if (!datum && action === "unlist" && profile.id === "jpg-v2-swap") {
+      datum = jpgValueAskDatum(parseJpgValueAsk(jpgValueSourceFromUtxo(utxo,datumWitness)));
+    }
     if (!datum) fail("The live JPG datum does not match its pinned ABI.");
     const jpg = classifyJpgOrder(datum, utxo.assets);
     if (!jpg && action !== "unlist") fail("This JPG output is a bundle, token swap, or ambiguous order; its actions remain disabled.");

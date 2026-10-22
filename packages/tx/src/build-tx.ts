@@ -1,3 +1,4 @@
+import { isJpgValueAskBuild, buildJpgValueAskOperation } from "./jpg-value-ask-browser-flow.ts";
 import {
   Address,
   Assets,
@@ -1608,6 +1609,7 @@ export async function buildUnsignedTx(opts: {
   const available = await loadWalletUtxos(opts.client, opts.wallet);
   try {
     if (isTokenRiotBuild(spec)) return await buildTokenRiotOperation({ ...opts, available, finish: finishTransaction });
+    if (isJpgValueAskBuild(spec)) return await buildJpgValueAskOperation({ ...opts, available, finish: finishTransaction });
     if (isFliprNativeBuild(spec)) return await buildFliprNativeOperation({ ...opts, available, finish: finishTransaction });
     if (isJabLegacyBuild(spec)) return await buildJabLegacyOperation({ ...opts, available, finish: finishTransaction });
     if (isCnftBuild(spec)) return await buildCnftOperation({ ...opts, available, finish: finishTransaction });

@@ -80,6 +80,16 @@ collector is excluded from the order book.
   self-funded seller minimum separately; it adds no proceeds, price or volume.
   Historical recognition requires that exact marker, original source refund and
   fixed obligations; ordinary wallet change cannot substitute for proceeds.
+  A single-NFT source can also request exact named native units, or native
+  units together with ADA. The browser and private validator retain raw
+  quantities through uint64 maximum and exact empty asset names. Ordered
+  recipient obligations, the complete owner-bound source ADA refund and NFT
+  delivery are checked separately. Current output minimum funding adds no
+  economic price or volume. These purchases use the ordinary V2 service tag
+  and private fee authority, without a V1 fee receipt. Canonical settlement
+  recognizes that two-signer, single-source purchase separately from a paired
+  offer fill. Policy wildcard prices, pointer-address payouts and multi-asset
+  source trades require their respective order adapters.
 - **JPG V3 Ask:** ordered ADA payouts and owner, Buy `C0[outputOffset]`, Cancel
   `C1[]`. The exact fee collector receives a BLAKE2b-256 serialized-OutRef datum
   tag; no-datum payouts follow consecutively.
@@ -392,6 +402,7 @@ live preparation and wallet signatures still prove the controlling payment key.
 | Eight-byte datum container/bytestring length headers | Bounded semantic decoding and original-wire preservation run through authentication, browser balancing, deployed-program evaluation and private final-body validation; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
 | Other mixed profile sets and listed-source offer pairs | Exact action-specific deployed-body and independent settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) and the respective venue proof owner above |
 | Listed JPG V2 offer proceeds needing minimum-ADA top-ups | A versioned source-bound 2 ADA seller output preserves raw economic credit, separate self-funding disclosure and exact source refund. Browser, private final-body and canonical SQL replay/rollback checks cover this form; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| JPG V2 exact native and mixed prices | Single-NFT purchases preserve exact named raw native consideration, full source ADA refunds and separate current minimum funding through browser construction, private fee authority and canonical accounting. Policy wildcards, pointer payouts and source baskets have separate adapter requirements; [NFT-160](https://linear.app/yulegent/issue/NFT-160), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | General priced bundles and swaps | Owner recovery does not authorize a priced trade; the complete asset basket, recipient obligations and final-body evidence must be admitted separately; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 
 No cart is silently partitioned, signed or submitted. V1 cannot combine inline

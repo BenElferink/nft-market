@@ -347,6 +347,9 @@ func planForeign(u cardano.UTxO, order *cardano.ForeignOrder, action, selectedUn
 	return plan, nil
 }
 func planPrice(plan *foreignPlan) *big.Int {
+	if plan.Order.JPGValueAsk != nil && !(len(plan.Outputs) == 1 && plan.Outputs[0].Label == "Returned to you") {
+		return new(big.Int).Set(plan.Order.Price)
+	}
 	if isFliprNativeOrder(plan.Order) {
 		return fliprNativePlanPrice(plan)
 	}
@@ -470,6 +473,9 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 			if err != nil {
 				return intent, err
 			}
+			if order.JPGValueAsk != nil && len(build.Listings) != 1 {
+				return intent, errors.New("JPG native asks require one source operation")
+			}
 			if order.Profile.Composition == "single-order" && len(build.Listings) != 1 {
 				return intent, errors.New("this venue requires a single-order transaction")
 			}
@@ -513,7 +519,7 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 			l.Price = planPrice(plan).String()
 			build.Listings[i] = l
 			addPlan(plan)
-			if build.Action == "unlist" && order.FliprNative == nil {
+			if build.Action == "unlist" && order.FliprNative == nil && order.JPGValueAsk == nil {
 				payouts = append(payouts, Payout{Address: "", Lovelace: l.Price, Label: "Ask", Side: "info"})
 			}
 		}
@@ -641,6 +647,9 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 }
 
 func checkForeignListing(l Listing, u cardano.UTxO, order *cardano.ForeignOrder) error {
+	if err := checkJPGValueAskListing(l, order); err != nil {
+		return err
+	}
 	if err := checkFliprNativeListing(l, order); err != nil {
 		return err
 	}
@@ -1056,8 +1065,13 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			if order.JPGValueAsk != nil && b.Action == "buy" {
+				if err = c.jpgValueAskContext(u, order); err != nil {
+					return err
+				}
+			}
 			expectedPayouts = append(expectedPayouts, foreignPresentation(b.Action, c.r.Wallet.ChangeAddress, plan)...)
-			if b.Action == "unlist" && order.FliprNative == nil {
+			if b.Action == "unlist" && order.FliprNative == nil && order.JPGValueAsk == nil {
 				expectedPayouts = append(expectedPayouts, Payout{Address: "", Lovelace: l.Price, Label: "Ask", Side: "info"})
 			}
 			if l.Price != planPrice(plan).String() || !reflect.DeepEqual(l.MarketTerms, plan.Terms) {
@@ -1412,6 +1426,9 @@ func planForeignJab(u cardano.UTxO, order *cardano.ForeignOrder, action, selecte
 }
 
 func foreignPresentation(action, wallet string, plan *foreignPlan) []Payout {
+	if plan.Order.JPGValueAsk != nil && action == "buy" {
+		return jpgValueAskPresentation(wallet, plan)
+	}
 	if isFliprNativeOrder(plan.Order) {
 		return fliprNativePresentation(action, wallet, plan)
 	}
