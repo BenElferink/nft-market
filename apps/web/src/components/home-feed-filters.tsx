@@ -7,7 +7,6 @@ import { choiceKeyboard } from "@/components/ui/choice-keyboard";
 import { TIME_RANGES } from "@/components/filter-drawer";
 
 export type FeedRange = (typeof TIME_RANGES)[number]["days"];
-export type ActivityRange = "all" | FeedRange;
 
 type HomeFeedFiltersValue = {
   chain?: ChainId;
@@ -15,25 +14,17 @@ type HomeFeedFiltersValue = {
   range: FeedRange;
   setRange: (range: FeedRange) => void;
   clearShared: () => void;
-  activityRange: ActivityRange;
-  setActivityRange: (range: ActivityRange) => void;
-  clearActivity: () => void;
 };
 
 const HomeFeedFiltersContext = createContext<HomeFeedFiltersValue | null>(null);
 
 export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
   const [range, setRange] = useState<FeedRange>(1);
-  const [activityRange, setActivityRange] = useState<ActivityRange>("all");
   const [chain, setChain] = useChainFilterState();
 
   function clearShared() {
     setChain(undefined);
     setRange(1);
-  }
-  function clearActivity() {
-    setChain(undefined);
-    setActivityRange("all");
   }
 
   return (
@@ -44,9 +35,6 @@ export function HomeFeedFiltersProvider({ children }: { children: ReactNode }) {
         range,
         setRange,
         clearShared,
-        activityRange,
-        setActivityRange,
-        clearActivity,
       }}
     >
       <ChainFilterScope chain={chain} setChain={setChain}>
@@ -98,18 +86,4 @@ export function useFeedRangeClear() {
   const shared = useHomeFeedFilters();
   const [, setRange] = useFeedRange();
   return shared?.clearShared ?? (() => setRange(1));
-}
-
-/** Activity is complete by default, independently of the price/volume rankings. */
-export function useActivityRange() {
-  const shared = useHomeFeedFilters();
-  const [range, setRange] = useState<ActivityRange>("all");
-  return shared
-    ? ([shared.activityRange, shared.setActivityRange] as const)
-    : ([range, setRange] as const);
-}
-
-/** Standalone panels provide their own setters; home panels reset the shared activity scope. */
-export function useActivityRangeClear(clearLocal: () => void) {
-  return useHomeFeedFilters()?.clearActivity ?? clearLocal;
 }

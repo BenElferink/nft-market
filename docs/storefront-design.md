@@ -8,28 +8,13 @@ they never become zero or the size of a bounded catalog page. Inner hero section
 stay transparent so the shared glass surface supplies their background.
 
 Below the hero, the top-ten unique sold assets ranked by highest sale price and
-top-ten collections by timeframe volume precede paired chronological listing and
-sale feeds, followed by historical market activity. The sold-assets carousel uses manual
+top-ten collections by timeframe volume are followed directly by historical market
+activity. The sold-assets carousel uses manual
 swipe, keyboard and previous/next navigation with a visible position and no
 autoplay. One 24h/7d/30d/90d selector controls both rankings; its chain filter also
 scopes activity. Rankings contain at most ten results after chain filtering,
 show fewer when necessary, and retain empty states without substituting catalog
 rows or manufactured metrics.
-
-Live listings and recent sales use independent cursor-paginated endpoints rather
-than bounded catalog snapshots or ranked sale data. Their matching virtual lists
-sit side by side on desktop and stack on mobile. Each panel searches the full
-indexed match set and has its own venue filter; chain and activity time range
-apply to both panels. Refresh starts a new timestamp window. Loaded counts never
-claim a global total, and the end state appears only when the server has no next
-cursor. Confirmed spent listings leave the visible rows and counts while raw
-pagination continues; historical sales remain visible. Scroll-to-end and Load
-more share one cancellable request; append errors retain rows with explicit
-retry. Filter and wallet changes discard obsolete
-requests. A timestamp ceiling limits new current rows, while backfill and canonical
-changes can still affect history. Listing rows retain the existing transaction
-actions and activation gates. See [activity API](activity-api.md) for the wire
-contract and required API-before-storefront rollout order.
 
 The homepage and `/collections` share `TopCollectionsDesk`, a fixed volume
 leaderboard with no carousel/list toggle. Ranks 1-5 appear on the left and 6-10
