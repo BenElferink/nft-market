@@ -114,46 +114,28 @@ func (e *Engine) tokenRiotHistoricalConfiguration(ctx context.Context, m provide
 	return configuration, &source, nil
 }
 
-func (e *Engine) tokenRiotSaleEvidence(ctx context.Context, m provider.Match, produced []provider.Match) (SpendEvidence, error) {
-	none := SpendEvidence{}
-	configuration, source, err := e.tokenRiotHistoricalConfiguration(ctx, m)
-	if err != nil || configuration == nil || source == nil {
-		return none, err
-	}
-	redeemer, err := cardano.ParseTokenRiotRedeemer(source.Spent.Redeemer)
-	if err != nil || redeemer.Kind != "buy" || redeemer.Buyer == nil || redeemer.SpecificToken != "" {
-		return none, nil
-	}
-	buyer, err := cardano.TokenRiotPayToAddress(*redeemer.Buyer, e.Provider.Config.Public.Network)
-	if err != nil {
-		return none, nil
-	}
-	input := source.UTxO()
-	plan, err := cardano.TokenRiotBuySettlement(input, *configuration, buyer, e.Provider.Config.Public.Network)
-	if err != nil || len(input.Assets) != 1 {
-		return none, nil
-	}
-	outputs, valid := externalOutputMap(*source, produced)
+func tokenRiotPaidOutputs(source provider.Match, produced []provider.Match, plan *cardano.TokenRiotPlan, buyer, unit string) bool {
+	outputs, valid := externalOutputMap(source, produced)
 	if !valid {
-		return none, nil
+		return false
 	}
-	unit, moved := input.Assets[0].Unit, false
+	moved := false
 	for _, output := range outputs {
 		if output.Quantity(unit).Sign() <= 0 {
 			continue
 		}
-		if moved || output.Address != buyer || output.Quantity(unit).Cmp(input.Quantity(unit)) != 0 {
-			return none, nil
+		if moved || output.Address != buyer || output.Quantity(unit).String() != "1" {
+			return false
 		}
 		moved = true
 	}
 	if !moved {
-		return none, nil
+		return false
 	}
 	for _, wanted := range plan.Outputs {
 		paid := false
 		for _, actual := range outputs {
-			if actual.Address != wanted.Address || coins(actual).Cmp(wanted.Lovelace) < 0 || (wanted.ExactLovelace && coins(actual).Cmp(wanted.Lovelace) != 0) {
+			if actual.Address != wanted.Address || coins(actual).Cmp(wanted.Lovelace) < 0 || wanted.ExactLovelace && coins(actual).Cmp(wanted.Lovelace) != 0 {
 				continue
 			}
 			covers := len(wanted.Assets) > 0 || len(actual.Assets) == 0
@@ -168,8 +150,88 @@ func (e *Engine) tokenRiotSaleEvidence(ctx context.Context, m provider.Match, pr
 			}
 		}
 		if !paid {
+			return false
+		}
+	}
+	return true
+}
+func (e *Engine) tokenRiotSaleEvidence(ctx context.Context, m provider.Match, produced []provider.Match) (SpendEvidence, error) {
+	none := SpendEvidence{}
+	configuration, source, err := e.tokenRiotHistoricalConfiguration(ctx, m)
+	if err != nil || configuration == nil || source == nil {
+		return none, err
+	}
+	redeemer, err := cardano.ParseTokenRiotRedeemer(source.Spent.Redeemer)
+	if err != nil {
+		return none, nil
+	}
+	if redeemer.Kind == "acceptOffer" || redeemer.Kind == "completeOffer" {
+		ask, offer, err := e.tokenRiotHistoricalPair(ctx, *source)
+		if err != nil || ask == nil || offer == nil {
+			return none, err
+		}
+		auth, err := cardano.AuthenticateTokenRiotOrder(*ask, e.Provider.Config.Public.Network)
+		if err != nil {
+			return none, nil
+		}
+		actor, err := cardano.TokenRiotPayToAddress(auth.Datum.Owner, e.Provider.Config.Public.Network)
+		if err != nil {
+			return none, nil
+		}
+		plan, err := cardano.TokenRiotValueOfferSettlement(*ask, *offer, *configuration, actor, e.Provider.Config.Public.Network)
+		if err != nil || len(ask.Assets) != 1 {
+			return none, nil
+		}
+		buyer, err := cardano.AuthenticateTokenRiotOrder(*offer, e.Provider.Config.Public.Network)
+		if err != nil {
+			return none, nil
+		}
+		address, err := cardano.TokenRiotPayToAddress(buyer.Datum.Owner, e.Provider.Config.Public.Network)
+		if err != nil {
+			return none, nil
+		}
+		unit := ask.Assets[0].Unit
+		if !tokenRiotPaidOutputs(*source, produced, plan.TokenRiotPlan, address, unit) {
+			return none, nil
+		}
+		if source.UTxO().Ref == ask.Ref {
+			return SpendEvidence{Action: "offer-source", Unit: unit}, nil
+		}
+		return SpendEvidence{Action: "accept", Unit: unit, PriceLovelace: plan.Price.String(), PriceAssets: plan.PriceAssets}, nil
+	}
+	if redeemer.Kind != "buy" || redeemer.Buyer == nil {
+		return none, nil
+	}
+	buyer, err := cardano.TokenRiotPayToAddress(*redeemer.Buyer, e.Provider.Config.Public.Network)
+	if err != nil {
+		return none, nil
+	}
+	input := source.UTxO()
+	auth, err := cardano.AuthenticateTokenRiotOrder(input, e.Provider.Config.Public.Network)
+	if err != nil || auth.Datum.Kind != "ask" || len(input.Assets) != 1 {
+		return none, nil
+	}
+	var plan *cardano.TokenRiotPlan
+	var priceAssets []cardano.Asset
+	if auth.Datum.Payment.PolicyID != "" {
+		native, err := cardano.TokenRiotTokenBuySettlement(input, *configuration, buyer, auth.Datum.Payment.PolicyID+redeemer.SpecificToken, e.Provider.Config.Public.Network)
+		if err != nil {
+			return none, nil
+		}
+		plan = native.TokenRiotPlan
+		priceAssets = native.PriceAssets
+	} else {
+		if redeemer.SpecificToken != "" {
+			return none, nil
+		}
+		plan, err = cardano.TokenRiotBuySettlement(input, *configuration, buyer, e.Provider.Config.Public.Network)
+		if err != nil {
 			return none, nil
 		}
 	}
-	return SpendEvidence{Action: "buy", Unit: unit, PriceLovelace: plan.Price.String()}, nil
+	unit := input.Assets[0].Unit
+	if !tokenRiotPaidOutputs(*source, produced, plan, buyer, unit) {
+		return none, nil
+	}
+	return SpendEvidence{Action: "buy", Unit: unit, PriceLovelace: plan.Price.String(), PriceAssets: priceAssets}, nil
 }

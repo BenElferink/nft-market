@@ -308,8 +308,8 @@ export function planTokenRiotRemove(opts: { order: TokenRiotInput; walletAddress
 /**
  * C7+C4 requires an existing listed ask and its specifically bound offer. It
  * returns each complete input Value and charges the configuration's flat fee.
- * These branches do not require the ask's royalties. No historical Offering
- * vector was observed; this planner alone does not approve offer capability.
+ * This compatibility planner admits ADA-only offered Values. The generic
+ * Value offer planner and exact-program acceptance cover native amounts.
  */
 export function planTokenRiotAcceptOffer(opts: { ask: TokenRiotInput; offer: TokenRiotInput; configuration: TokenRiotInput; walletAddress: string; validity: TokenRiotValidity; network?: string }): TokenRiotPlan {
   const ask = authenticateTokenRiotOrder(opts.ask, opts.network), offer = authenticateTokenRiotOrder(opts.offer, opts.network), reference = authenticateTokenRiotConfig(opts.configuration, opts.network);

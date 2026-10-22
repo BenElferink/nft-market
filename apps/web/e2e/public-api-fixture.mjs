@@ -31,6 +31,27 @@ let mediaFilenameQuery = false;
 let mediaInteractiveIpfs = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
+const nativeValueQA = process.env.NFT_MARKET_PRIVATE_NATIVE_VALUE_QA === "true";
+
+// Read-only UI fixtures are synthetic order variants. They never authorize
+// transaction construction or make claims about deployed-contract acceptance.
+function nativeValueResponse(value) {
+  if (!nativeValueQA) return value;
+  const copy = structuredClone(value), policy = "ee".repeat(28);
+  function decorate(item) {
+    if (!item || typeof item !== "object") return;
+    if (item.seller && item.name === "Alpha") Object.assign(item, { venue: "tokenriot", marketProfile: "tokenriot-market", marketAddress: "addr1wyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje0cu7alse", priceLovelace: "0", nativePrice: { policyId: policy, assetName: "", quantity: "9007199254740993", anyToken: true } });
+    if (item.seller && item.name === "Bravo") Object.assign(item, { venue: "cnftio", marketProfile: "cnft-v3-direct", marketAddress: "addr1w89s3lfv7gkugker5llecq6x3k2vjvfnvp4692laeqe6w6s93vj3j", priceLovelace: "3000000", priceAssets: [{ unit: policy, quantity: "500" }, { unit: policy + "4142", quantity: "17" }] });
+    if (item.seller && item.name === "Charlie") Object.assign(item, { venue: "jpg-v2", marketProfile: "jpg-v2-swap", marketAddress: "addr1wxgx3far7qygq0k6epa0zcvcvrevmn0ypsnfsue94nsn3tgdf3chh", priceLovelace: "0", recoveryOnly: true });
+    if (item.soldAt && item.asset) Object.assign(item, { priceLovelace: "2000000", priceAssets: [{ unit: policy + "4142", quantity: "9007199254740993" }] });
+    if (item.kind === "list" && item.unit === mediaUnit) Object.assign(item, { amountLovelace: "0", nativePrice: { policyId: policy, assetName: "", quantity: "100", anyToken: true } });
+    if (item.kind === "sale" && item.unit) Object.assign(item, { amountLovelace: "2000000", amountAssets: [{ unit: policy + "4142", quantity: "9007199254740993" }] });
+    if (item.offeror) Object.assign(item, { amountLovelace: "2000000", amountAssets: [{ unit: policy + "4142", quantity: "500" }] });
+    for (const nested of Object.values(item)) decorate(nested);
+  }
+  decorate(copy);
+  return copy;
+}
 
 // Decorate a response copy so opt-in media QA never modifies the captured data
 // consumed by the remaining public API browser tests.
@@ -173,7 +194,7 @@ function browseAssets(rows, query) {
 function send(res, status, body) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   const decorated = mediaEnabled ? mediaResponse(body) : body;
-  res.end(JSON.stringify(assetCardStressEnabled ? assetCardStressResponse(decorated) : decorated));
+  res.end(JSON.stringify(nativeValueResponse(assetCardStressEnabled ? assetCardStressResponse(decorated) : decorated)));
 }
 async function body(req) {
   let value = "";

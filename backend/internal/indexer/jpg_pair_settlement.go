@@ -1,6 +1,7 @@
 package indexer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,15 +15,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A scoped replay must not discard ADA-only bids before their target datum can
-// be authenticated. This only admits children from known offer/swap profiles;
-// the normal decoder and policy check still decide whether an order is stored.
+// A scoped replay retains bound Token Riot Value offers and ADA-only bids
+// until their target datum can be authenticated. The decoder and exact target
+// policy check still decide whether an order is stored.
 func foreignOfferWindowCandidate(m provider.Match, venue, network string) bool {
-	if len(m.Value.Assets) != 0 {
+	p, err := cardano.MarketProfileForAddress(m.Address, network)
+	if err != nil || p.Venue != venue || !p.Allows("acceptOffer") {
 		return false
 	}
-	p, err := cardano.MarketProfileForAddress(m.Address, network)
-	return err == nil && p.Venue == venue && (p.Role == "offer" || p.Role == "swap") && p.Allows("acceptOffer")
+	if p.ID == "tokenriot-market" {
+		return true
+	}
+	return len(m.Value.Assets) == 0 && (p.Role == "offer" || p.Role == "swap")
 }
 
 // The first same-script input controls JPG V2's whole C1 group. Pair accounting
@@ -328,13 +332,37 @@ func jpgV2OfferSettlement(offer *cardano.ForeignOrder, input cardano.UTxO, actor
 	if residual.Sign() <= 0 {
 		return none
 	}
+	// The marked form is available only to a complete listed pair. It carries
+	// an exact versioned floor, never arbitrary wallet change or overpayment.
+	markedIndex := int64(-1)
+	if askInput != nil && residual.Cmp(big.NewInt(cardano.JPGV2PairSellerFloor)) < 0 {
+		tag, err := cardano.JPGV2PairProceedsTag(askInput.Ref, input.Ref)
+		if err != nil {
+			return none
+		}
+		for index, out := range outputs {
+			if out.DatumType != "inline" {
+				continue
+			}
+			raw, err := cardano.AuthenticatedDatum(out)
+			value, ok := raw.([]byte)
+			if err == nil && ok && bytes.Equal(value, tag) {
+				if markedIndex != -1 || out.Address != ask.Seller || len(out.Assets) != 0 || out.ReferenceScript != nil || coins(out).Cmp(big.NewInt(cardano.JPGV2PairSellerFloor)) != 0 {
+					return none
+				}
+				markedIndex = int64(index)
+			}
+		}
+	}
 	for _, refund := range refunds {
 		for sellerIndex, sellerOutput := range outputs {
 			matches := SameWallet(sellerOutput.Address, actorAddress)
 			if ask != nil {
 				matches = sellerOutput.Address == ask.Seller
 			}
-			if int64(sellerIndex) == refund || !matches || !plainForeignADA(sellerOutput) || coins(sellerOutput).Cmp(residual) != 0 {
+			exactPlain := markedIndex == -1 && plainForeignADA(sellerOutput) && coins(sellerOutput).Cmp(residual) == 0
+			exactMarked := markedIndex == int64(sellerIndex)
+			if int64(sellerIndex) == refund || !matches || (!exactPlain && !exactMarked) {
 				continue
 			}
 			if _, err := cardano.Address(sellerOutput.Address, network, true); err != nil {

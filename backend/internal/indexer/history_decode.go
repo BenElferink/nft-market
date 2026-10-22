@@ -28,6 +28,8 @@ type historyTransaction struct {
 	MetadataUnsupported      bool
 	Datums                   map[string]string
 	Redeemers                map[int]string
+	MintingRedeemers         map[int]string
+	ValidityInterval         *historyValidityInterval
 }
 
 // Ogmios returns ledger-applied transactions, including phase-2 failures.
@@ -186,6 +188,10 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			}
 			t.Redeemers[int(n)] = datum
 		}
+	}
+	t.MintingRedeemers, t.ValidityInterval, err = decodeHistoryValueEvidence(raw, t.Mints)
+	if err != nil {
+		return t, err
 	}
 	labels := mapOf(mapOf(raw["metadata"])["labels"])
 	for _, key := range []string{"721", "0"} {

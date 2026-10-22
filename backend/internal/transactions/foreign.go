@@ -131,7 +131,9 @@ func outputMinimum(address string, coins *big.Int, value map[string]*big.Int, da
 			amount = []any{candidate.Uint64(), multi}
 		}
 		out := map[uint64]any{0: addressBytes, 1: amount}
-		if datum != nil {
+		if hashed, ok := datum.(cnftHashedDatum); ok {
+			out[2] = []any{uint64(0), mustHex(hashed.Hash)}
+		} else if datum != nil {
 			raw, err := cardano.PlutusDataCBOR(datum)
 			if err != nil {
 				return nil, err
@@ -141,6 +143,8 @@ func outputMinimum(address string, coins *big.Int, value map[string]*big.Int, da
 		var wire any = out
 		if datum == nil {
 			wire = []any{addressBytes, amount}
+		} else if hashed, ok := datum.(cnftHashedDatum); ok {
+			wire = []any{addressBytes, amount, mustHex(hashed.Hash)}
 		}
 		raw, err := cardano.Encode(wire)
 		if err != nil {
@@ -195,6 +199,12 @@ func resolveForeign(ctx context.Context, s Service, id cardano.Ref, venue, profi
 		}
 	}
 	order, err := cardano.DecodeForeignOrder(u, s.Network)
+	if err == nil && order.CNFT != nil {
+		err = bindCNFTOrder(ctx, s, order, nil)
+	}
+	if err == nil {
+		err = recoveryAction(order, action)
+	}
 	if err == nil && (action == "buy" || action == "migrate" || action == "accept-offer") && s.isFeeReceiptPolicy(order.Policy) {
 		return u, nil, errors.New("fee authorization receipts cannot be traded")
 	}
@@ -202,6 +212,18 @@ func resolveForeign(ctx context.Context, s Service, id cardano.Ref, venue, profi
 }
 
 func planForeign(u cardano.UTxO, order *cardano.ForeignOrder, action, selectedUnit, wallet string, p provider.Protocol) (*foreignPlan, error) {
+	if order.CNFT != nil {
+		if err := recoveryAction(order, action); err != nil {
+			return nil, err
+		}
+		return planForeignCNFT(u, order, action, selectedUnit, wallet, p)
+	}
+	if isJabLegacyOrder(order) {
+		return planForeignJabLegacy(u, order, action, wallet, p)
+	}
+	if order.RecoveryOnly {
+		return planForeignRecovery(u, order, action, p)
+	}
 	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: "0", Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
 	termsSeller, termsRoyalty, termsFee := new(big.Int), new(big.Int), new(big.Int)
 	add := func(address string, coins *big.Int, value map[string]*big.Int, datum any, label string, includeTerms bool) error {
@@ -325,7 +347,13 @@ func planForeign(u cardano.UTxO, order *cardano.ForeignOrder, action, selectedUn
 	return plan, nil
 }
 func planPrice(plan *foreignPlan) *big.Int {
-	if plan.Order.JabBuy != nil && len(plan.Terms.Payouts) > 0 {
+	if isFliprNativeOrder(plan.Order) {
+		return fliprNativePlanPrice(plan)
+	}
+	if plan.Order.CNFT != nil {
+		return new(big.Int).Set(plan.Order.Price)
+	}
+	if (plan.Order.JabBuy != nil || isJabLegacyOrder(plan.Order)) && len(plan.Terms.Payouts) > 0 {
 		sum := new(big.Int)
 		for _, p := range plan.Terms.Payouts {
 			sum.Add(sum, mustAmount(p.Lovelace))
@@ -380,6 +408,9 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 	protocol, err := s.Provider.Protocol(ctx)
 	if err != nil {
 		return intent, err
+	}
+	if prepared, handled, err := s.prepareTokenRiotOperation(ctx, PrepareRequest{Intent: intent, Wallet: r.Wallet}, protocol); handled {
+		return prepared, err
 	}
 	build := *intent.Build
 	build.Listings = append([]Listing(nil), build.Listings...)
@@ -482,7 +513,7 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 			l.Price = planPrice(plan).String()
 			build.Listings[i] = l
 			addPlan(plan)
-			if build.Action == "unlist" {
+			if build.Action == "unlist" && order.FliprNative == nil {
 				payouts = append(payouts, Payout{Address: "", Lovelace: l.Price, Label: "Ask", Side: "info"})
 			}
 		}
@@ -557,7 +588,7 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 			return intent, err
 		}
 		if sourcePlan != nil {
-			if err = exactJPGV2PairProceeds(plan); err != nil {
+			if err = normalizeJPGV2PairProceeds(plan, sourcePlan, protocol); err != nil {
 				return intent, err
 			}
 		}
@@ -610,6 +641,15 @@ func (s Service) Prepare(ctx context.Context, r PrepareRequest) (Intent, error) 
 }
 
 func checkForeignListing(l Listing, u cardano.UTxO, order *cardano.ForeignOrder) error {
+	if err := checkFliprNativeListing(l, order); err != nil {
+		return err
+	}
+	if order.CNFT != nil && (!reflect.DeepEqual(l.PriceAssets, order.CNFT.PriceAssets) || !reflect.DeepEqual(l.NativePrice, order.CNFT.NativePrice)) {
+		return errors.New("CNFT native consideration differs from live source")
+	}
+	if l.RecoveryOnly != order.RecoveryOnly {
+		return errors.New("owner recovery mode differs from its live source")
+	}
 	unit := order.Policy + order.Name
 	if order.Kind != "ask" || (l.MarketOwnerKey != "" && l.MarketOwnerKey != order.Owner) || l.Chain != "" && l.Chain != "cardano" || l.Asset.Unit != unit || l.Asset.PolicyID != order.Policy || l.Asset.Name != order.Name || l.Asset.Quantity != u.Quantity(unit).String() || l.PolicyID != order.Policy || l.Seller != order.Seller {
 		return errors.New("foreign listing differs from its live script datum or escrow")
@@ -617,12 +657,18 @@ func checkForeignListing(l Listing, u cardano.UTxO, order *cardano.ForeignOrder)
 	return validateForeignMetadata(order, l.Venue, l.MarketProfile, l.MarketAddress)
 }
 func checkForeignOffer(o Offer, u cardano.UTxO, order *cardano.ForeignOrder) error {
+	if order.CNFT != nil && !reflect.DeepEqual(o.AmountAssets, order.CNFT.PriceAssets) {
+		return errors.New("CNFT offered native Value differs from live source")
+	}
+	if o.RecoveryOnly != order.RecoveryOnly {
+		return errors.New("offer recovery mode differs from its live source")
+	}
 	if order.Kind == "ask" || o.Chain != "" && o.Chain != "cardano" || o.Kind != order.Kind || o.PolicyID != order.Policy || o.Name != order.Name || o.Amount != order.Price.String() || o.Offeror != order.Seller {
 		return errors.New("foreign offer differs from its live script datum or escrow")
 	}
 	return validateForeignMetadata(order, o.Venue, o.MarketProfile, o.MarketAddress)
 }
-func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile, address, action string) (cardano.UTxO, *cardano.ForeignOrder, error) {
+func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile, address, action string, managedTokenRiot ...bool) (cardano.UTxO, *cardano.ForeignOrder, error) {
 	u, err := c.input(id, address)
 	if err != nil {
 		return u, nil, err
@@ -645,6 +691,12 @@ func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile
 		}
 	}
 	order, err := cardano.DecodeForeignOrder(u, c.s.Network)
+	if err == nil && order.CNFT != nil {
+		err = bindCNFTOrder(ctx, c.s, order, c.tx)
+	}
+	if err == nil {
+		err = recoveryAction(order, action)
+	}
 	if err != nil {
 		return u, nil, err
 	}
@@ -659,7 +711,7 @@ func (c *check) foreignInput(ctx context.Context, id cardano.Ref, venue, profile
 		}
 		order.RecoveryAddress = ownerAddress
 	}
-	if order.TokenRiot != nil {
+	if order.TokenRiot != nil && (len(managedTokenRiot) == 0 || !managedTokenRiot[0]) {
 		validity, err := tokenRiotBodyValidity(c.tx.Ledger.ValidityIntervalStart(), c.tx.Ledger.TTL())
 		if err != nil {
 			return u, nil, err
@@ -774,7 +826,11 @@ func (c *check) matchForeignOutput(p foreignOutput) (int, error) {
 		if c.usedOutputs[i] || out.Address().String() != p.Address || out.Amount().Cmp(p.Coins) != 0 || !equalAssets(assets(out), p.Assets) || out.ScriptRef() != nil {
 			continue
 		}
-		if p.Datum == nil {
+		if hashed, ok := p.Datum.(cnftHashedDatum); ok {
+			if !c.matchCNFTHashDatum(out, hashed) {
+				continue
+			}
+		} else if p.Datum == nil {
 			if out.Datum() != nil || out.DatumHash() != nil {
 				continue
 			}
@@ -797,6 +853,9 @@ func (c *check) matchForeignOutput(p foreignOutput) (int, error) {
 	return -1, errors.New("foreign settlement differs from its prepared recipients, amounts, assets or datum")
 }
 func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, action string, offset int) error {
+	if order.CNFT != nil {
+		return c.cnftRedeemers()
+	}
 	inputs := script.SortInputs(c.tx.Ledger.Inputs())
 	index := -1
 	for i, in := range inputs {
@@ -823,6 +882,14 @@ func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, act
 		}
 		cancel := action == "unlist" || action == "cancel-offer" || action == "migrate"
 		switch order.Profile.ABI {
+		case "jab-v1":
+			wanted := uint64(0)
+			if cancel {
+				wanted = 1
+			}
+			if branch != wanted || len(fields) != 0 {
+				return errors.New("JOB legacy canonical action redeemer changed")
+			}
 		case "tokenriot-v2":
 			decoded, err := cardano.ParseTokenRiotRedeemer(v)
 			if err != nil {
@@ -841,7 +908,7 @@ func (c *check) foreignRedeemer(u cardano.UTxO, order *cardano.ForeignOrder, act
 					return errors.New("Token Riot buy recipient differs")
 				}
 			}
-		case "jpg-v1-sale", "jpg-v1-offer", "genesis-v2", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
+		case "jpg-v1-sale", "jpg-v1-offer", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2":
 			if order.Legacy == nil {
 				return errors.New("legacy order datum is missing")
 			}
@@ -915,6 +982,9 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if handled, err := c.tokenRiotSettlement(ctx, required); handled {
+		return err
+	}
 	if b.Action == "buy" || b.Action == "unlist" {
 		if len(b.Listings) < 1 || len(b.Listings) > 10 {
 			return errors.New("foreign batch requires one to ten orders")
@@ -950,7 +1020,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 			seen[unit] = true
 			if order.Profile.Composition == "single-order" {
 				for _, other := range c.inputs {
-					if other.Ref == u.Ref {
+					if other.Ref == u.Ref || (order.CNFT != nil && order.CNFT.Counter != nil && other.Ref == order.CNFT.Counter.Ref) {
 						continue
 					}
 					if _, err := paymentKey(other.Address, c.s.Network); err != nil {
@@ -987,7 +1057,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				return err
 			}
 			expectedPayouts = append(expectedPayouts, foreignPresentation(b.Action, c.r.Wallet.ChangeAddress, plan)...)
-			if b.Action == "unlist" {
+			if b.Action == "unlist" && order.FliprNative == nil {
 				expectedPayouts = append(expectedPayouts, Payout{Address: "", Lovelace: l.Price, Label: "Ask", Side: "info"})
 			}
 			if l.Price != planPrice(plan).String() || !reflect.DeepEqual(l.MarketTerms, plan.Terms) {
@@ -1001,6 +1071,9 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 				}
 				if i == 0 {
 					offset = found
+				}
+				if order.CNFT != nil && order.CNFT.Plan != nil && i < order.CNFT.Plan.ExactPayoutCount && found != i {
+					return errors.New("CNFT fixed prefix position changed")
 				}
 				if (order.Profile.ABI == "jpg-v3-ask" || order.Wayup != nil) && b.Action == "buy" && i < len(order.Payouts) && found != offset+i {
 					return errors.New("JPG v3 payout outputs must remain consecutive and ordered")
@@ -1037,7 +1110,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 		}
 		if order.Profile.Composition == "same-script" || order.Profile.Composition == "single-order" {
 			for _, other := range c.inputs {
-				if other.Ref == u.Ref {
+				if other.Ref == u.Ref || (order.CNFT != nil && order.CNFT.Counter != nil && other.Ref == order.CNFT.Counter.Ref) {
 					continue
 				}
 				if b.Listing != nil && other.Ref == b.Listing.UTxO && order.Profile.ID == "jpg-v2-swap" {
@@ -1111,7 +1184,7 @@ func (c *check) foreignSettlement(ctx context.Context) error {
 			return err
 		}
 		if sourcePlan != nil {
-			if err = exactJPGV2PairProceeds(plan); err != nil {
+			if err = normalizeJPGV2PairProceeds(plan, sourcePlan, c.protocol); err != nil {
 				return err
 			}
 		}
@@ -1339,9 +1412,15 @@ func planForeignJab(u cardano.UTxO, order *cardano.ForeignOrder, action, selecte
 }
 
 func foreignPresentation(action, wallet string, plan *foreignPlan) []Payout {
+	if isFliprNativeOrder(plan.Order) {
+		return fliprNativePresentation(action, wallet, plan)
+	}
 	payouts := []Payout{}
+	if plan.Order.CNFT != nil {
+		return cnftPresentation(action, wallet, plan)
+	}
 	if action == "unlist" || action == "cancel-offer" {
-		payouts = append(payouts, Payout{Address: plan.Outputs[0].Address, Lovelace: plan.Refund.String(), Label: "Returned to you", Side: "info"})
+		payouts = append(payouts, Payout{Address: plan.Outputs[0].Address, Lovelace: plan.Refund.String(), Assets: payoutAssetRows(plan.Outputs[0].Assets), Label: "Returned to you", Side: "info"})
 		extra := new(big.Int).Sub(plan.Refund, mustAmount(plan.UTxO.Lovelace))
 		if extra.Sign() > 0 {
 			payouts = append(payouts, Payout{Address: wallet, Lovelace: extra.String(), Label: "Additional output funding", Side: "debit"})
@@ -1366,19 +1445,42 @@ func foreignPresentation(action, wallet string, plan *foreignPlan) []Payout {
 		for _, output := range plan.Outputs {
 			additional.Add(additional, output.Coins)
 		}
+		if funded := jpgV2PairMinimumFunding(plan); funded.Sign() > 0 {
+			additional.Sub(additional, funded)
+			for _, output := range plan.Outputs {
+				if output.Label == "Seller" {
+					payouts = append(payouts, Payout{Address: output.Address, Lovelace: funded.String(), Label: "Seller output minimum funding", Side: "info"})
+					break
+				}
+			}
+		}
 		if additional.Sign() > 0 {
 			payouts = append(payouts, Payout{Address: "", Lovelace: additional.String(), Label: "Additional output funding", Side: "debit"})
 		}
 		return payouts
 	}
-	if plan.Order.JabBuy != nil {
+	if plan.Order.JabBuy != nil || isJabLegacyOrder(plan.Order) {
 		for _, part := range []struct{ label, raw string }{{"Seller", plan.Terms.Seller}, {"Collection royalties", plan.Terms.Royalty}, {"Venue fee", plan.Terms.VenueFee}} {
 			if mustAmount(part.raw).Sign() > 0 {
 				label := part.label
-				if label == "Venue fee" {
+				if label == "Venue fee" && plan.Order.JabBuy != nil {
 					label = "Venue fees and treasury funding"
 				}
-				payouts = append(payouts, Payout{Address: "", Lovelace: part.raw, Label: label, Side: "debit"})
+				address := ""
+				if isJabLegacyOrder(plan.Order) {
+					if part.label == "Seller" {
+						address = plan.Order.Seller
+					}
+					if part.label == "Venue fee" {
+						address = cardano.JabLegacyTreasuryAddress()
+					}
+					if part.label == "Collection royalties" {
+						if pure, err := cardano.PlanJabLegacyPurchase(plan.UTxO, "mainnet"); err == nil {
+							address = pure.Order.RoyaltyAddress
+						}
+					}
+				}
+				payouts = append(payouts, Payout{Address: address, Lovelace: part.raw, Label: label, Side: "debit"})
 			}
 		}
 		payouts = append(payouts, Payout{Address: plan.Order.Seller, Lovelace: plan.UTxO.Lovelace, Label: "Source escrow returned to owner", Side: "debit"}, Payout{Address: wallet, Lovelace: plan.NFTDeposit.String(), Label: "ADA with your NFT", Side: "debit"})
@@ -1430,6 +1532,13 @@ func enforceForeignOrderCount(profile registry.MarketProfile, build *Build) erro
 		}
 		if build.Offer != nil && build.Offer.MarketProfile == profile.ID {
 			count++
+		}
+		// A Token Riot Offering names one exact original ask. Its C7/C4
+		// settlement is one operation with two mandatory protocol inputs,
+		// rather than a two-order batch. Live planning independently binds
+		// the target datum, owners, complete Values and both redeemers.
+		if profile.ID == "tokenriot-market" && count == 2 && build.Action == "accept-offer" && len(build.Listings) == 0 && build.Listing != nil && build.Offer != nil && build.Listing.MarketProfile == profile.ID && build.Offer.MarketProfile == profile.ID && build.Listing.Venue == profile.Venue && build.Offer.Venue == profile.Venue && build.Offer.TargetListing != nil && *build.Offer.TargetListing == build.Listing.UTxO && build.Offer.UTxO != build.Listing.UTxO {
+			count = 1
 		}
 	}
 	if count < 1 || profile.MaxOrders < 1 || count > profile.MaxOrders {

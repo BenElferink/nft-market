@@ -51,7 +51,8 @@ export function marketProfileByHash(hash: string, language: string, network: str
 export function marketProfileCan(id: string, action: MarketAction): boolean { return marketProfileById(id)?.actions[action] === true; }
 
 /** Presentation only. Builders/validators independently authenticate live script and datum. */
-export function marketOrderCan(order: { venue: string; marketProfile?: string; marketAddress?: string }, action: MarketAction): boolean {
+export function marketOrderCan(order: { venue: string; marketProfile?: string; marketAddress?: string; recoveryOnly?: boolean }, action: MarketAction): boolean {
+  if (order.recoveryOnly && action !== "unlist" && action !== "cancelOffer") return false;
   if (order.venue === "aggro") return action !== "migrate";
   if (!order.marketProfile) return false;
   const p = marketProfileById(order.marketProfile);
@@ -59,10 +60,13 @@ export function marketOrderCan(order: { venue: string; marketProfile?: string; m
   return p?.venue === order.venue && p.actions[action] === true && identity?.network === p.network && identity.paymentHash === p.paymentHash;
 }
 
-export function marketActionReason(order: { venue: string; marketProfile?: string; marketAddress?: string }, action: MarketAction): string | undefined {
+export function marketActionReason(order: { venue: string; marketProfile?: string; marketAddress?: string; recoveryOnly?: boolean }, action: MarketAction): string | undefined {
   if (marketOrderCan(order, action)) return undefined;
+  if (order.recoveryOnly && action !== "unlist" && action !== "cancelOffer") return "This order supports owner recovery only.";
   const p = order.marketProfile ? marketProfileById(order.marketProfile) : null;
-  return p?.venue === order.venue ? "Trading on this contract version is awaiting verification." : "Trading is unavailable for this order.";
+  if (p?.venue === order.venue && p.id === "tokhun-v1") return "This contract does not authenticate safe trading or owner recovery.";
+  if (p?.venue === order.venue && p.id === "crashr-market") return "This contract has no authenticated mainnet deployment binding.";
+  return p?.venue === order.venue ? "This action is unavailable for this contract version." : "Trading is unavailable for this order.";
 }
 
 export type MarketComposition = { compatible: true } | { compatible: false; reason: string };
@@ -91,7 +95,7 @@ function compositionProfile(order: MarketOrderIdentity): MarketProfile | null | 
 export function sourceOfferCompatibility(source: MarketOrderIdentity | undefined, offer: MarketOrderIdentity): MarketComposition {
   const target = compositionProfile(offer);
   if (target === undefined || target && !target.actions.acceptOffer) return { compatible: false, reason: "This existing offer has no verified acceptance profile." };
-  if (!source) return { compatible: true };
+  if (!source) return target?.id === "tokenriot-market" ? { compatible: false, reason: "This offer requires its exact live Token Riot source listing." } : { compatible: true };
   const origin = compositionProfile(source);
   if (origin === undefined || origin && (!origin.actions.unlist || origin.role !== "ask" && origin.role !== "swap")) return { compatible: false, reason: "This listed NFT has no verified recovery profile." };
   if (compositionRules.sourceOffers.some(pair => pair.source === (origin?.id ?? "aggro") && pair.offer === (target?.id ?? "aggro"))) return { compatible: true };

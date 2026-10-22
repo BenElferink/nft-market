@@ -64,7 +64,7 @@ import {
   type ResolvedVenueOrder,
   type VenueScriptCache,
 } from "./venue-spend.ts";
-import { assertEvaluationBudgets, datumWitnessPreimages, serializeDatumTransaction, serializeWalletWitnessTransaction, transactionRedeemers, withDatumWitnesses, type AuthenticatedDatum } from "./datum-witness.ts";
+import { assertEvaluationBudgets, datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, serializeWalletWitnessTransaction, transactionRedeemers, withDatumWitnesses, type AuthenticatedDatum } from "./datum-witness.ts";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { jpgRedeemer } from "./jpg-market.ts";
 import { jabRedeemer } from "./jab-market.ts";
@@ -77,6 +77,12 @@ import { legacyMarketRedeemer, planLegacyRecovery } from "./legacy-market.ts";
 import { assertLegacyFeeReceipt, legacyFeeReceipt, type LegacyFeeReceipt } from "./legacy-fee-authorization.ts";
 import { legacyFeePolicy } from "./legacy-fee-policy.ts";
 import { approvedFeeAuthorizationKeys } from "./approved-release.ts";
+import { isTokenRiotBuild, buildTokenRiotOperation } from "./tokenriot-browser-flow.ts";
+import { isFliprNativeBuild, buildFliprNativeOperation } from "./flipr-native-browser-flow.ts";
+import { normalizeJpgPairProceeds } from "./jpg-pair-minimum.ts";
+import { assertFinalCnftOperation, buildCnftOperation, isCnftBuild, type CnftOperation } from "./cnft-browser-flow.ts";
+
+import { assertFinalJabLegacyOperation, buildJabLegacyOperation, isJabLegacyBuild, jabLegacyOperationFor, jabLegacyServiceOutput, jabLegacyServiceTotal } from "./jab-legacy-browser-flow.ts";
 
 export type BuildWallet = {
   changeAddress: string;
@@ -93,7 +99,7 @@ export type BuildWallet = {
   operationValidity?: TokenRiotValidity;
   operationTokenRiot?: { address: string; network: NetworkId; cache: VenueScriptCache; order: TokenRiotAuthenticatedOrder; configuration?: ResolvedVenueOrder["tokenRiotConfiguration"] };
   operationLegacy?: { owner: string; refundAddress: string; sourceId: string; datumHash: string; requiresOwnerInput: boolean };
-  operationLegacySettlement?: { kind: "buy" | "fill"; source: UTxO.UTxO; datumHash: string; signer: string; redeemer: Data.Constr; receipt?: LegacyFeeReceipt };
+  operationLegacySettlement?: { kind: "buy" | "fill"; source: UTxO.UTxO; datumHash: string; signer: string; redeemer: Data.Constr; receipt?: LegacyFeeReceipt; cnft?: CnftOperation };
   addresses?: string[];
   stakeAddress?: string | null;
 };
@@ -268,6 +274,7 @@ function requireVenueWalletOwner(wallet: BuildWallet, resolved: ResolvedVenueOrd
 }
 
 function foreignRedeemer(resolved: ResolvedVenueOrder, action: "buy" | "cancel", offset = 0, buyerAddress?: string): Data.Data {
+  if (resolved.recovery) { if (action !== "cancel") fail("This source permits owner recovery only."); return resolved.recovery.redeemer; }
   if (resolved.legacy) return legacyMarketRedeemer(resolved.legacy.profile, action);
   const jpg = resolved.jpgDatum ?? resolved.jpg;
   if (jpg) return action === "buy" ? jpgRedeemer.buy(jpg.abi, offset) : jpgRedeemer.cancel(jpg.abi);
@@ -480,6 +487,7 @@ export async function finishTransaction(
   const to = wallet.operationValidity?.until ?? (quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n);
   if (to <= now) fail("Fee quote has expired; refresh before signing.");
   const legacySettlement = wallet.operationLegacySettlement;
+  const jabLegacy = jabLegacyOperationFor(wallet);
   const payerKey = wallet.feeQuote ? paymentKeyHashHex(wallet.changeAddress) : undefined;
   if (payerKey) builder = builder.addSigner({ keyHash: KeyHash.fromHex(payerKey) });
   const evidence = wallet.feeQuote?.holderEvidence ?? [];
@@ -643,8 +651,8 @@ export async function finishTransaction(
   if (tx.body.ttl == null) fail("Transaction validity interval is missing.");
   if (wallet.feeQuote && tx.body.ttl > BigInt(wallet.feeQuote.expiresAtSlot)) fail("Transaction validity exceeds the fee quote expiry slot.");
   if (wallet.expectedServiceLovelace !== undefined) {
-    if (serviceTotal(tx, !!legacySettlement?.receipt) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
-    const marker = tx.body.outputs.find(output => isServiceMarker(output, !!legacySettlement?.receipt));
+    if ((jabLegacy ? jabLegacyServiceTotal(tx, jabLegacy) : serviceTotal(tx, !!legacySettlement?.receipt)) !== wallet.expectedServiceLovelace) fail("Finished transaction service fee differs from the confirmed quote.");
+    const marker = jabLegacy ? jabLegacyServiceOutput(tx, jabLegacy) : tx.body.outputs.find(output => isServiceMarker(output, !!legacySettlement?.receipt));
     if (marker && ((wallet.expectedServiceAddress && Address.toBech32(marker.address) !== wallet.expectedServiceAddress) || Assets.getUnits(marker.assets).some(unit => unit !== "lovelace"))) fail("Finished transaction changed the exact service recipient or native assets.");
   }
   if (wallet.operationTokenRiot) {
@@ -674,7 +682,9 @@ export async function finishTransaction(
     if (!source || source.datumOption?._tag !== "DatumHash" || DatumHash.toHex(source.datumOption) !== legacy.datumHash || inputs.some(input => utxoId(input) !== legacy.sourceId && !legacyOrdinaryOwnerInput(input, legacy.owner))) fail("Legacy recovery requires exactly its source and ordinary owner funding/collateral inputs.");
     if (legacy.requiresOwnerInput && !tx.body.inputs.some(ref => inputs.some(input => utxoId(input) !== legacy.sourceId && legacyOrdinaryOwnerInput(input, legacy.owner) && TransactionHash.toHex(ref.transactionId) === TransactionHash.toHex(input.transactionId) && ref.index === input.index))) fail("CNFT v2 recovery is missing its consumed ordinary owner input.");
   }
-  if (legacySettlement) {
+  if (jabLegacy) await assertFinalJabLegacyOperation(client, tx, wallet, jabLegacy);
+  else if (legacySettlement?.cnft) await assertFinalCnftOperation(client, tx, wallet, legacySettlement.cnft);
+  else if (legacySettlement) {
     const operation = legacySettlement, sourceId = utxoId(operation.source);
     if (wallet.operationLegacy || tx.body.referenceInputs?.length || tx.body.requiredSigners?.length !== 1 || KeyHash.toHex(tx.body.requiredSigners[0]!) !== operation.signer || [...tx.body.outputs, ...(tx.body.collateralReturn ? [tx.body.collateralReturn] : [])].some(output => output.scriptRef || (output.datumOption !== undefined && !(operation.receipt && output.datumOption._tag === "DatumHash" && isServiceMarker(output, true))))) fail("Legacy settlement requires one actor body signer, no reference inputs and only its hashed service marker.");
     const refs = [...new Map([...tx.body.inputs, ...(tx.body.collateralInputs ?? [])].map(ref => [`${TransactionHash.toHex(ref.transactionId)}#${ref.index}`, ref])).values()];
@@ -1113,7 +1123,7 @@ async function buildUnlist(
   for (const { listing, utxo, resolved, owner } of entries) {
     builder = builder.attachScript({ script: resolved?.script ?? scripts.ask }).collectFrom({ inputs: [utxo], redeemer: resolved ? foreignRedeemer(resolved, "cancel") : askRedeemer.cancel(), label: `unlist ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(owner) });
     const ownerWalletAddress = resolved?.tokenRiot ? [wallet.changeAddress, ...(wallet.addresses ?? [])].find(address => paymentKeyHashHex(address) === owner) : undefined;
-    const refundAddress = resolved?.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress;
+    const refundAddress = resolved?.recovery?.address ?? (resolved?.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress);
     const output = resolved?.tokenRiot && protocol && ownerWalletAddress ? planForeignTokenRiotRemove(resolved, utxo, protocol, ownerWalletAddress, wallet.operationValidity!) : protocol ? normalizeForeignOutput({ address: refundAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: refundAddress, assets: utxo.assets, label: "Returned to you" };
     if (!resolved && protocol) {
       const refund = Assets.lovelaceOf(output.assets), source = Assets.lovelaceOf(utxo.assets);
@@ -1231,12 +1241,12 @@ async function buildCancelOffer(
 ): Promise<BuiltTx> {
   if (offer.venue !== "aggro") {
     const utxo = await fetchUtxo(client, offer.utxo), resolved = await resolveVenueOrder(client, utxo, offer, scripts.network, "cancelOffer", new Map());
-    if (resolved.jpg?.kind !== "offer" && !resolved.jabOffer) fail("The live output is not an existing supported marketplace offer.");
+    if (!resolved.recovery && resolved.jpg?.kind !== "offer" && !resolved.jabOffer) fail("The live output is not an existing supported marketplace offer.");
     const owner = venueOrderOwner(resolved);
     requireWalletOwner(wallet, owner.key);
     if (resolved.legacy) prepareLegacyRecovery(wallet, resolved, utxo, scripts.network);
     recordVenueDatum(wallet, resolved);
-    const output = normalizeForeignOutput({ address: resolved.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress, assets: utxo.assets, label: "Returned to you" }, await client.getProtocolParameters());
+    const output = normalizeForeignOutput({ address: resolved.recovery?.address ?? (resolved.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress), assets: utxo.assets, label: "Returned to you" }, await client.getProtocolParameters());
     let builder = client.newTx().attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "cancel"), label: "cancel-existing-venue-offer" }).addSigner({ keyHash: KeyHash.fromHex(owner.key) });
     builder = payForeignOutput(builder, output);
     builder = collectLegacyOwnerInput(builder, wallet, available);
@@ -1312,10 +1322,11 @@ async function buildAcceptForeignOffer(client: QueryClient, scripts: AggroScript
   if (resolved.legacy) prepareLegacySettlement(wallet, resolved, utxo, "fill", holderKey, scripts.network);
   const sellerAddress = source ? venueOrderOwner(source).address : wallet.changeAddress;
   if (!sellerAddress) fail("The listed source has no authenticated full seller address.");
-  const protocol = await client.getProtocolParameters(), settlement = resolved.jpg ? planForeignJpgOffer(resolved, utxo, unit, sellerAddress, protocol) : planForeignJabOffer(resolved, utxo, unit, sellerAddress, protocol);
+  const protocol = await client.getProtocolParameters();
+  let settlement = resolved.jpg ? planForeignJpgOffer(resolved, utxo, unit, sellerAddress, protocol) : planForeignJabOffer(resolved, utxo, unit, sellerAddress, protocol);
   if (source && resolved.jpg?.kind === "offer") {
     const rawSeller = Assets.lovelaceOf(utxo.assets) - resolved.jpg.payouts.reduce((sum, payout) => sum + payout.lovelace, 0n);
-    if (settlement.seller !== rawSeller) fail("This paired offer's exact seller payout is below the minimum UTxO. This paired payout form remains unsupported (NFT-174).");
+    settlement = normalizeJpgPairProceeds(settlement, { ask: listing!.utxo, offer: offer.utxo, rawSeller }, protocol);
   }
   assertPreparedForeignTerms(offer, settlement);
   if (!source) recordWalletSpend(wallet, nft, unit);
@@ -1596,6 +1607,10 @@ export async function buildUnsignedTx(opts: {
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);
   try {
+    if (isTokenRiotBuild(spec)) return await buildTokenRiotOperation({ ...opts, available, finish: finishTransaction });
+    if (isFliprNativeBuild(spec)) return await buildFliprNativeOperation({ ...opts, available, finish: finishTransaction });
+    if (isJabLegacyBuild(spec)) return await buildJabLegacyOperation({ ...opts, available, finish: finishTransaction });
+    if (isCnftBuild(spec)) return await buildCnftOperation({ ...opts, available, finish: finishTransaction });
     switch (spec.action) {
       case "list":
         return await buildList(
@@ -1685,7 +1700,7 @@ export async function submitSignedCbor(
   client: QueryClient,
   cbor: string,
 ): Promise<string> {
-  const tx = Transaction.fromCBORHex(cbor);
+  const tx = decodeDatumTransaction(cbor);
   const hash = await client.submitTx(tx);
   return TransactionHash.toHex(hash);
 }

@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/registry"
 )
 
@@ -206,16 +207,93 @@ func jpgV2SourcePresentation(plan *foreignPlan) []Payout {
 	return []Payout{{Address: plan.Order.Seller, Lovelace: plan.UTxO.Lovelace, Label: "Source escrow returned to owner", Side: "info"}}
 }
 
-// A listed fill needs a deterministic sale split for both independent body
-// validation and canonical accounting. Residual-output top-ups need separate
-// payout evidence; they do not inherit admission from a funded offer.
-func exactJPGV2PairProceeds(plan *foreignPlan) error {
+// normalizeJPGV2PairProceeds preserves funded residuals. Only a residual that
+// ordinary minimum normalization already raised uses the source-bound v1 floor.
+// Economic proceeds stay raw; the extra owned-wallet ADA is output funding.
+func normalizeJPGV2PairProceeds(plan, source *foreignPlan, protocol provider.Protocol) error {
+	if plan == nil || source == nil || plan.Order == nil || source.Order == nil || plan.Terms == nil || plan.Order.Profile.ID != "jpg-v2-swap" || plan.Order.Kind == "ask" || source.Order.Profile.ID != "jpg-v2-swap" || source.Order.Kind != "ask" || source.Order.Owner == plan.Order.Owner {
+		return errors.New("listed JPG V2 proceeds require their exact source pair")
+	}
 	residual := mustAmount(plan.UTxO.Lovelace)
 	for _, payout := range plan.Order.Payouts {
 		residual.Sub(residual, payout.Lovelace)
 	}
-	if residual.Sign() <= 0 || mustAmount(plan.Terms.Seller).Cmp(residual) != 0 {
-		return errors.New("listed JPG V2 offer proceeds are below the verified settlement minimum; review source recovery separately (NFT-174)")
+	if residual.Sign() <= 0 {
+		return errors.New("listed JPG V2 offer has no positive seller proceeds")
 	}
+	if mustAmount(plan.Terms.Seller).Cmp(residual) == 0 {
+		return nil
+	}
+	if residual.Cmp(big.NewInt(cardano.JPGV2PairSellerFloor)) >= 0 || mustAmount(plan.Terms.Seller).Cmp(residual) < 0 {
+		return errors.New("listed JPG V2 seller normalization exceeds the supported floor")
+	}
+	tag, err := cardano.JPGV2PairProceedsTag(source.UTxO.Ref, plan.UTxO.Ref)
+	if err != nil {
+		return err
+	}
+	outputIndex, termIndex := -1, -1
+	for i, output := range plan.Outputs {
+		if output.Label == "Seller" {
+			if outputIndex != -1 || output.Address != source.Order.Seller || len(output.Assets) != 0 || output.Datum != nil {
+				return errors.New("ambiguous JPG seller output")
+			}
+			outputIndex = i
+		}
+	}
+	for i, payout := range plan.Terms.Payouts {
+		if payout.Label == "Seller" {
+			if termIndex != -1 || payout.Address != source.Order.Seller {
+				return errors.New("ambiguous JPG seller terms")
+			}
+			termIndex = i
+		}
+	}
+	if outputIndex < 0 || termIndex < 0 {
+		return errors.New("JPG seller output is missing")
+	}
+	floor := big.NewInt(cardano.JPGV2PairSellerFloor)
+	actual, err := outputMinimum(source.Order.Seller, floor, nil, tag, protocol.CoinsPerUtxoByte)
+	if err != nil {
+		return err
+	}
+	if actual.Cmp(floor) != 0 {
+		return errors.New("current JPG seller output minimum exceeds the versioned floor")
+	}
+	plan.Outputs[outputIndex].Coins, plan.Outputs[outputIndex].Datum = floor, tag
+	plan.Terms.Payouts[termIndex].Lovelace = floor.String()
+	plan.Terms.Seller = residual.String()
 	return nil
+}
+
+// jpgV2PairMinimumFunding separates self-funded seller output ADA from the
+// economic credit in a freshly regenerated pair plan. Signing validation still
+// compares the complete exact source-bound output independently.
+func jpgV2PairMinimumFunding(plan *foreignPlan) *big.Int {
+	zero := new(big.Int)
+	if plan == nil || plan.Order == nil || plan.Terms == nil || plan.Order.Profile.ID != "jpg-v2-swap" || plan.Order.Kind == "ask" {
+		return zero
+	}
+	residual := mustAmount(plan.UTxO.Lovelace)
+	for _, payout := range plan.Order.Payouts {
+		residual.Sub(residual, payout.Lovelace)
+	}
+	floor := big.NewInt(cardano.JPGV2PairSellerFloor)
+	if residual.Sign() <= 0 || residual.Cmp(floor) >= 0 || mustAmount(plan.Terms.Seller).Cmp(residual) != 0 {
+		return zero
+	}
+	found := false
+	for _, output := range plan.Outputs {
+		if output.Label != "Seller" {
+			continue
+		}
+		marker, ok := output.Datum.([]byte)
+		if found || !ok || len(marker) != 32 || output.Coins == nil || output.Coins.Cmp(floor) != 0 || len(output.Assets) != 0 {
+			return zero
+		}
+		found = true
+	}
+	if !found {
+		return zero
+	}
+	return new(big.Int).Sub(floor, residual)
 }

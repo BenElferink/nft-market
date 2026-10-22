@@ -284,7 +284,7 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 		}
 		for _, m := range t.Outputs {
 			units := []string{}
-			keep := watch[m.Address] || tokenRiotConfigurationOutput(m, e.Provider.Config.Public.Network)
+			keep := watch[m.Address] || tokenRiotConfigurationOutput(m, e.Provider.Config.Public.Network) || cnftHistoricalDependencyOutput(m, e.Provider.Config.Public.Network)
 			for unit := range m.Value.Assets {
 				units = append(units, unit)
 				if referenceUnit(unit) {
@@ -306,6 +306,7 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			var bodySignatories any
 			var spendingInputs any
 			var spendingRedeemers any
+			var minted, mintingRedeemers, validity any
 			if t.RequiredExtraSignatories != nil {
 				bodySignatories = store.JSON(t.RequiredExtraSignatories)
 			}
@@ -313,8 +314,11 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 				refs := append([]cardano.Ref{}, t.Inputs...)
 				spendingInputs = store.JSON(refs)
 				spendingRedeemers = store.JSON(t.Redeemers)
+				minted = store.JSON(historyMintStrings(t.Mints))
+				mintingRedeemers = store.JSON(t.MintingRedeemers)
+				validity = store.JSON(t.ValidityInterval)
 			}
-			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories, spendingInputs, spendingRedeemers); err != nil {
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers,transaction_mint,minting_redeemers,validity_interval) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories, spendingInputs, spendingRedeemers, minted, mintingRedeemers, validity); err != nil {
 				return err
 			}
 		}

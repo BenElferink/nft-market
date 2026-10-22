@@ -113,3 +113,38 @@ export function rawDatumWitnesses(hex: string): string[] {
   if (!array || array.major !== 4) fail();
   return array.children.map(item => bytesToHex(bytes.subarray(item.start, item.end)));
 }
+
+/** Disposable SDK read copy. Only eight-byte string/container length headers
+ * are narrowed after the bounded parser has proved their actual lengths.
+ * Tags, integers, chunks, map order and every other byte remain unchanged.
+ * Never hash, evaluate, sign or submit this semantic copy as original wire. */
+export function cborForSemanticRead(hex: string): string {
+  const { bytes, root } = readCborSlices(hex);
+  const output = new Uint8Array(bytes.length);
+  let offset = 0;
+  const copy = (start: number, end: number) => { output.set(bytes.subarray(start, end), offset); offset += end - start; };
+  function write(item: CborSlice): void {
+    if (item.major >= 2 && item.major <= 5 && item.headerEnd - item.start === 9 && item.argument !== null) {
+      const length = item.argument, major = item.major << 5;
+      if (length < 24n) output[offset++] = major | Number(length);
+      else {
+        const width = length <= 255n ? 1 : length <= 65535n ? 2 : 4;
+        output[offset++] = major | (width === 1 ? 24 : width === 2 ? 25 : 26);
+        for (let index = width - 1; index >= 0; index--) output[offset++] = Number((length >> BigInt(index * 8)) & 255n);
+      }
+    } else copy(item.start, item.headerEnd);
+    let cursor = item.headerEnd;
+    for (const child of item.children) {
+      copy(cursor, child.start); write(child); cursor = child.end;
+    }
+    copy(cursor, item.end);
+  }
+  write(root);
+  return bytesToHex(output.subarray(0, offset));
+}
+
+/** Original signing commitment, without any domain-decoder normalization. */
+export function transactionBodyBytes(hex: string): Uint8Array {
+  const { bytes, root } = transaction(hex), body = root.children[0]!;
+  return bytes.slice(body.start, body.end);
+}

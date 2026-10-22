@@ -52,7 +52,7 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	if len(unit) < 56 {
 		return nil, errors.New("invalid asset unit")
 	}
-	listings, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=$1 ORDER BY price_num,id`, unit)
+	listings, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=$1 ORDER BY `+listingPriceRankSQL+`,price_num,id`, unit)
 	if e != nil {
 		return nil, e
 	}
@@ -89,7 +89,7 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 				a["quantity"] = asset["quantity"]
 			}
 		}
-		resolved = Document{"listing": l, "listed": String(l, "priceLovelace") != "0"}
+		resolved = Document{"listing": l, "listed": marketDocumentListed(l)}
 	} else if asset != nil {
 		stub := Stub(asset)
 		listings = append(listings, stub)
@@ -137,7 +137,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	for _, asset := range assets {
 		byAsset[String(asset, "unit")] = asset
 	}
-	asks, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY price_num,id`, units)
+	asks, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY `+listingPriceRankSQL+`,price_num,id`, units)
 	if e != nil {
 		return nil, e
 	}
@@ -182,8 +182,14 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	}
 	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image, "hasMore": more}, nil
 }
-func (db *DB) WalletListings(ctx context.Context, address, stake string) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND (seller=$1 OR ($2<>'' AND seller_stake=$2)) ORDER BY listed_at_ms DESC,id LIMIT 500`, address, stake)
+// WalletListings discovers public rows only. Payment-address hints never grant
+// cancellation authority; transaction preparation still authenticates the datum
+// and requires the actual wallet payment-key signature.
+func (db *DB) WalletListings(ctx context.Context, address, stake string, paymentAddresses, paymentKeys []string) ([]Document, error) {
+	if len(paymentAddresses) > 400 || len(paymentKeys) > 200 {
+		return nil, errors.New("wallet discovery exceeds its safe limit")
+	}
+	return db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND (seller=$1 OR ($2<>'' AND seller_stake=$2) OR seller=ANY($3::text[]) OR (body ? 'marketOwnerKey' AND body->>'marketOwnerKey'=ANY($4::text[]))) ORDER BY listed_at_ms DESC,id LIMIT 500`, address, stake, paymentAddresses, paymentKeys)
 }
 func (db *DB) Home(ctx context.Context) (Document, error) {
 	home, e := db.Document(ctx, `SELECT body FROM home_rollups WHERE scope='cardano'`)
@@ -328,8 +334,8 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
        max(collection_stem) FILTER(WHERE left(lower(asset_name),8)<>'000643b0') AS stem,
        min(created_at_slot) AS first_slot,max(created_at_slot) AS last_slot
       FROM assets WHERE chain='cardano' AND policy_id=$1
-    ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),
-    bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1),
+    ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND COALESCE(body->>'recoveryOnly','false')<>'true'),
+    bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND NOT (body ? 'amountAssets') AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total),
     mint AS(SELECT image FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1),
     derived AS(SELECT
@@ -359,7 +365,7 @@ func RefreshMarketCollection(ctx context.Context, tx pgx.Tx, policy string) erro
 	if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$'),volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
+	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND COALESCE(body->>'recoveryOnly','false')<>'true'),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$' AND NOT (body ? 'amountAssets') AND COALESCE(body->>'recoveryOnly','false')<>'true'),volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
 	return err
 }
 

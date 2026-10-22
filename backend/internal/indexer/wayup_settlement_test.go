@@ -211,6 +211,48 @@ func TestWayupConfirmedOperatorPayoutsReachNetPriceSales(t *testing.T) {
 	}
 }
 
+func TestWayupRecoveryOnlySourcesCannotCreateSales(t *testing.T) {
+	for _, form := range []string{"bundle", "token-escrow"} {
+		t.Run(form, func(t *testing.T) {
+			fixture := wayupOperatorWitnesses(t)
+			m := fixture.Witnesses[0].Match
+			originalAssets := m.Value.Assets
+			assets := map[string]json.Number{}
+			if form == "bundle" {
+				for unit, quantity := range m.Value.Assets {
+					assets[unit] = quantity
+				}
+			}
+			assets[strings.Repeat("ee", 28)+".42"] = "9"
+			m.Value.Assets = assets
+			if form == "token-escrow" {
+				for i, output := range fixture.Produced {
+					for unit := range originalAssets {
+						if _, delivered := output.Value.Assets[unit]; delivered {
+							fixture.Produced[i].Value.Assets = map[string]json.Number{strings.Repeat("ee", 28) + ".42": "9"}
+						}
+					}
+				}
+			}
+			order, err := cardano.DecodeForeignOrder(m.UTxO(), "mainnet")
+			if err != nil || !order.RecoveryOnly || order.Wayup == nil {
+				t.Fatal("typed nonstandard source did not retain owner recovery", order, err)
+			}
+			e := legacyJPGEngine()
+			e.Venues = []Venue{{Venue: "wayup", Address: m.Address}}
+			for _, branch := range []uint64{0, 1} {
+				fields := []any{uint64(0)}
+				if branch == 1 {
+					fields = nil
+				}
+				if proof := e.externalSaleEvidence(m, "wayup", m.UTxO(), branch, fields, fixture.Produced, ""); proof.Action != "" {
+					t.Fatal("owner-recovery source created trade evidence", form, branch, proof)
+				}
+			}
+		})
+	}
+}
+
 func TestWayupOperatorRecognitionRejectsSettlementMutations(t *testing.T) {
 	for _, scenario := range []string{"missing-marker", "wrong-marker", "wrong-source-ref", "wrong-source-hash", "wrong-payout-order", "underpaid-seller", "underpaid-royalty", "native-asset-first", "native-asset-remaining", "datum-on-remaining", "self-transfer", "stake-self-transfer", "cancel", "duplicate-output", "wrong-output-transaction", "unauthenticated-datum"} {
 		t.Run(scenario, func(t *testing.T) {

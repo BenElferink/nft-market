@@ -14,7 +14,6 @@ import {
   parseBidDatum,
   parseEscrowListingDatum,
   marketRedeemer,
-  cnftioRedeemer,
 } from "./plutus-data.ts";
 
 const seller = "aa".repeat(28);
@@ -76,7 +75,6 @@ describe("Aggro Plutus datums", () => {
     expect(bidRedeemer.accept().index).toBe(2n);
     expect(marketRedeemer.cancel().index).toBe(0n);
     expect(marketRedeemer.buy().index).toBe(1n);
-    expect(cnftioRedeemer.buy().index).toBe(0n);
   });
 });
 

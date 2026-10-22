@@ -1,23 +1,29 @@
 // @vitest-environment node
 import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, PrivateKey, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TxOut, mainnet } from "@evolution-sdk/evolution";
+import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import type { Listing, TxIntent } from "@aggro/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import deployment from "../test-fixtures/wayup-deployment.json";
 import witnesses from "../test-fixtures/wayup-mainnet-witnesses.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
-import releases from "../test-fixtures/releases.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
 import { approvedReleases } from "./approved-release.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
-import { transactionRedeemers, datumWitnessPreimages, walletWitnessFormat } from "./datum-witness.ts";
-import { hexToBytes } from "./hex.ts";
+import { compileRelease } from "./release-cli.ts";
+import { applyFeeQuote, type FeeQuote } from "./fees.ts";
+import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
+import { authenticateDatum, transactionRedeemers, datumWitnessPreimages, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
+import { bytesToHex, hexToBytes } from "./hex.ts";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { parseForeignRecovery } from "./foreign-recovery.ts";
 import { plutusAddress } from "./jpg-market.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { registryDatum, parseAskDatum } from "./plutus-data.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
 import { WAYUP_HASH, WAYUP_FEE_ADDRESS, decodeWayupDatum } from "./wayup-market.ts";
 
+const hasDB = databaseBackedIntegrationEnabled(), feeAuthority = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex("79".repeat(32))));
 const paymentSeed = "11".repeat(32), stakeSeed = "22".repeat(32);
 const paymentKey = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(paymentSeed)));
 const stakeKey = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(stakeSeed)));
@@ -46,29 +52,34 @@ function environment(action: Action, authority: "stake" | "payment" = "stake", h
   const sourceUnit = source.assets[0]!.unit, sourcePolicy = sourceUnit.slice(0, 56), sourceName = sourceUnit.slice(56);
   const listing: Listing = { id: "wayup-order", chain: "cardano", venue: "wayup", marketProfile: "wayup-ask", marketAddress: source.address, marketOwnerKey: decoded.owner, utxo: { txHash: source.txHash, index: source.index }, seller: historical ? decoded.payouts[0]!.address : seller, priceLovelace: historical ? "10000000" : "100000000", name: "Wayup NFT", image: "", asset: { policyId: sourcePolicy, assetName: sourceName, unit: sourceUnit, quantity: "1" }, collectionPolicyId: sourcePolicy };
   const rows: PublicUTxO[] = [source, { txHash: "aa".repeat(32), index: 0, address: wallet, lovelace: "500000000", assets: [] }, { txHash: "bb".repeat(32), index: 0, address: wallet, lovelace: "50000000", assets: [] }];
-  if (action === "migrate") rows.push({ txHash: "dd".repeat(32), index: 0, address: releases.mainnet.scripts.registry.address, lovelace: "3000000", assets: [{ unit: releases.mainnet.scripts.registry.hash + sourcePolicy, quantity: "1" }], datumType: "inline", datum: Data.toCBORHex(registryDatum({ policyId: sourcePolicy, ownerVkh: "55".repeat(28), ownerStake: "66".repeat(28), royaltyBps: 500n, metadataHash: "99".repeat(32) })) });
-  const intent: TxIntent = { kind: action, chain: "cardano", venue: "wayup", description: "Candidate Wayup acceptance proof", aggroService: action !== "unlist", payouts: action !== "unlist" ? [{ address: releases.mainnet.serviceAddress, lovelace: "5000000", label: "Aggro service fee" }] : [], notes: [], build: action === "migrate" ? { action, listing } : { action, listings: [listing] } };
+  if (action === "migrate") rows.push({ txHash: "dd".repeat(32), index: 0, address: release.scripts.registry.address, lovelace: "3000000", assets: [{ unit: release.scripts.registry.hash + sourcePolicy, quantity: "1" }], datumType: "inline", datum: Data.toCBORHex(registryDatum({ policyId: sourcePolicy, ownerVkh: "55".repeat(28), ownerStake: "66".repeat(28), royaltyBps: 500n, metadataHash: "99".repeat(32) })) });
+  const intent: TxIntent = { kind: action, chain: "cardano", venue: "wayup", description: "Candidate Wayup acceptance proof", aggroService: action !== "unlist", payouts: action !== "unlist" ? [{ address: release.serviceAddress, lovelace: "5000000", label: "Aggro service fee" }] : [], notes: [], build: action === "migrate" ? { action, listing } : { action, listings: [listing] } };
   return { action, authority, rows, source, intent, listing, rawDatum, sourceUnit, decoded, inline };
 }
 
 function fixture(env: ReturnType<typeof environment>, intent: TxIntent, built?: { cbor: string; hash: string }) {
   const seeds = env.action !== "buy" && env.authority === "stake" ? [paymentSeed, stakeSeed] : [paymentSeed];
-  return { release: releases.mainnet, request: { cbor: built?.cbor ?? "", bodyHash: built?.hash ?? "", intent, wallet: { changeAddress: wallet, addresses: [wallet] } }, rows: env.rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seeds: seeds.map(seed => Buffer.from(seed, "hex").toString("base64")) };
+  return { release, loyalty: env.action !== "unlist", request: { cbor: built?.cbor ?? "", bodyHash: built?.hash ?? "", intent, wallet: { changeAddress: wallet, addresses: [wallet] } }, rows: env.rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seeds: seeds.map(seed => Buffer.from(seed, "hex").toString("base64")) };
 }
 function marker<T>(output: string, prefix: string): T {
   const line = output.split("\n").find(line => line.startsWith(prefix));
   if (!line) throw new Error(output);
   return JSON.parse(line.slice(prefix.length)) as T;
 }
-let harness: ReturnType<typeof createForeignGoHarness>;
+let release: ContractRelease, harness: ReturnType<typeof createForeignGoHarness>;
 const previousRelease = approvedReleases.mainnet;
-beforeAll(() => { approvedReleases.mainnet = releases.mainnet as ContractRelease; harness = createForeignGoHarness({}); });
+beforeAll(() => { release = compileRelease("mainnet", "01".repeat(32) + "#0", "private-wayup-browser", feeAuthority); approvedReleases.mainnet = release; harness = createForeignGoHarness({}); }, 60_000);
 afterAll(() => { harness?.cleanup(); approvedReleases.mainnet = previousRelease; vi.useRealTimers(); });
 
 async function build(action: Action, authority: "stake" | "payment" = "stake", historical = false, emptyName = false, inline = false) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
-  const env = environment(action, authority, historical, emptyName, inline);
+  return buildEnvironment(environment(action, authority, historical, emptyName, inline));
+}
+async function buildEnvironment(env: ReturnType<typeof environment>) {
   const prepared = marker<TxIntent>(await harness.run(fixture(env, env.intent), "TestBrowserForeignPreparedFixture"), "PREPARED_INTENT:");
+  const slot = Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig);
+  const quote: FeeQuote = { id: "private-wayup-quote", programId: "browser-program", network: "mainnet", releaseId: release.id, changeAddress: wallet, action: env.action, assetCount: 1, confirmedCount: 0, tier: 0, serviceLovelace: "5000000", identityVerified: false, feeAuthorizationKeyHash: feeAuthority, expiresAt: new Date(Date.now() + 300_000).toISOString(), expiresAtSlot: (slot + 300n).toString() };
+  const intent = env.action === "unlist" ? prepared : applyFeeQuote(prepared, quote);
   const evaluations: string[] = [];
   const api = {
     protocol: async () => protocol,
@@ -78,7 +89,7 @@ async function build(action: Action, authority: "stake" | "payment" = "stake", h
     utxos: async (input: { body: { address?: string; addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => env.rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.address ? row.address === input.body.address : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)),
     evaluate: async (input: { body: { cbor: string } }) => { evaluations.push(input.body.cbor); return marker<Evaluation[]>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); },
   };
-  const built = await buildUnsignedTx({ intent: prepared, wallet: { changeAddress: wallet, addresses: [wallet] }, client: makePublicChainClient(api as unknown as PublicAPI, "mainnet"), network: "mainnet" });
+  const built = await buildUnsignedTx({ intent, wallet: { changeAddress: wallet, addresses: [wallet] }, client: makePublicChainClient(api as unknown as PublicAPI, "mainnet"), network: "mainnet" });
   expect(evaluations.at(-1)).toBe(built.cbor);
   const measured = await api.evaluate({ body: { cbor: built.cbor } }), tx = Transaction.fromCBORHex(built.cbor);
   expect(measured).toHaveLength(1);
@@ -92,9 +103,32 @@ async function build(action: Action, authority: "stake" | "payment" = "stake", h
     expect(budget?.exUnits.steps).toBeGreaterThanOrEqual(BigInt(units.cpu));
   }
   expect(TransactionHash.toHex(TransactionBody.toHash(tx.body))).toBe(built.hash);
-  if (!inline) expect(datumWitnessPreimages(built.cbor)).toContain(env.rawDatum);
-  expect(await harness.run(fixture(env, prepared, built), "TestBrowserProducedTransactionFixture")).toContain("PASS");
-  return { env, prepared, built, tx };
+  if (!env.inline) expect(datumWitnessPreimages(built.cbor)).toContain(env.rawDatum);
+  if (hasDB || env.action === "unlist") expect(await harness.run(fixture(env, intent, built), "TestBrowserProducedTransactionFixture")).toContain("PASS");
+  return { env, prepared: intent, built, tx };
+}
+function typedRecoveryEnvironment(authority: "stake" | "payment", amount: bigint, pointer = false) {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
+  const env = environment("unlist", authority), owner = authority === "stake" ? stakeKey : paymentKey;
+  const originalAddress = authority === "stake" ? addressFromPaymentStake("33".repeat(28), stakeKey, "mainnet") : wallet;
+  const ownerAddress = pointer ? c(0, [c(0, [hexToBytes(owner)]), c(0, [c(1, [1n, 2n, 3n])])]) : plutusAddress(originalAddress);
+  const data = c(0, [[c(0, [plutusAddress(royaltyAddress), 1n]), c(0, [ownerAddress, amount])], hexToBytes(owner)]);
+  const recovery = parseForeignRecovery(data, "wayup-ask", "mainnet");
+  if (!recovery?.address) throw new Error("Expected typed owner recovery fixture.");
+  const normalized = Data.toCBORHex(data), raw = "d8668200" + normalized.slice(4);
+  env.rawDatum = raw;
+  env.source.datum = raw;
+  // The original noncanonical bytes have their own hash, preserved verbatim.
+  env.source.datumHash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+  env.source.assets.push({ unit: "cd".repeat(28), quantity: "500" });
+  env.listing.seller = recovery.address;
+  env.listing.priceLovelace = "0";
+  env.listing.recoveryOnly = true;
+  return env;
+}
+function serializeOriginalDatum(tx: Transaction.Transaction, env: ReturnType<typeof environment>) {
+  const parameters = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
+  return serializeDatumTransaction(withDatumWitnesses(tx, [authenticateDatum(env.rawDatum, env.source.datumHash!)], parameters));
 }
 type Built = Awaited<ReturnType<typeof build>>;
 const builtByAction = new Map<string, Built>();
@@ -120,7 +154,7 @@ describe("deployed Wayup browser → Go preparation, phase-two evaluation and in
         expect(Address.toBech32(delivered[0]!.address)).toBe(wallet);
         expect(Assets.lovelaceOf(delivered[0]!.assets)).toBeGreaterThanOrEqual(BigInt(env.source.lovelace));
       } else {
-        expect(Address.toBech32(delivered[0]!.address)).toBe(releases.mainnet.scripts.ask.address);
+        expect(Address.toBech32(delivered[0]!.address)).toBe(release.scripts.ask.address);
         const ask = delivered[0]!.datumOption;
         expect(ask?._tag === "InlineDatum" && parseAskDatum(ask.data)?.sellerVkh).toBe(paymentKey);
         expect(tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toContain(paymentKey);
@@ -130,10 +164,81 @@ describe("deployed Wayup browser → Go preparation, phase-two evaluation and in
     if (!historical && !emptyName && !inline) builtByAction.set(`${action}:${authority}`, result);
   }, 120_000);
 
+  it.each([0n, -1n, 1n << 80n])("recovers every original asset when typed payout economics are %s", async amount => {
+    for (const authority of ["payment", "stake"] as const) {
+      const result = await buildEnvironment(typedRecoveryEnvironment(authority, amount));
+      expect(result.prepared.build?.action === "unlist" && result.prepared.build.listings[0]!.recoveryOnly).toBe(true);
+      expect(result.tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toContain(authority === "stake" ? stakeKey : paymentKey);
+      const refund = result.tx.body.outputs.find(output => Address.toBech32(output.address) === result.env.listing.seller && Assets.getByUnit(output.assets, "cd".repeat(28)) === 500n);
+      expect(refund).toBeDefined();
+      expect(Assets.getByUnit(refund!.assets, unit)).toBe(1n);
+      expect(Assets.lovelaceOf(refund!.assets)).toBeGreaterThanOrEqual(BigInt(result.env.source.lovelace));
+      expect(result.tx.body.mint).toBeUndefined();
+      expect(result.tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).not.toContain(feeAuthority);
+    }
+  }, 180_000);
+
+  it.each([0x8000000000000000n, 0xffffffffffffffffn])("preserves native output quantity %s through exact VM and private owner recovery", async quantity => {
+    for (const authority of ["payment", "stake"] as const) {
+      const env = typedRecoveryEnvironment(authority, -1n), native = env.source.assets.find(asset => asset.unit === "cd".repeat(28))!;
+      native.quantity = quantity.toString();
+      const result = await buildEnvironment(env), refund = result.tx.body.outputs.find(output => Assets.getByUnit(output.assets, "cd".repeat(28)) === quantity);
+      expect(refund).toBeDefined();
+      expect(Address.toBech32(refund!.address)).toBe(env.listing.seller);
+      expect(Assets.getByUnit(refund!.assets, unit)).toBe(1n);
+      expect(Assets.lovelaceOf(refund!.assets)).toBeGreaterThanOrEqual(BigInt(env.source.lovelace));
+      expect(result.tx.body.mint).toBeUndefined();
+      const fixtureValue = fixture(env, result.prepared, result.built);
+      for (const invalid of ["0", "-1", "18446744073709551616"]) {
+        await expect(harness.run({ ...fixtureValue, rows: fixtureValue.rows.map(row => row === env.source ? { ...row, assets: row.assets.map(asset => asset.unit === native.unit ? { ...asset, quantity: invalid } : asset) } : row) }, "TestBrowserProducedTransactionFixture")).rejects.toThrow(/actual browser-built transaction rejected by Go:/);
+      }
+    }
+  }, 180_000);
+
+  it("recovers a typed payment-owner pointer to its same-key enterprise address", async () => {
+    const result = await buildEnvironment(typedRecoveryEnvironment("payment", -1n, true));
+    expect(result.env.listing.seller).toBe(addressFromPaymentStake(paymentKey, null, "mainnet"));
+    expect(result.tx.body.outputs.some(output => Address.toBech32(output.address) === result.env.listing.seller && Assets.getByUnit(output.assets, unit) === 1n && Assets.getByUnit(output.assets, "cd".repeat(28)) === 500n)).toBe(true);
+  }, 180_000);
+
+  it("rejects typed owner confusion, malformed amounts, mode changes and zero-price buy/migrate", async () => {
+    const base = typedRecoveryEnvironment("stake", -1n);
+    const sourceData = Data.fromCBORHex(base.rawDatum) as Data.Constr;
+    const rows = sourceData.fields[0] as Data.Constr[];
+    const malformed = [c(0, [rows, hexToBytes("44".repeat(28))]), c(0, [[c(0, [rows[1]!.fields[0]!, new Uint8Array()])], hexToBytes(stakeKey)]), c(0, [[c(0, [c(0, [c(0, [hexToBytes(paymentKey)]), c(0, [c(1, [1n, 2n, 3n])])]), -1n])], hexToBytes(stakeKey)])];
+    for (const data of malformed) {
+      const env = typedRecoveryEnvironment("stake", -1n), raw = Data.toCBORHex(data);
+      env.source.datum = raw; env.source.datumHash = DatumHash.toHex(Data.toDatumHash(data)); env.rawDatum = raw;
+      await expect(harness.run(fixture(env, env.intent), "TestBrowserForeignPreparedFixture")).rejects.toThrow();
+    }
+    const mode = typedRecoveryEnvironment("stake", -1n); delete mode.listing.recoveryOnly;
+    await expect(harness.run(fixture(mode, mode.intent), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/recovery|source/);
+    for (const action of ["buy", "migrate"] as const) {
+      const env = typedRecoveryEnvironment("stake", -1n);
+      const changed: TxIntent = { ...env.intent, kind: action, aggroService: true, build: action === "buy" ? { action, listings: [env.listing] } : { action, listing: env.listing } };
+      await expect(harness.run(fixture(env, changed), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/recovery/);
+    }
+  }, 180_000);
+
+  it("binds typed recovery to its exact full refund and actual stake signer", async () => {
+    const result = await buildEnvironment(typedRecoveryEnvironment("stake", -1n));
+    const refundIndex = result.tx.body.outputs.findIndex(output => Assets.getByUnit(output.assets, "cd".repeat(28)) === 500n), refund = result.tx.body.outputs[refundIndex]!;
+    const alias = addressFromPaymentStake("33".repeat(28), "77".repeat(28), "mainnet");
+    const changed = new Transaction.Transaction({ ...result.tx, body: new TransactionBody.TransactionBody({ ...result.tx.body, outputs: result.tx.body.outputs.map((output, index) => index === refundIndex ? new TxOut.TransactionOutput({ ...refund, address: Address.fromBech32(alias) }) : output) }) });
+    const built = { cbor: serializeOriginalDatum(changed, result.env), hash: TransactionHash.toHex(TransactionBody.toHash(changed.body)) };
+    expect(datumWitnessPreimages(built.cbor)).toEqual([result.env.rawDatum]);
+    expect(await harness.run({ cbor: built.cbor, rows: result.env.rows, protocol }, "TestBrowserScriptEvaluationFixture")).toContain("SCRIPT_EVALUATION:");
+    await expect(harness.run(fixture(result.env, result.prepared, built), "TestBrowserProducedTransactionFixture")).rejects.toThrow(/settlement|payout|transfer/);
+    const missing = new Transaction.Transaction({ ...result.tx, body: new TransactionBody.TransactionBody({ ...result.tx.body, requiredSigners: [KeyHash.fromHex(paymentKey)] }) });
+    const cbor = serializeOriginalDatum(missing, result.env);
+    await expect(harness.run({ cbor, rows: result.env.rows, protocol }, "TestBrowserScriptEvaluationFixture")).rejects.toThrow(/rejected/);
+    await expect(harness.run(fixture(result.env, result.prepared, { cbor, hash: TransactionHash.toHex(TransactionBody.toHash(missing.body)) }), "TestBrowserProducedTransactionFixture")).rejects.toThrow(/signer|owner|authority/);
+  }, 180_000);
+
   it("requires the actual stake owner signature rather than its seller payment key", async () => {
     const original = builtByAction.get("unlist:stake") ?? await build("unlist");
     const tx = new Transaction.Transaction({ ...original.tx, body: new TransactionBody.TransactionBody({ ...original.tx.body, requiredSigners: [KeyHash.fromHex(paymentKey)] }) });
-    const cbor = Transaction.toCBORHexWithFormat(tx, walletWitnessFormat(original.built.cbor));
+    const cbor = serializeOriginalDatum(tx, original.env);
     expect(datumWitnessPreimages(cbor)).toContain(original.env.rawDatum);
     await expect(harness.run({ cbor, rows: original.env.rows, protocol }, "TestBrowserScriptEvaluationFixture")).rejects.toThrow(/rejected/);
   }, 120_000);
@@ -158,9 +263,9 @@ describe("deployed Wayup browser → Go preparation, phase-two evaluation and in
         const change = outputs[index]!; outputs[index] = new TxOut.TransactionOutput({ ...change, assets: Assets.merge(change.assets, Assets.fromLovelace(before - after)) });
       }
       const changed = new Transaction.Transaction({ ...tx, body: new TransactionBody.TransactionBody({ ...tx.body, outputs }) });
-      const built = { cbor: Transaction.toCBORHexWithFormat(changed, walletWitnessFormat(original.built.cbor)), hash: TransactionHash.toHex(TransactionBody.toHash(changed.body)) };
+      const built = { cbor: serializeOriginalDatum(changed, env), hash: TransactionHash.toHex(TransactionBody.toHash(changed.body)) };
       expect(datumWitnessPreimages(built.cbor)).toContain(env.rawDatum);
-      await expect(harness.run(fixture(env, original.prepared, built), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+      if (hasDB) await expect(harness.run(fixture(env, original.prepared, built), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
       if (mutation.compiledRejects) await expect(harness.run({ cbor: built.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture")).rejects.toThrow(/rejected/);
       else expect(await harness.run({ cbor: built.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture")).toContain("SCRIPT_EVALUATION:");
     }

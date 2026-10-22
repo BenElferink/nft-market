@@ -964,6 +964,11 @@ export interface components {
             marketTerms?: components["schemas"]["MarketTerms"];
             /** @description Authenticated source datum cancellation key. It can be a stake key for Wayup; never grants authority without live revalidation. */
             marketOwnerKey?: string;
+            nativePrice?: components["schemas"]["NativePrice"];
+            /** @description Exact chosen native payment quantities in the prepared transaction. */
+            priceAssets?: components["schemas"]["NativeAssetAmount"][];
+            /** @description Authenticated owner recovery only. The zero ADA price is not a sale quote. Buying, cart selection and offers are unavailable for this order form. */
+            recoveryOnly?: boolean;
         };
         Offer: {
             id: string;
@@ -980,6 +985,12 @@ export interface components {
             marketProfile?: string;
             marketAddress?: string;
             marketTerms?: components["schemas"]["MarketTerms"];
+            /** @description Actual native asset proceeds escrowed in the existing offer, separate from amountLovelace. */
+            amountAssets?: components["schemas"]["NativeAssetAmount"][];
+            /** @description Exact original ask output bound by the existing offering. It must be consumed with the offer to accept. */
+            targetListing?: components["schemas"]["UtxoRef"];
+            /** @description Authenticated owner cancellation only; this order is not eligible for acceptance. */
+            recoveryOnly?: boolean;
         };
         CollectionRecord: {
             policyId: string;
@@ -1030,6 +1041,8 @@ export interface components {
             priceLovelace: string;
             soldAt: string;
             collectionPolicyId: string;
+            /** @description Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume. */
+            priceAssets?: components["schemas"]["NativeAssetAmount"][];
         };
         Socials: components["schemas"]["CollectionRecord"]["socials"];
         /** @enum {string} */
@@ -1039,6 +1052,8 @@ export interface components {
             lovelace: string;
             label?: string;
             side?: components["schemas"]["PayoutSide"];
+            /** @description Exact native asset quantities, in raw ledger units, transferred in this payout. These are never ADA amounts. */
+            assets?: components["schemas"]["NativeAssetAmount"][];
         };
         /** @enum {string} */
         TxIntentKind: "list" | "unlist" | "buy" | "offer" | "cancel-offer" | "accept-offer" | "reject-offer" | "migrate" | "registry-update" | "update-price";
@@ -1070,6 +1085,8 @@ export interface components {
             /** @enum {string} */
             action: "buy";
             listings: components["schemas"]["Listing"][];
+            /** @description Explicit payment token selection for a native wildcard-priced source. Independently checked against its live datum. */
+            selectedPaymentUnit?: string;
         } | {
             /** @enum {string} */
             action: "unlist";
@@ -1141,6 +1158,10 @@ export interface components {
             offerKind?: "asset" | "collection";
             amountLovelace?: string;
             previousAmountLovelace?: string;
+            /** @description Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume. */
+            amountAssets?: components["schemas"]["NativeAssetAmount"][];
+            /** @description Native listing terms, including a policy wildcard before the buyer chooses an exact payment token. */
+            nativePrice?: components["schemas"]["NativePrice"];
         };
         RankedCollection: {
             collection: components["schemas"]["CollectionRecord"];
@@ -1539,6 +1560,17 @@ export interface components {
         PrepareTransactionInput: {
             intent: components["schemas"]["TxIntent"];
             wallet: components["schemas"]["Wallet"];
+        };
+        NativeAssetAmount: {
+            unit: string;
+            quantity: string;
+        };
+        /** @description Native token price in raw ledger units. Not an ADA valuation. Wildcards require an explicit selected payment token under the policy. */
+        NativePrice: {
+            policyId: string;
+            assetName: string;
+            quantity: string;
+            anyToken: boolean;
         };
     };
     responses: never;
@@ -2679,6 +2711,7 @@ export interface operations {
     holdings: {
         parameters: {
             query?: {
+                /** @description A network-matched key stake address, or a validated key-payment address. Payment lookup includes its same-key enterprise projection and returns no invented stake identity. */
                 address?: string;
             };
             header?: never;
@@ -2767,6 +2800,8 @@ export interface operations {
         parameters: {
             query?: {
                 address?: string;
+                /** @description Optional public discovery hints: at most 200 network-matched key-payment addresses. Enterprise projections and payment owner keys are derived by the server; these hints grant no signing authority. */
+                paymentAddresses?: string[];
             };
             header?: never;
             path: {

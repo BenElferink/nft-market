@@ -73,34 +73,5 @@ func parseForeignLegacy(u UTxO, network string) (*ForeignOrder, error) {
 }
 
 func parseForeignTokenRiot(u UTxO, network string) (*ForeignOrder, error) {
-	auth, err := AuthenticateTokenRiotOrder(u, network)
-	if err != nil {
-		return nil, err
-	}
-	d := auth.Datum
-	// Offering identifies another ask by outref. It cannot be represented as an
-	// independent wallet-NFT offer without authenticating that paired ask.
-	if d.Kind != "ask" {
-		return nil, errors.New("Token Riot paired-ask offers remain disabled")
-	}
-	if err := tokenRiotOrdinaryADA(d.Payment, true); err != nil {
-		return nil, err
-	}
-	asset, err := oneMarketNFT(u)
-	if err != nil {
-		return nil, err
-	}
-	seller, err := TokenRiotPayToAddress(d.Owner, network)
-	if err != nil {
-		return nil, err
-	}
-	payouts := []ForeignPayout{{Address: seller, Lovelace: new(big.Int).Set(d.Payment.Amount), Label: "Seller"}}
-	for _, r := range d.Royalties {
-		address, err := TokenRiotPayToAddress(r.Recipient, network)
-		if err != nil {
-			return nil, err
-		}
-		payouts = append(payouts, ForeignPayout{Address: address, Lovelace: new(big.Int).Set(r.Lovelace), Label: "Collection royalties"})
-	}
-	return &ForeignOrder{TokenRiot: d, Owner: d.Owner.Payment, Seller: seller, Kind: "ask", Policy: asset.Unit[:56], Name: asset.Unit[56:], Price: new(big.Int).Set(d.Payment.Amount), Deposit: u.Quantity("lovelace"), Payouts: payouts}, nil
+	return ParseForeignTokenRiot(u, network)
 }

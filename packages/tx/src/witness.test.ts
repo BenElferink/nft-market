@@ -6,6 +6,7 @@ import protocolFixture from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import jpgDeployments from "../test-fixtures/jpg-deployments.json";
 import { historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
 import { hexToBytes } from "./hex.ts";
+import { readCborSlices, transactionBodyBytes } from "./cbor-slices.ts";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 
 const key = PrivateKey.fromHex("11".repeat(32));
@@ -73,5 +74,29 @@ describe("wallet witnesses", () => {
     expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(unsignedCbor)));
     expect(signed.hash).toBe(TransactionHash.toHex(TransactionBody.toHash(prepared.body)));
     expect(signedTxFromCbor(signed.cbor).tx.body.scriptDataHash).toEqual(prepared.body.scriptDataHash);
+  });
+});
+
+
+describe("wallet signatures bind original body wire", () => {
+  it("signs and repeatedly merges a nonminimal body without canonicalizing its commitment", () => {
+    const initial = unsigned(), raw = cbor(initial), { root } = readCborSlices(raw), body = root.children[0]!;
+    const nonminimal = raw.slice(0, body.start * 2) + "bf" + raw.slice(body.headerEnd * 2, body.end * 2) + "ff" + raw.slice(body.end * 2);
+    const bodyHash = TransactionBody.toHashFromBytes(transactionBodyBytes(nonminimal));
+    expect(TransactionHash.toHex(bodyHash)).not.toBe(TransactionHash.toHex(TransactionBody.toHash(initial.body)));
+    const signature = new TransactionWitnessSet.VKeyWitness({ vkey: VKey.fromPrivateKey(key), signature: PrivateKey.sign(key, TransactionHash.toBytes(bodyHash)) });
+    const extra = TransactionWitnessSet.toCBORHex(TransactionWitnessSet.fromVKeyWitnesses([signature]));
+    const signed = assembleSignedCbor(nonminimal, extra), again = assembleSignedCbor(signed.cbor, extra);
+    expect(transactionBodyBytes(signed.cbor)).toEqual(transactionBodyBytes(nonminimal));
+    expect(again.cbor).toBe(signed.cbor);
+    expect(signed.hash).toBe(TransactionHash.toHex(bodyHash));
+    expect(signedTxFromCbor(signed.cbor).hash).toBe(signed.hash);
+    expect(serializeDatumTransaction(signedTxFromCbor(signed.cbor).tx)).toBe(signed.cbor);
+    expect(() => assembleSignedCbor(nonminimal, keys(initial))).toThrow(/does not sign/);
+  });
+  it("refuses to serialize mutated decoded domain state under old original-wire metadata", () => {
+    const initial = unsigned(), signed = assembleSignedCbor(cbor(initial), keys(initial)), decoded = signedTxFromCbor(signed.cbor).tx;
+    Object.defineProperty(decoded, "body", { value: new TransactionBody.TransactionBody({ ...decoded.body, fee: 99n }) });
+    expect(() => serializeDatumTransaction(decoded)).toThrow(/changed after its original wire/);
   });
 });

@@ -112,26 +112,77 @@ func TestJPGV2PairRefundIsSeparateFromOfferSale(t *testing.T) {
 	}
 }
 
-func TestJPGV2PairDoesNotAdmitUnprovenResidualTopUps(t *testing.T) {
+func TestJPGV2PairProceedsSeparateMinimumFundingFromEconomicCredit(t *testing.T) {
 	f := newFixture(t)
-	u, offer := foreignTestJPG(t, true)
-	unit := offer.Policy + "42"
-	plan, err := planForeign(u, offer, "accept-offer", unit, f.wallet, f.provider.protocol)
+	sourceUTxO, sourceOrder := foreignTestJPG(t, false)
+	offerUTxO, offerOrder := foreignTestJPG(t, true)
+	sourceUTxO.Ref = cardano.Ref{TxHash: strings.Repeat("bc", 32), Index: 1}
+	sourceOrder.Profile = offerOrder.Profile
+	sourceOrder.Owner, sourceOrder.Seller = strings.Repeat("cd", 28), f.wallet
+	source, err := planJPGV2Source(sourceUTxO, sourceOrder, offerUTxO, offerOrder, sourceOrder.Policy+sourceOrder.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = exactJPGV2PairProceeds(plan); err != nil {
-		t.Fatal("funded pair rejected", err)
-	}
-	u.Lovelace = "5000001"
-	plan, err = planForeign(u, offer, "accept-offer", unit, f.wallet, f.provider.protocol)
+	funded, err := planForeign(offerUTxO, offerOrder, "accept-offer", sourceOrder.Policy+sourceOrder.Name, f.wallet, f.provider.protocol)
 	if err != nil {
-		t.Fatal("underfunded fixture did not reach minimum normalization", err)
+		t.Fatal(err)
 	}
-	if plan.Terms.Seller == "1" {
-		t.Fatal("fixture did not exercise a seller minimum top-up")
+	if err = normalizeJPGV2PairProceeds(funded, source, f.provider.protocol); err != nil || funded.Terms.Seller != "95000000" || funded.Outputs[len(funded.Outputs)-1].Datum != nil {
+		t.Fatal("funded residual changed", funded, err)
 	}
-	if err = exactJPGV2PairProceeds(plan); err == nil {
-		t.Fatal("unproven listed offer minimum top-up was admitted")
+	offerUTxO.Lovelace = "6500000"
+	fundedLow, e := planForeign(offerUTxO, offerOrder, "accept-offer", sourceOrder.Policy+sourceOrder.Name, f.wallet, f.provider.protocol)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = normalizeJPGV2PairProceeds(fundedLow, source, f.provider.protocol); e != nil || fundedLow.Terms.Seller != "1500000" || fundedLow.Outputs[len(fundedLow.Outputs)-1].Datum != nil {
+		t.Fatal("funded below-floor residual gained unnecessary top-up", fundedLow, e)
+	}
+	offerUTxO.Lovelace = "5000001"
+	plan, err := planForeign(offerUTxO, offerOrder, "accept-offer", sourceOrder.Policy+sourceOrder.Name, f.wallet, f.provider.protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = normalizeJPGV2PairProceeds(plan, source, f.provider.protocol); err != nil {
+		t.Fatal(err)
+	}
+	seller := plan.Outputs[len(plan.Outputs)-1]
+	wantTag, _ := cardano.JPGV2PairProceedsTag(sourceUTxO.Ref, offerUTxO.Ref)
+	if plan.Terms.Seller != "1" || seller.Coins.String() != "2000000" || !bytes.Equal(seller.Datum.([]byte), wantTag) || plan.Terms.Payouts[len(plan.Terms.Payouts)-1].Lovelace != "2000000" {
+		t.Fatal("minimum was counted as new proceeds or lost marker", plan.Terms, seller)
+	}
+	shown := foreignPresentation("accept-offer", f.wallet, plan)
+	if shown[0].Label != "Seller" || shown[0].Lovelace != "1" || shown[0].Side != "credit" {
+		t.Fatal("seller credit includes owned minimum funding", shown)
+	}
+	funding, minimum := Payout{}, Payout{}
+	for _, row := range shown {
+		if row.Label == "Additional output funding" {
+			funding = row
+		}
+		if row.Label == "Seller output minimum funding" {
+			minimum = row
+		}
+	}
+	if funding.Side != "debit" || funding.Lovelace != "2000000" || minimum.Side != "info" || minimum.Lovelace != "1999999" || minimum.Address != f.wallet {
+		t.Fatal("self-funded seller minimum changed net proceeds", shown)
+	}
+	if jpgV2PairMinimumFunding(funded).Sign() != 0 || jpgV2PairMinimumFunding(plan).String() != "1999999" {
+		t.Fatal("minimum role accounting changed")
+	}
+	saved := seller.Datum
+	plan.Outputs[len(plan.Outputs)-1].Datum = nil
+	if jpgV2PairMinimumFunding(plan).Sign() != 0 {
+		t.Fatal("plain wallet change acquired minimum funding role")
+	}
+	plan.Outputs[len(plan.Outputs)-1].Datum = saved
+	protocol := f.provider.protocol
+	protocol.CoinsPerUtxoByte = "100000"
+	oversized, err := planForeign(offerUTxO, offerOrder, "accept-offer", sourceOrder.Policy+sourceOrder.Name, f.wallet, protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = normalizeJPGV2PairProceeds(oversized, source, protocol); err == nil {
+		t.Fatal("protocol minimum beyond tagged policy floor accepted")
 	}
 }

@@ -13,6 +13,7 @@ import { AssetTraits } from "@/components/asset-traits";
 import { MarketActivity } from "@/components/market-activity";
 import { UsdHint } from "@/components/ada-usd";
 import { FavoriteButton } from "@/components/favorite-button";
+import { ListingNativeConsideration } from "@/components/native-assets";
 import { assetOwnerAddress } from "@/lib/asset-owner";
 import { onDesk, requireUrlChain } from "@/lib/chain-route";
 import { pageMetadata } from "@/lib/site";
@@ -92,12 +93,11 @@ export default async function AssetPage({
             {listed ? (
               <div className="flex flex-wrap items-end justify-between gap-3 border-y border-border py-4">
                 <div className="min-w-0 space-y-2" data-testid="asset-listing">
-                  <p className="text-xs font-medium uppercase tracking-wider text-muted">Current ask</p>
+                  <p className="text-xs font-medium uppercase tracking-wider text-muted">{listing.recoveryOnly ? "Owner recovery" : "Current ask"}</p>
                   <VenueBadge venue={listing.venue} chain={listing.chain} />
-                  <p data-testid="asset-ask" className="flex flex-wrap items-baseline gap-x-2 tabular text-2xl font-semibold tracking-tight">
-                    <span>{formatAda(listing.priceLovelace, listing.chain)}</span>
-                    <UsdHint lovelace={listing.priceLovelace} size="lg" />
-                  </p>
+                  <div data-testid="asset-ask" className="flex flex-wrap items-baseline gap-x-2 tabular text-2xl font-semibold tracking-tight">
+                    {listing.recoveryOnly ? <span className="text-sm">Recover the complete source value</span> : listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <><span>{formatAda(listing.priceLovelace, listing.chain)}</span><UsdHint lovelace={listing.priceLovelace} size="lg" /></>}
+                  </div>
                 </div>
                 <AssetMarketControls
                   listing={listing}

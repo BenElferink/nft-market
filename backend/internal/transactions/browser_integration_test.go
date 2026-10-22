@@ -173,6 +173,7 @@ func TestBrowserProducedTransactionFixture(t *testing.T) {
 		Seed              []byte                    `json:"seed"`
 		RegistryRequest   *RegistryRequest          `json:"registryRequest"`
 		HolderPublication *browserHolderPublication `json:"holderPublication"`
+		ValidateOnly      bool                      `json:"validateOnly"`
 	}
 	if e = json.Unmarshal(raw, &fixture); e != nil {
 		t.Fatal(e)
@@ -244,6 +245,12 @@ func TestBrowserProducedTransactionFixture(t *testing.T) {
 	}
 	if v.BodyHash != request.BodyHash {
 		t.Fatal("browser and Go body hashes diverge")
+	}
+	// Historical owner keys are deliberately unavailable to these fixtures.
+	// Validate the original final body without fabricating a wallet signature.
+	if fixture.ValidateOnly {
+		fmt.Println("PRIVATE_VALIDATION: exact browser body accepted; signature submission unrun")
+		return
 	}
 	if len(fixture.Seeds) == 0 {
 		fixture.Seeds = [][]byte{fixture.Seed}

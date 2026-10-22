@@ -1,5 +1,7 @@
 import type { Listing } from "@aggro/types";
-import { assetKindFromQuantity, parseAssetQuantity } from "@aggro/types";
+import { assetKindFromQuantity, isCatalogNft, parseAssetQuantity } from "@aggro/types";
+import { cardanoBech32ToHex } from "@aggro/tx/address";
+import { orderSourceKey } from "@/lib/order-source";
 import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import {
   identityFromAddresses,
@@ -57,6 +59,36 @@ export function collectNativeHolding(
     ...prev,
     quantity: (parseAssetQuantity(prev.quantity) + parseAssetQuantity(quantity)).toString(),
   });
+}
+
+export const WALLET_DISCOVERY_ADDRESS_CAP = 200;
+
+/** A bounded public lookup set; never use these addresses as signing authority. */
+export function walletDiscoveryAddresses(values: Iterable<string>, network: 0 | 1): { addresses: string[]; truncated: boolean } {
+  const addresses: string[] = [], seen = new Set<string>();
+  let truncated = false;
+  for (const value of values) {
+    try {
+      const address = value.toLowerCase(), raw = cardanoBech32ToHex(address);
+      const header = Number.parseInt(raw.slice(0, 2), 16), kind = header >> 4;
+      if ((header & 15) !== network || ![0, 2, 4, 6].includes(kind) ||
+          (kind === 6 ? raw.length !== 58 : kind === 4 ? raw.length < 64 || raw.length > 80 : raw.length !== 114) || seen.has(address)) continue;
+      seen.add(address);
+      if (addresses.length === WALLET_DISCOVERY_ADDRESS_CAP) { truncated = true; break; }
+      addresses.push(address);
+    } catch { /* Public/provider hints can be malformed; the API validates again. */ }
+  }
+  return { addresses, truncated };
+}
+
+export function mergeWalletListings(initial: readonly Listing[], fresh: readonly Listing[]): Listing[] {
+  const rows = new Map<string, Listing>();
+  for (const row of [...initial, ...fresh]) rows.set(orderSourceKey(row), row);
+  return [...rows.values()];
+}
+
+export function walletInventoryListing(listing: Listing): boolean {
+  return listing.recoveryOnly === true || isCatalogNft(listing.asset);
 }
 
 export function splitWalletInventory(

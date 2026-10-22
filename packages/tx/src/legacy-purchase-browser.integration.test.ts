@@ -8,10 +8,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 // Candidate approval never changes the production catalog or public API.
 vi.mock("../../../backend/registry/market-profiles.json", async original => {
   const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
-  return { default: { ...catalog, profiles: catalog.profiles.map(profile => ["genesis-v2", "flipr-v1", "flipr-v2"].includes(profile.id) ? { ...profile, actions: { ...profile.actions, buy: true, unlist: true } } : profile) } };
+  return { default: { ...catalog, profiles: catalog.profiles.map(profile => ["genesis-v1", "genesis-v2", "genesis-v4", "flipr-v1", "flipr-v2"].includes(profile.id) ? { ...profile, actions: { ...profile.actions, buy: true, unlist: true } } : profile) } };
 });
 import deployments from "../test-fixtures/legacy-deployments.json";
 import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
+import genesisDeployments from "../test-fixtures/genesis-remaining-deployments.json";
+import genesisHistorical from "../test-fixtures/genesis-remaining-mainnet.json";
 import fliprHistorical from "../test-fixtures/flipr-mainnet-witnesses.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
@@ -41,7 +43,7 @@ const previous = approvedReleases.mainnet;
 beforeAll(() => {
   release = compileRelease("mainnet", "01".repeat(32) + "#0", "private-legacy-authorized-buy", authorizationKey);
   approvedReleases.mainnet = release;
-  harness = createForeignGoHarness({ "genesis-v2": ["buy", "unlist"], "flipr-v1": ["buy"], "flipr-v2": ["buy"] });
+  harness = createForeignGoHarness({ "genesis-v1": ["buy", "unlist"], "genesis-v2": ["buy", "unlist"], "genesis-v4": ["buy", "unlist"], "flipr-v1": ["buy"], "flipr-v2": ["buy"] });
 }, 60_000);
 afterAll(() => { harness?.cleanup(); approvedReleases.mainnet = previous; vi.useRealTimers(); });
 function marker<T>(output: string, prefix: string): T {
@@ -51,7 +53,7 @@ function marker<T>(output: string, prefix: string): T {
 function environment(profile: LegacyMarketProfile, fill = false, categories = 0, smallSplit = false) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
   const observed = fliprHistorical.transactions[0]!;
-  const record = profile === "flipr-v1" ? { ...observed, datumCbor: observed.datumCBOR } : historical.witnesses.find(row => row.profile === profile)!;
+  const record = profile === "flipr-v1" ? { ...observed, datumCbor: observed.datumCBOR } : [...historical.witnesses, ...genesisHistorical.transactions].find(row => row.profile === profile)!;
   let raw = record.datumCbor;
   const source: PublicUTxO = { ...record.source, assets: record.source.assets.map(asset => ({ ...asset })), datumType: "hash", datum: raw, datumHash: record.datumHash };
   const owner = decodeLegacyMarketDatum(raw, profile)!.owner;
@@ -102,7 +104,7 @@ type Environment = ReturnType<typeof environment>;
 async function build(env: Environment) {
   const prepared = marker<TxIntent>(await harness.run(env.fixture(env.intent), "TestBrowserForeignPreparedFixture"), "PREPARED_INTENT:");
   const intent = env.fill ? prepared : applyFeeQuote(prepared, env.quote), evaluated: string[] = [];
-  const api = { protocol: async () => protocol, chainContext: async () => ({ network: "mainnet", slot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), blockSlot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), unixTimeMs: Date.now().toString() }), script: async () => ({ cbor: deployments.profiles.find(row => row.id === env.profile)!.cbor, language: "PlutusV1" as const }), datum: async () => ({ cbor: env.raw }), utxos: async (input: { body: { address?: string; addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => env.rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.address ? row.address === input.body.address : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)), evaluate: async (input: { body: { cbor: string } }) => { evaluated.push(input.body.cbor); return marker<Array<{ tag: "spend"; index: number; memory: string; cpu: string }>>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); } };
+  const api = { protocol: async () => protocol, chainContext: async () => ({ network: "mainnet", slot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), blockSlot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), unixTimeMs: Date.now().toString() }), script: async () => ({ cbor: [...deployments.profiles, ...genesisDeployments.profiles].find(row => row.id === env.profile)!.cbor, language: "PlutusV1" as const }), datum: async () => ({ cbor: env.raw }), utxos: async (input: { body: { address?: string; addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => env.rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.address ? row.address === input.body.address : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)), evaluate: async (input: { body: { cbor: string } }) => { evaluated.push(input.body.cbor); return marker<Array<{ tag: "spend"; index: number; memory: string; cpu: string }>>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); } };
   const built = await buildUnsignedTx({ intent, wallet: env.wallet, network: "mainnet", client: makePublicChainClient(api as unknown as PublicAPI, "mainnet") }), tx = Transaction.fromCBORHex(built.cbor);
   expect(evaluated.at(-1)).toBe(built.cbor); expect(datumWitnessPreimages(built.cbor)).toEqual([env.raw]);
   expect(tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toEqual([paymentKeyHashHex(env.fill ? holder : buyer)]);
@@ -128,10 +130,10 @@ async function build(env: Environment) {
   return { env, prepared, built, tx };
 }
 describe("legacy one-body-signer purchases and existing offer fills", () => {
-  for (const profile of ["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "jpg-legacy-offers", "flipr-v1", "flipr-v2"] as const) it(`${profile} balances, executes the pinned V1 program and privately authorizes the exact body`, async () => { await build(environment(profile)); }, 180_000);
+  for (const profile of ["jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "jpg-legacy-offers", "flipr-v1", "flipr-v2"] as const) it(`${profile} balances, executes the pinned V1 program and privately authorizes the exact body`, async () => { await build(environment(profile)); }, 180_000);
   for (const categories of [1, 2]) it.skipIf(!hasDB)(`consumes HD proof inputs and retains ${categories} holder categories with private authorization`, async () => { await build(environment("jpg-legacy-buysell", false, categories)); }, 180_000);
   it("fills the original existing legacy JPG offer without fee authority or mint", async () => { const result = await build(environment("jpg-legacy-offers", true)); expect(result.tx.body.mint).toBeUndefined(); }, 180_000);
-  it.skipIf(!hasDB).each(["jpg-legacy-buysell", "genesis-v2", "flipr-v1", "flipr-v2"] as const)("rejects altered %s NFT/receipt delivery, additional authority and missing mint at the private boundary", async profile => {
+  it.skipIf(!hasDB).each(["jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v4", "flipr-v1", "flipr-v2"] as const)("rejects altered %s NFT/receipt delivery, additional authority and missing mint at the private boundary", async profile => {
     const result = await build(environment(profile));
     const parameters = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
     const receipt = legacyFeeReceipt(authorizationKey, result.env.source), index = result.tx.body.outputs.findIndex(row => Assets.getByUnit(row.assets, receipt.unit) === 1n), output = result.tx.body.outputs[index]!;

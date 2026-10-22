@@ -28,7 +28,7 @@ export function offerMeetsFloor(priceLovelace: string, floorLovelace?: string): 
 export function collectionOfferDepth(offers: readonly Offer[]): OfferDepthLevel[] {
   const buckets = new Map<string, number>();
   for (const offer of offers) {
-    if (offer.kind !== "collection") continue;
+    if (offer.kind !== "collection" || offer.recoveryOnly || offer.amountAssets?.length || !/^[1-9][0-9]*$/.test(offer.amountLovelace)) continue;
     buckets.set(offer.amountLovelace, (buckets.get(offer.amountLovelace) ?? 0) + 1);
   }
   const prices = [...buckets.keys()].sort((left, right) => {

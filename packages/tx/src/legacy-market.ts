@@ -5,10 +5,12 @@ import { classifyJpgOrder, parseJpgDatum, type JpgOrder, type JpgPayment } from 
 import { addressFromPaymentStake } from "./scripts.ts";
 import type { NetworkId } from "./network.ts";
 import { fliprMarketDatum, parseFliprPurchaseDatum, planFliprBuy, type FliprPurchaseDatum } from "./flipr-purchase.ts";
+import { GENESIS_REMAINING_HASHES, genesisRemainingRedeemer, parseGenesisRemainingDatum, planGenesisRemainingBuy } from "./genesis-remaining.ts";
 
 /** Protocol parsing does not enable a catalog action. Every V1 spend must also
  * pass the independent preparation, final-body and deployed-program checks. */
 export const LEGACY_MARKET_HASHES = {
+  ...GENESIS_REMAINING_HASHES,
   "jpg-legacy-buysell": "4a59ebd93ea53d1bbf7f82232c7b012700a0cf4bb78d879dabb1a20a",
   "jpg-legacy-offers": "a55f409501bf65805bb0dc76f6f9ae90b61e19ed870bc00256813608",
   "genesis-v2": "fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e",
@@ -79,10 +81,10 @@ function optionIsValid(value: Data.Data | undefined, inner: (value: Data.Data) =
   return some !== null && inner(some[0]!);
 }
 
-/** Exact versioned ABI. CNFT v2 is restricted to the observed no-option form;
- * DirectSale Buy/Close, Genesis v1/v4 and legacy swaps stay excluded. */
+/** Exact versioned ABI. Flexible swap settlement is handled separately. */
 export function parseLegacyMarketDatum(data: Data.Data, profile: LegacyMarketProfile): LegacyMarketDatum | null {
   if (!Object.hasOwn(LEGACY_MARKET_HASHES, profile)) return null;
+  if (profile === "genesis-v1" || profile === "genesis-v4") return parseGenesisRemainingDatum(data, profile);
   if (profile === "jpg-legacy-offers") {
     const parsed = parseJpgDatum(data, "jpg-v2-swap", "mainnet");
     return parsed ? { profile, owner: parsed.owner, sale: null } : null;
@@ -183,6 +185,7 @@ export function legacyMarketAskPrice(data: Data.Data, profile: LegacyMarketProfi
 
 export function legacyMarketRedeemer(profile: LegacyMarketProfile, action: "buy" | "fill" | "accept" | "cancel"): Data.Constr {
   if (!Object.hasOwn(LEGACY_MARKET_HASHES, profile)) throw new Error("Unproven legacy marketplace deployment.");
+  if (profile === "genesis-v1" || profile === "genesis-v4") return genesisRemainingRedeemer(profile, action);
   if (action === "buy" || action === "fill" || action === "accept") {
     if (profile === "jpg-legacy-offers") return c(1n);
     if (action !== "buy" || (profile !== "jpg-legacy-buysell" && profile !== "genesis-v2" && profile !== "genesis-v3" && profile !== "flipr-v1" && profile !== "flipr-v2")) throw new Error("This legacy buy remains unverified.");
@@ -222,6 +225,10 @@ const ceil = (numerator: bigint, denominator: bigint) => numerator >= 0n ? (nume
  * Output minimum ADA must be applied before confirmation. */
 export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): LegacyBuyPlan {
   const { datum } = input, sale = datum.sale;
+  if (datum.profile === "genesis-v1" || datum.profile === "genesis-v4") {
+    if (!sale) throw new Error("Unsupported Genesis purchase datum.");
+    return planGenesisRemainingBuy({ ...input, datum: { ...datum, profile: datum.profile, sale } });
+  }
   if (datum.profile === "flipr-v1" || datum.profile === "flipr-v2") {
     if (!datum.flipr || datum.profile !== datum.flipr.profile || datum.owner !== datum.flipr.owner) throw new Error("Unsupported Flipr ADA purchase datum.");
     return planFliprBuy({ ...input, datum: datum.flipr });

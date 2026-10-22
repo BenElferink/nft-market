@@ -114,7 +114,12 @@ func TestForeignMarketRejectsUnboundOrAmbiguousOrders(t *testing.T) {
 			case "negative-price":
 				u.Datum = hex.EncodeToString(encoded(t, marketC(0, []any{marketC(0, marketAddr(0x11, false, false), int64(-1))}, bytes.Repeat([]byte{0x11}, 28))))
 			}
-			if _, err := DecodeForeignOrder(u, network); err == nil {
+			order, err := DecodeForeignOrder(u, network)
+			if scenario == "bundle" || scenario == "negative-price" {
+				if err != nil || !order.RecoveryOnly || order.Price.Sign()!=0 { t.Fatal("nonstandard order was not isolated to owner recovery",order,err) }
+				return
+			}
+			if err == nil {
 				t.Fatal("accepted", scenario)
 			}
 		})

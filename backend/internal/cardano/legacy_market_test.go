@@ -268,8 +268,8 @@ func TestLegacyAskProjectionAndRecoveryValueBoundaries(t *testing.T) {
 	if _, err := LegacyMarketRedeemer("cnft-v3-direct", "buy"); err == nil {
 		t.Fatal("unverified CNFT buy accepted")
 	}
-	if _, err := LegacyMarketRedeemer("genesis-v1", "cancel"); err == nil {
-		t.Fatal("wrong Genesis version accepted")
+	if _, err := LegacyMarketRedeemer("genesis-v0", "cancel"); err == nil {
+		t.Fatal("unknown Genesis version accepted")
 	}
 	if _, err := ParseLegacyMarketDatum(cbor.Tag{Number: 121, Content: []any{}}, "cnft-v2", "mainnet"); err == nil {
 		t.Fatal("wrong arity accepted")

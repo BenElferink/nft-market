@@ -56,6 +56,10 @@
     {
       "source": "jpg-v2-swap",
       "offer": "jpg-v2-swap"
+    },
+    {
+      "source": "tokenriot-market",
+      "offer": "tokenriot-market"
     }
   ]
 }

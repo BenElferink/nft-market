@@ -9,7 +9,7 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 	if err != nil {
 		return nil, err
 	}
-	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,price_num,id`, units)
+	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,`+listingPriceRankSQL+`,price_num,id`, units)
 	if err != nil {
 		return nil, err
 	}

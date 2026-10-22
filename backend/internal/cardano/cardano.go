@@ -282,6 +282,16 @@ func Constr(v any) (uint64, []any, bool) {
 	if tag.Number >= 1280 && tag.Number <= 1400 {
 		return tag.Number - 1280 + 7, fields, true
 	}
+	// General Plutus constructors carry [uint64 alternative, fields]. This is
+	// a semantic view only: retain authenticated original CBOR for hashing,
+	// script integrity, evaluation and signing, including nonminimal lengths.
+	if tag.Number == 102 && len(fields) == 2 {
+		index := integer(fields[0])
+		arguments, valid := fields[1].([]any)
+		if index != nil && index.IsUint64() && valid {
+			return index.Uint64(), arguments, true
+		}
+	}
 	return 0, nil, false
 }
 func Datum(raw any) (any, error) {
@@ -495,6 +505,9 @@ func DecodeRegistry(raw any) (*Registry, error) {
 	return r, nil
 }
 func DecodeMarket(venue string, u UTxO, network string, release *config.Release) (store.Document, store.Document, error) {
+	if venue == "tokenriot" {
+		return TokenRiotMarketDocuments(u, nil, network)
+	}
 	var seller, policy, name string
 	var price *big.Int
 	if venue == "aggro" {
@@ -533,8 +546,22 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		if order.Profile.Venue != venue {
 			return nil, nil, errors.New("venue label differs from exact script profile")
 		}
+		if order.FliprNative != nil {
+			return FliprNativeListingDocument(u, order), nil, nil
+		}
+		if order.CNFT != nil && order.Kind == "ask" {
+			return CNFTListingDocument(u, order), nil, nil
+		}
 		if order.Kind != "ask" {
 			offer := store.Document{"id": venue + "-offer:" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "kind": order.Kind, "policyId": order.Policy, "amountLovelace": order.Price.String(), "offeror": order.Seller, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+			if order.RecoveryOnly {
+				offer["recoveryOnly"] = true
+			}
+			if order.CNFT != nil {
+				for key, value := range CNFTOfferFields(order) {
+					offer[key] = value
+				}
+			}
 			if order.Kind == "asset" {
 				offer["assetName"] = order.Name
 			}
@@ -542,6 +569,9 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		}
 		unit := order.Policy + order.Name
 		listing := store.Document{"id": venue + ":" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": order.Policy, "assetName": order.Name, "unit": unit, "quantity": u.Quantity(unit).String()}, "name": DisplayName(order.Name, unit[len(unit)-16:]), "image": "", "priceLovelace": order.Price.String(), "seller": order.Seller, "collectionPolicyId": order.Policy, "marketOwnerKey": order.Owner, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+		if order.RecoveryOnly {
+			listing["recoveryOnly"] = true
+		}
 		return listing, nil, nil
 	}
 	if price == nil || price.Sign() <= 0 {

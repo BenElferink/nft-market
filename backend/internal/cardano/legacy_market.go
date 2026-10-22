@@ -22,6 +22,8 @@ const LegacyFliprV1Hash = "ac036d365ea5d81f7cfbffc067a7c519041c79e47b68b0b883b7b
 const LegacyFliprV2Hash = "f16f90ccb2795b16c55e59898203b5126c506c729207192c9760e18d"
 
 var legacyMarketHashes = map[string]string{
+	"genesis-v1":         LegacyGenesisV1Hash,
+	"genesis-v4":         LegacyGenesisV4Hash,
 	"jpg-legacy-buysell": LegacyJPGScriptHash,
 	"jpg-legacy-offers":  LegacyJPGOffersHash,
 	"genesis-v2":         LegacyGenesisV2Hash,
@@ -142,6 +144,8 @@ func ParseLegacyMarketDatum(raw any, profile, network string) (*LegacyMarketDatu
 	bad := errors.New("unsupported legacy datum form")
 	result := &LegacyMarketDatum{Profile: profile}
 	switch profile {
+	case "genesis-v1", "genesis-v4":
+		return ParseGenesisRemainingDatum(v, profile, network)
 	case "genesis-v2":
 		f, ok := legacyFields(v, 0, 6)
 		if !ok {
@@ -318,6 +322,9 @@ func LegacyMarketProfileForAddress(address, network string) (string, error) {
 func LegacyMarketRedeemer(profile, action string) (any, error) {
 	if legacyMarketHashes[profile] == "" {
 		return nil, errors.New("unproven legacy deployment")
+	}
+	if profile == "genesis-v1" || profile == "genesis-v4" {
+		return GenesisRemainingRedeemer(profile, action)
 	}
 	if action == "buy" || action == "fill" || action == "accept" {
 		if profile == "jpg-legacy-offers" {
@@ -503,6 +510,9 @@ func legacyCeil(n, d *big.Int) *big.Int {
 // A seller who is also a fee/royalty recipient receives that share as seller
 // proceeds, rather than charging it twice as an additional payout.
 func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
+	if datum != nil && (datum.Profile == "genesis-v1" || datum.Profile == "genesis-v4") {
+		return PlanGenesisRemainingBuy(datum, u)
+	}
 	if datum != nil && (datum.Profile == "flipr-v1" || datum.Profile == "flipr-v2") {
 		if datum.Flipr == nil || datum.Profile != datum.Flipr.Profile || datum.Owner != datum.Flipr.Owner {
 			return nil, errors.New("unsupported Flipr ADA purchase datum")

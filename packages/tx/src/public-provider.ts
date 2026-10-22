@@ -1,13 +1,15 @@
 import { createAPIClient, type PublicUTxO } from "@aggro/api";
 import {
-  Address, Assets, Data, DatumHash, Effect, InlineDatum, NativeScripts, PlutusV1, PlutusV2, PlutusV3,
+  Address, Assets, DatumHash, Effect, InlineDatum, NativeScripts, PlutusV1, PlutusV2, PlutusV3,
   ProviderError, Redeemer, Transaction, TransactionHash, UTxO, Time, mainnet, preprod, preview,
 } from "@evolution-sdk/evolution";
 import type { Provider, ProviderEffect, ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { makeTxBuilder, type ReadOnlyTransactionBuilder } from "@evolution-sdk/evolution/sdk/builders/TransactionBuilder";
 import type { NetworkId } from "./network.ts";
-import { hexToBytes } from "./hex.ts";
-import { authenticateDatum, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { bytesToHex, hexToBytes } from "./hex.ts";
+import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, withDatumWitnesses, type AuthenticatedDatum } from "./datum-witness.ts";
+import { decodeDatumCbor } from "./datum-codec.ts";
 
 export type PublicAPI = ReturnType<typeof createAPIClient>;
 
@@ -28,7 +30,7 @@ export function decodeUTxO(row: PublicUTxO): UTxO.UTxO {
     : script.language === "Native" ? NativeScripts.fromCBORHex(script.cbor) : (() => { throw new Error("Unsupported reference script language."); })() : undefined;
   if (row.datumType === "inline" && typeof row.datum !== "string") throw new Error("Malformed inline chain datum.");
   const utxo = new UTxO.UTxO({ transactionId: TransactionHash.fromHex(row.txHash), index: BigInt(row.index), address: Address.fromBech32(row.address), assets,
-    datumOption: row.datumType === "inline" ? new InlineDatum.InlineDatum({ data: Data.fromCBORHex(row.datum as string) }) : row.datumHash ? DatumHash.fromHex(row.datumHash) : undefined,
+    datumOption: row.datumType === "inline" ? new InlineDatum.InlineDatum({ data: row.datumHash ? authenticateDatum(row.datum as string, row.datumHash).data : decodeDatumCbor(row.datum as string) }) : row.datumHash ? DatumHash.fromHex(row.datumHash) : undefined,
     scriptRef,
   });
   if (row.datumType === "inline" && typeof row.datum === "string") inlineDatumWire.set(utxo, Object.freeze({ cbor: row.datum, ...(row.datumHash ? { hash: row.datumHash } : {}) }));
@@ -36,7 +38,9 @@ export function decodeUTxO(row: PublicUTxO): UTxO.UTxO {
 }
 
 /** Public SDK interfaces only. No authenticated provider, signing key or synthetic chain input. */
-export function makePublicProvider(api: PublicAPI): Provider {
+export function makePublicProvider(api: PublicAPI, outputDatums: readonly AuthenticatedDatum[] = []): Provider {
+  if (outputDatums.length > 32 || outputDatums.reduce((n, d) => n + d.cbor.length / 2, 0) > 65_536) throw new Error("Output datum preimages exceed their bounded transport limit.");
+  const authenticatedOutputs = outputDatums.map(d => authenticateDatum(d.cbor, d.hash));
   const promises: Omit<Provider, "effect"> = {
     async getProtocolParameters() {
       const row = await api.protocol();
@@ -80,6 +84,23 @@ export function makePublicProvider(api: PublicAPI): Provider {
         if (!row.datumHash) throw new Error("Chain hash-datum output is missing its datum hash.");
         return authenticateDatum((await api.datum({ path: { hash: row.datumHash } })).cbor, row.datumHash);
       }));
+      // Auxiliary preimages are transport data, never recipient authority. Only
+      // actual output hashes can admit them; spent-input preimages still come
+      // exclusively from fresh public chain resolution above.
+      const outputHashes = new Set(tx.body.outputs.flatMap(output => output.datumOption?._tag === "DatumHash" ? [DatumHash.toHex(output.datumOption)] : []));
+      for (const datum of authenticatedOutputs) {
+        if (!outputHashes.has(datum.hash)) throw new Error("Provided datum preimage has no matching transaction hash output.");
+        datums.push(datum);
+      }
+      const embedded = datumWitnessPreimages(serializeDatumTransaction(tx));
+      if (embedded.length > 32 || embedded.reduce((n, raw) => n + raw.length / 2, 0) > 65_536) throw new Error("Embedded datum preimages exceed their bounded transport limit.");
+      for (const raw of embedded) {
+        const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+        if (!datums.some(d => d.hash === hash && d.cbor === raw)) {
+          if (!outputHashes.has(hash)) throw new Error("Embedded datum preimage is not bound to a live input or transaction hash output.");
+          datums.push(authenticateDatum(raw, hash));
+        }
+      }
       const evaluated = datums.length ? withDatumWitnesses(tx, datums, await promises.getProtocolParameters()) : tx;
       return (await api.evaluate({ body: { cbor: serializeDatumTransaction(evaluated) } })).map(row => ({
         redeemer_tag: row.tag as Redeemer.RedeemerTag, redeemer_index: row.index,
@@ -94,7 +115,7 @@ export function makePublicProvider(api: PublicAPI): Provider {
   return { ...promises, effect };
 }
 
-export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]>; datumByHash?: (hash: string) => ReturnType<PublicAPI["datum"]>; getUtxosForAddresses?: (addresses: string[]) => Promise<UTxO.UTxO[]>; getCurrentTime?: () => Promise<bigint> };
+export type PublicChainClient = Provider & { newTx: () => ReadOnlyTransactionBuilder; newTxWithDatumWitnesses?: (datums: readonly AuthenticatedDatum[]) => ReadOnlyTransactionBuilder; scriptByHash: (hash: string) => ReturnType<PublicAPI["script"]>; datumByHash?: (hash: string) => ReturnType<PublicAPI["datum"]>; getUtxosForAddresses?: (addresses: string[]) => Promise<UTxO.UTxO[]>; getCurrentTime?: () => Promise<bigint> };
 export function makePublicChainClient(api: PublicAPI, network: NetworkId): PublicChainClient {
   const provider = makePublicProvider(api);
   const chain = network === "mainnet" ? mainnet : network === "preprod" ? preprod : preview;
@@ -106,5 +127,5 @@ export function makePublicChainClient(api: PublicAPI, network: NetworkId): Publi
       if (Time.unixTimeToSlot(time,chain.slotConfig)!==slot || block>slot+30n || slot-block>900n) throw new Error("Chain clock and provider tip disagree.");
       return time;
     },
-    getUtxosForAddresses: async addresses => (await api.utxos({ body: { addresses } })).map(decodeUTxO), newTx: () => makeTxBuilder({ provider, chain }), scriptByHash: hash => api.script({ path: { hash } }), datumByHash: hash => api.datum({ path: { hash } }) };
+    getUtxosForAddresses: async addresses => (await api.utxos({ body: { addresses } })).map(decodeUTxO), newTx: () => makeTxBuilder({ provider, chain }), newTxWithDatumWitnesses: datums => makeTxBuilder({ provider: makePublicProvider(api, datums), chain }), scriptByHash: hash => api.script({ path: { hash } }), datumByHash: hash => api.datum({ path: { hash } }) };
 }

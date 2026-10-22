@@ -7,6 +7,7 @@ import { ActivityKindBadge, OfferIcon } from "@/components/activity-kind-badge";
 import { Badge, badgeIconClass } from "@/components/badge";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { VenueBadge } from "@/components/venue-badge";
+import { NativeAssets, NativeListingPrice } from "@/components/native-assets";
 
 export function ActivityCard({ event }: { event: ActivityEvent }) {
   const collectionOffer = event.offerKind === "collection";
@@ -29,7 +30,7 @@ export function ActivityCard({ event }: { event: ActivityEvent }) {
     subtitle={collectionOffer
       ? <Badge size="s" variant="accent" className="max-w-full" data-testid="activity-card-offer-scope" icon={<OfferIcon className={badgeIconClass("s")} />}>Collection offer</Badge>
       : <p className="truncate" title={event.collectionTitle}>{event.collectionTitle || "Recorded activity"}</p>}
-    quote={<AssetCardPrice
+    quote={event.nativePrice ? <NativeListingPrice price={event.nativePrice} /> : event.amountAssets?.length ? <div className="min-w-0 space-y-1"><p className="text-[11px] text-muted">{event.kind === "sale" ? "Sold for" : "Native consideration"}</p><NativeAssets assets={event.amountAssets} />{event.amountLovelace && /^[1-9][0-9]*$/.test(event.amountLovelace) ? <AssetCardPrice label="ADA consideration" amount={event.amountLovelace} chain={event.chain} /> : null}</div> : <AssetCardPrice
       label={event.kind === "sale" ? "Sold for" : event.kind === "list" ? "Listed at" : event.kind === "update-price" ? "Updated to" : event.kind === "unlist" ? "Listing removed" : "Offer amount"}
       amount={event.kind === "unlist" ? undefined : event.amountLovelace}
       previous={event.kind === "update-price" ? event.previousAmountLovelace : undefined}

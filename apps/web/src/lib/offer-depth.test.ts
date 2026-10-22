@@ -23,6 +23,9 @@ describe("collectionOfferDepth", () => {
       offer({ id: "low", amountLovelace: "10000000" }),
       offer({ id: "asset", kind: "asset", assetName: "01", amountLovelace: "90000000" }),
       offer({ id: "dup", amountLovelace: "20000000" }),
+      offer({ id: "recovery", amountLovelace: "1000000000", recoveryOnly: true }),
+      offer({ id: "native", amountLovelace: "1000000000", amountAssets: [{ unit: policy, quantity: "500" }] }),
+      offer({ id: "malformed", amountLovelace: "not-an-amount" }),
     ]);
     expect(levels.map((level) => level.priceLovelace)).toEqual(["35000000", "20000000", "10000000"]);
     expect(levels.map((level) => level.count)).toEqual([1, 2, 1]);

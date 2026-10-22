@@ -6,13 +6,15 @@ import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import type { Listing, Offer, TxIntent, Venue } from "@aggro/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-// Genesis v2 candidate approval is test-local; Go receives a disposable catalog.
+// Genesis candidate approval is test-local; Go receives a disposable catalog.
 vi.mock("../../../backend/registry/market-profiles.json", async original => {
   const { default: catalog } = await original<{ default: typeof import("../../../backend/registry/market-profiles.json") }>();
-  return { default: { ...catalog, profiles: catalog.profiles.map(profile => profile.id === "genesis-v2" ? { ...profile, actions: { ...profile.actions, unlist: true } } : profile) } };
+  return { default: { ...catalog, profiles: catalog.profiles.map(profile => ["genesis-v1", "genesis-v2", "genesis-v4"].includes(profile.id) ? { ...profile, actions: { ...profile.actions, unlist: true } } : profile) } };
 });
 import deployments from "../test-fixtures/legacy-deployments.json";
 import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
+import genesisDeployments from "../test-fixtures/genesis-remaining-deployments.json";
+import genesisHistorical from "../test-fixtures/genesis-remaining-mainnet.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import releases from "../test-fixtures/releases.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
@@ -21,6 +23,7 @@ import { approvedReleases } from "./approved-release.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
 import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers, withDatumWitnesses } from "./datum-witness.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
+import { decodeCnftOrder } from "./cnft-protocol.ts";
 import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
 import { decodeLegacyMarketDatum, legacyMarketAskPrice, type LegacyMarketProfile } from "./legacy-market.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
@@ -36,7 +39,7 @@ type Evaluation = { tag: "spend"; index: number; memory: string; cpu: string };
 const c = (index: number, fields: Data.Data[]) => new Data.Constr({ index: BigInt(index), fields });
 
 function environment(profile: LegacyMarketProfile, synthetic = false, hdWallet = false, assetFunding = false, jpgAsk = false) {
-  const recorded = historical.witnesses.find(witness => witness.profile === profile)!;
+  const recorded = [...historical.witnesses, ...genesisHistorical.transactions].find(witness => witness.profile === profile)!;
   const originalOwner = decodeLegacyMarketDatum(recorded.datumCbor, profile)!.owner;
   let rawDatum = synthetic ? recorded.datumCbor.replaceAll(originalOwner, syntheticOwner) : recorded.datumCbor;
   const owner = synthetic ? syntheticOwner : originalOwner;
@@ -65,10 +68,11 @@ function environment(profile: LegacyMarketProfile, synthetic = false, hdWallet =
     const offer: Offer = { ...common, offeror, policyId: order.target.policyId, kind: order.target.kind, ...(order.target.kind === "asset" ? { assetName: order.target.assetName } : {}), amountLovelace: order.amount.toString() };
     intent = { kind: action, chain: "cardano", venue: common.venue, description: "Legacy owner recovery", aggroService: false, payouts: [], notes: [], build: { action: "cancel-offer", offer } };
   } else {
-    const asset = source.assets[0]!, price = legacyMarketAskPrice(Data.fromCBORHex(rawDatum), profile, source.assets);
+    const cnft = profile === "cnft-v3-direct" ? decodeCnftOrder({ profile, sourceAddress: source.address, datumType: "hash", datumCbor: rawDatum, datumHash: source.datumHash!, inputLovelace: BigInt(source.lovelace), inputAssets: source.assets, network: "mainnet" }) : undefined;
+    const asset = (cnft ? source.assets.find(asset => asset.unit === cnft.unit) : source.assets[0])!, price = cnft?.price ?? legacyMarketAskPrice(Data.fromCBORHex(rawDatum), profile, source.assets);
     if (price === null) throw new Error("Legacy witness does not represent an ADA ask");
     const seller = profile === "jpg-legacy-offers" ? parseJpgDatum(Data.fromCBORHex(rawDatum), "jpg-v2-swap", "mainnet")!.payouts.find(payout => paymentKeyHashHex(payout.address) === owner)!.address : addressFromPaymentStake(owner, null, "mainnet");
-    const listing: Listing = { ...common, seller, priceLovelace: price.toString(), name: "Legacy NFT", image: "", asset: { policyId: asset.unit.slice(0, 56), assetName: asset.unit.slice(56), unit: asset.unit, quantity: "1" }, collectionPolicyId: asset.unit.slice(0, 56) };
+    const listing: Listing = { ...common, ...(cnft?.recoveryOnly ? { recoveryOnly: true } : {}), ...(cnft?.priceAssets?.length ? { priceAssets: cnft.priceAssets } : {}), seller, priceLovelace: price.toString(), name: "Legacy NFT", image: "", asset: { policyId: asset.unit.slice(0, 56), assetName: asset.unit.slice(56), unit: asset.unit, quantity: "1" }, collectionPolicyId: asset.unit.slice(0, 56) };
     intent = { kind: action, chain: "cardano", venue: common.venue, description: "Legacy owner recovery", aggroService: false, payouts: [], notes: [], build: { action: "unlist", listings: [listing] } };
   }
   return { profile, source, rows, intent, rawDatum, owner, ownerAddress, changeAddress, synthetic, wallet: { changeAddress, addresses: [...new Set([changeAddress, ownerAddress])] } };
@@ -85,7 +89,7 @@ let harness: ReturnType<typeof createForeignGoHarness>;
 const previousRelease = approvedReleases.mainnet;
 beforeAll(() => {
   approvedReleases.mainnet = releases.mainnet as ContractRelease;
-  harness = createForeignGoHarness({ "genesis-v2": ["unlist"] });
+  harness = createForeignGoHarness({ "genesis-v1": ["unlist"], "genesis-v2": ["unlist"], "genesis-v4": ["unlist"] });
 });
 afterAll(() => { harness?.cleanup(); approvedReleases.mainnet = previousRelease; vi.useRealTimers(); });
 
@@ -93,7 +97,7 @@ function apiFor(env: Environment, evaluated: string[]) {
   return {
     protocol: async () => protocol,
     chainContext: async () => ({ network: "mainnet", slot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), blockSlot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(), unixTimeMs: Date.now().toString() }),
-    script: async () => ({ cbor: deployments.profiles.find(profile => profile.id === env.profile)!.cbor, language: "PlutusV1" as const }),
+    script: async () => ({ cbor: [...deployments.profiles, ...genesisDeployments.profiles].find(profile => profile.id === env.profile)!.cbor, language: "PlutusV1" as const }),
     datum: async ({ path }: { path: { hash: string } }) => { if (path.hash !== env.source.datumHash) throw new Error("Unknown legacy datum"); return { cbor: env.rawDatum }; },
     utxos: async (input: { body: { address?: string; addresses?: string[]; unit?: string; refs?: Array<{ txHash: string; index: number }> } }) => env.rows.filter(row => input.body.addresses ? input.body.addresses.includes(row.address) : input.body.address ? row.address === input.body.address : input.body.unit ? row.assets.some(asset => asset.unit === input.body.unit) : input.body.refs?.some(ref => ref.txHash === row.txHash && ref.index === row.index)),
     evaluate: async (input: { body: { cbor: string } }) => { evaluated.push(input.body.cbor); return marker<Evaluation[]>(await harness.run({ cbor: input.body.cbor, rows: env.rows, protocol }, "TestBrowserScriptEvaluationFixture"), "SCRIPT_EVALUATION:"); },
@@ -129,7 +133,7 @@ async function build(env: Environment) {
 }
 
 describe("deployed Plutus V1 recovery through browser, exact evaluation and independent Go rules", () => {
-  for (const deployment of deployments.profiles) {
+  for (const deployment of [...deployments.profiles, ...genesisDeployments.profiles]) {
     it(`${deployment.id} preserves the original recorded mainnet datum in final unsigned CBOR`, async () => { await build(environment(deployment.id as LegacyMarketProfile)); }, 180_000);
     it(`${deployment.id} validates synthetic owner signatures and the private submission path`, async () => { await build(environment(deployment.id as LegacyMarketProfile, true)); }, 180_000);
     it.skipIf(!hasTestDatabase)(`${deployment.id} confirms recovery then separately quotes, builds, signs and submits an exact-source Aggro listing`, async () => {
@@ -146,7 +150,7 @@ describe("deployed Plutus V1 recovery through browser, exact evaluation and inde
     expect(result.tx.body.outputs.reduce((sum, output) => sum + Assets.getByUnit(output.assets, "ee".repeat(28) + "dead"), 0n)).toBe(17n);
   }, 180_000);
   it("cancels an existing ask in the legacy JPG Offers deployment", async () => { await build(environment("jpg-legacy-offers", true, false, false, true)); }, 180_000);
-  it.each(["jpg-legacy-buysell", "genesis-v2"] as const)("rejects changed %s refunds and additional authority even when owner cancellation itself is permissive", async profile => {
+  it.each(["jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v4"] as const)("rejects changed %s refunds and additional authority even when owner cancellation itself is permissive", async profile => {
     const result = await build(environment(profile, true));
     const p = { ...protocol, keyDeposit: 0n, poolDeposit: 0n, drepDeposit: 0n, govActionDeposit: 0n, maxTxExMem: BigInt(protocol.maxTxExMem), maxTxExSteps: BigInt(protocol.maxTxExSteps), coinsPerUtxoByte: BigInt(protocol.coinsPerUtxoByte) } satisfies ProtocolParameters;
     const first = result.tx.body.outputs[0]!;

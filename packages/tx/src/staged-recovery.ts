@@ -2,8 +2,10 @@ import type { PublicUTxO } from "@aggro/api";
 import { marketOrderCan, marketProfileById, type Listing } from "@aggro/types";
 import { Address, Assets, CBOR, Data, KeyHash, ScriptHash, Transaction, TransactionHash, TransactionInput, TxOut } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
-import { bytesToHex, hexToBytes } from "./hex.ts";
+import { bytesToHex } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
+import { cborForSemanticRead, transactionBodyBytes } from "./cbor-slices.ts";
+import { decodeDatumTransaction } from "./datum-witness.ts";
 
 export type StagedRecoveryProof = {
   txHash: string;
@@ -16,11 +18,12 @@ export type StagedRecoveryProof = {
 };
 export type StagedRecoveryWallet = { changeAddress: string; addresses: string[] };
 
-const supportedProfiles = new Set(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v2", "genesis-v3", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2", "tokenriot-market"]);
+const supportedProfiles = new Set(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "cnft-v1", "cnft-v2", "cnft-v3-direct", "flipr-v1", "flipr-v2", "jab-legacy", "tokenriot-market"]);
 const hashPattern = /^[a-f0-9]{64}$/;
 const unitPattern = /^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/;
 const coinMaximum = 0xffffffffffffffffn;
-const tokenMaximum = 0x7fffffffffffffffn;
+// Output quantities are uint64 ledger Values; only mint deltas are signed.
+const tokenMaximum = 0xffffffffffffffffn;
 const maxRows = 5000;
 const maxAssets = 256;
 const maxCborHex = 65536;
@@ -63,7 +66,7 @@ function walletAddresses(wallet: StagedRecoveryWallet, network: NetworkId): Arra
  * Duplicate semantic map keys and ignored trailing data cannot become a proof. */
 function boundedCbor(hex: string): CBOR.CBOR {
   if (typeof hex !== "string" || hex.length === 0 || hex.length > maxCborHex || hex.length % 2 || !/^[a-fA-F0-9]+$/.test(hex)) fail("Malformed or oversized recovery CBOR.");
-  const captured = CBOR.fromCBORHexWithFormat(hex);
+  const captured = CBOR.fromCBORHexWithFormat(cborForSemanticRead(hex));
   let nodes = 0;
   function visit(value: CBOR.CBOR, format: CBOR.CBORFormat, depth: number): void {
     if (++nodes > 16000 || depth > 64) fail("Recovery CBOR exceeds safe structural limits.");
@@ -74,7 +77,7 @@ function boundedCbor(hex: string): CBOR.CBOR {
       if (format._tag !== "map" || value.size !== format.entries.length) fail("Duplicate recovery CBOR map keys.");
       const seen = new Set<string>();
       [...value].forEach(([key, child], index) => {
-        const semanticKey = CBOR.toCBORHex(key);
+        const semanticKey = CBOR.toCBORHex(key, CBOR.CANONICAL_OPTIONS);
         if (seen.has(semanticKey)) fail("Duplicate recovery CBOR map keys.");
         seen.add(semanticKey);
         visit(key, format.entries[index]![0], depth + 1);
@@ -124,9 +127,9 @@ export function deriveStagedRecoveryProof(options: { cbor: string; hash: string;
   wireOutputs.forEach(knownOutputFields);
   const wireCollateralReturn = raw[0].get(16n);
   if (wireCollateralReturn !== undefined) knownOutputFields(wireCollateralReturn);
-  const actualHash = bytesToHex(blake2b(Transaction.extractBodyBytes(hexToBytes(cbor)), { dkLen: 32 }));
+  const actualHash = bytesToHex(blake2b(transactionBodyBytes(cbor), { dkLen: 32 }));
   if (actualHash !== hash || hash === listing.utxo.txHash) fail("Recovery transaction body hash does not match its original CBOR.");
-  const tx = Transaction.fromCBORHex(cbor), body = tx.body;
+  const tx = decodeDatumTransaction(cbor), body = tx.body;
   if (!tx.isValid || body.networkId !== undefined && body.networkId !== 1 || !body.inputs.length || body.inputs.length > maxRows || !body.outputs.length || body.outputs.length > 65536 || body.requiredSigners?.length !== 1 || KeyHash.toHex(body.requiredSigners[0]!) !== sellerKey || body.ttl === undefined || body.ttl <= (body.validityIntervalStart ?? 0n)) fail("Recovery requires a successful ordinary transaction and its single owner signer.");
   const inputRefs = body.inputs.map(input => ({ txHash: TransactionHash.toHex(input.transactionId), index: Number(input.index) }));
   if (inputRefs.some(ref => !validRef(ref)) || new Set(inputRefs.map(ref => `${ref.txHash}#${ref.index}`)).size !== inputRefs.length || inputRefs.filter(ref => sameRef(ref, listing.utxo)).length !== 1 || body.collateralInputs?.some(input => TransactionHash.toHex(input.transactionId) === listing.utxo.txHash && Number(input.index) === listing.utxo.index)) fail("Recovery must spend its exact source once as an ordinary input.");
@@ -135,7 +138,7 @@ export function deriveStagedRecoveryProof(options: { cbor: string; hash: string;
   const expectedScript = profile.language === "PlutusV1" ? witness.plutusV1Scripts : witness.plutusV2Scripts;
   if (scripts.length !== 1 || expectedScript?.length !== 1 || ScriptHash.toHex(ScriptHash.fromScript(scripts[0]!)) !== profile.paymentHash || witness.nativeScripts?.length || witness.bootstrapWitnesses?.length) fail("Recovery must contain only its pinned venue script.");
   const redeemers = witness.redeemers?._tag === "RedeemerArray" ? [...witness.redeemers.value] : [...witness.redeemers?.toArray() ?? []];
-  const redeemer = redeemers[0], cancellation = ["jpg-legacy-buysell", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"].includes(profile.id) ? 1n : 0n;
+  const redeemer = redeemers[0], cancellation = ["jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "flipr-v1", "flipr-v2", "jab-legacy"].includes(profile.id) ? 1n : 0n;
   if (redeemers.length !== 1 || !redeemer || redeemer.tag !== "spend" || redeemer.index !== BigInt(inputRefs.findIndex(ref => sameRef(ref, listing.utxo))) || !(redeemer.data instanceof Data.Constr) || redeemer.data.index !== cancellation || redeemer.data.fields.length !== 0) fail("Recovery requires the exact single owner cancellation redeemer.");
   const allOutputs = [...body.outputs, ...body.collateralReturn ? [body.collateralReturn] : []];
   if (allOutputs.some(output => output.datumOption || output.scriptRef || !known.some(item => item.key === paymentKey(keyAddress(Address.toBech32(output.address), network))))) fail("Recovery outputs must remain ordinary outputs controlled by this wallet.");

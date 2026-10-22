@@ -12,6 +12,7 @@ vi.mock("../../../backend/registry/market-profiles.json", async original => {
 import legacyDeployments from "../test-fixtures/legacy-deployments.json";
 import tokenRiot from "../test-fixtures/tokenriot-mainnet.json";
 import { bytesToHex, hexToBytes } from "./hex.ts";
+import { readCborSlices, replaceTransactionWitness, transactionBodyBytes } from "./cbor-slices.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
 import { assertStagedRecoveryOutput, deriveStagedRecoveryProof, verifyStagedWalletOutput, type StagedRecoveryProof } from "./staged-recovery.ts";
 
@@ -53,6 +54,15 @@ describe("staged recovery binds the original transaction body", () => {
     expect(f.listing.seller).toBe(enterprise);
     expect(f.derive().address).toBe(address);
     expect(() => f.derive(f.tx, f.listing, { changeAddress: otherAddress, addresses: [enterprise] })).toThrow(/exact owner refund/);
+  });
+  it.each([0x8000000000000000n, 0xffffffffffffffffn])("retains uint64 recovered native quantities at %s through node and wallet proof", quantity => {
+    const f = fixture();
+    const output = new TxOut.TransactionOutput({ ...f.output, assets: Assets.merge(Assets.fromHexStrings(unit.slice(0, 56), unit.slice(56), 1n, 3_000_000n), Assets.fromHexStrings(ancillary, "", quantity, 0n)) });
+    const proof = f.derive(changedBody(f.tx, { outputs: [output] }));
+    expect(proof.assets.find(asset => asset.unit === ancillary)?.quantity).toBe(quantity.toString());
+    expect(() => assertStagedRecoveryOutput(proof, [row(proof)], "mainnet", wallet)).not.toThrow();
+    expect(() => verifyStagedWalletOutput(proof, [walletCbor(proof)], "mainnet", wallet)).not.toThrow();
+    expect(() => assertStagedRecoveryOutput({ ...proof, assets: proof.assets.map(asset => asset.unit === ancillary ? { ...asset, quantity: "18446744073709551616" } : asset) }, [row(proof)], "mainnet", wallet)).toThrow();
   });
   it("keeps the Token Riot datum owner's full address rather than changing its stake credential", () => {
     const f = fixture("tokenriot-market");
@@ -139,5 +149,29 @@ describe("relisting requires the exact live node and wallet output", () => {
     expect(() => verifyStagedWalletOutput(proof, ["ff".repeat(32769)], "mainnet", wallet)).toThrow(/oversized/);
     expect(() => verifyStagedWalletOutput(proof, ["80"], "mainnet", wallet)).toThrow(/pair/);
     expect(() => assertStagedRecoveryOutput(proof, [{ ...row(proof), assets: [{ unit, quantity: "01" }] }], "mainnet", wallet)).toThrow(/asset/);
+  });
+});
+
+
+describe("staged recovery reads bounded eight-byte datum headers", () => {
+  it.each(["5b000000000000000100", "9b000000000000000100", "bb00000000000000010001", "5f5b000000000000000100ff", "d8799b0000000000000000"])("derives from the original transaction while decoding %s semantically", datum => {
+    const f = fixture(), cbor = replaceTransactionWitness(Transaction.toCBORHex(f.tx), 4n, "d901029b0000000000000001" + datum);
+    const hash = bytesToHex(blake2b(transactionBodyBytes(cbor), { dkLen: 32 }));
+    expect(deriveStagedRecoveryProof({ cbor, hash, listing: f.listing, wallet, network: "mainnet" })).toEqual(f.derive());
+  });
+  it("reads an eight-byte wallet UTxO array header without changing its source proof", () => {
+    const proof = fixture().derive(), original = walletCbor(proof), { root } = readCborSlices(original);
+    const raw = "9b0000000000000002" + original.slice(root.headerEnd * 2);
+    expect(() => verifyStagedWalletOutput(proof, [raw], "mainnet", wallet)).not.toThrow();
+  });
+  it.each(["bb00000000000000020001180002", "a25b00000000000000010001410002", "5bffffffffffffffff"])("rejects malformed/duplicate datum before deriving recovery", datum => {
+    const f = fixture();
+    const base = Transaction.toCBORHex(f.tx), wire = "d9010281" + datum;
+    if (datum.endsWith("ffffffffffffffff")) {
+      expect(() => replaceTransactionWitness(base, 4n, wire)).toThrow();
+      return;
+    }
+    const cbor = replaceTransactionWitness(base, 4n, wire), hash = bytesToHex(blake2b(transactionBodyBytes(cbor), { dkLen: 32 }));
+    expect(() => deriveStagedRecoveryProof({ cbor, hash, listing: f.listing, wallet, network: "mainnet" })).toThrow(/Duplicate|duplicate/);
   });
 });

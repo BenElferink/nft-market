@@ -17,9 +17,10 @@ import { registryDatum } from "./plutus-data.ts";
 import { aggroServiceFee } from "./fees.ts";
 import { historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
 import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
-import { datumWitnessPreimages, walletWitnessFormat } from "./datum-witness.ts";
+import { datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, walletWitnessFormat } from "./datum-witness.ts";
 import { readCborSlices, type CborSlice } from "./cbor-slices.ts";
-import { assembleSignedCbor } from "./witness.ts";
+import { assembleSignedCbor, signedTxFromCbor } from "./witness.ts";
+import { decodeDatumCbor } from "./datum-codec.ts";
 
 let harness: ReturnType<typeof createForeignGoHarness>;
 // Exercise the production catalog's reviewed capabilities without overrides.
@@ -71,7 +72,7 @@ async function buildPrepared(f: ReturnType<typeof environment>) {
   };
   const built = await buildUnsignedTx({ intent, wallet: { changeAddress: wallet, addresses: [wallet] }, network: "mainnet", client: makePublicChainClient(api as unknown as PublicAPI, "mainnet") });
   expect(evaluated.at(-1)).toBe(built.cbor);
-  const tx = Transaction.fromCBORHex(built.cbor);
+  const tx = decodeDatumTransaction(built.cbor);
   expect(TransactionHash.toHex(TransactionBody.toHash(tx.body))).toBe(built.hash);
   expect(datumWitnessPreimages(built.cbor)).toContain(f.rawDatum);
   expect(tx.body.collateralInputs?.length).toBeGreaterThan(0);
@@ -84,31 +85,52 @@ const cases = [
   ["jpg-v2-swap", "accept-offer", false, false], ["jpg-v2-swap", "accept-offer", true, false], ["jpg-v2-swap", "cancel-offer", false, false],
 ] as const;
 describe("real JPG bytecode browser → Go preparation, evaluation, and independent validation", () => {
+  for (const profile of ["jpg-v3-ask", "jpg-v2-swap"] as const) it(`${profile} owner recovers every bundle and token asset with explicit disclosure`, async () => {
+    const f = environment(profile, "unlist");
+    if (f.intent.build?.action !== "unlist") throw new Error("Expected recovery fixture.");
+    f.source.assets.push({ unit: "de".repeat(28), quantity: "500" }, { unit: "ef".repeat(28) + "42", quantity: "1" });
+    f.intent.build.listings = [{ ...f.intent.build.listings[0]!, seller: addressFromPaymentStake(ownerKey, null, "mainnet"), priceLovelace: "0", recoveryOnly: true }];
+    const { built, tx, intent } = await buildPrepared(f);
+    const refund = tx.body.outputs.find(output => Address.toBech32(output.address) === addressFromPaymentStake(ownerKey, null, "mainnet"));
+    expect(refund).toBeDefined();
+    for (const asset of f.source.assets) expect(Assets.getByUnit(refund!.assets, asset.unit)).toBe(BigInt(asset.quantity));
+    expect(Assets.lovelaceOf(refund!.assets)).toBeGreaterThanOrEqual(BigInt(f.source.lovelace));
+    expect(intent.payouts.find(payout => payout.label === "Returned to you")?.assets).toEqual([...f.source.assets].sort((a,b) => a.unit.localeCompare(b.unit)));
+    const omitted = { ...intent, payouts: intent.payouts.map(payout => payout.assets ? { ...payout, assets: payout.assets.slice(1) } : payout) };
+    await expect(harness.run(fixture(f.rows, omitted, built), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+    const listing = f.intent.build.listings[0]!;
+    await expect(harness.run(fixture(f.rows, { ...intent, kind: "buy", build: { action: "buy", listings: [listing] } }), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/recovery/i);
+  }, 180_000);
   // These are synthetic encoding variants of the same supported ask, rather
   // than claims that each nonpreferred form was observed on mainnet.
-  for (const form of ["bytes-16", "bytes-32", "chunked-bytes", "array-32", "map-32", "integer-64"] as const) it(`evaluates and signs the exact ${form} datum preimage`, async () => {
+  for (const form of ["bytes-16", "bytes-32", "bytes-64", "chunked-bytes", "chunked-bytes-64", "array-32", "array-64", "map-32", "map-64", "constructor-container-64", "integer-64"] as const) it(`evaluates and signs the exact ${form} datum preimage`, async () => {
     const f = environment("jpg-v2-swap", "buy"), original = f.rawDatum;
     const { root } = readCborSlices(original);
     const nodes = (item: CborSlice): CborSlice[] => [item, ...item.children.flatMap(nodes)];
     const all = nodes(root);
     let item: CborSlice | undefined, replacement: string;
-    if (form === "bytes-16" || form === "bytes-32" || form === "chunked-bytes") {
+    if (form === "bytes-16" || form === "bytes-32" || form === "bytes-64" || form === "chunked-bytes" || form === "chunked-bytes-64") {
       item = all.find(item => item.major === 2 && item.argument === 28n);
       if (!item) throw new Error("Missing fixture owner bytes.");
       const payload = original.slice(item.headerEnd * 2, item.end * 2);
-      replacement = form === "bytes-16" ? "59001c" + payload : form === "bytes-32" ? "5a0000001c" + payload : "5f48" + payload.slice(0, 16) + "54" + payload.slice(16) + "ff";
+      replacement = form === "bytes-16" ? "59001c" + payload : form === "bytes-32" ? "5a0000001c" + payload : form === "bytes-64" ? "5b000000000000001c" + payload : form === "chunked-bytes-64" ? "5f5b0000000000000008" + payload.slice(0, 16) + "5b0000000000000014" + payload.slice(16) + "ff" : "5f48" + payload.slice(0, 16) + "54" + payload.slice(16) + "ff";
     } else if (form === "integer-64") {
       item = all.find(item => item.major === 0 && item.argument === 2_000_000n);
       replacement = "1b00000000001e8480";
+    } else if (form === "constructor-container-64") {
+      item = root;
+      if (root.major !== 6 || root.argument !== 121n || !root.children[0]) throw new Error("Missing constructor fixture.");
+      replacement = "d8669b000000000000000200" + original.slice(root.children[0].start * 2, root.children[0].end * 2);
     } else {
-      item = all.find(item => item.major === (form === "array-32" ? 4 : 5));
+      item = all.find(item => item.major === (form === "array-32" || form === "array-64" ? 4 : 5));
       if (!item) throw new Error("Missing fixture container.");
       const count = item.children.length / (item.major === 5 ? 2 : 1);
-      replacement = (item.major === 4 ? "9a" : "ba") + count.toString(16).padStart(8, "0") + original.slice(item.headerEnd * 2, (item.end - (item.argument === null ? 1 : 0)) * 2);
+      const wide = form === "array-64" || form === "map-64";
+      replacement = (item.major === 4 ? wide ? "9b" : "9a" : wide ? "bb" : "ba") + count.toString(16).padStart(wide ? 16 : 8, "0") + original.slice(item.headerEnd * 2, (item.end - (item.argument === null ? 1 : 0)) * 2);
     }
     if (!item) throw new Error("Missing fixture scalar.");
     f.rawDatum = original.slice(0, item.start * 2) + replacement + original.slice(item.end * 2);
-    expect(Data.equals(Data.fromCBORHex(f.rawDatum), Data.fromCBORHex(original))).toBe(true);
+    expect(Data.equals(decodeDatumCbor(f.rawDatum), Data.fromCBORHex(original))).toBe(true);
     expect(f.rawDatum).not.toBe(original);
     f.source.datum = f.rawDatum;
     f.source.datumHash = bytesToHex(blake2b(hexToBytes(f.rawDatum), { dkLen: 32 }));
@@ -116,6 +138,8 @@ describe("real JPG bytecode browser → Go preparation, evaluation, and independ
     const key = PrivateKey.fromHex(seed), signatures = TransactionWitnessSet.fromVKeyWitnesses([new TransactionWitnessSet.VKeyWitness({ vkey: VKey.fromPrivateKey(key), signature: PrivateKey.sign(key, TransactionHash.toBytes(TransactionBody.toHash(tx.body))) })]);
     const signed = assembleSignedCbor(built.cbor, TransactionWitnessSet.toCBORHex(signatures));
     expect(datumWitnessPreimages(signed.cbor)).toEqual([f.rawDatum]);
+    expect(serializeDatumTransaction(signedTxFromCbor(signed.cbor).tx)).toBe(signed.cbor);
+    expect(assembleSignedCbor(signed.cbor, TransactionWitnessSet.toCBORHex(signatures))).toEqual(signed);
     expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(built.cbor)));
     await harness.run({ cbor: signed.cbor, rows: f.rows, protocol }, "TestBrowserScriptEvaluationFixture");
     await harness.run(fixture(f.rows, intent, signed), "TestBrowserProducedTransactionFixture");

@@ -22,6 +22,7 @@ import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { TruncatedAddress } from "@/components/truncated-address";
 import { OfferRowActions } from "@/components/offer-row-actions";
 import { useWalletSession } from "@/components/wallet-session";
+import { NativeAssets } from "@/components/native-assets";
 
 type OfferAction = "accept" | "reject" | "cancel";
 
@@ -113,10 +114,11 @@ export function AssetOffers({
                 data-testid="asset-offer"
                 className="glass flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-sm"
               >
-                <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-2">
                   <span>{formatAda(offer.amountLovelace, offer.chain ?? listing.chain)}</span>
+                  {offer.amountAssets ? <NativeAssets assets={offer.amountAssets} label="Native offer proceeds" /> : null}
                   <TruncatedAddress address={offer.offeror} />
-                </span>
+                </div>
                 <OfferRowActions
                   venue={offer.venue}
                   chain={offer.chain ?? listing.chain}

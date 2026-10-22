@@ -56,6 +56,9 @@ type ListingKey = Pick<Listing, "seller" | "venue"> & {
   marketOwnerKey?: string;
   chain?: ChainId;
   priceLovelace?: string;
+  recoveryOnly?: boolean;
+  nativePrice?: Listing["nativePrice"];
+  priceAssets?: Listing["priceAssets"];
   asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
 };
 
@@ -82,7 +85,7 @@ function tradeFlags(listing: ListingKey) {
   const burned = kind === "burned";
   const nft = kind === "nft";
   const buyOk = marketOrderCan(listing, "buy") && !burned;
-  const offerOk = venueCan("aggro", "offer") && nft;
+  const offerOk = venueCan("aggro", "offer") && nft && !listing.recoveryOnly;
   return {
     kind,
     burned,
@@ -228,7 +231,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: listed && isSeller && marketOrderCan(opts.listing, "unlist"),
       canMigrate: listed && isSeller && marketOrderCan(opts.listing, "migrate") && !flags.burned,
-      canStagedMigrate: listed && isSeller && flags.nft && opts.listing.venue !== "aggro" && profile?.migration === "staged" && marketOrderCan(opts.listing, "unlist"),
+      canStagedMigrate: listed && isSeller && flags.nft && !opts.listing.recoveryOnly && opts.listing.venue !== "aggro" && profile?.migration === "staged" && marketOrderCan(opts.listing, "unlist"),
       canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
       canList: false,
       canCart: false,
@@ -252,7 +255,7 @@ export function listingAccess(opts: {
       canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
-      canCart: listed && flags.buyOk,
+      canCart: listed && flags.buyOk && !opts.listing.nativePrice && !opts.listing.priceAssets?.length,
       reason: "guest",
     };
   }
@@ -272,7 +275,7 @@ export function listingAccess(opts: {
     canStagedMigrate: false,
     canUpdatePrice: false,
     canList: false,
-    canCart: listed && flags.buyOk,
+    canCart: listed && flags.buyOk && !opts.listing.nativePrice && !opts.listing.priceAssets?.length,
     reason: "buyer",
   };
 }

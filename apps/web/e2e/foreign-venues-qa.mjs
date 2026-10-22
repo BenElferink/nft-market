@@ -2,8 +2,8 @@
 // wallet and readiness provider; production sources and gates stay unchanged.
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { cp, mkdtemp, symlink, writeFile, rename, rm, access } from "node:fs/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { cp, mkdtemp, symlink, writeFile, rename, rm, access, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import http from "node:http";
 
@@ -42,7 +42,7 @@ try {
 import { useEffect, useState, type ReactNode } from "react";
 import { MockWalletSession, type WalletSession } from "./wallet-session.original";
 export * from "./wallet-session.original";
-type Fixture = { address: string | null; networkId: 0 | 1 };
+type Fixture = { address: string | null; networkId: 0 | 1; heldUnits?: string[] };
 const refuse: WalletSession["submitIntent"] = async intent => {
   const state = window as unknown as { __venueQAAttempts: unknown[] };
   state.__venueQAAttempts.push({ kind: "submit", intent });
@@ -56,14 +56,25 @@ export function WalletSessionProvider({ children }: { children: ReactNode; resto
     setFixture(JSON.parse(localStorage.getItem("aggro_venue_qa_wallet") ?? '{"address":null,"networkId":1}'));
     document.documentElement.dataset.venueQaReady = "true";
   }, []);
-  return <MockWalletSession address={fixture.address} addresses={fixture.address ? [fixture.address] : []} chain={fixture.address ? "cardano" : null} networkId={fixture.networkId} submitIntent={refuse}>{children}</MockWalletSession>;
+  return <MockWalletSession address={fixture.address} addresses={fixture.address ? [fixture.address] : []} chain={fixture.address ? "cardano" : null} networkId={fixture.networkId} heldUnits={fixture.heldUnits} submitIntent={refuse}>{children}</MockWalletSession>;
 }
 `);
   await cp(resolve(web, "e2e/fixtures/mock-trading.tsx"), resolve(web, "src/components/trading-status.tsx"));
   process.env.NEXT_PUBLIC_NETWORK = "mainnet";
   process.env.NEXT_PUBLIC_API_URL = `http://127.0.0.1:${apiPort}`;
+  // Keep workspace package source inside this snapshot. Shared dependencies
+  // must not send hot updates from concurrent changes in the original checkout.
+  const aliases = {};
+  for (const name of ["api", "types", "tx"]) {
+    const directory = resolve(root, "packages", name);
+    const metadata = JSON.parse(await readFile(resolve(directory, "package.json"), "utf8"));
+    for (const [entry, target] of Object.entries(metadata.exports)) {
+      if (typeof target === "string") aliases[`@aggro/${name}${entry === "." ? "" : entry.slice(1)}$`] = resolve(directory, target);
+    }
+  }
+  const { default: originalConfig } = await import(pathToFileURL(resolve(web, "next.config.ts")).href);
   const require = createRequire(resolve(web, "package.json"));
-  app = require("next")({ dev: true, webpack: true, dir: web, hostname: "127.0.0.1", port: webPort });
+  app = require("next")({ dev: true, webpack: true, dir: web, hostname: "127.0.0.1", port: webPort, conf: { ...originalConfig, webpack(config, options) { const prepared = originalConfig.webpack ? originalConfig.webpack(config, options) : config; prepared.resolve.alias = { ...prepared.resolve.alias, ...aliases }; return prepared; } } });
   await app.prepare();
   const handle = app.getRequestHandler();
   server = http.createServer((req, res) => handle(req, res));

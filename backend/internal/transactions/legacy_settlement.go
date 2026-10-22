@@ -37,6 +37,9 @@ func (s Service) isFeeReceiptPolicy(policy string) bool {
 // Admission is derived from the resolved source and its authenticated datum.
 // Client profile fields cannot select the signing or mint exception.
 func (c *check) bindLegacySettlement(ctx context.Context) error {
+	if handled, err := c.bindJabLegacySettlement(ctx); handled {
+		return err
+	}
 	b := c.r.Intent.Build
 	if b == nil || (b.Action != "buy" && b.Action != "accept-offer") {
 		return nil
@@ -78,7 +81,7 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 		return errors.New("legacy signing requires its authenticated V1 order")
 	}
 	if b.Action == "buy" {
-		if p.ID != "jpg-legacy-buysell" && p.ID != "genesis-v2" && p.ID != "genesis-v3" && p.ID != "jpg-legacy-offers" && p.ID != "flipr-v1" && p.ID != "flipr-v2" {
+		if !cardano.CNFTProfile(p.ID) && p.ID != "jpg-legacy-buysell" && p.ID != "genesis-v1" && p.ID != "genesis-v2" && p.ID != "genesis-v3" && p.ID != "genesis-v4" && p.ID != "jpg-legacy-offers" && p.ID != "flipr-v1" && p.ID != "flipr-v2" {
 			return errors.New("unverified legacy purchase")
 		}
 		if order.Kind != "ask" || c.s.Release.ServiceFeeVersion != "holder-v1" || c.s.Loyalty == nil {
@@ -92,12 +95,16 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = cardano.ValidateLegacyFeeReceipt(c.tx, receipt); err != nil {
+		var companions []cardano.CNFTMint
+		if c.cnftSettlement != nil {
+			companions = c.cnftSettlement.Plan.Mint
+		}
+		if err = cardano.ValidateLegacyFeeReceiptWithMints(c.tx, receipt, companions); err != nil {
 			return err
 		}
 		c.legacySettlement = &legacySettlementContext{Source: u.Ref, Signer: key, Receipt: receipt}
 	} else {
-		if p.ID != "jpg-legacy-offers" || order.Kind == "ask" {
+		if (p.ID != "jpg-legacy-offers" && p.ID != "cnft-v3-direct") || order.Kind == "ask" {
 			return errors.New("unverified legacy offer fill")
 		}
 		unit := b.AssetUnit
@@ -121,6 +128,9 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 // Full live plans bind the receipt to the buyer's NFT output. No new source
 // value or service payment is hidden in the protocol token.
 func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol) (*foreignPlan, error) {
+	if isFliprNativeOrder(order) {
+		return planForeignFliprNativeForService(s, u, order, action, wallet, p)
+	}
 	plan, err := planForeign(u, order, action, unit, wallet, p)
 	if err != nil || order.Legacy == nil || action != "buy" {
 		return plan, err
@@ -157,6 +167,9 @@ func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrde
 }
 
 func (c *check) serviceTag(out common.TransactionOutput) (string, int64, bool) {
+	if c.jabLegacyServiceTag(out) {
+		return "transaction-service", 5, true
+	}
 	if c.legacySettlement != nil && c.legacySettlement.Receipt != nil && out.Datum() == nil && out.DatumHash() != nil && out.DatumHash().String() == cardano.LegacyServiceTagHash() {
 		return "transaction-service", 5, true
 	}

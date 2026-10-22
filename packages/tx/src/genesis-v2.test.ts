@@ -35,15 +35,16 @@ describe("Genesis v2 exact six-field deployment", () => {
     }
   });
 
-  it("rejects v3 trailing fields, missing fields, wrong types, nonpositive denominators and unproven versions", () => {
+  it("rejects v3 trailing fields, missing fields, wrong types and nonpositive denominators", () => {
     const original = datum();
     for (const fields of [original.fields.slice(0, 5), [...original.fields, 200n, hexToBytes(fee)], ...[2, 4].flatMap(index => [0n, -1n, 0x1_0000_0000_0000_0000n].map(value => original.fields.map((field, i) => i === index ? value : field))), original.fields.map((field, i) => i === 3 ? new Uint8Array(27) : field), original.fields.map((field, i) => i === 1 ? 1n : field)]) {
       expect(parseLegacyMarketDatum(c(fields), "genesis-v2")).toBeNull();
     }
     expect(parseLegacyMarketDatum(original, "genesis-v3")).toBeNull();
     for (const profile of ["genesis-v1", "genesis-v4"] as const) {
-      expect(() => legacyMarketRedeemer(profile as "genesis-v2", "cancel")).toThrow(/Unproven/);
-      expect(Object.values(marketProfileById(profile)!.actions)).not.toContain(true);
+      expect(legacyMarketRedeemer(profile, "cancel").index).toBe(1n);
+      expect(marketProfileById(profile)!.actions.migrate).toBe(false);
+      expect(() => legacyMarketRedeemer(profile, "accept")).toThrow(/no native offer/);
     }
     expect(legacyMarketRedeemer("genesis-v2", "buy").index).toBe(0n);
     expect(legacyMarketRedeemer("genesis-v2", "cancel").index).toBe(1n);

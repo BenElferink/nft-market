@@ -48,6 +48,15 @@ func migrationOwner(order *cardano.ForeignOrder, wallet Wallet, network string) 
 // V1 context translation rejects inline datums and reference inputs anywhere
 // in the body. One operation signer/order also prevents accidental co-spending.
 func (c *check) legacyContext(source cardano.UTxO, order *cardano.ForeignOrder) error {
+	if order.FliprNative != nil {
+		return c.fliprNativeContext(source, order)
+	}
+	if order.CNFT != nil {
+		return c.cnftContext(source, order)
+	}
+	if isJabLegacyOrder(order) {
+		return c.jabLegacyContext(source, order)
+	}
 	if order.Legacy == nil || order.Profile.Language != "PlutusV1" || source.DatumType != "hash" {
 		return errors.New("legacy recovery requires its hash-datum V1 output")
 	}

@@ -13,6 +13,7 @@ import { decodeUTxO, makePublicChainClient, type PublicAPI } from "./public-prov
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
 import { hexToBytes } from "./hex.ts";
 import { JPG_FEE_ADDRESS, classifyJpgOrder, parseJpgDatum, plutusAddress } from "./jpg-market.ts";
+import { jpgPairProceedsTag } from "./jpg-pair-minimum.ts";
 import { acceptOfferIntent, escrowContribution, intentSettlementAmounts } from "./intents.ts";
 import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers, walletWitnessFormat, withDatumWitnesses } from "./datum-witness.ts";
 
@@ -61,10 +62,11 @@ async function build(env: Environment, prepare = true) {
   expect(transactionRedeemers(tx).map(value => (value.data as Data.Constr).index)).toEqual([1n, 1n]);
   expect(tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toEqual([owner]);
   expect(datumWitnessPreimages(built.cbor)).toContain(env.source.datum); expect(datumWitnessPreimages(built.cbor)).toContain(env.offerSource.datum);
-  expect(escrowContribution(intent)).toBe(104_000_000n);
-  expect(intentSettlementAmounts(intent).seller).toBe(93_000_000n);
+  expect(escrowContribution(intent)).toBe(BigInt(env.offerSource.lovelace) + 4_000_000n);
+  const rawSeller = BigInt(env.offerSource.lovelace) - 7_000_000n;
+  expect(intentSettlementAmounts(intent).seller).toBe(rawSeller);
   const refund = tx.body.outputs.filter(out => Address.toBech32(out.address) === sourceSeller && Assets.lovelaceOf(out.assets) === 4_000_000n);
-  const proceeds = tx.body.outputs.filter(out => Address.toBech32(out.address) === sourceSeller && Assets.lovelaceOf(out.assets) === 93_000_000n);
+  const proceeds = tx.body.outputs.filter(out => Address.toBech32(out.address) === sourceSeller && Assets.lovelaceOf(out.assets) === (rawSeller < 1_000_000n ? 2_000_000n : rawSeller));
   expect(refund).toHaveLength(1); expect(proceeds).toHaveLength(1);
   const delivery = tx.body.outputs.filter(out => Assets.getByUnit(out.assets, env.unit) === 1n); expect(delivery).toHaveLength(1); expect(Address.toBech32(delivery[0]!.address)).toBe(bidder);
   expect(await harness.run(fixture(env, intent, built), "TestBrowserProducedTransactionFixture")).toContain("PASS");
@@ -75,7 +77,7 @@ let original: Built | undefined;
 describe("deployed same-script owned JPG V2 ask plus existing offer", () => {
   for (const collection of [false, true]) for (const reverse of [false, true]) it(`accepts ${collection ? "collection" : "exact"} offer with source ${reverse ? "after" : "before"} offer`, async () => { original = await build(environment(collection, reverse)); }, 180_000);
   it("preserves a valid empty native asset name", async () => { await build(environment(false, false, true)); }, 180_000);
-  it("rejects a parsed positive seller residual requiring a minimum-ADA increase before paired review", async () => {
+  it("qualifies a normalized low residual with separate source-bound minimum funding", async () => {
     const env = environment(false, false);
     env.offerSource.lovelace = "7500000";
     env.offer.amountLovelace = env.offerSource.lovelace;
@@ -84,9 +86,12 @@ describe("deployed same-script owned JPG V2 ask plus existing offer", () => {
     const order = classifyJpgOrder(datum, decodeUTxO(env.offerSource).assets);
     expect(order?.kind).toBe("offer");
     expect(order?.kind === "offer" && order.sellerLovelace).toBe(500_000n);
-    // Exercise the browser independently: no preparation response or quote can
-    // excuse changing the exact historical residual when spending a listed NFT.
-    await expect(build(env, false)).rejects.toThrow(/exact seller payout.*minimum UTxO.*NFT-174/);
+    const accepted = await build(env);
+    expect(intentSettlementAmounts(accepted.intent).seller).toBe(500_000n);
+    expect(accepted.intent.payouts.find(row => row.label === "Additional output funding")?.lovelace).toBe("2000000");
+    expect(accepted.intent.payouts.find(row => row.label === "Seller output minimum funding")?.side).toBe("info");
+    const proceeds = accepted.tx.body.outputs.find(out => out.datumOption?._tag === "InlineDatum");
+    expect(proceeds?.datumOption?._tag === "InlineDatum" && proceeds.datumOption.data).toEqual(jpgPairProceedsTag(env.listing.utxo,env.offer.utxo));
   }, 180_000);
   it.each([false, true])("rejects Cancel+Accept instead of Accept+Accept (source after offer: %s)", async reverse => {
     const accepted = await build(environment(false, reverse));

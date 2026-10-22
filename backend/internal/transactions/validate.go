@@ -32,6 +32,7 @@ type check struct {
 	protocol         provider.Protocol
 	serviceAmount    *big.Int
 	legacySettlement *legacySettlementContext
+	cnftSettlement   *cnftSettlementContext
 }
 
 func paymentKey(raw, network string) (string, error) {
@@ -404,10 +405,20 @@ func (s Service) validate(ctx context.Context, r Request, registryOperation *Reg
 		c.reference[ref(in).String()] = all[ref(in).String()]
 	}
 	if registryOperation == nil {
+		if err = c.bindCNFTSettlement(ctx); err != nil {
+			return result, err
+		}
 		if err = c.bindLegacySettlement(ctx); err != nil {
 			return result, err
 		}
-		if t.AssetMint() != nil && (c.legacySettlement == nil || c.legacySettlement.Receipt == nil) {
+		var receipt *cardano.LegacyFeeReceipt
+		if c.legacySettlement != nil {
+			receipt = c.legacySettlement.Receipt
+		}
+		if err = c.validateCNFTMints(receipt); err != nil {
+			return result, err
+		}
+		if t.AssetMint() != nil && c.cnftSettlement == nil && (c.legacySettlement == nil || c.legacySettlement.Receipt == nil) {
 			return result, errors.New("market minting requires an authenticated legacy fee receipt purchase")
 		}
 		var witnesses map[uint64]cbor.RawMessage
@@ -544,6 +555,14 @@ func (c *check) conserve() error {
 		add(inAssets, inputAssets(u))
 	}
 	add(inAssets, mintAssets(c.tx.Ledger))
+	// A complete protocol burn removes the unit from the ledger Value. Keep
+	// equality strict elsewhere; only normalized input-plus-mint totals may
+	// legitimately have an absent zero entry.
+	for unit, quantity := range inAssets {
+		if quantity.Sign() == 0 {
+			delete(inAssets, unit)
+		}
+	}
 	for _, o := range c.tx.Ledger.Outputs() {
 		outCoins.Add(outCoins, o.Amount())
 		add(outAssets, assets(o))

@@ -9,6 +9,7 @@ import { ToastProvider } from "@/components/toast";
 import { CartProvider } from "@/lib/cart";
 import type { Listing } from "@aggro/types";
 import { VENUE_ADDRESSES } from "@aggro/types";
+import { cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
 import { addressFromPaymentStake } from "@aggro/tx/scripts";
 
 const staged = vi.hoisted(() => ({ activeUnit: "" }));
@@ -285,5 +286,74 @@ describe("WalletDesk", () => {
     fireEvent.click(screen.getByRole("tab", { name: /unlisted/i }));
     await waitFor(() => expect(screen.getByText("Wallet lookup failed.")).toBeInTheDocument());
     expect(screen.queryByText("No unlisted NFTs found in this wallet.")).not.toBeInTheDocument();
+  });
+});
+
+
+describe("WalletDesk owner discovery and recovery", () => {
+  const payment = "11".repeat(28), stake = "22".repeat(28);
+  const base = addressFromPaymentStake(payment, stake, "mainnet"), enterprise = addressFromPaymentStake(payment, null, "mainnet");
+  const page = stakeAddressFrom(base)!;
+  const recovery: Listing = { ...listing, id: "recovery-token", seller: enterprise, recoveryOnly: true, priceLovelace: "0", marketProfile: "jpg-v2-swap", marketAddress: VENUE_ADDRESSES["jpg-v2-swap"], marketOwnerKey: payment, asset: { ...listing.asset, quantity: "500" }, name: "Escrow tokens" };
+
+  function lookup(publicAddresses: string[] = [], rows = [recovery]) {
+    vi.stubGlobal("fetch", vi.fn(async raw => {
+      const url = new URL(String(raw));
+      const body = url.pathname.endsWith("/listings") ? rows : { assets: [], addresses: publicAddresses, stakeAddress: page };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    }));
+  }
+
+  it("discovers enterprise/pointer projections using own-page CIP-30 addresses and keeps token recovery actionable", async () => {
+    lookup();
+    render(<ToastProvider><MockWalletSession address={base} addresses={[base]} chain="cardano" networkId={1}>
+      <WalletDesk address={page} listings={[]} />
+    </MockWalletSession></ToastProvider>);
+    expect(await screen.findByText("Escrow tokens")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Recover assets" })).toBeEnabled();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Current ask")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Buy" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add to cart/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Migrate to Aggro" })).not.toBeInTheDocument();
+    const requests = vi.mocked(fetch).mock.calls.map(([raw]) => new URL(String(raw))).filter(url => url.pathname.endsWith("/listings"));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.searchParams.get("address")).toBe(page);
+    expect(requests[0]?.searchParams.get("paymentAddresses")).toBe(base);
+    expect(requests[0]?.searchParams.has("marketOwnerKey")).toBe(false);
+    expect(screen.getByTestId("wallet-asset").querySelector("a a, a button, a input, p ul, p div")).toBeNull();
+  });
+
+  it("keeps public holdings matches visible but never treats a shared stake or query result as authority", async () => {
+    const wrong = addressFromPaymentStake("33".repeat(28), stake, "mainnet");
+    lookup([base]);
+    render(<ToastProvider><MockWalletSession address={wrong} chain="cardano" networkId={1}>
+      <WalletDesk address={page} listings={[]} />
+    </MockWalletSession></ToastProvider>);
+    expect(await screen.findByText("Escrow tokens")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recover assets" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unlist" })).not.toBeInTheDocument();
+  });
+
+  it("uses public addresses on someone else's page without adding the connected payment set", async () => {
+    const other = addressFromPaymentStake("44".repeat(28), "55".repeat(28), "mainnet");
+    lookup([base]);
+    render(<ToastProvider><MockWalletSession address={other} chain="cardano" networkId={1}>
+      <WalletDesk address={page} listings={[]} />
+    </MockWalletSession></ToastProvider>);
+    expect(await screen.findByText("Escrow tokens")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recover assets" })).not.toBeInTheDocument();
+    const requests = vi.mocked(fetch).mock.calls.map(([raw]) => new URL(String(raw))).filter(url => url.pathname.endsWith("/listings"));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.searchParams.get("paymentAddresses")).toBe(base);
+  });
+
+  it("retains a full pointer seller and controls recovery through the same actual payment key", async () => {
+    const pointer = cardanoHexToBech32("41" + payment + "010203")!;
+    lookup([], [{ ...recovery, seller: pointer }]);
+    render(<ToastProvider><MockWalletSession address={base} chain="cardano" networkId={1}>
+      <WalletDesk address={page} listings={[]} />
+    </MockWalletSession></ToastProvider>);
+    expect(await screen.findByRole("button", { name: "Recover assets" })).toBeEnabled();
   });
 });

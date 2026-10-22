@@ -23,6 +23,7 @@ import { CollectionQuotes } from "@/components/collection-quotes";
 import { CollectionSettingsButton } from "@/components/collection-settings-form";
 import { CopyButton } from "@/components/copy-button";
 import { OfferForm } from "@/components/offer-form";
+import { NativeAssets } from "@/components/native-assets";
 import { OfferDepthChart } from "@/components/offer-depth-chart";
 import { NftMedia } from "@/components/nft-media";
 import { collectionArt } from "@/lib/collection-art";
@@ -356,10 +357,11 @@ export function CollectionDesk({
                     data-testid="offer-row"
                     className="glass mb-2 flex flex-wrap items-center justify-between gap-3 p-3 text-sm"
                   >
-                    <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-2">
                       <span>{formatAda(offer.amountLovelace, offer.chain ?? collection.chain)}</span>
+                      {offer.amountAssets ? <NativeAssets assets={offer.amountAssets} label="Native offer proceeds" /> : null}
                       <TruncatedAddress address={offer.offeror} />
-                    </span>
+                    </div>
                     <OfferRowActions
                       venue={offer.venue}
                       chain={offer.chain ?? collection.chain}

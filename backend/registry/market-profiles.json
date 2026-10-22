@@ -147,8 +147,8 @@
       "role": "market",
       "abi": "jab-v1",
       "actions": {
-        "buy": false,
-        "unlist": false,
+        "buy": true,
+        "unlist": true,
         "migrate": false,
         "acceptOffer": false,
         "cancelOffer": false
@@ -158,7 +158,7 @@
       "evidence": {
         "vectors": [],
         "ticket": "NFT-162",
-        "reason": "Legacy ABI, auxiliary dependencies and cancellation authority remain unverified."
+        "reason": "Qualified byte-pinned V1 purchase, exact combined seller/escrow and untagged source-bound service receipt, plus typed full-Value owner recovery. Browser deployed-program evaluation and independent private fee authorization/final-body mutation checks pass. No new foreign orders, generic untagged service exception or atomic migration."
       },
       "maxOrders": 1
     },
@@ -347,7 +347,7 @@
           "24ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86f"
         ],
         "ticket": "NFT-168",
-        "reason": "Opaque datum commitment and buy/cancel/authority semantics remain unverified."
+        "reason": "Verified unsafe: the exact deployed program and 27 independently evaluated contexts do not authenticate owner, price, payment or delivery. The owner confirmed no external authenticated order protocol is available. All trading and recovery actions are disabled for this verified protocol-safety failure."
       },
       "maxOrders": 1
     },
@@ -360,8 +360,8 @@
       "role": "ask",
       "abi": "cnft-v1",
       "actions": {
-        "buy": false,
-        "unlist": false,
+        "buy": true,
+        "unlist": true,
         "migrate": false,
         "acceptOffer": false,
         "cancelOffer": false
@@ -373,7 +373,7 @@
           "fc7e3c43f47bfadbe8f6beef7f6a58822eb1db155b1b6bdad85ccf4487a6e25d"
         ],
         "ticket": "NFT-164",
-        "reason": "Exact legacy fee and optional-field semantics remain unverified."
+        "reason": "Qualified source-derived fixed-position legacy purchase and full-Value owner recovery; exact browser V1 evaluation and independent private final-body validation, including source-ADA Boolean and private receipt authority."
       },
       "maxOrders": 1
     },
@@ -386,7 +386,7 @@
       "role": "ask",
       "abi": "cnft-v2",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
         "acceptOffer": false,
@@ -401,7 +401,7 @@
           "1ade71f4bcd293054c738c4c899a834aeae800e57bff658d6741ab5db2d87d51"
         ],
         "ticket": "NFT-164",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. CNFT v2 additionally consumes an ordinary owner payment input. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Qualified fixed-position purchase, post-fee royalty rounding and full-Value owner recovery; exact browser V1 evaluation and independent private final-body validation with private receipt authority."
       },
       "maxOrders": 1
     },
@@ -414,11 +414,11 @@
       "role": "swap",
       "abi": "cnft-v3-direct",
       "actions": {
-        "buy": false,
+        "buy": true,
         "unlist": true,
         "migrate": false,
-        "acceptOffer": false,
-        "cancelOffer": false
+        "acceptOffer": true,
+        "cancelOffer": true
       },
       "migration": "staged",
       "composition": "single-order",
@@ -430,7 +430,7 @@
           "0d6651c0ffc9459b3a449529d9bcd78ac59f65df36ccc7908dcefaa43daecbc3"
         ],
         "ticket": "NFT-164",
-        "reason": "Exact deployed V1 owner recovery passes browser final-body execution, byte-exact original mainnet datum transport and independent Go full-value/signature validation. Single understood NFT ask only; one owner signatory, one script input, no inline datums or references. Buy/accept, unsupported forms and staged Aggro migration remain disabled."
+        "reason": "Qualified compatible Activity990 DirectSale buys, existing NFT-offer fills and full-Value owner cancellation, including native/mixed prices, source-derived mints and hash escrows. Exact browser V1 and private final-body/fee-authorization checks reject incompatible Activity525 trades; owner recovery remains available."
       },
       "maxOrders": 1
     },
@@ -447,14 +447,14 @@
         "unlist": false,
         "migrate": false,
         "acceptOffer": false,
-        "cancelOffer": false
+        "cancelOffer": true
       },
       "migration": "staged",
       "composition": "single-order",
       "evidence": {
         "vectors": [],
         "ticket": "NFT-164",
-        "reason": "Associated escrow/auction ABI and deployment semantics remain unverified."
+        "reason": "Qualified owner cancellation with exact authenticated BidMinter burn and complete residual Value, evaluated against the deployed V1 program and independent private final-body validation. Auction acceptance requires the distinct bound auction contract and is not an order action for this adapter."
       },
       "maxOrders": 1
     },
@@ -464,21 +464,21 @@
       "network": "mainnet",
       "paymentHash": "438a0728b3fa87565f2afd0d97e3eba82471d98da138cdffb5fe9121",
       "language": "PlutusV1",
-      "role": "configuration",
+      "role": "market",
       "abi": "cnft-v3-exchanger",
       "actions": {
         "buy": false,
         "unlist": false,
         "migrate": false,
         "acceptOffer": false,
-        "cancelOffer": false
+        "cancelOffer": true
       },
       "migration": "none",
       "composition": "single-order",
       "evidence": {
         "vectors": [],
         "ticket": "NFT-164",
-        "reason": "Auxiliary exchange dependency; not a supported marketplace order."
+        "reason": "Qualified authenticated owner Activity-escrow redemption with the exact live counter, Activity990 or Activity525 burn, reward and full residual Value preservation; exact browser V1 and independent private final-body validation. Counter/configuration datums cannot become owner orders."
       },
       "maxOrders": 1
     },
@@ -491,8 +491,8 @@
       "role": "ask",
       "abi": "genesis-v1",
       "actions": {
-        "buy": false,
-        "unlist": false,
+        "buy": true,
+        "unlist": true,
         "migrate": false,
         "acceptOffer": false,
         "cancelOffer": false
@@ -500,9 +500,13 @@
       "migration": "staged",
       "composition": "single-order",
       "evidence": {
-        "vectors": [],
+        "vectors": [
+          "c8df605c7c7c6d53dfb45009ea8a8fbf5ef402cf01f5f59d05c7af0f04ab7c47",
+          "14cf7ddd99b7f4a32064783fda69107312b6642f6ec3cca74b70170acf134e61"
+        ],
         "ticket": "NFT-165",
-        "reason": "Version-specific source/deployment/evaluation proof remains incomplete."
+        "reason": "Qualified original-wire V1 fixed-fee purchases and full-Value owner recovery with exact deployed-program browser evaluation, independent private final-body/receipt authorization and separately confirmed Aggro relisting. One order; no foreign offers or atomic migration.",
+        "source": "https://api.koios.rest/api/v1/script_info"
       },
       "maxOrders": 1
     },
@@ -572,8 +576,8 @@
       "role": "ask",
       "abi": "genesis-v4",
       "actions": {
-        "buy": false,
-        "unlist": false,
+        "buy": true,
+        "unlist": true,
         "migrate": false,
         "acceptOffer": false,
         "cancelOffer": false
@@ -581,9 +585,13 @@
       "migration": "staged",
       "composition": "single-order",
       "evidence": {
-        "vectors": [],
+        "vectors": [
+          "1865ade11db52d136c63bcccec070ad20d2c9c0eefd2568bd12f0e73777fd7dd",
+          "445b86a1636be9807751b12a13fde18cc96d7ee5bd066e49743b10f74046d9fa"
+        ],
         "ticket": "NFT-165",
-        "reason": "Version-specific source/deployment/evaluation proof remains incomplete."
+        "reason": "Qualified original-wire V4 integer-floor purchases and full-Value owner recovery with exact deployed-program browser evaluation, independent private final-body/receipt authorization and separately confirmed Aggro relisting. One order; no foreign offers or atomic migration.",
+        "source": "https://api.koios.rest/api/v1/script_info"
       },
       "maxOrders": 1
     },
@@ -593,14 +601,14 @@
       "network": "mainnet",
       "paymentHash": "387756888f0016dbcdf5a1d77816aca87e666002075cf2221a612cbf",
       "language": "PlutusV2",
-      "role": "market",
+      "role": "swap",
       "abi": "tokenriot-v2",
       "actions": {
         "buy": true,
         "unlist": true,
         "migrate": false,
-        "acceptOffer": false,
-        "cancelOffer": false
+        "acceptOffer": true,
+        "cancelOffer": true
       },
       "migration": "staged",
       "composition": "single-order",
@@ -613,7 +621,7 @@
           "a3e88d076d82bc0f906eecaf0251cdb4282a07dd140475924642edcadae4a091"
         ],
         "ticket": "NFT-163",
-        "reason": "Pinned mainnet V2 C6 single-NFT ADA buy and C0 owner recovery outside active locks pass final-body deployed execution and independent Go settlement/signature validation. Fees use the freshly NFT-authenticated configuration. Exact seller ADA and full original owner refunds are enforced; coupled offers, active-lock exits, swaps and atomic migration remain disabled."
+        "reason": "Qualified ADA/native C6 buys, C0 full-Value recovery, C8 current-config lock exits, exact-target C7/C4 existing-offer fills and target-free C0 offer cancellation. Browser deployed-program, independent private final-body/configuration/quote checks and raw native accounting are enforced. One operation; a bound pair uses its two mandatory protocol inputs. No new foreign orders or atomic migration."
       },
       "maxOrders": 1
     },
@@ -665,7 +673,7 @@
         "revision": "e84e8bbc9bc3ea46a7e599a46e2870ec6c26120d",
         "vectors": [],
         "ticket": "NFT-169",
-        "reason": "Audited source known; deployed-mainnet identity/use and builder/evaluator evidence not obtained."
+        "reason": "Pinned audited V2 source is known. Bounded mainnet script/deployment/outref searches for this hash and the earlier multiasset program returned no deployment binding, with a working JPG positive control. Official source examples target Preview and the linked beta host fails TLS hostname validation. A real mainnet outref or first-party exact deployment publication is required before actions can be admitted; query absence is not proof that Crashr has no other deployment."
       },
       "maxOrders": 1
     }

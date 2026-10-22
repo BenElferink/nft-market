@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rawDatumWitnesses, readCborSlices, replaceTransactionWitness, transactionWitnessField } from "./cbor-slices.ts";
+import { cborForSemanticRead, rawDatumWitnesses, readCborSlices, replaceTransactionWitness, transactionBodyBytes, transactionWitnessField } from "./cbor-slices.ts";
 import { bytesToHex } from "./hex.ts";
 
 describe("bounded CBOR wire slices", () => {
@@ -41,5 +41,33 @@ describe("bounded CBOR wire slices", () => {
     const raw = "9f580100d900799800ff", wire = readCborSlices(raw);
     expect(bytesToHex(wire.bytes.subarray(wire.root.start, wire.root.end))).toBe(raw);
     expect(wire.root.children).toHaveLength(2);
+  });
+});
+
+
+describe("disposable semantic CBOR copies", () => {
+  it.each([
+    ["5b000000000000000100", "4100"], ["7b000000000000000161", "6161"],
+    ["9b00000000000000011800", "811800"], ["bb000000000000000118001801", "a118001801"],
+    ["5f5b000000000000000100580101ff", "5f4100580101ff"],
+    ["d900799b00000000000000015b000000000000000100", "d90079814100"],
+    ["9f1b0000000000000000d8005b000000000000000100ff", "9f1b0000000000000000d8004100ff"],
+  ])("narrows only eight-byte length headers in %s", (raw, semantic) => {
+    expect(cborForSemanticRead(raw)).toBe(semantic);
+    expect(cborForSemanticRead(semantic)).toBe(semantic);
+    expect(bytesToHex(readCborSlices(raw).bytes)).toBe(raw);
+  });
+  it("preserves all original transaction fields outside the replaced datum witness", () => {
+    const raw = "84bfffbf049b00000000000000015b00000000000000010005a00080fff5f6";
+    const datum = transactionWitnessField(raw, 4n)!;
+    const semantic = replaceTransactionWitness(raw, 4n, cborForSemanticRead(datum));
+    expect(rawDatumWitnesses(raw)).toEqual(["5b000000000000000100"]);
+    expect(rawDatumWitnesses(semantic)).toEqual(["4100"]);
+    expect(transactionBodyBytes(semantic)).toEqual(transactionBodyBytes(raw));
+    expect(transactionWitnessField(semantic, 5n)).toBe(transactionWitnessField(raw, 5n));
+    expect(transactionWitnessField(semantic, 0n)).toBe(transactionWitnessField(raw, 0n));
+  });
+  it.each(["5bffffffffffffffff", "9b00000000000000010000", "bb000000000000000100", "5b000000000000000100ff"])("bounds the original bytes before SDK reads", raw => {
+    expect(() => cborForSemanticRead(raw)).toThrow(/CBOR wire structure/);
   });
 });

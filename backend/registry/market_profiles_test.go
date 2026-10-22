@@ -44,7 +44,7 @@ func TestProfileResultsCannotMutateCompiledGate(t *testing.T) {
 }
 
 func TestQualifiedGenesisAndFliprActionsKeepCreationAndAtomicMigrationClosed(t *testing.T) {
-	for _, id := range []string{"genesis-v2", "flipr-v1", "flipr-v2"} {
+	for _, id := range []string{"genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "flipr-v1", "flipr-v2", "jab-legacy"} {
 		p, ok := MarketProfileByID(id)
 		if !ok || !p.Allows("buy") || !p.Allows("unlist") || p.Migration != "staged" || p.MaxOrders != 1 {
 			t.Fatalf("qualified single-order action unavailable: %s", id)
@@ -55,10 +55,37 @@ func TestQualifiedGenesisAndFliprActionsKeepCreationAndAtomicMigrationClosed(t *
 			}
 		}
 	}
-	for _, id := range []string{"genesis-v1", "genesis-v4", "cnft-v1", "cnft-v3-direct", "tokhun-v1", "crashr-market"} {
+	for _, id := range []string{"tokhun-v1", "crashr-market"} {
 		p, ok := MarketProfileByID(id)
 		if !ok || p.Allows("buy") {
 			t.Fatalf("unverified purchase became available: %s", id)
+		}
+	}
+	tokenRiot, ok := MarketProfileByID("tokenriot-market")
+	if !ok || !tokenRiot.Allows("acceptOffer") || !tokenRiot.Allows("cancelOffer") || tokenRiot.MaxOrders != 1 || tokenRiot.Allows("migrate") {
+		t.Fatal("Token Riot qualified paired offer gates or single-operation boundary changed")
+	}
+}
+
+func TestQualifiedCNFTActionsKeepCounterAndAuctionBoundaries(t *testing.T) {
+	qualified := map[string][]string{
+		"cnft-v1": {"buy", "unlist"}, "cnft-v2": {"buy", "unlist"},
+		"cnft-v3-direct": {"buy", "unlist", "acceptOffer", "cancelOffer"},
+		"cnft-v3-escrow": {"cancelOffer"}, "cnft-v3-exchanger": {"cancelOffer"},
+	}
+	for id, actions := range qualified {
+		p, ok := MarketProfileByID(id)
+		if !ok || p.MaxOrders != 1 || p.Allows("migrate") || p.Allows("list") || p.Allows("offer") {
+			t.Fatal("CNFT composition or creation boundary changed", id)
+		}
+		for _, action := range []string{"buy", "unlist", "acceptOffer", "cancelOffer"} {
+			want := false
+			for _, allowed := range actions {
+				want = want || allowed == action
+			}
+			if p.Allows(action) != want {
+				t.Fatal("CNFT capability differs from qualified branch", id, action)
+			}
 		}
 	}
 }

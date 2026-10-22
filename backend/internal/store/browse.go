@@ -50,12 +50,12 @@ const browseAssetRows = `WITH rows AS (
     'files',a.body->'files','description',a.body->'description','traits',a.body->'traits'))
     || jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',a.quantity)) END AS body,
  COALESCE(l.price_num,0) AS price,
- (l.id IS NOT NULL AND l.price_num>0 AND l.seller<>'') AS listed
+ (l.id IS NOT NULL AND (l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body->>'recoveryOnly'='true') AND l.seller<>'') AS listed
  FROM assets a LEFT JOIN listings l ON l.chain=a.chain AND l.unit=a.unit
  WHERE a.chain='cardano' AND a.policy_id=$1 AND a.quantity='1'
  AND left(lower(a.asset_name),8) NOT IN ('000643b0','0014df10','001bc280')
  UNION ALL
- SELECT l.unit,l.body->'asset'->>'assetName',l.body,l.price_num,(l.price_num>0 AND l.seller<>'')
+ SELECT l.unit,l.body->'asset'->>'assetName',l.body,l.price_num,((l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body->>'recoveryOnly'='true') AND l.seller<>'')
  FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1
  AND l.body->'asset'->>'quantity'='1'
  AND left(lower(l.body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')

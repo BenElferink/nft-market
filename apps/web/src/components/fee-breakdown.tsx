@@ -3,6 +3,7 @@ import type { Payout, TxIntent } from "@aggro/types";
 import { UsdHint } from "@/components/ada-usd";
 import { orderReviews, ORDER_FINANCIAL_LABELS } from "@/lib/order-review";
 import { VenueBadge } from "@/components/venue-badge";
+import { NativeAssets } from "@/components/native-assets";
 
 type PayoutSide = NonNullable<Payout["side"]>;
 
@@ -99,6 +100,14 @@ export function FeeBreakdown({
   const transactionRows = groups.length ? rows.filter(row => !groupedLabels.has(row.label)) : rows;
   const body = (
     <>
+      {intent.payouts.some(payout => payout.assets?.length) ? <div className="mb-3 min-w-0 space-y-3" data-testid="native-transfers">
+        <p className="font-medium">Native asset transfers</p>
+        {intent.payouts.filter(payout => payout.assets?.length).map((payout, index) => <section key={`${payout.address}-${payout.label}-${index}`} className="min-w-0 space-y-1" data-side={sideOf(payout)}>
+          <p className="text-xs font-medium">{payout.label ?? "Output"}</p>
+          <NativeAssets assets={payout.assets!} />
+          {payout.address ? <p className="break-all text-xs text-muted">To: {payout.address}</p> : null}
+        </section>)}
+      </div> : null}
       {groups.length ? <div className="space-y-3" data-testid="order-reviews">
         {groups.map(group => <section key={group.key} data-testid="order-review" data-source={group.key} className="min-w-0 space-y-2 border-b border-border pb-3">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words font-medium">{group.name}</h3><VenueBadge venue={group.venue} chain={intent.chain} size="s" /></div>

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -59,6 +58,9 @@ func NewLegacyFeeReceipt(authorizationKey string, source Ref) (*LegacyFeeReceipt
 // the receipt derived from the authenticated source. A native policy has no
 // Plutus mint redeemer; all existing spending redeemers remain unchanged.
 func ValidateLegacyFeeReceipt(tx *Transaction, receipt *LegacyFeeReceipt) error {
+	return ValidateLegacyFeeReceiptWithMints(tx, receipt, nil)
+}
+func ValidateLegacyFeeReceiptWithMints(tx *Transaction, receipt *LegacyFeeReceipt, companions []CNFTMint) error {
 	if tx == nil || tx.Ledger == nil || receipt == nil || !Policy.MatchString(receipt.Policy) || !Unit.MatchString(receipt.Unit) || len(receipt.Unit) != 120 || !strings.HasPrefix(receipt.Unit, receipt.Policy) {
 		return errors.New("invalid legacy fee receipt")
 	}
@@ -83,23 +85,15 @@ func ValidateLegacyFeeReceipt(tx *Transaction, receipt *LegacyFeeReceipt) error 
 	if Decode(tx.Body, &body) != nil || Decode(tx.Witness, &witnesses) != nil {
 		return errors.New("malformed legacy fee receipt transaction")
 	}
-	var minted map[cbor.ByteString]map[cbor.ByteString]*big.Int
-	if Decode(body[9], &minted) != nil || len(minted) != 1 {
-		return errors.New("legacy buy requires exactly one fee receipt mint")
-	}
-	policyBytes, _ := hex.DecodeString(receipt.Policy)
-	nameBytes, _ := hex.DecodeString(receipt.Unit[56:])
-	assets := minted[cbor.ByteString(string(policyBytes))]
-	quantity := assets[cbor.ByteString(string(nameBytes))]
-	if len(assets) != 1 || quantity == nil || quantity.Cmp(big.NewInt(1)) != 0 {
-		return errors.New("legacy buy fee receipt unit or quantity differs")
+	if err = ValidateCNFTMintRequirements(tx, companions, receipt); err != nil {
+		return err
 	}
 	native, err := setElements(witnesses[1])
 	if err != nil || len(native) != 1 || !bytes.Equal(native[0], canonical) {
 		return errors.New("legacy buy requires exactly its canonical native fee policy")
 	}
 	for purpose := range tx.Ledger.Witnesses().Redeemers().Iter() {
-		if purpose.Tag == common.RedeemerTagMint {
+		if purpose.Tag == common.RedeemerTagMint && len(companions) == 0 {
 			return errors.New("native fee receipt cannot have a mint redeemer")
 		}
 	}
@@ -118,15 +112,21 @@ func VerifyLegacyFeeAuthorization(tx *Transaction, authorizationKey string) erro
 		return err
 	}
 	minted := tx.Ledger.AssetMint()
-	if minted == nil || len(minted.Policies()) != 1 || minted.Policies()[0].String() != policy {
+	if minted == nil {
 		return errors.New("legacy fee authorization receipt is missing")
 	}
-	assets := minted.Assets(minted.Policies()[0])
+	var receiptPolicy common.Blake2b224
+	copy(receiptPolicy[:], cnftBytes(policy))
+	assets := minted.Assets(receiptPolicy)
 	if len(assets) != 1 {
 		return errors.New("legacy fee authorization requires exactly one receipt")
 	}
 	receipt := &LegacyFeeReceipt{Policy: policy, Unit: policy + hex.EncodeToString(assets[0]), CBOR: hex.EncodeToString(raw)}
-	if err = ValidateLegacyFeeReceipt(tx, receipt); err != nil {
+	companions, err := CNFTFeeCompanionMints(tx)
+	if err != nil {
+		return err
+	}
+	if err = ValidateLegacyFeeReceiptWithMints(tx, receipt, companions); err != nil {
 		return err
 	}
 	if len(tx.Ledger.Witnesses().Bootstrap()) != 0 {

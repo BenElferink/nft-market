@@ -3,8 +3,10 @@ package indexer
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,6 +35,10 @@ func jpgPairFixture(t *testing.T, e *Engine, collection, reverse bool) (provider
 }
 
 func jpgOfferHistoryFixture(t *testing.T, e *Engine, collection, reverse, listed, retainWalletSource bool) (provider.Match, provider.Match, []provider.Match) {
+	return jpgOfferHistoryFixtureTerms(t, e, collection, reverse, listed, retainWalletSource, 100_000_000, false, false)
+}
+
+func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, listed, retainWalletSource bool, offerAmount uint64, marked, alias bool) (provider.Match, provider.Match, []provider.Match) {
 	t.Helper()
 	ctx := context.Background()
 	e.Provider.Config.HistorySource, e.Provider.Config.OgmiosURL = "ogmios", "https://ogmios.fixture"
@@ -49,7 +55,11 @@ func jpgOfferHistoryFixture(t *testing.T, e *Engine, collection, reverse, listed
 		wildcard, names = 1, map[cbor.ByteString]any{}
 	}
 	expected := map[cbor.ByteString]any{cbor.ByteString(bytes.Repeat([]byte{0xaa}, 28)): cbor.Tag{Number: 121, Content: []any{wildcard, names}}}
-	offerDatum := jpgPairDatum(t, 0x11, jpgPairPayout(foreignEvidenceAddress(0x11), expected), jpgPairPayout(foreignEvidenceAddress(0x33), jpgPairExpectedADA(5_000_000)))
+	fixedKey := byte(0x33)
+	if alias {
+		fixedKey = 0x22
+	}
+	offerDatum := jpgPairDatum(t, 0x11, jpgPairPayout(foreignEvidenceAddress(0x11), expected), jpgPairPayout(foreignEvidenceAddress(fixedKey), jpgPairExpectedADA(5_000_000)))
 	seller, _ := cardano.FromKeys(strings.Repeat("22", 28), "", "mainnet")
 	sourceOutput := historyRawOutput(address, "2000000", unit, "1", askDatum)
 	if !listed {
@@ -61,11 +71,22 @@ func jpgOfferHistoryFixture(t *testing.T, e *Engine, collection, reverse, listed
 		}
 	}
 	createAsk := historyRawTx(askHash, []any{}, []any{sourceOutput}, store.Document{policy: store.Document{"41": "1"}})
-	createOffer := historyRawTx(offerHash, []any{}, []any{historyRawOutput(address, "100000000", "", "", offerDatum)}, nil)
+	createOffer := historyRawTx(offerHash, []any{}, []any{historyRawOutput(address, strconv.FormatUint(offerAmount, 10), "", "", offerDatum)}, nil)
 	persistHistoryFixture(t, e, Block{Slot: 100, Hash: strings.Repeat("d", 64), Transactions: []store.Document{createAsk, createOffer}})
 	offeror, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
-	royalty, _ := cardano.FromKeys(strings.Repeat("33", 28), "", "mainnet")
-	spend := historyRawTx(spendHash, []any{historyBatchInput(askHash), historyBatchInput(offerHash)}, []any{historyRawOutput(offeror, "2000000", unit, "1", ""), historyRawOutput(royalty, "5000000", "", "", ""), historyRawOutput(seller, "95000000", "", "", ""), historyRawOutput(seller, "2000000", "", "", "")}, nil)
+	royalty, _ := cardano.FromKeys(strings.Repeat(strconv.FormatUint(uint64(fixedKey), 16), 28), "", "mainnet")
+	spend := historyRawTx(spendHash, []any{historyBatchInput(askHash), historyBatchInput(offerHash)}, []any{historyRawOutput(offeror, "2000000", unit, "1", ""), historyRawOutput(royalty, "5000000", "", "", ""), historyRawOutput(seller, strconv.FormatUint(offerAmount-5_000_000, 10), "", "", ""), historyRawOutput(seller, "2000000", "", "", "")}, nil)
+	if marked {
+		tag, err := cardano.JPGV2PairProceedsTag(cardano.Ref{TxHash: askHash}, cardano.Ref{TxHash: offerHash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := cardano.Encode(tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spend["outputs"].([]any)[2] = historyRawOutput(seller, "2000000", "", "", hex.EncodeToString(encoded))
+	}
 	if !listed {
 		spend["outputs"] = spend["outputs"].([]any)[:3]
 		if retainWalletSource {
@@ -352,5 +373,118 @@ func TestJPGV2PairProjectionRollbackAndRetry(t *testing.T) {
 	}
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM sales WHERE price_lovelace='100000000'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("pair retry did not persist one original-price sale", count, err)
+	}
+}
+
+func TestJPGV2PairMinimumCanonicalPriceAndReplay(t *testing.T) {
+	for _, collection := range []bool{false, true} {
+		for _, reverse := range []bool{false, true} {
+			for _, alias := range []bool{false, true} {
+				t.Run(strconv.FormatBool(collection)+"/"+strconv.FormatBool(reverse)+"/"+strconv.FormatBool(alias), func(t *testing.T) {
+					e := integrationEngine(t)
+					ctx := context.Background()
+					ask, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, collection, reverse, true, true, 5_500_000, true, alias)
+					proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+					if err != nil || proof.Action != "accept" || proof.PriceLovelace != "5500000" {
+						t.Fatal("tagged floor lost original economic price", proof, err)
+					}
+					source, err := e.spendEvidence(ctx, ask, "jpg-v2", outputs)
+					if err != nil || source.Action != "offer-source" {
+						t.Fatal("source ask became another sale", source, err)
+					}
+					jpgPairHistoryOnly(t, e)
+					for range 2 {
+						if err = e.Process(ctx, claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: ask.Address, TxHash: ask.Spent.TxHash, Match: &ask})); err != nil {
+							t.Fatal(err)
+						}
+						var sales, events, duplicate int
+						var price, volume string
+						err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales),(SELECT count(*) FROM activity WHERE kind='accept'),(SELECT count(*) FROM activity WHERE kind IN ('sale','unlist')),(SELECT price_lovelace FROM sales LIMIT 1),(SELECT volume_lovelace::text FROM market_volume_totals LIMIT 1)`).Scan(&sales, &events, &duplicate, &price, &volume)
+						if err != nil || sales != 1 || events != 1 || duplicate != 0 || price != "5500000" || volume != price {
+							t.Fatal("floor funded new volume or duplicated source sale", sales, events, duplicate, price, volume, err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestJPGV2PairMinimumRejectsUnboundOrAmbiguousRoles(t *testing.T) {
+	for _, scenario := range []string{"missing-tag", "wrong-source-tag", "wrong-hash", "overpaid", "underpaid", "missing-refund", "merged-refund", "short-refund", "missing-proceeds-with-change", "duplicate-marker", "fixed-alias-underpaid", "seller-address-substitution", "refund-address-substitution"} {
+		t.Run(scenario, func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx := context.Background()
+			_, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, true)
+			switch scenario {
+			case "missing-tag":
+				outputs[2].Datum, outputs[2].DatumHash, outputs[2].DatumType = nil, "", "none"
+			case "wrong-source-tag":
+				tag, _ := cardano.JPGV2PairProceedsTag(cardano.Ref{TxHash: strings.Repeat("9", 64)}, offer.UTxO().Ref)
+				raw, _ := cardano.Encode(tag)
+				outputs[2].Datum = hex.EncodeToString(raw)
+				outputs[2].DatumHash = ""
+			case "wrong-hash":
+				outputs[2].DatumHash = strings.Repeat("0", 64)
+			case "overpaid":
+				outputs[2].Value.Coins = "2000001"
+			case "underpaid":
+				outputs[2].Value.Coins = "1999999"
+			case "missing-refund":
+				outputs = outputs[:3]
+			case "merged-refund":
+				outputs[2].Value.Coins = "4000000"
+				outputs = outputs[:3]
+			case "short-refund":
+				outputs[3].Value.Coins = "1999999"
+			case "missing-proceeds-with-change":
+				change := outputs[2]
+				change.Index = 4
+				change.Datum, change.DatumHash, change.DatumType = nil, "", "none"
+				change.Value.Coins = "100000000"
+				outputs = append(append(outputs[:2], outputs[3]), change)
+			case "duplicate-marker":
+				duplicate := outputs[2]
+				duplicate.Index = 4
+				outputs = append(outputs, duplicate)
+			case "fixed-alias-underpaid":
+				outputs[1].Value.Coins = "4999999"
+			case "seller-address-substitution":
+				outputs[2].Address, _ = cardano.FromKeys(strings.Repeat("22", 28), strings.Repeat("44", 28), "mainnet")
+			case "refund-address-substitution":
+				outputs[3].Address, _ = cardano.FromKeys(strings.Repeat("22", 28), strings.Repeat("44", 28), "mainnet")
+			}
+			proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+			if err != nil || proof.Action != "" {
+				t.Fatal("unproven floor/role acquired sale evidence", scenario, proof, err)
+			}
+		})
+	}
+}
+
+func TestJPGV2PairMinimumProjectionRollbackAndRetry(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	ask, _, _ := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, false)
+	jpgPairHistoryOnly(t, e)
+	if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_min_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced minimum pair rollback'; END $$; CREATE TRIGGER jpg_min_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_min_fail_sale()`); err != nil {
+		t.Fatal(err)
+	}
+	job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: ask.Address, TxHash: ask.Spent.TxHash, Match: &ask})
+	if err := e.Process(ctx, job); err == nil {
+		t.Fatal("forced minimum projection rollback succeeded")
+	}
+	var count int
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("partial minimum accounting escaped rollback", count, err)
+	}
+	if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_min_fail_sale ON sales; DROP FUNCTION jpg_min_fail_sale()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Process(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM sales WHERE price_lovelace='5500000'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal("minimum retry changed price or duplicated sale", count, err)
 	}
 }

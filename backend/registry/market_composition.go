@@ -153,6 +153,9 @@ func SourceOfferCompatibility(source *MarketOrderIdentity, offer MarketOrderIden
 		return errors.New("this offer has no verified acceptance profile")
 	}
 	if source == nil {
+		if target != nil && target.ID == "tokenriot-market" {
+			return errors.New("this offer requires its exact live Token Riot source listing")
+		}
 		return nil
 	}
 	origin, err := compositionProfile(*source)

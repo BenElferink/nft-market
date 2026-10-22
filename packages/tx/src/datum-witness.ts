@@ -3,12 +3,34 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import * as CostModel from "@evolution-sdk/evolution/CostModel";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { bytesToHex, hexToBytes } from "./hex.ts";
-import { rawDatumWitnesses, readCborSlices, replaceTransactionWitness, transactionWitnessField, type CborSlice } from "./cbor-slices.ts";
+import { cborForSemanticRead, rawDatumWitnesses, replaceTransactionWitness, transactionBodyBytes, transactionWitnessField } from "./cbor-slices.ts";
+import { decodeDatumCbor } from "./datum-codec.ts";
 
 export type AuthenticatedDatum = { hash: string; cbor: string; data: Data.Data };
 const originalDatums = new WeakMap<Transaction.Transaction, readonly AuthenticatedDatum[]>();
+const originalTransactions = new WeakMap<Transaction.Transaction, Readonly<{ cbor: string; snapshot: string }>>();
+const semanticSnapshot = (tx: Transaction.Transaction) => Transaction.toCBORHex(new Transaction.Transaction({ ...tx }));
+
+/** SDK domain decoding narrows only datum-witness length headers. Keep the
+ * complete original transaction for exact subsequent serialization; no body,
+ * script, redeemer or auxiliary-data encoding is changed for this read. */
+export function decodeDatumTransaction(cbor: string): Transaction.Transaction {
+  const preimages = rawDatumWitnesses(cbor);
+  const datums = preimages.map(raw => authenticateDatum(raw, bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }))));
+  const field = transactionWitnessField(cbor, 4n);
+  const semantic = field === undefined ? cbor : replaceTransactionWitness(cbor, 4n, cborForSemanticRead(field));
+  const tx = Transaction.fromCBORHex(semantic);
+  originalDatums.set(tx, datums);
+  originalTransactions.set(tx, Object.freeze({ cbor: cbor.toLowerCase(), snapshot: semanticSnapshot(tx) }));
+  return tx;
+}
 
 export function serializeDatumTransaction(tx: Transaction.Transaction): string {
+  const original = originalTransactions.get(tx);
+  if (original) {
+    if (semanticSnapshot(tx) !== original.snapshot) throw new Error("Decoded transaction changed after its original wire was recorded. Rebuild before signing.");
+    return original.cbor;
+  }
   const encoded = Transaction.toCBORHex(tx), datums = originalDatums.get(tx);
   if (!datums) return encoded;
   const set = CBOR.encodeTaggedValue(258, CBOR.encodeArrayAsDefinite(datums.map(datum => hexToBytes(datum.cbor))));
@@ -21,7 +43,7 @@ export function serializeWalletWitnessTransaction(signed: Transaction.Transactio
   const keys = transactionWitnessField(Transaction.toCBORHex(signed), 0n);
   if (keys === undefined) throw new Error("Wallet key witnesses are missing.");
   const cbor = replaceTransactionWitness(unsignedCbor, 0n, keys);
-  if (bytesToHex(Transaction.extractBodyBytes(hexToBytes(cbor))) !== bytesToHex(Transaction.extractBodyBytes(hexToBytes(unsignedCbor)))) throw new Error("Wallet witness assembly changed the transaction body.");
+  if (bytesToHex(transactionBodyBytes(cbor)) !== bytesToHex(transactionBodyBytes(unsignedCbor))) throw new Error("Wallet witness assembly changed the transaction body.");
   return cbor;
 }
 
@@ -49,32 +71,13 @@ export function walletWitnessFormat(cbor: string): CBOR.CBORFormat {
   return { ...captured.format, children: captured.format.children.map((child, index) => index === 1 ? { ...witness, entries: witness.entries.map((entry, position) => position === datumIndex ? [entry[0], positional(entry[1])] as const : entry) } : child) };
 }
 
-function validateDatumWire(bytes: Uint8Array, item: CborSlice): void {
-  if (item.major === 3 || item.major === 7) throw new Error("Marketplace datum contains non-Plutus CBOR.");
-  if (item.major >= 2 && item.major <= 5 && item.headerEnd - item.start === 9) throw new Error("Eight-byte datum length headers remain unsupported by the SDK semantic decoder (NFT-171).");
-  if (item.major === 2 && item.argument !== null && item.argument > 64n) throw new Error("Marketplace datum bytes must use bounded Plutus chunks.");
-  if (item.major === 6 && !(item.argument === 2n || item.argument === 3n || item.argument === 102n || item.argument !== null && (item.argument >= 121n && item.argument <= 127n || item.argument >= 1280n && item.argument <= 1400n))) throw new Error("Marketplace datum contains an unsupported Plutus tag.");
-  for (const child of item.children) validateDatumWire(bytes, child);
-  if (item.major === 5) {
-    const keys = new Set<string>();
-    for (let index = 0; index < item.children.length; index += 2) {
-      const key = item.children[index]!;
-      const semantic = Data.toCBORHex(Data.fromCBORHex(bytesToHex(bytes.subarray(key.start, key.end))), CBOR.CANONICAL_OPTIONS);
-      if (keys.has(semantic)) throw new Error("Marketplace datum contains duplicate semantic map keys.");
-      keys.add(semantic);
-    }
-  }
-}
-
 /** Authenticate original bytes and validate bounded, unambiguous Plutus data.
  * Witness serialization copies those exact bytes; no SDK round-trip is needed. */
 export function authenticateDatum(cbor: string, hash: string): AuthenticatedDatum {
   if (!/^[a-f0-9]{64}$/i.test(hash) || !/^(?:[a-f0-9]{2}){1,32768}$/i.test(cbor)) throw new Error("Malformed marketplace datum preimage.");
   const encoded = cbor.toLowerCase();
   if (bytesToHex(blake2b(hexToBytes(encoded), { dkLen: 32 })) !== hash.toLowerCase()) throw new Error("Marketplace datum hash does not match its original CBOR.");
-  const wire = readCborSlices(encoded);
-  validateDatumWire(wire.bytes, wire.root);
-  return { hash: hash.toLowerCase(), cbor: encoded, data: Data.fromCBORHex(encoded) };
+  return { hash: hash.toLowerCase(), cbor: encoded, data: decodeDatumCbor(encoded) };
 }
 
 function costs(model: Record<string, number> | undefined): CostModel.CostModel {

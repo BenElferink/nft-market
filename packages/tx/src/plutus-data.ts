@@ -1,5 +1,6 @@
 import { Data } from "@evolution-sdk/evolution";
 import { bytesToHex, hexToBytes } from "./hex.ts";
+import { decodeDatumCbor } from "./datum-codec.ts";
 
 export type AskDatumFields = {
   sellerVkh: string;
@@ -137,12 +138,6 @@ export const marketRedeemer = {
   cancel: () => constr(0, []),
 };
 
-/** CNFT.io: buy and cancel share Constr 0; cancel requires the seller signature. */
-export const cnftioRedeemer = {
-  buy: () => constr(0, []),
-  cancel: () => constr(0, []),
-};
-
 /** Distinct transaction-wide service marker; never reused for seller or royalty payments. */
 export function serviceTag(): Data.Constr { return constr(2, []); }
 
@@ -164,7 +159,8 @@ export function registryDatum(fields: RegistryDatumFields): Data.Constr {
     optionHex(fields.nextPolicy ?? null),
   ]);
 }
-/** Tokhun buy uses an empty redeemer; cancel uses Constr 0 plus seller signature. */
+/** Fixture encodings only. The deployed Tokhun predicate has no authenticated
+ * action ABI; these values never authorize a live buy or cancellation. */
 export const tokhunRedeemer = {
   buy: () => new Uint8Array(0),
   cancel: () => constr(0, []),
@@ -257,7 +253,7 @@ export function parseRegistryDatum(data: Data.Data): RegistryDatumFields | null 
 
 export function datumFromCborHex(hex: string): Data.Data | null {
   try {
-    return Data.fromCBORHex(hex.trim());
+    return decodeDatumCbor(hex.trim());
   } catch {
     return null;
   }

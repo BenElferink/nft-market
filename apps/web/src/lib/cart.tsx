@@ -82,6 +82,14 @@ function isStoredListing(value: unknown): value is Listing {
   return true;
 }
 
+/** Bulk review currently supports ADA-priced purchases only. */
+export function cartAcceptsListing(listing: Listing): boolean {
+  return !listing.recoveryOnly && !listing.nativePrice &&
+    (listing.priceAssets === undefined || Array.isArray(listing.priceAssets) && listing.priceAssets.length === 0) &&
+    /^[1-9][0-9]*$/.test(listing.priceLovelace) && listingHasAsk(listing) &&
+    !isAggroFeeReceiptUnit(listing.asset.unit);
+}
+
 function parseStoredCart(raw: string | null): Listing[] {
   if (!raw) return [];
   try {
@@ -91,7 +99,7 @@ function parseStoredCart(raw: string | null): Listing[] {
     const seen = new Set<string>();
     const sources = new Set<string>();
     for (const row of parsed) {
-      if (!isStoredListing(row) || isAggroFeeReceiptUnit(row.asset.unit) || seen.has(row.id) || sources.has(orderSourceKey(row))) continue;
+      if (!isStoredListing(row) || !cartAcceptsListing(row) || seen.has(row.id) || sources.has(orderSourceKey(row))) continue;
       seen.add(row.id);
       sources.add(orderSourceKey(row));
       listings.push(row);
@@ -135,7 +143,7 @@ function getServerCartSnapshot(): Listing[] {
 }
 
 function commitCart(items: Listing[]): void {
-  cartCache = items.slice(0, BULK_TX_ASSET_CAP);
+  cartCache = items.filter(cartAcceptsListing).slice(0, BULK_TX_ASSET_CAP);
   const next = JSON.stringify(cartCache);
   try {
     if (localStorage.getItem(CART_STORAGE_KEY) !== next) {
@@ -197,7 +205,7 @@ export function CartProvider({
       setOpen,
       add: (listing) => {
         const cur = getCartSnapshot();
-        if (!listingHasAsk(listing) || isAggroFeeReceiptUnit(listing.asset.unit)) return;
+        if (!cartAcceptsListing(listing)) return;
         if (cur.some((item) => item.id === listing.id || orderSourceKey(item) === orderSourceKey(listing))) return;
         if (cur.length >= BULK_TX_ASSET_CAP) {
           toast.error(`Cart is full (${BULK_TX_ASSET_CAP} assets per transaction)`);
@@ -255,7 +263,7 @@ export function AddToCart({
       aria-label={iconOnly ? label : undefined}
       aria-pressed={inCart}
       title={iconOnly ? label : undefined}
-      disabled={disabled || !ready || isAggroFeeReceiptUnit(listing.asset.unit)}
+      disabled={disabled || !ready || !cartAcceptsListing(listing)}
       onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
     >
       <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
@@ -359,9 +367,10 @@ function CartDrawer({
       cancelled = true;
     };
   }, [missingPolicies]);
+  const unavailableSelection = selected.some(item => !cartAcceptsListing(item) || !listingAccessForSession(item, session).canCart);
   let intent: ReturnType<typeof buyIntent> | null = null;
   let intentError: string | null = null;
-  if (selected.length > 0 && !staleSelection && missingPolicies.length === 0) {
+  if (selected.length > 0 && !staleSelection && !unavailableSelection && missingPolicies.length === 0) {
     try {
       intent = buyIntent(selected, (listing) =>
         collectionRoyalty(listing, royaltyCollections),
@@ -385,6 +394,7 @@ function CartDrawer({
     !ownItem &&
     selected.length > 0 &&
     !staleSelection &&
+    !unavailableSelection &&
     !intentError && !activeRoyaltyError && missingPolicies.length === 0 &&
     selected.every((item) => (item.chain ?? "cardano") === "cardano");
 
@@ -531,10 +541,10 @@ function CartDrawer({
             data-testid="cart-sign"
             variant="primary"
             className="w-full rounded-[var(--radius-control)] px-4 py-2 text-sm"
-            disabled={submitting || (!pending && (selected.length === 0 || staleSelection || fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem))}
+            disabled={submitting || (!pending && (selected.length === 0 || staleSelection || fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem || unavailableSelection))}
             onClick={() => {
               if (pending) { void recoverSigned(false); return; }
-              if (attempt.current || staleSelection || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
+              if (attempt.current || staleSelection || unavailableSelection || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
               const generation = liveIdentity.current.generation;
               attempt.current = true;
               void (async () => {

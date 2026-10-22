@@ -84,6 +84,10 @@ func TestListedOfferCompatibilityDoesNotInheritRecoveryAuthority(t *testing.T) {
 		}
 	}
 	if err := SourceOfferCompatibility(nil, identity("tokenriot-market")); err == nil {
-		t.Fatal("unverified coupled offer admitted")
+		t.Fatal("bound offer became an unbound wallet fill")
+	}
+	source := identity("tokenriot-market")
+	if err := SourceOfferCompatibility(&source, identity("tokenriot-market")); err != nil {
+		t.Fatal("qualified Token Riot exact-source pair is unavailable", err)
 	}
 }

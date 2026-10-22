@@ -1504,7 +1504,8 @@
             "name": "address",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "A network-matched key stake address, or a validated key-payment address. Payment lookup includes its same-key enterprise projection and returns no invented stake identity."
           }
         ],
         "responses": {
@@ -1609,6 +1610,21 @@
             "name": "address",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "paymentAddresses",
+            "description": "Optional public discovery hints: at most 200 network-matched key-payment addresses. Enterprise projections and payment owner keys are derived by the server; these hints grant no signing authority.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "maxLength": 200
+              }
             }
           }
         ],
@@ -5152,6 +5168,22 @@
             "type": "string",
             "pattern": "^[a-f0-9]{56}$",
             "description": "Authenticated source datum cancellation key. It can be a stake key for Wayup; never grants authority without live revalidation."
+          },
+          "nativePrice": {
+            "$ref": "#/components/schemas/NativePrice"
+          },
+          "priceAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Exact chosen native payment quantities in the prepared transaction."
+          },
+          "recoveryOnly": {
+            "type": "boolean",
+            "description": "Authenticated owner recovery only. The zero ADA price is not a sale quote. Buying, cart selection and offers are unavailable for this order form."
           }
         },
         "required": [
@@ -5210,6 +5242,23 @@
           },
           "marketTerms": {
             "$ref": "#/components/schemas/MarketTerms"
+          },
+          "amountAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Actual native asset proceeds escrowed in the existing offer, separate from amountLovelace."
+          },
+          "targetListing": {
+            "$ref": "#/components/schemas/UtxoRef",
+            "description": "Exact original ask output bound by the existing offering. It must be consumed with the offer to accept."
+          },
+          "recoveryOnly": {
+            "type": "boolean",
+            "description": "Authenticated owner cancellation only; this order is not eligible for acceptance."
           }
         },
         "required": [
@@ -5379,6 +5428,15 @@
           },
           "collectionPolicyId": {
             "type": "string"
+          },
+          "priceAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume."
           }
         },
         "required": [
@@ -5418,6 +5476,14 @@
           },
           "side": {
             "$ref": "#/components/schemas/PayoutSide"
+          },
+          "assets": {
+            "type": "array",
+            "maxItems": 256,
+            "description": "Exact native asset quantities, in raw ledger units, transferred in this payout. These are never ADA amounts.",
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
           }
         },
         "required": [
@@ -5556,6 +5622,11 @@
                 "items": {
                   "$ref": "#/components/schemas/Listing"
                 }
+              },
+              "selectedPaymentUnit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$",
+                "description": "Explicit payment token selection for a native wildcard-priced source. Independently checked against its live datum."
               }
             },
             "required": [
@@ -5865,6 +5936,19 @@
           "previousAmountLovelace": {
             "type": "string",
             "pattern": "^[0-9]+$"
+          },
+          "amountAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume."
+          },
+          "nativePrice": {
+            "$ref": "#/components/schemas/NativePrice",
+            "description": "Native listing terms, including a policy wildcard before the buyer chooses an exact payment token."
           }
         },
         "required": [
@@ -7633,6 +7717,52 @@
         "required": [
           "intent",
           "wallet"
+        ],
+        "additionalProperties": false
+      },
+      "NativeAssetAmount": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "unit",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "NativePrice": {
+        "type": "object",
+        "description": "Native token price in raw ledger units. Not an ADA valuation. Wildcards require an explicit selected payment token under the policy.",
+        "properties": {
+          "policyId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "assetName": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{2}){0,32}$"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "anyToken": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "policyId",
+          "assetName",
+          "quantity",
+          "anyToken"
         ],
         "additionalProperties": false
       }

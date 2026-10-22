@@ -6,7 +6,7 @@ beforeEach(mockBaseLoyalty);
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider } from "./cart";
+import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider, cartAcceptsListing, useCart } from "./cart";
 import { MockWalletSession, useWalletSession, WalletSessionContext } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import type { Listing, TxIntent } from "@aggro/types";
@@ -113,7 +113,7 @@ async function addToCart(
 
 describe("cart breakdown", () => {
   it("discloses the receipt alongside prepared legacy cart terms before signing", async () => {
-    const legacy: Listing = { ...alpha, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell" };
+    const legacy: Listing = { ...alpha, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"] };
     const reviewed: TxIntent = { kind: "buy", venue: "jpg-v2", aggroService: true, payouts: [{ address: "addr_buyer", label: "ADA with your NFT", lovelace: "1500000" }], notes: [], description: "Legacy purchase", build: { action: "buy", listings: [legacy] } };
     vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
     const raw = JSON.stringify([legacy]);
@@ -796,5 +796,40 @@ describe("shared cart card collection identity", () => {
     const card = await screen.findByTestId("listing-card");
     expect(within(card).getByRole("link", { name: "Cardano Orbit", exact: true })).toHaveAttribute("href", `/collections/cardano/${alpha.collectionPolicyId}`);
     expect(within(card).queryByRole("link", { name: "Other chain" })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("cart native/recovery admission", () => {
+  const denied: Listing[] = [
+    { ...alpha, id: "recovery", recoveryOnly: true, priceLovelace: "0" },
+    { ...alpha, id: "native", nativePrice: { policyId: "b".repeat(56), assetName: "", quantity: "500", anyToken: false }, priceLovelace: "0" },
+    { ...alpha, id: "wildcard", nativePrice: { policyId: "b".repeat(56), assetName: "", quantity: "500", anyToken: true } },
+    { ...alpha, id: "mixed", priceAssets: [{ unit: "b".repeat(56), quantity: "9007199254740993" }] },
+    { ...alpha, id: "stub", priceLovelace: "0" },
+  ];
+
+  it.each(denied)("rejects $id through both the control and direct provider admission", row => {
+    function DirectAdd() { const cart = useCart(); return <button onClick={() => cart.add(row)}>Direct add</button>; }
+    expect(cartAcceptsListing(row)).toBe(false);
+    render(wrap(<><AddToCart listing={row} /><DirectAdd /></>));
+    expect(screen.getByTestId("add-to-cart")).toBeDisabled();
+    fireEvent.click(screen.getByText("Direct add"));
+    expect(screen.getByRole("button", { name: "Cart" })).toBeInTheDocument();
+    expect(screen.queryByTestId("toast")).not.toBeInTheDocument();
+  });
+
+  it("removes native/mixed/recovery/stub rows on persisted restore without stripping ordinary metadata", async () => {
+    const ordinary: Listing = { ...alpha, marketOwnerKey: "ab".repeat(28), description: "Preserve metadata", traits: [{ trait: "Role", value: "Owner" }] };
+    const raw = JSON.stringify([...denied, ordinary]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    function Inspect() { return <output data-testid="cart-raw">{JSON.stringify(useCart().items)}</output>; }
+    render(wrap(<Inspect />));
+    expect(JSON.parse(screen.getByTestId("cart-raw").textContent!)).toEqual([ordinary]);
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(within(drawer).getAllByTestId("cart-source")).toHaveLength(1);
+    expect(within(drawer).getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
   });
 });

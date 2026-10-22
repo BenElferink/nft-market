@@ -14,7 +14,8 @@ import (
 type SpendEvidence struct {
 	Action        string
 	Unit          string
-	PriceLovelace string // Proven settlement price when a contract branch waives its normal fee.
+	PriceLovelace string          // Proven settlement price when a contract branch waives its normal fee.
+	PriceAssets   []cardano.Asset // Raw authenticated native consideration, without an ADA conversion.
 }
 
 func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue string, produced []provider.Match) (SpendEvidence, error) {
@@ -64,6 +65,21 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 		}
 		if venue == "tokenriot" {
 			return e.tokenRiotSaleEvidence(ctx, m, outputs)
+		}
+		if venue == "cnftio" {
+			return e.cnftSaleEvidence(ctx, m, outputs)
+		}
+		if venue == "flipr" {
+			if _, nativeErr := cardano.AuthenticateFliprNativeOrder(u, e.Provider.Config.Public.Network); nativeErr == nil {
+				if !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
+					return none, nil
+				}
+				outputMap, valid := externalOutputMap(m, outputs)
+				if !valid {
+					return none, nil
+				}
+				return e.fliprNativeAskSaleEvidence(u, branch, len(fields), outputMap), nil
+			}
 		}
 		if profile, profileErr := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); profileErr == nil && profile.ID == "jpg-v2-swap" {
 			order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network)
@@ -241,7 +257,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		return none
 	}
 	order, err := cardano.DecodeForeignOrder(input, e.Provider.Config.Public.Network)
-	if err != nil || order.Profile.Venue != venue {
+	if err != nil || order.RecoveryOnly || order.Profile.Venue != venue {
 		return none
 	}
 	outputMap, validOutputs := externalOutputMap(m, produced)
@@ -252,7 +268,7 @@ func (e *Engine) externalSaleEvidence(m provider.Match, venue string, input card
 		switch order.Legacy.Profile {
 		case "flipr-v1", "flipr-v2":
 			return e.fliprAskSaleEvidence(input, branch, len(fields), outputMap)
-		case "jpg-legacy-buysell", "genesis-v2", "genesis-v3":
+		case "jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4":
 			return e.legacyAskSaleEvidence(input, branch, len(fields), outputMap)
 		case "jpg-legacy-offers":
 			return e.legacyJPGExpectedSaleEvidence(input, branch, len(fields), outputMap, legacyActor)

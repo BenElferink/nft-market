@@ -27,6 +27,21 @@ describe("reviewed marketplace deployments", () => {
     expect(Object.isFrozen(MARKET_PROFILES)).toBe(true);
   });
 
+  it("admits qualified CNFT branches while keeping auctions, counters and creation separate", () => {
+    const allowed: Record<string, string[]> = {
+      "cnft-v1": ["buy", "unlist"], "cnft-v2": ["buy", "unlist"],
+      "cnft-v3-direct": ["buy", "unlist", "acceptOffer", "cancelOffer"],
+      "cnft-v3-escrow": ["cancelOffer"], "cnft-v3-exchanger": ["cancelOffer"],
+    };
+    for (const [id, actions] of Object.entries(allowed)) {
+      const profile = marketProfileById(id)!;
+      expect(profile.maxOrders).toBe(1);
+      for (const [action, enabled] of Object.entries(profile.actions)) expect(enabled).toBe(actions.includes(action));
+      expect(profile.actions.migrate).toBe(false);
+    }
+    expect(marketProfileById("cnft-v3-exchanger")?.role).toBe("market");
+  });
+
   it("matches complete checksummed credentials and rejects address prefixes", () => {
     const base = VENUE_ADDRESSES["jpg-v3"], enterprise = VENUE_ADDRESSES["jpg-v3-ask-v1"];
     expect(marketAddressIdentity(base)).toEqual(marketAddressIdentity(enterprise));
@@ -60,8 +75,8 @@ describe("reviewed marketplace deployments", () => {
     expect(marketComposition([{ venue: "jamonbread", marketProfile: "jab-instant-buy" }, { venue: "jamonbread", marketProfile: "jab-instant-buy" }], "unlist").compatible).toBe(false);
   });
 
-  it("admits proven Genesis v2 and Flipr single-order actions without widening composition or offers", () => {
-    for (const [venue, profile] of [["genesishouse", "genesis-v2"], ["flipr", "flipr-v1"], ["flipr", "flipr-v2"]]) {
+  it("admits qualified Genesis, Flipr and JOB V1 actions without widening composition or offers", () => {
+    for (const [venue, profile] of [["genesishouse", "genesis-v1"], ["genesishouse", "genesis-v2"], ["genesishouse", "genesis-v4"], ["flipr", "flipr-v1"], ["flipr", "flipr-v2"], ["jamonbread", "jab-legacy"]]) {
       const order = { venue, marketProfile: profile };
       for (const action of ["buy", "unlist"] as const) {
         expect(marketComposition([order], action).compatible).toBe(true);
@@ -93,6 +108,8 @@ describe("reviewed marketplace deployments", () => {
     expect(sourceOfferCompatibility(undefined, swap).compatible).toBe(true);
     expect(sourceOfferCompatibility(aggro, aggro).compatible).toBe(true);
     expect(sourceOfferCompatibility(swap, swap).compatible).toBe(true);
+    const tokenriot = { venue: "tokenriot", marketProfile: "tokenriot-market" };
+    expect(sourceOfferCompatibility(tokenriot, tokenriot).compatible).toBe(true);
     for (const source of [aggro, swap, { venue: "jpg-v3", marketProfile: "jpg-v3-ask" }, { venue: "wayup", marketProfile: "wayup-ask" }, { venue: "tokenriot", marketProfile: "tokenriot-market" }]) {
       expect(sourceOfferCompatibility(source, source === aggro ? swap : aggro).compatible).toBe(false);
     }

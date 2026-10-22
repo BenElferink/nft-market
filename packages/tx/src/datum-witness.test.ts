@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import historical from "../test-fixtures/legacy-mainnet-witnesses.json";
 import deployments from "../test-fixtures/legacy-deployments.json";
 import protocolFixture from "../test-fixtures/mainnet-protocol-2026-10-14.json";
-import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
+import { authenticateDatum, datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
 import { assembleSignedCbor, signedTxFromCbor } from "./witness.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 
@@ -47,7 +47,9 @@ describe("original authenticated legacy constructors survive every serialization
     }
   });
   it.each([
-    "580100", "59000100", "5a0000000100",
+    "580100", "59000100", "5a0000000100", "5b000000000000000100",
+    "9b0000000000000000", "bb0000000000000000", "5f5b0000000000000001005b000000000000000101ff",
+    "d8799b000000000000000100", "d8669b0000000000000002009b000000000000000100",
     "5f58010059000101ff", "1800", "190000", "1a00000000", "1b0000000000000000",
     "c249000100000000000000", "c24100", "c34100", "d900799fff", "d8668218009fff",
     "bf5801001801590001015f580102ffff", "5f5840" + "aa".repeat(64) + "5801bbff",
@@ -57,6 +59,8 @@ describe("original authenticated legacy constructors survive every serialization
     const before = serializeDatumTransaction(tx), signed = assembleSignedCbor(before, walletKeys(tx));
     expect(datumWitnessPreimages(before)).toEqual([raw]);
     expect(datumWitnessPreimages(signed.cbor)).toEqual([raw]);
+    expect(serializeDatumTransaction(decodeDatumTransaction(before))).toBe(before);
+    expect(serializeDatumTransaction(signedTxFromCbor(signed.cbor).tx)).toBe(signed.cbor);
     expect(Transaction.extractBodyBytes(hexToBytes(signed.cbor))).toEqual(Transaction.extractBodyBytes(hexToBytes(before)));
     expect(assembleSignedCbor(signed.cbor, walletKeys(tx)).cbor).toBe(signed.cbor);
     expect(() => authenticateDatum(raw === "580100" ? "4100" : "01", hash)).toThrow(/hash does not match/);
@@ -64,7 +68,7 @@ describe("original authenticated legacy constructors survive every serialization
   it.each([
     "01ff", "6161", "f4", "d82080", "5841" + "aa".repeat(65), "5f5f40ffff",
     "a20001180002", "a240014002", "81".repeat(66) + "00",
-    "5b000000000000000100", "9b0000000000000000", "bb0000000000000000",
+    "5b000000000000000200", "9bffffffffffffffff", "bbffffffffffffffff",
   ])("rejects malformed, ambiguous or unbounded datum %s before signing", raw => {
     const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
     expect(() => authenticateDatum(raw, hash)).toThrow();

@@ -167,7 +167,7 @@ export function planForeignJabOffer(resolved: ResolvedVenueOrder, utxo: UTxO.UTx
 export function assertPreparedForeignTerms(order: Listing | Offer, settlement: ForeignSettlement): void {
   const prepared = order.marketTerms;
   if (!prepared) throw new Error("Refresh this venue transaction to review its live payouts before signing.");
-  const encode = (terms: ForeignTerms) => JSON.stringify({ payouts: terms.payouts.map(payout => ({ address: payout.address, lovelace: payout.lovelace, label: payout.label ?? "" })), sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: terms.venueFeeLovelace, depositLovelace: terms.depositLovelace, escrowLovelace: terms.escrowLovelace, nftDepositLovelace: terms.nftDepositLovelace });
+  const encode = (terms: ForeignTerms) => JSON.stringify({ payouts: terms.payouts.map(payout => ({ address: payout.address, lovelace: payout.lovelace, label: payout.label ?? "", assets: [...(payout.assets ?? [])].sort((a,b) => a.unit.localeCompare(b.unit)) })), sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: terms.venueFeeLovelace, depositLovelace: terms.depositLovelace, escrowLovelace: terms.escrowLovelace, nftDepositLovelace: terms.nftDepositLovelace });
   if (encode(prepared) !== encode(settlement.terms)) throw new Error("Marketplace payouts or minimum UTxO funding changed. Refresh and review the transaction again.");
   if ("priceLovelace" in order && BigInt(order.priceLovelace) !== settlement.price) throw new Error("Marketplace total changed. Refresh and review the transaction again.");
 }

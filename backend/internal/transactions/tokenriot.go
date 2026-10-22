@@ -80,15 +80,19 @@ func tokenRiotLivePlan(ctx context.Context, s Service, u cardano.UTxO, action, w
 	case "unlist":
 		return cardano.TokenRiotPlanRemove(u, wallet, validity, s.Network)
 	default:
-		return nil, errors.New("Token Riot paired offers and atomic migration remain disabled")
+		return nil, errors.New("Token Riot paired actions require their exact operation planner")
 	}
 }
 func planForeignTokenRiot(u cardano.UTxO, order *cardano.ForeignOrder, action string, p provider.Protocol) (*foreignPlan, error) {
 	source := order.TokenRiotPlan
-	if source == nil || (action != "buy" && action != "unlist") {
+	if source == nil || (action != "buy" && action != "unlist" && action != "accept-offer" && action != "cancel-offer") {
 		return nil, errors.New("Token Riot live settlement plan is missing")
 	}
-	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: u.Lovelace, Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: u.Lovelace, Escrow: source.EscrowLovelace.String(), NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	nftLabel := "ADA with your NFT"
+	if action == "accept-offer" {
+		nftLabel = "ADA with the offeror's NFT"
+	}
 	for _, output := range source.Outputs {
 		value := map[string]*big.Int{}
 		for _, asset := range output.Assets {
@@ -103,7 +107,7 @@ func planForeignTokenRiot(u cardano.UTxO, order *cardano.ForeignOrder, action st
 		}
 		label := output.Label
 		if label == "NFT delivery" {
-			label = "ADA with your NFT"
+			label = nftLabel
 			plan.NFTDeposit.Set(normalized)
 		}
 		if label == "Order returned" {
@@ -124,19 +128,19 @@ func planForeignTokenRiot(u cardano.UTxO, order *cardano.ForeignOrder, action st
 	// Reviewable ordering matches the browser: ADA payouts, then NFT delivery.
 	ordered := make([]foreignOutput, 0, len(plan.Outputs))
 	for _, out := range plan.Outputs {
-		if out.Label != "ADA with your NFT" {
+		if out.Label != nftLabel {
 			ordered = append(ordered, out)
 		}
 	}
 	for _, out := range plan.Outputs {
-		if out.Label == "ADA with your NFT" {
+		if out.Label == nftLabel {
 			ordered = append(ordered, out)
 		}
 	}
 	plan.Outputs = ordered
 	for _, out := range plan.Outputs {
 		if out.Label == "Seller" || out.Label == "Venue fee" || out.Label == "Collection royalties" {
-			plan.Terms.Payouts = append(plan.Terms.Payouts, Payout{Address: out.Address, Lovelace: out.Coins.String(), Label: out.Label})
+			plan.Terms.Payouts = append(plan.Terms.Payouts, Payout{Address: out.Address, Lovelace: out.Coins.String(), Label: out.Label, Assets: tokenRiotAssets(out.Assets)})
 		}
 	}
 	plan.Terms.NFTDeposit = plan.NFTDeposit.String()

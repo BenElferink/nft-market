@@ -124,8 +124,8 @@ func TestGenesisV2StrictABIAndCoincidentFeeMinimum(t *testing.T) {
 		}
 	}
 	for _, profile := range []string{"genesis-v1", "genesis-v4"} {
-		if _, err := LegacyMarketRedeemer(profile, "cancel"); err == nil {
-			t.Fatal("unproven Genesis version accepted")
+		if _, err := LegacyMarketRedeemer(profile, "accept"); err == nil {
+			t.Fatal("Genesis native offer branch invented")
 		}
 	}
 }

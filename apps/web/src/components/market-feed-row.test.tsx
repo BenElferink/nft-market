@@ -37,6 +37,15 @@ function wrap(children: ReactNode) {
 }
 
 describe("compact market row contract parity", () => {
+  it("displays raw native and mixed sale amounts without converting them to ADA", () => {
+    const priceAssets = [{ unit: "ab".repeat(28), quantity: "9007199254740993" }];
+    const result = render(wrap(<MarketListingRow listing={{ ...listing, priceLovelace: "0", priceAssets }} />));
+    expect(screen.getByTestId("market-listing-row")).toHaveTextContent("9007199254740993 raw units of Empty asset name");
+    expect(screen.getByTestId("market-listing-row")).not.toHaveTextContent("₳0");
+    result.rerender(wrap(<MarketSaleRow sale={{ ...listing, priceLovelace: "3000000", soldAt: new Date().toISOString(), priceAssets }} />));
+    expect(screen.getByTestId("market-sale-row")).toHaveTextContent("9007199254740993 raw units");
+    expect(screen.getByTestId("market-sale-row")).toHaveTextContent("₳3 ADA consideration");
+  });
   it("uses canonical links, native Buy, icon-only cart and40px media without favorites", () => {
     render(wrap(<MarketListingRow listing={listing} />));
     expect(screen.getByRole("link", { name: "Asset" })).toHaveAttribute(

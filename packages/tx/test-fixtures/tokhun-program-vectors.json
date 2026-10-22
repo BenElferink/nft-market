@@ -1,0 +1,376 @@
+{
+  "note": "Synthetic and reconstructed language-correct V1 contexts, intentionally including non-balanced values and absent sources. These are validator semantics proofs, not ledger transactions or instructions to spend real UTxOs. True means the absent safeguard was not enforced; it does not authorize an action.",
+  "protocolMajor": 11,
+  "costModelFixture": "mainnet-protocol-2026-10-14.json",
+  "scriptHash": "3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3a",
+  "vectors": [
+    {
+      "name": "historical-structure-no-signers",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "A real successful historical spend structure, reconstructed with no required signers, is accepted. This is not a replay of its full ledger transaction.",
+      "aiken": {
+        "success": true,
+        "cpu": 219697028,
+        "memory": 1077350,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "historical-structure-operator-signer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a8081581c84bf791d7f59cc922e875065ef322ca527a300610d5b9690fac72c9680d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Adding the literal embedded operator key does not change acceptance.",
+      "aiken": {
+        "success": true,
+        "cpu": 220638977,
+        "memory": 1081378,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "historical-structure-unrelated-signer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a8081581c1111111111111111111111111111111111111111111111111111111180d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "An unrelated signer is accepted; the literal operator key is not required.",
+      "aiken": {
+        "success": true,
+        "cpu": 220638977,
+        "memory": 1081378,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "no-inputs-no-outputs-no-signers",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "The validator does not require the spending input or any payment/delivery output. Synthetic phase-two context only.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "empty-datum-and-redeemer",
+      "datumCBOR": "40",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "No datum bytestring value or redeemer commitment is required.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "arbitrary-datum-bytes",
+      "datumCBOR": "44deadbeef",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Replacing opaque datum content is not rejected.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "integer-datum",
+      "datumCBOR": "20",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Datum is passed as unrestricted Data, not decoded as seller or price.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "constructor-datum",
+      "datumCBOR": "d87f82014100",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Datum constructors are unrestricted; no sell/offer datum ABI exists in this predicate.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "list-datum",
+      "datumCBOR": "82014100",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "An arbitrary list datum is accepted.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "map-datum",
+      "datumCBOR": "a1410101",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "An arbitrary map datum is accepted.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "constructor-redeemer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "d87980",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "C0 does not select a seller-authorized cancellation branch.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "integer-redeemer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "20",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "No action constructor or integer range is required.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "arbitrary-redeemer-bytes",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "44deadbeef",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Redeemer bytes are unrestricted; the observed empty bytes are not a required ABI.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "list-redeemer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "82014100",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "An arbitrary list redeemer is accepted.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "map-redeemer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "a1410101",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "An arbitrary map redeemer is accepted.",
+      "aiken": {
+        "success": true,
+        "cpu": 68949902,
+        "memory": 326382,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "all-outputs-removed",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Neither payout nor NFT delivery nor source deposit return is required.",
+      "aiken": {
+        "success": true,
+        "cpu": 149748993,
+        "memory": 722970,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "all-inputs-removed",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8082d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "The spending purpose is not bound to an actual source input.",
+      "aiken": {
+        "success": true,
+        "cpu": 138897937,
+        "memory": 680762,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "all-output-addresses-replaced",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c22222222222222222222222222222222222222222222222222222222d87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c22222222222222222222222222222222222222222222222222222222d87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "No seller, royalty, marketplace, buyer or owner address is bound by the validator.",
+      "aiken": {
+        "success": true,
+        "cpu": 219697028,
+        "memory": 1077350,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "all-output-assets-removed-and-amounts-one",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a14001d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a14001d87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "Asset delivery and payout amounts are not compared. Context is intentionally not value-conserving.",
+      "aiken": {
+        "success": true,
+        "cpu": 206644695,
+        "memory": 1004906,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "unrelated-spending-purpose-reference",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff1903e7",
+      "expected": true,
+      "observation": "The spending output reference is decoded but not compared to source inputs.",
+      "aiken": {
+        "success": true,
+        "cpu": 219697028,
+        "memory": 1077350,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "minting-purpose-with-no-signers",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87981581ceeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "expected": true,
+      "observation": "Even a structurally valid different purpose is accepted; no spend-only branch is tested.",
+      "aiken": {
+        "success": true,
+        "cpu": 66091440,
+        "memory": 315264,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "source-datum-hash-replaced",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820000000000000000000000000000000000000000000000000000000000000000082d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": true,
+      "observation": "The source datum hash is not checked against the supplied datum.",
+      "aiken": {
+        "success": true,
+        "cpu": 219697028,
+        "memory": 1077350,
+        "result": "(delay (lam i i))"
+      }
+    },
+    {
+      "name": "malformed-context-not-a-constructor",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "01",
+      "expected": false,
+      "observation": "Control: the deployed wrapper still decodes a V1 context and rejects invalid type.",
+      "aiken": {
+        "success": false,
+        "diagnostic": "Error\n-----\n\nfailed to deserialise PlutusData using UnConstrData\n        Value Con(\n                  Data(\n                      BigInt(\n                          Int(\n                              Int(\n                                  Int {\n                                      neg: false,\n                                      val: 1,\n                                  },\n                              ),\n                  ...redacted...\n              )"
+      }
+    },
+    {
+      "name": "malformed-context-wrong-constructor",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87a80",
+      "expected": false,
+      "observation": "Control: invalid ScriptContext constructor fails in the typed decoder.",
+      "aiken": {
+        "success": false,
+        "diagnostic": "Error\n-----\n\nthe validator crashed / exited prematurely"
+      }
+    },
+    {
+      "name": "malformed-context-missing-fields",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87980",
+      "expected": false,
+      "observation": "Control: required V1 context structure is decoded.",
+      "aiken": {
+        "success": false,
+        "diagnostic": "Error\n-----\n\nunexpected empty list\n         List Con(\n                  ProtoList(\n                      Data,\n                      [],\n                  ),\n              )"
+      }
+    },
+    {
+      "name": "malformed-signer-not-bytes",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a8080a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a80810180d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": false,
+      "observation": "Control: signer elements are type-decoded even though their values are not compared.",
+      "aiken": {
+        "success": false,
+        "diagnostic": "Error\n-----\n\nfailed to deserialise PlutusData using UnBData\n        Value Con(\n                  Data(\n                      BigInt(\n                          Int(\n                              Int(\n                                  Int {\n                                      neg: false,\n                                      val: 1,\n                                  },\n                              ),\n                  ...redacted...\n              )"
+      }
+    },
+    {
+      "name": "malformed-output-value-quantity-not-integer",
+      "datumCBOR": "58403133684a52524f6246313461697537636d66486c6b575a2f2f4f357968794242476c4959497a38774d67374632727371654f366b4a4e5a7144794d2f4c5a514b",
+      "redeemerCBOR": "40",
+      "contextCBOR": "d87982d8798a82d87982d87982d8798158201469cac2d3582bf9c4733031f3e69027714c7a7962d9aaedfb885096357536bf01d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00ec5910d87a80d87982d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401d87983d87982d87a81581c3f44f789aeeabb8059f56cc358f94e2559f81233df464624d865ee3ad87a80a240a1401a001a4ec4581c00a4be9af05a2994016d92aa65f95e5325023d60d171b3df56c72c92a14e50656173616e74506f7461746f3601d879815820eaa6940dc9f383ef501d190abd35eac769a8e8f509ddca20f290cffc50f3d03a82d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1404101d87a80d87983d87982d87981581c9b80a10ecdbcb696e2abbb917450168e6851c8db9bb91927e47ce1dcd87a80a140a1401a00e6875cd87a80a140a1401a0005d1b4a08080d87982d87982d87980d87a80d87982d87b80d87a808080d87981582024ca4ecc09f84e80860a6da15f90f5e1a6aff5c1f072485bdc30845c8472b86fd87a81d87982d879815820d5a0e34b6f4853021c0e4ec4abdf14ef2bb5d72d7bd8a4736f5c4769213bab8401",
+      "expected": false,
+      "observation": "Control: output Value quantities must decode as integers, without any economic comparison.",
+      "aiken": {
+        "success": false,
+        "diagnostic": "Error\n-----\n\nfailed to deserialise PlutusData using UnIData\n        Value Con(\n                  Data(\n                      BoundedBytes(\n                          BoundedBytes(\n                              [\n                                  1,\n                              ],\n                          ),\n                      ),\n                  ),\n                  ...redacted...\n              )"
+      }
+    }
+  ]
+}

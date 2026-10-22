@@ -582,8 +582,8 @@ func TokenRiotPlanRemove(order UTxO, walletAddress string, validity TokenRiotVal
 }
 
 // C7+C4 returns both complete input Values and charges the flat service fee. It
-// does not require ask royalties. No historical Offering vector was observed;
-// this protocol plan alone does not approve an offer capability.
+// does not require ask royalties. This compatibility helper is ADA-only; the
+// generic Value offer planner and exact-program vectors cover native amounts.
 func TokenRiotPlanAcceptOffer(ask, offer, configuration UTxO, walletAddress string, validity TokenRiotValidity, network string) (*TokenRiotPlan, error) {
 	listed, err := AuthenticateTokenRiotOrder(ask, network)
 	if err != nil {
