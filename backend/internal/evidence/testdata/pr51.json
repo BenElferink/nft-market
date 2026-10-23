@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "baseline": "24a47d69cd1db674d57e6e9b444d94ed677cff3f",
+  "upstream": "github.com/blinklabs-io/gouroboros v0.210.0 (Apache-2.0)",
+  "upstreamSource": "https://github.com/blinklabs-io/gouroboros/tree/v0.210.0/internal/testdata",
+  "blocks": [
+    {
+      "file": "conway_block.hex",
+      "network": "mainnet",
+      "hash": "27807a70215e3e018eec9be8c619c692e06a78ebcb63daf90d7abe823f3bbf47",
+      "slot": 159835207,
+      "blockType": 7,
+      "sha256": "154393dc5c75318fb67148f59677de5afa74aa4e64ee96980043b2f14111eb32"
+    }
+  ],
+  "transactions": [
+    {
+      "file": "mainnet_tx_oneshot_mint.hex",
+      "network": "mainnet",
+      "hash": "deab9ef3ce7415e492dd6f1eb5ff2920b34bccc0dcee8f4bbc76e97736de8a56",
+      "sha256": "b6cbc49d79d0b0ff4887c291db2ad26c224b9ea2a4714f9db10ce6422efb1ee4"
+    }
+  ],
+  "datums": [
+    {
+      "cbor": "d8799f1801ff",
+      "canonical": "d8798101",
+      "hash": "74f54e0d05a4a910d527c9321fe7d40ecf7b9ac95f777c1472f91884349a6164"
+    }
+  ],
+  "migrationSha256": {
+    "024_historical_reference_inputs.sql": "d69635d5db552c52967ac80f5d5e7bbcf705743d82ae30e3b236edb0a1235be8",
+    "025_canonical_spending_inputs.sql": "69c4beee4665303a4ac173a17062d21895ec539a37f08f60eeb5e7a916a5262c",
+    "026_historical_transaction_value.sql": "b30a46fa35222e02f0ac5322ab1352809d5ee53b165521ac4674ee01dea326b3",
+    "concurrent/027_market_order_owner_key.sql": "e2e994e743355241e4029f2f01e2fae9c675eea2e96e1744eac26f2250253e86",
+    "028_market_order_members.sql": "9932ab3504d2c453a6471c75a070623c079365aab4f5fd892fd273a3aed28140",
+    "029_historical_transaction_fee.sql": "faeb39a76757be3dd3c5ad8b0e82d694aef18a457160e6362d0fdc19c910cd02"
+  }
+}

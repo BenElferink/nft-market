@@ -106,6 +106,8 @@ Unknown hashes, networks and unsupported forms continue to fail closed. The
 identity table and detailed protocol sections below retain the evidence and
 operation-specific requirements for every profile.
 
+Provider replacements must preserve the [original evidence and checkpoint contracts](chain-provider-evidence.md), including PR51 migrations and conservative order accounting.
+
 ## Deployment identity and gates
 
 [`market-profiles.json`](../backend/registry/market-profiles.json) is the shared

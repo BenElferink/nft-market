@@ -1,0 +1,113 @@
+package provider
+
+import (
+	"context"
+	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/evidence"
+)
+
+// LedgerQueries uses the freshly verified configured ledger. A lagging index,
+// archive or retained history cannot implement this signing/submission seam.
+// Resolve may return fewer rows for spent refs; callers must bind the full set.
+type LedgerQueries interface {
+	Resolve(context.Context, []cardano.Ref) ([]cardano.UTxO, error)
+	Protocol(context.Context) (Protocol, error)
+	Tip(context.Context) (int64, error)
+}
+type AddressQueries interface {
+	ResolveAddresses(context.Context, []string) ([]cardano.UTxO, error)
+}
+type DatumReader interface {
+	Datum(context.Context, string) (string, error)
+}
+type Evaluator interface {
+	Evaluate(context.Context, string) ([]Evaluation, error)
+}
+
+// Submitter sends the original validated signed envelope. An ambiguous response
+// must retain its body hash; it never authorizes re-signing or automatic replay.
+type Submitter interface {
+	Submit(context.Context, string) (string, error)
+}
+
+var (
+	_ LedgerQueries   = (*Client)(nil)
+	_ AddressQueries  = (*Client)(nil)
+	_ DatumReader     = (*Client)(nil)
+	_ Evaluator       = (*Client)(nil)
+	_ Submitter       = (*Client)(nil)
+	_ evidence.Reader = (*Client)(nil)
+)
+
+// Fence matches the current durable job ID/monotonic claim token. A source
+// leader must have one non-expired fence and compare it inside every SQL commit;
+// a process-local mutex or a successful stream read is not ownership.
+type Fence struct {
+	JobID string `json:"jobId"`
+	Token int64  `json:"token"`
+}
+
+// Checkpoint is the durable ordinary-block point, not the last received event.
+// Point=nil, Height=-1 means origin; CoveredSlot can advance across a stable
+// empty interval without inventing a block hash. Keep the existing watch hash
+// and 2160-slot confirmation rule. SchemaVersion versions this transport
+// contract and MUST NOT implicitly change a production watch fingerprint.
+type Checkpoint struct {
+	Network       string `json:"network"`
+	WatchHash     string `json:"watchHash"`
+	SchemaVersion uint32 `json:"schemaVersion"`
+	Point         *Point `json:"point"`
+	Height        int64  `json:"height"`
+	CoveredSlot   int64  `json:"coveredSlot"`
+	Fence         Fence  `json:"fence"`
+}
+
+type ChainDirection string
+
+const (
+	ChainForward  ChainDirection = "forward"
+	ChainBackward ChainDirection = "backward"
+)
+
+// OriginalBlock carries only native, unwrapped block CBOR to the authoritative
+// decoder. BlockType is the pinned gOuroboros NtC block type, not an inferred
+// normalized-protobuf era. Original.Key binds network/header hash; the decoder
+// must verify header/body hashes, ancestor, height and slot before committing.
+type OriginalBlock struct {
+	BlockType uint
+	Height    int64
+	Point     Point
+	Ancestor  string
+	Original  evidence.Payload
+}
+
+// On backward events RollbackTo is the RETAINED ancestor (nil means origin),
+// never the header of a removed block. NFT-184 must translate Adder Undo/Reset
+// distinctly before constructing this event. A rollback across committed
+// evidence freezes affected work for explicit recovery; no silent SQL rewind.
+type ChainEvent struct {
+	Direction  ChainDirection
+	Block      *OriginalBlock
+	RollbackTo *Point
+	Tip        Point
+}
+
+// ChainSource is the authoritative ingestion seam for NFT-184. Open must prove
+// the configured network and intersect the exact saved checkpoint, including on
+// failover. It cannot fall back to normalized JSON/protobuf without native CBOR.
+// Existing Ogmios ingestion remains wired as before; no new source is enabled.
+type ChainSource interface {
+	Open(context.Context, Checkpoint) (ChainStream, error)
+}
+
+// Next is lossless, bounded by event count AND bytes, and cancellation-aware.
+// Acknowledge happens only AFTER one fenced SQL transaction commits all effects,
+// durable queued work and checkpoint. A failed commit is never acknowledged;
+// an ambiguous acknowledgement replays idempotently from the durable point.
+// Close must stop/drain bounded work and return errors; no best-effort drops.
+// Network/object I/O must remain outside SQL transactions.
+type ChainStream interface {
+	Next(context.Context) (ChainEvent, error)
+	Acknowledge(context.Context, Checkpoint) error
+	Close() error
+}
