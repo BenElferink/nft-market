@@ -4,7 +4,7 @@
     "deploymentEnabled": {
       "main": false,
       "codex/nft-159-third-party-venues": true,
-      "codex/nft-182-blink-contracts": false
+      "codex/nft-182-blink-contracts": true
     }
   }
 }
