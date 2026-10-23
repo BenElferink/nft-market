@@ -5,6 +5,107 @@ foreign orders can be bought, cancelled, migrated to Aggro or filled only when
 their deployment profile and exact order form pass validation. Foreign price
 updates and offer rejection have no adapter.
 
+## Current capability matrix
+
+The catalog covers seven executable venue families: JPG Store, Jam on Bread,
+Wayup/Anvil, Flipr, Genesis House, CNFT and Token Riot. Its 26 deployment profiles
+include 21 executable order profiles, three protocol dependencies and two disabled
+venues. This is a finite mainnet deployment catalog, not a claim of support for
+every Cardano marketplace, script version or datum. A different website may use
+an admitted script; its brand alone never grants or removes a capability.
+
+The table describes implemented adapters. An enabled action still requires the
+exact live source, supported datum/order form, controlling signatures, current
+configuration and final browser/private validation. It does not establish
+production deployment, real-wallet acceptance or trading activation. `No` means
+there is no corresponding adapter for that profile; some deployed programs have
+no such branch.
+
+| Deployment profile | Buy | Recovery / exit | Migration to Aggro | Existing offers |
+| --- | --- | --- | --- | --- |
+| `jpg-v2-swap` | Yes | Owner cancel | Atomic | Fill and cancel |
+| `jpg-v3-ask` | Yes | Owner cancel | Atomic | No |
+| `jpg-legacy-buysell` | Yes | Owner cancel | Two-step NFT ask | No |
+| `jpg-legacy-offers` | Yes | Owner cancel | Two-step NFT ask | Fill and cancel |
+| `jpg-fee-collector` | No | No | No | No; fee dependency |
+| `jab-legacy` | Yes | Owner cancel | Two-step NFT ask | No |
+| `jab-instant-buy` | Yes | Owner cancel | Atomic | No; separate Offer profile |
+| `jab-offer` | No | Cancel offer | No | Wallet-held target fill and cancel |
+| `jab-treasury` | No | No | No | No; treasury dependency |
+| `wayup-ask` | Yes | Payment/stake owner cancel | Atomic | No |
+| `flipr-v1` | ADA | Owner cancel | Two-step NFT ask | No |
+| `flipr-v2` | ADA or exact native unit | Owner cancel | Two-step NFT ask | No |
+| `genesis-v1` | ADA | Owner cancel | Two-step NFT ask | No |
+| `genesis-v2` | ADA | Owner cancel | Two-step NFT ask | No |
+| `genesis-v3` | ADA | Owner cancel | Two-step NFT ask | No |
+| `genesis-v4` | ADA | Owner cancel | Two-step NFT ask | No |
+| `cnft-v1` | Yes | Owner cancel | Two-step NFT ask | No |
+| `cnft-v2` | Yes | Owner cancel | Two-step NFT ask | No |
+| `cnft-v3-direct` | Compatible selections | Owner cancel; configured timeout/emergency exit | Two-step NFT ask | Compatible fill and cancel |
+| `cnft-v3-escrow` | No | Owner escrow cancellation | No | No standalone fill; bound auction dependency |
+| `cnft-v3-exchanger` | No | Activity-escrow redemption with authenticated counter | No | No generic offer; typed redemption only |
+| `cnft-v3-auction` | No | Configured close/emergency exit | No | No standalone offer fill; existing auction progression only |
+| `tokenriot-market` | ADA or qualified native consideration | C0 owner cancel or qualified C8 lock exit | Two-step NFT ask | Exact original target pair fill; target-free cancel |
+| `tokenriot-config` | No | No | No | No; configuration dependency |
+| `tokhun-v1` | Disabled | Disabled | Disabled | Disabled |
+| `crashr-market` | Disabled | Disabled | Disabled | Disabled |
+
+`Two-step NFT ask` means confirmed owner recovery followed by a separately
+reviewed and signed Aggro listing. The guided relisting step accepts one selected
+quantity-one NFT, with an explicit positive ADA price; the complete remaining
+source Value stays in the wallet. It does not expose atomic migration, relist an
+existing offer or infer NFT classification from quantity alone. Atomic migration
+uses one original source and one to ten explicitly selected, independently priced
+eligible Aggro NFT targets; other source Value returns to the owner.
+
+CNFT Escrow/Exchanger cancellation gates name typed escrow recovery, not a generic
+offer adapter. Auction `settle-auction` separately supports existing bid
+collection, close and emergency close. Public `redeem-activity` separately
+supports selected original Activity escrows and a continuing authenticated
+counter. These operation families retain their own source/authority rules.
+
+## Venue-specific exclusions and composition limits
+
+Every new listing, asset offer and collection offer uses Aggro. Foreign price
+updates and offer rejection have no adapter; cancellation of an owner's existing
+offer is a different action. New foreign auctions/bids and protocol administration
+are not exposed by these adapters. Native assets returned incidentally from a
+source are not automatically traded members or sale consideration.
+
+| Venue / profile | Unsupported forms and limits |
+| --- | --- |
+| JPG V2 Swap | At most two same-script source orders. Other spending-script combinations and larger batches are excluded; each selected original obligation and complete refund stays independent. |
+| JPG V3 Ask | Ordered ADA-price ABI only; no authenticated V3 offer deployment is admitted. Compatible Aggro/JPG V3/Wayup buys or unlists are bounded at ten sources total. |
+| JPG legacy V1 | No atomic migration or batching. BuySell trades the datum-named NFT for ADA and refunds incidental native assets; the separate Offers profile admits its qualified complete-Value asks/existing offers. |
+| Jam on Bread | V1 supports its named-NFT ADA form, not atomic migration or native offers. V2 offers require ordinary wallet-held targets, not a still-script-locked NFT. One source order; treasury-input reuse is excluded. |
+| Wayup/Anvil | ADA payout ABI; no venue-native offer deployment is admitted. Operator fee-bypass construction is excluded. Only the approved Aggro/JPG V3/Wayup mixed sets, at most ten sources, are available. |
+| Genesis House V1–V4 | Named-NFT ADA buys and owner recovery only; no native-token prices, venue-native offer branch, atomic migration or batching. Incidental native source assets are refunded. |
+| Flipr V1/V2 | No offers, atomic migration or mixed/bulk transactions. V1 native-token prices are excluded. V2 supports its exact native-unit price, not an arbitrary multi-asset payment rule. One source/body signer. |
+| Token Riot | One operation; an exact Offering/Swappable pair uses its two mandatory protocol inputs. No atomic migration, replacement wallet-held target or flag-zero fill that creates a foreign continuation. |
+| CNFT V1/V2 | No native offer branch, atomic migration, merged positional payouts or generic multi-order batch. Original fixed recipient Values and residual refunds remain exact. |
+| CNFT DirectSale | The Activity990-compatible forms are admitted. Activity525 purchases conflict with the single-script-input rule; owner/configured recovery remains available. No atomic migration or arbitrary mixed-script transaction. |
+| CNFT Escrow/Auction | Escrow cancellation selects one to sixteen same-owner sources; actual evaluation may require fewer. Auction collection uses its exact bound auction and one to sixteen selected bids, not standalone wallet-NFT offer fills. No new auctions or bids. |
+| CNFT Exchanger | Counter/configuration records are dependencies, not orders. Counter refill/removal administration is excluded. Public Activity redemption selects at most 32 escrows, but execution/size limits can require fewer; 32 is not a successful-transaction guarantee. |
+
+The only mixed-profile buy/unlist sets are Aggro + JPG V3, Aggro + Wayup,
+JPG V3 + Wayup, or all three, each capped at ten total sources. JPG V2's two-source
+same-script rule is separate. Other adapters retain their single-order or exact
+protocol-pair restrictions; no cart is automatically partitioned or signed.
+
+Atomic listed-source offer fills are restricted to Aggro Ask/Bid, JPG V2
+Swap/Swap, and the exact Token Riot target pair. Existing JPG Offers V1 and JOB
+offers use wallet-held targets. Other combinations require separately reviewed
+recovery and later acceptance when both individual operations are supported;
+a generic cancel-then-fill body cannot replace an admitted pair.
+
+Tokhun and Crashr remain outside the admitted trading scope. Tokhun's pinned
+deployment is verified unsafe; Crashr lacks authenticated mainnet deployment
+binding. Their independent future-integration backlog does not change the
+disabled catalog flags, remove rejection coverage or authorize a deployment.
+Unknown hashes, networks and unsupported forms continue to fail closed. The
+identity table and detailed protocol sections below retain the evidence and
+operation-specific requirements for every profile.
+
 ## Deployment identity and gates
 
 [`market-profiles.json`](../backend/registry/market-profiles.json) is the shared
@@ -54,6 +155,7 @@ collector is excluded from the order book.
 | [cnft-v3-direct](https://github.com/Canonical-LLC/cnft-io-marketplace/tree/b3be3865cfb5fa4175c06bbae74575896de9023f) | `cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a` | PlutusV1 / swap | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | cnft-v3-escrow | `8ea445f8c91b71a539d276d4fa6002ca2df1d9edac3ceff987d8c7b4` | PlutusV1 / market | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | cnft-v3-exchanger | `438a0728b3fa87565f2afd0d97e3eba82471d98da138cdffb5fe9121` | PlutusV1 / market (owner escrows and counter) | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
+| [cnft-v3-auction](https://github.com/Canonical-LLC/cnft-io-marketplace/tree/b3be3865cfb5fa4175c06bbae74575896de9023f) | `46940c5c982734e46592c785fe3a2aa56c15327625f11dfa62ef8fc1` | PlutusV1 / market (existing auction) | [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | genesis-v1 | `cb40e79f9719a8cccfecce30f77461f456b492e5307231e66157c925` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | [genesis-v2](https://github.com/Canonical-LLC/Genesis-Auction-House/tree/430a413c8b8d5158051d136cc6b543f4818e757b) | `fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | [genesis-v3](https://github.com/Canonical-LLC/Genesis-Auction-House/tree/36af5fd29fd3c714104e0fa13735924fbd0780cb) | `85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a` | PlutusV1 / ask | [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
