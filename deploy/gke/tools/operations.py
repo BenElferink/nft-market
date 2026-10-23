@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -21,6 +22,7 @@ from urllib.error import URLError
 from env_file import read_env
 import resources
 import operator_resources
+from registry_retention import PREFIX as RETENTION_PREFIX, registry_lock
 
 ROOT=Path(__file__).resolve().parents[3]
 CNPG='1.30.1'
@@ -30,9 +32,16 @@ IMAGE_SERVICES=('public-api','cardano-chain-indexer','cardano-market-indexer')
 DOCKER_PREFLIGHT_TIMEOUT=30
 REGISTRY_TIMEOUT=60
 CONTEXT_IGNORE=shutil.ignore_patterns('.git','node_modules','.next','.env*','*.pem','*.key')
+_REGISTRY_LOCK_STATE=threading.local()
+
+
+def check_registry_lock():
+    lock=getattr(_REGISTRY_LOCK_STATE,'active',None)
+    if lock is not None: lock.check_health()
 
 
 def run(args, data=None, private=False, check=True, timeout=None):
+    check_registry_lock()
     try:
         result=subprocess.run(args,input=data,text=True,capture_output=True,cwd=ROOT,timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -70,6 +79,7 @@ def stop_process_group(process,with_pipes=False):
 
 
 def run_docker_preflight_command(argv,timeout=DOCKER_PREFLIGHT_TIMEOUT):
+    check_registry_lock()
     process=subprocess.Popen(argv,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
     try:
         stdout,stderr=process.communicate(timeout=timeout)
@@ -117,27 +127,38 @@ def build_log_dir(version):
 
 
 def run_image_build(argv,service,log_path,timeout,pushed=False):
+    check_registry_lock()
     # Docker build output has no secret inputs; keep even failed logs private to
     # the local user so failed, long-running builds remain diagnosable.
     start=time.monotonic()
+    last_progress=0
     descriptor=os.open(log_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     with os.fdopen(descriptor,'w',encoding='utf-8') as log:
         print(f'Building {service}; {timeout}s deadline; log: {log_path}',flush=True)
         process=subprocess.Popen(argv,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         try:
             while True:
+                check_registry_lock()
                 remaining=timeout-(time.monotonic()-start)
                 if remaining<=0: raise subprocess.TimeoutExpired(argv,timeout)
                 try:
-                    code=process.wait(timeout=min(30,remaining))
+                    # A held Lease must be checked during the build/push as well
+                    # as before it, so renewal loss stops the local CLI promptly.
+                    interval=1 if getattr(_REGISTRY_LOCK_STATE,'active',None) is not None else 30
+                    code=process.wait(timeout=min(interval,remaining))
                     break
                 except subprocess.TimeoutExpired:
-                    print(f'Building {service}: {int(time.monotonic()-start)}s elapsed; log: {log_path}',flush=True)
+                    elapsed=int(time.monotonic()-start)
+                    if elapsed-last_progress>=30:
+                        print(f'Building {service}: {elapsed}s elapsed; log: {log_path}',flush=True)
+                        last_progress=elapsed
         except BaseException as error:
             stop_process_group(process)
             if isinstance(error,subprocess.TimeoutExpired):
                 recovery=' Check all service tags in the registry before choosing a new version; Docker daemon work may continue after the CLI stops.' if pushed else ''
                 raise RuntimeError(f'{service} build exceeded {timeout}s; log: {log_path}.{recovery}') from None
+            if pushed and isinstance(error,RuntimeError):
+                raise RuntimeError(f'{service} publication interrupted: {error}; log: {log_path}. Check all service tags before choosing a new version; Docker daemon work may continue after the CLI stops.') from error
             raise
     if code:
         recovery=' Check all service tags in the registry before choosing a new version; a partial push may exist.' if pushed else ''
@@ -885,6 +906,34 @@ def main():
         if release is not None:
             verify_contract_release(release)
             a.contract_release=json.dumps(release,separators=(',',':'))
+    if a.command in REGISTRY_MUTATIONS and a.registry==RETENTION_PREFIX.rstrip('/'):
+        expected=f'gke_{a.project}_{a.region}_{a.cluster}'
+        if a.context != expected: raise ValueError('CONTEXT must explicitly match '+expected)
+        with registry_lock(a.context,allow_missing=True,
+                           command_runner=lambda argv,data=None: run(argv,data=data,private=True,timeout=30)) as lock:
+            lock.check()
+            _REGISTRY_LOCK_STATE.active=lock
+            try:
+                execute(a)
+            finally:
+                # Lease renewal/release commands use their own checks. Keep the
+                # main-thread gate out of those paths, including exception exit.
+                _REGISTRY_LOCK_STATE.active=None
+            lock.check()
+    else:
+        execute(a)
+
+
+# These commands publish images or change workload image references. One outer
+# Lease avoids nested locks in migration/replay helpers and keeps the complete
+# mutation serialized with scheduled pruning. Bootstrap and read-only/build
+# commands continue to work before the cleaner has been installed.
+REGISTRY_MUTATIONS=frozenset({'image-push','release','console-image-push','console-release',
+    'deploy','deploy-api','deploy-indexers','rollback','deploy-console','console-migrate',
+    'replay-start','replay-verify','replay-resume','replay-cutover','replay-finish'})
+
+
+def execute(a):
     c=a.command
     if c.startswith('console-') or c=='deploy-console':
         return console_execute(a)

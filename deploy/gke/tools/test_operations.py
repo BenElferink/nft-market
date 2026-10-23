@@ -29,6 +29,9 @@ class OperatorTests(unittest.TestCase):
         self.preflight_calls=self.preflight.start()
         self.addCleanup(self.preflight.stop)
         self.a = arguments()
+        self.registry_lock_patch=patch.object(operations,'registry_lock')
+        self.registry_lock=self.registry_lock_patch.start()
+        self.addCleanup(self.registry_lock_patch.stop)
 
     def invoke(self, command, *args):
         with patch.object(operations.sys, "argv", ["operations.py", command, "--version", "v0.1.0", *args]), contextlib.redirect_stdout(io.StringIO()):
