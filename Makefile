@@ -36,3 +36,12 @@ TARGETS = console-render console-bootstrap console-infra console-secrets console
 .PHONY: $(TARGETS)
 $(TARGETS):
 	@$(OPS) $@ $(ARGS)
+
+# The dedicated cleanup tool renders offline by default. Installation leaves
+# a suspended dry-run CronJob; activation is an explicit later operator action.
+REGISTRY_CLEANUP_IMAGE ?=
+REGISTRY_CLEANUP_REPOSITORY ?= nft-market
+REGISTRY_CLEANUP_TARGETS = registry-cleanup-render registry-cleanup-install registry-cleanup-activate registry-cleanup-suspend
+.PHONY: $(REGISTRY_CLEANUP_TARGETS)
+$(REGISTRY_CLEANUP_TARGETS):
+	@$(PYTHON) deploy/gke/tools/registry_retention_deploy.py $(patsubst registry-cleanup-%,%,$@) --image $(call quote,$(REGISTRY_CLEANUP_IMAGE)) --project $(call quote,$(PROJECT)) --region $(call quote,$(REGION)) --repository $(call quote,$(REGISTRY_CLEANUP_REPOSITORY)) --cluster $(call quote,$(CLUSTER)) --context $(call quote,$(CONTEXT))

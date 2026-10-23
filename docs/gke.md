@@ -398,6 +398,130 @@ make status
 
 Choose a new version for every publish; tags cannot be overwritten. Each Make build/push target builds all three service targets in `backend/Dockerfile`, sharing the Go compiler and runtime layers. Local builds load the selected architecture; published images contain both amd64 and arm64. Publishing resolves each service version to its own immutable digest and writes a secret-free `deploy/releases/v0.1.0.json` containing all three images, deployment configuration, embedded SQL checksums and the optional public contract release. Migration Jobs use the public API image with the `migrate` command. Preserve the record securely for rollout/rollback; release records are ignored by Git. Deployments use digests, never mutable tags. Older `/backend` release records remain supported for compatible rollback. Hostnames, bucket names and registry are configurable Make arguments and must agree with the version's record. `DB_SIZE` configures provisioned storage separately; resizing an existing volume follows PostgreSQL/operator constraints.
 
+### Strict scheduled registry retention
+
+The dedicated `registry-retention` worker keeps **three tagged release roots per
+package** in the `ben-gcloud/us-central1/nft-market` repository after each
+successful cleanup run. New pushes can temporarily accumulate additional
+releases until the next scheduled 04:30 UTC run. Multiple tag aliases pointing
+to one root digest count as one release. It covers
+`admin-console`, `public-api`, `cardano-chain-indexer`,
+`cardano-market-indexer`, and its own `registry-retention` package. It protects
+images referenced by Pods and workload templates in `public`, `cardano`,
+`console`, `postgres` and `registry-cleanup`, including migration/replay Jobs,
+and preserves the child manifests/layers belonging to retained OCI indexes.
+The newest roots fill the remaining slots. If more than three tagged roots are
+protected for any package, cleanup fails without deleting anything; operators
+must resolve those live references before retrying. Old tagged releases outside
+this set are deleted, so local release records do not guarantee that their old
+rollback images remain available.
+
+Before initial installation, stop new publishers and rollouts and wait for
+**all existing publishers and rollouts to finish**. Include operations started
+before the Lease existed and commands from older checkouts or copied scripts.
+An operation already running without the Lease does not acquire it retroactively.
+Use an updated checkout containing the registry Lease integration for subsequent
+publishing and deployment commands.
+
+This is an explicit worker install, separate from application releases. Build
+only its image using the pinned official multi-platform Python base; the runtime
+uses Python's standard library and runs as UID 65532:
+
+```bash
+# Initial install: choose a fresh tag and resolve its pushed index digest.
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --file deploy/gke/registry-retention.Dockerfile \
+  --tag us-central1-docker.pkg.dev/ben-gcloud/nft-market/registry-retention:REVIEWED_VERSION \
+  --push .
+# Set this to that exact registry-retention@sha256:... image, never a tag.
+export REGISTRY_CLEANUP_IMAGE=RECORDED_IMMUTABLE_WORKER_IMAGE
+make registry-cleanup-render > /tmp/registry-retention-resources.json
+make registry-cleanup-install
+```
+
+Render is offline and does not contact Google Cloud or Kubernetes. Installation
+verifies the exact cluster endpoint/CA and Workload Identity pool, refuses
+foreign resource-name collisions, and reconciles the owned identities/RBAC.
+It creates `aggro-registry-cleanup@ben-gcloud.iam.gserviceaccount.com`, the custom
+`aggroRegistryRetention` role, a binding **on this Artifact Registry repository
+only**, and the `registry-cleanup/registry-cleanup` Kubernetes service account
+with a Workload Identity binding. The role can inspect repository images,
+packages, versions and tags, delete old versions/tags, and update repository
+immutability for the bounded deletion window. Repository download permission
+allows the OCI manifest reads that prove multi-platform child ownership. It has no upload, build, Compute,
+Secret or other repository access. No service-account key is created.
+
+The worker can only read/list workload metadata in those five namespaces and
+get/update/patch the precreated `registry-cleanup/registry-retention` Lease.
+It cannot create/delete Leases or access Secrets, logs, exec, or workload writes.
+The namespace enforces restricted Pod Security. The Pod drops all capabilities,
+uses a read-only root filesystem and finite `250m` CPU, `512Mi` memory and `1Gi`
+ephemeral-storage requests/limits. Its NetworkPolicy denies ingress and permits
+DNS, GKE metadata identity and HTTPS, including the private Kubernetes API path;
+HTTPS egress is not a hostname allowlist. The projected Kubernetes token is
+required for inventory and Lease access. No paid monitoring or new Google API is
+enabled by this installer.
+
+Installation and reinstallation leave the CronJob **suspended with dry-run
+arguments**. Create a one-off dry-run Job from that template, wait for its
+successful completion and review the JSON plan in its logs. Use the explicit
+cluster context and namespace for every command:
+
+```bash
+kubectl --context gke_ben-gcloud_us-central1_aggro -n registry-cleanup \
+  create job registry-retention-dryrun-REVIEWED_ID --from=cronjob/registry-retention
+kubectl --context gke_ben-gcloud_us-central1_aggro -n registry-cleanup \
+  wait --for=condition=complete job/registry-retention-dryrun-REVIEWED_ID --timeout=3700s
+kubectl --context gke_ben-gcloud_us-central1_aggro -n registry-cleanup \
+  logs job/registry-retention-dryrun-REVIEWED_ID
+```
+
+Repeat the publisher/rollout drain before the first apply Job and again before
+schedule activation, including any pre-install-started operations and tools
+from older checkouts. Confirm the installed schedule remains suspended while
+reviewing the real dry-run result. Then create a separate one-off Job from the same
+pinned template, adding both `--apply` and `--allow-immutability-change` to its
+container arguments. Review that manifest before creating it. Verify successful
+completion, retained/deleted roots, deployed image availability and restored
+`dockerConfig.immutableTags=true`. Then enable the schedule with the same
+verified worker digest:
+
+```bash
+make registry-cleanup-activate
+# Stop future scheduled runs; an already running Job keeps its recovery window.
+make registry-cleanup-suspend
+```
+
+Active cleanup runs daily at **04:30 UTC**, forbids overlapping CronJob runs,
+retries zero times and has a 3,600-second active deadline plus a 90-second graceful
+termination window to restore immutable tags. Job history is finite with a
+24-hour TTL. Activation enables deletion arguments separately from installation;
+changing the worker digest requires reinstalling suspended and verifying again.
+For a worker upgrade, suspend the schedule and confirm all existing cleanup Jobs
+have finished before publishing the replacement worker image. The initial raw
+Docker build command above does not take the cooperating operator Lease.
+
+Publishing, rollout, console migration and replay mutation commands cooperate
+with the same renewing Lease around the complete operation. They fail closed
+if the Lease is held, renewal is lost, or the installed cleaner's Lease is
+missing. Before installation, they continue only after confirming both the
+Lease and cleaner CronJob are absent. Offline render, local image builds,
+read-only reports and initial cluster bootstrap do not take the Lease.
+
+The Lease coordinates these repository tools; out-of-band `docker push`,
+`kubectl` mutations and other clients do not honor it. Use the cooperating tools
+from an updated checkout that includes the registry Lease integration. Older
+checkouts and copied operator scripts remain uncooperative even after the
+cleaner is installed. Stop concurrent external publishers/rollouts during
+cleanup. Cleanup
+rechecks registry/workload state before deletion and aborts on drift, but that
+cannot make an uncooperative mutation atomic with a deletion. Immutable tags are
+temporarily disabled only when explicit apply permission is present, and are
+restored in a `finally` recovery path. Hard process/node termination can still
+interrupt that path: suspend the CronJob, inspect any running Job and Lease
+holder, and restore immutable tags explicitly before resuming publication.
+Never steal/delete a live Lease or disable drift checks to force cleanup.
+
 ### Build health, cache verification and recovery
 
 The dependency-download and compile steps mount the same Go module cache;
