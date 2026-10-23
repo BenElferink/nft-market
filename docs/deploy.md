@@ -40,6 +40,16 @@ function runtime metadata.
 Changing the project setting affects new deployments; preview verification does
 not rebuild or verify the currently serving production deployment.
 
+## Git deployment gate
+
+`apps/web/vercel.json` disables automatic deployments from `main`. Merging a PR
+therefore does not authorize or publish a production storefront. The explicitly
+approved venue PR branch is enabled for its preview check; its embedded release
+manifests remain null, so trading stays unavailable. Preview verification does
+not initialize a release or activate the backend. Keep deployment protection in
+place. An operator must explicitly review the production deployment gate and
+release order before changing the `main` rule or deploying/promoting production.
+
 ## Release order
 
 1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
