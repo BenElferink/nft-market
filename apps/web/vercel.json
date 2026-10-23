@@ -2,10 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "main": false,
-      "codex/nft-159-third-party-venues": true,
-      "codex/nft-182-blink-contracts": true,
-      "codex/nft-70-strict-registry-retention": false
+      "main": false
     }
   }
 }
