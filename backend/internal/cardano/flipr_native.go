@@ -6,7 +6,6 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -79,7 +78,7 @@ func PlanFliprNativeBuy(d *FliprNativeDatum, u UTxO, buyerAddress, network strin
 	if err != nil {
 		return nil, err
 	}
-	if len(assets) != 1 || assets[0].Unit != d.Policy+d.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	if !legacyNamedNFTPresent(assets, d.Policy+d.Name) {
 		return nil, errors.New("Flipr native buy requires exactly its source NFT")
 	}
 	buyer, err := Address(buyerAddress, network, true)
@@ -90,27 +89,8 @@ func PlanFliprNativeBuy(d *FliprNativeDatum, u UTxO, buyerAddress, network strin
 	if signer == d.Owner {
 		return nil, errors.New("Flipr owners cannot buy their own listing")
 	}
-	floor := func(parameter *big.Int) *big.Int {
-		return new(big.Int).Quo(new(big.Int).Mul(d.Quantity, parameter), big.NewInt(1000))
-	}
-	fixed, extra, royalty := floor(new(big.Int).Sub(big.NewInt(20), d.ExtraFeeParameter)), floor(d.ExtraFeeParameter), floor(d.RoyaltyParameter)
-	minimum := floor(new(big.Int).Sub(big.NewInt(980), d.RoyaltyParameter))
-	aliased := new(big.Int)
-	if d.Owner == FliprMarketplaceKey {
-		aliased = legacyMax(aliased, fixed)
-		fixed = new(big.Int)
-	}
-	if d.Owner == d.ExtraFeeKey {
-		aliased = legacyMax(aliased, extra)
-		extra = new(big.Int)
-	}
-	if d.Owner == d.RoyaltyKey {
-		aliased = legacyMax(aliased, royalty)
-		royalty = new(big.Int)
-	}
-	residual := new(big.Int).Sub(d.Quantity, new(big.Int).Add(new(big.Int).Add(fixed, extra), royalty))
-	seller := legacyMax(aliased, legacyMax(minimum, residual))
-	quantity := new(big.Int).Add(new(big.Int).Add(new(big.Int).Add(seller, fixed), extra), royalty)
+	economic := fliprNativeEconomics(d)
+	fixed, extra, royalty, minimum, seller, quantity := economic.fixed, economic.extra, economic.royalty, economic.minimum, economic.seller, economic.quantity
 	if seller.Sign() < 0 || !seller.IsUint64() || !quantity.IsUint64() {
 		return nil, errors.New("Flipr native payout exceeds ledger range")
 	}
@@ -127,7 +107,13 @@ func PlanFliprNativeBuy(d *FliprNativeDatum, u UTxO, buyerAddress, network strin
 	pay(d.ExtraFeeKey, extra, "Venue fee")
 	pay(d.RoyaltyKey, royalty, "Collection royalties")
 	owner, _ := FromKeys(d.Owner, "", network)
-	p.Payouts = append(p.Payouts, FliprNativePayout{Address: owner, Lovelace: new(big.Int).Set(coins), Label: "Source escrow returned to owner"}, FliprNativePayout{Address: buyerAddress, Lovelace: new(big.Int), Assets: []Asset{{Unit: d.Policy + d.Name, Quantity: "1"}}, Label: "NFT delivery"})
+	refundAssets := []Asset{}
+	for _, asset := range assets {
+		if asset.Unit != d.Policy+d.Name {
+			refundAssets = append(refundAssets, asset)
+		}
+	}
+	p.Payouts = append(p.Payouts, FliprNativePayout{Address: owner, Lovelace: new(big.Int).Set(coins), Assets: refundAssets, Label: "Source escrow returned to owner"}, FliprNativePayout{Address: buyerAddress, Lovelace: new(big.Int), Assets: []Asset{{Unit: d.Policy + d.Name, Quantity: "1"}}, Label: "NFT delivery"})
 	return p, nil
 }
 
@@ -152,7 +138,7 @@ func AuthenticateFliprNativeOrder(u UTxO, network string) (*FliprNativeDatum, er
 	if err != nil {
 		return nil, err
 	}
-	if len(assets) != 1 || assets[0].Unit != d.Policy+d.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	if !legacyNamedNFTPresent(assets, d.Policy+d.Name) {
 		return nil, errors.New("Flipr native buy requires exactly its source NFT")
 	}
 	return d, nil
@@ -166,11 +152,7 @@ func PlanFliprNativePurchase(u UTxO, buyerAddress, network string) (*FliprNative
 }
 
 func fliprNativeMinimum(output FliprNativePayout, rate *big.Int) (*big.Int, error) {
-	address, err := common.NewAddress(output.Address)
-	if err != nil {
-		return nil, err
-	}
-	addressBytes, err := address.Bytes()
+	addressBytes, err := PaymentAddressBytes(output.Address)
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,7 @@ type cnftHashedDatum struct {
 	Data       any
 }
 type cnftSettlementContext struct {
+	Sources []cardano.UTxO
 	Source  cardano.Ref
 	Plan    *cardano.CNFTPlan
 	Counter *cardano.UTxO
@@ -45,9 +46,21 @@ func cnftPayoutAssets(value map[string]*big.Int) []cardano.Asset {
 	}
 	return out
 }
-func bindCNFTOrder(ctx context.Context, s Service, order *cardano.ForeignOrder, tx *cardano.Transaction) error {
+func bindCNFTOrder(ctx context.Context, s Service, order *cardano.ForeignOrder, tx *cardano.Transaction, sources ...cardano.UTxO) error {
 	if order.CNFT == nil {
 		return nil
+	}
+	if len(sources) > 0 && (order.CNFT.Legacy != nil || order.CNFT.Direct != nil) {
+		keys := []string{}
+		if s.Release != nil && s.Release.ServiceFeeVersion == "holder-v1" {
+			keys = append(keys, s.Release.FeeAuthorizationKeyHash)
+		}
+		if e := cardano.QualifyCNFTValueOrder(sources[0], order.CNFT, keys...); e != nil {
+			return e
+		}
+		order.Policy, order.Name = order.CNFT.Policy, order.CNFT.Name
+		order.RecoveryOnly = order.CNFT.RecoveryOnly
+		order.Price = new(big.Int).Set(order.CNFT.Price)
 	}
 	if tx == nil {
 		v, e := tokenRiotPreparationValidity(ctx, s)
@@ -94,7 +107,7 @@ func bindCNFTOrder(ctx context.Context, s Service, order *cardano.ForeignOrder, 
 	}
 	return nil
 }
-func cnftProtocolPlan(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string) (*cardano.CNFTPlan, error) {
+func cnftProtocolPlan(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, closeActions ...string) (*cardano.CNFTPlan, error) {
 	d := order.CNFT
 	if order.RecoveryOnly && action != "unlist" && action != "cancel-offer" {
 		return nil, errors.New("CNFT source permits full-value owner recovery only")
@@ -114,6 +127,9 @@ func cnftProtocolPlan(u cardano.UTxO, order *cardano.ForeignOrder, action, unit,
 		if cancel {
 			a = "cancel"
 		}
+		if d.SelectedReceives != nil && !cancel {
+			return cardano.PlanCNFTLegacySpend(u, d.Profile, "mainnet", wallet, a, unit, d.SelectedReceives)
+		}
 		return cardano.PlanCNFTLegacySpend(u, d.Profile, "mainnet", wallet, a, unit)
 	}
 	if d.Direct != nil {
@@ -123,6 +139,12 @@ func cnftProtocolPlan(u cardano.UTxO, order *cardano.ForeignOrder, action, unit,
 		}
 		if cancel {
 			a = "cancel"
+			if len(closeActions) > 0 {
+				a = closeActions[0]
+			}
+		}
+		if d.SelectedReceives != nil && !cancel {
+			return cardano.PlanCNFTDirectSpend(u, "mainnet", wallet, a, unit, d.ValidFrom, d.ValidTo, d.SelectedReceives)
 		}
 		return cardano.PlanCNFTDirectSpend(u, "mainnet", wallet, a, unit, d.ValidFrom, d.ValidTo)
 	}
@@ -137,13 +159,25 @@ func cnftProtocolPlan(u cardano.UTxO, order *cardano.ForeignOrder, action, unit,
 	}
 	return nil, errors.New("unsupported CNFT operation")
 }
-func planForeignCNFT(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol) (*foreignPlan, error) {
-	source, e := cnftProtocolPlan(u, order, action, unit, wallet)
+func planForeignCNFT(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol, closeActions ...string) (*foreignPlan, error) {
+	source, e := cnftProtocolPlan(u, order, action, unit, wallet, closeActions...)
 	if e != nil {
 		return nil, e
 	}
 	order.CNFT.Plan = source
-	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: u.Lovelace, Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	var manifest *cardano.MarketOrderManifest
+	if order.CNFT.Legacy != nil || order.CNFT.Direct != nil {
+		refund := wallet
+		if source.Action == "close" || source.Action == "emergency-close" {
+			refund = order.Seller
+		}
+		m, err := cardano.CNFTValueManifest(u, order.CNFT, source, refund)
+		if err != nil {
+			return nil, err
+		}
+		manifest = &m
+	}
+	plan := &foreignPlan{MarketOrder: manifest, PriceAssets: append([]cardano.Asset(nil), order.CNFT.PriceAssets...), UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: u.Lovelace, Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
 	actor, _ := cardano.FromKeys(source.Actor, "", "mainnet")
 	target := order.Policy + order.Name
 	for j, out := range source.Outputs {
@@ -162,7 +196,7 @@ func planForeignCNFT(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, 
 		}
 		assets := cnftAssets(out.Value)
 		targetQty := assets[target]
-		if (action == "buy" || action == "accept-offer") && targetQty != nil && targetQty.Cmp(big.NewInt(1)) == 0 && j >= source.ExactPayoutCount && coins.Cmp(big.NewInt(2_000_000)) < 0 {
+		if (action == "buy" && out.Address == actor && len(assets) > 0 || action == "accept-offer" && targetQty != nil && targetQty.Sign() > 0) && j >= source.ExactPayoutCount && coins.Cmp(big.NewInt(2_000_000)) < 0 {
 			coins.SetInt64(2_000_000)
 		}
 		var datum any
@@ -178,7 +212,7 @@ func planForeignCNFT(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, 
 		}
 		label := out.Label
 		switch {
-		case action == "buy" && out.Address == actor && assets[target] != nil:
+		case action == "buy" && out.Address == actor && len(assets) > 0:
 			label = "ADA with your NFT"
 			plan.NFTDeposit.Set(normal)
 		case action == "accept-offer" && assets[target] != nil:
@@ -187,6 +221,9 @@ func planForeignCNFT(u cardano.UTxO, order *cardano.ForeignOrder, action, unit, 
 		case action == "unlist" || action == "cancel-offer":
 			if out.DatumCBOR == "" {
 				label = "Returned to you"
+				if source.Action == "close" || source.Action == "emergency-close" {
+					label = "Returned to original owner"
+				}
 				plan.Refund.Add(plan.Refund, normal)
 			}
 		case label == "Exact seller payout":
@@ -293,14 +330,21 @@ func cnftPresentation(action, wallet string, plan *foreignPlan) []Payout {
 			}
 		} else {
 			actor, _ := cardano.FromKeys(d.Plan.Actor, "", "mainnet")
-			add(actor, "Seller", "credit", mustAmount(plan.Terms.Seller), d.PriceAssets)
+			native := []cardano.Asset{}
+			for _, p := range d.Plan.SourceTransfers {
+				if p.Key == d.Plan.Actor && p.Label == "Source consideration delivered to taker" {
+					_, native = cardano.CNFTValueAssets(p.Value)
+					break
+				}
+			}
+			add(actor, "Seller", "credit", mustAmount(plan.Terms.Seller), native)
 		}
 	}
 	total := new(big.Int)
 	for _, out := range plan.Outputs {
 		total.Add(total, out.Coins)
 		label, side := "Ledger output: "+out.Label, "info"
-		if cancel && out.Label == "Returned to you" {
+		if cancel && (out.Label == "Returned to you" || out.Label == "Returned to original owner") {
 			label = out.Label
 		} else if out.Label == "ADA with your NFT" || out.Label == "ADA with the offeror's NFT" {
 			label = out.Label
@@ -324,6 +368,18 @@ func cnftPresentation(action, wallet string, plan *foreignPlan) []Payout {
 }
 
 func (c *check) bindCNFTSettlement(ctx context.Context) error {
+	if jpgOwnerCancelBatchBuild(c.r.Intent.Build) {
+		return nil
+	}
+	if handled, err := c.bindCNFTExchange(ctx); handled {
+		return err
+	}
+	if handled, err := c.bindCNFTDirectClose(ctx); handled {
+		return err
+	}
+	if handled, err := c.bindCNFTEscrowBatch(ctx); handled {
+		return err
+	}
 	b := c.r.Intent.Build
 	if b == nil {
 		return nil
@@ -367,7 +423,10 @@ func (c *check) bindCNFTSettlement(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if e = bindCNFTOrder(ctx, c.s, order, c.tx); e != nil {
+	if e = bindCNFTOrder(ctx, c.s, order, c.tx, u); e != nil {
+		return e
+	}
+	if e = bindCNFTSelection(order, b); e != nil {
 		return e
 	}
 	actor := c.r.Wallet.ChangeAddress
@@ -377,7 +436,7 @@ func (c *check) bindCNFTSettlement(ctx context.Context) error {
 			return e
 		}
 		order.RecoveryAddress = actor
-	} else if b.Action == "accept-offer" {
+	} else if b.Action == "accept-offer" && b.SelectedReceives == nil {
 		nft, e := c.walletNFT(order.Policy + order.Name)
 		if e != nil {
 			return e
@@ -410,6 +469,20 @@ func (c *check) cnftContext(source cardano.UTxO, order *cardano.ForeignOrder) er
 	}
 	ownerInput := false
 	for _, in := range c.inputs {
+		batchSource := false
+		for _, original := range bound.Sources {
+			if in.Ref == original.Ref {
+				if !reflect.DeepEqual(in, original) {
+					return errors.New("CNFT batch source changed")
+				}
+				c.scriptInputs[in.Ref.String()] = true
+				batchSource = true
+				break
+			}
+		}
+		if batchSource {
+			continue
+		}
 		if in.Ref == source.Ref {
 			continue
 		}
@@ -444,6 +517,9 @@ func (c *check) cnftContext(source cardano.UTxO, order *cardano.ForeignOrder) er
 	return nil
 }
 func (c *check) validateCNFTMints(receipt *cardano.LegacyFeeReceipt) error {
+	if c.cnftAuction != nil {
+		return cardano.ValidateCNFTMintRequirements(c.tx, c.cnftAuction.Plan.Mint, nil)
+	}
 	if c.cnftSettlement == nil {
 		return nil
 	}
@@ -475,11 +551,15 @@ func (c *check) cnftRedeemers() error {
 	inputs := script.SortInputs(c.tx.Ledger.Inputs())
 	expected := map[uint32]bool{}
 	for j, in := range inputs {
-		if ref(in) == bound.Source || (bound.Counter != nil && ref(in) == bound.Counter.Ref) {
+		batchSource := false
+		for _, source := range bound.Sources {
+			batchSource = batchSource || ref(in) == source.Ref
+		}
+		if batchSource || ref(in) == bound.Source || (bound.Counter != nil && ref(in) == bound.Counter.Ref) {
 			expected[uint32(j)] = true
 		}
 	}
-	if len(expected) != 1 && bound.Counter == nil || bound.Counter != nil && len(expected) != 2 {
+	if len(bound.Sources) > 0 && len(expected) != len(bound.Sources) || len(bound.Sources) == 0 && (len(expected) != 1 && bound.Counter == nil || bound.Counter != nil && len(expected) != 2) {
 		return errors.New("CNFT source/counter input missing")
 	}
 	want, e := cardano.Encode(bound.Plan.Redeemer)

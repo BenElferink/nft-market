@@ -59,8 +59,8 @@ func TestCompositionAggregateAndPerProfileLimits(t *testing.T) {
 	if err := MarketComposition([]MarketOrderIdentity{identity("jpg-v2-swap"), identity("jpg-v2-swap"), identity("jpg-v2-swap")}, "buy"); err == nil {
 		t.Fatal("V2 per-profile cap exceeded")
 	}
-	if err := MarketComposition([]MarketOrderIdentity{identity("wayup-ask"), identity("wayup-ask")}, "unlist"); err == nil {
-		t.Fatal("multiple Wayup sources admitted")
+	if err := MarketComposition([]MarketOrderIdentity{identity("wayup-ask"), identity("wayup-ask")}, "unlist"); err != nil {
+		t.Fatal("qualified multiple Wayup sources rejected", err)
 	}
 	if err := MarketComposition(nil, "buy"); err == nil {
 		t.Fatal("empty selection admitted")

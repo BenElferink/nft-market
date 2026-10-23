@@ -1,11 +1,14 @@
 import type { ChainId } from "./chains.ts";
 import type { Venue } from "./venues.ts";
+import type { MarketOrderManifest, Sale } from "./models.ts";
 
 /** One observed market action. Not inferred from the live ask book. */
 export type MarketEventKind =
   | "list"
   | "unlist"
   | "update-price"
+  | "update-auction"
+  | "redeem-activity"
   | "sale"
   | "bid"
   | "accept"
@@ -13,6 +16,11 @@ export type MarketEventKind =
   | "cancel";
 
 export type MarketEvent = {
+  orderId?: string;
+  marketOrder?: MarketOrderManifest;
+  targetSourceOrder?: MarketOrderManifest;
+  members?: Sale["members"];
+  priceScope?: "asset" | "order";
   id: string;
   kind: MarketEventKind;
   venue: Venue;

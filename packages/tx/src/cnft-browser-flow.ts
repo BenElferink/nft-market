@@ -1,16 +1,20 @@
-import { Address, Assets, AssetName, Data, DatumHash, KeyHash, Mint, NativeScripts, PlutusV1, PolicyId, ScriptHash, Time, Transaction, TransactionHash, TransactionInput, TxOut, mainnet, type UTxO } from "@evolution-sdk/evolution";
+import { Address, Assets, AssetName, Data, DatumHash, KeyHash, NativeScripts, PlutusV1, PolicyId, ScriptHash, Time, Transaction, TransactionHash, TransactionInput, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type Offer, type TxBuildSpec, type TxIntent } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
-import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers, type AuthenticatedDatum } from "./datum-witness.ts";
+import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers } from "./datum-witness.ts";
 import { CNFT_EXCHANGER_CONFIG, CNFT_HASHES, decodeCnftOrder, type CnftProfile, type CnftSource } from "./cnft-protocol.ts";
-import { assertPreparedCnftTerms, cnftProfile, cnftSourceFromUtxo, planCnftSettlement, type CnftForeignOutput, type CnftSettlement } from "./cnft-settlement.ts";
-import { legacyFeeReceipt, type LegacyFeeReceipt } from "./legacy-fee-authorization.ts";
+import { assertPreparedCnftTerms, cnftPresentation, cnftProfile, cnftSourceFromUtxo, planCnftSettlement, type CnftForeignOutput, type CnftSettlement } from "./cnft-settlement.ts";
+import { legacyFeePolicy,legacyFeeReceipt, type LegacyFeeReceipt } from "./legacy-fee-authorization.ts";
+import {approvedFeeAuthorizationKeys} from "./approved-release.ts";
 import { contractRelease, paymentKeyHashHex, serviceAddressForNetwork } from "./scripts.ts";
 import { resolveVenueScript } from "./venue-spend.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 import { serviceTag } from "./plutus-data.ts";
 import type { NetworkId } from "./network.ts";
+
+import { assertCnftValueReview } from "./cnft-value-order.ts";
+import { cnftDirectCloseKey, cnftDirectCloseState } from "./cnft-direct-close.ts";
 
 type Action = "buy" | "unlist" | "accept-offer" | "cancel-offer";
 export type CnftOperation = { sources: Array<{ utxo: UTxO.UTxO; source: CnftSource; script: PlutusV1.PlutusV1 }>; settlement: CnftSettlement; actorAddress: string; outputs: CnftForeignOutput[]; receipt?: LegacyFeeReceipt; validity: { from: bigint; until: bigint } };
@@ -23,8 +27,12 @@ function operands(spec: TxBuildSpec): { action: Action; order: Listing | Offer }
   if (spec.action === "migrate" && cnftProfile(spec.listing.marketProfile)) throw new Error("CNFT migration requires owner recovery followed by a separate Aggro listing.");
   return null;
 }
-export function isCnftBuild(spec: TxBuildSpec): boolean { return operands(spec) !== null; }
-async function sourceAt(client: ChainClient, ref: { txHash: string; index: number }, profile: CnftProfile, network: NetworkId) {
+function profileOperandInvalid(spec:TxBuildSpec):boolean{
+ const forbidden=["offers","listing","items","migrationOrder","auction","auctionAction","bids","selectedReceives","selectedPayments","selectedPaymentUnit","assetUnit","target","newPriceLovelace","amountLovelace","offeror",...(spec.action==="cancel-offer"?["listings"]:[])];
+ return Object.entries(spec).some(([key,value])=>value!==undefined&&forbidden.includes(key));
+}
+export function isCnftBuild(spec: TxBuildSpec): boolean { const op=operands(spec);if("cnftAction" in spec&&spec.cnftAction&&(!op||op.order.marketProfile!=="cnft-v3-direct"))throw new Error("CNFT configured close requires its exact DirectSale source.");return op!==null; }
+export async function sourceAt(client: ChainClient, ref: { txHash: string; index: number }, profile: CnftProfile, network: NetworkId) {
   if (!/^[a-f0-9]{64}$/.test(ref.txHash) || !Number.isSafeInteger(ref.index) || ref.index < 0 || ref.index > 65535) throw new Error("Invalid CNFT source output reference.");
   const rows = await client.getUtxosByOutRef([new TransactionInput.TransactionInput({transactionId:TransactionHash.fromHex(ref.txHash),index:BigInt(ref.index)})]);
   if (rows.length !== 1 || id(rows[0]!) !== `${ref.txHash}#${ref.index}`) throw new Error("CNFT source is no longer live.");
@@ -39,8 +47,13 @@ function pay(builder: ReturnType<ChainClient["newTx"]>, output: CnftForeignOutpu
 export async function buildCnftOperation(input: { client: ChainClient; network: NetworkId; wallet: BuildWallet; available: UTxO.UTxO[]; intent: TxIntent; finish: typeof finishTransaction }): Promise<BuiltTx> {
   const spec = input.intent.build, op = spec && operands(spec); if (!spec || !op || input.network !== "mainnet" || !cnftProfile(op.order.marketProfile)) throw new Error("CNFT requires one exact mainnet source operation.");
   const {client,wallet} = input, {action,order} = op;
+  const closeAction=spec.action==="unlist"||spec.action==="cancel-offer"?spec.cnftAction:undefined;
+  if(closeAction&&((closeAction!=="close"&&closeAction!=="emergency-close")||profileOperandInvalid(spec)))throw new Error("CNFT configured close has unrelated operands.");
+  const selectedReceives=spec.action==="buy"||spec.action==="accept-offer"?spec.selectedReceives:undefined;
+  if((spec.action==="buy"||spec.action==="accept-offer")&&(spec.selectedPayments?.length||spec.action==="buy"&&spec.selectedPaymentUnit))throw new Error("CNFT fixed payout Values do not contain wildcard payment choices.");
   const profile = order.marketProfile; if (!cnftProfile(profile)) throw new Error("CNFT profile is missing.");
   const original = await sourceAt(client,order.utxo,profile,input.network), decoded = decodeCnftOrder(original.source);
+  if(closeAction&&(profile!=="cnft-v3-direct"||cnftDirectCloseKey(order.cnftClose)!==cnftDirectCloseKey(cnftDirectCloseState(original.source))))throw new Error("CNFT configured close terms changed after review.");
   const catalog = marketProfileByHash(CNFT_HASHES[profile],"PlutusV1",input.network), capability = action === "accept-offer" ? "acceptOffer" : action === "cancel-offer" ? "cancelOffer" : action;
   if (!catalog || catalog.id !== profile || catalog.venue !== order.venue || !marketProfileCan(profile,capability) || order.marketAddress !== original.source.sourceAddress || ("marketOwnerKey" in order && order.marketOwnerKey !== undefined ? order.marketOwnerKey !== decoded.owner : "offeror" in order && paymentKeyHashHex(order.offeror) !== decoded.owner)) throw new Error("CNFT live deployment, owner or action differs from its approved profile.");
   if ("asset" in order ? decoded.kind !== "ask" || order.asset.unit !== decoded.unit || order.asset.policyId + order.asset.assetName !== decoded.unit || BigInt(order.priceLovelace) !== decoded.price : decoded.kind !== "asset" || order.kind !== "asset" || order.policyId + (order.assetName ?? "") !== decoded.unit || BigInt(order.amountLovelace) !== decoded.price) throw new Error("CNFT source target or amount changed after confirmation.");
@@ -50,10 +63,13 @@ export async function buildCnftOperation(input: { client: ChainClient; network: 
   const cancelling = action === "unlist" || action === "cancel-offer";
   if (!!order.recoveryOnly !== !!decoded.recoveryOnly || decoded.recoveryOnly && !cancelling) throw new Error("CNFT recovery-only mode differs from its authenticated source.");
   let actorAddress = wallet.changeAddress, nftInput: UTxO.UTxO | undefined;
-  if (cancelling) {
+  if(closeAction==="emergency-close"){
+    const authorized=[wallet.changeAddress,...(wallet.addresses??[])].find(a=>paymentKeyHashHex(a)===decoded.direct?.close?.emergencyKey);
+    if(!authorized)throw new Error("This wallet does not control the configured CNFT emergency key.");actorAddress=authorized;
+  }else if (cancelling&&!closeAction) {
     const ownerAddress = [wallet.changeAddress,...(wallet.addresses ?? [])].find(a => paymentKeyHashHex(a) === decoded.owner);
     if (!ownerAddress) throw new Error("This wallet does not control the original CNFT owner."); actorAddress = ownerAddress;
-  } else if (action === "accept-offer") {
+  } else if (action === "accept-offer" && selectedReceives === undefined) {
     if (spec.action !== "accept-offer" || spec.assetUnit && spec.assetUnit !== decoded.unit) throw new Error("CNFT offer target changed.");
     nftInput = input.available.find(u => ordinary(u,wallet) && Assets.getByUnit(u.assets,decoded.unit) === 1n);
     if (!nftInput) throw new Error("The selected CNFT offer NFT is not an ordinary connected-wallet input."); actorAddress = Address.toBech32(nftInput.address);
@@ -76,8 +92,11 @@ export async function buildCnftOperation(input: { client: ChainClient; network: 
     const counter = await sourceAt(client,{txHash:TransactionHash.toHex(singleton.transactionId),index:Number(singleton.index)},"cnft-v3-exchanger",input.network);
     if (id(counter.utxo) === id(original.utxo) || !sameAssets(singleton.assets,counter.utxo.assets) || Address.toBech32(singleton.address) !== counter.source.sourceAddress || Assets.getByUnit(counter.utxo.assets,CNFT_EXCHANGER_CONFIG.counterUnit) !== 1n) throw new Error("CNFT Exchanger counter singleton changed during resolution."); sources.push(counter);
   }
-  const protocol = await client.getProtocolParameters(), settlement = planCnftSettlement({source:original.source,actorAddress,action,protocol,selectedUnit:decoded.unit,validFromMs:from,validToMs:until,receipt,counter:sources[1]?.source});
+  const protocol = await client.getProtocolParameters(), settlement = planCnftSettlement({source:original.source,actorAddress,action,cnftAction:closeAction,protocol,selectedUnit:decoded.unit,selectedReceives,validFromMs:from,validToMs:until,receipt,counter:sources[1]?.source});
+  if(!cancelling){const policies=approvedFeeAuthorizationKeys(input.network).map(legacyFeePolicy),assets=[...settlement.cnft.sourceTransfers.filter(p=>p.key===settlement.cnft.actor&&p.label.includes("delivered to taker")).flatMap(p=>p.value.assets),...decoded.direct?.payouts.flatMap(p=>p.value.assets)??[]];if(assets.some(a=>policies.some(p=>a.unit.startsWith(p))))throw new Error("CNFT cannot trade or price an order in fee authorization receipt assets.");}
   assertPreparedCnftTerms(order,settlement);
+  assertCnftValueReview(order,original.source,settlement.cnft,actorAddress);
+  if(closeAction){const key=(rows:TxIntent["payouts"])=>JSON.stringify(rows.map(p=>[p.address,p.label??"",p.side??"",p.lovelace,[...(p.assets??[])].sort((a,b)=>a.unit.localeCompare(b.unit))]));if(key(input.intent.payouts)!==key(cnftPresentation(settlement,original.source,action,wallet.changeAddress)))throw new Error("CNFT configured close confirmation changed.");}
   const outputs = [...settlement.outputs,...(settlement.nftOutput ? [settlement.nftOutput] : [])];
   if (action === "buy" && wallet.expectedServiceLovelace! > 0n) outputs.push({address:serviceAddressForNetwork(input.network),assets:Assets.fromLovelace(wallet.expectedServiceLovelace!),label:"Aggro service fee",hashDatum:{hash:DatumHash.toHex(Data.toDatumHash(serviceTag())),cbor:Data.toCBORHex(serviceTag()),data:serviceTag()}});
   // The service marker is an output tag; only protocol outputs need witnesses.
@@ -154,3 +173,5 @@ export async function assertFinalCnftOperation(client: ChainClient, tx: Transact
   for (const ref of tx.body.inputs) add(live.find(u => id(u) === id(ref))!.assets,1n); for (const [unit,q] of actualMint) balance.set(unit,(balance.get(unit) ?? 0n)+q); for (const out of tx.body.outputs) add(out.assets,-1n); balance.set("lovelace",(balance.get("lovelace") ?? 0n)-tx.body.fee);
   if ([...balance.values()].some(q => q !== 0n)) throw new Error("CNFT final body does not conserve complete input/output Value.");
 }
+
+export { sourceAt as resolveCnftSource };

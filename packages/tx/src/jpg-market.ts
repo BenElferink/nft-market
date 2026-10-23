@@ -20,7 +20,7 @@ const body = (value: Data.Data | undefined, index: bigint, length: number) => va
 const hex = (value: Data.Data | undefined, length?: number) => value instanceof Uint8Array && (length === undefined || value.length === length) ? bytesToHex(value) : null;
 const amount = (value: Data.Data | undefined, allowZero = false) => typeof value === "bigint" && value >= (allowZero ? 0n : 1n) && value <= maximum ? value : null;
 
-/** Plutus Address, preserving key/script staking credentials. Pointer addresses are not supported by the current SDK. */
+/** Exact Plutus payment address, including bounded ledger stake pointers. */
 export function addressFromPlutus(data: Data.Data, network: NetworkId): string | null {
   const fields = body(data, 0n, 2);
   if (!fields) return null;
@@ -32,23 +32,32 @@ export function addressFromPlutus(data: Data.Data, network: NetworkId): string |
   const payment = credential(fields[0]!);
   if (!payment) return null;
   let staking: KeyHash.KeyHash | ScriptHash.ScriptHash | undefined;
+  let pointer: Address.StakePointer | undefined;
   if (!body(fields[1], 1n, 0)) {
     const some = body(fields[1], 0n, 1), inline = some ? body(some[0], 0n, 1) : null;
-    const parsed = inline ? credential(inline[0]!) : null;
-    if (!parsed) return null;
-    staking = parsed;
+    const pointed = some ? body(some[0], 1n, 3) : null;
+    if (pointed) {
+      const [slot, txIndex, certIndex] = pointed;
+      if (typeof slot !== "bigint" || slot < 0n || slot > 0xffffffffn || typeof txIndex !== "bigint" || txIndex < 0n || txIndex > 0xffffn || typeof certIndex !== "bigint" || certIndex < 0n || certIndex > 0xffffn) return null;
+      pointer = { slot: Number(slot), txIndex: Number(txIndex), certIndex: Number(certIndex) };
+    } else {
+      const parsed = inline ? credential(inline[0]!) : null;
+      if (!parsed) return null;
+      staking = parsed;
+    }
   }
-  return Address.toBech32(new Address.Address({ networkId: network === "mainnet" ? 1 : 0, paymentCredential: payment, stakingCredential: staking }));
+  return Address.toBech32(new Address.Address({ networkId: network === "mainnet" ? 1 : 0, paymentCredential: payment, stakingCredential: staking, pointer }));
 }
 
 export function plutusAddress(address: string): Data.Constr {
   const parsed = Address.fromBech32(address);
   const credential = (raw: KeyHash.KeyHash | ScriptHash.ScriptHash) => constr(raw._tag === "KeyHash" ? 0 : 1, [raw.hash]);
-  return constr(0, [credential(parsed.paymentCredential), parsed.stakingCredential ? constr(0, [constr(0, [credential(parsed.stakingCredential)])]) : constr(1, [])]);
+  const stake = parsed.pointer ? constr(0, [constr(1, [BigInt(parsed.pointer.slot), BigInt(parsed.pointer.txIndex), BigInt(parsed.pointer.certIndex)])]) : parsed.stakingCredential ? constr(0, [constr(0, [credential(parsed.stakingCredential)])]) : constr(1, []);
+  return constr(0, [credential(parsed.paymentCredential), stake]);
 }
 
 /** ExpectedValue is a policy -> (wildcard count, exact-token map) tuple, not a Value. */
-export function parseJpgExpectedValue(data: Data.Data): JpgExpectedValue | null {
+export function parseJpgExpectedValue(data: Data.Data, maximumQuantity = maximum): JpgExpectedValue | null {
   if (!(data instanceof Map) || data.size === 0 || data.size > 64) return null;
   const tokens = new Map<string, bigint>(), wildcards = new Map<string, bigint>(), policies = new Set<string>();
   let lovelace = 0n;
@@ -57,12 +66,12 @@ export function parseJpgExpectedValue(data: Data.Data): JpgExpectedValue | null 
     const tuple = body(expected, 0n, 2);
     if (policy === null || (policy.length !== 0 && policy.length !== 56) || policies.has(policy) || !tuple || !(tuple[1] instanceof Map) || tuple[1].size > 64) return null;
     policies.add(policy);
-    const wildcard = amount(tuple[0], true);
+    const wildcard = typeof tuple[0] === "bigint" && tuple[0] >= 0n && tuple[0] <= maximumQuantity ? tuple[0] : null;
     if (wildcard === null || (policy === "" && wildcard !== 0n)) return null;
     if (wildcard > 0n) wildcards.set(policy, wildcard);
     const names = new Set<string>();
     for (const [nameData, quantityData] of tuple[1]) {
-      const name = hex(nameData), quantity = amount(quantityData);
+      const name = hex(nameData), quantity = typeof quantityData === "bigint" && quantityData > 0n && quantityData <= maximumQuantity ? quantityData : null;
       if (name === null || name.length > 64 || names.has(name) || quantity === null || (policy === "" && name !== "")) return null;
       names.add(name);
       if (policy === "") lovelace = quantity; else tokens.set(policy + name, quantity);

@@ -1,4 +1,4 @@
-import { Data } from "@evolution-sdk/evolution";
+import { Address, Data, KeyHash } from "@evolution-sdk/evolution";
 import { describe, expect, it } from "vitest";
 import { parseJabRecoveryDatum } from "./jab-recovery.ts";
 import { jabAddressData, jabAddressFromBech32 } from "./jab-market.ts";
@@ -48,9 +48,9 @@ describe("JOB V2 typed cancellation datum independent of sale economics", () => 
     const typed = parseJabRecoveryDatum(c(0n, f), "jab-offer", "mainnet");
     expect(typed?.owner).toBe(key); expect(typed?.target).toBeUndefined();
   });
-  it("pins pointer-owner refunds to the same authenticated payment key enterprise address", () => {
+  it("preserves valid pointer-owner refunds with the same authenticated payment authority", () => {
     const f = [...datum().fields]; f[0] = c(0n, [c(0n, [hexToBytes(key)]), c(0n, [c(1n, [1n, 2n, 3n])])]);
-    expect(parseJabRecoveryDatum(c(0n, f), "jab-instant-buy", "mainnet")).toEqual({ owner: key, address: addressFromPaymentStake(key, null, "mainnet") });
+    expect(parseJabRecoveryDatum(c(0n, f), "jab-instant-buy", "mainnet")).toEqual({ owner: key, address: Address.toBech32(new Address.Address({networkId:1,paymentCredential:KeyHash.fromHex(key),pointer:{slot:1,txIndex:2,certIndex:3}})) });
   });
   it("rejects script-owned cancellation and malformed owner credentials", () => {
     for (const owner of [c(0n, [c(1n, [hexToBytes(key)]), c(1n, [])]), c(0n, [c(0n, [new Uint8Array(27)]), c(1n, [])]), 0n]) {
@@ -62,8 +62,15 @@ describe("JOB V2 typed cancellation datum independent of sale economics", () => 
     for (const vector of vectors.vectors) {
       const parsed = parseJabRecoveryDatum(decodeDatumCbor(vector.datumCBOR), vector.profile, "mainnet");
       if (vector.name.startsWith("cancel-malformed-") || vector.name === "cancel-script-owner") expect(parsed, `${vector.profile}:${vector.name}`).toBeNull();
-      else if (vector.name === "cancel-owner-pointer-stake") { expect(parsed?.owner).toBe(key); expect(parsed?.address).toBe(addressFromPaymentStake(key, null, "mainnet")); }
+      else if (vector.name === "cancel-owner-pointer-stake") { expect(parsed?.owner).toBe(key); expect(Address.fromBech32(parsed!.address).paymentCredential).toEqual(KeyHash.fromHex(key)); expect(Address.fromBech32(parsed!.address).pointer).toBeDefined(); }
       else expect(parsed, `${vector.profile}:${vector.name}`).not.toBeNull();
     }
   });
+});
+
+it.each(["jab-instant-buy","jab-offer"] as const)("uses the authenticated payment key for typed out-of-range %s pointers",profile=>{
+ for(const point of [[0x100000000n,0n,0n],[0n,0x10000n,0n],[0n,0n,0x10000n],[-1n,0n,0n]]){
+  const f=[...datum(profile==="jab-offer").fields];f[0]=c(0n,[c(0n,[hexToBytes(key)]),c(0n,[c(1n,point)])]);
+  expect(parseJabRecoveryDatum(c(0n,f),profile,"mainnet")).toMatchObject({owner:key,address:addressFromPaymentStake(key,null,"mainnet")});
+ }
 });

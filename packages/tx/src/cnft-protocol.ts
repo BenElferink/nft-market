@@ -1,10 +1,13 @@
-import { Address, CBOR, Data, DatumHash, KeyHash, ScriptHash } from "@evolution-sdk/evolution";
+import { Address, CBOR, Data, KeyHash, ScriptHash } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { authenticateDatum } from "./datum-witness.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
 import { CNFT_MINT_PROGRAMS } from "./cnft-programs.ts";
 import type { NetworkId } from "./network.ts";
+import { MARKET_AGGREGATE_MAX,splitMarketOrderPayment } from "./market-order-manifest.ts";
+import {approvedFeeAuthorizationKeys} from "./approved-release.ts";
+import {legacyFeePolicy} from "./legacy-fee-policy.ts";
 import type { LegacyAsset } from "./legacy-market.ts";
 
 export const CNFT_HASHES = {
@@ -57,15 +60,16 @@ const number = (v: Data.Data | undefined) => typeof v === "bigint" && v >= 0n &&
 const constr = (index: bigint, values: Data.Data[] = []) => new Data.Constr({ index, fields: values });
 const blank = (): CnftValue => ({ lovelace: 0n, assets: [] });
 function amounts(v: CnftValue): Map<string, bigint> { return new Map([["", v.lovelace], ...v.assets.map(a => [a.unit, BigInt(a.quantity)] as [string, bigint])]); }
-function value(m: Map<string, bigint>): CnftValue {
-  for (const [unit, q] of m) if (q < 0n || q > maximum || (unit !== "" && !/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(unit))) throw new Error("CNFT Value is negative, malformed or overflowing.");
+function value(m: Map<string, bigint>,limit=maximum): CnftValue {
+  for (const [unit, q] of m) if (q < 0n || q > (unit === ""?maximum:limit) || (unit !== "" && !/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(unit))) throw new Error("CNFT Value is negative, malformed or overflowing.");
   return { lovelace: m.get("") ?? 0n, assets: [...m].filter(([u, q]) => u !== "" && q > 0n).sort(([a], [b]) => a.localeCompare(b)).map(([unit, q]) => ({ unit, quantity: q.toString() })) };
 }
 function plus(a: CnftValue, b: CnftValue): CnftValue { const m = amounts(a); for (const [u, q] of amounts(b)) m.set(u, (m.get(u) ?? 0n) + q); return value(m); }
 function minus(a: CnftValue, b: CnftValue): CnftValue { const m = amounts(a); for (const [u, q] of amounts(b)) m.set(u, (m.get(u) ?? 0n) - q); return value(m); }
 function positive(v: CnftValue): boolean { return v.lovelace > 0n || v.assets.length > 0; }
 function oneAsset(unit: string, quantity: bigint): CnftValue { return value(new Map([[unit, quantity]])); }
-function sum(values: CnftValue[]): CnftValue { return values.reduce(plus, blank()); }
+function aggregatePlus(a:CnftValue,b:CnftValue):CnftValue{const m=amounts(a);for(const[u,q]of amounts(b))m.set(u,(m.get(u)??0n)+q);if(m.size>257)throw new Error("CNFT aggregate exceeds its asset bound.");return value(m,MARKET_AGGREGATE_MAX);}
+function sum(values: CnftValue[]): CnftValue { return values.reduce(aggregatePlus, blank()); }
 function sourceValue(source: CnftSource): CnftValue {
   if (source.inputLovelace <= 0n || source.inputLovelace > maximum || source.inputAssets.length > 64) throw new Error("CNFT requires a bounded positive source Value.");
   const seen = new Set<string>();
@@ -119,10 +123,10 @@ export function parseCnftEscrowDatum(v: Data.Data): CnftEscrowDatum | null {
   return f && owner && unlockingValidator && witnessPolicy ? { owner, data: f[1]!, unlockingValidator, witnessPolicy } : null;
 }
 export function parseCnftExchangerDatum(v: Data.Data): CnftExchangerDatum | null {
-  let f = fields(v, 0n, 1), p = f ? fields(f[0], 0n, 1) : null, owner = p ? key(p[0]) : null;
+  let f = fields(v, 0n, 1), p = f ? fields(f[0], 0n, 1) : null; const owner = p ? key(p[0]) : null;
   if (owner) return { kind: "escrow", owner };
   f = fields(v, 1n, 1); p = f ? fields(f[0], 0n, 3) : null;
-  const count = p ? number(p[0]) : null, policy = p ? key(p[1]) : null, token = p ? name(p[2]) : null;
+  const count = p && typeof p[0] === "bigint" ? p[0] : null, policy = p ? key(p[1]) : null, token = p ? name(p[2]) : null;
   return count !== null && policy && token !== null ? { kind: "counter", count, activityPolicy: policy, activityName: token } : null;
 }
 function authenticated(source: CnftSource, profile: CnftProfile): Data.Data {
@@ -139,8 +143,8 @@ function mint(policy: string, token: string, quantity: bigint): CnftMint {
 function hashedOutput(raw: Data.Data, v: CnftValue, label: string): CnftOutput { return { address: scriptAddressFromHash(ScriptHash.fromHex(CNFT_HASHES["cnft-v3-exchanger"]), "mainnet"), value: v, datumCbor: Data.toCBORHex(raw, CBOR.CANONICAL_OPTIONS), datumHash: bytesToHex(blake2b(hexToBytes(Data.toCBORHex(raw, CBOR.CANONICAL_OPTIONS)), { dkLen: 32 })), label }; }
 function finish(plan: Omit<CnftPlan, "outputs" | "externalFunding">, payouts: CnftPayout[], extra: CnftOutput[] = [], prefix: CnftOutput[] = []): CnftPlan {
   const merged = new Map<string, CnftValue>();
-  for (const p of payouts) merged.set(p.key, plus(merged.get(p.key) ?? blank(), p.value));
-  const outputs: CnftOutput[] = [...merged].filter(([, v]) => positive(v)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => ({ address: addressFromPaymentStake(k, null, "mainnet"), value: v, label: k === plan.owner ? "Owner payout" : k === plan.actor ? "Actor payout" : "Protocol payout" }));
+  for (const p of payouts) merged.set(p.key, aggregatePlus(merged.get(p.key) ?? blank(), p.value));
+  const outputs: CnftOutput[] = [...merged].filter(([, v]) => positive(v)).sort(([a], [b]) => a.localeCompare(b)).flatMap(([k, v]) => splitMarketOrderPayment({payoutIndex:0,address:addressFromPaymentStake(k,null,"mainnet"),value:{lovelace:v.lovelace.toString(),assets:v.assets}}).map(p=>({address:p.address,value:{lovelace:BigInt(p.value.lovelace),assets:p.value.assets??[]},label:k===plan.owner?"Owner payout":k===plan.actor?"Actor payout":"Protocol payout"})));
   outputs.unshift(...prefix); outputs.push(...extra);
   const owed = amounts(sum(outputs.map(o => o.value))), available = amounts(plan.sourceValue);
   for (const m of plan.mint) available.set(m.policy + m.name, (available.get(m.policy + m.name) ?? 0n) + m.quantity);
@@ -148,13 +152,19 @@ function finish(plan: Omit<CnftPlan, "outputs" | "externalFunding">, payouts: Cn
   for (const [u, q] of owed) { const difference = q - (available.get(u) ?? 0n); if (difference > 0n) funding.set(u, difference); }
   // Every source unit must have an explicit destination or authenticated burn.
   for (const [u, q] of available) if ((owed.get(u) ?? 0n) < q) throw new Error("CNFT plan leaves source Value without a destination.");
-  return { ...plan, outputs, externalFunding: value(funding) };
+  return { ...plan, outputs, externalFunding: value(funding,MARKET_AGGREGATE_MAX) };
 }
 function base(profile: CnftProfile, action: string, owner: string, signer: string, source: CnftValue): Omit<CnftPlan, "outputs" | "externalFunding"> {
   return { profile, action, owner, actor: signer, sourceValue: source, sourceTransfers: [], redeemer: constr(0n), mint: [], requiredSigner: signer, exactPayoutCount: 0, validFromMs: null, validToMs: null, forbiddenOutputPolicies: [], requiresOwnerInput: false, requiresSingleSigner: true, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true, migration: "two-step" };
 }
 function requireNFT(unit: string, q: bigint): void { if (!/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(unit) || q !== 1n || ["000643b0", "0014df10", "001bc280"].some(prefix => unit.slice(56).startsWith(prefix))) throw new Error("CNFT requires one explicit NFT identifier."); }
-export type CnftDirectSpendInput = { source: CnftSource; actorAddress: string; action: "buy" | "accept" | "cancel" | "close" | "emergency-close"; selectedUnit?: string; validFromMs?: bigint; validToMs?: bigint; exchangerLovelace?: bigint };
+export type CnftDirectSpendInput = { source: CnftSource; actorAddress: string; action: "buy" | "accept" | "cancel" | "close" | "emergency-close"; selectedUnit?: string; selectedReceives?: readonly LegacyAsset[]; validFromMs?: bigint; validToMs?: bigint; exchangerLovelace?: bigint };
+function selectedReceives(source:CnftValue,unit:string,selected:readonly LegacyAsset[]|undefined):CnftValue {
+  if(selected===undefined){requireNFT(unit,amounts(source).get(unit)??0n);return oneAsset(unit,1n);}
+  if(selected.length>64)throw new Error("CNFT explicit receives require one bounded raw asset selection.");
+  const m=new Map<string,bigint>();for(const a of selected){if(!/^[1-9][0-9]*$/.test(a.quantity)||m.has(a.unit))throw new Error("CNFT receives are malformed or duplicate.");m.set(a.unit,BigInt(a.quantity));}
+  const v=value(m);minus(source,v);return v;
+}
 /** Exact DirectSale settlement. Source residuals remain explicit; wallet funding
  * may only supplement the returned outputs and the network fee. */
 export function planCnftDirectSpend(input: CnftDirectSpendInput): CnftPlan {
@@ -175,19 +185,20 @@ export function planCnftDirectSpend(input: CnftDirectSpendInput): CnftPlan {
   const boostUnit = d.boostPolicy + d.boostName, boostQuantity = amounts(source).get(boostUnit) ?? 0n, boost = oneAsset(boostUnit, boostQuantity);
   const remainder = minus(source, boost); let delivery: CnftValue, ownerResidual: CnftValue;
   if (input.action === "buy") {
-    requireNFT(selected, amounts(remainder).get(selected) ?? 0n); if ((amounts(requested).get(selected) ?? 0n) !== 0n || !d.payouts.some(p => p.key === d.owner && positive(p.value))) throw new Error("CNFT ask does not contain a distinct positive owner consideration.");
-    delivery = oneAsset(selected, 1n); ownerResidual = minus(remainder, delivery);
+    delivery=selectedReceives(remainder,selected,input.selectedReceives); if(!positive(delivery))throw new Error("CNFT buy requires an explicit nonempty source asset selection."); if (input.selectedReceives===undefined&&(amounts(requested).get(selected) ?? 0n) !== 0n || !d.payouts.some(p => p.key === d.owner && positive(p.value))) throw new Error("CNFT ask does not contain a distinct positive owner consideration.");
+    ownerResidual = minus(remainder, delivery);
   } else {
-    requireNFT(selected, amounts(requested).get(selected) ?? 0n);
-    if (amounts(source).has(selected) || !d.payouts.some(p => p.key === d.owner && (amounts(p.value).get(selected) ?? 0n) === 1n)) throw new Error("CNFT existing offer must request its explicit NFT for the maker.");
+    if(input.selectedReceives===undefined){requireNFT(selected, amounts(requested).get(selected) ?? 0n);
+    if (amounts(source).has(selected) || !d.payouts.some(p => p.key === d.owner && (amounts(p.value).get(selected) ?? 0n) === 1n)) throw new Error("CNFT existing offer must request its explicit NFT for the maker.");}
     delivery = minus(remainder, { lovelace: requested.lovelace, assets: [] }); ownerResidual = blank();
     if (!positive(delivery)) throw new Error("CNFT existing offer has no positive taker proceeds.");
+    if(input.selectedReceives!==undefined){const selected=selectedReceives(remainder,"",input.selectedReceives);selected.lovelace=delivery.lovelace;ownerResidual=minus(delivery,selected);delivery=selected;}
   }
   const unlocker: CnftPayout[] = [{ key: signer, value: delivery }];
   if (positive(ownerResidual)) unlocker.push({ key: d.owner, value: ownerResidual });
   if (positive(boost)) unlocker.push({ key: d.boostKey, value: boost });
   minus(source, sum(unlocker.map(p => p.value)));
-  plan.sourceTransfers = unlocker.map(p => ({ ...p, label: p.key === signer ? "Source consideration delivered to taker" : p.key === d.owner ? "Source residual returned to maker" : "Source boost forwarded" }));
+  plan.sourceTransfers = unlocker.map((p,index) => ({ ...p, label: index===0 ? "Source consideration delivered to taker" : positive(boost)&&index===unlocker.length-1 ? "Source boost forwarded" : "Source residual returned to maker" }));
   if (input.action === "accept") plan.sourceTransfers.push(...d.payouts.filter(p => p.value.lovelace > 0n).map(p => ({ key: p.key, value: { lovelace: p.value.lovelace, assets: [] }, label: "Source ADA used for fixed offer payout" })));
   plan.redeemer = constr(1n, [unlocker.map(p => constr(0n, [hexToBytes(p.key), cnftValueData(p.value)]))]);
   const amount = requested.lovelace / 20_000_000n > 0n ? requested.lovelace / 20_000_000n : 1n;
@@ -227,11 +238,10 @@ export function planCnftExchange(input: CnftExchangeInput): CnftPlan {
     const v = sourceValue(source), q = amounts(v).get(activityUnit) ?? 0n;
     if (q <= 0n || (amounts(v).get(CNFT_EXCHANGER_CONFIG.counterUnit) ?? 0n) !== 0n) throw new Error("CNFT exchange escrow has no Activity or contains a counter NFT.");
     burn += q; rewards += q * rate; if (burn > maximum || rewards > maximum) throw new Error("CNFT exchange amount overflow.");
-    const refund = minus(v, oneAsset(activityUnit, q)), payout = plus(refund, oneAsset(CNFT_EXCHANGER_CONFIG.rewardUnit, q * rate));
-    payouts.push({ key: ed.owner, value: payout }); plan.sourceTransfers.push({ key: ed.owner, value: payout, label: "Activity residual and counter rewards delivered to owner" }); plan.sourceValue = plus(plan.sourceValue, v);
+    const refund = minus(v, oneAsset(activityUnit, q)), payout = aggregatePlus(refund, oneAsset(CNFT_EXCHANGER_CONFIG.rewardUnit, q * rate));
+    payouts.push({ key: ed.owner, value: payout }); plan.sourceTransfers.push({ key: ed.owner, value: payout, label: "Activity residual and counter rewards delivered to owner" }); plan.sourceValue = aggregatePlus(plan.sourceValue, v);
   }
   const continued = minus(counter, oneAsset(CNFT_EXCHANGER_CONFIG.rewardUnit, rewards));
-  if (d.count + burn > maximum) throw new Error("CNFT counter overflows.");
   plan.sourceTransfers.push({ key: CNFT_HASHES["cnft-v3-exchanger"], value: continued, label: "Counter residual retained at Exchanger" });
   const continuedDatum = constr(1n, [constr(0n, [d.count + burn, hexToBytes(d.activityPolicy), hexToBytes(d.activityName)])]);
   plan.mint = [mint(d.activityPolicy, d.activityName, -burn)]; plan.requiresSingleScriptInput = false;
@@ -254,7 +264,7 @@ export function parseCnftLegacyDatum(raw: Data.Data, profile: "cnft-v1" | "cnft-
 }
 /** Legacy buys require exact ordered ADA outputs. The fixed prefix must never
  * be merged, topped up, reordered, assigned a datum, or given native assets. */
-export function planCnftLegacySpend(input: { source: CnftSource; actorAddress: string; action: "buy" | "cancel"; selectedUnit?: string }): CnftPlan {
+export function planCnftLegacySpend(input: { source: CnftSource; actorAddress: string; action: "buy" | "cancel"; selectedUnit?: string;selectedReceives?:readonly LegacyAsset[] }): CnftPlan {
   const profile = input.source.profile; if (profile !== "cnft-v1" && profile !== "cnft-v2") throw new Error("Unsupported CNFT legacy profile.");
   const d = parseCnftLegacyDatum(authenticated(input.source, profile), profile); if (!d) throw new Error("Unsupported CNFT legacy datum.");
   const signer = actor(input.actorAddress), source = sourceValue(input.source), plan = base(profile, input.action, d.owner, signer, source);
@@ -263,7 +273,8 @@ export function planCnftLegacySpend(input: { source: CnftSource; actorAddress: s
     plan.requiresOwnerInput = true; plan.sourceTransfers = [{ key: d.owner, value: source, label: "Full source refund" }]; return finish(plan, plan.sourceTransfers);
   }
   if (signer === d.owner) throw new Error("CNFT buy requires distinct maker and taker.");
-  const unit = input.selectedUnit ?? ""; requireNFT(unit, amounts(source).get(unit) ?? 0n);
+  const delivery=selectedReceives(source,input.selectedUnit??"",input.selectedReceives);
+  if(!positive(delivery))throw new Error("CNFT legacy buy requires an explicit nonempty source asset selection.");
   const fee = d.price / 40n > 1_000_000n ? d.price / 40n : 1_000_000n;
   const royaltyProduct = (d.price - fee) * d.royaltyPerMille / 1000n;
   const royalty = d.royaltyPerMille === 0n || royaltyProduct === 0n ? 0n : royaltyProduct > 1_000_000n ? royaltyProduct : 1_000_000n;
@@ -277,7 +288,7 @@ export function planCnftLegacySpend(input: { source: CnftSource; actorAddress: s
   // computed amount is zero. Such a zero-ADA output cannot pass ledger minima.
   if (d.royaltyPerMille > 0n) { if (royalty === 0n) throw new Error("CNFT royalty output cannot meet ledger minimum ADA."); prefix.push({ address: addressFromPaymentStake(d.royaltyKey, null, "mainnet"), value: { lovelace: royalty, assets: [] }, label: "Exact collection royalties" }); }
   plan.exactPayoutCount = prefix.length; plan.redeemer = constr(1n);
-  const delivery = oneAsset(unit, 1n), residual = minus(source, delivery);
+  const residual = minus(source, delivery);
   plan.sourceTransfers = [{ key: signer, value: delivery, label: "Source NFT delivered to taker" }, { key: d.owner, value: residual, label: "Full source residual returned to maker" }];
   const laterResidual = d.refundInputAda ? { ...residual, lovelace: 0n } : residual;
   return finish(plan, [{ key: signer, value: delivery }, { key: d.owner, value: laterResidual }], [], prefix);
@@ -289,18 +300,28 @@ function singleNFT(v: CnftValue, excluded = ""): string {
   if (candidates.length !== 1) throw new Error("CNFT requires one unambiguous NFT target."); return candidates[0]!.unit;
 }
 function representative(v: CnftValue, excluded = ""): string { const assets = v.assets.filter(a => a.unit !== excluded).sort((a,b) => a.unit.localeCompare(b.unit)); const nft = assets.find(a => a.quantity === "1" && !["000643b0", "0014df10", "001bc280"].some(prefix => a.unit.slice(56).startsWith(prefix))); const unit = nft?.unit ?? assets[0]?.unit; if (!unit) throw new Error("CNFT source has no authenticated asset identifier for recovery presentation."); return unit; }
-export function decodeCnftOrder(source: CnftSource): CnftOrder {
+function decodeCnftOrderUnfiltered(source: CnftSource): CnftOrder {
   const raw = authenticated(source, source.profile), v = sourceValue(source), profile = source.profile;
-  if (profile === "cnft-v1" || profile === "cnft-v2") { const d = parseCnftLegacyDatum(raw, profile); if (!d) throw new Error("Unsupported CNFT legacy datum."); let unit: string; try { unit = singleNFT(v); } catch { return { profile, owner:d.owner, kind:"ask", unit:representative(v), price:0n, recoveryOnly:true, legacy:d }; } return { profile, owner: d.owner, kind: "ask", unit, price: d.price, legacy: d }; }
+  if (profile === "cnft-v1" || profile === "cnft-v2") { const d = parseCnftLegacyDatum(raw, profile); if (!d) throw new Error("Unsupported CNFT legacy datum."); const unit=representative(v); return { profile, owner: d.owner, kind: "ask", unit, price: d.price, legacy: d }; }
   if (profile === "cnft-v3-direct") {
-    const d = parseCnftDirectDatum(raw); if (!d) throw new Error("Unsupported CNFT DirectSale datum."); const requested = sum(d.payouts.map(p => p.value)); let offered = "";
+    const d = parseCnftDirectDatum(raw); if (!d) throw new Error("Unsupported CNFT DirectSale datum."); let requested:CnftValue;try{requested=sum(d.payouts.map(p=>p.value));}catch{return{profile,owner:d.owner,kind:"ask",unit:representative(v,d.boostPolicy+d.boostName),price:0n,recoveryOnly:true,direct:d};} let offered = "";
     try { offered = singleNFT(v, d.boostPolicy + d.boostName); } catch { /* An ADA-funded offer requests its NFT in the datum. */ }
     const compatible = d.activityPolicy === CNFT_ACTIVITY_POLICY && d.activityName === CNFT_ACTIVITY_NAME;
-    if (offered) { const recoveryOnly = !positive(requested) || requested.assets.some(a => a.unit === offered) || !compatible; return { profile, owner: d.owner, kind: "ask", unit: offered, price: recoveryOnly ? 0n : requested.lovelace, ...(requested.assets.length ? {priceAssets:requested.assets} : {}), ...(recoveryOnly ? {recoveryOnly:true} : {}), direct: d }; }
-    if (v.assets.some(a => a.unit !== d.boostPolicy + d.boostName && a.quantity === "1" && !["000643b0", "0014df10", "001bc280"].some(prefix => a.unit.slice(56).startsWith(prefix)))) return {profile,owner:d.owner,kind:"ask",unit:representative(v,d.boostPolicy+d.boostName),price:0n,recoveryOnly:true,direct:d};
-    let unit: string; try { unit = singleNFT(requested); } catch { return {profile,owner:d.owner,kind:"asset",unit:representative(requested),price:0n,recoveryOnly:true,direct:d}; } if (v.assets.some(a => a.unit === unit) || !d.payouts.some(p => p.key === d.owner && p.value.assets.some(a => a.unit === unit && a.quantity === "1"))) throw new Error("CNFT offer NFT recipient differs from maker.");
-    const price = v.lovelace - requested.lovelace; const priceAssets = v.assets.filter(a => a.unit !== d.boostPolicy+d.boostName), recoveryOnly = price < 0n || price === 0n && priceAssets.length === 0 || !compatible || requested.assets.some(a => a.unit !== unit); return { profile, owner: d.owner, kind: "asset", unit, price:recoveryOnly ? 0n : price, ...(priceAssets.length ? {priceAssets} : {}), ...(recoveryOnly ? {recoveryOnly:true} : {}), direct: d };
+    if (offered) { const recoveryOnly = !positive(requested) || !compatible; return { profile, owner: d.owner, kind: "ask", unit: offered, price: recoveryOnly ? 0n : requested.lovelace, ...(requested.assets.length ? {priceAssets:requested.assets} : {}), ...(recoveryOnly ? {recoveryOnly:true} : {}), direct: d }; }
+    if (v.assets.some(a => a.unit !== d.boostPolicy + d.boostName && (a.quantity === "1" && !["000643b0", "0014df10", "001bc280"].some(prefix => a.unit.slice(56).startsWith(prefix)) || requested.assets.length===0&&requested.lovelace>0n))) return {profile,owner:d.owner,kind:"ask",unit:representative(v,d.boostPolicy+d.boostName),price:compatible?requested.lovelace:0n,...(requested.assets.length?{priceAssets:requested.assets}:{}),...(!compatible?{recoveryOnly:true}:{}),direct:d};
+    let unit: string; try { unit = representative(requested); } catch { return {profile,owner:d.owner,kind:"asset",unit:representative(requested),price:0n,recoveryOnly:true,direct:d}; } if(v.assets.some(a=>a.unit===unit))return{profile,owner:d.owner,kind:"ask",unit:representative(v,d.boostPolicy+d.boostName),price:compatible?requested.lovelace:0n,...(requested.assets.length?{priceAssets:requested.assets}:{}),...(!compatible?{recoveryOnly:true}:{}),direct:d}; if(!d.payouts.some(p=>p.key===d.owner&&p.value.assets.some(a=>a.unit===unit&&BigInt(a.quantity)>0n)))throw new Error("CNFT offer representative requested recipient differs from maker.");
+    const price = v.lovelace - requested.lovelace; const priceAssets = v.assets.filter(a => a.unit !== d.boostPolicy+d.boostName), recoveryOnly = price < 0n || price === 0n && priceAssets.length === 0 || !compatible; return { profile, owner: d.owner, kind: "asset", unit, price:recoveryOnly ? 0n : price, ...(priceAssets.length ? {priceAssets} : {}), ...(recoveryOnly ? {recoveryOnly:true} : {}), direct: d };
   }
   if (profile === "cnft-v3-escrow") { const d = parseCnftEscrowDatum(raw), f = d ? fields(d.data, 0n, 4) : null, price = f ? number(f[0]) : null, wanted = f ? parseCnftValue(f[1]) : null; if (!d || !f || price === null || price <= 0n || !wanted) throw new Error("CNFT Escrow is not an existing auction bid."); let unit: string; try { unit = singleNFT(wanted); } catch { return {profile,owner:d.owner,kind:"asset",unit:representative(wanted),price:0n,recoveryOnly:true,escrow:d}; } return { profile, owner: d.owner, kind: "asset", unit, price, escrow: d }; }
   const d = parseCnftExchangerDatum(raw); if (d?.kind !== "escrow") throw new Error("CNFT Exchanger counter requires its operator configuration action."); return { profile, owner: d.owner, kind: "asset", unit: CNFT_EXCHANGER_CONFIG.rewardUnit, price: v.lovelace, exchanger: d };
+}
+
+export function cnftReceiptUnit(unit:string):boolean{return approvedFeeAuthorizationKeys("mainnet").some(key=>unit.startsWith(legacyFeePolicy(key)));}
+export function decodeCnftOrder(source:CnftSource):CnftOrder{
+ const o=decodeCnftOrderUnfiltered(source);
+ if(o.legacy){const d=o.legacy,fee=d.price/40n<1000000n?1000000n:d.price/40n,calculated=(d.price-fee)*d.royaltyPerMille/1000n,royalty=calculated>0n&&calculated<1000000n?1000000n:calculated;if(d.price-fee-royalty<=0n){o.recoveryOnly=true;o.price=0n;}}
+ if((o.legacy||o.direct)&&o.kind==="ask"&&cnftReceiptUnit(o.unit)){
+  const boost=o.direct?o.direct.boostPolicy+o.direct.boostName:undefined,unit=source.inputAssets.filter(a=>a.unit!==boost&&!cnftReceiptUnit(a.unit)).sort((a,b)=>a.unit.localeCompare(b.unit))[0]?.unit;if(unit)o.unit=unit;
+ }
+ return o;
 }

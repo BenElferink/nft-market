@@ -16,8 +16,6 @@ function wayupRecoveryAddress(owner: string, payouts: Data.Data[], network: Netw
   for (const row of payouts) {
     if (!(row instanceof Data.Constr)) return null;
     const rawAddress = row.fields[0]!;
-    const address = addressFromPlutus(rawAddress, network);
-    if (address && wayupCancellationAuthority({ owner, payouts: [] }, address)) return address;
     if (!(rawAddress instanceof Data.Constr)) continue;
     const payment = rawAddress.fields[0], someStake = rawAddress.fields[1];
     const stake = someStake instanceof Data.Constr && someStake.index === 0n ? someStake.fields[0] : null;
@@ -26,6 +24,8 @@ function wayupRecoveryAddress(owner: string, payouts: Data.Data[], network: Netw
       // payment owner may use its ordinary same-key enterprise refund.
       return addressFromPaymentStake(owner, null, network);
     }
+    const address = addressFromPlutus(rawAddress, network);
+    if (address && wayupCancellationAuthority({ owner, payouts: [] }, address)) return address;
   }
   return null;
 }

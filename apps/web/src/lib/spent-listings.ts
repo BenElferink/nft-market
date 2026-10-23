@@ -14,6 +14,10 @@ export function listingIdsInIntent(intent: TxIntent): string[] {
   const spec: TxBuildSpec | undefined = intent.build;
   if (!spec) return [];
   switch (spec.action) {
+    case "redeem-activity":
+      return spec.escrows.map(source => source.id);
+    case "settle-auction":
+      return [spec.auction.id];
     case "buy":
     case "unlist":
       return spec.listings.map((item) => item.id);

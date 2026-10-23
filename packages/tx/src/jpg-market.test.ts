@@ -7,7 +7,7 @@ import { addressFromPlutus, plutusAddress, parseJpgDatum, parseJpgExpectedValue,
 import { authenticateDatum } from "./datum-witness.ts";
 import { historicalJpgData, historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
 const c = (index: number, fields: Data.Data[]) => new Data.Constr({ index: BigInt(index), fields });
-const owner = "11".repeat(28), policy = "ab".repeat(28), name = "41", unit = policy + name;
+const owner = "11".repeat(28), policy = "ab".repeat(28), name = "41";
 const address = addressFromPaymentStake(owner, "22".repeat(28), "mainnet");
 function expected(wildcard: bigint, exact: Map<Data.Data, Data.Data>) { return new Map<Data.Data, Data.Data>([[hexToBytes(policy), c(0, [wildcard, exact])]]); }
 describe("pinned JPG ABIs and settlement semantics", () => {
@@ -34,7 +34,9 @@ describe("pinned JPG ABIs and settlement semantics", () => {
   it("preserves script staking credentials instead of coercing full payout addresses to key stakes", () => {
     const full = Address.toBech32(new Address.Address({ networkId: 1, paymentCredential: KeyHash.fromHex(owner), stakingCredential: ScriptHash.fromHex("33".repeat(28)) }));
     expect(addressFromPlutus(plutusAddress(full), "mainnet")).toBe(full);
-    expect(addressFromPlutus(c(0, [c(0, [hexToBytes(owner)]), c(0, [c(1, [0n, 0n, 0n])])]), "mainnet")).toBeNull();
+    const pointer = addressFromPlutus(c(0, [c(0, [hexToBytes(owner)]), c(0, [c(1, [0n, 0n, 0n])])]), "mainnet");
+    expect(pointer).not.toBeNull();
+    expect(Address.fromBech32(pointer!).pointer).toEqual({ slot: 0, txIndex: 0, certIndex: 0 });
   });
   it("deducts exact quantities before satisfying a collection wildcard", () => {
     const parsed = parseJpgExpectedValue(expected(1n, new Map([[hexToBytes(name), 1n]])))!;

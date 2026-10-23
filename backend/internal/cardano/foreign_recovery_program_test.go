@@ -97,7 +97,7 @@ func TestJPGNonstandardOwnerRecoveryDeployedPrograms(t *testing.T) {
 				raw := legacyPurchaseHex(t, u.Datum.(string))
 				hash := blake2b.Sum256(raw)
 				u.DatumType, u.DatumHash = "hash", hex.EncodeToString(hash[:])
-				o, err := DecodeForeignOrder(u, "mainnet")
+				o, err := DecodeForeignRecovery(u, "mainnet")
 				if form == "invalid-sale-only-fields" || form == "opaque-payout-item" {
 					if err == nil {
 						t.Fatal("untyped payout envelope advertised as recoverable")

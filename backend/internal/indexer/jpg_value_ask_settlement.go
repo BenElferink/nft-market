@@ -10,7 +10,7 @@ import (
 
 func (e *Engine) jpgValueAskHistoricalEvidence(ctx context.Context, m provider.Match, branch uint64, fieldCount int, produced []provider.Match) (SpendEvidence, error) {
 	none := SpendEvidence{}
-	_, inputs, _, complete, err := e.jpgV2HistoricalInputs(ctx, m)
+	_, inputs, _, complete, err := e.jpgV2HistoricalInputs(ctx, m, true)
 	if err != nil || !complete {
 		return none, err
 	}
@@ -32,7 +32,24 @@ func (e *Engine) jpgValueAskHistoricalEvidence(ctx context.Context, m provider.M
 	if !valid {
 		return none, nil
 	}
-	return e.jpgValueAskSaleEvidence(*source, branch, fieldCount, outputs), nil
+	proof := e.jpgValueAskSaleEvidence(*source, branch, fieldCount, outputs)
+	if proof.Action == "" {
+		return proof, nil
+	}
+	ask, err := cardano.ParseJPGValueAsk(*source, e.Provider.Config.Public.Network)
+	if err != nil {
+		return none, nil
+	}
+	excluded := map[string]bool{ask.Owner: true}
+	for _, p := range ask.Payouts {
+		if a, e := cardano.Address(p.Address, "mainnet", true); e == nil {
+			excluded[a.PaymentKeyHash().String()] = true
+		}
+	}
+	if _, valid := marketOrderNetBuyer(*source, inputs, outputs, []cardano.Asset{{Unit: ask.Unit, Quantity: "1"}}, ask.PriceAssets, excluded); !valid {
+		return none, nil
+	}
+	return proof, nil
 }
 
 // JPG Accept authenticates recipient obligations, not buyer delivery or escrow
@@ -109,5 +126,9 @@ func (e *Engine) jpgValueAskSaleEvidence(input cardano.UTxO, branch uint64, fiel
 			}
 		}
 	}
-	return SpendEvidence{Action: "buy", Unit: ask.Unit, PriceLovelace: ask.Price.String(), PriceAssets: append([]cardano.Asset(nil), ask.PriceAssets...)}
+	orderID, err := cardano.CanonicalMarketOrderID("jpg-v2-swap", input.Ref)
+	if err != nil {
+		return none
+	}
+	return SpendEvidence{Action: "buy", Unit: ask.Unit, OrderID: orderID, Members: []cardano.Asset{{Unit: ask.Unit, Quantity: "1"}}, PriceLovelace: ask.Price.String(), PriceAssets: append([]cardano.Asset(nil), ask.PriceAssets...)}
 }

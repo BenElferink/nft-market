@@ -1,5 +1,6 @@
 "use client";
 
+import {CnftEscrowBatchActions} from "./cnft-escrow-batch-actions";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { Activity, Grid2X2, HandCoins } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -315,6 +316,7 @@ export function CollectionDesk({
       {tab === "offers" ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-stretch">
           <div className="space-y-4">
+            <CnftEscrowBatchActions offers={collectionOffers}/>
             <OfferForm policyId={collection.policyId} royalty={royalty} chain={collection.chain} />
             {ownAsks.length > 0 || heldHere.length > 0 ? (
               <label className="block text-sm">
@@ -342,7 +344,7 @@ export function CollectionDesk({
             <VirtualList
               key={offerQueryKey}
               items={collectionOffers}
-              getKey={(offer) => offer.id}
+              getKey={(offer) => offer.projectionId ?? offer.id}
               estimateRowHeight={72}
               onEndReached={offerResults.loadMore}
               empty={!offerResults.loading && !offerResults.error ? <p className="text-sm text-muted">No collection offers yet.</p> : null}
@@ -363,6 +365,8 @@ export function CollectionDesk({
                       <TruncatedAddress address={offer.offeror} />
                     </div>
                     <OfferRowActions
+                      offer={offer}
+                  target={chosen}
                       venue={offer.venue}
                       chain={offer.chain ?? collection.chain}
                       onAccept={

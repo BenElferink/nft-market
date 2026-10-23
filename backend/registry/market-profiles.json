@@ -25,7 +25,7 @@
           "df26a8ba63090b9e242be9335a9a08a329112c8af7c4c5f7b2422b81e3e20fd4"
         ],
         "ticket": "NFT-160",
-        "reason": "Pinned mainnet V2 Swap bytecode; single-NFT ADA and exact named native/mixed-price asks, plus existing asset/collection offers, pass browser build, raw-datum authentication, exact deployed-body execution, independent Go validation and settlement. Native purchases preserve full source ADA refunds and separate current output minimums. At most two orders; wildcard prices, pointer payouts and source baskets require their separate adapters."
+        "reason": "Pinned mainnet V2 Swap program; complete source Value asks, exact/native/mixed obligations, additive policy wildcards and full pointer payouts use authenticated source manifests. Existing exact and multi-target Value offers retain independent obligations and full refunds. Browser final-body execution and independent private validation bind every raw allocation and current output minimum. At most two same-script inputs, including independently priced buys and same-owner native/ADA-offer C0 returns; new orders are Aggro-only."
       },
       "maxOrders": 2
     },
@@ -54,7 +54,7 @@
           "2a2de879347d242bf46668d40d85831a21e6c5b3830524e70bd7a14ef0240f5f"
         ],
         "ticket": "NFT-161",
-        "reason": "Pinned mainnet V2 Ask bytecode; buy, owner cancel and atomic Aggro migration pass raw-datum authentication, exact ordered/tagged payouts, final-body execution and independent Go integrity/settlement validation. At most ten asks; operator mainnet acceptance remains separate."
+        "reason": "Pinned mainnet V2 Ask program; complete raw source baskets, exact ordered and tagged ADA obligations, owner recovery and explicit NFT-target Aggro migration. Up to ten matrix-approved Aggro/JPG V3/Wayup sources with one economic price per source. Browser program execution and independent private settlement bind full refunds, recipient offsets and complete Value. No V3 offer deployment is inferred."
       },
       "maxOrders": 10
     },
@@ -108,7 +108,7 @@
           "0575f36cb22b2120d9e23e74c065d7626129c1b16ae40aab8c37fd592b722b15"
         ],
         "ticket": "NFT-160",
-        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
+        "reason": "Exact deployed V1 named-NFT ADA purchase and typed full owner recovery. Incidental original native assets and original source ADA return to the authenticated owner; only the datum-named unit is traded. Charged buys use a source-bound holder-v1 native receipt with one buyer body signer. One script, original hash-datum witnesses, no inline datums or references. Aggro relisting is a separate review."
       },
       "maxOrders": 1
     },
@@ -134,7 +134,7 @@
           "ef1ab287ef8b9edaf226407d9830eb0bb8ff621a1b74820c6969bfe789297972"
         ],
         "ticket": "NFT-160",
-        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. Existing exact/collection JPG offers also support service-free fills with one NFT-owner body signer. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
+        "reason": "Exact deployed V1 complete-Value ask and ADA-only native-target offer settlement, including raw baskets, exact native/mixed recipient Values and additive policy wildcards. Original full addresses, source allocations, residual ADA and current output funding are bound by browser execution and private validation. Charged asks use source-bound holder-v1 receipts; existing offer fills and owner cancellation are service-free. One script and body signer; no inline datums, references or foreign creation."
       },
       "maxOrders": 1
     },
@@ -158,7 +158,7 @@
       "evidence": {
         "vectors": [],
         "ticket": "NFT-162",
-        "reason": "Qualified byte-pinned V1 purchase, exact combined seller/escrow and untagged source-bound service receipt, plus typed full-Value owner recovery. Browser deployed-program evaluation and independent private fee authorization/final-body mutation checks pass. No new foreign orders, generic untagged service exception or atomic migration."
+        "reason": "Qualified byte-pinned V1 datum-named NFT1 purchase with incidental native refunds in the exact combined seller/escrow output, full bounded pointer payouts, nominal-price accounting and untagged source-bound service receipt, plus typed full-Value owner recovery. Browser deployed-program evaluation and independent private fee authorization/final-body mutation checks pass. No new foreign orders, generic untagged service exception or atomic migration."
       },
       "maxOrders": 1
     },
@@ -187,7 +187,7 @@
           "fe179afe60b3b8367acd38c12b7c985df81dff208304a7c677bdca40df5e359e"
         ],
         "ticket": "NFT-162",
-        "reason": "Pinned mainnet V2 InstantBuy bytecode; strict single-NFT buy, owner cancel and atomic Aggro migration pass final-body execution and independent Go integrity/settlement validation. One order, published treasury stakes and new treasury outputs only; unsupported forms remain rejected."
+        "reason": "Pinned mainnet V2 InstantBuy program; complete raw source basket purchases, typed payment-owner recovery and explicit eligible NFT-target Aggro migration. Browser program execution and independent private validation bind full source Value, ordered treasury/provision obligations and current output minimums. One order; published treasury stakes and new treasury outputs only. All new asks are Aggro-only."
       },
       "maxOrders": 1
     },
@@ -216,7 +216,7 @@
           "76c768f47ec38c3c8fbae549db505bdbd5da1ad526ee87f3b163aea31ea3ba01"
         ],
         "ticket": "NFT-162",
-        "reason": "Pinned mainnet V2 Offer bytecode; existing asset/collection acceptance and owner cancellation pass final-body execution and independent Go integrity/settlement validation. One order, wallet-held NFT and new published-shard treasury outputs only; unsupported forms remain rejected."
+        "reason": "Pinned mainnet V2 Offer program; existing exact/collection target fills from ordinary wallet inputs and full owner cancellation. Incidental native escrow returns to its authenticated maker separately from offered proceeds and target delivery. Browser program execution and independent private validation bind original full Value and new published-shard treasury outputs. One order; foreign listed-source fills require an incompatible script context and are excluded."
       },
       "maxOrders": 1
     },
@@ -268,9 +268,9 @@
           "2180b4ad7b348900c85901deb074f742643de0a31a883e1b7717b0b0a80e2db5"
         ],
         "ticket": "NFT-167",
-        "reason": "Exact mainnet V2 bytecode: normal indexed ADA buy, payment/stake-owner cancellation and atomic Aggro migration pass browser final-body execution and independent Go settlement/signature validation. One single-NFT order; operator bypass construction, bundles and offers remain disabled."
+        "reason": "Exact mainnet V2 bytecode: ADA buys, payment/stake-owner exits, complete raw source baskets and matrix-approved Aggro/JPG V3 composition pass browser final-body execution and independent Go Prepare/Validate checks. Up to ten sources, one economic price per source. Operator bypass construction and new Wayup listings/offers remain disabled."
       },
-      "maxOrders": 1
+      "maxOrders": 10
     },
     {
       "id": "flipr-v1",
@@ -295,7 +295,7 @@
           "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3"
         ],
         "ticket": "NFT-166",
-        "reason": "Exact V1 bytecode qualifies strict single-NFT ADA purchases and full owner recovery through original-datum browser execution and independent Go value, delivery and signature validation. V1 rational-ceiling fee/royalty thresholds, complete source-ADA refund and source-bound private authorization receipt are enforced. One order/body signer; no inline datums or references. Two-step Aggro relisting is separate; token prices, offers, mixed batches and atomic migration remain disabled."
+        "reason": "Exact V1 bytecode qualifies strict single-NFT ADA purchases and full owner recovery through original-datum browser execution and independent Go value, delivery and signature validation. V1 rational-ceiling fee/royalty thresholds, complete source ADA and incidental native refunds and source-bound private authorization receipt are enforced. One order/body signer; no inline datums or references. Two-step Aggro relisting is separate; token prices, offers, mixed batches and atomic migration remain disabled."
       },
       "maxOrders": 1
     },
@@ -321,7 +321,7 @@
           "41f2d8a58e270519df72f5f37453a41750c0457b8e1291a09b4a09a222f25557"
         ],
         "ticket": "NFT-166",
-        "reason": "Exact V1 bytecode qualifies strict single-NFT ADA purchases and full owner recovery through original-datum browser execution and independent Go value, delivery and signature validation. Integer-floor payouts retain both actual fee recipients. Independent policy requires exact source NFT, sole buyer, NFT/receipt delivery and complete source-ADA refund despite permissive bytecode. One order/body signer; no inline datums or references. Two-step Aggro relisting is separate; token prices, offers, mixed batches and atomic migration remain disabled."
+        "reason": "Exact V1-language V2 program qualifies datum-named NFT ADA and exact native-unit purchases and complete owner recovery. Raw native quantities, actual seller/fee recipients, full source ADA and incidental native refunds and current physical output minimums are independently bound by browser execution and private source-receipt authorization. One script/body signer, no inline datums or references. Aggro relisting is separate; no offer branch, mixed batching or atomic migration is inferred."
       },
       "maxOrders": 1
     },
@@ -373,7 +373,7 @@
           "fc7e3c43f47bfadbe8f6beef7f6a58822eb1db155b1b6bdad85ccf4487a6e25d"
         ],
         "ticket": "NFT-164",
-        "reason": "Qualified source-derived fixed-position legacy purchase and full-Value owner recovery; exact browser V1 evaluation and independent private final-body validation, including source-ADA Boolean and private receipt authority."
+        "reason": "Exact V1 program and original positional payout protocol; complete raw source selection, fixed recipient Values, ordinary owner recovery and exact residual refunds. Balanced browser execution and independent private final-body/fee-authorization checks bind source allocations and source-derived receipt. No new foreign orders or atomic migration."
       },
       "maxOrders": 1
     },
@@ -401,7 +401,7 @@
           "1ade71f4bcd293054c738c4c899a834aeae800e57bff658d6741ab5db2d87d51"
         ],
         "ticket": "NFT-164",
-        "reason": "Qualified fixed-position purchase, post-fee royalty rounding and full-Value owner recovery; exact browser V1 evaluation and independent private final-body validation with private receipt authority."
+        "reason": "Exact V1-language V2 deployment and original positional payout protocol; complete raw source selection, fixed recipient Values, ordinary owner recovery and exact residual refunds. Balanced browser execution and independent private final-body/fee-authorization checks bind source allocations and source-derived receipt. No new foreign orders or atomic migration."
       },
       "maxOrders": 1
     },
@@ -430,7 +430,7 @@
           "0d6651c0ffc9459b3a449529d9bcd78ac59f65df36ccc7908dcefaa43daecbc3"
         ],
         "ticket": "NFT-164",
-        "reason": "Qualified compatible Activity990 DirectSale buys, existing NFT-offer fills and full-Value owner cancellation, including native/mixed prices, source-derived mints and hash escrows. Exact browser V1 and private final-body/fee-authorization checks reject incompatible Activity525 trades; owner recovery remains available."
+        "reason": "Qualified Activity990 DirectSale raw source selection, existing multi-target offers, fixed native/mixed recipient Values and full-Value owner cancellation. Configured C2 timeout and C3 exact emergency-key recoveries return the complete source to its original owner without trade mints. Browser V1 and private checks bind all outputs, source-derived mints and authority. Activity525 purchases are protocol-incompatible; recovery remains available."
       },
       "maxOrders": 1
     },
@@ -454,9 +454,9 @@
       "evidence": {
         "vectors": [],
         "ticket": "NFT-164",
-        "reason": "Qualified owner cancellation with exact authenticated BidMinter burn and complete residual Value, evaluated against the deployed V1 program and independent private final-body validation. Auction acceptance requires the distinct bound auction contract and is not an order action for this adapter."
+        "reason": "Qualified full-Value owner cancellation and explicit same-owner Escrow-only batches of up to sixteen sources; exact identical BidMinter burns merge into one authenticated negative mint entry. Individual refunds, source manifests, original V1 programs and private final-body checks remain independent. Actual execution and size limits may require fewer sources. Auction acceptance requires the distinct bound auction contract."
       },
-      "maxOrders": 1
+      "maxOrders": 16
     },
     {
       "id": "cnft-v3-exchanger",
@@ -505,7 +505,7 @@
           "14cf7ddd99b7f4a32064783fda69107312b6642f6ec3cca74b70170acf134e61"
         ],
         "ticket": "NFT-165",
-        "reason": "Qualified original-wire V1 fixed-fee purchases and full-Value owner recovery with exact deployed-program browser evaluation, independent private final-body/receipt authorization and separately confirmed Aggro relisting. One order; no foreign offers or atomic migration.",
+        "reason": "Exact distinct V1 deployment; datum-named NFT ADA purchases, incidental native source refunds and typed complete owner recovery. Original fee arithmetic and source-bound holder-v1 native receipt are enforced by browser execution and private settlement. One script/body signer, no inline datums or references. Aggro relisting is separate; no offer branch or atomic migration is inferred.",
         "source": "https://api.koios.rest/api/v1/script_info"
       },
       "maxOrders": 1
@@ -535,7 +535,7 @@
           "afc9af28c511dd3ac4bd88d38c78797a841628a30cda640c49885607ea0dedff"
         ],
         "ticket": "NFT-165",
-        "reason": "Exact published V1 bytes and observed buy/cancel preimages qualify this strict six-field deployment through final browser-body execution and independent Go settlement/signature validation. Inverse fee minima have no royalties; coincident seller/fee obligations, full source refund and source-bound private receipt authorization are enforced. One script/order/body signer; no inline datums or references. Owner recovery supports separate Aggro relisting; offers, mixed batches and atomic migration remain disabled. V1/v4 do not inherit this ABI."
+        "reason": "Exact six-field V1 deployment; datum-named NFT ADA purchases and full owner recovery, including incidental native source refunds. Original inverse fee minima, complete source ADA refund and source-bound holder-v1 native receipt are enforced by browser execution and private settlement. One script/body signer, no inline datums or references; Aggro relisting is separate. No offer branch or atomic migration is inferred."
       },
       "maxOrders": 1
     },
@@ -563,7 +563,7 @@
           "54170a3a05f14ed2206d3381c7e622b34300521d352348322efa6e3330b288dc"
         ],
         "ticket": "NFT-165",
-        "reason": "Exact deployed V1 recovery and single-NFT ADA purchases pass final browser-body execution with original hash-datum witnesses and independent Go settlement, value and signature checks. Charged buys require holder-v1 private authorization through a source-bound native receipt mint, exactly one buyer body signer and consumed/retained holder proofs. One script/order, no additional datum inputs, inline datums or references. Unsupported forms and staged Aggro migration remain disabled; NFT-175 records the authorization evidence."
+        "reason": "Exact eight-field V1 deployment; datum-named NFT ADA purchases and full owner recovery, including incidental native source refunds. Original royalty and fee minima, complete source ADA refund and source-bound holder-v1 native receipt are enforced by browser execution and private settlement. One script/body signer, no inline datums or references; Aggro relisting is separate. No offer branch or atomic migration is inferred."
       },
       "maxOrders": 1
     },
@@ -590,7 +590,7 @@
           "445b86a1636be9807751b12a13fde18cc96d7ee5bd066e49743b10f74046d9fa"
         ],
         "ticket": "NFT-165",
-        "reason": "Qualified original-wire V4 integer-floor purchases and full-Value owner recovery with exact deployed-program browser evaluation, independent private final-body/receipt authorization and separately confirmed Aggro relisting. One order; no foreign offers or atomic migration.",
+        "reason": "Exact distinct V4 deployment; datum-named NFT ADA purchases, incidental native source refunds and typed complete owner recovery. Original fee/royalty arithmetic and source-bound holder-v1 native receipt are enforced by browser execution and private settlement. One script/body signer, no inline datums or references. Aggro relisting is separate; no offer branch or atomic migration is inferred.",
         "source": "https://api.koios.rest/api/v1/script_info"
       },
       "maxOrders": 1
@@ -676,6 +676,33 @@
         "reason": "Pinned audited V2 source is known. Bounded mainnet script/deployment/outref searches for this hash and the earlier multiasset program returned no deployment binding, with a working JPG positive control. Official source examples target Preview and the linked beta host fails TLS hostname validation. A real mainnet outref or first-party exact deployment publication is required before actions can be admitted; query absence is not proof that Crashr has no other deployment."
       },
       "maxOrders": 1
+    },
+    {
+      "id": "cnft-v3-auction",
+      "venue": "cnftio",
+      "network": "mainnet",
+      "paymentHash": "46940c5c982734e46592c785fe3a2aa56c15327625f11dfa62ef8fc1",
+      "language": "PlutusV1",
+      "role": "market",
+      "abi": "cnft-v3-auction",
+      "actions": {
+        "buy": false,
+        "unlist": false,
+        "migrate": false,
+        "acceptOffer": false,
+        "cancelOffer": false,
+        "settleAuction": true
+      },
+      "migration": "staged",
+      "composition": "single-order",
+      "maxOrders": 1,
+      "evidence": {
+        "source": "https://github.com/Canonical-LLC/cnft-io-marketplace/tree/b3be3865cfb5fa4175c06bbae74575896de9023f",
+        "revision": "b3be3865cfb5fa4175c06bbae74575896de9023f",
+        "vectors": [],
+        "ticket": "NFT-164",
+        "reason": "First-party published mainnet address and V1 program independently hash to 46940c. Qualified existing Auction/Escrow collect, close and emergency-close only, through exact original programs, complete source allocations, ordered percentage payouts, bound BidMinter burns and Activity escrow mint checks. Existing progression is service-free and requires an independently reviewed transaction. No new auctions, bids, listings or offers; no live historical settlement vector is claimed."
+      }
     }
   ]
 }

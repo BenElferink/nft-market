@@ -2,22 +2,25 @@ import catalog from "../../../backend/registry/market-profiles.json";
 import compositionCatalog from "../../../backend/registry/market-composition.json";
 import { marketAddressIdentity } from "./market-address.ts";
 
-export type MarketAction = "buy" | "unlist" | "migrate" | "acceptOffer" | "cancelOffer";
+type CoreMarketAction = "buy" | "unlist" | "migrate" | "acceptOffer" | "cancelOffer";
+export type MarketAction = CoreMarketAction | "settleAuction";
 export type MarketProfile = {
   id: string; venue: string; network: "mainnet" | "preprod" | "preview";
   paymentHash: string; language: "PlutusV1" | "PlutusV2" | "PlutusV3" | "Native";
   role: "ask" | "offer" | "swap" | "market" | "fee" | "treasury" | "configuration" | "mint";
-  abi: string; actions: Readonly<Record<MarketAction, boolean>>;
+  abi: string; actions: Readonly<Record<CoreMarketAction, boolean> & { settleAuction?: boolean }>;
   migration: "atomic" | "staged" | "none";
   composition: "open" | "same-script" | "single-order";
   maxOrders: number;
   evidence: { source?: string; revision?: string; vectors: readonly string[]; ticket: string; reason: string };
 };
 
-const actions: readonly MarketAction[] = ["buy", "unlist", "migrate", "acceptOffer", "cancelOffer"];
+const coreActions: readonly CoreMarketAction[] = ["buy", "unlist", "migrate", "acceptOffer", "cancelOffer"];
+const actions: readonly MarketAction[] = [...coreActions, "settleAuction"];
 function record(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
 function profile(value: unknown): value is MarketProfile {
   if (!record(value) || !record(value.actions) || !record(value.evidence)) return false;
+  const gates = value.actions;
   return typeof value.id === "string" && typeof value.venue === "string" && typeof value.abi === "string" &&
     typeof value.paymentHash === "string" && /^[a-f0-9]{56}$/.test(value.paymentHash) &&
     ["mainnet", "preprod", "preview"].includes(String(value.network)) &&
@@ -25,8 +28,8 @@ function profile(value: unknown): value is MarketProfile {
     ["ask", "offer", "swap", "market", "fee", "treasury", "configuration", "mint"].includes(String(value.role)) &&
     ["atomic", "staged", "none"].includes(String(value.migration)) &&
     ["open", "same-script", "single-order"].includes(String(value.composition)) &&
-    Number.isInteger(value.maxOrders) && Number(value.maxOrders) >= 1 && Number(value.maxOrders) <= 10 &&
-    Object.keys(value.actions).length === actions.length && actions.every(action => typeof value.actions === "object" && value.actions !== null && action in value.actions && typeof Reflect.get(value.actions, action) === "boolean") &&
+    Number.isInteger(value.maxOrders) && Number(value.maxOrders) >= 1 && (Number(value.maxOrders) <= 10 || value.id === "cnft-v3-escrow" && Number(value.maxOrders) <= 16) &&
+    Object.keys(gates).every(action => actions.some(known => known === action) && typeof gates[action] === "boolean") && coreActions.every(action => typeof gates[action] === "boolean") &&
     typeof value.evidence.ticket === "string" && /^NFT-[0-9]+$/.test(value.evidence.ticket) &&
     typeof value.evidence.reason === "string" && value.evidence.reason.length > 0 &&
     Array.isArray(value.evidence.vectors) && value.evidence.vectors.every(vector => typeof vector === "string" && /^[a-f0-9]{64}$/.test(vector));
@@ -53,7 +56,7 @@ export function marketProfileCan(id: string, action: MarketAction): boolean { re
 /** Presentation only. Builders/validators independently authenticate live script and datum. */
 export function marketOrderCan(order: { venue: string; marketProfile?: string; marketAddress?: string; recoveryOnly?: boolean }, action: MarketAction): boolean {
   if (order.recoveryOnly && action !== "unlist" && action !== "cancelOffer") return false;
-  if (order.venue === "aggro") return action !== "migrate";
+  if (order.venue === "aggro") return action !== "migrate" && action !== "settleAuction";
   if (!order.marketProfile) return false;
   const p = marketProfileById(order.marketProfile);
   const identity = order.marketAddress ? marketAddressIdentity(order.marketAddress) : null;
@@ -108,7 +111,7 @@ export function marketComposition(orders: readonly MarketOrderIdentity[], action
   if (orders.length > compositionRules.maxOrders) return { compatible: false, reason: `Choose at most ${compositionRules.maxOrders} orders for one transaction. Review a smaller separate transaction.` };
   const profiles = orders.map(compositionProfile);
   if (profiles.some(p => p === undefined)) return { compatible: false, reason: "An order has no verified contract profile." };
-  if (profiles.some(p => p ? !p.actions[action] : action === "migrate")) return { compatible: false, reason: "This contract action is awaiting verification." };
+  if (profiles.some(p => p ? !p.actions[action] : action === "migrate" || action === "settleAuction")) return { compatible: false, reason: "This contract action is awaiting verification." };
   for (const p of profiles) if (p && profiles.filter(other => other?.id === p.id).length > p.maxOrders) return { compatible: false, reason: `This contract supports at most ${p.maxOrders} order${p.maxOrders === 1 ? "" : "s"} per transaction. Review separate transactions.` };
   if (orders.length > 1 && profiles.some(p => p?.composition === "single-order")) return { compatible: false, reason: "This contract requires a separate transaction for each order." };
   {

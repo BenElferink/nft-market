@@ -19,6 +19,13 @@ func TestNonstandardRecoveryPreservesAuthorityAndNeverProjectsASalePrice(t *test
 	for _, version := range []string{"v2", "v3"} {
 		u := foreignFixture(t, version)
 		u.Assets = append(u.Assets, Asset{Unit: strings.Repeat("cc", 28) + "42", Quantity: "500"})
+		d, _ := AuthenticatedDatum(u)
+		_, f, _ := Constr(d)
+		if version == "v2" {
+			u.Datum = hex.EncodeToString(encoded(t, marketC(0, f[0], []any{})))
+		} else {
+			u.Datum = hex.EncodeToString(encoded(t, marketC(0, []any{}, f[1])))
+		}
 		raw, _ := hex.DecodeString(u.Datum.(string))
 		sum := blake2b.Sum256(raw)
 		u.DatumType, u.DatumHash = "hash", hex.EncodeToString(sum[:])
@@ -44,7 +51,7 @@ func TestRecoveryAcceptsUnsignedFullSourceQuantities(t *testing.T) {
 				u := foreignFixture(t, version)
 				unit := strings.Repeat("cc", 28)
 				u.Assets = append(u.Assets, Asset{Unit: unit, Quantity: quantity})
-				order, err := DecodeForeignOrder(u, "mainnet")
+				order, err := DecodeForeignRecovery(u, "mainnet")
 				if err != nil || !order.RecoveryOnly || order.Price.Sign() != 0 || order.Owner != strings.Repeat("11", 28) || u.Quantity(unit).String() != quantity {
 					t.Fatal("valid unsigned source Value lost recovery or precision", order, err)
 				}
@@ -251,12 +258,9 @@ func TestWayupBundleAndTokenRecoveryUsesExactOwnerAndCompleteSourceValue(t *test
 						assets = append(assets, Asset{Unit: strings.Repeat("bb", 28) + "42", Quantity: "1"}, Asset{Unit: strings.Repeat("cc", 28) + "00", Quantity: "713"})
 					}
 					source := wayupRecoverySource(t, wayupTestData(t, d), assets)
-					order, err := DecodeForeignOrder(source, "mainnet")
-					// An ordinary positive single NFT remains a sale. The wider
-					// qualifier is requested directly for its owner-only controls.
-					if amount > 0 && form == "empty-name-nft" {
-						order, err = DecodeForeignRecovery(source, "mainnet")
-					}
+					// Positive raw baskets now have a priced adapter as well. Request
+                    // the explicit owner-only decoder to test cancellation.
+                    order, err := DecodeForeignRecovery(source, "mainnet")
 					if err != nil || !order.RecoveryOnly || order.Wayup == nil || order.Owner != d.Owner || order.Seller != full || order.Kind != "ask" || order.Price.Sign() != 0 || order.Escrow.String() != source.Lovelace || order.Deposit.String() != source.Lovelace || len(order.Payouts) != 0 {
 						t.Fatal("recovery invented a sale, changed identity or lost escrow", order, err)
 					}

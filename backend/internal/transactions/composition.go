@@ -131,7 +131,11 @@ func (c *check) aggroListingSettlement(l Listing) (cardano.UTxO, *cardano.Ask, e
 			return u, a, err
 		}
 		for i, out := range c.tx.Ledger.Outputs() {
-			if !c.usedOutputs[i] && out.Address().String() == c.r.Wallet.ChangeAddress && out.Datum() == nil && out.DatumHash() == nil && out.ScriptRef() == nil && equalAssets(assets(out), inputAssets(u)) && out.Amount().Cmp(mustAmount(u.Lovelace)) >= 0 {
+			address, err := cardano.OutputAddress(out)
+			if err != nil {
+				return u, a, err
+			}
+			if !c.usedOutputs[i] && address == c.r.Wallet.ChangeAddress && out.Datum() == nil && out.DatumHash() == nil && out.ScriptRef() == nil && equalAssets(assets(out), inputAssets(u)) && out.Amount().Cmp(mustAmount(u.Lovelace)) >= 0 {
 				c.usedOutputs[i] = true
 				return u, a, nil
 			}

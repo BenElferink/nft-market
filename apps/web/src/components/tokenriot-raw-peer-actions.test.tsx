@@ -1,0 +1,27 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Offer, TxIntent } from "@aggro/types";
+import { AssetOffers } from "./asset-offers";
+import { MockWalletSession } from "./wallet-session";
+import { rawPeerOffer, rawPeerStub, actor, maker, alternate, walletRow, unit } from "../../../../packages/tx/test-fixtures/tokenriot-raw-peer-ui";
+import { marketAssetRouteAvailable,rawTokenRiotPeerOffers } from "@/lib/market-asset-route";
+vi.mock("./trading-status",()=>({useTradingUnavailable:()=>null}));
+vi.mock("./tx-confirm-drawer",()=>({TxConfirmDrawer:({open,intent}:{open:boolean;intent:TxIntent|null})=>open?<pre data-testid="raw-peer-review">{JSON.stringify(intent)}</pre>:null}));
+afterEach(cleanup);
+const view=(offer:Offer,refresh:()=>Promise<string[]>,address:string|null=actor,networkId:0|1=1)=><MockWalletSession address={address} addresses={address?[address]:[]} chain={address?"cardano":null} networkId={networkId} refreshUtxos={refresh}><AssetOffers listing={rawPeerStub()} offers={[offer]} existingOnly/></MockWalletSession>;
+describe("actual raw Token Riot asset-offer caller",()=>{
+ it("discovers the real offered unit and reviews both sources without an NFT listing or wallet substitution",async()=>{
+  const offer=rawPeerOffer();expect(marketAssetRouteAvailable(rawPeerStub(),[offer])).toBe(true);expect(rawTokenRiotPeerOffers(unit,[offer,offer])).toHaveLength(1);
+  render(view(offer,async()=>[walletRow()]));expect(screen.getByTestId("tokenriot-raw-peer-actions")).toHaveTextContent("5 raw units");expect(screen.getByTestId("tokenriot-raw-peer-actions")).toHaveTextContent("₳60");expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeDisabled();fireEvent.click(screen.getByRole("button",{name:"Refresh wallet funding"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Review original raw exchange"}));
+  const intent=JSON.parse(screen.getByTestId("raw-peer-review").textContent??"")as TxIntent;expect(intent.aggroService).toBe(false);expect(intent.build?.action==="accept-offer"&&intent.build.sourceOrder?.source.ref).toEqual(offer.targetListing);expect(intent.build&&"listing"in intent.build?intent.build.listing:undefined).toBeUndefined();expect(intent.payouts.find(p=>p.label==="Original peer ADA to Offering maker")).toMatchObject({address:maker,lovelace:"60000000",side:"info"});expect(intent.payouts.find(p=>p.assets)?.assets).toEqual(offer.amountAssets);
+ });
+ it("retains complete owner cancellation for a zero-flag recovery-only Offering",async()=>{
+  render(view({...rawPeerOffer(),recoveryOnly:true},async()=>[walletRow(maker)],maker));fireEvent.click(screen.getByRole("button",{name:"Refresh wallet funding"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Cancel complete Offering"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Cancel complete Offering"}));const intent=JSON.parse(screen.getByTestId("raw-peer-review").textContent??"")as TxIntent;expect(intent.kind).toBe("cancel-offer");expect(intent.payouts[0]).toMatchObject({lovelace:"6000000",assets:rawPeerOffer().amountAssets});expect(intent.build&&"sourceOrder"in intent.build?intent.build.sourceOrder:undefined).toBeUndefined();
+ });
+ it("clears review on peer changes and ignores a stale asynchronous wallet response",async()=>{
+  const offer=rawPeerOffer();let resolve!:(rows:string[])=>void;const pending=new Promise<string[]>(r=>{resolve=r;}),refresh=vi.fn(()=>pending),result=render(view(offer,refresh));fireEvent.click(screen.getByRole("button",{name:"Refresh wallet funding"}));result.rerender(view(offer,refresh,alternate));await act(async()=>{resolve([walletRow()]);await pending;});result.rerender(view(offer,refresh));expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeDisabled();result.rerender(view(offer,async()=>[walletRow()]));fireEvent.click(screen.getByRole("button",{name:"Refresh wallet funding"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Review original raw exchange"}));expect(screen.getByTestId("raw-peer-review")).toBeInTheDocument();result.rerender(view({...offer,targetSourceOrder:{...offer.targetSourceOrder!,source:{...offer.targetSourceOrder!.source,datumHash:"ff".repeat(32)}}},async()=>[walletRow()]));expect(screen.queryByTestId("raw-peer-review")).not.toBeInTheDocument();
+ });
+ it.each([null,alternate,actor])("keeps guest, foreign peer owner and wrong network disabled for %s",address=>{render(view(rawPeerOffer(),async()=>[walletRow()],address,address===actor?0:1));expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeDisabled();});
+ it("shows refresh failures and never creates a review",async()=>{render(view(rawPeerOffer(),async()=>{throw new Error("owned fixture funding unavailable");}));fireEvent.click(screen.getByRole("button",{name:"Refresh wallet funding"}));await waitFor(()=>expect(screen.getByText("owned fixture funding unavailable")).toBeInTheDocument());expect(screen.getByRole("button",{name:"Review original raw exchange"})).toBeDisabled();});
+});

@@ -32,6 +32,31 @@ let mediaInteractiveIpfs = false;
 const mediaCid = "QmSRFNTxHizrcoXuNb2oKbkSgKpt6npXw8PN7WEh6hLSbQ";
 const mediaUnit = catalog.listings.find(row => row.name === "Alpha").asset.unit;
 const nativeValueQA = process.env.NFT_MARKET_PRIVATE_NATIVE_VALUE_QA === "true";
+// Source-backed fungible order exercises the actual /asset route. This is a
+// presentation fixture; exact deployed-program acceptance has separate tests.
+const rawOrderUnit = "fa".repeat(28) + "525741";
+const rawOfferUnit = "fb".repeat(28) + "52574f";
+const rawPeerUnits = [];
+const ownerCancel = nativeValueQA ? JSON.parse(await readFile(new URL("./fixtures/jpg-owner-cancel-batch-orders.json", import.meta.url), "utf8")) : null;
+if (nativeValueQA) {
+  const ref = { txHash: "a9".repeat(32), index: 0 }, address = JSON.parse(await readFile(new URL("../../../backend/registry/venues.json", import.meta.url), "utf8")).find(row => row.venue === "jpg-v3" && row.address.startsWith("addr1w")).address;
+  const source = { ref, address, datumHash: "b9".repeat(32), value: { lovelace: "3000000", assets: [{ unit: rawOrderUnit, quantity: "7" }] } };
+  const marketOrder = { version: 1, orderId: "jpg-v3-ask:" + ref.txHash + "#0", network: "mainnet", profile: "jpg-v3-ask", source, makerAuthority: "11".repeat(28), refundAddress: seller, offered: source.value.assets, obligations: [{ payoutIndex: 0, address: seller, exact: { lovelace: "50000000" } }] };
+  const listing = { id: marketOrder.orderId, chain: "cardano", venue: "jpg-v3", marketProfile: "jpg-v3-ask", marketAddress: address, marketOrder, marketOwnerKey: marketOrder.makerAuthority, utxo: ref, seller, priceLovelace: "50000000", name: "Raw source route", image: "", asset: { unit: rawOrderUnit, policyId: rawOrderUnit.slice(0, 56), assetName: rawOrderUnit.slice(56), quantity: "7" }, collectionPolicyId: rawOrderUnit.slice(0, 56) };
+  assets[rawOrderUnit] = { catalog: { listings: [listing], offers: [], sales: [], collections: [] }, resolved: { listing, listed: true }, story: { events: [], headline: "One complete raw source order" } };
+  const offerRef={txHash:"e9".repeat(32),index:0},offerAddress=JSON.parse(await readFile(new URL("../../../backend/registry/venues.json",import.meta.url),"utf8")).find(row=>row.venue==="jpg-v2"&&row.address.startsWith("addr1w")).address;
+  const offerOrder={version:1,orderId:"jpg-v2-swap:"+offerRef.txHash+"#0",network:"mainnet",profile:"jpg-v2-swap",source:{ref:offerRef,address:offerAddress,datumHash:"f9".repeat(32),value:{lovelace:"100000000"}},makerAuthority:"11".repeat(28),refundAddress:seller,offered:[],obligations:[{payoutIndex:0,address:seller,exact:{lovelace:"0",assets:[{unit:rawOfferUnit,quantity:"7"}]}}]};
+  const offer={id:offerOrder.orderId,chain:"cardano",venue:"jpg-v2",marketProfile:"jpg-v2-swap",marketAddress:offerAddress,utxo:offerRef,kind:"asset",policyId:rawOfferUnit.slice(0,56),assetName:rawOfferUnit.slice(56),offeror:seller,amountLovelace:"100000000",marketOrder:offerOrder};
+  const target={id:"asset:"+rawOfferUnit,chain:"cardano",venue:"aggro",utxo:{txHash:"0".repeat(64),index:0},asset:{unit:rawOfferUnit,policyId:rawOfferUnit.slice(0,56),assetName:rawOfferUnit.slice(56)},collectionPolicyId:rawOfferUnit.slice(0,56),name:"Raw offer target",image:"",seller:"",priceLovelace:"0"};
+  assets[rawOfferUnit]={catalog:{listings:[target],offers:[offer],sales:[],collections:[]},resolved:{listing:target,listed:false},story:{events:[{id:"qa-unpriced-jpg-accept",kind:"accept",chain:"cardano",venue:"jpg-v2",at:new Date().toISOString(),ago:"Just now",txHash:"d9".repeat(32),unit:rawOfferUnit,policyId:rawOfferUnit.slice(0,56),offerKind:"asset",orderId:offerOrder.orderId,marketOrder:offerOrder,priceScope:"order",members:[{unit:rawOfferUnit,quantity:"7"}],label:"Accepted asset offer; settlement price unavailable",href:"/asset/cardano/"+rawOfferUnit}],headline:"Existing raw request with unknown global supply"}};
+  const peer=JSON.parse(await readFile(new URL("./fixtures/tokenriot-raw-peer-orders.json",import.meta.url),"utf8"));
+  rawPeerUnits.push(peer.unit,peer.historicalUnit);
+  assets[peer.unit]={catalog:{listings:[peer.stub],offers:[peer.offer],sales:[],collections:[]},resolved:{listing:peer.stub,listed:false},story:{events:[],headline:"Existing native Offering with an original ADA peer"}};
+  assets[peer.historicalUnit]={catalog:{listings:[peer.historicalStub],offers:[],sales:[],collections:[]},resolved:{listing:peer.historicalStub,listed:false},story:{events:[peer.event],headline:"Recorded native exchange; no current offer"}};
+
+
+}
+
 
 // Read-only UI fixtures are synthetic order variants. They never authorize
 // transaction construction or make claims about deployed-contract acceptance.
@@ -46,7 +71,7 @@ function nativeValueResponse(value) {
     if (item.soldAt && item.asset) Object.assign(item, { priceLovelace: "2000000", priceAssets: [{ unit: policy + "4142", quantity: "9007199254740993" }] });
     if (item.kind === "list" && item.unit === mediaUnit) Object.assign(item, { amountLovelace: "0", nativePrice: { policyId: policy, assetName: "", quantity: "100", anyToken: true } });
     if (item.kind === "sale" && item.unit) Object.assign(item, { amountLovelace: "2000000", amountAssets: [{ unit: policy + "4142", quantity: "9007199254740993" }] });
-    if (item.offeror) Object.assign(item, { amountLovelace: "2000000", amountAssets: [{ unit: policy + "4142", quantity: "500" }] });
+    if (item.offeror && !item.marketOrder) Object.assign(item, { amountLovelace: "2000000", amountAssets: [{ unit: policy + "4142", quantity: "500" }] });
     for (const nested of Object.values(item)) decorate(nested);
   }
   decorate(copy);
@@ -315,10 +340,17 @@ const server = createServer(async (req, res) => {
       return send(res, 200, { listings: rows, collections: catalog.collections.filter(row => policies.has(row.policyId)) });
     }
     if (parts[0] === "assets" && parts[1] === "cardano") {
+      if (parts[3] === "owner" && nativeValueQA && [rawOrderUnit,rawOfferUnit,...rawPeerUnits].includes(parts[2])) return send(res, 200, { address: null, stakeAddress: null });
       if (parts[3] === "owner") return send(res, 200, assets[parts[2]]?.resolved ? { address: seller, stakeAddress: stake } : { address: null, stakeAddress: null });
       return send(res, 200, assets[parts[2]] ?? missing);
     }
     if (parts[0] === "wallet" && parts[1] === "cardano") {
+      if (ownerCancel && url.searchParams.get("address") === ownerCancel.owner) {
+        if (parts[2] === "listings") return send(res, 200, ownerCancel.listings);
+        if (parts[2] === "offers") return send(res, 200, ownerCancel.offers);
+        if (parts[2] === "holdings") return send(res, 200, { assets: [], addresses: [ownerCancel.owner], stakeAddress: null });
+      }
+      if (parts[2] === "offers") return send(res, 200, []);
       if (parts[2] === "listings") return send(res, 200, catalog.listings.filter(listed).filter(nft).filter(row => row.seller === seller));
       if (parts[2] === "holdings") return send(res, 200, { assets: [holding], addresses: [seller], stakeAddress: stake });
     }

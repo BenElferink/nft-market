@@ -41,7 +41,7 @@ export function useFeeQuote(intent: TxIntent | null, enabled: boolean) {
       const prepared = needsPreparation(draft)
         ? await publicAPI.prepareTransaction({ body: { intent: draft, wallet }, signal: controller.signal })
         : draft;
-      assertPreparedOrderReview(draft, prepared);
+      assertPreparedOrderReview(draft, prepared, wallet.changeAddress);
       if (!prepared.aggroService) {
         if (!cancelled) setResult({ key, intent: prepared });
         return;

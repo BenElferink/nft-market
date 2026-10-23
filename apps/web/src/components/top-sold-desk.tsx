@@ -107,8 +107,8 @@ export function TopSoldDesk({
       defaultView={defaultView}
       presentation={homepage ? "sales" : undefined}
       homepage={homepage}
-      filterItem={(sale, chain) => matchesChain(sale.chain, chain)}
-      getKey={(sale) => sale.id}
+      filterItem={(sale, chain) => sale.priceScope !== "order" && matchesChain(sale.chain, chain)}
+      getKey={(sale) => sale.projectionId ?? sale.id}
       emptyMessage="No sales in this range."
       filterTestIdPrefix="top-sold"
       carouselStepLabels={{ prev: "Previous sales", next: "Next sales" }}

@@ -228,7 +228,7 @@ func TestWayupSingleNFTAndRedeemerBounds(t *testing.T) {
 		t.Fatal("wrong buy redeemer")
 	}
 	index, fields, ok = Constr(WayupCancelRedeemer())
-	if !ok || index != 1 || len(fields) != 0 || WayupMaxOrders != 1 {
+	if !ok || index != 1 || len(fields) != 0 || WayupMaxOrders != 10 {
 		t.Fatal("wrong cancel redeemer or unreviewed batch size")
 	}
 	for _, offset := range []int{-1, 65536} {

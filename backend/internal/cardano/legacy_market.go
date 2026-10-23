@@ -531,7 +531,7 @@ func PlanLegacyBuy(datum *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(assets) != 1 || assets[0].Unit != sale.Policy+sale.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	if !legacyNamedNFTPresent(assets, sale.Policy+sale.Name) {
 		return nil, errors.New("legacy buy requires exactly its datum NFT")
 	}
 	validKey := func(key string) bool { return Policy.MatchString(key) && key == strings.ToLower(key) }

@@ -211,7 +211,7 @@ func TestWayupConfirmedOperatorPayoutsReachNetPriceSales(t *testing.T) {
 	}
 }
 
-func TestWayupRecoveryOnlySourcesCannotCreateSales(t *testing.T) {
+func TestWayupCompleteSourcesRequireFullSettlementEvidence(t *testing.T) {
 	for _, form := range []string{"bundle", "token-escrow"} {
 		t.Run(form, func(t *testing.T) {
 			fixture := wayupOperatorWitnesses(t)
@@ -235,8 +235,8 @@ func TestWayupRecoveryOnlySourcesCannotCreateSales(t *testing.T) {
 				}
 			}
 			order, err := cardano.DecodeForeignOrder(m.UTxO(), "mainnet")
-			if err != nil || !order.RecoveryOnly || order.Wayup == nil {
-				t.Fatal("typed nonstandard source did not retain owner recovery", order, err)
+			if err != nil || order.RecoveryOnly || order.Wayup == nil || order.VenueValue == nil || len(order.VenueValue.Manifest.Offered) != len(m.UTxO().Assets) {
+				t.Fatal("complete source lost authenticated raw membership", order, err)
 			}
 			e := legacyJPGEngine()
 			e.Venues = []Venue{{Venue: "wayup", Address: m.Address}}
@@ -246,7 +246,7 @@ func TestWayupRecoveryOnlySourcesCannotCreateSales(t *testing.T) {
 					fields = nil
 				}
 				if proof := e.externalSaleEvidence(m, "wayup", m.UTxO(), branch, fields, fixture.Produced, ""); proof.Action != "" {
-					t.Fatal("owner-recovery source created trade evidence", form, branch, proof)
+					t.Fatal("complete source acquired a sale without retained full settlement evidence", form, branch, proof)
 				}
 			}
 		})

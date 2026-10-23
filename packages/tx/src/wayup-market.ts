@@ -10,7 +10,7 @@ import { addressFromPlutus } from "./jpg-market.ts";
  */
 export const WAYUP_HASH = "a76f0fb801a29f591e9871576508d85b0b5f3c38774f65032f58fdad";
 export const WAYUP_FEE_ADDRESS = "addr1q90s3fj0tq89s9e4qu8pk8fvu2dwd9p2k3wvladpw37j9qeg79la6tvt3a2e44s73x0rr6hfpw0zp897mv0w32xxclgs3zy35v";
-export const WAYUP_MAX_ORDERS = 1;
+export const WAYUP_MAX_ORDERS = 10;
 
 export type WayupPayout = { address: string; lovelace: bigint };
 export type WayupDatum = { owner: string; payouts: WayupPayout[] };

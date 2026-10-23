@@ -147,7 +147,7 @@ func cnftSum(p []CNFTPayout) (CNFTValue, error) {
 	r := CNFTValue{}
 	for _, x := range p {
 		var err error
-		r, err = cnftAdd(r, x.Value)
+		r, err = cnftAggregateAdd(r, x.Value)
 		if err != nil {
 			return nil, err
 		}
@@ -329,7 +329,7 @@ func ParseCNFTExchangerDatum(raw any) (*CNFTExchangerDatum, error) {
 	}
 	if f, ok := legacyFields(raw, 1, 1); ok {
 		if c, ok := legacyFields(f[0], 0, 3); ok {
-			n, p := legacyNumber(c[0], true), hexField(c[1], 28)
+			n, p := integer(c[0]), hexField(c[1], 28)
 			t, valid := legacyName(c[2])
 			if n != nil && p != "" && valid {
 				return &CNFTExchangerDatum{Kind: "counter", Count: n, ActivityPolicy: p, ActivityName: t}, nil
@@ -404,7 +404,7 @@ func cnftFinish(p *CNFTPlan, payouts []CNFTPayout, extra ...CNFTOutput) (*CNFTPl
 		if old == nil {
 			old = CNFTValue{}
 		}
-		next, e := cnftAdd(old, v.Value)
+		next, e := cnftAggregateAdd(old, v.Value)
 		if e != nil {
 			return nil, e
 		}
@@ -430,13 +430,19 @@ func cnftFinish(p *CNFTPlan, payouts []CNFTPayout, extra ...CNFTOutput) (*CNFTPl
 		} else if k == p.Actor {
 			label = "Actor payout"
 		}
-		p.Outputs = append(p.Outputs, CNFTOutput{Address: a, Value: v, Label: label})
+		physical, e := cnftPhysicalPayouts(k, v)
+		if e != nil {
+			return nil, e
+		}
+		for _, value := range physical {
+			p.Outputs = append(p.Outputs, CNFTOutput{Address: a, Value: value, Label: label})
+		}
 	}
 	p.Outputs = append(p.Outputs, extra...)
 	owed := CNFTValue{}
 	for _, o := range p.Outputs {
 		var e error
-		owed, e = cnftAdd(owed, o.Value)
+		owed, e = cnftAggregateAdd(owed, o.Value)
 		if e != nil {
 			return nil, e
 		}
@@ -474,7 +480,7 @@ func cnftNFT(unit string, q *big.Int) error {
 
 // PlanCNFTDirectSpend reconstructs all destinations from the source datum and
 // the actor's own payment key; operator data cannot replace recipient authority.
-func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit string, validFrom, validTo *big.Int) (*CNFTPlan, error) {
+func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit string, validFrom, validTo *big.Int, selections ...[]Asset) (*CNFTPlan, error) {
 	raw, e := AuthenticateCNFTSource(u, "cnft-v3-direct", network)
 	if e != nil {
 		return nil, e
@@ -551,8 +557,12 @@ func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit str
 	}
 	delivery, ownerResidual := CNFTValue{}, CNFTValue{}
 	if action == "buy" {
-		if e = cnftNFT(selectedUnit, cnftQuantity(remainder, selectedUnit)); e != nil {
+		delivery, e = cnftSelectedReceives(remainder, selectedUnit, selections)
+		if e != nil {
 			return nil, e
+		}
+		if !cnftPositive(delivery) {
+			return nil, errors.New("CNFT buy requires an explicit nonempty source asset selection")
 		}
 		ownerPaid := false
 		for _, pay := range d.Payouts {
@@ -560,17 +570,18 @@ func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit str
 				ownerPaid = true
 			}
 		}
-		if cnftQuantity(requested, selectedUnit).Sign() != 0 || !ownerPaid {
+		if len(selections) == 0 && cnftQuantity(requested, selectedUnit).Sign() != 0 || !ownerPaid {
 			return nil, errors.New("CNFT ask has no distinct positive owner consideration")
 		}
-		delivery = cnftOne(selectedUnit, big.NewInt(1))
 		ownerResidual, e = cnftSubtract(remainder, delivery)
 		if e != nil {
 			return nil, e
 		}
 	} else {
-		if e = cnftNFT(selectedUnit, cnftQuantity(requested, selectedUnit)); e != nil {
-			return nil, e
+		if len(selections) == 0 {
+			if e = cnftNFT(selectedUnit, cnftQuantity(requested, selectedUnit)); e != nil {
+				return nil, e
+			}
 		}
 		ownerNFT := false
 		for _, pay := range d.Payouts {
@@ -578,7 +589,7 @@ func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit str
 				ownerNFT = true
 			}
 		}
-		if cnftQuantity(source, selectedUnit).Sign() != 0 || !ownerNFT {
+		if len(selections) == 0 && (cnftQuantity(source, selectedUnit).Sign() != 0 || !ownerNFT) {
 			return nil, errors.New("CNFT offer must request its explicit NFT for the maker")
 		}
 		delivery, e = cnftSubtract(remainder, cnftOne("", cnftQuantity(requested, "")))
@@ -587,6 +598,18 @@ func PlanCNFTDirectSpend(u UTxO, network, actorAddress, action, selectedUnit str
 		}
 		if !cnftPositive(delivery) {
 			return nil, errors.New("CNFT offer has no positive taker proceeds")
+		}
+		if len(selections) > 0 {
+			selected, err := cnftSelectedReceives(remainder, "", selections)
+			if err != nil {
+				return nil, err
+			}
+			selected[""] = cnftQuantity(delivery, "")
+			ownerResidual, e = cnftSubtract(delivery, selected)
+			if e != nil {
+				return nil, e
+			}
+			delivery = selected
 		}
 	}
 	unlocker := []CNFTPayout{{Key: signer, Value: delivery, Label: "Source consideration delivered to taker"}}
@@ -741,13 +764,13 @@ func PlanCNFTExchange(counter UTxO, escrows []UTxO, network, actorAddress string
 		if e != nil {
 			return nil, e
 		}
-		payout, e := cnftAdd(refund, cnftOne(CNFTRewardUnit, q))
+		payout, e := cnftAggregateAdd(refund, cnftOne(CNFTRewardUnit, q))
 		if e != nil {
 			return nil, e
 		}
 		payouts = append(payouts, CNFTPayout{Key: ed.Owner, Value: payout})
 		p.SourceTransfers = append(p.SourceTransfers, CNFTPayout{Key: ed.Owner, Value: payout, Label: "Activity residual and counter rewards delivered to owner"})
-		p.SourceValue, e = cnftAdd(p.SourceValue, v)
+		p.SourceValue, e = cnftAggregateAdd(p.SourceValue, v)
 		if e != nil {
 			return nil, e
 		}
@@ -758,9 +781,6 @@ func PlanCNFTExchange(counter UTxO, escrows []UTxO, network, actorAddress string
 	}
 	p.SourceTransfers = append(p.SourceTransfers, CNFTPayout{Key: CNFTExchangerHash, Value: continued, Label: "Counter residual retained at Exchanger"})
 	count := new(big.Int).Add(d.Count, burn)
-	if !count.IsUint64() {
-		return nil, errors.New("CNFT counter overflow")
-	}
 	out, e := cnftHashOutput(cnftConstr(1, cnftConstr(0, count, cnftBytes(d.ActivityPolicy), cnftBytes(d.ActivityName))), continued, "Updated Activity counter")
 	if e != nil {
 		return nil, e
@@ -819,7 +839,7 @@ func ParseCNFTLegacyDatum(raw any, profile string) (*CNFTLegacyDatum, error) {
 	}
 	return d, nil
 }
-func PlanCNFTLegacySpend(u UTxO, profile, network, actorAddress, action, selectedUnit string) (*CNFTPlan, error) {
+func PlanCNFTLegacySpend(u UTxO, profile, network, actorAddress, action, selectedUnit string, selections ...[]Asset) (*CNFTPlan, error) {
 	raw, e := AuthenticateCNFTSource(u, profile, network)
 	if e != nil {
 		return nil, e
@@ -851,8 +871,12 @@ func PlanCNFTLegacySpend(u UTxO, profile, network, actorAddress, action, selecte
 	if signer == d.Owner {
 		return nil, errors.New("CNFT buy requires distinct maker and taker")
 	}
-	if e = cnftNFT(selectedUnit, cnftQuantity(source, selectedUnit)); e != nil {
+	delivery, e := cnftSelectedReceives(source, selectedUnit, selections)
+	if e != nil {
 		return nil, e
+	}
+	if !cnftPositive(delivery) {
+		return nil, errors.New("CNFT legacy buy requires an explicit nonempty source asset selection")
 	}
 	fee := new(big.Int).Quo(d.Price, big.NewInt(40))
 	if fee.Cmp(big.NewInt(1_000_000)) < 0 {
@@ -881,7 +905,6 @@ func PlanCNFTLegacySpend(u UTxO, profile, network, actorAddress, action, selecte
 	}
 	p.ExactPayoutCount = len(prefix)
 	p.Redeemer = cnftConstr(1)
-	delivery := cnftOne(selectedUnit, big.NewInt(1))
 	residual, e := cnftSubtract(source, delivery)
 	if e != nil {
 		return nil, e

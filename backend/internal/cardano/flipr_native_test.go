@@ -157,7 +157,7 @@ func TestFliprNativeAuthenticatedValuePlansAndMinima(t *testing.T) {
 		if _, err = PlanFliprNativePurchase(u, owner, "mainnet"); err == nil {
 			t.Fatal("owner self-purchase accepted")
 		}
-		for _, scenario := range []string{"hash", "inline", "wrong-network", "wrong-deployment", "source-nft", "source-quantity", "source-extra"} {
+		for _, scenario := range []string{"hash", "inline", "wrong-network", "wrong-deployment", "source-nft", "source-quantity", "source-extra-zero"} {
 			changed := u
 			network := "mainnet"
 			changed.Assets = append([]Asset(nil), u.Assets...)
@@ -174,8 +174,8 @@ func TestFliprNativeAuthenticatedValuePlansAndMinima(t *testing.T) {
 				changed.Assets[0].Unit = strings.Repeat("cd", 28)
 			case "source-quantity":
 				changed.Assets[0].Quantity = "2"
-			case "source-extra":
-				changed.Assets = append(changed.Assets, Asset{Unit: strings.Repeat("cd", 28), Quantity: "1"})
+			case "source-extra-zero":
+				changed.Assets = append(changed.Assets, Asset{Unit: strings.Repeat("cd", 28), Quantity: "0"})
 			}
 			if _, err = PlanFliprNativePurchase(changed, buyer, network); err == nil {
 				t.Fatal("invalid native source accepted", scenario)

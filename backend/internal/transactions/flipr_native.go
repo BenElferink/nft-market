@@ -40,7 +40,10 @@ func planForeignFliprNativeForService(s Service, source cardano.UTxO, order *car
 	if err != nil || !reflect.DeepEqual(current.FliprNative, order.FliprNative) || current.RecoveryOnly != order.RecoveryOnly {
 		return nil, errors.New("Flipr native order changed after resolution")
 	}
-	plan := &foreignPlan{UTxO: source, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: "0", Escrow: source.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	plan := &foreignPlan{UTxO: source, Order: order, MarketOrder: order.LegacyNamedValue, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: "0", Escrow: source.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	if !order.RecoveryOnly {
+		plan.PriceAssets = []cardano.Asset{{Unit: order.FliprNative.PaymentPolicy + order.FliprNative.PaymentName, Quantity: order.FliprNative.Quantity.String()}}
+	}
 	if action == "unlist" {
 		if order.RecoveryAddress != "" {
 			wallet = order.RecoveryAddress
@@ -206,15 +209,19 @@ func (c *check) fliprNativeContext(source cardano.UTxO, order *cardano.ForeignOr
 	}
 	carrying := 0
 	for _, output := range common.TransactionOutputsAndCollateralReturn(c.tx.Ledger) {
-		if _, err := paymentKey(output.Address().String(), c.s.Network); err != nil || output.Datum() != nil || output.ScriptRef() != nil {
+		address, err := cardano.OutputAddress(output)
+		if err != nil {
+			return err
+		}
+		if _, err := paymentKey(address, c.s.Network); err != nil || output.Datum() != nil || output.ScriptRef() != nil {
 			return errors.New("native Flipr outputs must be ordinary and V1-compatible")
 		}
-		if output.DatumHash() != nil && (receipt == nil || output.Address().String() != c.s.Release.ServiceAddress || output.DatumHash().String() != cardano.LegacyServiceTagHash()) {
+		if output.DatumHash() != nil && (receipt == nil || address != c.s.Release.ServiceAddress || output.DatumHash().String() != cardano.LegacyServiceTagHash()) {
 			return errors.New("native Flipr permits only its exact hashed service marker")
 		}
 		value := assets(output)
 		if receipt != nil && (value[unit] != nil || value[receipt.Unit] != nil) {
-			if output.Address().String() != c.r.Wallet.ChangeAddress || len(value) != 2 || value[unit] == nil || value[unit].Cmp(big.NewInt(1)) != 0 || value[receipt.Unit] == nil || value[receipt.Unit].Cmp(big.NewInt(1)) != 0 {
+			if address != c.r.Wallet.ChangeAddress || len(value) != 2 || value[unit] == nil || value[unit].Cmp(big.NewInt(1)) != 0 || value[receipt.Unit] == nil || value[receipt.Unit].Cmp(big.NewInt(1)) != 0 {
 				return errors.New("native Flipr NFT and receipt must remain together at the buyer")
 			}
 			carrying++

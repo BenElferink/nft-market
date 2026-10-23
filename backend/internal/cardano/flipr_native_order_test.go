@@ -87,7 +87,7 @@ func TestFliprNativeTypedOwnerRecoveryExecutesFullValue(t *testing.T) {
 				t.Fatal("wrong owner plan accepted")
 			}
 			order, err := ParseForeignFliprNative(u, "mainnet")
-			if err != nil || order.Price.Sign() != 0 || order.Kind != "ask" || order.RecoveryOnly != (scenario != "native") {
+			if err != nil || order.Price.Sign() != 0 || order.Kind != "ask" || order.RecoveryOnly != (scenario != "native" && scenario != "bundle") {
 				t.Fatal("typed buy/recovery form classification changed", order, err)
 			}
 			listing := FliprNativeListingDocument(u, order)

@@ -46,7 +46,8 @@ describe("legacy purchase settlement and strict redeemers", () => {
     const datum = genesis(owner, LEGACY_JPG_FEE_KEY, royalty);
     for (const sale of [{ ...datum.sale!, feeParameter: 0n }, { ...datum.sale!, royaltyParameter: 1n << 64n }, { ...datum.sale!, feeKey: "aa" }, { ...datum.sale!, price: -1n }]) expect(() => plan({ ...datum, sale })).toThrow(/parameters/);
     expect(() => planLegacyBuy({ datum, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "01" }] })).toThrow(/asset/);
-    expect(() => planLegacyBuy({ datum, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }, { unit: policy + "42", quantity: "1" }] })).toThrow(/exactly/);
+    expect(() => planLegacyBuy({ datum, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }, { unit, quantity: "1" }] })).toThrow(/asset/);
+    expect(planLegacyBuy({ datum, inputLovelace: 2_000_000n, inputAssets: [{ unit, quantity: "1" }, { unit: policy + "42", quantity: "1" }] }).price).toBe(plan(datum).price);
   });
 
   it("emits only the proven versioned purchase constructors with zero fields", () => {

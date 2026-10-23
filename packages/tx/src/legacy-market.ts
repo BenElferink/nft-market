@@ -153,6 +153,7 @@ export function legacyMarketProfileForAddress(address: string, network: NetworkI
 /** Quote only the strict single-NFT ADA ask forms used by recovery review. */
 export function legacyMarketAskPrice(data: Data.Data, profile: LegacyMarketProfile, sourceAssets: readonly LegacyAsset[]): bigint | null {
   const datum = parseLegacyMarketDatum(data, profile);
+  if (datum?.sale && sourceAssets.some(a=>a.unit===datum.sale!.policyId+datum.sale!.assetName && a.quantity==="1")) { try { inputValue(1n,sourceAssets); return datum.sale.price } catch { return null } }
   if (!datum || sourceAssets.length !== 1 || sourceAssets[0]!.quantity !== "1" || !/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(sourceAssets[0]!.unit) || sourceAssets[0]!.unit.slice(56).startsWith("000643b0")) return null;
   const unit = sourceAssets[0]!.unit;
   if (datum.sale) return datum.sale.policyId + datum.sale.assetName === unit ? datum.sale.price : null;
@@ -235,7 +236,7 @@ export function planLegacyBuy(input: { datum: LegacyMarketDatum; inputLovelace: 
   }
   if (!sale || (datum.profile !== "jpg-legacy-buysell" && datum.profile !== "genesis-v2" && datum.profile !== "genesis-v3")) throw new Error("This legacy ADA buy remains unverified.");
   const assets = inputValue(input.inputLovelace, input.inputAssets), unit = sale.policyId + sale.assetName;
-  if (assets.length !== 1 || assets[0]!.unit !== unit || assets[0]!.quantity !== "1" || unit.slice(56).startsWith("000643b0")) throw new Error("Legacy buy requires exactly its datum NFT.");
+  if (!assets.some(a=>a.unit===unit && a.quantity==="1") || ["000643b0","0014df10","001bc280"].some(prefix=>unit.slice(56).startsWith(prefix))) throw new Error("Legacy buy requires exactly its datum NFT.");
   const genesisV2 = datum.profile === "genesis-v2";
   if (![datum.owner, sale.feeKey, sale.policyId, ...(genesisV2 ? [] : [sale.royaltyKey])].every(key => /^[a-f0-9]{56}$/.test(key)) || number(sale.price) === null || number(sale.feeParameter) === null || number(sale.royaltyParameter, true) === null || (genesisV2 && (sale.royaltyKey !== "" || sale.royaltyParameter !== 0n))) throw new Error("Invalid legacy buy parameters.");
   if (datum.profile === "jpg-legacy-buysell" && (sale.feeKey !== LEGACY_JPG_FEE_KEY || sale.feeParameter !== 20n || sale.royaltyParameter > 1000n)) throw new Error("Invalid legacy buy parameters.");

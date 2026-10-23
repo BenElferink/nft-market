@@ -80,7 +80,7 @@ func cnftHistoryAssetsEqual(value any, want []cardano.Asset) bool {
 // These are synthetic canonical ledger fixtures. The separate cardano CNFT VM
 // suite executes the complete pinned programs; this suite proves SQL retention,
 // settlement attribution, accounting, mutation rejection and durable replay.
-func cnftHistoryFixture(t *testing.T, e *Engine, scenario string, alter func(store.Document)) (provider.Match, []provider.Match, *cardano.CNFTOrder, *cardano.CNFTPlan) {
+func cnftHistoryFixture(t *testing.T, e *Engine, scenario string, alter func(store.Document), options ...cnftValueHistoryOptions) (provider.Match, []provider.Match, *cardano.CNFTOrder, *cardano.CNFTPlan) {
 	t.Helper()
 	ctx := context.Background()
 	owner, actor, fee, boostKey := strings.Repeat("11", 28), strings.Repeat("22", 28), strings.Repeat("44", 28), strings.Repeat("55", 28)
@@ -124,10 +124,17 @@ func cnftHistoryFixture(t *testing.T, e *Engine, scenario string, alter func(sto
 			sourceValue = cnftHistoryValue(100_000_001, cardano.Asset{Unit: cnftHistoryOther, Quantity: "3"}, cardano.Asset{Unit: boostKey + "434e4654", Quantity: "2"})
 			payouts = []any{cnftHistoryConstr(0, cnftHistoryBytes(owner), cardano.CNFTValueData(cnftHistoryValue(0, cardano.Asset{Unit: cnftHistoryNFT, Quantity: "1"}))), cnftHistoryConstr(0, cnftHistoryBytes(fee), cardano.CNFTValueData(cnftHistoryValue(2_000_000)))}
 		}
+		if len(options) > 0 && options[0].Payouts != nil {
+			payouts = options[0].Payouts
+		}
 		close := cnftHistoryConstr(1)
 		if scenario == "expiry" {
 			deadline := uint64(100_000_125)
 			close = cnftHistoryConstr(0, cnftHistoryConstr(0, cnftHistoryConstr(0, cnftSlotMilliseconds(&deadline)), cnftHistoryConstr(1), cardano.CNFTValueData(cnftHistoryValue(0))))
+		}
+		if len(options) > 0 && options[0].CloseInfo != nil {
+			close = options[0].CloseInfo
+			action = options[0].CloseAction
 		}
 		datum = cnftHistoryConstr(0, cnftHistoryBytes(owner), payouts, close, cnftHistoryBytes(cardano.CNFTActivityName), cnftHistoryBytes(cardano.CNFTActivityPolicy), cnftHistoryBytes("434e4654"), cnftHistoryBytes(boostKey), cnftHistoryBytes(fee))
 	}
@@ -139,7 +146,13 @@ func cnftHistoryFixture(t *testing.T, e *Engine, scenario string, alter func(sto
 	var plan *cardano.CNFTPlan
 	var err error
 	lower, upper := uint64(100_000_110), uint64(100_000_125)
-	if profile == "cnft-v3-direct" {
+	if len(options) > 0 && options[0].Selected != nil {
+		if profile == "cnft-v3-direct" {
+			plan, err = cardano.PlanCNFTDirectSpend(input, "mainnet", actorAddress, action, cnftHistoryNFT, cnftSlotMilliseconds(&lower), cnftSlotMilliseconds(&upper), options[0].Selected)
+		} else {
+			plan, err = cardano.PlanCNFTLegacySpend(input, profile, "mainnet", actorAddress, "buy", cnftHistoryNFT, options[0].Selected)
+		}
+	} else if profile == "cnft-v3-direct" {
 		plan, err = cardano.PlanCNFTDirectSpend(input, "mainnet", actorAddress, action, cnftHistoryNFT, cnftSlotMilliseconds(&lower), cnftSlotMilliseconds(&upper))
 	} else {
 		plan, err = cardano.PlanCNFTLegacySpend(input, profile, "mainnet", actorAddress, "buy", cnftHistoryNFT)

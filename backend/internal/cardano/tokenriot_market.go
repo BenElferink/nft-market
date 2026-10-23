@@ -35,13 +35,14 @@ type TokenRiotRoyalty struct {
 	Lovelace  *big.Int
 }
 type TokenRiotDatum struct {
-	Kind      string // ask (Swappable) or offer (Offering); auctions/bids fail closed.
-	Owner     TokenRiotPayTo
-	Payment   TokenRiotPayment
-	Time      *TokenRiotTime
-	Royalties []TokenRiotRoyalty
-	Target    *Ref
-	Flag      *big.Int
+	RecoveryTerms bool   `json:"-"` // Typed unused commercial fields do not authorize a purchase.
+	Kind          string // ask (Swappable) or offer (Offering); auctions/bids fail closed.
+	Owner         TokenRiotPayTo
+	Payment       TokenRiotPayment
+	Time          *TokenRiotTime
+	Royalties     []TokenRiotRoyalty
+	Target        *Ref
+	Flag          *big.Int
 }
 type TokenRiotConfig struct {
 	Cashier                                     TokenRiotPayTo

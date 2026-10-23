@@ -117,6 +117,14 @@ describe("evaluateSubmit", () => {
 });
 
 function validValidation(): Validation { return { bodyHash: "11".repeat(32), expiresAtSlot: "400", requiredKeys: ["aa".repeat(28)], confirmation: { serviceLovelace: "0", sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } }; }
+
+it("does not sign when validated migration prices differ from the selected asks",async()=>{
+ const f=submitFixture();
+ const migration:TxIntent={...intent,kind:"migrate",payouts:[{address:"",lovelace:"17000000",label:"Ask",side:"info"},{address:"",lovelace:"29000000",label:"Ask",side:"info"}]};
+ f.validateUnsigned.mockResolvedValue({...validValidation(),confirmation:{...validValidation().confirmation,askLovelace:"17000000"}});
+ expect(await evaluateSubmit({...f.opts,intent:migration})).toMatchObject({status:"error",message:expect.stringMatching(/confirmation amounts changed/i)});
+ expect(f.signTx).not.toHaveBeenCalled();
+});
 function submitFixture() {
  const signTx = vi.fn(async () => "aabb"), submitSigned = vi.fn(async () => ({ hash: "11".repeat(32) })), validateUnsigned = vi.fn(async () => validValidation());
  return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned, transactionStatus: async () => ({confirmed:false}) } } };
@@ -322,4 +330,12 @@ it("checks merged venue financial components before opening wallet signing", asy
   f.validateUnsigned.mockResolvedValue({ ...validValidation(), confirmation: { ...validValidation().confirmation, sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: "2500001", nftDepositLovelace: terms.nftDepositLovelace, escrowContributionLovelace: terms.escrowLovelace } });
   expect(await evaluateSubmit({ ...f.opts, intent: reviewed })).toMatchObject({ status: "error", message: expect.stringMatching(/confirmation amounts changed/i) });
   expect(f.signTx).not.toHaveBeenCalled();
+});
+
+it("keeps DirectSale owner cancel, expiry close and emergency close distinct in pending recovery",()=>{
+ const listing:Listing={id:"direct",chain:"cardano",venue:"cnftio",marketProfile:"cnft-v3-direct",utxo:{txHash:"bb".repeat(32),index:0},asset:{unit:"aa".repeat(28),policyId:"aa".repeat(28),assetName:"",quantity:"7"},collectionPolicyId:"aa".repeat(28),name:"Raw source",image:"",seller:SERVICE_ADDRESS,priceLovelace:"0"};
+ const owner:TxIntent={...intent,kind:"unlist",venue:"cnftio",aggroService:false,build:{action:"unlist",listings:[listing]}};
+ const close:TxIntent={...owner,build:{action:"unlist",listings:[listing],cnftAction:"close"}};
+ const emergency:TxIntent={...owner,build:{action:"unlist",listings:[listing],cnftAction:"emergency-close"}};
+ expect(sameIntentAction(owner,close)).toBe(false);expect(sameIntentAction(close,emergency)).toBe(false);expect(sameIntentAction(close,structuredClone(close))).toBe(true);
 });

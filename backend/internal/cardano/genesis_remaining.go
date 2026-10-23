@@ -78,7 +78,7 @@ func PlanGenesisRemainingBuy(d *LegacyMarketDatum, u UTxO) (*LegacyBuyPlan, erro
 	if err != nil {
 		return nil, err
 	}
-	if len(assets) != 1 || assets[0].Unit != s.Policy+s.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	if !legacyNamedNFTPresent(assets, s.Policy+s.Name) {
 		return nil, errors.New("Genesis buy requires exactly its datum NFT")
 	}
 	fee := legacyMax(big.NewInt(1_000_000), new(big.Int).Quo(new(big.Int).Mul(s.Price, big.NewInt(10)), s.FeeParameter))

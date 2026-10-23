@@ -115,8 +115,16 @@ func TestForeignMarketRejectsUnboundOrAmbiguousOrders(t *testing.T) {
 				u.Datum = hex.EncodeToString(encoded(t, marketC(0, []any{marketC(0, marketAddr(0x11, false, false), int64(-1))}, bytes.Repeat([]byte{0x11}, 28))))
 			}
 			order, err := DecodeForeignOrder(u, network)
-			if scenario == "bundle" || scenario == "negative-price" {
-				if err != nil || !order.RecoveryOnly || order.Price.Sign()!=0 { t.Fatal("nonstandard order was not isolated to owner recovery",order,err) }
+			if scenario == "bundle" {
+				if err != nil || order.JPGV3Basket == nil || order.RecoveryOnly || order.Price.Sign() <= 0 {
+					t.Fatal("valid V3 basket lost its authenticated price", order, err)
+				}
+				return
+			}
+			if scenario == "negative-price" {
+				if err != nil || !order.RecoveryOnly || order.Price.Sign() != 0 {
+					t.Fatal("nonstandard order was not isolated to owner recovery", order, err)
+				}
 				return
 			}
 			if err == nil {

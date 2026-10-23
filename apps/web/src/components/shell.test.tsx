@@ -17,7 +17,10 @@ it("restores footer branding and useful destinations with canonical navigation i
   expect(social).toHaveAttribute("rel", "noopener noreferrer");
   expect(social.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   const navigation = within(footer.getByRole("navigation", { name: "Footer" }));
-  expect(navigation.getAllByRole("link")).toHaveLength(4);
+  expect(navigation.getAllByRole("link")).toHaveLength(5);
+  const redemptions = navigation.getByRole("link", { name: "Redemptions" });
+  expect(redemptions).toHaveAttribute("href", "/market/activity-redemption");
+  expect(redemptions.querySelector("svg")).toHaveClass("lucide-hand-coins");
   const market = navigation.getByRole("link", { name: "Market" });
   const collections = navigation.getByRole("link", { name: "Collections" });
   expect(market).toHaveAttribute("href", "/");

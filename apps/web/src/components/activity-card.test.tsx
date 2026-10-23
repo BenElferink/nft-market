@@ -64,6 +64,23 @@ describe("historical activity cards", () => {
     expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");
   });
 
+  it("labels aggregate settlement as one complete order total", () => {
+    render(<ActivityCard event={{ ...event, kind:"sale", priceScope:"order", orderId:"source", members:[{unit:policy+"41",quantity:"2"},{unit:policy+"42",quantity:"7"}] }} />);
+    expect(screen.getByText("Order total")).toBeInTheDocument();
+    expect(screen.getByText(/2 asset types.*price for the complete order/)).toBeInTheDocument();
+    expect(screen.queryByText("Sold for")).not.toBeInTheDocument();
+  });
+
+  it("keeps accepted raw transfers distinct from unproven sale prices", () => {
+    render(<ActivityCard event={{ ...event, kind:"accept", amountLovelace:undefined, priceScope:"order", members:[{unit:policy+"41",quantity:"7"}] }} />);
+    expect(screen.getByTestId("activity-card-kind")).toHaveTextContent("Offer accepted");
+    expect(screen.getByText("Settlement price unavailable")).toBeInTheDocument();
+    expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");
+    expect(screen.getByText(/1 asset type.*transferred/)).toBeInTheDocument();
+    expect(screen.queryByText(/price for the complete order/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/₳0/)).not.toBeInTheDocument();
+  });
+
   it("does not present an unlisting as an available ask", () => {
     render(<ActivityCard event={{ ...event, kind: "unlist" }} />);
     expect(screen.getByTestId("activity-card-amount")).toHaveTextContent("—");

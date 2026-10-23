@@ -16,6 +16,7 @@ import {
   marketProfileById,
 } from "@aggro/types";
 import { cardanoBech32ToHex, inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
+import { isJpgValueCartListing, marketOrderFitsCart } from "./cart-order";
 import { walletOwnerAddress } from "@/lib/asset-owner";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
@@ -59,6 +60,7 @@ type ListingKey = Pick<Listing, "seller" | "venue"> & {
   recoveryOnly?: boolean;
   nativePrice?: Listing["nativePrice"];
   priceAssets?: Listing["priceAssets"];
+  marketOrder?: Listing["marketOrder"];
   asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
 };
 
@@ -255,7 +257,7 @@ export function listingAccess(opts: {
       canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
-      canCart: listed && flags.buyOk && !opts.listing.nativePrice && !opts.listing.priceAssets?.length,
+      canCart: listed && flags.buyOk && marketOrderFitsCart(opts.listing) && (isJpgValueCartListing(opts.listing) || !opts.listing.nativePrice && !opts.listing.priceAssets?.length),
       reason: "guest",
     };
   }
@@ -275,7 +277,7 @@ export function listingAccess(opts: {
     canStagedMigrate: false,
     canUpdatePrice: false,
     canList: false,
-    canCart: listed && flags.buyOk && !opts.listing.nativePrice && !opts.listing.priceAssets?.length,
+    canCart: listed && flags.buyOk && marketOrderFitsCart(opts.listing) && (isJpgValueCartListing(opts.listing) || !opts.listing.nativePrice && !opts.listing.priceAssets?.length),
     reason: "buyer",
   };
 }

@@ -17,6 +17,7 @@ import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { controlsPayment, sessionIdentity } from "@/lib/cardano-address";
 import { offersForAsset } from "@/lib/offers";
+import {CnftEscrowBatchActions} from "./cnft-escrow-batch-actions";
 import { OfferForm } from "@/components/offer-form";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { TruncatedAddress } from "@/components/truncated-address";
@@ -42,10 +43,13 @@ export function AssetOffers({
   listing,
   offers,
   royalty,
+  existingOnly = false,
 }: {
   listing: Listing;
   offers: Offer[];
   royalty?: SaleRoyalty;
+  /** A raw target's requested quantity is not evidence for a new NFT offer. */
+  existingOnly?: boolean;
 }) {
   const session = useWalletSession();
   const identity = sessionIdentity(session);
@@ -85,7 +89,7 @@ export function AssetOffers({
       <div>
         <h2 className="text-sm font-semibold tracking-tight">Offers</h2>
       </div>
-      {access.showOffer && !canFill ? (
+      {!existingOnly && access.showOffer && !canFill ? (
         <OfferForm
           policyId={listing.asset.policyId}
           assetName={listing.asset.assetName}
@@ -99,6 +103,7 @@ export function AssetOffers({
           disabledReason={access.offerDisabledReason}
         />
       ) : null}
+      <CnftEscrowBatchActions offers={rows}/>
       {rows.length === 0 ? (
         <p className="text-sm text-muted">No offers on this asset yet.</p>
       ) : (
@@ -110,7 +115,7 @@ export function AssetOffers({
             const canAccept = marketOrderCan(offer, "acceptOffer") && canFill && !isOfferor && (holdsAsset || Boolean(source)) && compatibility.compatible;
             return (
               <li
-                key={offer.id}
+                key={offer.projectionId ?? offer.id}
                 data-testid="asset-offer"
                 className="glass flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-sm"
               >
@@ -120,6 +125,8 @@ export function AssetOffers({
                   <TruncatedAddress address={offer.offeror} />
                 </div>
                 <OfferRowActions
+                  offer={offer}
+                  target={listing}
                   venue={offer.venue}
                   chain={offer.chain ?? listing.chain}
                   onAccept={

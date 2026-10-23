@@ -3,6 +3,7 @@ import { authenticateDatum } from "./datum-witness.ts";
 import { bytesToHex } from "./hex.ts";
 import type { LegacyAsset, LegacyBuyPlan, LegacyRecoveryInput } from "./legacy-market.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
+import { fliprSourceRefundAssets } from "./flipr-source-value.ts";
 
 export const FLIPR_FEE_KEY = "ffdb13373ff4a2ca98657a357176967b4533799f74607b9bf31ed194";
 export const FLIPR_HASHES = {
@@ -45,8 +46,9 @@ export function parseFliprPurchaseDatum(data: Data.Data, profile: FliprProfile):
 export function planFliprBuy(input: { datum: FliprPurchaseDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): FliprBuyPlan {
   const d = input.datum;
   if (!Object.hasOwn(FLIPR_HASHES, d.profile) || ![d.owner, d.policyId, d.royaltyKey, d.extraFeeKey].every(k => /^[0-9a-f]{56}$/.test(k)) || !/^(?:[0-9a-f]{2}){0,32}$/.test(d.assetName) || number(d.price) === null || number(d.royaltyParameter, true) === null || d.royaltyParameter > 980n || number(d.extraFeeParameter, true) === null || d.extraFeeParameter > 20n || (d.profile === "flipr-v1" && (d.extraFeeParameter !== 0n || d.extraFeeKey !== FLIPR_FEE_KEY))) throw new Error("Invalid Flipr purchase parameters.");
-  const unit = d.policyId + d.assetName, asset = input.inputAssets[0];
-  if (number(input.inputLovelace) === null || input.inputAssets.length !== 1 || !asset || asset.unit !== unit || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => d.assetName.startsWith(prefix))) throw new Error("Flipr buy requires exactly its datum NFT and positive source ADA.");
+  const unit = d.policyId + d.assetName;
+  if (number(input.inputLovelace) === null) throw new Error("Flipr buy requires positive source ADA.");
+  fliprSourceRefundAssets(input.inputAssets, unit);
   const round = (n: bigint) => d.profile === "flipr-v1" ? (n + 999n) / 1000n : n / 1000n;
   let fixedFee = round(d.price * (20n - d.extraFeeParameter)), extraFee = round(d.price * d.extraFeeParameter), royalty = round(d.price * d.royaltyParameter);
   const sellerMinimum = round(d.price * (980n - d.royaltyParameter));

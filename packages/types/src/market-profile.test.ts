@@ -5,13 +5,14 @@ import { VENUE_ADDRESSES, defaultWatchAddresses, venueFromAddress } from "./venu
 
 describe("reviewed marketplace deployments", () => {
   it("pins every version and separates dependencies from order contracts", () => {
-    expect(MARKET_PROFILES).toHaveLength(25);
+    expect(MARKET_PROFILES).toHaveLength(26);
     const ask = marketProfileById("jpg-v3-ask")!;
     expect(marketProfileByHash(ask.paymentHash, "PlutusV2", "mainnet")).toBe(ask);
     expect(marketProfileByHash(ask.paymentHash, "PlutusV1", "mainnet")).toBeNull();
     expect(marketProfileByHash(ask.paymentHash, "PlutusV2", "preprod")).toBeNull();
     for (const p of MARKET_PROFILES) {
-      expect(Object.keys(p.actions).sort()).toEqual(["acceptOffer", "buy", "cancelOffer", "migrate", "unlist"]);
+      expect(Object.keys(p.actions).filter(action => action !== "settleAuction").sort()).toEqual(["acceptOffer", "buy", "cancelOffer", "migrate", "unlist"]);
+      if (p.actions.settleAuction) expect(p.id).toBe("cnft-v3-auction");
       expect(p.evidence.ticket).toMatch(/^NFT-\d+$/);
       if (["fee", "treasury", "configuration", "mint"].includes(p.role)) expect(Object.values(p.actions)).not.toContain(true);
     }
@@ -35,7 +36,7 @@ describe("reviewed marketplace deployments", () => {
     };
     for (const [id, actions] of Object.entries(allowed)) {
       const profile = marketProfileById(id)!;
-      expect(profile.maxOrders).toBe(1);
+      expect(profile.maxOrders).toBe(id === "cnft-v3-escrow" ? 16 : 1);
       for (const [action, enabled] of Object.entries(profile.actions)) expect(enabled).toBe(actions.includes(action));
       expect(profile.actions.migrate).toBe(false);
     }
@@ -121,7 +122,7 @@ describe("reviewed marketplace deployments", () => {
     const aggro = { venue: "aggro" }, jpg = { venue: "jpg-v3", marketProfile: "jpg-v3-ask" }, wayup = { venue: "wayup", marketProfile: "wayup-ask" };
     for (const action of ["buy", "unlist"] as const) {
       for (const orders of [[aggro, jpg], [aggro, wayup], [jpg, wayup], [aggro, jpg, wayup]]) expect(marketComposition(orders, action).compatible).toBe(true);
-      expect(marketComposition([aggro, wayup, wayup], action).compatible).toBe(false);
+      expect(marketComposition([aggro, wayup, wayup], action).compatible).toBe(true);
       expect(marketComposition([jpg, ...Array.from({ length: 8 }, () => aggro), wayup], action).compatible).toBe(true);
       for (const order of [{ venue: "jamonbread", marketProfile: "jab-instant-buy" }, { venue: "tokenriot", marketProfile: "tokenriot-market" }, { venue: "jpg-v2", marketProfile: "jpg-v2-swap" }, { venue: "jpg-v2", marketProfile: "jpg-legacy-buysell" }]) expect(marketComposition([aggro, order], action).compatible).toBe(false);
     }

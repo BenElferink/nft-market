@@ -61,12 +61,14 @@ func tokenRiotSameAssets(a, b []cardano.Asset) bool {
 }
 
 type tokenRiotOperation struct {
+	rawPeer     bool
 	build       Build
 	plan        *foreignPlan
 	pure        *cardano.TokenRiotPlan
 	sources     []cardano.UTxO
 	priceAssets []cardano.Asset
 	config      *cardano.TokenRiotAuthenticatedConfig
+	complete    *cardano.TokenRiotCompletePlan
 }
 type tokenRiotResolve func(cardano.Ref, string, string, string, string) (cardano.UTxO, *cardano.ForeignOrder, error)
 
@@ -95,7 +97,12 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 		if err != nil {
 			return nil, err
 		}
-		if err = checkForeignListing(*l, u, order); err != nil {
+		if order.TokenRiotValue != nil || l.MarketOrder != nil {
+			err = tokenRiotCompleteListing(*l, u, order, b.Action)
+		} else {
+			err = checkForeignListing(*l, u, order)
+		}
+		if err != nil {
 			return nil, err
 		}
 		if !reflect.DeepEqual(l.NativePrice, cardano.TokenRiotNativePrice(order.TokenRiot)) {
@@ -105,7 +112,17 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 			if err = configuration(); err != nil {
 				return nil, err
 			}
-			if order.TokenRiot.Payment.PolicyID != "" {
+			if order.TokenRiotValue != nil {
+				unit, e := tokenRiotCompletePaymentUnit(b, order)
+				if e != nil {
+					return nil, e
+				}
+				result.complete, err = cardano.PlanTokenRiotCompleteBuy(u, result.config.Input, wallet.ChangeAddress, unit, &validity, s.Network)
+				if err == nil {
+					result.pure = result.complete.TokenRiotPlan
+					result.priceAssets = result.complete.PriceAssets
+				}
+			} else if order.TokenRiot.Payment.PolicyID != "" {
 				var plan *cardano.TokenRiotTokenBuyPlan
 				plan, err = cardano.TokenRiotPlanTokenBuy(u, result.config.Input, wallet.ChangeAddress, b.SelectedPaymentUnit, validity, s.Network)
 				if err == nil {
@@ -128,7 +145,19 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 			if e != nil {
 				return nil, e
 			}
-			if outside {
+			if order.TokenRiotValue != nil {
+				var config *cardano.UTxO
+				if !outside {
+					if err = configuration(); err != nil {
+						return nil, err
+					}
+					config = &result.config.Input
+				}
+				result.complete, err = cardano.PlanTokenRiotCompleteRemove(u, config, owner, validity, s.Network)
+				if err == nil {
+					result.pure = result.complete.TokenRiotPlan
+				}
+			} else if outside {
 				result.pure, err = cardano.TokenRiotPlanRemove(u, owner, validity, s.Network)
 			} else {
 				if err = configuration(); err != nil {
@@ -166,20 +195,50 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 			if err != nil {
 				return nil, err
 			}
-			result.pure, err = cardano.TokenRiotPlanCancelValueOffer(u, owner, s.Network)
+			if o.MarketOrder != nil {
+				if _, err = tokenRiotCompleteOfferMetadata(o, u, nil, b.Action); err != nil {
+					return nil, err
+				}
+				result.complete, err = cardano.PlanTokenRiotCompleteRemove(u, nil, owner, validity, s.Network)
+				if err == nil {
+					result.pure = result.complete.TokenRiotPlan
+				}
+			} else {
+				result.pure, err = cardano.TokenRiotPlanCancelValueOffer(u, owner, s.Network)
+			}
+		} else if b.SourceOrder != nil {
+			if err = tokenRiotRawPeerPlan(ctx, s, result, u, wallet, validity, resolve); err != nil {
+				return nil, err
+			}
 		} else {
 			l := result.build.Listing
 			if l == nil || l.Venue != "tokenriot" || l.UTxO != *order.TokenRiot.Target {
 				return nil, errors.New("Token Riot acceptance requires the exact live target listing")
 			}
-			ask, askOrder, e := resolve(l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, b.Action)
+			ask, askOrder, e := resolve(l.UTxO, l.Venue, l.MarketProfile, l.MarketAddress, "unlist")
 			if e != nil {
 				return nil, e
 			}
-			if e = checkForeignListing(*l, ask, askOrder); e != nil {
+			complete := askOrder.TokenRiotValue != nil || l.MarketOrder != nil || o.MarketOrder != nil
+			if complete {
+				e = tokenRiotCompleteListing(*l, ask, askOrder, b.Action)
+			} else {
+				e = checkForeignListing(*l, ask, askOrder)
+			}
+			if e != nil {
 				return nil, e
 			}
-			if o.PolicyID != askOrder.Policy || o.Name != askOrder.Name || b.AssetUnit != askOrder.Policy+askOrder.Name {
+			if complete {
+				if o.MarketOrder == nil || l.MarketOrder == nil {
+					return nil, errors.New("Token Riot complete pair needs both source manifests")
+				}
+				if _, e = tokenRiotCompleteOfferMetadata(o, u, &ask, b.Action); e != nil {
+					return nil, e
+				}
+				if ask.Quantity(o.PolicyID+o.Name).Sign() <= 0 || b.AssetUnit != "" && ask.Quantity(b.AssetUnit).Sign() <= 0 {
+					return nil, errors.New("Token Riot focused offer target is absent from the complete source")
+				}
+			} else if o.PolicyID != askOrder.Policy || o.Name != askOrder.Name || b.AssetUnit != askOrder.Policy+askOrder.Name {
 				return nil, errors.New("Token Riot offer target NFT changed")
 			}
 			owner, e := foreignPaymentOwnerAddress(askOrder, wallet, s.Network)
@@ -190,10 +249,18 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 				return nil, err
 			}
 			var plan *cardano.TokenRiotValueOfferPlan
-			plan, err = cardano.TokenRiotPlanValueOffer(ask, u, result.config.Input, owner, validity, s.Network)
-			if err == nil {
-				result.pure = plan.TokenRiotPlan
-				result.priceAssets = plan.PriceAssets
+			if complete {
+				result.complete, err = cardano.PlanTokenRiotCompleteOffer(ask, u, result.config.Input, owner, &validity, s.Network)
+				if err == nil {
+					result.pure = result.complete.TokenRiotPlan
+					result.priceAssets = result.complete.PriceAssets
+				}
+			} else {
+				plan, err = cardano.TokenRiotPlanValueOffer(ask, u, result.config.Input, owner, validity, s.Network)
+				if err == nil {
+					result.pure = plan.TokenRiotPlan
+					result.priceAssets = plan.PriceAssets
+				}
 			}
 			result.sources = append(result.sources, ask)
 			l.MarketOwnerKey = askOrder.Owner
@@ -207,6 +274,9 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 	order.TokenRiotPlan = result.pure
 	result.plan, err = planForeignTokenRiot(u, order, b.Action, p)
 	if err != nil {
+		return nil, err
+	}
+	if err = tokenRiotCompletePrepared(result); err != nil {
 		return nil, err
 	}
 	if b.Action == "buy" || b.Action == "unlist" {
@@ -226,6 +296,9 @@ func tokenRiotOperationPlan(ctx context.Context, s Service, b *Build, wallet Wal
 }
 
 func tokenRiotPresentation(operation *tokenRiotOperation, wallet string) []Payout {
+	if rows := tokenRiotCompletePresentation(operation, wallet); rows != nil {
+		return rows
+	}
 	result := []Payout{}
 	action := operation.build.Action
 	total, escrow, fees := new(big.Int), new(big.Int), new(big.Int)
@@ -280,7 +353,7 @@ func (s Service) prepareTokenRiotOperation(ctx context.Context, r PrepareRequest
 			return u, nil, e
 		}
 		order.Profile = pinned
-		if s.isFeeReceiptPolicy(order.Policy) {
+		if (action == "buy" || action == "accept-offer") && s.isFeeReceiptPolicy(order.Policy) {
 			return u, nil, errors.New("fee authorization receipts cannot be traded")
 		}
 		return u, order, nil
@@ -320,6 +393,9 @@ func (c *check) tokenRiotSettlement(ctx context.Context, required bool) (bool, e
 	}
 	if !reflect.DeepEqual(c.r.Intent.Build, &operation.build) {
 		return true, errors.New("Token Riot prepared terms changed; refresh and confirm")
+	}
+	if err = c.tokenRiotCompleteContext(operation); err != nil {
+		return true, err
 	}
 	inputs := make([]cardano.UTxO, 0, len(c.inputs))
 	for _, u := range c.inputs {

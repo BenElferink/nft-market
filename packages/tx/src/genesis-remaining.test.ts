@@ -81,9 +81,12 @@ describe("Genesis v1/v4 exact independently qualified programs", () => {
 
   it.each(["genesis-v1", "genesis-v4"] as const)("rejects %s wrong source, non-NFTs, zero funding and overflow", profile => {
     const parsed = parseGenesisRemainingDatum(datum(profile), profile)!;
-    for (const inputAssets of [[], [{ unit: policy + "42", quantity: "1" }], [{ unit, quantity: "2" }], [{ unit, quantity: "1" }, { unit: policy + "42", quantity: "1" }]]) {
+    for (const inputAssets of [[], [{ unit: policy + "42", quantity: "1" }], [{ unit, quantity: "2" }]]) {
       expect(() => planGenesisRemainingBuy({ datum: parsed, inputLovelace: 1_814_813n, inputAssets })).toThrow(/exactly/);
     }
+    const base=planGenesisRemainingBuy({datum:parsed,inputLovelace:1_814_813n,inputAssets:[{unit,quantity:"1"}]});
+    expect(planGenesisRemainingBuy({datum:parsed,inputLovelace:1_814_813n,inputAssets:[{unit,quantity:"1"},{unit:policy+"42",quantity:"17"}]}).price).toBe(base.price);
+    expect(()=>planGenesisRemainingBuy({datum:parsed,inputLovelace:1_814_813n,inputAssets:[{unit,quantity:"1"},{unit,quantity:"1"}]})).toThrow(/Value/);
     expect(() => planGenesisRemainingBuy({ datum: parsed, inputLovelace: 0n, inputAssets: [{ unit, quantity: "1" }] })).toThrow(/positive source ADA/);
     for (const assetName of ["000643b041", "0014df1041", "001bc28041"]) expect(() => planGenesisRemainingBuy({ datum: { ...parsed, sale: { ...parsed.sale, assetName } }, inputLovelace: 1_814_813n, inputAssets: [{ unit: policy + assetName, quantity: "1" }] })).toThrow(/exactly/);
     expect(() => plan(profile, 0xffff_ffff_ffff_ffffn, 1n)).toThrow(/positive ADA/);

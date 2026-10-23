@@ -57,10 +57,18 @@ export function feeQuoteServiceFee(quote: FeeQuote, expected: { assetCount: numb
   return expectedAmount;
 }
 
+/** Trade fees count source orders; migration fees count explicitly created asks. */
+export function feeOperationAssetCount(build: { action: string; items?: readonly unknown[]; listings?: readonly unknown[] } | undefined, fallback = 1): number {
+  if (!build) return fallback;
+  if (build.action === "list" || build.action === "migrate" && build.items?.length) return build.items?.length ?? 0;
+  if (build.action === "buy" || build.action === "unlist") return build.listings?.length ?? 0;
+  return 1;
+}
+
 /** Replace the confirmation's service line with the validated server snapshot. */
 export function applyFeeQuote<T extends { payouts: Array<{ label?: string; lovelace: string }>; notes: string[] }>(intent: T, quote: FeeQuote): T & { feeQuote: FeeQuote } {
   const build = (intent as T & { build?: { action: string; items?: unknown[]; listings?: unknown[] } }).build;
-  const assetCount = build?.action === "list" ? build.items?.length : build?.action === "buy" || build?.action === "unlist" ? build.listings?.length : build ? 1 : quote.assetCount;
+  const assetCount = feeOperationAssetCount(build,quote.assetCount);
   const fee = feeQuoteServiceFee(quote, { assetCount: assetCount ?? quote.assetCount, action: build?.action });
   const rows = intent.payouts.filter(row => row.label === "Aggro service fee");
   if (rows.length !== 1) throw new Error("Transaction needs exactly one service fee line before applying a quote.");

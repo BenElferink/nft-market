@@ -4,7 +4,7 @@ import "testing"
 
 func TestMarketProfileIdentityAndDependencies(t *testing.T) {
 	profiles := MarketProfilesList()
-	if len(profiles) != 25 {
+	if len(profiles) != 26 {
 		t.Fatalf("deployment inventory changed: %d", len(profiles))
 	}
 	for _, p := range profiles {
@@ -75,7 +75,11 @@ func TestQualifiedCNFTActionsKeepCounterAndAuctionBoundaries(t *testing.T) {
 	}
 	for id, actions := range qualified {
 		p, ok := MarketProfileByID(id)
-		if !ok || p.MaxOrders != 1 || p.Allows("migrate") || p.Allows("list") || p.Allows("offer") {
+		maxOrders := 1
+		if id == "cnft-v3-escrow" {
+			maxOrders = 16
+		}
+		if !ok || p.MaxOrders != maxOrders || p.Allows("migrate") || p.Allows("list") || p.Allows("offer") {
 			t.Fatal("CNFT composition or creation boundary changed", id)
 		}
 		for _, action := range []string{"buy", "unlist", "acceptOffer", "cancelOffer"} {

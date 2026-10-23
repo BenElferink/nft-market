@@ -10,7 +10,7 @@ import (
 // Key ranges survive deletions between index and page reads. Pages have ample
 // growth room; overflow fails explicitly instead of silently dropping URLs.
 const sitemapAssets = `SELECT unit FROM assets WHERE chain='cardano' AND ` + nftSQL + `
-UNION SELECT l.unit FROM listings l WHERE l.chain='cardano' AND l.body->'asset'->>'quantity'='1'
+UNION SELECT l.unit FROM listings l WHERE l.chain='cardano' AND NOT(l.body ? 'marketOrder') AND l.body->'asset'->>'quantity'='1'
  AND substring(l.unit,57,8) NOT IN ('000643b0','0014df10','001bc280')
  AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.chain=l.chain AND a.unit=l.unit)`
 const sitemapKeys = `SELECT 'collection' AS kind,policy_id AS key FROM collections WHERE chain='cardano' AND nft_count>0

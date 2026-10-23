@@ -37,6 +37,12 @@ func (s Service) isFeeReceiptPolicy(policy string) bool {
 // Admission is derived from the resolved source and its authenticated datum.
 // Client profile fields cannot select the signing or mint exception.
 func (c *check) bindLegacySettlement(ctx context.Context) error {
+	if escrowBatchOperands(c.r.Intent.Build) {
+		return nil
+	}
+	if handled, err := c.bindLegacyJPGValue(ctx); handled {
+		return err
+	}
 	if handled, err := c.bindJabLegacySettlement(ctx); handled {
 		return err
 	}
@@ -111,11 +117,17 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 		if order.Kind == "asset" {
 			unit = order.Policy + order.Name
 		}
-		nft, err := c.walletNFT(unit)
-		if err != nil {
-			return err
+		key, err := paymentKey(c.r.Wallet.ChangeAddress, c.s.Network)
+		if order.CNFT == nil || b.SelectedReceives == nil {
+			nft, err := c.walletNFT(unit)
+			if err != nil {
+				return err
+			}
+			key, err = paymentKey(nft.Address, c.s.Network)
+			if err != nil {
+				return err
+			}
 		}
-		key, err := paymentKey(nft.Address, c.s.Network)
 		if err != nil {
 			return err
 		}
@@ -127,7 +139,27 @@ func (c *check) bindLegacySettlement(ctx context.Context) error {
 
 // Full live plans bind the receipt to the buyer's NFT output. No new source
 // value or service payment is hidden in the protocol token.
-func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol) (*foreignPlan, error) {
+func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrder, action, unit, wallet string, p provider.Protocol, selections ...[]cardano.MarketOrderPaymentSelection) (*foreignPlan, error) {
+	if order.LegacyJPGValue != nil {
+		return nil, errors.New("complete a55f Value requires its source-bound planner")
+	}
+	if order.VenueValue != nil && order.Profile.ID == "wayup-ask" && (action == "buy" || action == "unlist") {
+		plan, err := makeVenueValuePlan(s, u, order, action, wallet, unit, p)
+		if err != nil {
+			return nil, err
+		}
+		return plan.plan, nil
+	}
+	if order.JPGV3Basket != nil {
+		return planForeignJPGV3Basket(s, u, order, action, wallet, p)
+	}
+	if order.JPGGeneralValue != nil {
+		var selected []cardano.MarketOrderPaymentSelection
+		if len(selections) > 0 {
+			selected = selections[0]
+		}
+		return planForeignJPGGeneral(s, u, order, action, wallet, p, selected)
+	}
 	if order.JPGValueAsk != nil {
 		return planForeignJPGValueAsk(s, u, order, action, wallet, p)
 	}
@@ -135,6 +167,26 @@ func planForeignForService(s Service, u cardano.UTxO, order *cardano.ForeignOrde
 		return planForeignFliprNativeForService(s, u, order, action, wallet, p)
 	}
 	plan, err := planForeign(u, order, action, unit, wallet, p)
+	if err == nil && order.CNFT != nil && (action == "buy" || action == "accept-offer") {
+		for _, pay := range order.CNFT.Plan.SourceTransfers {
+			if pay.Key == order.CNFT.Plan.Actor && strings.Contains(pay.Label, "delivered to taker") {
+				for u, q := range pay.Value {
+					if len(u) >= 56 && q.Sign() > 0 && s.isFeeReceiptPolicy(u[:56]) {
+						return nil, errors.New("CNFT cannot trade fee authorization receipt assets")
+					}
+				}
+			}
+		}
+		if order.CNFT.Direct != nil {
+			for _, pay := range order.CNFT.Direct.Payouts {
+				for u, q := range pay.Value {
+					if len(u) >= 56 && q.Sign() > 0 && s.isFeeReceiptPolicy(u[:56]) {
+						return nil, errors.New("CNFT cannot price an order in fee authorization receipt assets")
+					}
+				}
+			}
+		}
+	}
 	if err != nil || order.Legacy == nil || action != "buy" {
 		return plan, err
 	}

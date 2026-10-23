@@ -21,6 +21,10 @@ import { hideIntentListings } from "@/lib/spent-listings";
 import { useTradingUnavailable } from "@/components/trading-status";
 import { pendingMessage, pendingTransaction, pendingConfirmed, type PendingTransaction, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
 
+import {CnftEscrowBatchReview} from "./cnft-escrow-batch-review";
+import { CnftAuctionReview } from "./cnft-auction-review";
+import { JpgOwnerCancelReview } from "./jpg-owner-cancel-review";
+
 function checkoutNotes(notes: string[]): string[] {
   return notes.filter((note) => !/third-party/i.test(note) && !/redeemer/i.test(note));
 }
@@ -30,7 +34,10 @@ function ConfirmBody({ intent }: { intent: TxIntent }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">{intent.description}</p>
-      {intent.build?.action === "accept-offer" ? <p className="break-all text-sm" data-testid="confirm-asset-unit">NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</p> : null}
+      {intent.build?.action === "accept-offer" && (intent.build.listing || intent.build.assetUnit) ? <p className="break-all text-sm" data-testid="confirm-asset-unit">{intent.build.listing?.marketOrder ? <>Selected source: {intent.build.listing.utxo.txHash}#{intent.build.listing.utxo.index}</> : <>NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</>}</p> : null}
+      {intent.build?.action === "settle-auction" ? <CnftAuctionReview listing={intent.build.auction} intent={intent} /> : null}
+      <CnftEscrowBatchReview intent={intent}/>
+      <JpgOwnerCancelReview intent={intent}/>
       <FeeBreakdown intent={intent} collapsible={false} />
       <FeeReceiptNotice intent={intent} />
       {intent.build?.action === "list" && intent.build.items[0]?.sourceUtxo ? <p className="break-words text-sm" data-testid="staged-list-terms">Recovered NFT output: {intent.build.items[0].sourceUtxo.txHash}#{intent.build.items[0].sourceUtxo.index}. Royalty ceiling: {Number(intent.build.items[0].maxRoyaltyBps) / 100}%.</p> : null}

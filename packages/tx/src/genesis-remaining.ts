@@ -41,8 +41,10 @@ export function genesisRemainingRedeemer(profile: GenesisRemainingProfile, actio
 export function planGenesisRemainingBuy(input: { datum: GenesisRemainingDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): GenesisRemainingBuyPlan {
   const d = input.datum, s = d.sale, six = d.profile === "genesis-v1";
   if (!Object.hasOwn(GENESIS_REMAINING_HASHES, d.profile) || !s || ![d.owner, s.policyId, s.feeKey, ...(six ? [] : [s.royaltyKey])].every(k => /^[0-9a-f]{56}$/.test(k)) || !/^(?:[0-9a-f]{2}){0,32}$/.test(s.assetName) || number(s.price) === null || number(s.feeParameter) === null || number(s.royaltyParameter, true) === null || (six && (s.royaltyKey !== "" || s.royaltyParameter !== 0n))) throw new Error("Invalid Genesis purchase parameters.");
-  const asset = input.inputAssets[0], unit = s.policyId + s.assetName;
-  if (number(input.inputLovelace) === null || input.inputAssets.length !== 1 || !asset || asset.unit !== unit || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => s.assetName.startsWith(prefix))) throw new Error("Genesis buy requires exactly its datum NFT and positive source ADA.");
+  const unit = s.policyId + s.assetName, asset = input.inputAssets.find(a=>a.unit===unit);
+  const seen=new Set<string>();
+  for (const a of input.inputAssets) { if (!/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(a.unit) || seen.has(a.unit) || !/^[1-9][0-9]*$/.test(a.quantity) || BigInt(a.quantity)>maximum) throw new Error("Invalid complete Genesis source Value."); seen.add(a.unit) }
+  if (number(input.inputLovelace) === null || input.inputAssets.length>64 || !asset || asset.unit !== unit || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => s.assetName.startsWith(prefix))) throw new Error("Genesis buy requires exactly its datum NFT and positive source ADA.");
   let fee = max(1_000_000n, s.price * 10n / s.feeParameter);
   let royalty = s.royaltyParameter === 0n ? 0n : max(1_000_000n, s.price * 10n / s.royaltyParameter);
   let sellerMinimum = max(1_000_000n, s.price - (d.owner === s.feeKey ? 0n : fee) - (d.owner === s.royaltyKey ? 0n : royalty));

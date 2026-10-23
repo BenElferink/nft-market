@@ -47,7 +47,20 @@ func parseForeignLegacy(u UTxO, network string) (*ForeignOrder, error) {
 	if len(u.Assets) == 0 {
 		return nil, errors.New("this legacy recovery requires a single NFT ask")
 	}
-	asset, err := oneMarketNFT(u)
+	var asset Asset
+	if datum.Sale != nil {
+		_, assets, e := legacyInputValue(u)
+		if e != nil {
+			return nil, e
+		}
+		unit := datum.Sale.Policy + datum.Sale.Name
+		if !legacyNamedNFTPresent(assets, unit) {
+			return nil, errors.New("legacy named NFT is absent from complete source")
+		}
+		asset = Asset{Unit: unit, Quantity: "1"}
+	} else {
+		asset, err = oneMarketNFT(u)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +81,22 @@ func parseForeignLegacy(u UTxO, network string) (*ForeignOrder, error) {
 	}
 	if order.Price.Sign() <= 0 {
 		return nil, errors.New("legacy ask price is unavailable")
+	}
+	if datum.Sale != nil && len(u.Assets) > 1 {
+		plan, e := PlanLegacyBuy(datum, u)
+		if e != nil {
+			order.RecoveryOnly = true
+			order.Price.SetInt64(0)
+			plan = nil
+		}
+		manifest, e := LegacyNamedNFTManifest(u, datum, plan)
+		if e != nil {
+			return nil, e
+		}
+		order.LegacyNamedValue = &manifest
+		if plan != nil {
+			order.Price.Set(plan.Price)
+		}
 	}
 	return order, nil
 }

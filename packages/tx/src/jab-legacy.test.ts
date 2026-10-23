@@ -40,6 +40,7 @@ describe("exact JOB legacy V1 purchase economics", () => {
     expect(new Set(plan.payouts.map(p => p.address)).size).toBe(plan.payouts.length);
     expect(plan).toMatchObject({ combinesSellerAndEscrow: true, requiresUniquePayoutAddresses: true, forbidsPubkeyOutputDatums: true, requiresSourceNFT: true, requiresBuyerDelivery: true, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true, requiresSingleSigner: true, aggroFeeSignerCompatible: false, programAllowsAdditionalSigners: true });
   });
+  it("retains incidental raw escrow without changing named NFT merchandise or economics",()=>{const p=planJabLegacyPurchase(source(datum(),[...assets,{unit:"aa".repeat(28),quantity:"18446744073709551615"}]));expect(p.incidentalAssets).toEqual([{unit:"aa".repeat(28),quantity:"18446744073709551615"}]);expect(p.price).toBe(100000000n);expect(p.datum.sale.policyId+p.datum.sale.assetName).toBe(unit);});
   it("pins one full treasury address rather than interpreting its two keys as two recipients", () => {
     expect(JAB_LEGACY_TREASURY_ADDRESS).toBe(addressFromPaymentStake(JAB_LEGACY_TREASURY_PAYMENT, JAB_LEGACY_TREASURY_STAKE, "mainnet"));
     expect(buy().payouts.find(p => p.label === "Venue fee")?.address).toBe(JAB_LEGACY_TREASURY_ADDRESS);
@@ -62,7 +63,7 @@ describe("exact JOB legacy V1 purchase economics", () => {
   it("rejects source mismatch, malformed values, zero/negative price and unsafe royalty", () => {
     for (const price of [0n, -1n, 0x10000000000000000n]) expect(() => planJabLegacyPurchase(source(datum(price)))).toThrow();
     for (const bps of [-1n, 10001n, 10000n]) expect(() => buy(100_000_000n, bps)).toThrow();
-    for (const rows of [[], [{ unit, quantity: "2" }], [{ unit, quantity: "01" }], [{ unit: unit.slice(0, -2) + "45", quantity: "1" }], [...assets, { unit: "aa".repeat(28), quantity: "1" }]]) expect(() => planJabLegacyPurchase(source(datum(), rows))).toThrow();
+    for (const rows of [[], [{ unit, quantity: "2" }], [{ unit, quantity: "01" }], [{ unit: unit.slice(0, -2) + "45", quantity: "1" }]]) expect(() => planJabLegacyPurchase(source(datum(), rows))).toThrow();
     const plan = buy();
     expect(() => planJabLegacyBuy({ datum: { ...plan.datum, owner: "99".repeat(28) }, inputLovelace: 2_000_000n, inputAssets: assets })).toThrow(/mismatch/);
     expect(() => planJabLegacyBuy({ datum: { ...plan.datum, sale: { ...plan.datum.sale, feeParameter: 250n } }, inputLovelace: 2_000_000n, inputAssets: assets })).toThrow(/parameters/);

@@ -102,6 +102,13 @@ func ParseForeignFliprNative(u UTxO, network string) (*ForeignOrder, error) {
 	order := &ForeignOrder{FliprNative: d, Legacy: &LegacyMarketDatum{Profile: "flipr-v2", Owner: d.Owner}, Profile: profile, Owner: d.Owner, Seller: owner, Kind: "ask", Price: new(big.Int), Deposit: u.Quantity("lovelace"), Escrow: u.Quantity("lovelace"), Payouts: []ForeignPayout{}}
 	if purchase, buyErr := AuthenticateFliprNativeOrder(u, network); buyErr == nil && purchase.Policy+purchase.Name != purchase.PaymentPolicy+purchase.PaymentName {
 		order.FliprNative, order.Policy, order.Name = purchase, purchase.Policy, purchase.Name
+		if len(u.Assets) > 1 {
+			manifest, manifestErr := FliprNativeSourceManifest(u, network)
+			if manifestErr != nil {
+				return nil, manifestErr
+			}
+			order.LegacyNamedValue = &manifest
+		}
 		return order, nil
 	}
 	// This is an implemented C1-only form, not a capability-activation flag.
@@ -130,22 +137,8 @@ func FliprNativeOrderTerms(order *ForeignOrder) store.Document {
 	}
 	if !order.RecoveryOnly {
 		d := order.FliprNative
-		floor := func(parameter *big.Int) *big.Int {
-			return new(big.Int).Quo(new(big.Int).Mul(d.Quantity, parameter), big.NewInt(1000))
-		}
-		fixed, extra, royalty := floor(new(big.Int).Sub(big.NewInt(20), d.ExtraFeeParameter)), floor(d.ExtraFeeParameter), floor(d.RoyaltyParameter)
-		aliased := new(big.Int)
-		if d.Owner == FliprMarketplaceKey {
-			aliased, fixed = legacyMax(aliased, fixed), new(big.Int)
-		}
-		if d.Owner == d.ExtraFeeKey {
-			aliased, extra = legacyMax(aliased, extra), new(big.Int)
-		}
-		if d.Owner == d.RoyaltyKey {
-			aliased, royalty = legacyMax(aliased, royalty), new(big.Int)
-		}
-		residual := new(big.Int).Sub(d.Quantity, new(big.Int).Add(new(big.Int).Add(fixed, extra), royalty))
-		seller := legacyMax(aliased, legacyMax(floor(new(big.Int).Sub(big.NewInt(980), d.RoyaltyParameter)), residual))
+		economic := fliprNativeEconomics(d)
+		fixed, extra, royalty, seller := economic.fixed, economic.extra, economic.royalty, economic.seller
 		for _, p := range []struct {
 			key, label string
 			quantity   *big.Int
@@ -163,6 +156,9 @@ func FliprNativeOrderTerms(order *ForeignOrder) store.Document {
 func FliprNativeListingDocument(u UTxO, order *ForeignOrder) store.Document {
 	unit := order.Policy + order.Name
 	listing := store.Document{"id": "flipr:" + u.Ref.String(), "venue": "flipr", "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": order.Policy, "assetName": order.Name, "unit": unit, "quantity": u.Quantity(unit).String()}, "name": DisplayName(order.Name, unit[max(0, len(unit)-16):]), "image": "", "seller": order.Seller, "collectionPolicyId": order.Policy, "marketOwnerKey": order.Owner, "marketProfile": "flipr-v2", "marketAddress": u.Address, "priceLovelace": "0", "marketTerms": FliprNativeOrderTerms(order)}
+	if order.LegacyNamedValue != nil {
+		listing["marketOrder"] = *order.LegacyNamedValue
+	}
 	if order.RecoveryOnly {
 		listing["recoveryOnly"] = true
 	} else {

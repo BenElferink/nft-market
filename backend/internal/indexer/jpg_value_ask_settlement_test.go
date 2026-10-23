@@ -74,7 +74,8 @@ func TestJPGValueAskSettlementAttributesOnlyEconomicPrice(t *testing.T) {
 		for _, alias := range []bool{false, true} {
 			u, outputs, plan := jpgValueSettlementFixture(t, mixed, alias)
 			proof := e.jpgValueAskSaleEvidence(u, 1, 0, outputs)
-			if proof.Action != "buy" || proof.PriceLovelace != plan.Ask.Price.String() || !reflect.DeepEqual(proof.PriceAssets, plan.Ask.PriceAssets) {
+			orderID, _ := cardano.CanonicalMarketOrderID("jpg-v2-swap", u.Ref)
+			if proof.Action != "buy" || proof.OrderID != orderID || !reflect.DeepEqual(proof.Members, []cardano.Asset{{Unit: plan.Ask.Unit, Quantity: "1"}}) || proof.PriceLovelace != plan.Ask.Price.String() || !reflect.DeepEqual(proof.PriceAssets, plan.Ask.PriceAssets) {
 				t.Fatal("native price/minimum confused", proof)
 			}
 			doc, _, err := cardano.DecodeMarket("jpg-v2", u, "mainnet", nil)
@@ -154,6 +155,7 @@ func TestJPGValueAskCanonicalSQLProjectionReplayAndRollback(t *testing.T) {
 			spend["datums"] = store.Document{u.DatumHash: u.Datum}
 			spend["requiredExtraSignatories"] = []any{strings.Repeat("77", 28), strings.Repeat("99", 28)}
 			spend["redeemers"] = []any{historyBatchRedeemer(1, "d87a80")}
+			spend["fee"] = store.Document{"ada": store.Document{"lovelace": "200000"}}
 			persistHistoryFixture(t, e, Block{Height: 2, Slot: 100_000_120, Hash: strings.Repeat("f", 64), Transactions: []store.Document{spend}})
 			rows, err := e.historyMatches(ctx, u.Address, url.Values{"spent": {""}})
 			if err != nil || len(rows) != 1 {
@@ -165,7 +167,8 @@ func TestJPGValueAskCanonicalSQLProjectionReplayAndRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			proof, err := e.spendEvidence(ctx, source, "jpg-v2", outs)
-			if err != nil || proof.Action != "buy" || proof.PriceLovelace != plan.Ask.Price.String() {
+			orderID, _ := cardano.CanonicalMarketOrderID("jpg-v2-swap", u.Ref)
+			if err != nil || proof.Action != "buy" || proof.OrderID != orderID || len(proof.Members) != 1 || proof.Members[0].Unit != plan.Ask.Unit || proof.Members[0].Quantity != "1" || proof.PriceLovelace != plan.Ask.Price.String() {
 				t.Fatal("canonical two-signer JPG evidence", proof, err)
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100_000_200)

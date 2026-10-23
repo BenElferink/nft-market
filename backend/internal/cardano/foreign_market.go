@@ -32,12 +32,19 @@ type ForeignPayout struct {
 	Expected ExpectedValue
 }
 type ForeignOrder struct {
+	LegacyNamedValue                  *MarketOrderManifest
+	LegacyJPGValue                    *LegacyJPGValueOrder
+	JPGValueOffer                     *JPGValueOffer
+	VenueValue                        *VenueValueOrder
+	JPGV3Basket                       *JPGV3Basket
+	JPGGeneralValue                   *JPGGeneralValue
 	JPGValueAsk                       *JPGValueAsk
 	FliprNative                       *FliprNativeDatum
 	RecoveryOnly                      bool
 	RecoveryAddress                   string
 	CNFT                              *CNFTOrder
 	TokenRiot                         *TokenRiotDatum
+	TokenRiotValue                    *TokenRiotValueOrder
 	TokenRiotPlan                     *TokenRiotPlan
 	Wayup                             *WayupDatum
 	Legacy                            *LegacyMarketDatum
@@ -179,6 +186,10 @@ func bytesKey(v any) ([]byte, bool) {
 	return nil, false
 }
 func DecodeJPGExpectedValue(v any) (ExpectedValue, error) {
+	return decodeJPGExpectedValue(v, new(big.Int).SetUint64(^uint64(0)))
+}
+
+func decodeJPGExpectedValue(v any, maximum *big.Int) (ExpectedValue, error) {
 	m, ok := dataMap(v)
 	if !ok || len(m) == 0 {
 		return nil, errors.New("invalid JPG expected value")
@@ -195,14 +206,14 @@ func DecodeJPGExpectedValue(v any) (ExpectedValue, error) {
 		}
 		wildcard := integer(f[0])
 		tokens, ok := dataMap(f[1])
-		if wildcard == nil || wildcard.Sign() < 0 || !wildcard.IsUint64() || !ok {
+		if wildcard == nil || wildcard.Sign() < 0 || wildcard.Cmp(maximum) > 0 || !ok {
 			return nil, errors.New("invalid JPG wildcard or token map")
 		}
 		expected := ExpectedPolicy{Wildcard: wildcard, Tokens: map[string]*big.Int{}}
 		for nameRaw, quantity := range tokens {
 			name, ok := bytesKey(nameRaw)
 			n := integer(quantity)
-			if !ok || len(name) > 32 || n == nil || n.Sign() <= 0 || !n.IsUint64() || (len(policy) == 0 && len(name) != 0) {
+			if !ok || len(name) > 32 || n == nil || n.Sign() <= 0 || n.Cmp(maximum) > 0 || (len(policy) == 0 && len(name) != 0) {
 				return nil, errors.New("invalid JPG exact quantity")
 			}
 			expected.Tokens[hex.EncodeToString(name)] = n
@@ -447,21 +458,39 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 	switch profile.ABI {
 	case "jpg-v3-ask":
 		order, err = parseJPGV3(u, network)
+		if err != nil {
+			order, err = ForeignJPGV3Basket(u, network)
+		}
 	case "jpg-v2-swap":
 		order, err = parseJPGV2(u, network)
 		if err != nil {
 			order, err = ForeignJPGValueAsk(u, network)
 		}
+		if err != nil {
+			order, err = ForeignJPGGeneralValue(u, network)
+		}
+		if err != nil {
+			order, err = ForeignJPGValueOffer(u, network)
+		}
 	case "jab-v1":
 		order, err = ParseJabLegacyOrder(u, network)
 	case "jab-v2-ib":
 		order, err = parseForeignJab(u, network, false)
+		if err != nil {
+			order, err = ForeignVenueValueOrder(u, network)
+		}
 	case "jab-v2-offer":
 		order, err = parseForeignJab(u, network, true)
+		if err != nil {
+			order, err = ForeignVenueValueOrder(u, network)
+		}
 	case "tokenriot-v2":
 		order, err = parseForeignTokenRiot(u, network)
 	case "wayup-v2":
 		order, err = parseForeignWayup(u, network)
+		if err != nil {
+			order, err = ForeignVenueValueOrder(u, network)
+		}
 	case "cnft-v1", "cnft-v2", "cnft-v3-direct", "cnft-v3-escrow", "cnft-v3-exchanger":
 		order, err = ParseForeignCNFT(u, profile.ID, network)
 	case "flipr-v2":
@@ -471,6 +500,9 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 		}
 	case "jpg-v1-sale", "jpg-v1-offer", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "flipr-v1":
 		order, err = parseForeignLegacy(u, network)
+		if err != nil && profile.ID == "jpg-legacy-offers" {
+			order, err = ForeignLegacyJPGValue(u, network)
+		}
 	default:
 		return nil, errors.New("market deployment has no verified datum decoder")
 	}
@@ -486,6 +518,18 @@ func DecodeForeignOrder(u UTxO, network string) (*ForeignOrder, error) {
 }
 
 func (o *ForeignOrder) Terms() store.Document {
+	if o.LegacyJPGValue != nil {
+		return LegacyJPGValueTerms(o.LegacyJPGValue)
+	}
+	if o.JPGValueOffer != nil {
+		return JPGValueOfferTerms(o.JPGValueOffer)
+	}
+	if o.VenueValue != nil {
+		return VenueValueTerms(o.VenueValue)
+	}
+	if o.JPGGeneralValue != nil {
+		return JPGGeneralValueTerms(o.JPGGeneralValue)
+	}
 	if o.JPGValueAsk != nil {
 		return JPGValueAskTerms(o.JPGValueAsk)
 	}

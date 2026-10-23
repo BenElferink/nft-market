@@ -40,25 +40,30 @@ type PrepareRequest struct {
 	Wallet Wallet `json:"wallet"`
 }
 type Listing struct {
-	RecoveryOnly   bool                 `json:"recoveryOnly,omitempty"`
-	NativePrice    *cardano.NativePrice `json:"nativePrice,omitempty"`
-	PriceAssets    []cardano.Asset      `json:"priceAssets,omitempty"`
-	MarketOwnerKey string               `json:"marketOwnerKey,omitempty"`
-	MarketProfile  string               `json:"marketProfile,omitempty"`
-	MarketAddress  string               `json:"marketAddress,omitempty"`
-	MarketTerms    *MarketTerms         `json:"marketTerms,omitempty"`
-	ID             string               `json:"id"`
-	Venue          string               `json:"venue"`
-	Chain          string               `json:"chain,omitempty"`
-	UTxO           cardano.Ref          `json:"utxo"`
-	Asset          Asset                `json:"asset"`
-	Name           string               `json:"name"`
-	Image          string               `json:"image"`
-	Price          string               `json:"priceLovelace"`
-	Seller         string               `json:"seller"`
-	PolicyID       string               `json:"collectionPolicyId"`
-	ListedAt       string               `json:"listedAt,omitempty"`
-	Description    string               `json:"description,omitempty"`
+	CNFTClose      *cardano.CNFTCloseState      `json:"cnftClose,omitempty"`
+	ProjectionID   string                       `json:"projectionId,omitempty"`
+	PriceScope     string                       `json:"priceScope,omitempty"`
+	Auction        *cardano.MarketAuctionState  `json:"auction,omitempty"`
+	MarketOrder    *cardano.MarketOrderManifest `json:"marketOrder,omitempty"`
+	RecoveryOnly   bool                         `json:"recoveryOnly,omitempty"`
+	NativePrice    *cardano.NativePrice         `json:"nativePrice,omitempty"`
+	PriceAssets    []cardano.Asset              `json:"priceAssets,omitempty"`
+	MarketOwnerKey string                       `json:"marketOwnerKey,omitempty"`
+	MarketProfile  string                       `json:"marketProfile,omitempty"`
+	MarketAddress  string                       `json:"marketAddress,omitempty"`
+	MarketTerms    *MarketTerms                 `json:"marketTerms,omitempty"`
+	ID             string                       `json:"id"`
+	Venue          string                       `json:"venue"`
+	Chain          string                       `json:"chain,omitempty"`
+	UTxO           cardano.Ref                  `json:"utxo"`
+	Asset          Asset                        `json:"asset"`
+	Name           string                       `json:"name"`
+	Image          string                       `json:"image"`
+	Price          string                       `json:"priceLovelace"`
+	Seller         string                       `json:"seller"`
+	PolicyID       string                       `json:"collectionPolicyId"`
+	ListedAt       string                       `json:"listedAt,omitempty"`
+	Description    string                       `json:"description,omitempty"`
 	Files          []struct {
 		Src  string `json:"src"`
 		Mime string `json:"mime,omitempty"`
@@ -70,21 +75,27 @@ type Listing struct {
 	} `json:"traits,omitempty"`
 }
 type Offer struct {
-	RecoveryOnly  bool            `json:"recoveryOnly,omitempty"`
-	AmountAssets  []cardano.Asset `json:"amountAssets,omitempty"`
-	TargetListing *cardano.Ref    `json:"targetListing,omitempty"`
-	MarketProfile string          `json:"marketProfile,omitempty"`
-	MarketAddress string          `json:"marketAddress,omitempty"`
-	MarketTerms   *MarketTerms    `json:"marketTerms,omitempty"`
-	ID            string          `json:"id"`
-	Venue         string          `json:"venue"`
-	Chain         string          `json:"chain,omitempty"`
-	UTxO          cardano.Ref     `json:"utxo"`
-	Kind          string          `json:"kind"`
-	PolicyID      string          `json:"policyId"`
-	Name          string          `json:"assetName,omitempty"`
-	Amount        string          `json:"amountLovelace"`
-	Offeror       string          `json:"offeror"`
+	TargetSourceOrder *cardano.MarketOrderManifest `json:"targetSourceOrder,omitempty"`
+	CNFTClose         *cardano.CNFTCloseState      `json:"cnftClose,omitempty"`
+	ProjectionID      string                       `json:"projectionId,omitempty"`
+	PriceScope        string                       `json:"priceScope,omitempty"`
+	AuctionBid        *cardano.MarketAuctionBid    `json:"auctionBid,omitempty"`
+	MarketOrder       *cardano.MarketOrderManifest `json:"marketOrder,omitempty"`
+	RecoveryOnly      bool                         `json:"recoveryOnly,omitempty"`
+	AmountAssets      []cardano.Asset              `json:"amountAssets,omitempty"`
+	TargetListing     *cardano.Ref                 `json:"targetListing,omitempty"`
+	MarketProfile     string                       `json:"marketProfile,omitempty"`
+	MarketAddress     string                       `json:"marketAddress,omitempty"`
+	MarketTerms       *MarketTerms                 `json:"marketTerms,omitempty"`
+	ID                string                       `json:"id"`
+	Venue             string                       `json:"venue"`
+	Chain             string                       `json:"chain,omitempty"`
+	UTxO              cardano.Ref                  `json:"utxo"`
+	Kind              string                       `json:"kind"`
+	PolicyID          string                       `json:"policyId"`
+	Name              string                       `json:"assetName,omitempty"`
+	Amount            string                       `json:"amountLovelace"`
+	Offeror           string                       `json:"offeror"`
 }
 type Item struct {
 	Unit          string       `json:"unit"`
@@ -100,17 +111,29 @@ type Target struct {
 	Name     string `json:"assetName,omitempty"`
 }
 type Build struct {
-	SelectedPaymentUnit string    `json:"selectedPaymentUnit,omitempty"`
-	Action              string    `json:"action"`
-	Items               []Item    `json:"items,omitempty"`
-	Listings            []Listing `json:"listings,omitempty"`
-	Listing             *Listing  `json:"listing,omitempty"`
-	Offer               *Offer    `json:"offer,omitempty"`
-	AssetUnit           string    `json:"assetUnit,omitempty"`
-	NewPrice            string    `json:"newPriceLovelace,omitempty"`
-	Amount              string    `json:"amountLovelace,omitempty"`
-	Target              *Target   `json:"target,omitempty"`
-	Offeror             string    `json:"offeror,omitempty"`
+	JPGCancelSource     *cardano.MarketOrderManifest          `json:"jpgCancelSource,omitempty"`
+	SourceOrder         *cardano.MarketOrderManifest          `json:"sourceOrder,omitempty"`
+	Escrows             []Offer                               `json:"escrows,omitempty"`
+	ExchangeCounter     *cardano.CNFTExchangeCounter          `json:"exchangeCounter,omitempty"`
+	Offers              []Offer                               `json:"offers,omitempty"`
+	CNFTAction          string                                `json:"cnftAction,omitempty"`
+	MigrationOrder      *cardano.MarketOrderManifest          `json:"migrationOrder,omitempty"`
+	Auction             *Listing                              `json:"auction,omitempty"`
+	AuctionAction       string                                `json:"auctionAction,omitempty"`
+	Bids                []Offer                               `json:"bids,omitempty"`
+	SelectedPayments    []cardano.MarketOrderPaymentSelection `json:"selectedPayments,omitempty"`
+	SelectedReceives    []cardano.Asset                       `json:"selectedReceives,omitempty"`
+	SelectedPaymentUnit string                                `json:"selectedPaymentUnit,omitempty"`
+	Action              string                                `json:"action"`
+	Items               []Item                                `json:"items,omitempty"`
+	Listings            []Listing                             `json:"listings,omitempty"`
+	Listing             *Listing                              `json:"listing,omitempty"`
+	Offer               *Offer                                `json:"offer,omitempty"`
+	AssetUnit           string                                `json:"assetUnit,omitempty"`
+	NewPrice            string                                `json:"newPriceLovelace,omitempty"`
+	Amount              string                                `json:"amountLovelace,omitempty"`
+	Target              *Target                               `json:"target,omitempty"`
+	Offeror             string                                `json:"offeror,omitempty"`
 }
 type Intent struct {
 	Kind         string   `json:"kind"`

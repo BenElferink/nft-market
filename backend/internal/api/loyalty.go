@@ -114,17 +114,18 @@ func (s *Server) loyaltyQuote(r *http.Request) (any, error) {
 			}
 		case "buy", "unlist":
 			count = len(i.Build.Listings)
-			seen := map[string]bool{}
+			refs := map[cardano.Ref]bool{}
 			for _, item := range i.Build.Listings {
-				if !cardano.Unit.MatchString(item.Asset.Unit) || seen[item.Asset.Unit] {
-					return nil, invalid("Invalid or duplicate fee asset.")
+				if !cardano.Unit.MatchString(item.Asset.Unit) || refs[item.UTxO] {
+					return nil, invalid("Invalid asset or duplicate fee order.")
 				}
-				seen[item.Asset.Unit] = true
+				refs[item.UTxO] = true
 			}
 		case "offer", "update-price", "cancel-offer", "accept-offer", "reject-offer", "migrate":
 		default:
 			return nil, invalid("Unsupported fee action.")
 		}
+		count = transactions.BuildFeeAssetCount(i.Build)
 	} else {
 		operation = b.Operation
 		action = b.Operation.Action
@@ -135,7 +136,7 @@ func (s *Server) loyaltyQuote(r *http.Request) (any, error) {
 		}
 	}
 	if count < 1 || count > 10 {
-		return nil, invalid("A fee quote supports one to ten distinct assets.")
+		return nil, invalid("A fee quote supports one to ten source orders or new Aggro listings.")
 	}
 	if s.Config.Public.Release == nil || s.Config.Public.Release.ID == "" {
 		return nil, unavailable("An installed contract release is required for a fee quote.")

@@ -10,7 +10,7 @@ func TestRecoveryOnlyOrderCannotBecomeAFreePurchaseOrMigration(t *testing.T) {
 	f := newFixture(t)
 	u, _ := foreignTestJPG(t, false)
 	u.Assets = append(u.Assets, cardano.Asset{Unit: strings.Repeat("cc", 28) + "42", Quantity: "500"})
-	o, err := cardano.DecodeForeignOrder(u, "mainnet")
+	o, err := cardano.DecodeForeignRecovery(u, "mainnet")
 	if err != nil || !o.RecoveryOnly {
 		t.Fatal(o, err)
 	}

@@ -2,14 +2,14 @@
 import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, PrivateKey, ScriptDataHash, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TransactionWitnessSet, TxOut, VKey, mainnet } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
-import type { PublicUTxO } from "@aggro/api";
+import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import deployments from "../test-fixtures/jpg-deployments.json";
 import protocol from "../test-fixtures/mainnet-protocol-2026-10-14.json";
 import releases from "../test-fixtures/releases.json";
 import { createForeignGoHarness } from "../test-fixtures/foreign-browser-harness.ts";
 import { buildUnsignedTx } from "./build-tx.ts";
-import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
+import { decodeUTxO, makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 import { plutusAddress, JPG_FEE_ADDRESS } from "./jpg-market.ts";
@@ -17,10 +17,16 @@ import { registryDatum } from "./plutus-data.ts";
 import { aggroServiceFee } from "./fees.ts";
 import { historicalJpgPreimage } from "../test-fixtures/jpg-historical.ts";
 import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
-import { datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, walletWitnessFormat } from "./datum-witness.ts";
+import { authenticateDatum, datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, walletWitnessFormat } from "./datum-witness.ts";
 import { readCborSlices, type CborSlice } from "./cbor-slices.ts";
 import { assembleSignedCbor, signedTxFromCbor } from "./witness.ts";
 import { decodeDatumCbor } from "./datum-codec.ts";
+import { jpgValueSourceFromUtxo } from "./jpg-value-ask.ts";
+import { parseJpgGeneralValue } from "./jpg-general-value.ts";
+import { parseJpgPairedSource } from "./jpg-paired-value.ts";
+import { parseJpgV3Basket } from "./jpg-v3-basket.ts";
+import { approvedReleases } from "./approved-release.ts";
+import { compileRelease } from "./release-cli.ts";
 
 let harness: ReturnType<typeof createForeignGoHarness>;
 // Exercise the production catalog's reviewed capabilities without overrides.
@@ -51,9 +57,9 @@ function environment(profile: "jpg-v3-ask" | "jpg-v2-swap", action: "buy" | "unl
   const intent: TxIntent = { kind: action, venue, chain: "cardano", description: "Candidate venue acceptance proof", notes: [], aggroService: action === "buy" || action === "migrate", payouts: action === "buy" || action === "migrate" ? [{ address: releases.mainnet.serviceAddress, lovelace: "5000000", label: "Aggro service fee" }] : [], build: action === "buy" || action === "unlist" ? { action, listings: [listing] } : action === "migrate" ? { action, listing } : action === "accept-offer" ? { action, offer, assetUnit: unit } : { action, offer } };
   return { deployment, rows, source, intent, rawDatum };
 }
-function fixture(rows: PublicUTxO[], intent: TxIntent, built?: { cbor: string; hash: string }) { return { release: releases.mainnet, request: { cbor: built?.cbor ?? "", bodyHash: built?.hash ?? "", intent, wallet: { changeAddress: wallet, addresses: [wallet] } }, rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seed: Buffer.from(seed, "hex").toString("base64") }; }
-async function buildPrepared(f: ReturnType<typeof environment>) {
-  const output = await harness.run(fixture(f.rows, f.intent), "TestBrowserForeignPreparedFixture"), preparedLine = output.split("\n").find(line => line.startsWith("PREPARED_INTENT:"));
+function fixture(rows: PublicUTxO[], intent: TxIntent, built?: { cbor: string; hash: string }, release: ContractRelease | typeof releases.mainnet = releases.mainnet) { return { release, request: { cbor: built?.cbor ?? "", bodyHash: built?.hash ?? "", intent, wallet: { changeAddress: wallet, addresses: [wallet] } }, rows, protocol, tip: Number(Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig)), seed: Buffer.from(seed, "hex").toString("base64") }; }
+async function buildPrepared(f: ReturnType<typeof environment>, release: ContractRelease | typeof releases.mainnet = releases.mainnet) {
+  const output = await harness.run(fixture(f.rows, f.intent, undefined, release), "TestBrowserForeignPreparedFixture"), preparedLine = output.split("\n").find(line => line.startsWith("PREPARED_INTENT:"));
   if (!preparedLine) throw new Error(output);
   const intent: TxIntent = JSON.parse(preparedLine.slice("PREPARED_INTENT:".length));
   const evaluated: string[] = [];
@@ -76,7 +82,7 @@ async function buildPrepared(f: ReturnType<typeof environment>) {
   expect(TransactionHash.toHex(TransactionBody.toHash(tx.body))).toBe(built.hash);
   expect(datumWitnessPreimages(built.cbor)).toContain(f.rawDatum);
   expect(tx.body.collateralInputs?.length).toBeGreaterThan(0);
-  await harness.run(fixture(f.rows, intent, built), "TestBrowserProducedTransactionFixture");
+  await harness.run(fixture(f.rows, intent, built, release), "TestBrowserProducedTransactionFixture");
   return { built, tx, intent, evaluated };
 }
 const cases = [
@@ -85,22 +91,63 @@ const cases = [
   ["jpg-v2-swap", "accept-offer", false, false], ["jpg-v2-swap", "accept-offer", true, false], ["jpg-v2-swap", "cancel-offer", false, false],
 ] as const;
 describe("real JPG bytecode browser → Go preparation, evaluation, and independent validation", () => {
-  for (const profile of ["jpg-v3-ask", "jpg-v2-swap"] as const) it(`${profile} owner recovers every bundle and token asset with explicit disclosure`, async () => {
-    const f = environment(profile, "unlist");
-    if (f.intent.build?.action !== "unlist") throw new Error("Expected recovery fixture.");
-    f.source.assets.push({ unit: "de".repeat(28), quantity: "500" }, { unit: "ef".repeat(28) + "42", quantity: "1" });
-    f.intent.build.listings = [{ ...f.intent.build.listings[0]!, seller: addressFromPaymentStake(ownerKey, null, "mainnet"), priceLovelace: "0", recoveryOnly: true }];
-    const { built, tx, intent } = await buildPrepared(f);
-    const refund = tx.body.outputs.find(output => Address.toBech32(output.address) === addressFromPaymentStake(ownerKey, null, "mainnet"));
-    expect(refund).toBeDefined();
-    for (const asset of f.source.assets) expect(Assets.getByUnit(refund!.assets, asset.unit)).toBe(BigInt(asset.quantity));
-    expect(Assets.lovelaceOf(refund!.assets)).toBeGreaterThanOrEqual(BigInt(f.source.lovelace));
-    expect(intent.payouts.find(payout => payout.label === "Returned to you")?.assets).toEqual([...f.source.assets].sort((a,b) => a.unit.localeCompare(b.unit)));
-    const omitted = { ...intent, payouts: intent.payouts.map(payout => payout.assets ? { ...payout, assets: payout.assets.slice(1) } : payout) };
-    await expect(harness.run(fixture(f.rows, omitted, built), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
-    const listing = f.intent.build.listings[0]!;
-    await expect(harness.run(fixture(f.rows, { ...intent, kind: "buy", build: { action: "buy", listings: [listing] } }), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/recovery/i);
-  }, 180_000);
+  describe("complete-source owner exits", () => {
+    const originalRelease = approvedReleases.mainnet;
+    let release: ContractRelease;
+    beforeAll(() => {
+      const authority = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex("79".repeat(32))));
+      release = compileRelease("mainnet", "01".repeat(32) + "#0", "jpg-owner-exit-fixture", authority);
+      approvedReleases.mainnet = release;
+    });
+    afterAll(() => { approvedReleases.mainnet = originalRelease; });
+    for (const profile of ["jpg-v3-ask", "jpg-v2-swap"] as const) for (const recoveryOnly of [false, true]) it(`${profile} owner ${recoveryOnly ? "recovers an unpriced source" : "unlists a priced complete source"} with every raw asset disclosed`, async () => {
+      const f = environment(profile, "unlist");
+      if (f.intent.build?.action !== "unlist") throw new Error("Expected recovery fixture.");
+      f.source.assets.push({ unit: "de".repeat(28), quantity: "500" }, { unit: "ef".repeat(28) + "42", quantity: "1" });
+      if (recoveryOnly) {
+        // Typed empty payouts retain executable owner cancellation authority,
+        // while carrying no authenticated commercial ask. A priced basket must
+        // instead keep its original complete manifest and positive source price.
+        f.rawDatum = Data.toCBORHex(profile === "jpg-v3-ask" ? c(0, [[], hexToBytes(ownerKey)]) : c(0, [hexToBytes(ownerKey), []]));
+        f.source.datum = f.rawDatum;
+        f.source.datumHash = bytesToHex(blake2b(hexToBytes(f.rawDatum), { dkLen: 32 }));
+      }
+      const source = jpgValueSourceFromUtxo(decodeUTxO(f.source), authenticateDatum(f.rawDatum, f.source.datumHash!));
+      const order = profile === "jpg-v2-swap" ? parseJpgPairedSource(source) : recoveryOnly ? undefined : parseJpgV3Basket(source);
+      if (!recoveryOnly) {
+        const commercial = profile === "jpg-v2-swap" ? parseJpgGeneralValue(source) : parseJpgV3Basket(source);
+        expect(commercial.price).toBe(100_000_000n);
+        expect(commercial.manifest.refundAddress).toBe(wallet);
+      }
+      const refundAddress = recoveryOnly ? addressFromPaymentStake(ownerKey, null, "mainnet") : wallet;
+      f.intent.build.listings = [{ ...f.intent.build.listings[0]!, seller: order?.manifest.refundAddress ?? refundAddress, marketOwnerKey: ownerKey, priceLovelace: recoveryOnly ? "0" : order!.price.toString(), ...(order ? { marketOrder: order.manifest } : {}), ...(recoveryOnly ? { recoveryOnly: true } : {}) }];
+      const { built, tx, intent } = await buildPrepared(f, release);
+      const refund = tx.body.outputs.find(output => Address.toBech32(output.address) === refundAddress && f.source.assets.every(asset => Assets.getByUnit(output.assets, asset.unit) === BigInt(asset.quantity)));
+      expect(refund).toBeDefined();
+      for (const asset of f.source.assets) expect(Assets.getByUnit(refund!.assets, asset.unit)).toBe(BigInt(asset.quantity));
+      expect(Assets.lovelaceOf(refund!.assets)).toBeGreaterThanOrEqual(BigInt(f.source.lovelace));
+      expect(tx.body.mint).toBeUndefined();
+      expect(tx.body.requiredSigners?.map(key => KeyHash.toHex(key))).toEqual([ownerKey]);
+      expect(intent.aggroService).toBe(false);
+      expect(intent.feeQuote).toBeUndefined();
+      if (intent.build?.action !== "unlist") throw new Error("Prepared source lost its owner unlist action.");
+      const listing = intent.build.listings[0]!;
+      expect(listing.recoveryOnly === true).toBe(recoveryOnly);
+      expect(listing.priceLovelace).toBe(recoveryOnly ? "0" : "100000000");
+      if (order) {
+        expect(listing.marketOrder?.source.value.assets).toEqual([...f.source.assets].sort((a,b) => a.unit.localeCompare(b.unit)));
+        expect(listing.marketOrder?.source.datumHash).toBe(f.source.datumHash);
+      }
+      expect(intent.payouts.find(payout => payout.label === "Returned to you")?.assets).toEqual([...f.source.assets].sort((a,b) => a.unit.localeCompare(b.unit)));
+      const omitted = { ...intent, payouts: intent.payouts.map(payout => payout.assets ? { ...payout, assets: payout.assets.slice(1) } : payout) };
+      await expect(harness.run(fixture(f.rows, omitted, built, release), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+      const dropped = new Transaction.Transaction({ ...tx, body: new TransactionBody.TransactionBody({ ...tx.body, outputs: tx.body.outputs.map(output => output === refund ? new TxOut.TransactionOutput({ ...output, assets: Assets.fromLovelace(Assets.lovelaceOf(output.assets)) }) : output) }) });
+      await expect(harness.run(fixture(f.rows, intent, { cbor: Transaction.toCBORHexWithFormat(dropped, walletWitnessFormat(built.cbor)), hash: TransactionHash.toHex(TransactionBody.toHash(dropped.body)) }, release), "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+      const wrongMode = { ...intent, build: { action: "unlist" as const, listings: [{ ...listing, recoveryOnly: !recoveryOnly }] } };
+      await expect(harness.run(fixture(f.rows, wrongMode, undefined, release), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/manifest|source|recovery/i);
+      if (recoveryOnly) await expect(harness.run(fixture(f.rows, { ...intent, kind: "buy", build: { action: "buy", listings: [listing] } }, undefined, release), "TestBrowserForeignPreparedFixture")).rejects.toThrow(/recovery/i);
+    }, 180_000);
+  });
   // These are synthetic encoding variants of the same supported ask, rather
   // than claims that each nonpreferred form was observed on mainnet.
   for (const form of ["bytes-16", "bytes-32", "bytes-64", "chunked-bytes", "chunked-bytes-64", "array-32", "array-64", "map-32", "map-64", "constructor-container-64", "integer-64"] as const) it(`evaluates and signs the exact ${form} datum preimage`, async () => {

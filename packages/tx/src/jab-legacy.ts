@@ -1,7 +1,7 @@
 import { Address, Data, KeyHash, ScriptHash } from "@evolution-sdk/evolution";
 import { authenticateDatum } from "./datum-witness.ts";
 import { bytesToHex } from "./hex.ts";
-import { jabAddressFromBech32, jabAddressToBech32, type JabAddress } from "./jab-market.ts";
+import { jabAddressFromBech32, jabAddressToBech32, parseJabAddress, type JabAddress } from "./jab-market.ts";
 import type { LegacyAsset, LegacyBuyPlan, LegacyRecoveryPlan, LegacySale } from "./legacy-market.ts";
 import type { NetworkId } from "./network.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
@@ -16,7 +16,7 @@ export type JabLegacyDatum = { profile: "jab-legacy"; owner: string; sale: Legac
 export type JabLegacyOwnerDatum = { profile: "jab-legacy"; owner: string; sale: null };
 export type JabLegacySource = { sourceAddress: string; datumType: "hash"; datumCbor: string; datumHash: string; network: NetworkId; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] };
 export type JabLegacyBuyPlan = Omit<LegacyBuyPlan, "datum"> & {
-  datum: JabLegacyDatum; sellerPayoutLovelace: bigint;
+  datum: JabLegacyDatum; incidentalAssets:LegacyAsset[]; sellerPayoutLovelace: bigint;
   combinesSellerAndEscrow: true; requiresUniquePayoutAddresses: true;
   forbidsPubkeyOutputDatums: true; requiresSourceNFT: true; requiresBuyerDelivery: true;
   /** The one-buyer/native-receipt policy is an adapter choice; the program
@@ -41,13 +41,7 @@ function typedAddress(v: Data.Data | undefined): boolean {
   const some = fields(f[1], 0n, 1), hash = some && fields(some[0], 0n, 1), pointer = some && fields(some[0], 1n, 3);
   return Boolean(hash && credential(hash[0], false) || pointer && pointer.every(n => typeof n === "bigint"));
 }
-function strictAddress(v: Data.Data | undefined): JabAddress | null {
-  const f = fields(v, 0n, 2), payment = f && credential(f[0], true);
-  if (!f || !payment || payment.kind !== "key") return null;
-  if (fields(f[1], 1n, 0)) return { payment, stake: null };
-  const some = fields(f[1], 0n, 1), hash = some && fields(some[0], 0n, 1), stake = hash && credential(hash[0], true);
-  return stake ? { payment, stake } : null;
-}
+function strictAddress(v:Data.Data|undefined):JabAddress|null {return parseJabAddress(v);}
 function royalty(v: Data.Data | undefined): { bps: bigint; address: JabAddress } | null | false {
   if (fields(v, 1n, 0)) return null;
   const some = fields(v, 0n, 1), r = some && fields(some[0], 0n, 2), address = r && strictAddress(r[1]);
@@ -103,8 +97,8 @@ const threshold = (amount: bigint) => amount < 1_000_000n ? 0n : amount;
 
 export function planJabLegacyBuy(input: { datum: JabLegacyDatum; inputLovelace: bigint; inputAssets: readonly LegacyAsset[] }): JabLegacyBuyPlan {
   const d = input.datum; checkDatum(d);
-  const s = d.sale, assets = inputValue(input.inputLovelace, input.inputAssets), asset = assets[0];
-  if (assets.length !== 1 || !asset || asset.unit !== s.policyId + s.assetName || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => s.assetName.startsWith(prefix))) throw new Error("JOB legacy buy requires exactly its datum NFT.");
+  const s = d.sale, assets = inputValue(input.inputLovelace, input.inputAssets), asset = assets.find(a=>a.unit===s.policyId+s.assetName),incidentalAssets=assets.filter(a=>a.unit!==s.policyId+s.assetName);
+  if (!asset || asset.unit !== s.policyId + s.assetName || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => s.assetName.startsWith(prefix))) throw new Error("JOB legacy buy requires exactly its datum NFT.");
   const programFee = threshold(s.price * 200n / 10_000n), r = d.royaltyAddress === null || d.royaltyAddress === d.sellerAddress ? 0n : threshold(s.price * s.royaltyParameter / 10_000n);
   const fee = d.sellerAddress === JAB_LEGACY_TREASURY_ADDRESS ? 0n : programFee, seller = s.price - fee - r, sellerOutput = seller + input.inputLovelace;
   if (seller <= 0n || !uint(sellerOutput) || !uint(r, true) || !uint(fee, true)) throw new Error("JOB legacy seller proceeds are not supported positive ADA.");
@@ -117,7 +111,7 @@ export function planJabLegacyBuy(input: { datum: JabLegacyDatum; inputLovelace: 
   };
   pay(JAB_LEGACY_TREASURY_ADDRESS, fee, "Venue fee");
   if (d.royaltyAddress) pay(d.royaltyAddress, r, "Collection royalties");
-  return { datum: d, nominalPrice: s.price, price: s.price, validatorSellerMinimum: s.price - programFee - r, sellerLovelace: seller, sellerPayoutLovelace: sellerOutput, royaltyLovelace: r, venueFeeLovelace: fee, depositLovelace: input.inputLovelace, payouts, redeemer: jabLegacyRedeemer("buy"),
+  return { datum: d, incidentalAssets, nominalPrice: s.price, price: s.price, validatorSellerMinimum: s.price - programFee - r, sellerLovelace: seller, sellerPayoutLovelace: sellerOutput, royaltyLovelace: r, venueFeeLovelace: fee, depositLovelace: input.inputLovelace, payouts, redeemer: jabLegacyRedeemer("buy"),
     requiresSingleSigner: true, aggroFeeSignerCompatible: false, programAllowsAdditionalSigners: true, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true, forbidsPubkeyOutputDatums: true, combinesSellerAndEscrow: true, requiresUniquePayoutAddresses: true, requiresSourceNFT: true, requiresBuyerDelivery: true };
 }
 function authenticatedSource(input: JabLegacySource): Data.Data {

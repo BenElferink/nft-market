@@ -801,6 +801,16 @@ describe("shared cart card collection identity", () => {
 
 
 describe("cart native/recovery admission", () => {
+  it.each(["jpg-v3-ask","wayup-ask"])("keeps %s complete raw baskets in cart as one source order", async profile=>{
+    const row:Listing={...alpha,id:"basket-"+profile,venue:profile==="jpg-v3-ask"?"jpg-v3":"wayup",marketProfile:profile,marketOrder:{version:1,orderId:profile+":"+alpha.utxo.txHash+"#"+alpha.utxo.index,network:"mainnet",profile,source:{ref:alpha.utxo,address:alpha.seller,datumHash:"11".repeat(32),value:{lovelace:"2000000",assets:[{unit:alpha.asset.unit,quantity:"17"}]}},makerAuthority:"22".repeat(28),refundAddress:alpha.seller,offered:[{unit:alpha.asset.unit,quantity:"17"}],obligations:[{payoutIndex:0,address:alpha.seller,exact:{lovelace:alpha.priceLovelace}}]}};
+    expect(cartAcceptsListing(row)).toBe(true);
+    render(wrap(<AddToCart listing={row}/>));
+    fireEvent.click(screen.getByTestId("add-to-cart"));
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY)!)).toEqual([row]);
+    expect(cartAcceptsListing({...row,marketProfile:"jpg-v2-swap"})).toBe(false);
+    expect(cartAcceptsListing({...row,marketOrder:{...row.marketOrder!,obligations:[{...row.marketOrder!.obligations[0]!,wildcards:[{policyId:alpha.asset.policyId,quantity:"1"}]}]}})).toBe(false);
+  });
+
   const denied: Listing[] = [
     { ...alpha, id: "recovery", recoveryOnly: true, priceLovelace: "0" },
     { ...alpha, id: "native", nativePrice: { policyId: "b".repeat(56), assetName: "", quantity: "500", anyToken: false }, priceLovelace: "0" },

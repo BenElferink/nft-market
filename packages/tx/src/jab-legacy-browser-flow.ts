@@ -1,3 +1,5 @@
+import {jabLegacySourceManifest} from "./jab-remaining-value.ts";
+import {marketOrderManifestKey} from "./market-order-manifest.ts";
 import { Address, Assets, Data, DatumHash, KeyHash, PlutusV1, ScriptHash, Time, Transaction, TransactionHash, TransactionInput, TxOut, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type TxBuildSpec, type TxIntent } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
@@ -68,6 +70,7 @@ export async function buildJabLegacyOperation(input: { client: ChainClient; netw
   if (action === "buy" && (release.serviceFeeVersion !== "holder-v1" || !authorization || authorization !== release.feeAuthorizationKeyHash || wallet.operationServiceRequired !== true || wallet.expectedServiceAddress !== release.serviceAddress || wallet.expectedServiceLovelace === undefined || wallet.expectedServiceLovelace < 0n)) throw new Error("JOB legacy buy requires the pinned holder-v1 private quote.");
   const protocol = await client.getProtocolParameters(), settlement = planJabLegacySettlement({ utxo, witness, network: input.network, actorAddress, action, protocol, authorizationKey: authorization });
   if (action === "buy" && (order.asset.unit !== settlement.plan.datum.sale!.policyId + settlement.plan.datum.sale!.assetName || BigInt(order.priceLovelace) !== settlement.price)) throw new Error("JOB legacy purchase price or target changed after review.");
+  if(action==="buy"&&"incidentalAssets" in settlement.plan&&settlement.plan.incidentalAssets.length){const manifest=jabLegacySourceManifest(utxo,witness.cbor,settlement.plan);if(!order.marketOrder||marketOrderManifestKey(order.marketOrder)!==marketOrderManifestKey(manifest))throw new Error("JOB legacy complete source/refund review changed.");}
   assertPreparedForeignTerms(order, settlement);
   const script = await resolveVenueScript(client, utxo, new Map(), input.network);
   if (script._tag !== "PlutusV1" || ScriptHash.toHex(ScriptHash.fromScript(script)) !== JAB_LEGACY_HASH) throw new Error("JOB legacy exact deployed V1 program is missing.");

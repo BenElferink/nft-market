@@ -1,4 +1,4 @@
-import { Address, Assets, Data, DatumHash, TxOut, type UTxO } from "@evolution-sdk/evolution";
+import { Address, Assets, DatumHash, TxOut, type UTxO } from "@evolution-sdk/evolution";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import { authenticateDatum, type AuthenticatedDatum } from "./datum-witness.ts";
@@ -29,12 +29,13 @@ export function normalizeCnftOutput(out: CnftForeignOutput, protocol: ProtocolPa
   }
   throw new Error("CNFT output minimum did not converge.");
 }
-export function planCnftSettlement(input: { source: CnftSource; actorAddress: string; action: "buy" | "accept-offer" | "unlist" | "cancel-offer"; protocol: ProtocolParameters; selectedUnit?: string; validFromMs?: bigint; validToMs?: bigint; receipt?: LegacyFeeReceipt; counter?: CnftSource }): CnftSettlement {
+export function planCnftSettlement(input: { source: CnftSource; actorAddress: string; action: "buy" | "accept-offer" | "unlist" | "cancel-offer"; cnftAction?:"close"|"emergency-close"; protocol: ProtocolParameters; selectedUnit?: string; selectedReceives?: readonly {unit:string;quantity:string}[]; validFromMs?: bigint; validToMs?: bigint; receipt?: LegacyFeeReceipt; counter?: CnftSource }): CnftSettlement {
   const order = decodeCnftOrder(input.source), cancel = input.action === "unlist" || input.action === "cancel-offer";
+  if(input.cnftAction&&(!cancel||!order.direct))throw new Error("CNFT configured close requires its original DirectSale exit source.");
   if (order.recoveryOnly && !cancel) throw new Error("This CNFT source permits full-value owner recovery only.");
   let plan: CnftPlan;
-  if (order.legacy) plan = planCnftLegacySpend({ source: input.source, actorAddress: input.actorAddress, action: cancel ? "cancel" : "buy", selectedUnit: order.unit });
-  else if (order.direct) plan = planCnftDirectSpend({ source: input.source, actorAddress: input.actorAddress, action: cancel ? "cancel" : input.action === "accept-offer" ? "accept" : "buy", selectedUnit: input.selectedUnit ?? order.unit, validFromMs: input.validFromMs, validToMs: input.validToMs });
+  if (order.legacy) plan = planCnftLegacySpend({ source: input.source, actorAddress: input.actorAddress, action: cancel ? "cancel" : "buy", selectedUnit: order.unit,selectedReceives:input.selectedReceives });
+  else if (order.direct) plan = planCnftDirectSpend({ source: input.source, actorAddress: input.actorAddress, action: cancel ? input.cnftAction??"cancel" : input.action === "accept-offer" ? "accept" : "buy", selectedUnit: input.selectedUnit ?? order.unit,selectedReceives:input.selectedReceives, validFromMs: input.validFromMs, validToMs: input.validToMs });
   else if (order.escrow && cancel) plan = planCnftEscrowCancel(input.source, input.actorAddress);
   else if (order.exchanger && cancel && input.counter) plan = planCnftExchange({ counter: input.counter, escrows: [input.source], actorAddress: input.actorAddress });
   else throw new Error("CNFT auction bid acceptance requires its bound auction input.");
@@ -44,11 +45,11 @@ export function planCnftSettlement(input: { source: CnftSource; actorAddress: st
   const outputs: CnftForeignOutput[] = []; let nftOutput: CnftForeignOutput | undefined;
   for (let index = 0; index < plan.outputs.length; index++) {
     const raw = plan.outputs[index]!; let label = raw.label, assets = sdkValue(raw.value), address = raw.address;
-    if (cancel && !raw.datumCbor && Address.fromBech32(raw.address).paymentCredential._tag === "KeyHash" && bytesToHex(Address.fromBech32(raw.address).paymentCredential.hash) === bytesToHex(Address.fromBech32(input.actorAddress).paymentCredential.hash)) address = input.actorAddress;
-    const containsNFT = Assets.getByUnit(assets, order.unit) === 1n;
+    if (cancel && !input.cnftAction && !raw.datumCbor && Address.fromBech32(raw.address).paymentCredential._tag === "KeyHash" && bytesToHex(Address.fromBech32(raw.address).paymentCredential.hash) === bytesToHex(Address.fromBech32(input.actorAddress).paymentCredential.hash)) address = input.actorAddress;
+    const containsNFT = input.action==="buy"?Assets.getUnits(assets).some(u=>u!=="lovelace"):Assets.getByUnit(assets,order.unit)>0n;
     if (input.action === "buy" && raw.address === input.actorAddress && containsNFT || input.action === "buy" && raw.address === Address.toBech32(new Address.Address({ networkId: 1, paymentCredential: Address.fromBech32(input.actorAddress).paymentCredential })) && containsNFT) label = "ADA with your NFT";
     else if (input.action === "accept-offer" && containsNFT) label = "ADA with the offeror's NFT";
-    else if (cancel && !raw.datumCbor) label = "Returned to you";
+    else if (cancel && !raw.datumCbor) label = input.cnftAction?"Returned to original owner":"Returned to you";
     else if (label === "Exact seller payout") label = "Seller";
     else if (label === "Exact venue fee") label = "Venue fee";
     else if (label === "Exact collection royalties") label = "Collection royalties";
@@ -64,7 +65,7 @@ export function planCnftSettlement(input: { source: CnftSource; actorAddress: st
   else if (input.action === "buy" && order.direct) { for (const p of order.direct.payouts) { if (p.key === order.owner) seller += p.value.lovelace; else if (p.key === "815f778a2ba10aa0fdc4acf1436e701f78d6f717361d4164c95dcfb7") venueFee += p.value.lovelace; else royalty += p.value.lovelace; } }
   else if (input.action === "accept-offer") seller = order.price;
   const nftDeposit = nftOutput ? Assets.lovelaceOf(nftOutput.assets) : outputs.filter(o => o.label === "ADA with the offeror's NFT").reduce((n, o) => n + Assets.lovelaceOf(o.assets), 0n);
-  const refund = cancel ? outputs.filter(o => o.label === "Returned to you").reduce((n, o) => n + Assets.lovelaceOf(o.assets), 0n) : input.source.inputLovelace;
+  const refund = cancel ? outputs.filter(o => o.label === "Returned to you"||o.label==="Returned to original owner").reduce((n, o) => n + Assets.lovelaceOf(o.assets), 0n) : input.source.inputLovelace;
   const terms = { payouts: outputs.map(o => ({ address: o.address, lovelace: Assets.lovelaceOf(o.assets).toString(), label: o.label, ...(nativeAssets(o.assets).length ? { assets: nativeAssets(o.assets) } : {}) })), sellerLovelace: seller.toString(), royaltyLovelace: royalty.toString(), venueFeeLovelace: venueFee.toString(), depositLovelace: refund.toString(), escrowLovelace: input.source.inputLovelace.toString(), nftDepositLovelace: nftDeposit.toString() };
   return { cnft: plan, outputs, ...(nftOutput ? { nftOutput } : {}), datums, terms, price: order.price, seller, royalty, venueFee, deposit: refund, nftDeposit };
 }
@@ -83,14 +84,14 @@ export function cnftPresentation(settlement: CnftSettlement, source: CnftSource,
     } else if (action === "buy" && order.direct) {
       for (const payout of order.direct.payouts) add(addressFromPaymentStake(payout.key, null, "mainnet"), payout.key === order.owner ? "Seller" : payout.key === CNFT_FEE_KEY ? "Venue fee" : "Collection royalties", "debit", payout.value.lovelace, payout.value.assets);
     } else {
-      add(addressFromPaymentStake(settlement.cnft.actor, null, "mainnet"), "Seller", "credit", settlement.seller, order.priceAssets);
+      add(addressFromPaymentStake(settlement.cnft.actor, null, "mainnet"), "Seller", "credit", settlement.seller, settlement.cnft.sourceTransfers.find(p=>p.key===settlement.cnft.actor&&p.label==="Source consideration delivered to taker")?.value.assets);
     }
   }
   let total = 0n;
   for (const output of [...settlement.outputs, ...(settlement.nftOutput ? [settlement.nftOutput] : [])]) {
     const coins = Assets.lovelaceOf(output.assets); total += coins;
     const nft = output.label === "ADA with your NFT" || output.label === "ADA with the offeror's NFT";
-    add(output.address, cancel && output.label === "Returned to you" || nft ? output.label : `Ledger output: ${output.label}`, nft && action === "buy" ? "debit" : "info", coins, nativeAssets(output.assets));
+    add(output.address, cancel && (output.label === "Returned to you"||output.label==="Returned to original owner") || nft ? output.label : `Ledger output: ${output.label}`, nft && action === "buy" ? "debit" : "info", coins, nativeAssets(output.assets));
   }
   add(source.sourceAddress, "Source escrow applied", "info", settlement.cnft.sourceValue.lovelace, settlement.cnft.sourceValue.assets);
   const additional = total - settlement.cnft.sourceValue.lovelace - (action === "buy" ? settlement.price + settlement.nftDeposit : 0n);

@@ -7,7 +7,7 @@ import { legacyFeeReceipt, type LegacyFeeReceipt } from "./legacy-fee-authorizat
 import type { NetworkId } from "./network.ts";
 import { paymentKeyHashHex } from "./scripts.ts";
 
-export type JabLegacySettlement = ForeignSettlement & { plan: JabLegacyBuyPlan | JabLegacyRecoveryPlan; source: JabLegacySource; witness: AuthenticatedDatum; receipt?: LegacyFeeReceipt };
+export type JabLegacySettlement = ForeignSettlement & { plan: JabLegacyBuyPlan | JabLegacyRecoveryPlan; source: JabLegacySource; witness: AuthenticatedDatum; receipt?: LegacyFeeReceipt;minimumFunding:bigint };
 
 /** The source identifier belongs to the native receipt name, while the raw
  * authenticated preimage belongs to the spending datum witness. */
@@ -29,18 +29,17 @@ export function planJabLegacySettlement(input: { utxo: UTxO.UTxO; witness: Authe
     const output = normalizeForeignOutput({ address: plan.refundAddress, assets: value, label: "Returned to you" }, input.protocol), deposit = Assets.lovelaceOf(output.assets);
     let price = 0n;
     try { price = planJabLegacyPurchase(source).price; } catch { /* Nonstandard source remains recovery-only. */ }
-    return { plan, source, witness, outputs: [output], terms: { payouts: [], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "0", depositLovelace: deposit.toString(), escrowLovelace: source.inputLovelace.toString(), nftDepositLovelace: "0" }, price, seller: 0n, royalty: 0n, venueFee: 0n, deposit, nftDeposit: 0n };
+    return { plan, source, witness,minimumFunding:deposit-plan.inputLovelace, outputs: [output], terms: { payouts: [], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "0", depositLovelace: deposit.toString(), escrowLovelace: source.inputLovelace.toString(), nftDepositLovelace: "0" }, price, seller: 0n, royalty: 0n, venueFee: 0n, deposit, nftDeposit: 0n };
   }
   const plan = planJabLegacyPurchase(source);
   if (paymentKeyHashHex(input.actorAddress) === plan.datum.owner) throw new Error("The JOB legacy seller cannot buy their own listing.");
   if (!input.authorizationKey || input.authorizationKey === paymentKeyHashHex(input.actorAddress)) throw new Error("JOB legacy buy requires its separate private fee authority.");
   const receipt = legacyFeeReceipt(input.authorizationKey, { txHash: TransactionHash.toHex(input.utxo.transactionId), index: Number(input.utxo.index) });
-  let seller = plan.sellerLovelace, royalty = plan.royaltyLovelace, venueFee = plan.venueFeeLovelace;
+  const seller = plan.sellerLovelace, royalty = plan.royaltyLovelace, venueFee = plan.venueFeeLovelace;let minimumFunding=0n;
   const outputs: ForeignOutput[] = plan.payouts.map(payout => {
-    const out = normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), label: payout.label }, input.protocol), topUp = Assets.lovelaceOf(out.assets) - payout.lovelace;
-    if (payout.label === "Seller") seller += topUp;
-    else if (payout.label === "Collection royalties") royalty += topUp;
-    else venueFee += topUp;
+    let value=Assets.fromLovelace(payout.lovelace);if(payout.label==="Seller")for(const a of plan.incidentalAssets)value=Assets.merge(value,Assets.fromHexStrings(a.unit.slice(0,56),a.unit.slice(56),BigInt(a.quantity),0n));
+    const out = normalizeForeignOutput({ address: payout.address, assets: value, label: payout.label }, input.protocol), topUp = Assets.lovelaceOf(out.assets) - payout.lovelace;
+    minimumFunding+=topUp;
     return out;
   });
   // The exact program counts every output to a required full payout address.
@@ -48,7 +47,7 @@ export function planJabLegacySettlement(input: { utxo: UTxO.UTxO; witness: Authe
   if (outputs.some(output => output.address === input.actorAddress)) throw new Error("The JOB legacy NFT delivery address aliases a required payout address.");
   const unit = plan.datum.sale.policyId + plan.datum.sale.assetName;
   const nftOutput = normalizeForeignOutput({ address: input.actorAddress, assets: Assets.merge(Assets.fromHexStrings(unit.slice(0, 56), unit.slice(56), 1n, 2_000_000n), Assets.fromHexStrings(receipt.policy, receipt.unit.slice(56), 1n, 0n)), label: "ADA with your NFT" }, input.protocol), nftDeposit = Assets.lovelaceOf(nftOutput.assets);
-  const price = seller + royalty + venueFee, deposit = source.inputLovelace;
-  return { plan, source, witness, receipt, outputs, nftOutput, price, seller, royalty, venueFee, deposit, nftDeposit,
-    terms: { payouts: outputs.map(output => ({ address: output.address, lovelace: Assets.lovelaceOf(output.assets).toString(), label: output.label })), sellerLovelace: seller.toString(), royaltyLovelace: royalty.toString(), venueFeeLovelace: venueFee.toString(), depositLovelace: deposit.toString(), escrowLovelace: source.inputLovelace.toString(), nftDepositLovelace: nftDeposit.toString() } };
+  const price = plan.nominalPrice, deposit = source.inputLovelace;
+  return { plan, source, witness, receipt,minimumFunding, outputs, nftOutput, price, seller, royalty, venueFee, deposit, nftDeposit,
+    terms: { payouts: outputs.map(output => ({ address: output.address, lovelace: Assets.lovelaceOf(output.assets).toString(), ...(Assets.getUnits(output.assets).some(u=>u!=="lovelace")?{assets:Assets.getUnits(output.assets).filter(u=>u!=="lovelace").sort().map(unit=>({unit,quantity:Assets.getByUnit(output.assets,unit).toString()}))}:{}),label: output.label })), sellerLovelace: seller.toString(), royaltyLovelace: royalty.toString(), venueFeeLovelace: venueFee.toString(), depositLovelace: deposit.toString(), escrowLovelace: source.inputLovelace.toString(), nftDepositLovelace: nftDeposit.toString() } };
 }

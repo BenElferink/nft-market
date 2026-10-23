@@ -49,6 +49,7 @@ export function intentHasForeignOrders(intent: TxIntent): boolean {
   const spec = intent.build;
   if (!spec) return false;
   if (spec.action === "buy" || spec.action === "unlist") return spec.listings.some(listing => listing.venue !== "aggro");
+  if (spec.action === "settle-auction" || spec.action === "redeem-activity") return true;
   if (spec.action === "migrate") return spec.listing.venue !== "aggro";
   if (spec.action === "accept-offer" || spec.action === "reject-offer") return spec.offer.venue !== "aggro" || Boolean(spec.listing && spec.listing.venue !== "aggro");
   return spec.action === "cancel-offer" && spec.offer.venue !== "aggro";
@@ -58,7 +59,7 @@ export function intentHasForeignOrders(intent: TxIntent): boolean {
 export function escrowContribution(intent: TxIntent): bigint {
   const spec = intent.build;
   if (spec?.action === "buy") return spec.listings.reduce((sum, listing) => sum + BigInt(listing.marketTerms?.escrowLovelace ?? "0"), 0n);
-  if (spec?.action === "accept-offer" && spec.offer.venue !== "aggro") return BigInt(spec.offer.marketTerms?.escrowLovelace ?? "0") + BigInt(spec.listing?.marketTerms?.escrowLovelace ?? "0");
+  if (spec?.action === "accept-offer" && spec.offer.venue !== "aggro") return BigInt(spec.offer.marketTerms?.escrowLovelace ?? "0") + BigInt(spec.listing?.marketTerms?.escrowLovelace ?? spec.sourceOrder?.source.value.lovelace ?? "0");
   if (spec?.action === "migrate") return BigInt(spec.listing.marketTerms?.escrowLovelace ?? "0");
   return 0n;
 }
@@ -518,7 +519,7 @@ export function acceptOfferIntent(
   };
 }
 
-export function migrateIntent(listing: Listing): TxIntent {
+export function migrateIntent(listing: Listing, items?: Extract<NonNullable<TxIntent["build"]>,{action:"migrate"}>["items"]): TxIntent {
   requireMarketOrder(listing, "migrate");
   requireNotBurned(listing.asset.quantity, "migrate");
   return {
@@ -528,10 +529,10 @@ export function migrateIntent(listing: Listing): TxIntent {
     description: `Migrate ${listing.name} onto Aggro`,
     aggroService: true,
     payouts: [
-      pay("", listing.priceLovelace, "Ask", "info"),
-      servicePay(),
+      ...(items?.length ? items.map(item => ({...pay("",item.priceLovelace,"Ask","info"),assets:[{unit:item.unit,quantity:"1"}]})) : [pay("", listing.priceLovelace, "Ask", "info")]),
+      servicePay(aggroServiceFee(items?.length ?? 1)),
     ],
-    notes: [`Unlist on the ${VENUE_LABEL[listing.venue]} contract and relist on Aggro`],
-    build: { action: "migrate", listing },
+    notes: [`Unlist on the ${VENUE_LABEL[listing.venue]} contract and relist the explicitly selected NFTs on Aggro`],
+    build: { action: "migrate", listing, ...(items?.length ? {items} : {}) },
   };
 }

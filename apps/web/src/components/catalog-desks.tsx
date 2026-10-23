@@ -121,7 +121,7 @@ export function ListingExplorer({
         {filterDrawer}
         <VirtualGrid
           items={visible}
-          getKey={(listing) => listing.id}
+          getKey={(listing) => listing.projectionId ?? listing.id}
           estimateRowHeight={360}
           columns={columns}
           height={height}
@@ -431,7 +431,7 @@ export function AssetExplorer({
       <VirtualGrid
         key={queryKey}
         items={visible}
-        getKey={(listing) => listing.id}
+        getKey={(listing) => listing.projectionId ?? listing.id}
         estimateRowHeight={360}
         columns={{ min: 2, mid: 3, max: 4 }}
         onEndReached={results.loadMore}

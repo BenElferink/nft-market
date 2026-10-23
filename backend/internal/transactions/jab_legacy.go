@@ -76,7 +76,7 @@ func planForeignJabLegacy(u cardano.UTxO, order *cardano.ForeignOrder, action, w
 	if !isJabLegacyOrder(order) {
 		return nil, errors.New("expected exact JOB legacy order")
 	}
-	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: "0", Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int)}
+	plan := &foreignPlan{UTxO: u, Order: order, Terms: &MarketTerms{Payouts: []Payout{}, Seller: "0", Royalty: "0", VenueFee: "0", Deposit: "0", Escrow: u.Lovelace, NFTDeposit: "0"}, NFTDeposit: new(big.Int), Refund: new(big.Int), MinimumFunding: new(big.Int)}
 	if action == "unlist" {
 		if order.RecoveryAddress != "" {
 			wallet = order.RecoveryAddress
@@ -115,21 +115,18 @@ func planForeignJabLegacy(u cardano.UTxO, order *cardano.ForeignOrder, action, w
 			return nil, errors.New("JOB legacy delivery aliases a required full payout address")
 		}
 		value := map[string]*big.Int{}
+		if payout.Label == "Seller" {
+			for _, asset := range pure.IncidentalAssets {
+				value[asset.Unit] = mustAmount(asset.Quantity)
+			}
+		}
 		coins, err := outputMinimum(payout.Address, payout.Lovelace, value, nil, p.CoinsPerUtxoByte)
 		if err != nil {
 			return nil, err
 		}
-		topUp := new(big.Int).Sub(coins, payout.Lovelace)
-		switch payout.Label {
-		case "Seller":
-			seller.Add(seller, topUp)
-		case "Collection royalties":
-			royalty.Add(royalty, topUp)
-		default:
-			venue.Add(venue, topUp)
-		}
+		plan.MinimumFunding.Add(plan.MinimumFunding, new(big.Int).Sub(coins, payout.Lovelace))
 		plan.Outputs = append(plan.Outputs, foreignOutput{Address: payout.Address, Coins: coins, Assets: value, Label: payout.Label})
-		plan.Terms.Payouts = append(plan.Terms.Payouts, Payout{Address: payout.Address, Lovelace: coins.String(), Label: payout.Label})
+		plan.Terms.Payouts = append(plan.Terms.Payouts, Payout{Address: payout.Address, Lovelace: coins.String(), Assets: payoutAssetRows(value), Label: payout.Label})
 	}
 	unit := pure.Order.Sale.Policy + pure.Order.Sale.Name
 	delivery := map[string]*big.Int{unit: big.NewInt(1)}
@@ -218,10 +215,14 @@ func (c *check) jabLegacyContext(source cardano.UTxO, order *cardano.ForeignOrde
 	carrying := 0
 	unit := pure.Order.Sale.Policy + pure.Order.Sale.Name
 	for _, output := range c.tx.Ledger.Outputs() {
-		counts[output.Address().String()]++
+		address, err := cardano.OutputAddress(output)
+		if err != nil {
+			return err
+		}
+		counts[address]++
 		value := assets(output)
 		if value[unit] != nil || value[receipt.Unit] != nil {
-			if output.Address().String() != c.r.Wallet.ChangeAddress || len(value) != 2 || value[unit] == nil || value[unit].Cmp(big.NewInt(1)) != 0 || value[receipt.Unit] == nil || value[receipt.Unit].Cmp(big.NewInt(1)) != 0 {
+			if address != c.r.Wallet.ChangeAddress || len(value) != 2 || value[unit] == nil || value[unit].Cmp(big.NewInt(1)) != 0 || value[receipt.Unit] == nil || value[receipt.Unit].Cmp(big.NewInt(1)) != 0 {
 				return errors.New("JOB legacy source NFT and receipt must remain together at the buyer")
 			}
 			carrying++

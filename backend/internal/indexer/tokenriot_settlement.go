@@ -161,6 +161,9 @@ func (e *Engine) tokenRiotSaleEvidence(ctx context.Context, m provider.Match, pr
 	if err != nil || configuration == nil || source == nil {
 		return none, err
 	}
+	if proof, handled, err := e.tokenRiotCompleteHistoricalEvidence(ctx, *source, *configuration, produced); handled || err != nil {
+		return proof, err
+	}
 	redeemer, err := cardano.ParseTokenRiotRedeemer(source.Spent.Redeemer)
 	if err != nil {
 		return none, nil

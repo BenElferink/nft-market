@@ -48,15 +48,15 @@ const browseAssetRows = `WITH rows AS (
     || jsonb_strip_nulls(jsonb_build_object('files',a.body->'files','description',a.body->'description','traits',a.body->'traits'))
  ELSE l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image',
     'files',a.body->'files','description',a.body->'description','traits',a.body->'traits'))
-    || jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',a.quantity)) END AS body,
+    || CASE WHEN l.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',a.quantity)) END END AS body,
  COALESCE(l.price_num,0) AS price,
- (l.id IS NOT NULL AND (l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body->>'recoveryOnly'='true') AND l.seller<>'') AS listed
- FROM assets a LEFT JOIN listings l ON l.chain=a.chain AND l.unit=a.unit
+ (l.id IS NOT NULL AND (l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body ? 'marketOrder' OR l.body->>'recoveryOnly'='true') AND l.seller<>'') AS listed
+ FROM assets a LEFT JOIN market_listing_assets l ON l.chain=a.chain AND l.unit=a.unit
  WHERE a.chain='cardano' AND a.policy_id=$1 AND a.quantity='1'
  AND left(lower(a.asset_name),8) NOT IN ('000643b0','0014df10','001bc280')
  UNION ALL
  SELECT l.unit,l.body->'asset'->>'assetName',l.body,l.price_num,((l.price_num>0 OR l.body ? 'nativePrice' OR l.body ? 'priceAssets' OR l.body->>'recoveryOnly'='true') AND l.seller<>'')
- FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1
+ FROM listings l WHERE l.chain='cardano' AND l.collection_policy_id=$1 AND NOT(l.body ? 'marketOrder')
  AND l.body->'asset'->>'quantity'='1'
  AND left(lower(l.body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')
  AND NOT EXISTS(SELECT 1 FROM assets a WHERE a.chain=l.chain AND a.unit=l.unit)
@@ -94,7 +94,7 @@ func (db *DB) BrowseDesk(ctx context.Context, policy string, o BrowseOptions) (D
 		}
 	}
 	if collection != nil && o.View != "assets" {
-		offers, err = db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' AND policy_id=$1 AND kind='collection'
+		offers, err = db.Documents(ctx, `SELECT body FROM market_offer_targets WHERE chain='cardano' AND policy_id=$1 AND (kind='collection' OR body ? 'marketOrder')
 		 AND ($2='' OR body->>'venue'=$2 OR ($2 IN ('jpg-v2','jpg-v3') AND body->>'venue' IN ('jpg-v2','jpg-v3'))) ORDER BY amount_lovelace::numeric DESC,id LIMIT $3 OFFSET $4`, policy, o.Venue, o.Limit+1, o.Offset)
 		if err != nil {
 			return nil, err

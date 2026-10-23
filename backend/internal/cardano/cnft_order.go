@@ -9,7 +9,8 @@ import (
 )
 
 // CNFTOrder retains original datum authority and raw native consideration.
-// Broad basket forms remain owner recoverable without becoming zero-price buys.
+// A representative asset is presentation metadata. Explicit raw selections and
+// complete datum payouts determine the transferred Values.
 type CNFTOrder struct {
 	ValidFrom, ValidTo                 *big.Int
 	Profile, Kind, Owner, Policy, Name string
@@ -23,6 +24,8 @@ type CNFTOrder struct {
 	Exchanger                          *CNFTExchangerDatum
 	Counter                            *UTxO
 	Plan                               *CNFTPlan
+	Manifest                           *MarketOrderManifest
+	SelectedReceives                   []Asset
 }
 
 func cnftSingleNFT(v CNFTValue, excluded string) (string, error) {
@@ -100,14 +103,11 @@ func DecodeCNFTOrder(u UTxO, profile, network string) (*CNFTOrder, error) {
 		}
 		o.Legacy, o.Owner = d, d.Owner
 		o.Price.Set(d.Price)
-		unit, e := cnftSingleNFT(v, "")
+		unit, e := cnftRepresentative(v, "")
 		if e != nil {
-			if e = cnftRecoveryTarget(o, v, "ask", ""); e != nil {
-				return nil, e
-			}
-		} else {
-			cnftOrderTarget(o, "ask", unit)
+			return nil, e
 		}
+		cnftOrderTarget(o, "ask", unit)
 	case "cnft-v3-direct":
 		d, e := ParseCNFTDirectDatum(raw)
 		if e != nil {
@@ -116,7 +116,10 @@ func DecodeCNFTOrder(u UTxO, profile, network string) (*CNFTOrder, error) {
 		o.Direct, o.Owner = d, d.Owner
 		requested, e := cnftSum(d.Payouts)
 		if e != nil {
-			return nil, e
+			if e = cnftRecoveryTarget(o, v, "ask", d.BoostPolicy+d.BoostName); e != nil {
+				return nil, e
+			}
+			break
 		}
 		boost := d.BoostPolicy + d.BoostName
 		unit, sourceNFT := cnftSingleNFT(v, boost)
@@ -125,16 +128,20 @@ func DecodeCNFTOrder(u UTxO, profile, network string) (*CNFTOrder, error) {
 			cnftOrderTarget(o, "ask", unit)
 			o.Price = cnftQuantity(requested, "")
 			cnftOrderPriceAssets(o, requested)
-			if !cnftPositive(requested) || cnftQuantity(requested, unit).Sign() > 0 || !compatible {
+			if !cnftPositive(requested) || !compatible {
 				o.RecoveryOnly = true
 				o.Price.SetInt64(0)
 			}
-		} else if first, _ := cnftRepresentative(v, boost); first != "" && IsNFT(first, cnftQuantity(v, first).String()) {
-			if e = cnftRecoveryTarget(o, v, "ask", boost); e != nil {
-				return nil, e
+		} else if first, _ := cnftRepresentative(v, boost); first != "" && (IsNFT(first, cnftQuantity(v, first).String()) || len(requested) == 1 && cnftQuantity(requested, "").Sign() > 0) {
+			cnftOrderTarget(o, "ask", first)
+			o.Price = cnftQuantity(requested, "")
+			cnftOrderPriceAssets(o, requested)
+			if !cnftPositive(requested) || !compatible {
+				o.RecoveryOnly = true
+				o.Price.SetInt64(0)
 			}
 		} else {
-			unit, e = cnftSingleNFT(requested, "")
+			unit, e = cnftRepresentative(requested, "")
 			if e != nil {
 				if e = cnftRecoveryTarget(o, requested, "asset", ""); e != nil {
 					return nil, e
@@ -142,29 +149,34 @@ func DecodeCNFTOrder(u UTxO, profile, network string) (*CNFTOrder, error) {
 				break
 			}
 			if cnftQuantity(v, unit).Sign() != 0 {
-				return nil, errors.New("CNFT offer target is already in escrow")
+				first, err := cnftRepresentative(v, boost)
+				if err != nil {
+					return nil, err
+				}
+				cnftOrderTarget(o, "ask", first)
+				o.Price = cnftQuantity(requested, "")
+				cnftOrderPriceAssets(o, requested)
+				if !compatible {
+					o.RecoveryOnly = true
+					o.Price.SetInt64(0)
+				}
+				break
 			}
-			ownerNFT := false
-			otherWanted := false
+			ownerTarget := false
 			for _, p := range d.Payouts {
-				if p.Key == d.Owner && cnftQuantity(p.Value, unit).Cmp(big.NewInt(1)) == 0 {
-					ownerNFT = true
-				}
-				for key, q := range p.Value {
-					if key != "" && key != unit && q.Sign() > 0 {
-						otherWanted = true
-					}
+				if p.Key == d.Owner && cnftQuantity(p.Value, unit).Sign() > 0 {
+					ownerTarget = true
 				}
 			}
-			if !ownerNFT {
-				return nil, errors.New("CNFT offer NFT recipient differs from maker")
+			if !ownerTarget {
+				return nil, errors.New("CNFT offer representative requested asset recipient differs from maker")
 			}
 			cnftOrderTarget(o, "asset", unit)
 			o.Price.Sub(cnftQuantity(v, ""), cnftQuantity(requested, ""))
 			priceValue := cnftClone(v)
 			delete(priceValue, boost)
 			cnftOrderPriceAssets(o, priceValue)
-			if o.Price.Sign() < 0 || o.Price.Sign() == 0 && len(o.PriceAssets) == 0 || !compatible || otherWanted {
+			if o.Price.Sign() < 0 || o.Price.Sign() == 0 && len(o.PriceAssets) == 0 || !compatible {
 				o.RecoveryOnly = true
 				o.Price.SetInt64(0)
 			}
@@ -208,6 +220,19 @@ func DecodeCNFTOrder(u UTxO, profile, network string) (*CNFTOrder, error) {
 	default:
 		return nil, errors.New("unsupported CNFT profile")
 	}
+	if o.Exchanger != nil {
+		m, err := CNFTExchangeEscrowManifest(u, false, "")
+		if err != nil {
+			return nil, err
+		}
+		o.Manifest = &m
+	}
+	if o.Legacy != nil || o.Direct != nil {
+		m, err := CNFTValueManifest(u, o, nil, "")
+		if err == nil {
+			o.Manifest = &m
+		}
+	}
 	return o, nil
 }
 func ParseForeignCNFT(u UTxO, profile, network string) (*ForeignOrder, error) {
@@ -231,8 +256,17 @@ func CNFTListingFields(order *ForeignOrder) store.Document {
 	if order.CNFT == nil {
 		return out
 	}
+	if close := CNFTCloseStateForOrder(order.CNFT); close != nil {
+		out["cnftClose"] = close
+	}
 	if order.RecoveryOnly {
 		out["recoveryOnly"] = true
+	}
+	if order.CNFT.Manifest != nil {
+		out["marketOrder"] = order.CNFT.Manifest
+		out["orderId"] = order.CNFT.Manifest.OrderID
+		out["priceScope"] = "order"
+		out["id"] = order.CNFT.Manifest.OrderID
 	}
 	if len(order.CNFT.PriceAssets) > 0 {
 		out["priceAssets"] = order.CNFT.PriceAssets
@@ -261,8 +295,17 @@ func CNFTOfferFields(order *ForeignOrder) store.Document {
 	if order == nil || order.CNFT == nil {
 		return out
 	}
+	if close := CNFTCloseStateForOrder(order.CNFT); close != nil {
+		out["cnftClose"] = close
+	}
 	if order.RecoveryOnly {
 		out["recoveryOnly"] = true
+	}
+	if order.CNFT.Manifest != nil {
+		out["marketOrder"] = order.CNFT.Manifest
+		out["orderId"] = order.CNFT.Manifest.OrderID
+		out["priceScope"] = "order"
+		out["id"] = order.CNFT.Manifest.OrderID
 	}
 	if len(order.CNFT.PriceAssets) > 0 {
 		out["amountAssets"] = order.CNFT.PriceAssets

@@ -21,6 +21,7 @@ import { approvedReleases } from "./approved-release.ts";
 import { finishTransaction, type BuildWallet } from "./build-tx.ts";
 import { authenticateDatum, datumWitnessPreimages, decodeDatumTransaction, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
 import { assertFinalFliprNativeOperation, assertFinalFliprNativeRecoveryOperation, buildFliprNativeOperation, fliprNativePresentation, fliprNativeRecoveryPresentation, isFliprNativeBuild, planFliprNativeRecoverySettlement, planFliprNativeSettlement, type FliprNativeOperation } from "./flipr-native-browser-flow.ts";
+import { fliprNativeSourceManifest } from "./flipr-native-value.ts";
 import { FLIPR_FEE_KEY } from "./flipr-purchase.ts";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 import { legacyFeeReceipt } from "./legacy-fee-authorization.ts";
@@ -65,7 +66,7 @@ async function evaluate(cbor: string, rows: PublicUTxO[]) {
   } finally { rmSync(fixture, { force: true }); }
 }
 
-async function environment(input: { name?: string; quantity?: bigint; owner?: string; royaltyKey?: string; royaltyRate?: bigint; extraKey?: string; wideWire?: boolean; sourceADA?: bigint } = {}) {
+async function environment(input: { name?: string; quantity?: bigint; owner?: string; royaltyKey?: string; royaltyRate?: bigint; extraKey?: string; wideWire?: boolean; sourceADA?: bigint; incidental?: Array<{unit:string;quantity:string}> } = {}) {
   const name = input.name ?? "bb", quantity = input.quantity ?? 9007199254740993n, owner = input.owner ?? "11".repeat(28), paymentUnit = paymentPolicy + name;
   const fields: Data.Data[] = [hexToBytes(owner), quantity, hexToBytes(nftUnit.slice(0, 56)), hexToBytes(nftUnit.slice(56)), hexToBytes(input.royaltyKey ?? "22".repeat(28)), input.royaltyRate ?? 100n, hexToBytes(paymentPolicy), name ? hexToBytes(name) : new Uint8Array(), hexToBytes(input.extraKey ?? "55".repeat(28)), 5n];
   let raw = Data.toCBORHex(c(fields));
@@ -74,7 +75,7 @@ async function environment(input: { name?: string; quantity?: bigint; owner?: st
     raw = "d8799b000000000000000a" + raw.slice(6, -2);
   }
   const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
-  const source: PublicUTxO = { ...sourceRef, address: sourceAddress, lovelace: (input.sourceADA ?? 7000000n).toString(), assets: [{ unit: nftUnit, quantity: "1" }], datumType: "hash", datumHash: hash, datum: raw };
+  const source: PublicUTxO = { ...sourceRef, address: sourceAddress, lovelace: (input.sourceADA ?? 7000000n).toString(), assets: [{ unit: nftUnit, quantity: "1" },...(input.incidental ?? []).map(a=>({...a}))], datumType: "hash", datumHash: hash, datum: raw };
   const rows: PublicUTxO[] = [source,
     { txHash: "a1".repeat(32), index: 0, address: buyer, lovelace: "500000000", assets: [{ unit: paymentUnit, quantity: (quantity > 10n ? quantity - 10n : quantity).toString() }, { unit: otherUnit, quantity: "4" }] },
     { txHash: "a2".repeat(32), index: 0, address: buyer, lovelace: "100000000", assets: [{ unit: paymentUnit, quantity: "100" }] },
@@ -84,7 +85,7 @@ async function environment(input: { name?: string; quantity?: bigint; owner?: st
   const api = { protocol: async () => protocol, chainContext: async () => { const slot = Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString(); return { network: "mainnet", slot, blockSlot: slot, unixTimeMs: Date.now().toString() }; }, script: async () => ({ language: "PlutusV1" as const, cbor: deployments.profiles.find(p => p.id === "flipr-v2")!.cbor }), datum: async () => ({ cbor: raw }), utxos: async ({ body }: { body: { refs?: Array<{ txHash: string; index: number }>; addresses?: string[]; address?: string; unit?: string } }) => rows.filter(row => body.refs ? body.refs.some(ref => ref.txHash === row.txHash && ref.index === row.index) : body.addresses ? body.addresses.includes(row.address) : body.address ? body.address === row.address : row.assets.some(a => a.unit === body.unit)), evaluate: async ({ body }: { body: { cbor: string } }) => { evaluated.push(body.cbor); return evaluate(body.cbor, rows); } };
   const client = makePublicChainClient(api as unknown as PublicAPI, "mainnet"), utxo = decodeUTxO(source), witness = authenticateDatum(raw, hash);
   const settlement = planFliprNativeSettlement({ utxo, witness, buyerAddress: buyer, network: "mainnet", protocol: await client.getProtocolParameters(), authorizationKey });
-  const listing: Listing = { id: "flipr-native-source", chain: "cardano", venue: "flipr", marketProfile: "flipr-v2", marketAddress: sourceAddress, marketOwnerKey: owner, utxo: sourceRef, asset: { unit: nftUnit, policyId: nftUnit.slice(0, 56), assetName: nftUnit.slice(56), quantity: "1" }, collectionPolicyId: nftUnit.slice(0, 56), seller: addressFromPaymentStake(owner, null, "mainnet"), priceLovelace: settlement.price.toString(), nativePrice: settlement.plan.nativePrice, priceAssets: settlement.plan.priceAssets, marketTerms: settlement.terms, name: "Native Flipr proof", image: "" };
+  const listing: Listing = { ...(source.assets.length>1 ? {marketOrder:fliprNativeSourceManifest(settlement.source)}:{}), id: "flipr-native-source", chain: "cardano", venue: "flipr", marketProfile: "flipr-v2", marketAddress: sourceAddress, marketOwnerKey: owner, utxo: sourceRef, asset: { unit: nftUnit, policyId: nftUnit.slice(0, 56), assetName: nftUnit.slice(56), quantity: "1" }, collectionPolicyId: nftUnit.slice(0, 56), seller: addressFromPaymentStake(owner, null, "mainnet"), priceLovelace: settlement.price.toString(), nativePrice: settlement.plan.nativePrice, priceAssets: settlement.plan.priceAssets, marketTerms: settlement.terms, name: "Native Flipr proof", image: "" };
   const service = 5000000n, intent: TxIntent = { kind: "buy", chain: "cardano", venue: "flipr", aggroService: true, description: "Buy exact-unit Flipr ask", notes: [], payouts: [...fliprNativePresentation(settlement), { address: release.serviceAddress, lovelace: service.toString(), label: "Aggro service fee", side: "debit" }], build: { action: "buy", listings: [listing] } };
   const expiry = new Date(Date.now() + 300_000).toISOString(), wallet: BuildWallet = { changeAddress: buyer, addresses: [buyer], operationWalletSpends: new Map(), operationServiceRequired: true, expectedServiceAddress: release.serviceAddress, expectedServiceLovelace: service, feeQuote: { id: "local-flipr-quote", programId: "local-flipr-program", network: "mainnet", releaseId: release.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: 0, tier: 0, serviceLovelace: service.toString(), identityVerified: false, feeAuthorizationKeyHash: authorizationKey, expiresAt: expiry, expiresAtSlot: (Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig) + 300n).toString() } };
   const from = BigInt(Date.now()) / 1000n * 1000n, until = (BigInt(Date.now()) + 300_000n) / 1000n * 1000n;
@@ -127,6 +128,47 @@ async function recoveryEnvironment(nonstandard = false) {
 }
 
 describe("native Flipr browser construction and independent final-body checks", () => {
+  it.skipIf(!hasDB).each([
+    {name:"bb",incidental:[{unit:"00".repeat(28),quantity:"18446744073709551615"},{unit:"00".repeat(28)+"41",quantity:"7"}]},
+    {name:"",incidental:[{unit:paymentPolicy,quantity:"18446744073709551615"}]},
+    {name:"bb",incidental:[{unit:paymentPolicy+"bb",quantity:"18446744073709551615"}]},
+    {name:"",quantity:1001n,sourceADA:500000n,royaltyKey:"11".repeat(28),incidental:[{unit:paymentPolicy,quantity:"7"},{unit:"00".repeat(28),quantity:"1"}]},
+  ])("incidental native source privately binds full maker refund and exact raw price ($name)",async options=>{
+    const env=await privatePrepare(await environment(options)),built=await build(env),tx=decodeDatumTransaction(built.cbor);
+    const listing=env.intent.build?.action==="buy"?env.intent.build.listings[0]!:null;
+    expect(listing?.marketOrder?.offered).toEqual([{unit:nftUnit,quantity:"1"}]);
+    const refund=tx.body.outputs[env.settlement.outputs.findIndex(p=>p.label==="Source escrow returned to owner")]!;
+    for(const asset of options.incidental)expect(Assets.getByUnit(refund.assets,asset.unit)).toBe(BigInt(asset.quantity));
+    expect(paymentKeyHashHex(Address.toBech32(refund.address))).toBe("11".repeat(28));
+    expect(BigInt(env.listing.priceAssets![0]!.quantity)).toBe(env.settlement.plan.nominalQuantity);
+    const authorized=await privateRun(privateFixture(env,built),"TestBrowserProducedTransactionFixture");
+    expect(authorized).toContain("LEGACY_AUTHORIZATION: exact one-signer body; private witness mandatory");expect(authorized).toContain("PASS");
+  },180000);
+
+  it.skipIf(!hasDB)("incidental source rejects diverted or reused escrow, stale manifests and mixed source batches",async()=>{
+    const env=await privatePrepare(await environment({name:"",incidental:[{unit:paymentPolicy,quantity:"18446744073709551615"},{unit:"00".repeat(28),quantity:"7"}]})),built=await build(env),tx=decodeDatumTransaction(built.cbor),parameters=await env.client.getProtocolParameters();
+    const index=env.settlement.outputs.findIndex(p=>p.label==="Source escrow returned to owner"),refund=tx.body.outputs[index]!;
+    for(const changedRefund of [new TxOut.TransactionOutput({...refund,address:Address.fromBech32(buyer)}),new TxOut.TransactionOutput({...refund,assets:Assets.merge(refund.assets,Assets.fromHexStrings(paymentPolicy,"",-1n,0n))})]){
+      const body=new TransactionBody.TransactionBody({...tx.body,outputs:tx.body.outputs.map((o,i)=>i===index?changedRefund:o)}),changed=withDatumWitnesses(new Transaction.Transaction({...tx,body}),[env.witness],parameters),altered={cbor:serializeDatumTransaction(changed),hash:TransactionHash.toHex(TransactionBody.toHash(body))};
+      await expect(privateRun({...privateFixture(env,altered),validateOnly:true},"TestBrowserProducedTransactionFixture")).rejects.toThrow();
+      await expect(assertFinalFliprNativeOperation(env.client,changed,env.wallet,env.operation)).rejects.toThrow(/complete Value|refund/);
+    }
+    // Preserve the whole source refund while reusing it as seller consideration.
+    // Moving the separate price to buyer change conserves the entire Value.
+    const seller=tx.body.outputs[0]!,price=Assets.getByUnit(seller.assets,paymentPolicy),changeIndex=tx.body.outputs.map((o,i)=>Address.toBech32(o.address)===buyer&&Assets.getByUnit(o.assets,nftUnit)===0n&&Assets.getByUnit(o.assets,paymentPolicy)>0n?i:-1).filter(i=>i>=0).at(-1)!;
+    const body=new TransactionBody.TransactionBody({...tx.body,outputs:tx.body.outputs.map((o,i)=>i===0?new TxOut.TransactionOutput({...o,assets:Assets.fromLovelace(Assets.lovelaceOf(o.assets))}):i===changeIndex?new TxOut.TransactionOutput({...o,assets:Assets.merge(o.assets,Assets.fromHexStrings(paymentPolicy,"",price,0n))}):o)}),changed=withDatumWitnesses(new Transaction.Transaction({...tx,body}),[env.witness],parameters),altered={cbor:serializeDatumTransaction(changed),hash:TransactionHash.toHex(TransactionBody.toHash(body))};
+    await expect(privateRun({...privateFixture(env,altered),validateOnly:true},"TestBrowserProducedTransactionFixture")).rejects.toThrow();
+    await expect(assertFinalFliprNativeOperation(env.client,changed,env.wallet,env.operation)).rejects.toThrow(/complete Value|refund/);
+    const stale=await environment({name:"",incidental:[{unit:paymentPolicy,quantity:"7"}]});stale.listing.marketOrder!.source.value.assets![0]!.quantity="6";
+    await expect(build(stale)).rejects.toThrow(/complete source review/);
+    const reused=await environment({name:"",incidental:[{unit:paymentPolicy,quantity:"7"}]});reused.wallet.operationWalletSpends!.set("a1".repeat(32)+"#0",new Set([paymentPolicy]));
+    await expect(build(reused)).rejects.toThrow(/already selected/);
+    const missing=await environment({name:"",incidental:[{unit:paymentPolicy,quantity:"18446744073709551615"}]});missing.available=missing.available.filter(u=>Assets.getByUnit(u.assets,paymentPolicy)===0n);
+    await expect(build(missing)).rejects.toThrow(/lacks.*consideration/);
+    const batch=await environment({name:"",incidental:[{unit:paymentPolicy,quantity:"7"}]});if(batch.intent.build?.action!=="buy")throw new Error();batch.intent.build.listings.push({...batch.listing,utxo:{...sourceRef,index:1}});
+    await expect(build(batch)).rejects.toThrow(/one.*mainnet/);
+  },180000);
+
   it.each([
     { title: "named price above 2^53", options: {} },
     { title: "empty payment name", options: { name: "" } },

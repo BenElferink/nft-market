@@ -1,3 +1,5 @@
+import { fliprNativeSourceManifest } from "./flipr-native-value.ts";
+import { marketOrderManifestKey } from "./market-order-manifest.ts";
 import { Address, Assets, Data, DatumHash, KeyHash, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TransactionInput, TxOut, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type Payout, type TxBuildSpec, type TxIntent } from "@aggro/types";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
@@ -77,6 +79,7 @@ export function fliprNativePresentation(settlement: FliprNativeSettlement): Payo
 }
 
 function assertPrepared(order: Listing, settlement: FliprNativeSettlement): void {
+  if (settlement.source.inputAssets.length > 1 && (!order.marketOrder || marketOrderManifestKey(order.marketOrder) !== marketOrderManifestKey(fliprNativeSourceManifest(settlement.source)))) throw new Error("Flipr complete source review differs from its authenticated maker escrow.");
   const d = settlement.plan.datum, native = order.nativePrice;
   if (!native || native.policyId !== d.paymentPolicyId || native.assetName !== d.paymentAssetName || native.quantity !== d.quantity.toString() || native.anyToken !== false || assetKey(order.priceAssets) !== assetKey(settlement.plan.priceAssets)) throw new Error("Flipr native unit or raw quantity changed after confirmation.");
   const unit = d.policyId + d.assetName;
@@ -176,6 +179,7 @@ async function buildFliprNativeRecoveryOperation(input: { client: ChainClient; n
     if (order.nativePrice || order.priceAssets?.length) throw new Error("Native Flipr recovery-only source cannot advertise purchase consideration.");
   } else {
     const native = authenticateFliprNativeOrder(settlement.source), expected = [{ unit: native.paymentPolicyId + native.paymentAssetName, quantity: native.quantity.toString() }];
+    if (settlement.source.inputAssets.length > 1 && (!order.marketOrder || marketOrderManifestKey(order.marketOrder) !== marketOrderManifestKey(fliprNativeSourceManifest(settlement.source)))) throw new Error("Flipr complete source review differs from its authenticated maker escrow.");
     if (!order.nativePrice || order.nativePrice.policyId !== native.paymentPolicyId || order.nativePrice.assetName !== native.paymentAssetName || order.nativePrice.quantity !== native.quantity.toString() || order.nativePrice.anyToken !== false || assetKey(order.priceAssets) !== assetKey(expected)) throw new Error("Native Flipr cancellation consideration changed after review.");
   }
   const quantity = Assets.getByUnit(utxo.assets, order.asset.unit);

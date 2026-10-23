@@ -23,8 +23,14 @@ export function NativeListingPrice({ price }: { price: NonNullable<Listing["nati
   </span>;
 }
 
-export function ListingNativeConsideration({ listing }: { listing: Pick<Listing, "nativePrice" | "priceAssets" | "priceLovelace" | "chain"> }) {
+export function ListingNativeConsideration({ listing }: { listing: Pick<Listing, "nativePrice" | "priceAssets" | "priceLovelace" | "chain" | "marketOrder"> }) {
   return <div className="min-w-0 space-y-1">
+    {listing.marketOrder ? <div className="min-w-0 space-y-1">
+      <p className="text-xs font-medium">Complete order · {listing.marketOrder.offered.length} asset {listing.marketOrder.offered.length === 1 ? "type" : "types"}</p>
+      <NativeAssets assets={listing.marketOrder.offered} label="Assets included in this order" />
+      <p className="text-xs font-medium">Order total</p>
+      {listing.marketOrder.obligations.flatMap(row => (row.wildcards ?? []).map(w => <p key={`${row.payoutIndex}:${w.policyId}`} className="break-all text-xs">Plus {w.quantity} raw units you choose under policy {w.policyId}, paid to {row.address}</p>))}
+    </div> : null}
     {listing.nativePrice ? <NativeListingPrice price={listing.nativePrice} /> : listing.priceAssets?.length ? <NativeAssets assets={listing.priceAssets} label="Required native consideration" /> : null}
     {/^[1-9][0-9]*$/.test(listing.priceLovelace) ? <p className="text-xs tabular">{formatAda(listing.priceLovelace, listing.chain)} ADA consideration</p> : null}
   </div>;

@@ -205,7 +205,7 @@ function coin(value: string | bigint): bigint {
   if (n < 0n || n > max) throw new Error("Token Riot value exceeds the ledger range.");
   return n;
 }
-function authenticateInput(input: TokenRiotInput, scriptHash: string, network: string): { data: Data.Data; datumCbor: string; datumHash: string } {
+export function authenticateTokenRiotInput(input: TokenRiotInput, scriptHash: string, network: string): { data: Data.Data; datumCbor: string; datumHash: string } {
   if (network !== "mainnet" || !validRef(input) || !tokenRiotAddressMatches(input.address, scriptHash) || input.datumType !== "inline") throw new Error("Invalid Token Riot deployment, reference or inline datum input.");
   coin(input.lovelace);
   const seen = new Set<string>();
@@ -220,13 +220,13 @@ function authenticateInput(input: TokenRiotInput, scriptHash: string, network: s
   return { data: authenticated.data, datumCbor: authenticated.cbor, datumHash };
 }
 export function authenticateTokenRiotOrder(input: TokenRiotInput, network = "mainnet"): TokenRiotAuthenticatedOrder {
-  const raw = authenticateInput(input, TOKENRIOT_MARKET_HASH, network), datum = parseTokenRiotDatum(raw.data);
+  const raw = authenticateTokenRiotInput(input, TOKENRIOT_MARKET_HASH, network), datum = parseTokenRiotDatum(raw.data);
   if (!datum) throw new Error("Unsupported Token Riot order datum.");
   return { input, datum, datumCbor: raw.datumCbor, datumHash: raw.datumHash };
 }
 /** Caller resolves this unspent NFT input afresh; a historical ref is not fee authority. */
 export function authenticateTokenRiotConfig(input: TokenRiotInput, network = "mainnet"): TokenRiotAuthenticatedConfig {
-  const raw = authenticateInput(input, TOKENRIOT_CONFIG_HASH, network);
+  const raw = authenticateTokenRiotInput(input, TOKENRIOT_CONFIG_HASH, network);
   if (input.assets.length !== 1 || input.assets[0]!.unit !== TOKENRIOT_CONFIG_UNIT || coin(input.assets[0]!.quantity) !== 1n) throw new Error("Token Riot configuration requires its unique deployed NFT.");
   const config = parseTokenRiotConfig(raw.data);
   if (!config) throw new Error("Unsupported Token Riot configuration datum.");

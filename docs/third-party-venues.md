@@ -9,9 +9,10 @@ updates and offer rejection have no adapter.
 
 [`market-profiles.json`](../backend/registry/market-profiles.json) is the shared
 browser/Go catalog. It binds network, full payment script hash, Plutus language,
-ABI, order/dependency role, five action gates, migration/composition rules,
-public provenance and the issue owning remaining proof. The five `actions`
-booleans authorize individual transaction adapters. `actions.migrate` means an
+ABI, order/dependency role, action gates, migration/composition rules,
+public provenance and the issue owning the protocol. The five core `actions`
+booleans authorize individual transaction adapters; `settleAuction` is an
+optional sixth capability for existing CNFT auction progression. `actions.migrate` means an
 atomic transaction; a staged workflow instead requires `migration: staged` and
 an enabled, independently verified `unlist` action. It never enables the atomic
 adapter. A venue label, address prefix or historical spend
@@ -78,8 +79,12 @@ collector is excluded from the order book.
   and a versioned inline marker bound to both consumed order references. The
   current ledger minimum must fit within that floor. The review discloses the
   self-funded seller minimum separately; it adds no proceeds, price or volume.
-  Historical recognition requires that exact marker, original source refund and
-  fixed obligations; ordinary wallet change cannot substitute for proceeds.
+  Priced historical recognition requires the exact original source refund and
+  fixed obligations, retained funding, actual ledger fee and net proceeds proof.
+  The strict low-proceeds form additionally binds that exact marker; ordinary
+  wallet change cannot substitute for proceeds. Proven fills whose historical
+  minimum funding cannot be attributed remain accept activities with unavailable
+  prices and contribute no sale or volume.
   A single-NFT source can also request exact named native units, or native
   units together with ADA. The browser and private validator retain raw
   quantities through uint64 maximum and exact empty asset names. Ordered
@@ -89,7 +94,7 @@ collector is excluded from the order book.
   and private fee authority, without a V1 fee receipt. Canonical settlement
   recognizes that two-signer, single-source purchase separately from a paired
   offer fill. Policy wildcard prices, pointer-address payouts and multi-asset
-  source trades require their respective order adapters.
+  source trades use the complete-Value adapters described below.
 - **JPG V3 Ask:** ordered ADA payouts and owner, Buy `C0[outputOffset]`, Cancel
   `C1[]`. The exact fee collector receives a BLAKE2b-256 serialized-OutRef datum
   tag; no-datum payouts follow consecutively.
@@ -99,7 +104,9 @@ collector is excluded from the order book.
   time. New treasury outputs are created; treasury-input reuse is excluded.
   Existing asset/collection offers require a wallet-held NFT. Independent Go
   validation enforces seller proceeds and NFT delivery even where the venue
-  validator alone permits a weaker transaction.
+  validator alone permits a weaker transaction. Seller, royalty, withdrawal
+  and offeror addresses preserve valid bounded ledger pointers; ownership
+  continues to use their exact controlling payment keys.
 
 - **Wayup V2:** exact deployed `C0[payouts, owner]`. Normal buy uses
   `C0[outputOffset]`, an inline serialized-OutRef hash at the pinned fee address,
@@ -112,8 +119,8 @@ collector is excluded from the order book.
   indexer also recognizes confirmed operator purchases using their distinct
   first-payout marker and records the actual fee-exempt payout price. Self
   transfers do not create sales.
-- **Token Riot V2:** `C6[buyer, specificToken]` buys a single-NFT `Swappable`
-  ask using ADA or its exact native payment asset. Policy wildcards require an
+- **Token Riot V2:** `C6[buyer, specificToken]` buys an authenticated `Swappable`
+  source using ADA or its exact native payment asset. Policy wildcards require an
   explicit wallet token selection, including a valid empty asset name; no token
   quantity is interpreted as lovelace. The configuration NFT is located and
   freshly resolved at its pinned script, and fees use its actual current datum.
@@ -154,6 +161,11 @@ collector is excluded from the order book.
   the independently authenticated JOB buy context with the source-bound private
   fee receipt. That exception never applies to another adapter. Typed owner
   recovery returns the complete Value even when economic fields prevent a buy.
+  A buy requires exactly one unit of the datum-named NFT; incidental source
+  tokens return in the same mandatory full seller output. They are not offered
+  or traded members. Full pointer seller/royalty addresses preserve the original
+  ABI. The nominal price excludes output minimum funding and the returned source
+  ADA; confirmation discloses those separately without subtracting escrow twice.
 - **Flipr V1/V2 purchases:** the pinned V1-language programs use
   `C0[]`, with royalty units per thousand and a 20-per-thousand venue share.
   V1 payout inequalities require rational ceilings; V2 uses integer floors and
@@ -163,7 +175,8 @@ collector is excluded from the order book.
   payout floor. Current compact-output minima are applied to every distinct
   recipient before review, and the reviewed funding total includes those top-ups.
   Construction and Go independently require the exact source NFT, one buyer,
-  NFT/receipt delivery and the separate complete source-ADA refund. V1 does not
+  NFT/receipt delivery and the separate complete source refund of ADA and
+  incidental native units to the maker. V1 does not
   check its source NFT itself; V2 does not enforce buyer signature or delivery.
   The V2 native-price, browser-construction and accounting modules keep payment
   quantities in the exact datum unit,
@@ -174,10 +187,13 @@ collector is excluded from the order book.
 
 The enabled action catalog includes JPG V2 buy/unlist/migrate/accept/cancel,
 JPG V3 buy/unlist/migrate, JOB InstantBuy buy/unlist/migrate, JOB Offer
-accept/cancel, Wayup buy/unlist/migrate, Token Riot buy/unlist, and the verified
-legacy owner recovery and purchase/fill actions above. The catalog booleans remain authoritative
+accept/cancel, Wayup buy/unlist/migrate, Token Riot buy/unlist/existing-offer
+accept/cancel, compatible CNFT direct and legacy buy/recovery/offer actions,
+CNFT auction settlement and Activity redemption, and the verified legacy owner
+recovery and purchase/fill actions above. The catalog booleans remain authoritative
 for each exact deployment and form. The reviewed limits are two JPG V2 orders,
-ten JPG V3 orders, and one order for each other adapter. Final aggregate execution
+ten JPG V3/Wayup sources, and sixteen explicitly selected same-owner CNFT
+Escrow cancellations. Other adapters retain their individual or exact-pair limits. Final aggregate execution
 budgets, reserved wallet/private witnesses, size, minimum fees and collateral
 must also fit current protocol limits. An unavailable execution limit fails
 closed. Larger V2 batches remain disabled.
@@ -226,9 +242,12 @@ admits the DirectSale deployment; the observed applied variant
 `525da7e55559e091dd6ed93c115c4b7d53c6416bc7de07af9587daee` admits different
 spending hashes. The latter policy's extra input requirement conflicts with the
 DirectSale single-script-input rule; it cannot authorize this DirectSale buy.
-Escrow cancellation burns its authenticated BidMinter tokens. Exchanger recovery
-consumes the exact owner escrow and current counter, burns the matching activity
-and reward assets, and preserves every residual counter asset. Escrow's coupled
+Escrow cancellation burns its authenticated BidMinter tokens. Existing Exchanger
+Activity redemption is permissionless: it consumes selected original owner
+escrows and the current authenticated counter, burns exactly the matching
+Activity, and transfers counter-funded rewards to the original owners. Reward
+assets are transferred, not burned; every other source and counter asset is
+returned or retained in its exact source partition. Escrow's coupled
 auction acceptance cannot be presented as a standalone wallet-NFT offer fill.
 These distinct branches do not inherit one another's catalog approval.
 
@@ -237,11 +256,13 @@ Wayup recovery decoders handle bundles, token escrows and economically invalid
 orders using a minimal typed datum, authenticated owner and complete source Value.
 Malformed typed payout/withdrawal structures still fail before recovery.
 `recoveryOnly` never supplies a zero-price purchase, offer acceptance or floor.
-JOB pointer-owner recovery uses an enterprise address with the same authenticated
-payment key when the browser SDK cannot represent the pointer staking address.
-Wayup recovery retains payment-or-stake authority and requires a key-payment
-refund address from the authenticated payouts that matches that owner credential.
-It never guesses a payment address from an ambiguous owner key. Typed payout
+JOB owner recovery preserves valid pointer addresses with the same authenticated
+payment key. Typed pointer data outside representable address bounds retains
+payment-key-only recovery to its enterprise address.
+Wayup recovery retains payment-or-stake authority. An authenticated matching
+payout supplies the full key-payment refund address. Beneficiary-only buy
+refunds use the datum owner enterprise address; stake-key recovery still needs
+a matching payout credential and never guesses payment ownership. Typed payout
 amounts need not qualify for a sale; recovery returns the original Value and
 never produces sale or operator-purchase accounting evidence.
 
@@ -253,9 +274,9 @@ permutation preserves each contract's output offset, tag and datum witnesses.
 | Profiles in one transaction | Count limits |
 | --- | --- |
 | Aggro + JPG V3 Ask | At most ten sources total |
-| Aggro + Wayup | At most ten sources total, one Wayup |
-| JPG V3 Ask + Wayup | At most ten sources total, one Wayup |
-| Aggro + JPG V3 Ask + Wayup | At most ten sources total, one Wayup |
+| Aggro + Wayup | At most ten sources total |
+| JPG V3 Ask + Wayup | At most ten sources total |
+| Aggro + JPG V3 Ask + Wayup | At most ten sources total |
 | JPG V2 Swap only | At most two sources, same payment script hash |
 
 Aggro unlisting requires the ordinary transaction service quote even when other
@@ -377,8 +398,9 @@ an explicit eligible wallet token selection in `selectedPaymentUnit`. Raw native
 quantities never become ADA, guessed decimals, a collection floor or ADA bid
 depth. Mixed prices display their actual ADA and native components separately.
 `Sale.priceAssets` and activity native fields retain the same distinction.
-Native/mixed/recovery orders are excluded centrally from cart admission,
-restoration and review; their individual asset page explains the supported flow.
+JPG V2 complete-Value native/mixed orders use the source-bound cart flow below.
+Other native/mixed orders and recovery-only sources retain their individual
+action entrypoints and remain excluded from purchase cart restoration/review.
 
 Wallet listing discovery accepts at most 200 validated payment-address hints.
 The server derives enterprise projections and owner payment keys and retains
@@ -396,19 +418,20 @@ live preparation and wallet signatures still prove the controlling payment key.
 | CNFT DirectSale with Activity `525da7…` | The pinned policy requires a companion input incompatible with DirectSale's single-script-input rule. This combination cannot be constructed; [NFT-164](https://linear.app/yulegent/issue/NFT-164) |
 | Genesis House V1/V4 | Exact deployed-program, original-wire, private receipt-authorized purchase, full owner recovery and separately confirmed Aggro relisting are admitted; no offer or atomic migration branch is inferred; [NFT-165](https://linear.app/yulegent/issue/NFT-165) |
 | Flipr V2 native prices | Exact native prices, empty asset names, complete source ADA refunds and typed C1 recovery run through the browser, private fee authorization/validation and raw native accounting. The pinned program has only buy/cancel branches; offer creation/fills and atomic migration do not inherit those capabilities; [NFT-166](https://linear.app/yulegent/issue/NFT-166) |
-| Wayup operator bypass construction and bundled sources | Operator authority is not a user-wallet action. Exact typed bundle/token-escrow recovery preserves payment-or-stake ownership, the authenticated full refund address and full Value through browser/private validation. Missing owner-bound refund addresses fail closed; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| Wayup operator authority and complete raw sources | Operator authority is a separate administrative branch. Complete raw basket purchases and matrix-approved batches bind original obligations and source refunds. Typed bundle/token-escrow recovery preserves payment-or-stake ownership, the authenticated full refund address and full Value through browser/private validation. Missing owner-bound refund addresses fail closed; [NFT-167](https://linear.app/yulegent/issue/NFT-167), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 | Tokhun | Verified unsafe: the exact pinned mainnet validator does not authenticate ownership, prices, payment or delivery. No external authenticated order protocol is available. All trading and recovery actions are disabled; [NFT-168](https://linear.app/yulegent/issue/NFT-168) |
 | Crashr | No authentic mainnet deployment binding is available for the audited source hash. An exact first-party deployment publication or authentic mainnet outref is required; [NFT-169](https://linear.app/yulegent/issue/NFT-169) |
 | Eight-byte datum container/bytestring length headers | Bounded semantic decoding and original-wire preservation run through authentication, browser balancing, deployed-program evaluation and private final-body validation; [NFT-171](https://linear.app/yulegent/issue/NFT-171) |
 | Other mixed profile sets and listed-source offer pairs | Exact action-specific deployed-body and independent settlement proof; [NFT-173](https://linear.app/yulegent/issue/NFT-173) and the respective venue proof owner above |
-| Listed JPG V2 offer proceeds needing minimum-ADA top-ups | A versioned source-bound 2 ADA seller output preserves raw economic credit, separate self-funding disclosure and exact source refund. Browser, private final-body and canonical SQL replay/rollback checks cover this form; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
-| JPG V2 exact native and mixed prices | Single-NFT purchases preserve exact named raw native consideration, full source ADA refunds and separate current minimum funding through browser construction, private fee authority and canonical accounting. Policy wildcards, pointer payouts and source baskets have separate adapter requirements; [NFT-160](https://linear.app/yulegent/issue/NFT-160), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
-| General priced bundles and swaps | Owner recovery does not authorize a priced trade; the complete asset basket, recipient obligations and final-body evidence must be admitted separately; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| Listed JPG V2 offer proceeds needing minimum-ADA top-ups | The strict form binds a versioned source-bound 2 ADA seller output and exact source refund. Historical sale attribution additionally requires retained funding, actual fee and net proceeds proof. Proven fills with unattributable minimum funding retain an accept activity with unavailable price and no sale or volume; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| JPG V2 exact native and mixed prices | Single-NFT purchases preserve exact named raw native consideration, full source ADA refunds and separate current minimum funding through browser construction, private fee authority and canonical accounting. Policy wildcards, pointer payouts and source baskets use the complete-Value adapters below; [NFT-160](https://linear.app/yulegent/issue/NFT-160), [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
+| General priced bundles and swaps | The admitted complete-Value adapters bind raw source baskets, every ordered obligation and exact final-body allocation. Protocol and capacity limits remain source-specific; [NFT-174](https://linear.app/yulegent/issue/NFT-174) |
 
 No cart is silently partitioned, signed or submitted. V1 cannot combine inline
 datums/reference inputs with Aggro creation. Token Riot returns the complete
-source Value to its authenticated owner, with the distinct active-lock fee when
-the C8 branch applies. These profiles cannot claim atomic migration.
+source Value to its authenticated owner during recovery, with the distinct
+active-lock fee when the C8 branch applies. Purchases and paired fills use the
+original program's distinct complete-Value delivery rules. These profiles cannot claim atomic migration.
 
 ## Confirmed recovery and separate Aggro listing
 
@@ -528,3 +551,364 @@ behavior. Persistence tests require a guarded loopback PostgreSQL database
 named `aggro_go_ci`. Local evaluation/synthetic witnesses do not establish
 mainnet settlement, deployment readiness or operator activation. See
 [deployment gates](deploy.md).
+
+
+### Complete source Values and raw payment choices
+
+`marketOrder` identifies the immutable network/profile/outref, original datum
+hash, complete source Value, maker authority, refund address and ordered payment
+obligations. Prepared source allocations partition the original Value exactly;
+explicit ordinary-wallet supplementation is separate. A focused asset row is a
+projection of that canonical order, with its own `projectionId`. Its price is
+the complete order total (`priceScope: order`), including on asset and policy
+history pages. Membership never allocates a bundle price to an individual NFT.
+NFT floor, best-bid and top-sale comparisons exclude these order totals.
+An ordinary singleton may also carry a manifest for complete-source review. It
+retains `priceScope: asset` only when its sole offered or requested quantity is
+one, the independent catalog proves that unit is an eligible NFT, and its
+consideration is only ADA. For named-NFT protocols, incidental source assets
+returned to the maker do not become offered assets. An exact or single-policy
+one-unit offer follows the same catalog requirement. Requested or source
+quantity one alone never establishes uniqueness. Collection floors/bids and
+single/batch resolution apply this rule even when catalog metadata arrives
+after the source; confirmed singleton sales retain one scalar price and volume
+total. Basket, native/mixed, recovery and unknown-supply orders remain outside
+these NFT price comparisons.
+
+JPG V2 complete-source asks retain every native unit and raw quantity. Named
+payments and policy-wildcard quantities are additive at each original full
+recipient address. `selectedPayments` chooses exact raw native units for each
+ordered payout/policy pair; the wallet must fund named and wildcard quantities
+together. ADA-only source offers keep `offered: []`, expose every requested
+target, and require all of them to be delivered. Their public gross amount is
+the complete ADA escrow; seller proceeds are escrow minus the original ordered
+ADA obligations. New output minimums are additional funding, not proceeds.
+No requested quantity, including one, establishes NFT classification.
+An original ADA-only recipient may use a connected taker payment key, including
+another original stake address. Its fixed ADA remains an ordered protocol payout
+and is credited once in confirmation, separately from residual seller proceeds.
+The maker and every native exact/wildcard recipient remain distinct from all
+connected taker keys. Historical financial proof adds every original ADA
+obligation to that taker authority to the residual proceeds and source refund;
+one output or pre-existing change cannot pay multiple roles.
+
+JPG V3 complete-source asks use only the published ordered positive ADA payout
+ABI. The mandatory tagged fee follows the exact integer division order, even
+when the economic fee rounds to zero and its physical output needs minimum
+funding. Every raw source member is delivered and the full source ADA is
+refunded independently. JOB InstantBuy and Wayup basket adapters retain the same
+complete-Value distinction. JOB V2 InstantBuy owner unlisting also preserves
+connected mainnet key funding with an authenticated inline datum. This exception
+comes from the exact C1 owner-exit plan and is rederived at final validation;
+it does not admit hash datums, reference scripts, foreign keys, buys or offer
+fills. The browser keeps collateral datum-free. Existing JOB offers return all
+incidental native escrow to the maker separately from the incoming requested target; a target
+matching a maximum-quantity escrow unit must use multiple physical outputs.
+Beneficiary-only JPG/Wayup payouts use the authenticated owner enterprise address
+for source ADA refunds when no exact owner payout address exists.
+
+Logical requested, native consideration and traded-target quantities may sum
+across at most 256 outputs, up to `256 * (2^64 - 1)` per unit. Each source,
+offered-source quantity and physical output remains bounded by `2^64 - 1`.
+The browser and private planner split larger logical payments into physical
+outputs; this never authorizes a larger ledger Value. Actual serialized size,
+execution budgets and output minima still constrain a transaction. Confirmation
+has a separate bounded allowance for payment, delivery, refund and funding rows.
+
+Atomic migration accepts one original owner source and one to ten explicit new
+Aggro targets. Each selected NFT needs a separately chosen positive ADA price,
+one fresh globally unique live unit and a current royalty ceiling. Receipt,
+reference and fungible token units cannot become Aggro asks. All unselected
+source assets and the complete source ADA return to the active owner wallet.
+The service quote counts the newly created asks, while purchase quotes count
+consumed source orders. V1 sources retain the separate confirmed recovery and
+Aggro relisting workflow.
+
+Pointer addresses retain their exact ledger bytes throughout full-recipient
+comparisons, datum conversion, collateral, wallet matching and final outputs.
+The pinned Evolution SDK uses the checked-in pnpm patch; frozen-lockfile
+installation applies matching runtime, source and declaration fixes.
+
+Migrations `028` and `029` add atomic raw membership projections and nullable
+canonical ledger fee evidence. Historical recognition requires authenticated
+source bytes, canonical inputs/redeemers, complete retained funding Values and
+the appropriate native mint/burn proof. Missing ordinary inputs may be resolved
+only from exact outrefs in already retained creator transactions. Existing
+history without the evidence stays unknown until canonical replay supplies it.
+The actual [Ogmios transaction fee](https://ogmios.dev/typescript/api/interfaces/_cardano_ogmios_schema.Transaction.html)
+is retained as ADA lovelace. Input/output differences may include deposits or
+withdrawals and cannot stand in for that fee. Offer accounting proves new raw
+target delivery and seller net ADA acquisition, without counting old wallet
+change or arbitrary output padding. Unbound historical minimum-funding effects
+prevent financial attribution. A JPG fill with independently proven complete
+source consumption, native acquisition, recipient obligations and ADA
+conservation still records an accept activity with its original manifests and
+raw members; its price is explicitly unavailable and it creates no sale or
+volume. The paired source is not separately recorded as a cancellation. Current
+private preparation still binds and validates exact executable minima. Rollback
+and replay preserve the canonical activity and any proved economic total.
+
+### Existing CNFT auctions
+
+The exact published V1 Auction `46940c…8fc1` and Escrow `8ea445…c7b4`
+programs support existing-order progression through `settle-auction` only.
+The catalog keeps buy, unlist, migrate, offer fill and new-order creation off
+for the Auction profile. New listings and offers remain on Aggro.
+
+`collect-bids` consumes the original auction and one to sixteen explicitly
+selected, currently live bound Escrow bids. Its complete requested Value,
+original bid time, BidMinter witness, refunds and auction continuation are
+independently authenticated. Collection is permissionless and keeps assets
+locked; it emits `update-auction` with zero sales volume. Selection size is an
+input bound; actual program execution limits can require a smaller batch.
+`close` is a separate permissionless operation strictly after the authenticated
+batcher deadline. A winning close delivers the complete advertised Value to the
+current winner and records one winning-bid total with all advertised members.
+A close without a highest bid returns the source to its seller. Emergency
+recovery requires the exact datum emergency payment key and refunds the highest
+bid before returning the remaining source. Recovery never creates a sale.
+
+The typed auction and bid state accompanies each canonical original-source
+manifest. Preparation binds every source independently to exact allocations.
+Original Boost holdings go to their authenticated protocol recipient; when the
+same asset is advertised, the complete advertised membership remains visible
+and a separate native `walletFunding` row identifies the required actor funding.
+The source partition is never relaxed to conceal this overlap.
+
+`GET /listings/{id}/auction-bids?cursor=…` uses requested-asset membership and
+bounded 32-candidate keyset pages, then authenticates current ledger sources and
+original datum preimages. A page may be empty after filtering spent or
+incompatible bids while still returning `hasMore` and `nextCursor`; clients must
+use that cursor to continue. Bid discovery does not create or automatically
+collect bids. The UI loads bids explicitly, selects existing sources, and uses
+the normal prepare/review/validate/signing flow for each action.
+
+Historical recognition reconstructs every participating script input, actor,
+redeemer, mint/burn, original datum and ordered settlement output in one retained
+canonical snapshot. Missing ordinary funding may be hydrated only from its
+already-retained creator transaction. Current ledger state cannot complete old
+settlement evidence. Exact native conservation, recipient/refund partitions and
+Activity escrow preimages are checked before an aggregate sale is admitted.
+Synthetic exact-program and retained-body fixtures do not establish historical
+mainnet settlement or operator activation.
+
+### CNFT raw source selections
+
+Legacy V1/V2 and compatible DirectSale orders expose a canonical original-source
+manifest, complete selectable native source Values and ordered positive fixed
+recipient obligations. DirectSale has no authenticated ask/offer advertisement
+bit; compatibility display kind and representative quantity never replace its
+fixed payouts or the actual reviewed source partition. Zero fixed payout rows
+remain in authenticated datum/program evaluation and are omitted from economic
+obligation review as no-ops.
+
+Purchases require explicit nonempty raw source quantities; an existing offer can
+select an explicit empty array for ADA-only proceeds. Unselected native source
+units return to the maker. Original Boost holdings retain their authenticated
+protocol recipient. Active and reviewed historical authorization receipt units
+remain in full source/refund Values while excluded from selectable membership.
+Source/wallet changes and wallet refresh invalidate prior choices and open
+reviews. Preparation, browser construction and private validation independently
+bind the same original source, obligations, explicit choices and per-source
+allocations. All new orders still use Aggro.
+
+Recipient/funding native totals use the bounded aggregate domain. Individual
+original Values and each physical output remain Word64. Same-recipient native
+aggregates are split into physical outputs before minimum-ADA funding; actual
+transaction size and execution budgets remain additional bounds. Legacy exact
+positional ADA payouts are preserved. Invalid trade consideration never removes
+an otherwise valid complete owner recovery path.
+
+Historical DirectSale recognition reconstructs the exact source unlocker and
+buy/fill source allocation independently of display kind. Legacy selections use
+retained actor net acquisition. Every input Value, fixed recipient, residual,
+Boost transfer, Activity mint and authenticated escrow is checked. A recipient's
+returning pre-owned fungibles cannot substitute for acquisition. Offer-fill
+membership comprises requested native assets delivered to the maker; non-maker
+fixed recipients remain enforced payment/protocol obligations. Selected native
+source proceeds remain raw native consideration, without an ADA conversion.
+Selective/basket settlement records one canonical source price and its actual
+traded members, preserving replay idempotency.
+
+Existing DirectSale sources with original `CloseInfo` also support explicit
+configured exits. `cnftAction=close` requires a configured timeout strictly
+before the transaction's lower validity bound; anyone may fund that recovery.
+`cnftAction=emergency-close` requires the exact configured emergency payment key,
+including a controlled HD wallet address. Both consume exactly one DirectSale
+script source, prove that its original Value covers the configured return, and
+return the complete source ADA/native Value to the original owner. Boost remains
+with that full owner return; these branches require no Activity or receipt mint.
+The actor supplies network fees and any minimum-output increase. Existing C0
+owner cancellation remains unchanged. Preparation, browser and private checks
+bind the selected exit, original CloseInfo, complete owner partition and exact
+refund. Historical configured exits produce recovery activity and zero sales or
+volume. No new foreign order is created.
+
+For named JPG BuySell and Genesis sources containing incidental native assets,
+strict datum recognition and complete owner recovery remain independent of buy
+arithmetic. If the original price/fee terms cannot form an admitted purchase,
+the source is explicitly recovery-only, with zero unavailable price, no offered
+members or payment obligations, and its complete authenticated source Value.
+Owner cancellation returns all original ADA/native assets to the owner's wallet
+without service fees or minting. Valid named sales and existing pure-NFT decoder
+paths retain their existing behavior.
+
+### Named legacy NFTs and incidental source assets
+
+JPG BuySell, Genesis V1–V4 and Flipr V1/V2 ADA asks preserve the single NFT named by the authenticated
+datum as the sole sold member. Other native units in the same source return in
+full to the owner with the original source ADA; they never become an implicit
+bundle, wallet change or additional consideration. Original V1 singleton signer,
+hash datum, source-derived fee receipt and no-inline/no-reference rules still
+apply. The complete source manifest and exact private outputs bind the refund,
+including empty asset names and Word64 native amounts.
+
+Flipr V2 native-priced asks apply the same named-NFT/source-escrow distinction.
+Incidental units, including the exact payment unit, return separately to the
+maker; ordinary connected-wallet funding supplies the complete native price.
+The advertised manifest binds the complete original Value and raw datum hash,
+while only the datum NFT appears in `offered` and sale membership. Price and
+refund obligations add when they share a recipient and unit. Word64 source and
+physical-output limits remain, as does the existing 64-unit legacy buy bound.
+One source/body signer and the original V1 receipt, datum, output, no-inline and
+no-reference controls remain mandatory. Recovery returns the complete source;
+zero/negative economic fields do not gain a buy action or mixed batching.
+
+### Complete-Value carts and escrow cancellation batches
+
+ADA-priced JPG V3 and Wayup baskets participate in the established Aggro/V3/
+Wayup composition matrix, with at most ten sources. Cart projections deduplicate
+by source outref, including when different sources contain the same fungible
+unit. Each source retains one price and private quote count, independent payout
+offsets/tags, full source ADA refund and complete raw delivery. Canonical history
+sums shared recipient and refund obligations before proving combined net
+acquisition. Unknown ownership of multiple funding payment keys leaves history
+unattributed; it does not relax current private connected-wallet validation.
+
+JPG V2 complete-Value purchases admit two original sources under the same pinned
+script and `C1[]`, using the existing profile limit of two. ADA, exact native,
+mixed and explicit policy-wildcard payments resolve independently for each source.
+`selectedPayments.payoutIndex` flattens the original ordered recipient rows in
+`build.listings` order; it never repeats one selection against both datums. Named
+and wildcard quantities add across both orders and require fresh ordinary wallet
+funding. Raw source quantities may repeat across sources without implying global
+NFT supply. Each physical source/output stays Word64, and bounded logical native
+payments split into separate valid outputs before transaction construction.
+
+The wallet source controls also allow two same-owner JPG V2 `C0[]` cancellations:
+two native asks, two existing ADA offers, or one native ask and one ADA offer.
+Each complete original Value returns separately to the active review wallet, with
+original datum and owner signer preserved. For two offers, `cancel-offer` binds
+its first `offer` and exact two-element `offers` array. For a mixed return, the
+single `offer` is accompanied by `jpgCancelSource`, an immutable source manifest;
+no NFT Listing is fabricated for an ADA-only source. Unrelated trade operands,
+extra sources, changed owner/datum/Value and refund reuse reject. The action is
+service-free, mint-free and creates no sale.
+
+`GET /wallet/{chain}/offers` uses the same validated `address` and
+`paymentAddresses` hints as owner listing discovery. Owner-address/payment-key
+indexes and a total 500-row bound discover existing offers without scanning the
+global recent feed. Install `offers_wallet_owner_address` and
+`offers_wallet_owner_key` through the normal concurrent-index migration phase
+before rolling out the matching API; see the [migration procedure](gke.md#images-and-immutable-rollout). The connected owner's wallet page loads these sources and
+clears stale discovery/reviews on wallet or source changes. Public discovery
+never grants spend authority; browser construction and private validation still
+resolve each original live source and require the exact owner signature. Buy review/quote cardinality is two source outrefs, independent of asset
+membership. Current body size, the 256-output bound and pinned execution budgets
+can require smaller selections. These paths create no third-party listings or
+offers; new creation remains Aggro-only.
+
+CNFT Escrow owner cancellation also admits an explicit batch of two to sixteen
+same-owner sources. `cancel-offer` keeps its first `offer` and binds the complete
+ordered `offers` array. Every source is independently resolved and reviewed with
+its original datum, complete Value, refund and burn allocation. All outputs must
+exclude the authenticated witness policy. The pinned BidMinter Burn branch
+requires exactly one flattened negative mint entry, so only identical source
+witness burns may aggregate; no Activity mint, receipt or unrelated burn can be
+combined. One owner body signer and ordinary connected-wallet funding remain
+required. Individual complete refunds stay separate, mint quantities retain the
+ledger's signed range, and no cancellation creates sale volume. Actual size and
+execution budgets can require fewer sources than the selection bound.
+
+The draft venue integration branch `codex/nft-159-third-party-venues` disables
+automatic Vercel Git deployments through `apps/web/vercel.json`. Source
+publication does not initiate a preview rollout for this branch. Release and
+operator activation still require their separate acceptance gates.
+
+Asset detail routes admit source-bound raw native order projections and requested
+fixed/wildcard Value-offer targets even when catalog supply is fungible. An order
+projection is labeled `Raw source order`; source quantity is not a global NFT
+supply claim. Unrelated fungible catalog rows retain their existing routing
+boundary. The same complete-Value controls and independent preparation checks
+apply at the real detail entry point.
+
+### Existing CNFT Activity redemption
+
+`redeem-activity` accepts an explicit `escrows` selection and an authenticated
+`exchangeCounter`. It does not create an escrow, listing, bid or offer. Inventory
+is available from the market navigation at `/market/activity-redemption`. Its
+seedless `GET /market/activity-escrows` and individual-source
+`GET /offers/{id}/activity-escrows` use a bounded primary-key
+prefix/keyset query and fresh ledger checks. The inventory cursor advances over
+indexed candidates even when spent or mismatched-policy rows are filtered out.
+The first reviewed counter binds its original outref, full Value, hash datum,
+Activity policy, reward asset and rate across subsequent pages and preparation.
+
+For the exact published Exchanger program at first-party revision
+`b3be3865cfb5fa4175c06bbae74575896de9023f`, C0 permits multiple owners without an
+owner signature. The existing ordinary wallet funds transaction fees and output
+minimum increases. Every escrow has a canonical original-source manifest: the
+full remainder returns to its owner and only its selected Activity is burned.
+Counter rewards are accounted separately; the counter continues once with the
+same configuration, count plus total burn, every incidental asset, and reward
+balance minus the exact aggregated owner rewards. Counter count is a signed datum integer, independent of physical ledger asset quantity bounds.
+The browser and private validator rederive these equations, all C0 spending
+redeemers and the one authenticated Activity burn. The operation has no Aggro
+service quote or private fee witness.
+
+The inventory/selection limit is 32 escrows, not an execution guarantee. Actual
+mainnet protocol evaluation and transaction size limits remain mandatory. A
+32-source exact-program vector exceeds even the pure VM's 100,000,000-memory
+allowance, so users must reduce selections when evaluation rejects a batch.
+Balanced one- and two-source mixed-owner transactions are exercised against the
+pinned program and mainnet protocol limits; synthetic vectors do not establish a
+new observed successful mainnet transaction.
+
+Historical redemption authenticates all original escrow and counter inputs,
+exact Activity burn and continuing counter, complete owner remainders and net
+rewards. It emits one `redeem-activity` event per physical escrow with zero ADA
+price and raw reward assets, and contributes no sale, traded membership or
+volume. Counter refill/removal administration remains a separate operator ABI.
+
+Raw native offer targets remain reachable when catalog metadata has no known
+supply or no asset row. The asset response returns an unlisted presentation stub
+with quantity omitted; it does not manufacture a listing, NFT classification or
+global supply from an order's request. The page qualifies exact or policy-wildcard
+targets against the admitted original offer manifest/outref and displays each
+order's exact raw requested quantities separately from additional policy wildcard
+choices. Unknown global supply is shown explicitly. Existing offer preparation,
+wallet funding, complete source binding and private validation remain mandatory.
+
+
+Token Riot native Offerings may bind an original ADA-only Swappable protocol
+peer. The public offer retains `targetSourceOrder`; acceptance names it as
+`sourceOrder`, with no fabricated NFT Listing. C7/C4 consume exactly those two
+original Values: the complete native Offering and its ADA go to the peer owner,
+and the complete peer ADA goes to the Offering maker. The peer owner signs, the
+source timelock must permit the exit, the current authenticated configuration
+sets the venue fee, and only a nonzero Offering flag permits this wallet exit.
+Flag zero would create a continuing foreign order and is excluded. Typed unused
+commercial records and signed nonzero flags retain their exact datum bytes; they
+do not authorize a flat-rate purchase. Wallet funding, full source allocations,
+receipts, final body execution and private confirmation remain independently
+validated. The original peer ADA is disclosed as already locked, not new wallet
+funding. This exchange remains free of Aggro service charges.
+
+Native offered-member lookup exposes these existing orders on their real asset
+route and market/wallet offer rows, even with no asset row or known global
+supply. Canonical history retains both original source manifests in one accept
+activity, with no traded NFT membership, sale or volume inference. After the
+last live offer is consumed, a bounded indexed activity-membership lookup keeps
+the raw asset's recorded history reachable in a read-only state. That state
+omits unknown supply, has no current source ask or fabricated offer, and creates
+no new NFT classification. New listings and offers continue to use Aggro only.

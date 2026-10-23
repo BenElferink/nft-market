@@ -22,7 +22,7 @@
   "dependencies": {
     "@aggro/api": "workspace:*",
     "@aggro/types": "workspace:*",
-    "@evolution-sdk/evolution": "^0.5.13",
+    "@evolution-sdk/evolution": "0.5.13",
     "@noble/hashes": "2.4.0"
   },
   "devDependencies": {

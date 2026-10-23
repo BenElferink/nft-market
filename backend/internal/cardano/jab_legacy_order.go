@@ -34,6 +34,13 @@ func ParseJabLegacyOrder(u UTxO, network string) (*ForeignOrder, error) {
 	if plan, buyErr := PlanJabLegacyPurchase(u, network); buyErr == nil {
 		order.Legacy, order.Seller, order.Price, order.Payouts, order.RecoveryOnly = &plan.Order.LegacyMarketDatum, plan.Order.SellerAddress, new(big.Int).Set(plan.Price), plan.Payouts, false
 		order.Policy, order.Name = plan.Order.Sale.Policy, plan.Order.Sale.Name
+		if len(plan.IncidentalAssets) > 0 {
+			manifest, err := JabLegacySourceManifest(u, plan)
+			if err != nil {
+				return nil, err
+			}
+			order.LegacyNamedValue = &manifest
+		}
 		return order, nil
 	}
 	// This identity is presentation metadata for recovery only. Cancellation

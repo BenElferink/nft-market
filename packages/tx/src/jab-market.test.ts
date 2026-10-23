@@ -71,7 +71,7 @@ describe("JOB V2 exact datum decoding", () => {
     c(1, data().fields), c(0, data().fields.slice(0, 4)), c(0, [...data().fields, 0n]),
     c(0, [c(0, [c(1, [new Uint8Array(28)]), c(1)]), ...data().fields.slice(1)]),
     c(0, [c(0, [c(0, [new Uint8Array(27)]), c(1)]), ...data().fields.slice(1)]),
-    c(0, [c(0, [c(0, [new Uint8Array(28)]), c(0, [c(1, [0n, 0n, 0n])])]), ...data().fields.slice(1)]),
+    c(0, [c(0, [c(0, [new Uint8Array(28)]), c(0, [c(1, [0x100000000n, 0n, 0n])])]), ...data().fields.slice(1)]),
     c(0, [data().fields[0]!, c(1, [c(0, [new Uint8Array(28), 0n])]), ...data().fields.slice(2)]),
     c(0, [data().fields[0]!, c(1, [c(0, [new Uint8Array(28), -1n])]), ...data().fields.slice(2)]),
     c(0, [data().fields[0]!, c(0, [jabAddressData({ payment: { kind: "script", hash: "33".repeat(28) }, stake: null })]), ...data().fields.slice(2)]),

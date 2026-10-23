@@ -18,6 +18,9 @@ import (
 )
 
 type cnftHistoryEvidence struct {
+	Inputs        []cardano.UTxO
+	Scripts       map[int]string
+	Refs          []string
 	Source        cardano.UTxO
 	Actor         string
 	Mints         map[string]*big.Int
@@ -45,7 +48,7 @@ func cnftSameOutput(a, b provider.Match) bool {
 
 // Read one canonical snapshot. Live UTxOs, aggregate supply and today's clock
 // cannot complete missing historical mint, actor, source or deadline evidence.
-func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, produced []provider.Match) (*cnftHistoryEvidence, error) {
+func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, produced []provider.Match, fullInputs ...bool) (*cnftHistoryEvidence, error) {
 	if !e.historyEnabled() || e.DB == nil || m.Spent == nil || m.Created == nil || !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
 		return nil, nil
 	}
@@ -91,8 +94,15 @@ func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, p
 	}
 	var actors []string
 	var references []cardano.Ref
-	scripts, scriptOK := cnftIndexedRedeemers(redeemersJSON, len(refs), 1)
-	if len(actorsJSON) > 128 || json.Unmarshal(actorsJSON, &actors) != nil || len(actors) != 1 || !cardano.Policy.MatchString(actors[0]) || actors[0] != strings.ToLower(actors[0]) || json.Unmarshal(referencesJSON, &references) != nil || references == nil || len(references) != 0 || !scriptOK || len(scripts) != 1 || scripts[index] != source.Spent.Redeemer {
+	maximumScripts := 1
+	if len(fullInputs) > 0 && fullInputs[0] {
+		maximumScripts = 17
+		if m.Address == cnftScriptAddressForIndexer(cardano.CNFTExchangerHash) {
+			maximumScripts = 33
+		}
+	}
+	scripts, scriptOK := cnftIndexedRedeemers(redeemersJSON, len(refs), maximumScripts)
+	if len(actorsJSON) > 128 || json.Unmarshal(actorsJSON, &actors) != nil || len(actors) != 1 || !cardano.Policy.MatchString(actors[0]) || actors[0] != strings.ToLower(actors[0]) || json.Unmarshal(referencesJSON, &references) != nil || references == nil || len(references) != 0 || !scriptOK || len(scripts) < 1 || len(scripts) > maximumScripts || scripts[index] != source.Spent.Redeemer {
 		return nil, nil
 	}
 	var minted map[string]string
@@ -181,7 +191,15 @@ func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, p
 			}
 		}
 	}
-	return &cnftHistoryEvidence{Source: input, Actor: actors[0], Mints: mints, MintRedeemers: mintRedeemers, Validity: interval, Outputs: actual, Slot: slot}, nil
+	inputs := []cardano.UTxO{input}
+	if len(fullInputs) > 0 && fullInputs[0] {
+		var complete bool
+		inputs, complete, err = cnftRetainedInputs(ctx, tx, refs, scripts, source, slot, *ordinal)
+		if err != nil || !complete {
+			return nil, err
+		}
+	}
+	return &cnftHistoryEvidence{Inputs: inputs, Scripts: scripts, Refs: refs, Source: input, Actor: actors[0], Mints: mints, MintRedeemers: mintRedeemers, Validity: interval, Outputs: actual, Slot: slot}, nil
 }
 func cnftSlotMilliseconds(slot *uint64) *big.Int {
 	if slot == nil {
@@ -355,6 +373,15 @@ func cnftIndexedRedeemers(raw json.RawMessage, maximum, count int) (map[int]stri
 }
 func (e *Engine) cnftSaleEvidence(ctx context.Context, m provider.Match, produced []provider.Match) (SpendEvidence, error) {
 	none := SpendEvidence{}
+	if proof, handled, err := e.cnftExchangeHistoricalEvidence(ctx, m, produced); handled || err != nil {
+		return proof, err
+	}
+	if proof, handled, err := e.cnftAuctionHistoricalEvidence(ctx, m, produced); handled || err != nil {
+		return proof, err
+	}
+	if proof, handled, err := e.cnftValueHistoricalEvidence(ctx, m, produced); handled || err != nil {
+		return proof, err
+	}
 	h, err := e.cnftHistoricalEvidence(ctx, m, produced)
 	if err != nil || h == nil {
 		return none, err

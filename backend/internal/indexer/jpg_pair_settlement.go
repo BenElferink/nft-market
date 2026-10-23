@@ -20,8 +20,13 @@ import (
 // policy check still decide whether an order is stored.
 func foreignOfferWindowCandidate(m provider.Match, venue, network string) bool {
 	p, err := cardano.MarketProfileForAddress(m.Address, network)
-	if err != nil || p.Venue != venue || !p.Allows("acceptOffer") {
+	if err != nil || p.Venue != venue || !p.Allows("acceptOffer") && p.ID != "cnft-v3-escrow" {
 		return false
+	}
+	if p.ID == "cnft-v3-escrow" {
+		// The authenticated wanted Value is in the bound bid datum, while its
+		// original source holds ADA, the witness and incidental refunds.
+		return venue == "cnftio" && network == "mainnet"
 	}
 	if p.ID == "tokenriot-market" {
 		return true
@@ -33,7 +38,7 @@ func foreignOfferWindowCandidate(m provider.Match, venue, network string) bool {
 // therefore uses retained canonical inputs and body signers, never a guessed
 // seller from a large wallet-change output. The address/slot index bounds this
 // lookup; a third Swap input is outside the reviewed two-order form.
-func (e *Engine) jpgV2HistoricalInputs(ctx context.Context, m provider.Match) (string, []cardano.UTxO, bool, bool, error) {
+func (e *Engine) jpgV2HistoricalInputs(ctx context.Context, m provider.Match, requireFunding ...bool) (string, []cardano.UTxO, bool, bool, error) {
 	if !e.historyEnabled() || e.DB == nil || m.Spent == nil || !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
 		return "", nil, false, false, nil
 	}
@@ -58,8 +63,8 @@ func (e *Engine) jpgV2HistoricalInputs(ctx context.Context, m provider.Match) (s
 	var slot int64
 	var ordinal *int32
 	var successful bool
-	var actorJSON, inputJSON, redeemerJSON json.RawMessage
-	metaErr := tx.QueryRow(ctx, `SELECT slot,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers FROM chain_history_transactions WHERE transaction_id=$1`, m.Spent.TxHash).Scan(&slot, &ordinal, &successful, &actorJSON, &inputJSON, &redeemerJSON)
+	var actorJSON, inputJSON, redeemerJSON, mintJSON json.RawMessage
+	metaErr := tx.QueryRow(ctx, `SELECT slot,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers,transaction_mint FROM chain_history_transactions WHERE transaction_id=$1`, m.Spent.TxHash).Scan(&slot, &ordinal, &successful, &actorJSON, &inputJSON, &redeemerJSON, &mintJSON)
 	if metaErr != nil && !errors.Is(metaErr, pgx.ErrNoRows) {
 		return "", nil, false, false, metaErr
 	}
@@ -126,11 +131,26 @@ func (e *Engine) jpgV2HistoricalInputs(ctx context.Context, m provider.Match) (s
 	if err = rows.Err(); err != nil {
 		return "", nil, false, false, err
 	}
+	rows.Close()
+	if len(requireFunding) > 0 && requireFunding[0] && valid && found && ordinal != nil {
+		var full bool
+		inputs, full, err = appendRetainedFunding(ctx, tx, refs, inputs, slot, *ordinal, e.Provider.Config.Public.Network)
+		if err != nil {
+			return "", nil, false, false, err
+		}
+		valid = valid && full
+	}
 	// The complete retained spend-redeemer map identifies every Plutus input.
 	// The pinned successful JPG V2 program excludes foreign script hashes.
 	// Unresolved non-redeemer refs are allowed as funding, without inferring
 	// their address or treating them as NFT-source evidence.
 	complete := valid && found && len(resolvedScripts) == len(scriptRefs) && len(inputs) <= 256
+	if len(requireFunding) > 0 && requireFunding[0] {
+		var mint map[string]string
+		// Generic fungible attribution requires every original funding Value and
+		// an authenticated empty mint. Missing retention is not an empty Value.
+		complete = complete && len(inputs) == len(refs) && json.Unmarshal(mintJSON, &mint) == nil && mint != nil && len(mint) == 0
+	}
 	var actors []string
 	actor := ""
 	if len(actorJSON) <= 128 && json.Unmarshal(actorJSON, &actors) == nil && len(actors) == 1 && cardano.Policy.MatchString(actors[0]) && actors[0] == strings.ToLower(actors[0]) {

@@ -6,6 +6,7 @@ import { FLIPR_FEE_KEY, FLIPR_HASHES, parseFliprPurchaseDatum } from "./flipr-pu
 import { legacyFeeReceipt, type LegacyFeeReceipt } from "./legacy-fee-authorization.ts";
 import type { LegacyAsset, LegacyRecoveryInput } from "./legacy-market.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
+import { fliprSourceRefundAssets } from "./flipr-source-value.ts";
 export type FliprNativeDatum = {
     profile: "flipr-v2";
     owner: string;
@@ -99,44 +100,50 @@ export function planFliprNativeBuy(input: {
     const d = input.datum;
     if (d.profile !== "flipr-v2" || ![d.owner, d.policyId, d.paymentPolicyId, d.royaltyKey, d.extraFeeKey].every(key) || !name(d.assetName) || !name(d.paymentAssetName) || !number(d.quantity) || !number(d.royaltyParameter, true) || d.royaltyParameter > 980n || !number(d.extraFeeParameter, true) || d.extraFeeParameter > 20n || !number(input.inputLovelace) || !/^[a-f0-9]{64}$/.test(input.sourceRef.txHash) || !Number.isInteger(input.sourceRef.index) || input.sourceRef.index < 0 || input.sourceRef.index > 65535)
         throw new Error("Invalid Flipr v2 native purchase terms.");
-    const unit = d.policyId + d.assetName, asset = input.inputAssets[0];
-    if (input.inputAssets.length !== 1 || !asset || asset.unit !== unit || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => d.assetName.startsWith(prefix)))
-        throw new Error("Flipr native buy requires exactly its source NFT.");
+    const unit = d.policyId + d.assetName;
+    const refundAssets = fliprSourceRefundAssets(input.inputAssets, unit);
     const buyer = Address.fromBech32(input.buyerAddress);
     if (buyer.networkId !== 1 || buyer.paymentCredential._tag !== "KeyHash")
         throw new Error("Flipr native buy requires its mainnet buyer wallet.");
     const signer = KeyHash.toHex(buyer.paymentCredential);
     if (signer === d.owner)
         throw new Error("Flipr owners cannot buy their own listing.");
-    const floor = (parameter: bigint) => d.quantity * parameter / 1000n, maximum = (a: bigint, b: bigint) => a > b ? a : b;
-    let fixed = floor(20n - d.extraFeeParameter), extra = floor(d.extraFeeParameter), royalty = floor(d.royaltyParameter), aliased = 0n;
-    const sellerMinimum = floor(980n - d.royaltyParameter);
-    if (d.owner === FLIPR_FEE_KEY) {
-        aliased = maximum(aliased, fixed);
-        fixed = 0n;
-    }
-    if (d.owner === d.extraFeeKey) {
-        aliased = maximum(aliased, extra);
-        extra = 0n;
-    }
-    if (d.owner === d.royaltyKey) {
-        aliased = maximum(aliased, royalty);
-        royalty = 0n;
-    }
-    const seller = maximum(aliased, maximum(sellerMinimum, d.quantity - fixed - extra - royalty)), quantity = seller + fixed + extra + royalty;
-    if (!number(seller, true) || !number(quantity))
-        throw new Error("Flipr native payout quantity exceeds the supported ledger range.");
-    const paymentUnit = d.paymentPolicyId + d.paymentAssetName, payouts: FliprNativePayout[] = [], pay = (recipient: string, value: bigint, label: FliprNativePayout["label"]) => {
-        if (value > 0n)
-            payouts.push({ address: addressFromPaymentStake(recipient, null, "mainnet"), lovelace: 0n, assets: [{ unit: paymentUnit, quantity: value.toString() }], label });
-    };
-    pay(d.owner, seller, "Seller");
-    pay(FLIPR_FEE_KEY, fixed, "Venue fee");
-    pay(d.extraFeeKey, extra, "Venue fee");
-    pay(d.royaltyKey, royalty, "Collection royalties");
-    payouts.push({ address: addressFromPaymentStake(d.owner, null, "mainnet"), lovelace: input.inputLovelace, assets: [], label: "Source escrow returned to owner" }, { address: input.buyerAddress, lovelace: 0n, assets: [{ unit, quantity: "1" }], label: "NFT delivery" });
+    const {fixed,extra,royalty,sellerMinimum,seller,quantity,payouts} = fliprNativeEconomics(d);
+    const paymentUnit = d.paymentPolicyId + d.paymentAssetName;
+    payouts.push({ address: addressFromPaymentStake(d.owner, null, "mainnet"), lovelace: input.inputLovelace, assets: refundAssets, label: "Source escrow returned to owner" }, { address: input.buyerAddress, lovelace: 0n, assets: [{ unit, quantity: "1" }], label: "NFT delivery" });
     return { datum: d, sourceRef: { ...input.sourceRef }, requiredSigner: signer, buyerAddress: input.buyerAddress, nativePrice: { policyId: d.paymentPolicyId, assetName: d.paymentAssetName, quantity: d.quantity.toString(), anyToken: false }, priceLovelace: 0n, priceAssets: [{ unit: paymentUnit, quantity: quantity.toString() }], nominalQuantity: d.quantity, quantity, validatorSellerMinimum: sellerMinimum, sellerQuantity: seller, royaltyQuantity: royalty, fixedVenueFeeQuantity: fixed, extraFeeQuantity: extra, sourceLovelace: input.inputLovelace, nftDepositLovelace: 0n, fundingLovelace: 0n, payouts, redeemer: new Data.Constr({ index: 0n, fields: [] }), requiresSingleSigner: true, aggroFeeSignerCompatible: false, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true, requiresSourceNFT: true, requiresBuyerDelivery: true, requiresFeeReceipt: true };
 }
+/** Pure native consideration shares, excluding all source escrow and minima. */
+export function fliprNativeEconomics(d: FliprNativeDatum) {
+  const floor = (parameter: bigint) => d.quantity * parameter / 1000n, maximum = (a: bigint, b: bigint) => a > b ? a : b;
+  let fixed = floor(20n - d.extraFeeParameter), extra = floor(d.extraFeeParameter), royalty = floor(d.royaltyParameter), aliased = 0n;
+  const sellerMinimum = floor(980n - d.royaltyParameter);
+  if (d.owner === FLIPR_FEE_KEY) {
+    aliased = maximum(aliased, fixed);
+    fixed = 0n;
+  }
+  if (d.owner === d.extraFeeKey) {
+    aliased = maximum(aliased, extra);
+    extra = 0n;
+  }
+  if (d.owner === d.royaltyKey) {
+    aliased = maximum(aliased, royalty);
+    royalty = 0n;
+  }
+  const seller = maximum(aliased, maximum(sellerMinimum, d.quantity - fixed - extra - royalty)), quantity = seller + fixed + extra + royalty;
+  if (!number(seller, true) || !number(quantity))
+    throw new Error("Flipr native payout quantity exceeds the supported ledger range.");
+  const paymentUnit = d.paymentPolicyId + d.paymentAssetName, payouts: FliprNativePayout[] = [], pay = (recipient: string, value: bigint, label: FliprNativePayout["label"]) => {
+    if (value > 0n)
+      payouts.push({ address: addressFromPaymentStake(recipient, null, "mainnet"), lovelace: 0n, assets: [{ unit: paymentUnit, quantity: value.toString() }], label });
+  };
+  pay(d.owner, seller, "Seller");
+  pay(FLIPR_FEE_KEY, fixed, "Venue fee");
+  pay(d.extraFeeKey, extra, "Venue fee");
+  pay(d.royaltyKey, royalty, "Collection royalties");
+  return {fixed,extra,royalty,sellerMinimum,seller,quantity,payouts};
+}
+
 export type FliprNativeOrderInput = Omit<LegacyRecoveryInput, "ownerAddress" | "profile"> & {
     profile: "flipr-v2";
     sourceRef: {
@@ -152,9 +159,8 @@ export function authenticateFliprNativeOrder(input: FliprNativeOrderInput): Flip
     const authenticated = authenticateDatum(input.datumCbor, input.datumHash), datum = parseFliprNativeDatum(authenticated.data);
     if (!datum)
         throw new Error("Unsupported Flipr v2 native purchase datum.");
-    const asset = input.inputAssets[0];
-    if (!number(input.inputLovelace) || input.inputAssets.length !== 1 || !asset || asset.unit !== datum.policyId + datum.assetName || asset.quantity !== "1" || ["000643b0", "0014df10", "001bc280"].some(prefix => datum.assetName.startsWith(prefix)))
-        throw new Error("Flipr native buy requires exactly its source NFT.");
+    if (!number(input.inputLovelace)) throw new Error("Flipr native buy requires positive source ADA.");
+    fliprSourceRefundAssets(input.inputAssets, datum.policyId + datum.assetName);
     return datum;
 }
 export function planFliprNativePurchase(input: FliprNativeOrderInput & {

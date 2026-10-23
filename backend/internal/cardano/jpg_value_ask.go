@@ -66,20 +66,52 @@ type JPGValueAskPlan struct {
 	FundingLovelace, MinimumFundingLovelace, NFTDepositLovelace *big.Int
 }
 
-// The current browser SDK constructs base and enterprise addresses. Pointer
-// payouts remain valid ledger forms, but require a separate runtime adapter.
+// Browser and private validation preserve exact base, enterprise and bounded
+// pointer payment addresses through the pinned SDK address transport.
 func jpgValueAddressSupported(raw, network string) bool {
 	a, err := Address(raw, network, false)
-	if err != nil {
+	if err != nil || common.CheckAddressPointerInRange(a) != nil || common.CheckAddressFullyConsumed(a) != nil {
 		return false
 	}
 	switch a.Type() {
 	case common.AddressTypeKeyKey, common.AddressTypeScriptKey,
 		common.AddressTypeKeyScript, common.AddressTypeScriptScript,
-		common.AddressTypeKeyNone, common.AddressTypeScriptNone:
+		common.AddressTypeKeyNone, common.AddressTypeScriptNone,
+		common.AddressTypeKeyPointer, common.AddressTypeScriptPointer:
 		return true
 	}
 	return false
+}
+
+// Payout pointer components must fit the current ledger before address
+// construction; the general historical decoder may normalize wider pointers.
+func jpgValuePayoutPointerInRange(raw any) bool {
+	_, address, ok := Constr(raw)
+	if !ok || len(address) != 2 {
+		return false
+	}
+	option, some, ok := Constr(address[1])
+	if !ok || option != 0 || len(some) != 1 {
+		return true
+	}
+	form, fields, ok := Constr(some[0])
+	if !ok || form != 1 {
+		return true
+	}
+	if len(fields) != 3 {
+		return false
+	}
+	for i, field := range fields {
+		n := integer(field)
+		maximum := uint64(0xffff)
+		if i == 0 {
+			maximum = 0xffffffff
+		}
+		if n == nil || !n.IsUint64() || n.Uint64() > maximum {
+			return false
+		}
+	}
+	return true
 }
 
 func ParseJPGValueAsk(u UTxO, network string) (*JPGValueAsk, error) {
@@ -113,8 +145,8 @@ func ParseJPGValueAsk(u UTxO, network string) (*JPGValueAsk, error) {
 			return nil, bad
 		}
 		address, err := DecodePlutusMarketAddress(f[0], network)
-		if err != nil || !jpgValueAddressSupported(address, network) {
-			return nil, errors.New("JPG native pointer payout requires a browser address adapter")
+		if err != nil || !jpgValuePayoutPointerInRange(f[0]) || !jpgValueAddressSupported(address, network) {
+			return nil, errors.New("JPG native payout address is invalid or outside the ledger pointer bounds")
 		}
 		expected, err := DecodeJPGExpectedValue(f[1])
 		if err != nil || len(expected) > 64 {
@@ -196,11 +228,7 @@ func PlanJPGValueAsk(u UTxO, network, buyerAddress string) (*JPGValueAskPlan, er
 }
 
 func jpgValueAskMinimum(output JPGValuePayout, rate *big.Int) (*big.Int, error) {
-	a, err := common.NewAddress(output.Address)
-	if err != nil {
-		return nil, err
-	}
-	address, err := a.Bytes()
+	address, err := PaymentAddressBytes(output.Address)
 	if err != nil {
 		return nil, err
 	}

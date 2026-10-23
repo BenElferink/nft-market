@@ -38,6 +38,7 @@ type JabCredential struct{ Kind, Hash string }
 type JabAddress struct {
 	Payment JabCredential
 	Stake   *JabCredential
+	Pointer *JabPointer
 }
 type JabWithdrawal struct {
 	Kind     string
@@ -128,6 +129,10 @@ func jabParseAddress(v any, keyPayment bool) (JabAddress, bool) {
 	some, ok := jabFields(f[1], 0, 1)
 	if !ok {
 		return JabAddress{}, false
+	}
+	if pointer, valid := jabParsePointer(some[0]); valid {
+		address.Pointer = pointer
+		return address, true
 	}
 	inline, ok := jabFields(some[0], 0, 1)
 	if !ok {
@@ -265,6 +270,16 @@ func JabAddressData(value JabAddress) (any, error) {
 		return nil, err
 	}
 	stake := any(jabConstr(1))
+	if value.Pointer != nil {
+		if value.Stake != nil {
+			return nil, errors.New("JOB address cannot have both pointer and stake credential")
+		}
+		pointer, err := jabPointerData(value.Pointer)
+		if err != nil {
+			return nil, err
+		}
+		stake = jabConstr(0, pointer)
+	}
 	if value.Stake != nil {
 		credential, err := jabCredentialData(*value.Stake)
 		if err != nil {
@@ -280,6 +295,10 @@ func JabAddressBech32(value JabAddress, network string) (string, error) {
 	}
 	if _, err := JabAddressData(value); err != nil {
 		return "", err
+	}
+	if value.Pointer != nil {
+		data, _ := JabAddressData(value)
+		return DecodePlutusMarketAddress(data, network)
 	}
 	payment, _ := hex.DecodeString(value.Payment.Hash)
 	typ := uint8(common.AddressTypeKeyNone)
@@ -303,11 +322,11 @@ func JabAddressBech32(value JabAddress, network string) (string, error) {
 	return address.String(), nil
 }
 func JabAddressFromBech32(raw string) (JabAddress, error) {
-	address, err := Address(raw, "mainnet", false)
+	_, err := Address(raw, "mainnet", false)
 	if err != nil {
 		return JabAddress{}, err
 	}
-	b, err := address.Bytes()
+	b, err := PaymentAddressBytes(raw)
 	if err != nil {
 		return JabAddress{}, err
 	}
@@ -315,6 +334,17 @@ func JabAddressFromBech32(raw string) (JabAddress, error) {
 		return JabAddress{}, errors.New("invalid JOB address")
 	}
 	typ := b[0] >> 4
+	if (typ == 4 || typ == 5) && len(b) > 29 {
+		pointer, err := jabPointerFromBytes(b[29:])
+		if err != nil {
+			return JabAddress{}, err
+		}
+		kind := "key"
+		if typ == 5 {
+			kind = "script"
+		}
+		return JabAddress{Payment: JabCredential{Kind: kind, Hash: hex.EncodeToString(b[1:29])}, Pointer: pointer}, nil
+	}
 	if (typ > 3 && typ != 6 && typ != 7) || (typ < 4 && len(b) != 57) || (typ >= 4 && len(b) != 29) {
 		return JabAddress{}, errors.New("unsupported JOB address shape")
 	}

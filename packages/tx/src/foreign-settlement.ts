@@ -65,7 +65,11 @@ export function planForeignLegacyBuy(resolved: ResolvedVenueOrder, utxo: UTxO.UT
   if (resolved.jpg) settlement = planForeignJpgBuy(resolved, utxo, protocol, buyerAddress);
   else {
     const pure = planLegacyBuy({ datum: resolved.legacy, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() })) });
-    const outputs = pure.payouts.map(payout => normalizeForeignOutput({ address: payout.address, assets: Assets.fromLovelace(payout.lovelace), label: payout.label }, protocol));
+    const outputs = pure.payouts.map(payout => {
+      let assets=Assets.fromLovelace(payout.lovelace);
+      if (payout.label==="Source escrow returned to owner") for (const u of Assets.getUnits(utxo.assets).filter(u=>u!=="lovelace" && u!==unit)) assets=Assets.merge(assets,Assets.fromHexStrings(u.slice(0,56),u.slice(56),Assets.getByUnit(utxo.assets,u),0n));
+      return normalizeForeignOutput({address:payout.address,assets,label:payout.label},protocol);
+    });
     const refund = outputs.find(output => output.label === "Source escrow returned to owner");
     if (!refund) throw new Error("The source legacy escrow refund is missing.");
     settlement = summary(outputs, Assets.lovelaceOf(refund.assets), 0n, Assets.lovelaceOf(utxo.assets));

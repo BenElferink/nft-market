@@ -1,9 +1,10 @@
 // Opt-in loopback UI harness. Only a disposable source copy receives the mock
 // wallet and readiness provider; production sources and gates stay unchanged.
 import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { cp, mkdtemp, symlink, writeFile, rename, rm, access, readFile } from "node:fs/promises";
+import { cp, mkdtemp, symlink, writeFile, rename, rm, access, readFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import http from "node:http";
 
@@ -15,10 +16,17 @@ const webPort = Number(process.env.PLAYWRIGHT_PUBLIC_WEB_PORT ?? 43211);
 if (![apiPort, webPort].every(port => Number.isInteger(port) && port > 1024 && port <= 65535) || apiPort === webPort)
   throw new Error("Distinct nonprivileged private QA ports are required.");
 const root = await mkdtemp(resolve(tmpdir(), "aggro-venues-qa-"));
-let app, server, closing = false;
+const production = process.env.NFT_MARKET_PRIVATE_VENUE_QA_PRODUCTION === "true";
+let app, server, buildProcess, closing = false;
 async function close() {
   if (closing) return;
   closing = true;
+  if (buildProcess) {
+    const child = buildProcess;
+    child.kill("SIGTERM");
+    await Promise.race([new Promise(resolve => child.once("exit", resolve)), new Promise(resolve => setTimeout(resolve, 5_000))]);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
   server?.closeAllConnections();
   server?.close();
   if (app) await app.close().catch(() => {});
@@ -39,10 +47,10 @@ try {
   const web = resolve(root, "apps/web");
   await rename(resolve(web, "src/components/wallet-session.tsx"), resolve(web, "src/components/wallet-session.original.tsx"));
   await writeFile(resolve(web, "src/components/wallet-session.tsx"), `"use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { MockWalletSession, type WalletSession } from "./wallet-session.original";
 export * from "./wallet-session.original";
-type Fixture = { address: string | null; networkId: 0 | 1; heldUnits?: string[] };
+type Fixture = { address: string | null; networkId: 0 | 1; heldUnits?: string[]; utxos?: string[]; refreshError?:string };
 const refuse: WalletSession["submitIntent"] = async intent => {
   const state = window as unknown as { __venueQAAttempts: unknown[] };
   state.__venueQAAttempts.push({ kind: "submit", intent });
@@ -56,15 +64,27 @@ export function WalletSessionProvider({ children }: { children: ReactNode; resto
     setFixture(JSON.parse(localStorage.getItem("aggro_venue_qa_wallet") ?? '{"address":null,"networkId":1}'));
     document.documentElement.dataset.venueQaReady = "true";
   }, []);
-  return <MockWalletSession address={fixture.address} addresses={fixture.address ? [fixture.address] : []} chain={fixture.address ? "cardano" : null} networkId={fixture.networkId} heldUnits={fixture.heldUnits} submitIntent={refuse}>{children}</MockWalletSession>;
+  const refreshUtxos=useCallback(async()=>{
+    if(fixture.refreshError) throw new Error(fixture.refreshError);
+    return fixture.address ? [...fixture.utxos ?? []] : [];
+  },[fixture]);
+  return <MockWalletSession refreshUtxos={refreshUtxos} address={fixture.address} addresses={fixture.address ? [fixture.address] : []} chain={fixture.address ? "cardano" : null} networkId={fixture.networkId} heldUnits={fixture.heldUnits} submitIntent={refuse}>{children}</MockWalletSession>;
 }
 `);
   await cp(resolve(web, "e2e/fixtures/mock-trading.tsx"), resolve(web, "src/components/trading-status.tsx"));
+  if (process.env.NFT_MARKET_PRIVATE_NATIVE_VALUE_QA === "true") {
+    await cp(resolve(web, "e2e/fixtures/complete-value-qa.tsx"), resolve(web, "src/components/complete-value-qa.tsx"));
+    await cp(resolve(web, "e2e/fixtures/complete-value-orders.json"), resolve(web, "src/components/complete-value-orders.json"));
+    await cp(resolve(web, "e2e/fixtures/jpg-paired-value-orders.json"), resolve(web, "src/components/jpg-paired-value-orders.json"));
+    await cp(resolve(web, "e2e/fixtures/jpg-batch-orders.json"), resolve(web, "src/components/jpg-batch-orders.json"));
+    await mkdir(resolve(web, "src/app/venue-value-qa"), { recursive: true });
+    await writeFile(resolve(web, "src/app/venue-value-qa/page.tsx"), 'export { default } from "@/components/complete-value-qa";\n');
+  }
   process.env.NEXT_PUBLIC_NETWORK = "mainnet";
   process.env.NEXT_PUBLIC_API_URL = `http://127.0.0.1:${apiPort}`;
   // Keep workspace package source inside this snapshot. Shared dependencies
   // must not send hot updates from concurrent changes in the original checkout.
-  const aliases = {};
+  const aliases = { "@evolution-sdk/evolution$": createRequire(resolve(sourceRoot,"packages/tx/package.json")).resolve("@evolution-sdk/evolution") };
   for (const name of ["api", "types", "tx"]) {
     const directory = resolve(root, "packages", name);
     const metadata = JSON.parse(await readFile(resolve(directory, "package.json"), "utf8"));
@@ -74,10 +94,33 @@ export function WalletSessionProvider({ children }: { children: ReactNode; resto
   }
   const { default: originalConfig } = await import(pathToFileURL(resolve(web, "next.config.ts")).href);
   const require = createRequire(resolve(web, "package.json"));
-  app = require("next")({ dev: true, webpack: true, dir: web, hostname: "127.0.0.1", port: webPort, conf: { ...originalConfig, webpack(config, options) { const prepared = originalConfig.webpack ? originalConfig.webpack(config, options) : config; prepared.resolve.alias = { ...prepared.resolve.alias, ...aliases }; return prepared; } } });
+  const conf = { ...originalConfig, webpack(config, options) { const prepared = originalConfig.webpack ? originalConfig.webpack(config, options) : config; prepared.resolve.alias = { ...prepared.resolve.alias, ...aliases }; return prepared; } };
+  if (production) {
+    // A complete local build avoids dev compiler work during page navigation.
+    // Both config and outputs live only in the disposable, frozen source copy.
+    await rename(resolve(web, "next.config.ts"), resolve(web, "next.config.original.ts"));
+    await writeFile(resolve(web, "next.config.ts"), `import original from ${JSON.stringify(resolve(web, "next.config.original.ts"))};
+import type { NextConfig } from "next";
+const aliases = ${JSON.stringify(aliases)};
+const config: NextConfig = { ...original, webpack(config, options) { const prepared = original.webpack ? original.webpack(config, options) : config; prepared.resolve.alias = { ...prepared.resolve.alias, ...aliases }; return prepared; } };
+export default config;
+`);
+    await new Promise((resolve, reject) => {
+      buildProcess = spawn(process.execPath, ["--max-old-space-size=4096", require.resolve("next/dist/bin/next"), "build", "--webpack"], { cwd: web, stdio: "inherit", env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" } });
+      buildProcess.once("error", reject);
+      buildProcess.once("exit", (code, signal) => { buildProcess = undefined; if (code === 0) resolve(); else reject(new Error(`Private QA production build failed: ${code ?? signal}`)); });
+    });
+  }
+  app = require("next")({ dev: !production, webpack: !production, dir: web, hostname: "127.0.0.1", port: webPort, conf });
   await app.prepare();
   const handle = app.getRequestHandler();
-  server = http.createServer((req, res) => handle(req, res));
+  server = http.createServer((req, res) => {
+    void Promise.resolve(handle(req, res)).catch(error => {
+      console.error("Private QA request failed", error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(webPort, "127.0.0.1", resolve);

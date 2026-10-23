@@ -96,7 +96,9 @@ func TestJabRecoveryExactDeployedV2ProgramProof(t *testing.T) {
 				t.Fatal("typed qualifier differs from program-proven datum bound", err)
 			}
 			if v.Name == "cancel-owner-pointer-stake" {
-				want, _ := FromKeys(strings.Repeat("11", 28), "", "mainnet")
+				raw, _ := Datum(v.DatumCBOR)
+				f, _ := jabFields(raw, 0, map[string]int{"jab-instant-buy": 5, "jab-offer": 6}[v.Profile])
+				want, _ := DecodePlutusMarketAddress(f[0], "mainnet")
 				if decoded.Address != want || decoded.Owner != strings.Repeat("11", 28) {
 					t.Fatal("pointer stake changed cancellation payment authority")
 				}
@@ -158,4 +160,33 @@ func decodeTestHex(t *testing.T, raw string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestJabRecoveryPointerLedgerBoundsMatchBrowser(t *testing.T) {
+	key := strings.Repeat("11", 28)
+	enterprise, _ := FromKeys(key, "", "mainnet")
+	for _, profile := range []string{"jab-instant-buy", "jab-offer"} {
+		for _, point := range [][3]int64{{1, 2, 3}, {0xffffffff, 0xffff, 0xffff}, {0x100000000, 0, 0}, {0, 0x10000, 0}, {0, 0, 0x10000}, {-1, 0, 0}} {
+			owner := jabConstr(0, jabConstr(0, decodeTestHex(t, key)), jabConstr(0, jabConstr(1, point[0], point[1], point[2])))
+			fields := []any{owner, jabConstr(1, jabConstr(0, []byte{1}, int64(-1))), jabConstr(1), int64(-1)}
+			if profile == "jab-offer" {
+				fields = append(fields, jabConstr(1, decodeTestHex(t, strings.Repeat("44", 28))))
+			}
+			fields = append(fields, jabConstr(1))
+			parsed, err := ParseJabRecoveryDatum(jabConstr(0, fields...), profile, "mainnet")
+			if err != nil || parsed.Owner != key {
+				t.Fatalf("%s pointer %v: %v", profile, point, err)
+			}
+			want := enterprise
+			if point[0] >= 0 && point[0] <= 0xffffffff && point[1] <= 0xffff && point[2] <= 0xffff {
+				want, err = DecodePlutusMarketAddress(owner, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if parsed.Address != want {
+				t.Fatalf("%s pointer %v refund mismatch: %s", profile, point, parsed.Address)
+			}
+		}
+	}
 }

@@ -69,7 +69,7 @@ func PlanFliprBuy(d *FliprPurchaseDatum, u UTxO) (*FliprBuyPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(assets) != 1 || assets[0].Unit != d.Policy+d.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	if !legacyNamedNFTPresent(assets, d.Policy+d.Name) {
 		return nil, errors.New("Flipr buy requires exactly its datum NFT")
 	}
 	round := func(parameter *big.Int) *big.Int {

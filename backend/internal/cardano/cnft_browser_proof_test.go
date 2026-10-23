@@ -119,7 +119,7 @@ func TestCNFTBrowserEvaluationFixture(t *testing.T) {
 		if _, ok := scripts[h].(common.PlutusV1Script); !ok {
 			t.Fatal("expected pinned V1 program")
 		}
-		units, e := cnftTestEvaluate(t, hash, datum, data.Normalize(value.Data.Data), info, source, nil, nil)
+		units, e := cnftAuctionEvaluate(t, hash, datum, data.Normalize(value.Data.Data), info, source, nil, nil)
 		if e != nil {
 			t.Fatal(hash, e)
 		}

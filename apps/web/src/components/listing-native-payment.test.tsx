@@ -1,5 +1,6 @@
+import { nativeWalletRow as ordinaryWalletRow } from "../../../../packages/tx/test-fixtures/tokenriot-complete-ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SERVICE_ADDRESS, VENUE_ADDRESSES, type Listing, type TxIntent } from "@aggro/types";
 import { ListingActions } from "./listing-actions";
 import { MockWalletSession } from "./wallet-session";
@@ -19,7 +20,7 @@ const listing: Listing = {
 const buy: TxIntent = { kind: "buy", venue: "tokenriot", description: "Buy native ask", aggroService: true, payouts: [], notes: [], build: { action: "buy", listings: [listing] } };
 
 function view(heldUnits: readonly string[], address: string | null = SERVICE_ADDRESS, networkId: 0 | 1 = 1) {
-  return <ToastProvider><CartProvider><MockWalletSession address={address} chain={address ? "cardano" : null} networkId={address ? networkId : null} heldUnits={heldUnits}><ListingActions listing={listing} buy={buy} /></MockWalletSession></CartProvider></ToastProvider>;
+  return <ToastProvider><CartProvider><MockWalletSession address={address} chain={address ? "cardano" : null} networkId={address ? networkId : null} heldUnits={heldUnits} refreshUtxos={async()=>address ? [ordinaryWalletRow(heldUnits,address)] : []}><ListingActions listing={listing} buy={buy} /></MockWalletSession></CartProvider></ToastProvider>;
 }
 
 describe("explicit native payment selection", () => {
@@ -45,37 +46,44 @@ describe("explicit native payment selection", () => {
     expect(JSON.parse(screen.getByTestId("reviewed-token").getAttribute("data-listings")!)).toEqual([jpg]);
   });
 
-  it("requires an explicit choice, supports empty asset names, and passes only that exact unit to review", () => {
+  it("requires an explicit choice, supports empty asset names, and passes only that exact unit to review", async () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
     render(view([policy + "4142", "ef".repeat(28) + "41", policy]));
     const select = screen.getByRole("combobox", { name: "Payment token" });
     expect(select).toHaveValue("");
     expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
-    expect(screen.getAllByRole("option")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", {name:"Refresh wallet quantities"}));
+    await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(3));
     expect(screen.getByRole("option", { name: /Empty asset name/ })).toHaveValue(policy);
     expect(screen.queryByRole("button", { name: /add to cart/i })).toBeDisabled();
     fireEvent.change(select, { target: { value: policy } });
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
     expect(screen.getByTestId("reviewed-token")).toHaveTextContent(policy);
   });
-  it("invalidates the selected unit when the connected wallet no longer holds it", () => {
+  it("invalidates the selected unit when the connected wallet no longer holds it", async () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
     const result = render(view([policy + "41"]));
+    fireEvent.click(screen.getByRole("button",{name:"Refresh wallet quantities"}));
+    await waitFor(()=>expect(screen.getByRole("combobox")).not.toBeDisabled());
     fireEvent.change(screen.getByRole("combobox"), { target: { value: policy + "41" } });
     fireEvent.click(screen.getByRole("button", { name: "Buy" }));
     expect(screen.getByTestId("reviewed-token")).toBeInTheDocument();
     result.rerender(view([policy + "42"]));
+    fireEvent.click(screen.getByRole("button",{name:"Refresh wallet quantities"}));
+    await waitFor(()=>expect(screen.getAllByRole("option")).toHaveLength(2));
     expect(screen.getByRole("combobox")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
     expect(screen.queryByTestId("reviewed-token")).not.toBeInTheDocument();
   });
-  it("keeps guest, missing-token and wrong-network states disabled", () => {
+  it("keeps guest, missing-token and wrong-network states disabled", async () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
     const result = render(view([], null));
     expect(screen.getByRole("button", { name: "Connect wallet" })).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Buy" })).toBeDisabled();
     result.rerender(view(["ef".repeat(28) + "41"]));
+    fireEvent.click(screen.getByRole("button",{name:"Refresh wallet quantities"}));
+    await waitFor(()=>expect(screen.getByText(/no payment token under the required policy/i)).toBeInTheDocument());
     expect(screen.getByText(/no payment token under the required policy/i)).toBeInTheDocument();
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "preview");
     result.rerender(view([policy], SERVICE_ADDRESS, 1));

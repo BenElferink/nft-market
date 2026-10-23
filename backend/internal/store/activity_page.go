@@ -131,7 +131,8 @@ func (db *DB) ActivityPage(ctx context.Context, o ActivityPageOptions) (Activity
 	 AND NOT (a.kind='sale' AND EXISTS (
 	   SELECT 1 FROM activity accepted WHERE accepted.chain=a.chain AND accepted.kind='accept'
 	   AND COALESCE(accepted.body->>'txHash','')=COALESCE(a.body->>'txHash','')
-	   AND COALESCE(accepted.unit,'')=COALESCE(a.unit,'')))
+	   AND CASE WHEN COALESCE(a.body->>'orderId','')<>'' THEN accepted.body->>'orderId'=a.body->>'orderId'
+	    ELSE COALESCE(accepted.body->>'orderId','')='' AND COALESCE(accepted.unit,'')=COALESCE(a.unit,'') END))
 	 ORDER BY a.at_ms DESC,a.id ASC LIMIT `+pageLimit, args...)
 	if err != nil {
 		return out, err

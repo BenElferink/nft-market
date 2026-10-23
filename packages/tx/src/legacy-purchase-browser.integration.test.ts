@@ -24,8 +24,9 @@ import { applyFeeQuote, type FeeQuote, type HolderEvidence } from "./fees.ts";
 import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, withDatumWitnesses } from "./datum-witness.ts";
 import { classifyJpgOrder, parseJpgDatum } from "./jpg-market.ts";
 import { decodeLegacyMarketDatum, legacyMarketAskPrice, type LegacyMarketProfile } from "./legacy-market.ts";
+import { legacyNamedManifest } from "./legacy-named-value.ts";
 import { legacyFeeReceipt } from "./legacy-fee-authorization.ts";
-import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
+import { decodeUTxO, makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake, paymentKeyHashHex } from "./scripts.ts";
 import { databaseBackedIntegrationEnabled } from "./integration-prerequisites.ts";
 import { serviceTag } from "./plutus-data.ts";
@@ -50,7 +51,7 @@ function marker<T>(output: string, prefix: string): T {
   const row = output.split("\n").find(row => row.startsWith(prefix)); if (!row) throw new Error(output);
   return JSON.parse(row.slice(prefix.length)) as T;
 }
-function environment(profile: LegacyMarketProfile, fill = false, categories = 0, smallSplit = false) {
+function environment(profile: LegacyMarketProfile, fill = false, categories = 0, smallSplit = false, incidental = false) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-21T00:00:00Z"));
   const observed = fliprHistorical.transactions[0]!;
   const record = profile === "flipr-v1" ? { ...observed, datumCbor: observed.datumCBOR } : [...historical.witnesses, ...genesisHistorical.transactions].find(row => row.profile === profile)!;
@@ -72,6 +73,7 @@ function environment(profile: LegacyMarketProfile, fill = false, categories = 0,
     raw = Data.toCBORHex(c(0, [datum.fields[0]!, [...payouts.slice(0, -1), c(0, [last.fields[0]!, ada])]]));
     source.datum = raw; source.datumHash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 })); source.lovelace = "2000000"; source.assets = [{ unit: "ab".repeat(28) + "41", quantity: "1" }];
   }
+  if(incidental) source.assets.push({unit:"00".repeat(28),quantity:"18446744073709551615"},{unit:"00".repeat(28)+"41",quantity:"17"});
   const common = { id: "legacy-purchase", chain: "cardano" as const, venue: profile.startsWith("flipr-") ? "flipr" as const : profile.startsWith("genesis-") ? "genesishouse" as const : "jpg-v2" as const, marketProfile: profile, marketAddress: source.address, marketOwnerKey: owner, utxo: { txHash: source.txHash, index: source.index } };
   const rows: PublicUTxO[] = [source, { txHash: "aa".repeat(32), index: 0, address: buyer, lovelace: "1000000000", assets: [] }, { txHash: "bb".repeat(32), index: 0, address: buyer, lovelace: "50000000", assets: [] }, { txHash: "dd".repeat(32), index: 0, address: buyer, lovelace: "10000000000", assets: [], datumType: "hash", datumHash: "ff".repeat(32) }];
   let intent: TxIntent;
@@ -86,7 +88,7 @@ function environment(profile: LegacyMarketProfile, fill = false, categories = 0,
   } else {
     const asset = source.assets[0]!, price = legacyMarketAskPrice(Data.fromCBORHex(raw), profile, source.assets)!;
     const seller = profile === "jpg-legacy-offers" ? parseJpgDatum(Data.fromCBORHex(raw), "jpg-v2-swap", "mainnet")!.payouts.find(p => paymentKeyHashHex(p.address) === owner)!.address : addressFromPaymentStake(owner, null, "mainnet");
-    const listing: Listing = { ...common, seller, priceLovelace: price.toString(), name: "Legacy NFT", image: "", asset: { policyId: asset.unit.slice(0, 56), assetName: asset.unit.slice(56), unit: asset.unit, quantity: "1" }, collectionPolicyId: asset.unit.slice(0, 56) };
+    const listing: Listing = { ...common, ...(incidental ? {marketOrder:legacyNamedManifest(decodeUTxO(source),raw,decodeLegacyMarketDatum(raw,profile)!)}:{}), seller, priceLovelace: price.toString(), name: "Legacy NFT", image: "", asset: { policyId: asset.unit.slice(0, 56), assetName: asset.unit.slice(56), unit: asset.unit, quantity: "1" }, collectionPolicyId: asset.unit.slice(0, 56) };
     intent = { kind: "buy", chain: "cardano", venue: common.venue, aggroService: true, description: "Buy legacy NFT", notes: [], payouts: [{ address: release.serviceAddress, label: "Aggro service fee", lovelace: "5000000", side: "debit" }], build: { action: "buy", listings: [listing] } };
   }
   const configured = Array.from({ length: categories }, (_, index) => {
@@ -98,7 +100,7 @@ function environment(profile: LegacyMarketProfile, fill = false, categories = 0,
   const slot = Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig), wallet = { changeAddress: buyer, addresses: [buyer, holder] };
   const quote: FeeQuote = { id: "private-display-quote", programId: "browser-program", network: "mainnet", releaseId: release.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: categories ? 300 : 0, tier: categories ? 3 : 0, serviceLovelace: categories ? (2_000_000n - BigInt(categories) * 1_000_000n).toString() : "5000000", ...(categories ? { baseServiceLovelace: "2000000", holderDiscountLovelace: (BigInt(categories) * 1_000_000n).toString(), holderCategories: configured.map(row => row.id), holderEvidence: evidence, benefitsConfigVersion: "private-display", identityVerified: true } : { identityVerified: false }), feeAuthorizationKeyHash: authorizationKey, expiresAt: new Date(Date.now() + 300000).toISOString(), expiresAtSlot: (slot + 300n).toString() };
   const fixture = (intent: TxIntent, built?: { cbor: string; hash: string }) => ({ release, request: { cbor: built?.cbor ?? "", bodyHash: built?.hash ?? "", intent, wallet }, rows, protocol, tip: Number(slot), loyalty: !fill, ...(categories ? { holderPublication: { categories: configured, evidence } } : {}), seeds: [seed, ...(fill || categories ? [holderSeed] : [])].map(seed => Buffer.from(seed, "hex").toString("base64")) });
-  return { profile, source, raw, rows, intent, wallet, quote, evidence, fill, fixture };
+  return { profile, source, raw, rows, intent, wallet, quote, evidence, fill, incidental, fixture };
 }
 type Environment = ReturnType<typeof environment>;
 async function build(env: Environment) {
@@ -130,6 +132,21 @@ async function build(env: Environment) {
   return { env, prepared, built, tx };
 }
 describe("legacy one-body-signer purchases and existing offer fills", () => {
+  it.skipIf(!hasDB).each(["jpg-legacy-buysell","genesis-v1","genesis-v2","genesis-v3","genesis-v4","flipr-v1","flipr-v2"] as const)("buys %s named NFT and returns incidental Word64 and fungible source units intact",async profile=>{
+    const result=await build(environment(profile,false,0,false,true));const listing=result.prepared.build!.action==="buy" ? result.prepared.build.listings[0]! : null;
+    expect(listing?.marketOrder?.offered).toEqual([{...result.env.source.assets[0]!}]);
+    for (const asset of result.env.source.assets.slice(1)) {
+      const rows=result.tx.body.outputs.filter(o=>Assets.getByUnit(o.assets,asset.unit)>0n);
+      expect(rows).toHaveLength(1);expect(paymentKeyHashHex(Address.toBech32(rows[0]!.address))).toBe(listing!.marketOwnerKey);expect(Assets.getByUnit(rows[0]!.assets,asset.unit)).toBe(BigInt(asset.quantity));
+    }
+    const index=result.tx.body.outputs.findIndex(o=>Assets.getByUnit(o.assets,"00".repeat(28))>0n),output=result.tx.body.outputs[index]!;
+    const body=new TransactionBody.TransactionBody({...result.tx.body,outputs:result.tx.body.outputs.map((o,i)=>i===index?new TxOut.TransactionOutput({...output,address:Address.fromBech32(buyer)}):o)});
+    const changed=new Transaction.Transaction({...result.tx,body});
+    const parameters={...protocol,keyDeposit:0n,poolDeposit:0n,drepDeposit:0n,govActionDeposit:0n,maxTxExMem:BigInt(protocol.maxTxExMem),maxTxExSteps:BigInt(protocol.maxTxExSteps),coinsPerUtxoByte:BigInt(protocol.coinsPerUtxoByte)} satisfies ProtocolParameters;
+    const final=withDatumWitnesses(changed,[authenticateDatum(result.env.raw,result.env.source.datumHash!)],parameters);
+    await expect(harness.run(result.env.fixture(result.prepared,{cbor:serializeDatumTransaction(final),hash:TransactionHash.toHex(TransactionBody.toHash(body))}),"TestBrowserProducedTransactionFixture")).rejects.toThrow();
+  },180_000);
+
   for (const profile of ["jpg-legacy-buysell", "genesis-v1", "genesis-v2", "genesis-v3", "genesis-v4", "jpg-legacy-offers", "flipr-v1", "flipr-v2"] as const) it(`${profile} balances, executes the pinned V1 program and privately authorizes the exact body`, async () => { await build(environment(profile)); }, 180_000);
   for (const categories of [1, 2]) it.skipIf(!hasDB)(`consumes HD proof inputs and retains ${categories} holder categories with private authorization`, async () => { await build(environment("jpg-legacy-buysell", false, categories)); }, 180_000);
   it("fills the original existing legacy JPG offer without fee authority or mint", async () => { const result = await build(environment("jpg-legacy-offers", true)); expect(result.tx.body.mint).toBeUndefined(); }, 180_000);

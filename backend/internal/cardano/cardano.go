@@ -539,6 +539,11 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 			return nil, nil, errors.New("unrecognized Aggro datum")
 		}
 	} else {
+		if venue == "cnftio" {
+			if listing, offer, handled, err := CNFTAuctionDocuments(u, network); handled {
+				return listing, offer, err
+			}
+		}
 		order, err := DecodeForeignOrder(u, network)
 		if err != nil {
 			return nil, nil, err
@@ -548,6 +553,18 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		}
 		if order.FliprNative != nil {
 			return FliprNativeListingDocument(u, order), nil, nil
+		}
+		if order.CNFT != nil && (order.CNFT.Legacy != nil || order.CNFT.Direct != nil) {
+			keys := []string{}
+			if release != nil && release.ServiceFeeVersion == "holder-v1" {
+				keys = append(keys, release.FeeAuthorizationKeyHash)
+			}
+			if err = QualifyCNFTValueOrder(u, order.CNFT, keys...); err != nil {
+				return nil, nil, err
+			}
+			order.Policy, order.Name = order.CNFT.Policy, order.CNFT.Name
+			order.RecoveryOnly = order.CNFT.RecoveryOnly
+			order.Price = new(big.Int).Set(order.CNFT.Price)
 		}
 		if order.CNFT != nil && order.Kind == "ask" {
 			return CNFTListingDocument(u, order), nil, nil
@@ -562,6 +579,21 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 					offer[key] = value
 				}
 			}
+			if order.JPGValueOffer != nil {
+				offer["marketOrder"] = order.JPGValueOffer.Manifest
+			} else if order.Profile.ID == "jpg-v2-swap" {
+				// The strict single-target decoder preserves its public identity;
+				// the manifest additionally authenticates the complete existing offer.
+				if full, e := ParseJPGValueOffer(u, network); e == nil {
+					offer["marketOrder"] = full.Manifest
+				}
+			}
+			if order.VenueValue != nil {
+				offer["marketOrder"] = order.VenueValue.Manifest
+			}
+			if order.LegacyJPGValue != nil {
+				offer["marketOrder"] = order.LegacyJPGValue.Manifest
+			}
 			if order.Kind == "asset" {
 				offer["assetName"] = order.Name
 			}
@@ -569,6 +601,32 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		}
 		unit := order.Policy + order.Name
 		listing := store.Document{"id": venue + ":" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": order.Policy, "assetName": order.Name, "unit": unit, "quantity": u.Quantity(unit).String()}, "name": DisplayName(order.Name, unit[len(unit)-16:]), "image": "", "priceLovelace": order.Price.String(), "seller": order.Seller, "collectionPolicyId": order.Policy, "marketOwnerKey": order.Owner, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+		if order.VenueValue != nil {
+			listing["marketOrder"] = order.VenueValue.Manifest
+		}
+		if order.LegacyNamedValue != nil {
+			listing["marketOrder"] = *order.LegacyNamedValue
+		}
+		if order.JPGV3Basket != nil {
+			listing["marketOrder"] = order.JPGV3Basket.Manifest
+		}
+		if order.LegacyJPGValue != nil {
+			listing["marketOrder"] = order.LegacyJPGValue.Manifest
+			if len(order.LegacyJPGValue.PriceAssets) > 0 {
+				listing["priceAssets"] = order.LegacyJPGValue.PriceAssets
+			}
+		}
+		if order.JPGGeneralValue != nil {
+			listing["marketOrder"] = order.JPGGeneralValue.Manifest
+			if len(order.JPGGeneralValue.PriceAssets) > 0 {
+				listing["priceAssets"] = order.JPGGeneralValue.PriceAssets
+			}
+		}
+		if order.Profile.ID == "jpg-v2-swap" && order.JPGGeneralValue == nil {
+			if full, e := ParseJPGPairedSource(u, network); e == nil {
+				listing["marketOrder"] = full.Manifest
+			}
+		}
 		if order.JPGValueAsk != nil {
 			listing["priceAssets"] = order.JPGValueAsk.PriceAssets
 			if order.JPGValueAsk.NativePrice != nil {

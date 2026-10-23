@@ -14,7 +14,7 @@ import (
 // Bound Offering orders name an original ask. The retained exact outref proves
 // the NFT preimage even after that ask is spent, permitting safe cancellation.
 func (e *Engine) tokenRiotOriginalTarget(ctx context.Context, source cardano.UTxO) (*cardano.UTxO, error) {
-	order, err := cardano.AuthenticateTokenRiotOrder(source, e.Provider.Config.Public.Network)
+	order, err := cardano.AuthenticateTokenRiotCompleteOrder(source, e.Provider.Config.Public.Network)
 	if err != nil || order.Datum.Kind != "offer" || order.Datum.Target == nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (e *Engine) tokenRiotHistoricalPair(ctx context.Context, m provider.Match) 
 		if u.Address != m.Address || row.Spent.Redeemer != raw || row.Spent.InputIndex == nil || int(*row.Spent.InputIndex) != index {
 			return nil, nil, nil
 		}
-		auth, e := cardano.AuthenticateTokenRiotOrder(u, e.Provider.Config.Public.Network)
+		auth, e := cardano.AuthenticateTokenRiotCompleteOrder(u, e.Provider.Config.Public.Network)
 		if e != nil {
 			return nil, nil, nil
 		}
@@ -173,7 +173,7 @@ func (e *Engine) tokenRiotHistoricalPair(ctx context.Context, m provider.Match) 
 	if !found || inlineCount != 2 || ask == nil || offer == nil || askRedeemer == nil || askRedeemer.Kind != "acceptOffer" || askRedeemer.Offer == nil || *askRedeemer.Offer != offer.Ref || offerRedeemer == nil || offerRedeemer.Kind != "completeOffer" {
 		return nil, nil, nil
 	}
-	auth, err := cardano.AuthenticateTokenRiotOrder(*ask, e.Provider.Config.Public.Network)
+	auth, err := cardano.AuthenticateTokenRiotCompleteOrder(*ask, e.Provider.Config.Public.Network)
 	if err != nil {
 		return nil, nil, nil
 	}

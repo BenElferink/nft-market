@@ -65,6 +65,9 @@ func cnftTestEscrow(owner, policy, unlocker string) any {
 }
 func cnftTestDecode(t *testing.T, raw any) data.PlutusData {
 	t.Helper()
+	if original, ok := raw.(data.PlutusData); ok {
+		return original
+	}
 	b, e := Encode(raw)
 	if e != nil {
 		t.Fatal(e)
@@ -521,8 +524,8 @@ func TestCNFTOrderProjectionsNativeMixedAndBroadRecovery(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if !o.RecoveryOnly || o.Price.Sign() != 0 || o.Policy+o.Name != cnftTestNFT {
-			t.Fatal("basket became tradeable", o)
+		if o.RecoveryOnly || o.Price.Sign() <= 0 || o.Policy+o.Name != cnftTestNFT {
+			t.Fatal("qualified raw basket lost its authenticated price", o)
 		}
 		var p *CNFTPlan
 		if profile == "cnft-v3-direct" {

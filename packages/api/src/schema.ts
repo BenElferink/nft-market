@@ -919,6 +919,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/listings/{id}/auction-bids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find qualified existing bids for an authenticated auction */
+        get: operations["auctionBids"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offers/{id}/activity-escrows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find current authenticated existing Activity escrows and their counter */
+        get: operations["activityEscrows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/market/activity-escrows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find current authenticated existing Activity escrows without an asset or owner target */
+        get: operations["marketActivityEscrows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wallet/{chain}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Indexed existing offers owned by validated payment-address hints */
+        get: operations["walletOffers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -969,6 +1037,13 @@ export interface components {
             priceAssets?: components["schemas"]["NativeAssetAmount"][];
             /** @description Authenticated owner recovery only. The zero ADA price is not a sale quote. Buying, cart selection and offers are unavailable for this order form. */
             recoveryOnly?: boolean;
+            marketOrder?: components["schemas"]["MarketOrderManifest"];
+            /** @description Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged. */
+            projectionId?: string;
+            /** @enum {string} */
+            priceScope?: "asset" | "order";
+            auction?: components["schemas"]["MarketAuctionState"];
+            cnftClose?: components["schemas"]["CNFTCloseState"];
         };
         Offer: {
             id: string;
@@ -991,6 +1066,15 @@ export interface components {
             targetListing?: components["schemas"]["UtxoRef"];
             /** @description Authenticated owner cancellation only; this order is not eligible for acceptance. */
             recoveryOnly?: boolean;
+            marketOrder?: components["schemas"]["MarketOrderManifest"];
+            /** @description Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged. */
+            projectionId?: string;
+            /** @enum {string} */
+            priceScope?: "asset" | "order";
+            auctionBid?: components["schemas"]["MarketAuctionBid"];
+            cnftClose?: components["schemas"]["CNFTCloseState"];
+            /** @description Authenticated original protocol peer without a fabricated NFT listing. Required for the Token Riot ADA-only Swappable raw peer form. */
+            targetSourceOrder?: components["schemas"]["MarketOrderManifest"];
         };
         CollectionRecord: {
             policyId: string;
@@ -1043,6 +1127,15 @@ export interface components {
             collectionPolicyId: string;
             /** @description Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume. */
             priceAssets?: components["schemas"]["NativeAssetAmount"][];
+            orderId?: string;
+            members?: components["schemas"]["NativeAssetAmount"][];
+            /**
+             * @description An order price is a bundle total, never an allocated per-asset price.
+             * @enum {string}
+             */
+            priceScope?: "asset" | "order";
+            /** @description Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged. */
+            projectionId?: string;
         };
         Socials: components["schemas"]["CollectionRecord"]["socials"];
         /** @enum {string} */
@@ -1056,7 +1149,7 @@ export interface components {
             assets?: components["schemas"]["NativeAssetAmount"][];
         };
         /** @enum {string} */
-        TxIntentKind: "list" | "unlist" | "buy" | "offer" | "cancel-offer" | "accept-offer" | "reject-offer" | "migrate" | "registry-update" | "update-price";
+        TxIntentKind: "list" | "unlist" | "buy" | "offer" | "cancel-offer" | "accept-offer" | "reject-offer" | "migrate" | "registry-update" | "update-price" | "settle-auction" | "redeem-activity";
         TxBuildTarget: {
             /** @enum {string} */
             kind: "collection";
@@ -1087,10 +1180,17 @@ export interface components {
             listings: components["schemas"]["Listing"][];
             /** @description Explicit payment token selection for a native wildcard-priced source. Independently checked against its live datum. */
             selectedPaymentUnit?: string;
+            selectedPayments?: components["schemas"]["MarketPaymentSelection"][];
+            selectedReceives?: components["schemas"]["NativeAssetAmount"][];
         } | {
             /** @enum {string} */
             action: "unlist";
             listings: components["schemas"]["Listing"][];
+            /**
+             * @description Explicit original DirectSale timeout or emergency exit; never an order creation.
+             * @enum {string}
+             */
+            cnftAction?: "close" | "emergency-close";
         } | {
             /** @enum {string} */
             action: "update-price";
@@ -1106,12 +1206,25 @@ export interface components {
             /** @enum {string} */
             action: "cancel-offer";
             offer: components["schemas"]["Offer"];
+            /**
+             * @description Explicit original DirectSale timeout or emergency exit; never an order creation.
+             * @enum {string}
+             */
+            cnftAction?: "close" | "emergency-close";
+            /** @description Explicit same-owner existing cancellation group:2 JPG V2 ADA-only offers, or2..16 CNFT Escrows. Required offer equals the first source; original datums and complete refunds are independently verified. */
+            offers?: components["schemas"]["Offer"][];
+            /** @description Exact native JPG V2 source returned with one same-owner existing ADA offer under grouped C0. No Listing or NFT is invented; service-free full-source recovery only. */
+            jpgCancelSource?: components["schemas"]["MarketOrderManifest"];
         } | {
             /** @enum {string} */
             action: "accept-offer";
             offer: components["schemas"]["Offer"];
             listing?: components["schemas"]["Listing"];
             assetUnit?: string;
+            selectedPayments?: components["schemas"]["MarketPaymentSelection"][];
+            selectedReceives?: components["schemas"]["NativeAssetAmount"][];
+            /** @description Explicit original protocol source for a supported bound offer without an NFT Listing. Mutually exclusive with listing and assetUnit. */
+            sourceOrder?: components["schemas"]["MarketOrderManifest"];
         } | {
             /** @enum {string} */
             action: "reject-offer";
@@ -1121,6 +1234,21 @@ export interface components {
             /** @enum {string} */
             action: "migrate";
             listing: components["schemas"]["Listing"];
+            items?: components["schemas"]["TxBuildListItem"][];
+            /** @description Source-bound original Value allocation to explicitly priced new Aggro asks and owner refund. Returned by preparation and independently reconstructed during validation. */
+            migrationOrder?: components["schemas"]["MarketOrderManifest"];
+        } | {
+            /** @enum {string} */
+            action: "settle-auction";
+            auction: components["schemas"]["Listing"];
+            /** @enum {string} */
+            auctionAction: "collect-bids" | "close" | "emergency-close";
+            bids?: components["schemas"]["Offer"][];
+        } | {
+            /** @enum {string} */
+            action: "redeem-activity";
+            escrows: components["schemas"]["Offer"][];
+            exchangeCounter?: components["schemas"]["CNFTExchangeCounter"];
         };
         TxIntent: {
             kind: components["schemas"]["TxIntentKind"];
@@ -1148,7 +1276,7 @@ export interface components {
             ago: string;
             at: number;
             /** @enum {string} */
-            kind: "list" | "unlist" | "update-price" | "sale" | "bid" | "accept" | "reject" | "cancel";
+            kind: "list" | "unlist" | "update-price" | "sale" | "bid" | "accept" | "reject" | "cancel" | "update-auction" | "redeem-activity";
             policyId?: string;
             image?: string;
             unit?: string;
@@ -1162,6 +1290,13 @@ export interface components {
             amountAssets?: components["schemas"]["NativeAssetAmount"][];
             /** @description Native listing terms, including a policy wildcard before the buyer chooses an exact payment token. */
             nativePrice?: components["schemas"]["NativePrice"];
+            orderId?: string;
+            marketOrder?: components["schemas"]["MarketOrderManifest"];
+            /** @enum {string} */
+            priceScope?: "asset" | "order";
+            members?: components["schemas"]["NativeAssetAmount"][];
+            /** @description Original coupled protocol peer retained for a raw exchange; does not create sale or NFT membership. */
+            targetSourceOrder?: components["schemas"]["MarketOrderManifest"];
         };
         RankedCollection: {
             collection: components["schemas"]["CollectionRecord"];
@@ -1571,6 +1706,101 @@ export interface components {
             assetName: string;
             quantity: string;
             anyToken: boolean;
+        };
+        MarketOrderValue: {
+            /** @description Exact unsigned raw ledger quantity, bounded independently to uint64. */
+            lovelace: string;
+            assets?: components["schemas"]["NativeAssetAmount"][];
+        };
+        MarketOrderSource: {
+            ref: components["schemas"]["UtxoRef"];
+            address: string;
+            /** @description Hash of the original authenticated datum bytes; inline datums retain their original encoding. */
+            datumHash: string;
+            value: components["schemas"]["MarketOrderValue"];
+        };
+        MarketPolicyAmount: {
+            policyId: string;
+            quantity: string;
+        };
+        MarketOrderObligation: {
+            payoutIndex: number;
+            address: string;
+            exact: components["schemas"]["MarketOrderValue"];
+            wildcards?: components["schemas"]["MarketPolicyAmount"][];
+        };
+        MarketSourceAllocation: {
+            /** @enum {string} */
+            role: "taker" | "maker" | "protocol" | "continuation" | "burn";
+            address?: string;
+            value: components["schemas"]["MarketOrderValue"];
+        };
+        /** @description One authenticated order per source outref. Asset views are memberships; the economic price belongs to the complete order. Preparation and private validation independently reconstruct this manifest from live evidence. */
+        MarketOrderManifest: {
+            /** @enum {integer} */
+            version: 1;
+            orderId: string;
+            /** @enum {string} */
+            network: "mainnet" | "preprod" | "preview";
+            profile: string;
+            source: components["schemas"]["MarketOrderSource"];
+            makerAuthority: string;
+            refundAddress: string;
+            offered: components["schemas"]["NativeAssetAmount"][];
+            obligations: components["schemas"]["MarketOrderObligation"][];
+            sourceAllocations?: components["schemas"]["MarketSourceAllocation"][];
+            /** @description Explicit ordinary wallet native assets that supplement advertised delivery. Original source allocations still partition the complete source; taker allocations plus this funding equal Offered. Protocol validators independently bind each deficit and active wallet. */
+            walletFunding?: {
+                address: string;
+                value: components["schemas"]["MarketOrderValue"];
+            }[];
+        };
+        MarketPaymentSelection: {
+            payoutIndex: number;
+            policyId: string;
+            assets: components["schemas"]["NativeAssetAmount"][];
+        };
+        MarketAuctionState: {
+            deadlineMs: string;
+            batcherDeadlineMs: string;
+            reserveLovelace: string;
+            highest?: {
+                ownerKeyHash: string;
+                amountLovelace: string;
+                bidTimeMs: string;
+            };
+            emergencyKeyHash?: string;
+            advertisedValue: components["schemas"]["MarketOrderValue"];
+        };
+        MarketAuctionBid: {
+            unlockingValidatorHash: string;
+            witnessPolicy: string;
+            validFromMs: string;
+            validToMs: string;
+            wantedValue: components["schemas"]["MarketOrderValue"];
+        };
+        CNFTCloseState: {
+            /** @description Original CloseInfo POSIX milliseconds. */
+            timeout?: string;
+            emergencyKey?: string;
+            requiredValue: components["schemas"]["MarketOrderValue"];
+        };
+        MarketOrderPayment: {
+            payoutIndex: number;
+            address: string;
+            value: components["schemas"]["MarketOrderValue"];
+        };
+        /** @description Authenticated original Exchanger counter plus exact selected burn, owner rewards and continuing value. Read-only inventory has zero burn; preparation reconstructs selection-dependent fields. */
+        CNFTExchangeCounter: {
+            source: components["schemas"]["MarketOrderSource"];
+            count: string;
+            rewardRate: string;
+            burnQuantity: string;
+            nextCount: string;
+            activityUnit: string;
+            rewardUnit: string;
+            continuationValue: components["schemas"]["MarketOrderValue"];
+            rewards: components["schemas"]["MarketOrderPayment"][];
         };
     };
     responses: never;
@@ -5202,6 +5432,179 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TxIntent"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rejected or temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    auctionBids: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded qualified existing bids; more candidates require another explicit read. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        bids: components["schemas"]["Offer"][];
+                        hasMore: boolean;
+                        nextCursor?: string;
+                    };
+                };
+            };
+        };
+    };
+    activityEscrows: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded current escrow inventory; continue explicitly using the returned cursor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        escrows: components["schemas"]["Offer"][];
+                        counter: components["schemas"]["CNFTExchangeCounter"];
+                        hasMore: boolean;
+                        nextCursor?: string;
+                    };
+                };
+            };
+        };
+    };
+    marketActivityEscrows: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded current escrow inventory; continue explicitly using the returned cursor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        escrows: components["schemas"]["Offer"][];
+                        counter: components["schemas"]["CNFTExchangeCounter"];
+                        hasMore: boolean;
+                        nextCursor?: string;
+                    };
+                };
+            };
+        };
+    };
+    walletOffers: {
+        parameters: {
+            query?: {
+                address?: string;
+                /** @description Optional public discovery hints: at most 200 network-matched key-payment addresses. Enterprise projections and payment owner keys are derived by the server; these hints grant no signing authority. */
+                paymentAddresses?: string[];
+            };
+            header?: never;
+            path: {
+                chain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offer"][];
                 };
             };
             /** @description Rejected or temporarily unavailable */

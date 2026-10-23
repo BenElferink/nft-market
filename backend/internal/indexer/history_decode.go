@@ -21,6 +21,7 @@ type historyTransaction struct {
 	Inputs                   []cardano.Ref
 	References               []cardano.Ref
 	RequiredExtraSignatories []string
+	Fee                      *string
 	Successful               bool
 	Outputs                  []provider.Match
 	Mints                    map[string]*big.Int
@@ -76,6 +77,13 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 	// Ogmios calls CIP-31 reference inputs `references`. Failed phase-2
 	// transactions do not apply their ordinary input/reference evidence.
 	if t.Successful {
+		if rawFee, present := raw["fee"]; present {
+			fee, valid := historyLedgerFee(rawFee)
+			if !valid {
+				return t, errors.New("invalid history ledger fee")
+			}
+			t.Fee = &fee
+		}
 		// This is the body required-signers field, not all vkey witnesses. Missing
 		// historical evidence stays nil and cannot authenticate a fill actor.
 		if value, present := raw["requiredExtraSignatories"]; present {

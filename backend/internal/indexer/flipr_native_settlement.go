@@ -30,7 +30,7 @@ func fliprNativeValidOutputValue(output cardano.UTxO) bool {
 // Native authorizer receipts are not required for historical third-party buys.
 func (e *Engine) fliprNativeAskSaleEvidence(input cardano.UTxO, branch uint64, fieldCount int, outputs map[uint32]cardano.UTxO) SpendEvidence {
 	none := SpendEvidence{}
-	if branch != 0 || fieldCount != 0 || input.ReferenceScript != nil {
+	if branch != 0 || fieldCount != 0 || input.ReferenceScript != nil || len(input.Assets) != 1 {
 		return none
 	}
 	network := e.Provider.Config.Public.Network

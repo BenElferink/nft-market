@@ -20,7 +20,7 @@ describe("byte-proven Wayup normal settlement and owner recovery", () => {
     expect(wayupOrderAddressMatches(scriptAddressFromHash(ScriptHash.fromHex(WAYUP_HASH), "mainnet"))).toBe(true);
     expect(wayupOrderAddressMatches(scriptAddressFromHash(ScriptHash.fromHex(WAYUP_HASH), "preview"))).toBe(false);
     expect(wayupOrderAddressMatches(scriptAddressFromHash(ScriptHash.fromHex("33".repeat(28)), "mainnet"))).toBe(false);
-    expect(WAYUP_MAX_ORDERS).toBe(1);
+    expect(WAYUP_MAX_ORDERS).toBe(10);
   });
 
   it("authenticates retained raw mainnet datum witnesses and recognizes the stake owner", () => {
@@ -61,9 +61,10 @@ describe("byte-proven Wayup normal settlement and owner recovery", () => {
       c(0, [[], hexToBytes(owner)]), c(0, [Array.from({ length: 33 }, () => c(0, [plutusAddress(seller), 1n])), hexToBytes(owner)]),
       ...[0n, -1n, 0x10000000000000000n].map(amount => c(0, [[c(0, [plutusAddress(seller), amount])], hexToBytes(owner)])),
       c(0, [[c(1, [plutusAddress(seller), 1n])], hexToBytes(owner)]),
-      c(0, [[c(0, [c(0, [c(0, [hexToBytes(payment)]), c(0, [c(1, [0n, 0n, 0n])])]), 1n])], hexToBytes(owner)]),
     ];
     expect(parseWayupDatum(good)).not.toBeNull();
+    const pointer = c(0, [[c(0, [c(0, [c(0, [hexToBytes(payment)]), c(0, [c(1, [0n, 0n, 0n])])]), 1n])], hexToBytes(owner)]);
+    expect(parseWayupDatum(pointer)?.payouts[0]?.address).toBe(Address.toBech32(new Address.Address({networkId:1,paymentCredential:KeyHash.fromHex(payment),pointer:{slot:0,txIndex:0,certIndex:0}})));
     for (const value of malformed) expect(parseWayupDatum(value)).toBeNull();
     expect(parseWayupDatum(good, "preview")).toBeNull();
     expect(decodeWayupDatum("ff")).toBeNull();

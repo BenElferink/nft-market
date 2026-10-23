@@ -1,5 +1,8 @@
+import { jpgCancelSourceIdentity } from "./jpg-owner-cancel-review";
+import { rawPeerIdentity } from "./tokenriot-raw-peer-review";
 import type { Validation } from "@aggro/api";
 import { publicAPI } from "./public-api";
+import { cnftExchangeCounterIdentity } from "./cnft-exchange-review";
 import { pendingTransaction, rememberPending, forgetPending, pendingConfirmed, definitiveRejection, pendingMessage, type RecoveryLookup } from "./pending-transaction";
 import { CHAIN_LABEL, CONNECTOR_FOR_CHAIN, resolveChain, type TxIntent } from "@aggro/types";
 import {
@@ -77,7 +80,7 @@ function assertConfirmation(intent: TxIntent, builtHash: string, result: Validat
     if (intent.kind !== "offer") checkAmount("nftDepositLovelace", amounts.nftDeposit);
   }
   if (BigInt(result.confirmation.escrowContributionLovelace ?? "0") !== escrowContribution(intent)) throw new Error("Validated order funding changed. Refresh and confirm again.");
-  if (["list", "unlist", "update-price"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
+  if (["list", "unlist", "update-price", "migrate"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
   if (["cancel-offer", "reject-offer"].includes(intent.kind)) check("bidLovelace", "Returned to you", "Returned to offeror");
 }
 
@@ -88,10 +91,13 @@ export function sameIntentAction(a: TxIntent | undefined, b: TxIntent | null | u
     const spec = intent.build;
     if (!spec) return intent.description;
     const order = (row: { utxo: { txHash: string; index: number }; venue: string; marketProfile?: string }) => [row.venue, row.marketProfile, row.utxo.txHash, row.utxo.index];
-    if (spec.action === "buy" || spec.action === "unlist") return [spec.action, spec.listings.map(order)];
-    if (spec.action === "migrate") return [spec.action, order(spec.listing)];
-    if (spec.action === "cancel-offer") return [spec.action, order(spec.offer)];
-    if (spec.action === "accept-offer" || spec.action === "reject-offer") return [spec.action, order(spec.offer), spec.listing ? order(spec.listing) : null, spec.action === "accept-offer" ? spec.assetUnit : undefined];
+    if (spec.action === "buy") return [spec.action, spec.listings.map(order), spec.selectedPaymentUnit ?? "", spec.selectedPayments ?? [], spec.selectedReceives ?? null];
+    if (spec.action === "unlist") return [spec.action,spec.listings.map(order),spec.cnftAction];
+    if (spec.action === "migrate") return [spec.action, order(spec.listing),spec.items?.map(item=>[item.unit,item.quantity??"1",item.priceLovelace,item.sourceUtxo])];
+    if (spec.action === "redeem-activity") return [spec.action,spec.escrows.map(order),cnftExchangeCounterIdentity(spec.exchangeCounter)];
+    if (spec.action === "settle-auction") return [spec.action,order(spec.auction),spec.auctionAction,spec.bids?.map(order)??[]];
+    if (spec.action === "cancel-offer") return [spec.action, order(spec.offer),spec.offers?.map(order),spec.cnftAction,jpgCancelSourceIdentity(spec.jpgCancelSource)];
+    if (spec.action === "accept-offer" || spec.action === "reject-offer") return [spec.action, order(spec.offer), spec.listing ? order(spec.listing) : null, spec.action === "accept-offer" ? [spec.assetUnit,spec.selectedPayments??[],spec.selectedReceives??null,rawPeerIdentity(spec.sourceOrder)] : undefined];
     return spec;
   };
   return JSON.stringify([a.kind,a.chain,a.venue,identity(a)]) === JSON.stringify([b.kind,b.chain,b.venue,identity(b)]);

@@ -1,4 +1,6 @@
+import { resolveComposableValueBasket, checkComposableValueListing, type ComposableValueBasket } from "./composable-value-basket.ts";
 import { parseJpgValueAsk, jpgValueSourceFromUtxo, jpgValueAskDatum } from "./jpg-value-ask.ts";
+import { parseJpgGeneralValue } from "./jpg-general-value.ts";
 import { Address, Assets, Bytes, Data, DatumHash, PlutusV1, PlutusV2, PlutusV3, ScriptHash, TransactionHash, TransactionInput, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type MarketAction, type MarketProfile } from "@aggro/types";
 import type { ChainClient } from "./evolution.ts";
@@ -12,12 +14,14 @@ import { classifyWayupOrder, parseWayupDatum, wayupOrderAddressMatches, type Way
 import { TOKENRIOT_CONFIG_HASH, TOKENRIOT_CONFIG_UNIT, authenticateTokenRiotConfig, authenticateTokenRiotOrder, tokenRiotPayToAddress, type TokenRiotAuthenticatedConfig, type TokenRiotAuthenticatedOrder, type TokenRiotInput } from "./tokenriot-market.ts";
 import { rawInlineDatum } from "./public-provider.ts";
 import { parseForeignRecovery, type ForeignRecovery } from "./foreign-recovery.ts";
+import { legacyNamedOrder } from "./legacy-named-value.ts";
+import { marketOrderManifestKey } from "./market-order-manifest.ts";
 import { legacyMarketAskPrice, legacyMarketProfileForAddress, parseLegacyMarketDatum, parseLegacyJpgOrder, planLegacyBuy, type LegacyMarketDatum } from "./legacy-market.ts";
 
 export type ListingFields = { sellerVkh: string; policyId: string; assetName: string; price: bigint; sellerAddress?: string; stakeHex?: string | null; maxRoyaltyBps?: bigint };
 export type VenueScript = PlutusV1.PlutusV1 | PlutusV2.PlutusV2 | PlutusV3.PlutusV3;
 export type VenueScriptCache = Map<string, VenueScript>;
-export type ResolvedVenueOrder = { profile: MarketProfile; script: VenueScript; data: Data.Data; datumWitness?: AuthenticatedDatum; recovery?: ForeignRecovery; jpgDatum?: JpgDatum; jpg?: JpgOrder; jabAsk?: JabInstantBuyDatum; jabOffer?: JabOfferDatum; wayupDatum?: WayupDatum; wayup?: WayupOrder; tokenRiot?: TokenRiotAuthenticatedOrder; tokenRiotConfiguration?: { utxo: UTxO.UTxO; authenticated: TokenRiotAuthenticatedConfig }; legacy?: LegacyMarketDatum; legacyAsk?: { unit: string; price: bigint } };
+export type ResolvedVenueOrder = { valueBasket?: ComposableValueBasket; profile: MarketProfile; script: VenueScript; data: Data.Data; datumWitness?: AuthenticatedDatum; recovery?: ForeignRecovery; jpgDatum?: JpgDatum; jpg?: JpgOrder; jabAsk?: JabInstantBuyDatum; jabOffer?: JabOfferDatum; wayupDatum?: WayupDatum; wayup?: WayupOrder; tokenRiot?: TokenRiotAuthenticatedOrder; tokenRiotConfiguration?: { utxo: UTxO.UTxO; authenticated: TokenRiotAuthenticatedConfig }; legacy?: LegacyMarketDatum; legacyAsk?: { unit: string; price: bigint } };
 
 function fail(message: string): never { throw new Error(message); }
 
@@ -36,6 +40,7 @@ export function listingFieldsFrom(utxo: UTxO.UTxO, listing: Listing, resolved?: 
     return withListingAsset({ ...ask }, listing);
   }
   if (!resolved) fail("A foreign listing requires an authenticated script-specific spending profile.");
+  if(resolved.valueBasket){checkComposableValueListing(listing,resolved.valueBasket);const o=resolved.valueBasket.order;return withListingAsset({sellerVkh:o.manifest.makerAuthority,sellerAddress:o.manifest.refundAddress,policyId:listing.asset.policyId,assetName:listing.asset.assetName,price:o.price},listing);}
   if (resolved.legacyAsk && resolved.legacy) {
     const { unit, price } = resolved.legacyAsk;
     return withListingAsset({ sellerVkh: resolved.legacy.owner, policyId: unit.slice(0, 56), assetName: unit.slice(56), price }, listing);
@@ -123,7 +128,7 @@ export async function resolveTokenRiotConfiguration(client: ChainClient, network
 }
 
 /** Match actual address/hash/language before consulting catalog capabilities. Request fields cannot select an ABI. */
-export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, expected: { venue: string; marketProfile?: string; marketAddress?: string; marketOwnerKey?: string; recoveryOnly?: boolean }, network: NetworkId, action: MarketAction, cache: VenueScriptCache): Promise<ResolvedVenueOrder> {
+export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, expected: { venue: string; marketProfile?: string; marketAddress?: string; marketOwnerKey?: string; marketOrder?: Listing["marketOrder"]; recoveryOnly?: boolean }, network: NetworkId, action: MarketAction, cache: VenueScriptCache): Promise<ResolvedVenueOrder> {
   if (expected.recoveryOnly && action !== "unlist" && action !== "cancelOffer") fail("This source permits full-value owner recovery only.");
   const script = await resolveVenueScript(client, utxo, cache, network), hash = paymentScriptHash(utxo);
   const profile = marketProfileByHash(hash, script._tag, network);
@@ -138,7 +143,8 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
     data = datumWitness.data;
   } else fail("Marketplace output has no spending datum.");
   const result: ResolvedVenueOrder = { profile, script, data, datumWitness };
-  if (expected.recoveryOnly) {
+  if(!expected.recoveryOnly && expected.marketOrder && (profile.id==="jpg-v3-ask"||profile.id==="wayup-ask") && (action==="buy"||action==="unlist")){result.valueBasket=resolveComposableValueBasket(utxo,datumWitness,profile.id);if(result.valueBasket.kind==="wayup")result.wayupDatum=result.valueBasket.order.wayup;return result;}
+  if (expected.recoveryOnly && !legacyMarketProfileForAddress(Address.toBech32(utxo.address), network)) {
     const recovery = parseForeignRecovery(data, profile.id, network);
     if (!recovery || expected.marketOwnerKey !== undefined && expected.marketOwnerKey !== recovery.owner) fail("The source has no authenticated owner recovery branch.");
     result.recovery = recovery;
@@ -164,10 +170,19 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
       const assets = Assets.getUnits(utxo.assets).filter(unit => unit !== "lovelace").map(unit => ({ unit, quantity: Assets.getByUnit(utxo.assets, unit).toString() }));
       const price = action === "buy" ? planLegacyBuy({ datum, inputLovelace: Assets.lovelaceOf(utxo.assets), inputAssets: assets }).price : legacyMarketAskPrice(data, legacyProfile, assets);
       if ((action !== "unlist" && action !== "buy") || price === null) fail("This legacy action requires its reviewed single-NFT ADA ask form.");
-      result.legacyAsk = { unit: assets[0]!.unit, price };
+      result.legacyAsk = { unit: datum.sale ? datum.sale.policyId+datum.sale.assetName : assets[0]!.unit, price };
+      if (datum.sale && assets.length>1) {
+       const {manifest,recoveryOnly}=legacyNamedOrder(utxo,datumWitness.cbor,datum);
+       if(!!expected.recoveryOnly!==recoveryOnly)fail("Legacy named recovery mode differs from its authenticated source.");
+       if (!expected.marketOrder || marketOrderManifestKey(expected.marketOrder)!==marketOrderManifestKey(manifest)) fail("Legacy named NFT complete source review differs.");
+      }
     }
   } else if (profile.abi === "jpg-v2-swap" || profile.abi === "jpg-v3-ask") {
     let datum = parseJpgDatum(data, profile.abi, network);
+    if (!datum && action === "unlist" && profile.id === "jpg-v2-swap" && expected.marketOrder) {
+      const order = parseJpgGeneralValue(jpgValueSourceFromUtxo(utxo, datumWitness));
+      datum = { abi: "jpg-v2-swap", owner: order.manifest.makerAuthority, payouts: order.manifest.obligations.map(row => ({ address: row.address, lovelace: BigInt(row.exact.lovelace), tokens: new Map((row.exact.assets ?? []).map(a => [a.unit, BigInt(a.quantity)])), wildcards: new Map((row.wildcards ?? []).map(w => [w.policyId, BigInt(w.quantity)])) })) };
+    }
     if (!datum && action === "unlist" && profile.id === "jpg-v2-swap") {
       datum = jpgValueAskDatum(parseJpgValueAsk(jpgValueSourceFromUtxo(utxo,datumWitness)));
     }
@@ -209,6 +224,7 @@ export async function resolveVenueOrder(client: ChainClient, utxo: UTxO.UTxO, ex
 }
 
 export function venueOrderOwner(resolved: ResolvedVenueOrder): { key: string; address?: string } {
+  if(resolved.valueBasket)return {key:resolved.valueBasket.order.manifest.makerAuthority,address:resolved.valueBasket.order.manifest.refundAddress};
   if (resolved.recovery) return { key: resolved.recovery.owner, address: resolved.recovery.address };
   if (resolved.legacy) return { key: resolved.legacy.owner };
   if (resolved.tokenRiot) return { key: resolved.tokenRiot.datum.owner.payment, address: tokenRiotPayToAddress(resolved.tokenRiot.datum.owner) };

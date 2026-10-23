@@ -19,7 +19,7 @@ import (
 
 const WayupScriptHash = "a76f0fb801a29f591e9871576508d85b0b5f3c38774f65032f58fdad"
 const WayupFeeAddress = "addr1q90s3fj0tq89s9e4qu8pk8fvu2dwd9p2k3wvladpw37j9qeg79la6tvt3a2e44s73x0rr6hfpw0zp897mv0w32xxclgs3zy35v"
-const WayupMaxOrders = 1
+const WayupMaxOrders = 10
 
 type WayupDatum struct {
 	Owner   string

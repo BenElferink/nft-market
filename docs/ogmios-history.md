@@ -176,6 +176,16 @@ evidence without fabricating a historical signature. Flipr sale price is the
 authenticated nominal datum price, excluding payout rounding, minimum-ADA
 funding, returned escrow and arbitrary overpayment. Missing, ambiguous or
 self-directed NFT delivery cannot establish a sale.
+
+For Flipr sources with incidental native quantities, canonical recognition also
+requires every retained funding input and authenticated empty native mint or
+the exact source-bound fee receipt. It proves net acquisition of the datum NFT,
+returns every incidental unit to its maker, and adds the maker's price to its
+refund when the same unit is used for both. The refund cannot satisfy its own
+native-price obligation. Only the named traded unit becomes a sale member;
+source extras and receipt assets do not acquire volume. Missing funding/mint
+context remains unknown. Native consideration stays in raw `priceAssets` with
+zero ADA volume, and ADA asks retain the original nominal datum price.
 The legacy JPG Offers adapter uses its original hash
 datum and `C1[]`, preserves complete payout addresses/ExpectedValue maps, and
 distinguishes an ADA ask from an existing exact/collection offer. Repeated payout
@@ -365,3 +375,49 @@ proof-gate waits; process heap growth includes the fixture server. The complete
 discovery profiler separates SQL begin, fence, cursor, ledger, claim, successor
 and commit calls from stream and Go work. These are local workload measurements,
 not provider-account limits, production speedups, cost savings or completion ETAs.
+
+### JPG V2 complete-Value groups
+
+The configured two-source `C1[]`/`C0[]` groups require complete retained original
+source datums, canonical redeemer/input positions, every ordinary funding input
+and an authenticated empty native mint. Recipient prices and source ADA refunds
+add across the whole group before output matching; net buyer acquisition then
+subtracts retained wallet holdings and credits the independently proved native
+consideration. One order price and its actual raw offered members are persisted
+per source outref, with atomic rollback and replay deduplication. Repeated units
+across sources remain raw quantities, without per-NFT allocation of basket prices.
+
+Native wildcard names are attributed to an order only when recipient residuals
+uniquely establish the selected quantities. Shared recipient/policy wildcards
+across sources with multiple residual names remain unattributed. Missing funding,
+mint, source identity or actor context also produces no sale. Owner `C0[]` returns
+require the retained actual ledger fee and complete owner net return; cancellation
+never creates volume. No missing evidence is reconstructed from current outputs
+or live source state.
+
+For JPG Value-offer fills, complete authenticated source consumption, new native
+acquisition, full original recipient obligations and ADA conservation establish
+an accept activity independently of financial price attribution. When retained
+evidence cannot distinguish minimum-output funding from economic seller
+proceeds, the activity keeps the original source manifests and raw members,
+omits `amountLovelace`, and displays an unavailable price. It cannot create a
+sale or volume; a paired ask is suppressed rather than emitted as a cancellation.
+The legacy source-bound 2 ADA marker qualifies only under its strict original
+recognizer and the current net proof; it never credits recipient-output padding
+as a fee or price. Missing source, funding, mint or delivery proof does not qualify
+for this accept activity.
+
+Strict singleton JPG V2 ADA asks and wallet-held exact/collection offers use the
+same complete retained-Value proofs as the general forms. They retain canonical
+profile/outref order identity and raw members before event projection; older
+gross-payout recognition cannot be decorated with those identities afterward.
+Native/mixed singleton asks also attach their source-derived member only after
+their exact consideration, source refund and net-delivery proof succeeds.
+
+ADA-only offer payouts may alias the taker payment authority at their original
+full addresses. Financial proof adds all such obligations to residual proceeds
+and any paired source ADA. Native requested recipients and the maker remain
+excluded takers. An exact full-Value paired source refund takes precedence over
+unrestricted larger seller/change outputs; without an exact refund, only one
+unambiguous normalized refund can qualify. These role checks never credit
+native-output minimum padding as an economic payment.

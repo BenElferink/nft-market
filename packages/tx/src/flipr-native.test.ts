@@ -39,7 +39,7 @@ describe("Flipr v2 exact native payment helper", () => {
     });
     it("rejects wrong source identity, malformed raw terms, owner self-purchase and non-NFT sources", () => {
         const { input, data } = fixture();
-        for (const changed of [{ ...input, datumHash: "00".repeat(32) }, { ...input, sourceAddress: buyer }, { ...input, inputAssets: [{ unit, quantity: "2" }] }, { ...input, inputAssets: [{ unit, quantity: "1" }, { unit: policy, quantity: "1" }] }, { ...input, buyerAddress: addressFromPaymentStake("11".repeat(28), null, "mainnet") }])
+        for (const changed of [{ ...input, datumHash: "00".repeat(32) }, { ...input, sourceAddress: buyer }, { ...input, inputAssets: [{ unit, quantity: "2" }] }, { ...input, inputAssets: [{ unit, quantity: "1" }, { unit: policy, quantity: "0" }] }, { ...input, buyerAddress: addressFromPaymentStake("11".repeat(28), null, "mainnet") }])
             expect(() => planFliprNativePurchase(changed)).toThrow();
         for (const [index, value] of [[1, 0n], [5, 981n], [9, 21n], [6, new Uint8Array()], [7, hexToBytes("ff".repeat(33))]] as const) {
             const fields = [...data.fields];

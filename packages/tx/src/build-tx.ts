@@ -1,4 +1,16 @@
+import { isJpgOwnerCancelBatchBuild, buildJpgOwnerCancelBatchOperation } from "./jpg-owner-cancel-batch.ts";
+import { isJpgGeneralBatchBuild } from "./jpg-general-batch.ts";
+import { buildJpgGeneralBatchOperation } from "./jpg-general-batch-browser-flow.ts";
+import { isTokenRiotCompleteBuild, buildTokenRiotCompleteOperation } from "./tokenriot-complete-browser-flow.ts";
+import {isCnftEscrowBatch,buildCnftEscrowBatch} from "./cnft-escrow-batch.ts";
+import { checkComposableValueWallet, planComposableValueBasket, composableValueRedeemer, prepareComposedValueFinal, assertComposedValueFinal } from "./composable-value-basket.ts";
+import { isLegacyJpgValueBuild, buildLegacyJpgValueOperation } from "./legacy-jpg-value-browser-flow.ts";
+import { isJpgValueOfferBuild, buildJpgValueOfferOperation } from "./jpg-value-offer-browser-flow.ts";
+import { assertMarketOrderManifest, canonicalMarketOrderId, marketOrderManifestKey, marketOrderSource } from "./market-order-manifest.ts";
+import { isVenueValueBuild, buildVenueValueOperation } from "./venue-value-browser-flow.ts";
 import { isJpgValueAskBuild, buildJpgValueAskOperation } from "./jpg-value-ask-browser-flow.ts";
+import { isJpgGeneralBuild, buildJpgGeneralOperation } from "./jpg-general-browser-flow.ts";
+import { isJpgV3BasketBuild, buildJpgV3BasketOperation } from "./jpg-v3-basket-browser-flow.ts";
 import {
   Address,
   Assets,
@@ -29,7 +41,7 @@ import type {
   Venue,
 } from "@aggro/types";
 import { SERVICE_ADDRESS, TX_SERVICE_FEE, NFT_OUTPUT_LOVELACE, VENUE_LABEL, BULK_TX_ASSET_CAP, venueCan, marketComposition, sourceOfferCompatibility } from "@aggro/types";
-import { aggroServiceFee, feeQuoteServiceFee, type FeeQuote, royaltyAmount, sellerProceeds } from "./fees.ts";
+import { aggroServiceFee, feeOperationAssetCount, feeQuoteServiceFee, type FeeQuote, royaltyAmount, sellerProceeds } from "./fees.ts";
 import { type ChainClient } from "./evolution.ts";
 import { bytesToHex, splitUnit } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
@@ -79,6 +91,8 @@ import { assertLegacyFeeReceipt, legacyFeeReceipt, type LegacyFeeReceipt } from 
 import { legacyFeePolicy } from "./legacy-fee-policy.ts";
 import { approvedFeeAuthorizationKeys } from "./approved-release.ts";
 import { isTokenRiotBuild, buildTokenRiotOperation } from "./tokenriot-browser-flow.ts";
+import { buildCnftExchangeOperation, isCnftExchangeBuild } from "./cnft-exchange-browser.ts";
+import { buildCnftAuctionOperation, isCnftAuctionBuild } from "./cnft-auction-browser.ts";
 import { isFliprNativeBuild, buildFliprNativeOperation } from "./flipr-native-browser-flow.ts";
 import { normalizeJpgPairProceeds } from "./jpg-pair-minimum.ts";
 import { assertFinalCnftOperation, buildCnftOperation, isCnftBuild, type CnftOperation } from "./cnft-browser-flow.ts";
@@ -275,6 +289,7 @@ function requireVenueWalletOwner(wallet: BuildWallet, resolved: ResolvedVenueOrd
 }
 
 function foreignRedeemer(resolved: ResolvedVenueOrder, action: "buy" | "cancel", offset = 0, buyerAddress?: string): Data.Data {
+  if(resolved.valueBasket)return composableValueRedeemer(action,offset);
   if (resolved.recovery) { if (action !== "cancel") fail("This source permits owner recovery only."); return resolved.recovery.redeemer; }
   if (resolved.legacy) return legacyMarketRedeemer(resolved.legacy.profile, action);
   const jpg = resolved.jpgDatum ?? resolved.jpg;
@@ -861,8 +876,10 @@ function assertTradeTargets(spec: TxBuildSpec, network: NetworkId): void {
   switch (spec.action) {
     case "list": targets = spec.items.map(item => item.unit.slice(0, 56)); break;
     case "buy": targets = spec.listings.map(listing => listing.asset.policyId); break;
-    case "migrate": case "update-price": targets = [spec.listing.asset.policyId]; break;
+    case "migrate": targets = [spec.listing.asset.policyId,...(spec.items??[]).map(i=>i.unit.slice(0,56))]; break;
+    case "update-price": targets = [spec.listing.asset.policyId]; break;
     case "offer": targets = [spec.target.policyId]; break;
+    case "settle-auction": targets = [spec.auction.asset.policyId]; break;
     case "accept-offer": targets = [spec.offer.policyId, ...(spec.assetUnit ? [spec.assetUnit.slice(0, 56)] : [])]; break;
   }
   if (targets.some(policy => receiptPolicies.has(policy))) fail("Fee authorization receipts are protocol assets and cannot be listed, purchased or used as NFT offer targets.");
@@ -940,7 +957,8 @@ async function buildBuy(
   intent?: TxIntent,
 ): Promise<BuiltTx> {
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Buy needs 1–${BULK_TX_ASSET_CAP} listings.`);
-  if (new Set(listings.map((listing) => `${listing.asset.policyId}${listing.asset.assetName}`)).size !== listings.length) fail("Each purchased unit must be unique. Split purchases of the same unit into separate transactions.");
+  if (new Set(listings.map(listing => `${listing.utxo.txHash}#${listing.utxo.index}`)).size !== listings.length) fail("Each purchased source outref must be unique.");
+  if(!listings.some(l=>l.marketOrder&&(l.marketProfile==="jpg-v3-ask"||l.marketProfile==="wayup-ask"))&&new Set(listings.map(l=>l.asset.unit)).size!==listings.length)fail("Each purchased unit must be unique outside complete basket composition.");
   const exact: Array<{ datum: Data.Data; lovelace: bigint }> = [];
   const foreignExact: Array<{ index: number; output: ForeignOutput }> = [];
   const scriptCache: VenueScriptCache = new Map();
@@ -961,10 +979,12 @@ async function buildBuy(
       wallet.operationTokenRiot = { address: Address.toBech32(utxo.address), network: scripts.network, cache: scriptCache, order: resolved.tokenRiot, configuration: resolved.tokenRiotConfiguration };
       available = available.filter(input => input.datumOption?._tag !== "InlineDatum");
     }
+    if(resolved?.valueBasket)checkComposableValueWallet(resolved.valueBasket,wallet);
     entries.push({ listing, utxo, resolved, fields: listingFieldsFrom(utxo, listing, resolved) });
   }
   const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "buy");
   if (!composition.compatible) fail(composition.reason);
+  const composed=entries.some(e=>e.resolved?.valueBasket)?await prepareComposedValueFinal(client,wallet,"buy",listings.length):undefined,review=JSON.stringify(intent);
   const protocol = entries.some(entry => entry.resolved) ? await client.getProtocolParameters() : undefined;
   let outputIndex = 0, venueFeePaid = 0n, nftDeposit = 0n;
   let builder = client.newTx();
@@ -977,6 +997,7 @@ async function buildBuy(
   let royaltyPaid = 0n;
   builder = builder.addSigner({ keyHash: KeyHash.fromHex(buyerVkh) });
   for (const { listing, utxo, resolved, fields } of entries) {
+    if(composed)composed.sources.push({source:utxo,witness:resolved?.datumWitness,owner:fields.sellerVkh,profile:resolved?.profile.id??"aggro",basket:resolved?.valueBasket,offset:outputIndex});
     if (resolved?.wayup && [wallet.changeAddress, ...(wallet.addresses ?? [])].some(address => wayupCancellationAuthority(resolved.wayup!, address) || sameWallet(address, resolved.wayup!.sellerAddress))) fail("This wallet cannot buy its own Wayup listing.");
     const quantity = quantityOf(listing);
     if (fields.assetName !== listing.asset.assetName || fields.policyId !== listing.asset.policyId) {
@@ -988,6 +1009,7 @@ async function buildBuy(
     if (onChainQty !== quantity) fail("The listing quantity does not match the UTxO.");
     if (listing.venue === "aggro") {
       const registry = await loadRegistry(client, scripts, fields.policyId);
+      if(composed&&!composed.registryRefs.includes(utxoId(registry.utxo)))composed.registryRefs.push(utxoId(registry.utxo));
       if (registry.bps > (fields.maxRoyaltyBps ?? 0n)) fail("Royalty exceeds the seller-authorized ceiling.");
       const sellerGets = sellerProceeds(fields.price, registry.bps);
       const deposit = Assets.lovelaceOf(utxo.assets);
@@ -1044,7 +1066,7 @@ async function buildBuy(
       nftDeposit += NFT_OUTPUT_LOVELACE;
     } else {
       if (!resolved || !protocol) fail("Missing authenticated marketplace settlement.");
-      const settlement = resolved.legacy ? planForeignLegacyBuy(resolved, utxo, protocol, buyerBech, wallet.operationLegacySettlement!.receipt!) : resolved.jpg ? planForeignJpgBuy(resolved, utxo, protocol, buyerBech) : resolved.wayup ? planForeignWayupBuy(resolved, utxo, protocol, buyerBech) : resolved.tokenRiot ? planForeignTokenRiotBuy(resolved, utxo, protocol, buyerBech, wallet.operationValidity!) : planForeignJabBuy(resolved, utxo, protocol, buyerBech);
+      const settlement = resolved.valueBasket ? planComposableValueBasket(resolved.valueBasket,listing,buyerBech,protocol,"buy") : resolved.legacy ? planForeignLegacyBuy(resolved, utxo, protocol, buyerBech, wallet.operationLegacySettlement!.receipt!) : resolved.jpg ? planForeignJpgBuy(resolved, utxo, protocol, buyerBech) : resolved.wayup ? planForeignWayupBuy(resolved, utxo, protocol, buyerBech) : resolved.tokenRiot ? planForeignTokenRiotBuy(resolved, utxo, protocol, buyerBech, wallet.operationValidity!) : planForeignJabBuy(resolved, utxo, protocol, buyerBech);
       assertPreparedForeignTerms(listing, settlement);
       recordVenueDatum(wallet, resolved);
       builder = builder.attachScript({ script: resolved.script }).collectFrom({ inputs: [utxo], redeemer: foreignRedeemer(resolved, "buy", outputIndex, buyerBech), label: `buy ${listing.name}` });
@@ -1069,7 +1091,8 @@ async function buildBuy(
   const fee = builderFee(wallet, listings.length);
   builder = payService(builder, fee, scripts.network, !!wallet.operationLegacySettlement?.receipt);
   wallet.operationOutputCount = outputIndex + (fee > 0n ? 1 : 0);
-  return finishTransaction(client, builder, wallet, available.filter((utxo) => !listings.some((listing) => utxoHasUnit(utxo, listing.asset.unit))), (tx) => {
+  if(composed){composed.prefixOutputs=wallet.operationOutputCount;composed.signers=[...new Set([buyerVkh,...(wallet.feeQuote?.feeAuthorizationKeyHash?[wallet.feeQuote.feeAuthorizationKeyHash]:[]),...(wallet.feeQuote?.holderEvidence??[]).map(e=>e.holderPaymentKey)])];}
+  const built=await finishTransaction(client, builder, wallet, composed?available.filter(u=>legacyOrdinaryWalletInput(u,wallet)):available.filter((utxo) => !listings.some((listing) => utxoHasUnit(utxo, listing.asset.unit))), (tx) => {
     assertExactOutputs(tx, exact);
     assertForeignOutputs(tx, foreignExact);
     if (wallet.operationLegacySettlement?.receipt) {
@@ -1086,6 +1109,8 @@ async function buildBuy(
       }
     }
   });
+  if(composed){if(review!==JSON.stringify(intent))fail("Composed basket review changed.");await assertComposedValueFinal(client,decodeDatumTransaction(built.cbor),wallet,composed);}
+  return built;
 }
 
 async function buildUnlist(
@@ -1094,6 +1119,7 @@ async function buildUnlist(
   listings: Listing[],
   wallet: BuildWallet,
   available: UTxO.UTxO[],
+  intent?:TxIntent,
 ): Promise<BuiltTx> {
   if (!listings.length || listings.length > BULK_TX_ASSET_CAP) fail(`Unlist needs 1–${BULK_TX_ASSET_CAP} listings.`);
   if (new Set(listings.map(listing => `${listing.utxo.txHash}#${listing.utxo.index}`)).size !== listings.length) fail("Each cancelled marketplace output must be unique.");
@@ -1118,14 +1144,16 @@ async function buildUnlist(
   const composition = marketComposition(entries.map(({ listing, resolved }) => ({ venue: listing.venue, marketProfile: resolved?.profile.id })), "unlist");
   if (!composition.compatible) fail(composition.reason);
   if (wallet.operationLegacy && entries.length !== 1) fail("Each legacy recovery requires a separate transaction.");
+  const composed=entries.some(e=>e.resolved?.valueBasket)?await prepareComposedValueFinal(client,wallet,"unlist",listings.length):undefined,review=JSON.stringify(intent);
   let builder = client.newTx();
   const expected: Array<{ index: number; output: ForeignOutput }> = [];
   const protocol = entries.some(entry => entry.resolved) ? await client.getProtocolParameters() : undefined;
   for (const { listing, utxo, resolved, owner } of entries) {
+    if(composed)composed.sources.push({source:utxo,witness:resolved?.datumWitness,owner,profile:resolved?.profile.id??"aggro",basket:resolved?.valueBasket,offset:expected.length});
     builder = builder.attachScript({ script: resolved?.script ?? scripts.ask }).collectFrom({ inputs: [utxo], redeemer: resolved ? foreignRedeemer(resolved, "cancel") : askRedeemer.cancel(), label: `unlist ${listing.name}` }).addSigner({ keyHash: KeyHash.fromHex(owner) });
     const ownerWalletAddress = resolved?.tokenRiot ? [wallet.changeAddress, ...(wallet.addresses ?? [])].find(address => paymentKeyHashHex(address) === owner) : undefined;
     const refundAddress = resolved?.recovery?.address ?? (resolved?.legacy ? wallet.operationLegacy!.refundAddress : wallet.changeAddress);
-    const output = resolved?.tokenRiot && protocol && ownerWalletAddress ? planForeignTokenRiotRemove(resolved, utxo, protocol, ownerWalletAddress, wallet.operationValidity!) : protocol ? normalizeForeignOutput({ address: refundAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: refundAddress, assets: utxo.assets, label: "Returned to you" };
+    const output = resolved?.valueBasket&&protocol ? planComposableValueBasket(resolved.valueBasket,listing,wallet.changeAddress,protocol,"unlist").outputs[0]! : resolved?.tokenRiot && protocol && ownerWalletAddress ? planForeignTokenRiotRemove(resolved, utxo, protocol, ownerWalletAddress, wallet.operationValidity!) : protocol ? normalizeForeignOutput({ address: refundAddress, assets: utxo.assets, label: "Returned to you" }, protocol) : { address: refundAddress, assets: utxo.assets, label: "Returned to you" };
     if (!resolved && protocol) {
       const refund = Assets.lovelaceOf(output.assets), source = Assets.lovelaceOf(utxo.assets);
       assertPreparedForeignTerms(listing, { outputs: [], price: BigInt(listing.priceLovelace), seller: 0n, royalty: 0n, venueFee: 0n, deposit: refund, nftDeposit: 0n, terms: { payouts: [{ address: refundAddress, lovelace: refund.toString(), label: "Returned to you" }, { address: "", lovelace: listing.priceLovelace, label: "Ask" }], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "0", depositLovelace: refund.toString(), escrowLovelace: source.toString(), nftDepositLovelace: "0" } });
@@ -1137,7 +1165,10 @@ async function buildUnlist(
   const fee = listings.some(listing => listing.venue === "aggro") ? builderFee(wallet, listings.length) : 0n;
   builder = payService(builder, fee, scripts.network);
   wallet.operationOutputCount = entries.length + (fee > 0n ? 1 : 0);
-  return finishTransaction(client, builder, wallet, available, tx => assertForeignOutputs(tx, expected));
+  if(composed){composed.prefixOutputs=wallet.operationOutputCount;composed.signers=[...new Set([...entries.map(e=>e.owner),...(wallet.feeQuote?[paymentKeyHashHex(wallet.changeAddress)]:[]),...(wallet.feeQuote?.feeAuthorizationKeyHash?[wallet.feeQuote.feeAuthorizationKeyHash]:[]),...(wallet.feeQuote?.holderEvidence??[]).map(e=>e.holderPaymentKey)])];}
+  const built=await finishTransaction(client, builder, wallet, composed?available.filter(u=>legacyOrdinaryWalletInput(u,wallet)):available, tx => assertForeignOutputs(tx, expected));
+  if(composed){if(review!==JSON.stringify(intent))fail("Composed basket review changed.");await assertComposedValueFinal(client,decodeDatumTransaction(built.cbor),wallet,composed);}
+  return built;
 }
 
 async function buildUpdatePrice(
@@ -1476,6 +1507,49 @@ function findExactNft(utxos: readonly UTxO.UTxO[], unit: string): UTxO.UTxO {
   return hit;
 }
 
+async function buildBundleMigration(
+  client: QueryClient, scripts: AggroScripts, spec: Extract<TxBuildSpec,{action:"migrate"}>, wallet: BuildWallet, available: UTxO.UTxO[],
+): Promise<BuiltTx> {
+  const items=spec.items, listing=spec.listing;
+  if (!items?.length || items.length>10 || !spec.migrationOrder || listing.venue==="aggro") fail("Review one to ten explicit Aggro NFT targets and their complete source allocation.");
+  const source=await fetchUtxo(client,listing.utxo), resolved=await resolveVenueOrder(client,source,{...listing,recoveryOnly:true},scripts.network,"unlist",new Map());
+  if (!resolved.profile.actions.migrate || resolved.profile.migration!=="atomic" || resolved.script._tag==="PlutusV1") fail("This source requires confirmed recovery before a separate Aggro listing.");
+  const owner=requireVenueWalletOwner(wallet,resolved), active=paymentKeyHashHex(wallet.changeAddress), protocol=await client.getProtocolParameters();
+  const seen=new Set<string>(), outputs:ForeignOutput[]=[], selected:Array<{unit:string;quantity:string}>=[], allocations:NonNullable<NonNullable<typeof spec.migrationOrder>["sourceAllocations"]>=[];
+  for (const item of items) {
+    if (!/^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$/.test(item.unit) || seen.has(item.unit) || item.quantity!=="1" || Assets.getByUnit(source.assets,item.unit)!==1n || item.sourceUtxo && `${item.sourceUtxo.txHash}#${item.sourceUtxo.index}`!==utxoId(source) || /^(000643b0|0014df10|001bc280)/.test(item.unit.slice(56)) || !/^[1-9][0-9]{0,19}$/.test(item.priceLovelace) || BigInt(item.priceLovelace)>0xffffffffffffffffn || !/^[0-9]{1,4}$/.test(item.maxRoyaltyBps??"")) fail("Each migration target needs an eligible unique source NFT, its own price and a reviewed royalty ceiling.");
+    seen.add(item.unit);
+    const fresh=await client.getUtxoByUnit(item.unit);
+    if (utxoId(fresh)!==utxoId(source) || Address.toBech32(fresh.address)!==Address.toBech32(source.address) || Assets.getByUnit(fresh.assets,item.unit)!==1n) fail("Migration target is not a fresh unique live NFT source.");
+    const registry=await loadRegistry(client,scripts,item.unit.slice(0,56),true), price=BigInt(item.priceLovelace);
+    if (registry.bps!==BigInt(item.maxRoyaltyBps!)) fail("Migration royalty ceiling changed. Refresh the target review.");
+    const datum=askDatum({sellerVkh:active,policyId:item.unit.slice(0,56),assetName:item.unit.slice(56),price,stakeHex:stakeKeyHex(wallet.changeAddress),maxRoyaltyBps:registry.bps});
+    const out=normalizeForeignOutput({address:scripts.askAddress,assets:Assets.fromHexStrings(item.unit.slice(0,56),item.unit.slice(56),1n,NFT_OUTPUT_LOVELACE),datum,label:"New Aggro listing"},protocol);
+    await requireFillable(client,scripts,registry,price,wallet.changeAddress,Assets.lovelaceOf(out.assets),PayRole.Seller);
+    outputs.push(out);selected.push({unit:item.unit,quantity:"1"});allocations.push({role:"taker",address:scripts.askAddress,value:{lovelace:"0",assets:[{unit:item.unit,quantity:"1"}]}});
+  }
+  const remaining=Assets.getUnits(source.assets).filter(unit=>unit!=="lovelace"&&!seen.has(unit)).sort().map(unit=>({unit,quantity:Assets.getByUnit(source.assets,unit).toString()}));
+  let refundValue=Assets.fromLovelace(Assets.lovelaceOf(source.assets));for(const a of remaining) refundValue=Assets.merge(refundValue,Assets.fromHexStrings(a.unit.slice(0,56),a.unit.slice(56),BigInt(a.quantity),0n));
+  outputs.push(normalizeForeignOutput({address:wallet.changeAddress,assets:refundValue,label:"Returned to you"},protocol));
+  allocations.push({role:"maker",address:wallet.changeAddress,value:{lovelace:Assets.lovelaceOf(source.assets).toString(),assets:remaining}});
+  const original=marketOrderSource(source,resolved.datumWitness?.cbor), manifest:NonNullable<typeof spec.migrationOrder>={version:1,orderId:canonicalMarketOrderId(resolved.profile.id,listing.utxo),network:scripts.network,profile:resolved.profile.id,source:original,makerAuthority:owner,refundAddress:wallet.changeAddress,offered:selected.sort((a,b)=>a.unit.localeCompare(b.unit)),obligations:[],sourceAllocations:allocations};
+  assertMarketOrderManifest(manifest);
+  if(marketOrderManifestKey(manifest)!==marketOrderManifestKey(spec.migrationOrder))fail("Migration source allocation or selected targets changed after review.");
+  const terms=listing.marketTerms, total=outputs.reduce((sum,out)=>sum+Assets.lovelaceOf(out.assets),0n), planned=outputs.map(out=>({address:out.address,lovelace:Assets.lovelaceOf(out.assets).toString(),...(Assets.getUnits(out.assets).some(u=>u!=="lovelace")?{assets:Assets.getUnits(out.assets).filter(u=>u!=="lovelace").sort().map(unit=>({unit,quantity:Assets.getByUnit(out.assets,unit).toString()}))}:{}),label:out.label}));
+  if(!terms||terms.sellerLovelace!=="0"||terms.royaltyLovelace!=="0"||terms.venueFeeLovelace!=="0"||terms.nftDepositLovelace!=="0"||terms.escrowLovelace!==original.value.lovelace||terms.depositLovelace!==total.toString()||JSON.stringify(terms.payouts.map(p=>[p.address,p.lovelace,p.label,(p.assets??[]).map(a=>[a.unit,a.quantity])]))!==JSON.stringify(planned.map(p=>[p.address,p.lovelace,p.label,(p.assets??[]).map(a=>[a.unit,a.quantity])])))fail("Migration output funding or complete refund changed after preparation.");
+  recordVenueDatum(wallet,resolved);
+  let builder=client.newTx().attachScript({script:resolved.script}).collectFrom({inputs:[source],redeemer:foreignRedeemer(resolved,"cancel")}).addSigner({keyHash:KeyHash.fromHex(owner)});
+  if(active!==owner)builder=builder.addSigner({keyHash:KeyHash.fromHex(active)});
+  for(const out of outputs)builder=payForeignOutput(builder,out);
+  const fee=builderFee(wallet,items.length);builder=payService(builder,fee,scripts.network);wallet.operationOutputCount=outputs.length+(fee>0n?1:0);
+  const ordinary=available.filter(u=>legacyOrdinaryWalletInput(u,wallet));
+  const built=await finishTransaction(client,builder,wallet,ordinary,tx=>{assertForeignOutputs(tx,outputs.map((output,index)=>({index,output})));if(tx.body.mint)fail("Migration cannot mint assets.");});
+  const live=await fetchUtxo(client,listing.utxo);
+  if(JSON.stringify(marketOrderSource(live,resolved.datumWitness?.cbor))!==JSON.stringify(original))fail("Migration source changed before signing.");
+  for(const item of items){const live=await client.getUtxoByUnit(item.unit);if(utxoId(live)!==utxoId(source)||Assets.getByUnit(live.assets,item.unit)!==1n)fail("Migration target changed before signing.");}
+  return built;
+}
+
 async function buildMigrate(
   client: QueryClient,
   scripts: AggroScripts,
@@ -1596,8 +1670,8 @@ export async function buildUnsignedTx(opts: {
   assertTradeTargets(spec, opts.network);
   if (spec.action === "list" || spec.action === "offer") requireAggro(opts.intent.venue, spec.action === "list" ? "New listing" : "New offer");
   const feeQuote = (opts.intent as TxIntent & { feeQuote?: FeeQuote }).feeQuote;
-  const count = spec.action === "list" ? spec.items.length : spec.action === "buy" || spec.action === "unlist" ? spec.listings.length : 1;
-  const serviceRequired = spec.action === "unlist" ? spec.listings.some(listing => listing.venue === "aggro") : spec.action === "cancel-offer" || spec.action === "accept-offer" ? spec.offer.venue === "aggro" : true;
+  const count = feeOperationAssetCount(spec);
+  const serviceRequired = spec.action === "redeem-activity" || spec.action === "settle-auction" ? false : spec.action === "unlist" ? spec.listings.some(listing => listing.venue === "aggro") : spec.action === "cancel-offer" || spec.action === "accept-offer" ? spec.offer.venue === "aggro" : true;
   if (opts.intent.aggroService !== serviceRequired) fail("The confirmed service policy does not match this market operation.");
   if (feeQuote && !serviceRequired) fail("This existing foreign action does not use an Aggro service quote.");
   if (feeQuote) {
@@ -1608,7 +1682,18 @@ export async function buildUnsignedTx(opts: {
   const scripts = aggroScripts(opts.network);
   const available = await loadWalletUtxos(opts.client, opts.wallet);
   try {
+    if (isJpgOwnerCancelBatchBuild(spec)) return await buildJpgOwnerCancelBatchOperation({ ...opts, available, finish: finishTransaction });
+    if (isCnftExchangeBuild(spec)) return await buildCnftExchangeOperation({ ...opts, available, finish: finishTransaction });
+    if(isCnftEscrowBatch(spec))return await buildCnftEscrowBatch({...opts,available,finish:finishTransaction});
+    if (isCnftAuctionBuild(spec)) return await buildCnftAuctionOperation({ ...opts, available, finish: finishTransaction });
+    if (isJpgGeneralBatchBuild(spec)) return await buildJpgGeneralBatchOperation({ ...opts, available, finish: finishTransaction });
+    if (isJpgValueOfferBuild(spec)) return await buildJpgValueOfferOperation({ ...opts, available, finish: finishTransaction });
+    if (isLegacyJpgValueBuild(spec)) return await buildLegacyJpgValueOperation({ ...opts, available, finish: finishTransaction });
+    if (isVenueValueBuild(spec)) return await buildVenueValueOperation({ ...opts, available, finish: finishTransaction });
+    if (isTokenRiotCompleteBuild(spec)) return await buildTokenRiotCompleteOperation({ client: opts.client, network: opts.network, wallet: opts.wallet, available, intent: opts.intent, finish: finishTransaction });
     if (isTokenRiotBuild(spec)) return await buildTokenRiotOperation({ ...opts, available, finish: finishTransaction });
+    if ((spec.action!=="buy"&&spec.action!=="unlist"||spec.listings.length===1)&&isJpgV3BasketBuild(spec)) return await buildJpgV3BasketOperation({ ...opts, available, finish: finishTransaction });
+    if (isJpgGeneralBuild(spec)) return await buildJpgGeneralOperation({ ...opts, available, finish: finishTransaction });
     if (isJpgValueAskBuild(spec)) return await buildJpgValueAskOperation({ ...opts, available, finish: finishTransaction });
     if (isFliprNativeBuild(spec)) return await buildFliprNativeOperation({ ...opts, available, finish: finishTransaction });
     if (isJabLegacyBuild(spec)) return await buildJabLegacyOperation({ ...opts, available, finish: finishTransaction });
@@ -1638,6 +1723,7 @@ export async function buildUnsignedTx(opts: {
           spec.listings,
           opts.wallet,
           available,
+          opts.intent,
         );
       case "update-price":
         return await buildUpdatePrice(
@@ -1685,6 +1771,7 @@ export async function buildUnsignedTx(opts: {
           available,
         );
       case "migrate":
+        if (spec.items?.length) return await buildBundleMigration(opts.client,scripts,spec,opts.wallet,available);
         return await buildMigrate(
           opts.client,
           scripts,

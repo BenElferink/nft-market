@@ -113,17 +113,29 @@ func ParseJabRecoveryDatum(raw any, profile, network string) (*JabRecoveryDatum,
 	}
 	owner := hexField(payment[0], 28)
 	full := ""
-	if address, ordinary := jabParseAddress(f[0], true); ordinary {
-		full, err = JabAddressBech32(address, network)
+	some, someOK := jabFields(ownerFields[1], 0, 1)
+	var pointer []any
+	var isPointer bool
+	if someOK {
+		pointer, isPointer = jabFields(some[0], 1, 3)
+	}
+	pointerFits := true
+	if isPointer {
+		for i, maximum := range []uint64{0xffffffff, 0xffff, 0xffff} {
+			component := integer(pointer[i])
+			if component == nil || !component.IsUint64() || component.Uint64() > maximum {
+				pointerFits = false
+			}
+		}
+	}
+	if address, ordinary := DecodePlutusMarketAddress(f[0], network); ordinary == nil && pointerFits {
+		full = address
 	} else {
-		some, someOK := jabFields(ownerFields[1], 0, 1)
-		if !someOK {
+		if !isPointer {
 			return nil, bad
 		}
-		if _, pointer := jabFields(some[0], 1, 3); !pointer {
-			return nil, bad
-		}
-		// Pointer staking data does not grant cancellation authority. Preserve
+		// Out-of-range pointer staking data does not grant cancellation authority.
+		// Match the browser Word32/Word16 limits rather than SDK normalization. Preserve
 		// the authenticated payment key in an ordinary enterprise refund.
 		full, err = FromKeys(owner, "", network)
 	}

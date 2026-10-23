@@ -43,7 +43,8 @@ export function readCborSlices(hex: string): { bytes: Uint8Array; root: CborSlic
       }
     } else if (major === 4 || major === 5) {
       if (argument !== null) {
-        const count = argument * (major === 5 ? 2n : 1n);
+        // A map contributes a key and a value for every declared entry.
+        const count = major === 5 ? argument + argument : argument;
         if (count > BigInt(maximumNodes - nodes) || count > BigInt(bytes.length - offset)) fail();
         for (let index = 0; index < Number(count); index++) children.push(read(depth + 1));
       } else {

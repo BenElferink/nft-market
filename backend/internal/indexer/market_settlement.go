@@ -12,14 +12,22 @@ import (
 // Only confirmed branch and settlement evidence may populate sales/volume.
 // Historical provider rows without a redeemer still reconcile the book.
 type SpendEvidence struct {
-	Action        string
-	Unit          string
-	PriceLovelace string          // Proven settlement price when a contract branch waives its normal fee.
-	PriceAssets   []cardano.Asset // Raw authenticated native consideration, without an ADA conversion.
+	TargetSourceOrder *cardano.MarketOrderManifest
+	OrderID           string          // Canonical source order identity; never a projected asset identity.
+	Members           []cardano.Asset // Complete traded raw quantities; target aggregates may span outputs. Maker refunds/protocol transfers are excluded.
+	Action            string
+	Unit              string
+	PriceLovelace     string          // Proven settlement price when a contract branch waives its normal fee.
+	PriceAssets       []cardano.Asset // Raw authenticated native consideration, without an ADA conversion.
 }
 
 func (e *Engine) spendEvidence(ctx context.Context, m provider.Match, venue string, produced []provider.Match) (SpendEvidence, error) {
 	proof, err := e.marketSpendEvidence(ctx, m, venue, produced)
+	for _, member := range proof.Members {
+		if len(member.Unit) < 56 || e.isFeeReceiptPolicy(member.Unit[:56]) {
+			return SpendEvidence{}, nil
+		}
+	}
 	if err == nil && len(proof.Unit) >= 56 && e.isFeeReceiptPolicy(proof.Unit[:56]) {
 		return SpendEvidence{}, nil
 	}
@@ -71,6 +79,9 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 		}
 		if venue == "flipr" {
 			if _, nativeErr := cardano.AuthenticateFliprNativeOrder(u, e.Provider.Config.Public.Network); nativeErr == nil {
+				if len(u.Assets) > 1 {
+					return e.fliprNativeValueHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+				}
 				if !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
 					return none, nil
 				}
@@ -82,6 +93,15 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 			}
 		}
 		if profile, profileErr := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); profileErr == nil && profile.ID == "jpg-v2-swap" {
+			if proof, handled, err := e.jpgOwnerCancelBatchHistoricalEvidence(ctx, m, branch, len(fields), outputs); handled || err != nil {
+				return proof, err
+			}
+			if proof, handled, err := e.jpgGeneralBatchHistoricalEvidence(ctx, m, branch, len(fields), outputs); handled || err != nil {
+				return proof, err
+			}
+			if proof, handled, err := e.jpgPairedValueHistoricalEvidence(ctx, m, branch, len(fields), outputs); handled || err != nil {
+				return proof, err
+			}
 			order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network)
 			if decodeErr != nil {
 				return none, nil
@@ -89,9 +109,40 @@ func (e *Engine) marketSpendEvidence(ctx context.Context, m provider.Match, venu
 			if order.JPGValueAsk != nil {
 				return e.jpgValueAskHistoricalEvidence(ctx, m, branch, len(fields), outputs)
 			}
-			if proof, handled, proofErr := e.jpgV2PairedEvidence(ctx, m, order, outputs); proofErr != nil || handled {
-				return proof, proofErr
+			if order.JPGGeneralValue != nil {
+				return e.jpgGeneralHistoricalEvidence(ctx, m, branch, len(fields), outputs)
 			}
+			if order.JPGValueOffer != nil {
+				return e.jpgValueOfferHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+			}
+			// Strict singleton decoders also advertise the authenticated source
+			// manifest. Their runtime specialization does not change historical
+			// delivery: require complete retained Values and canonical order
+			// identity, just as for the general Value forms above. Never lend an
+			// older gross-balance proof the manifest's members after the fact.
+			if len(u.Assets) > 0 {
+				return e.jpgGeneralHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+			}
+			return e.jpgValueOfferHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+		}
+		if profile, profileErr := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); profileErr == nil && profile.ID == "jpg-v3-ask" {
+			if order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network); decodeErr == nil && order.JPGV3Basket != nil {
+				return e.jpgV3BasketHistoricalEvidence(ctx, m, branch, fields, outputs)
+			}
+		}
+		if order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network); decodeErr == nil && order.VenueValue != nil {
+			return e.venueValueHistoricalEvidence(ctx, m, order, branch, fields, outputs)
+		}
+		if profile, profileErr := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); profileErr == nil && profile.ID == "jpg-legacy-offers" {
+			if order, decodeErr := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network); decodeErr == nil && order.LegacyJPGValue != nil {
+				return e.legacyJPGValueHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+			}
+		}
+		if profile, err := cardano.MarketProfileForAddress(u.Address, e.Provider.Config.Public.Network); err == nil && profile.ID == "jab-legacy" {
+			return e.jabLegacyHistoricalEvidence(ctx, m, branch, len(fields), outputs)
+		}
+		if order, e2 := cardano.DecodeForeignOrder(u, e.Provider.Config.Public.Network); e2 == nil && order.LegacyNamedValue != nil {
+			return e.legacyNamedHistoricalEvidence(ctx, m, branch, len(fields), outputs)
 		}
 		actor := ""
 		if order, decodeErr := cardano.ParseLegacyJPGOrder(u, e.Provider.Config.Public.Network); branch == 1 && len(fields) == 0 && decodeErr == nil && order.Kind != "ask" {

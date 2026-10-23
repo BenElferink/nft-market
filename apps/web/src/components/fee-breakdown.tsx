@@ -1,4 +1,5 @@
-import { formatAda, payoutSum, escrowContribution } from "@aggro/tx";
+import { formatAda, payoutSum } from "@aggro/tx";
+import {buyDebitEscrowContribution} from "@/lib/escrow-debit";
 import type { Payout, TxIntent } from "@aggro/types";
 import { UsdHint } from "@/components/ada-usd";
 import { orderReviews, ORDER_FINANCIAL_LABELS } from "@/lib/order-review";
@@ -64,7 +65,7 @@ export function breakdownLines(
     }
   }
   rows.push(...rest);
-  const locked = intent.kind === "buy" ? escrowContribution(intent) : 0n;
+  const locked = intent.kind === "buy" ? buyDebitEscrowContribution(intent) : 0n;
   let total = payoutSum(intent.payouts) - locked;
   if (total < 0n) throw new Error("Order funding differs from its confirmed terms.");
   if (locked > 0n) rows.push({ label: "ADA already locked in the order", value: money(locked), side: "info" });
@@ -94,7 +95,7 @@ export function FeeBreakdown({
   const { rows, total, received, networkPending } = breakdownLines(intent, networkFeeLovelace, {
     combine,
   });
-  const groups = combine || (intent.build?.action === "buy" || intent.build?.action === "unlist") && intent.build.listings.length > 1 || intent.build?.action === "accept-offer" && Boolean(intent.build.listing) ? orderReviews(intent) : [];
+  const groups = combine || (intent.build?.action === "buy" || intent.build?.action === "unlist") && intent.build.listings.length > 1 || intent.build?.action === "accept-offer" && Boolean(intent.build.listing||intent.build.sourceOrder) ? orderReviews(intent) : [];
   const groupedLabels = new Set([...ORDER_FINANCIAL_LABELS, ...groups.flatMap(group => group.rows.map(row => row.label))]);
   if (intent.build?.action === "unlist") groupedLabels.add("Asks");
   const transactionRows = groups.length ? rows.filter(row => !groupedLabels.has(row.label)) : rows;
@@ -112,7 +113,7 @@ export function FeeBreakdown({
         {groups.map(group => <section key={group.key} data-testid="order-review" data-source={group.key} className="min-w-0 space-y-2 border-b border-border pb-3">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 break-words font-medium">{group.name}</h3><VenueBadge venue={group.venue} chain={intent.chain} size="s" /></div>
           <p className="break-all text-xs text-muted">Source: {group.key}</p>
-          <p className="break-all text-xs text-muted">NFT: {group.unit}</p>
+          {group.unit ? <p className="break-all text-xs text-muted">{group.unitLabel ?? "Asset"}: {group.unit}</p> : group.unitLabel ? <p className="break-all text-xs text-muted">{group.unitLabel}</p> : null}
           <ul className="space-y-1">{group.rows.map((payout, index) => <li key={`${payout.label}-${index}`} data-side={sideOf(payout)} className="flex min-w-0 flex-wrap justify-between gap-x-3 gap-y-1 text-muted"><span className="min-w-0 break-words">{payout.label}</span><span className="shrink-0 tabular">{formatAda(payout.lovelace, intent.chain)}</span></li>)}</ul>
         </section>)}
       </div> : null}

@@ -79,7 +79,7 @@ func TestFliprPurchaseAliasesAndIndependentSourceAuthentication(t *testing.T) {
 	if err != nil || p.Price.Cmp(d.Price) != 0 || p.SellerLovelace.Cmp(d.Price) != 0 || p.VenueFeeLovelace.Sign() != 0 || p.RoyaltyLovelace.Sign() != 0 {
 		t.Fatal("seller aliases charged twice", err)
 	}
-	for _, assets := range [][]Asset{nil, {{Unit: strings.Repeat("33", 28) + "45", Quantity: "1"}}, {{Unit: u.Assets[0].Unit, Quantity: "2"}}, {{Unit: u.Assets[0].Unit, Quantity: "01"}}, {u.Assets[0], {Unit: strings.Repeat("33", 28) + "45", Quantity: "1"}}} {
+	for _, assets := range [][]Asset{nil, {{Unit: strings.Repeat("33", 28) + "45", Quantity: "1"}}, {{Unit: u.Assets[0].Unit, Quantity: "2"}}, {{Unit: u.Assets[0].Unit, Quantity: "01"}}, {u.Assets[0], {Unit: strings.Repeat("33", 28) + "45", Quantity: "0"}}} {
 		changed := u
 		changed.Assets = assets
 		if _, err := PlanFliprPurchase(changed, "mainnet"); err == nil {

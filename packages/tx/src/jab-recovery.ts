@@ -29,8 +29,8 @@ function wanted(data: Data.Data | undefined): boolean {
 
 /** Exact deployed V2 cancellation still type-decodes every datum field. These
  * checks intentionally impose no buy/fill price, rate or escrow constraints.
- * Ordinary full owner addresses are preserved; typed pointer owners refund to
- * the enterprise address for their same exact payment key. The
+ * Valid full owner addresses, including pointers, are preserved. Typed pointer
+ * data outside address bounds retains payment-key-only owner recovery. The
  * actual source Value and original datum authentication belong to the caller. */
 export function parseJabRecoveryDatum(data: Data.Data, profile: string, network: NetworkId): JabRecoveryDatum | null {
   if (network !== "mainnet" || profile !== "jab-instant-buy" && profile !== "jab-offer") return null;

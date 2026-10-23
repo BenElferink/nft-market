@@ -71,7 +71,11 @@ func (c *check) checkHolderRetention(q loyalty.ValidatedQuote) error {
 			if n == nil || n.Sign() == 0 {
 				continue
 			}
-			if found || n.String() != "1" || c.usedOutputs[i] || out.Address().String() != c.r.Wallet.ChangeAddress || out.Datum() != nil || out.DatumHash() != nil || out.ScriptRef() != nil {
+			address, err := cardano.OutputAddress(out)
+			if err != nil {
+				return err
+			}
+			if found || n.String() != "1" || c.usedOutputs[i] || address != c.r.Wallet.ChangeAddress || out.Datum() != nil || out.DatumHash() != nil || out.ScriptRef() != nil {
 				return errors.New("holder NFT must return in ordinary verified wallet change")
 			}
 			found = true

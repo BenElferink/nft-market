@@ -33,7 +33,7 @@ describe("authenticated Flipr ADA purchase planning", () => {
     const settlement = planFliprPurchase(input(profile));
     expect(settlement).toMatchObject({ requiresSourceNFT: true, requiresBuyerDelivery: true, requiresSingleSigner: true, aggroFeeSignerCompatible: false, requiresSingleScriptInput: true, forbidsInlineDatums: true, forbidsReferenceInputs: true });
     expect(settlement.redeemer).toEqual(c(0, []));
-    for (const inputAssets of [[], [{ unit: policyId + "45", quantity: "1" }], [{ unit, quantity: "2" }], [{ unit, quantity: "01" }], [{ unit, quantity: "1" }, { unit: policyId + "45", quantity: "1" }]]) expect(() => planFliprPurchase({ ...input(profile), inputAssets })).toThrow(/datum NFT/);
+    for (const inputAssets of [[], [{ unit: policyId + "45", quantity: "1" }], [{ unit, quantity: "2" }], [{ unit, quantity: "01" }]]) expect(() => planFliprPurchase({ ...input(profile), inputAssets })).toThrow(/datum NFT|source asset/);
   });
   it("folds aliased seller shares once and retains equal nonowner fee/royalty rows", () => {
     const d = parseFliprPurchaseDatum(datum("flipr-v2"), "flipr-v2")!;

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -38,7 +40,13 @@ func jpgOfferHistoryFixture(t *testing.T, e *Engine, collection, reverse, listed
 	return jpgOfferHistoryFixtureTerms(t, e, collection, reverse, listed, retainWalletSource, 100_000_000, false, false)
 }
 
-func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, listed, retainWalletSource bool, offerAmount uint64, marked, alias bool) (provider.Match, provider.Match, []provider.Match) {
+type jpgPairFixtureOptions struct {
+	NativeADAFromWallet bool
+	AliasStake          bool
+	SplitAlias          bool
+}
+
+func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, listed, retainWalletSource bool, offerAmount uint64, marked, alias bool, options ...jpgPairFixtureOptions) (provider.Match, provider.Match, []provider.Match) {
 	t.Helper()
 	ctx := context.Background()
 	e.Provider.Config.HistorySource, e.Provider.Config.OgmiosURL = "ogmios", "https://ogmios.fixture"
@@ -55,27 +63,72 @@ func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, l
 		wildcard, names = 1, map[cbor.ByteString]any{}
 	}
 	expected := map[cbor.ByteString]any{cbor.ByteString(bytes.Repeat([]byte{0xaa}, 28)): cbor.Tag{Number: 121, Content: []any{wildcard, names}}}
+	option := jpgPairFixtureOptions{}
+	if len(options) > 0 {
+		option = options[0]
+	}
+	funded := !option.NativeADAFromWallet
+	targetADA, fixedADA := uint64(0), uint64(5_000_000)
+	if funded {
+		// These priced fixtures explicitly fund the native output in the original
+		// offer datum. No present-day minimum or wallet padding is economic price.
+		targetADA = 2_000_000
+		expected[""] = cbor.Tag{Number: 121, Content: []any{uint64(0), map[cbor.ByteString]any{"": targetADA}}}
+		if marked {
+			fixedADA -= targetADA
+		} // Preserve the intended 0.5ADA raw residual.
+	}
+	if offerAmount <= fixedADA+targetADA {
+		t.Fatal("fixture has no positive residual")
+	}
 	fixedKey := byte(0x33)
 	if alias {
 		fixedKey = 0x22
 	}
-	offerDatum := jpgPairDatum(t, 0x11, jpgPairPayout(foreignEvidenceAddress(0x11), expected), jpgPairPayout(foreignEvidenceAddress(fixedKey), jpgPairExpectedADA(5_000_000)))
+	fixedAddress := foreignEvidenceAddress(fixedKey)
+	if alias && option.AliasStake {
+		fixedAddress = cnftHistoryConstr(0, cnftHistoryConstr(0, bytes.Repeat([]byte{fixedKey}, 28)), cnftHistoryConstr(0, cnftHistoryConstr(0, cnftHistoryConstr(0, bytes.Repeat([]byte{0x44}, 28)))))
+	}
+	primaryADA, extraADA := fixedADA, uint64(0)
+	extraAddress := cnftHistoryConstr(0, cnftHistoryConstr(0, bytes.Repeat([]byte{0x22}, 28)), cnftHistoryConstr(0, cnftHistoryConstr(0, cnftHistoryConstr(0, bytes.Repeat([]byte{0x55}, 28)))))
+	payouts := []any{jpgPairPayout(foreignEvidenceAddress(0x11), expected)}
+	if alias && option.SplitAlias {
+		extraADA = 1_000_000
+		primaryADA -= extraADA
+	}
+	payouts = append(payouts, jpgPairPayout(fixedAddress, jpgPairExpectedADA(primaryADA)))
+	if extraADA > 0 {
+		payouts = append(payouts, jpgPairPayout(extraAddress, jpgPairExpectedADA(extraADA)))
+	}
+	offerDatum := jpgPairDatum(t, 0x11, payouts...)
 	seller, _ := cardano.FromKeys(strings.Repeat("22", 28), "", "mainnet")
 	sourceOutput := historyRawOutput(address, "2000000", unit, "1", askDatum)
+	referenceUnit := strings.Repeat("bb", 28) + "000643b001"
 	if !listed {
-		sourceOutput = historyRawOutput(seller, "2000000", unit, "1", "")
+		// The original wallet source pays the real 0.2ADA fee; its 2ADA output
+		// refund and any existing CIP68 reference remain distinct from proceeds.
+		sourceOutput = historyRawOutput(seller, "2200000", unit, "1", "")
 		if retainWalletSource {
-			// Ordinary wallet outputs are retained when they also hold a CIP68
-			// reference. No broader wallet-output retention is installed here.
-			mapOf(sourceOutput["value"])[strings.Repeat("bb", 28)] = store.Document{"000643b001": "1"}
+			mapOf(sourceOutput["value"])[referenceUnit[:56]] = store.Document{referenceUnit[56:]: "1"}
 		}
 	}
 	createAsk := historyRawTx(askHash, []any{}, []any{sourceOutput}, store.Document{policy: store.Document{"41": "1"}})
 	createOffer := historyRawTx(offerHash, []any{}, []any{historyRawOutput(address, strconv.FormatUint(offerAmount, 10), "", "", offerDatum)}, nil)
-	persistHistoryFixture(t, e, Block{Slot: 100, Hash: strings.Repeat("d", 64), Transactions: []store.Document{createAsk, createOffer}})
+	creates := []store.Document{createAsk, createOffer}
+	// Retain a complete canonical ordinary funding source. The existing CIP68
+	// reference qualifies selective retention and returns unchanged as change.
+	fundingHash := strings.Repeat("f", 64)
+	if listed {
+		creates = append(creates, historyRawTx(fundingHash, []any{}, []any{historyRawOutput(seller, "20000000", referenceUnit, "1", "")}, store.Document{}))
+	}
+	persistHistoryFixture(t, e, Block{Slot: 100, Hash: strings.Repeat("d", 64), Transactions: creates})
 	offeror, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
-	royalty, _ := cardano.FromKeys(strings.Repeat(strconv.FormatUint(uint64(fixedKey), 16), 28), "", "mainnet")
-	spend := historyRawTx(spendHash, []any{historyBatchInput(askHash), historyBatchInput(offerHash)}, []any{historyRawOutput(offeror, "2000000", unit, "1", ""), historyRawOutput(royalty, "5000000", "", "", ""), historyRawOutput(seller, strconv.FormatUint(offerAmount-5_000_000, 10), "", "", ""), historyRawOutput(seller, "2000000", "", "", "")}, nil)
+	royalty, err := cardano.DecodePlutusMarketAddress(fixedAddress, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	residual := offerAmount - fixedADA - targetADA
+	outputs := []any{historyRawOutput(offeror, "2000000", unit, "1", ""), historyRawOutput(royalty, strconv.FormatUint(primaryADA, 10), "", "", ""), historyRawOutput(seller, strconv.FormatUint(residual, 10), "", "", ""), historyRawOutput(seller, "2000000", "", "", "")}
 	if marked {
 		tag, err := cardano.JPGV2PairProceedsTag(cardano.Ref{TxHash: askHash}, cardano.Ref{TxHash: offerHash})
 		if err != nil {
@@ -85,24 +138,38 @@ func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, l
 		if err != nil {
 			t.Fatal(err)
 		}
-		spend["outputs"].([]any)[2] = historyRawOutput(seller, "2000000", "", "", hex.EncodeToString(encoded))
+		outputs[2] = historyRawOutput(seller, "2000000", "", "", hex.EncodeToString(encoded))
 	}
-	if !listed {
-		spend["outputs"] = spend["outputs"].([]any)[:3]
-		if retainWalletSource {
-			spend["outputs"] = append(spend["outputs"].([]any), historyRawOutput(seller, "2000000", strings.Repeat("bb", 28)+"000643b001", "1", ""))
+	if extraADA > 0 {
+		recipient, e := cardano.DecodePlutusMarketAddress(extraAddress, "mainnet")
+		if e != nil {
+			t.Fatal(e)
 		}
+		outputs = append(outputs, historyRawOutput(recipient, strconv.FormatUint(extraADA, 10), "", "", ""))
 	}
-	spend["requiredExtraSignatories"] = []any{strings.Repeat("22", 28)}
-	spend["redeemers"] = []any{store.Document{"validator": store.Document{"purpose": "spend", "index": 0}, "redeemer": "d87a80"}, store.Document{"validator": store.Document{"purpose": "spend", "index": 1}, "redeemer": "d87a80"}}
+	if !listed && retainWalletSource {
+		mapOf(mapOf(outputs[3])["value"])[referenceUnit[:56]] = store.Document{referenceUnit[56:]: "1"}
+	}
+	inputs := []any{historyBatchInput(askHash), historyBatchInput(offerHash)}
+	redeemers := []any{historyBatchRedeemer(0, "d87a80"), historyBatchRedeemer(1, "d87a80")}
 	if listed {
-		// Real bodies also spend ordinary, unretained ADA funding. Its absence
-		// from the complete redeemer map must not hide another order input.
-		spend["inputs"] = append(spend["inputs"].([]any), historyBatchInput(strings.Repeat("f", 64)))
+		inputs = append(inputs, historyBatchInput(fundingHash))
+		total := new(big.Int)
+		for _, out := range outputs {
+			total.Add(total, mustMarketQuantity(JoinText(mapOf(mapOf(mapOf(out)["value"])["ada"])["lovelace"])))
+		}
+		change := new(big.Int).Sub(new(big.Int).Add(new(big.Int).SetUint64(offerAmount), big.NewInt(22_000_000)), new(big.Int).Add(total, big.NewInt(200000)))
+		if change.Sign() <= 0 {
+			t.Fatal("fixture funding cannot cover exact outputs and fee")
+		}
+		outputs = append(outputs, historyRawOutput(seller, change.String(), referenceUnit, "1", ""))
 	} else {
-		// A key-controlled NFT source has no spending redeemer.
-		spend["redeemers"] = spend["redeemers"].([]any)[1:]
+		redeemers = redeemers[1:]
 	}
+	spend := historyRawTx(spendHash, inputs, outputs, nil)
+	spend["requiredExtraSignatories"] = []any{strings.Repeat("22", 28)}
+	spend["redeemers"] = redeemers
+	spend["fee"] = store.Document{"ada": store.Document{"lovelace": json.Number("200000")}}
 	persistHistoryFixture(t, e, Block{Slot: 200, Hash: strings.Repeat("e", 64), Transactions: []store.Document{spend}})
 	var ask, offer provider.Match
 	for ref, dest := range map[string]*provider.Match{askHash + "#0": &ask, offerHash + "#0": &offer} {
@@ -113,11 +180,11 @@ func jpgOfferHistoryFixtureTerms(t *testing.T, e *Engine, collection, reverse, l
 			t.Fatal(err)
 		}
 	}
-	outputs, err := e.historyMatches(ctx, "*@"+spendHash, nil)
+	produced, err := e.historyMatches(ctx, "*@"+spendHash, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ask, offer, outputs
+	return ask, offer, produced
 }
 
 func TestJPGV2WalletFillRequiresExactRetainedCanonicalSource(t *testing.T) {
@@ -139,6 +206,12 @@ func TestJPGV2WalletFillRequiresExactRetainedCanonicalSource(t *testing.T) {
 					query = `UPDATE chain_history_transactions SET spending_inputs=$2::jsonb,spending_redeemers='{"1":"d87a80","2":"d87a80"}'::jsonb WHERE transaction_id=$1`
 				}
 			case "missing-source":
+				// Removing an indexed row alone is recoverable from its
+				// retained canonical creator. Remove that original body too
+				// to exercise genuinely unavailable funding evidence.
+				if _, err := e.DB.Pool.Exec(ctx, `UPDATE chain_history_transactions SET outputs='[]'::jsonb WHERE transaction_id=$1`, source.TxHash); err != nil {
+					t.Fatal(err)
+				}
 				query, args = `DELETE FROM chain_history_outputs WHERE outref=$1`, []any{source.UTxO().Ref.String()}
 			case "missing-inputs":
 				query = `UPDATE chain_history_transactions SET spending_inputs=NULL WHERE transaction_id=$1`
@@ -161,8 +234,15 @@ func TestJPGV2WalletFillRequiresExactRetainedCanonicalSource(t *testing.T) {
 				}
 			}
 			proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
-			if err != nil || (proof.Action == "accept") != (scenario == "valid" || scenario == "unknown-funding") {
-				t.Fatal("wallet fill did not require exact retained source and actor", proof, err)
+			want := ""
+			switch scenario {
+			case "valid":
+				want = "accept"
+			case "wrong-source-owner", "unrelated-change":
+				want = "accept-unpriced"
+			}
+			if err != nil || proof.Action != want || (want == "accept-unpriced" && proof.PriceLovelace != "") {
+				t.Fatal("wallet fill did not preserve complete evidence and financial attribution", scenario, proof, err)
 			}
 		})
 	}
@@ -216,6 +296,9 @@ func TestJPGV2PairMissingOrChangedCanonicalEvidenceIsUnproven(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()
 			ask, offer, outputs := jpgPairFixture(t, e, false, false)
+			if baseline, er := e.spendEvidence(ctx, offer, "jpg-v2", outputs); er != nil || baseline.Action != "accept" || baseline.PriceLovelace != "100000000" {
+				t.Fatal("negative pair fixture was not priced before mutation", baseline, er)
+			}
 			query, args := "", []any{offer.Spent.TxHash}
 			switch scenario {
 			case "missing-actor":
@@ -282,11 +365,11 @@ func TestJPGV2PairMissingOrChangedCanonicalEvidenceIsUnproven(t *testing.T) {
 			case "short-refund":
 				outputs[3].Value.Coins = "1999999"
 			case "merged-proceeds-refund":
-				outputs[2].Value.Coins, outputs = "97000000", outputs[:3]
+				outputs[2].Value.Coins, outputs = "95000000", outputs[:3]
 			case "missing-proceeds":
 				outputs = append(outputs[:2], outputs[3])
 			case "proceeds-underpaid":
-				outputs[2].Value.Coins = "94999999"
+				outputs[2].Value.Coins = "92999999"
 			case "fixed-payout-underpaid":
 				outputs[1].Value.Coins = "4999999"
 			case "wrong-nft":
@@ -416,6 +499,9 @@ func TestJPGV2PairMinimumRejectsUnboundOrAmbiguousRoles(t *testing.T) {
 			e := integrationEngine(t)
 			ctx := context.Background()
 			_, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, true)
+			if baseline, er := e.spendEvidence(ctx, offer, "jpg-v2", outputs); er != nil || baseline.Action != "accept" || baseline.PriceLovelace != "5500000" {
+				t.Fatal("minimum mutation fixture was not priced before mutation", baseline, er)
+			}
 			switch scenario {
 			case "missing-tag":
 				outputs[2].Datum, outputs[2].DatumHash, outputs[2].DatumType = nil, "", "none"
@@ -434,7 +520,7 @@ func TestJPGV2PairMinimumRejectsUnboundOrAmbiguousRoles(t *testing.T) {
 				outputs = outputs[:3]
 			case "merged-refund":
 				outputs[2].Value.Coins = "4000000"
-				outputs = outputs[:3]
+				outputs = append(outputs[:3], outputs[4:]...)
 			case "short-refund":
 				outputs[3].Value.Coins = "1999999"
 			case "missing-proceeds-with-change":
@@ -448,15 +534,43 @@ func TestJPGV2PairMinimumRejectsUnboundOrAmbiguousRoles(t *testing.T) {
 				duplicate.Index = 4
 				outputs = append(outputs, duplicate)
 			case "fixed-alias-underpaid":
-				outputs[1].Value.Coins = "4999999"
+				outputs[1].Value.Coins = "2999999"
 			case "seller-address-substitution":
 				outputs[2].Address, _ = cardano.FromKeys(strings.Repeat("22", 28), strings.Repeat("44", 28), "mainnet")
 			case "refund-address-substitution":
 				outputs[3].Address, _ = cardano.FromKeys(strings.Repeat("22", 28), strings.Repeat("44", 28), "mainnet")
 			}
 			proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
-			if err != nil || proof.Action != "" {
-				t.Fatal("unproven floor/role acquired sale evidence", scenario, proof, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "missing-tag":
+				// The output is now ordinary self-owned ADA. Complete net
+				// acquisition still independently proves the nominal residual;
+				// the marker is not needed to invent any funding allowance.
+				if proof.Action != "accept" || proof.PriceLovelace != "5500000" {
+					t.Fatal("ordinary financially proved proceeds lost", proof)
+				}
+			case "wrong-source-tag", "wrong-hash", "seller-address-substitution", "refund-address-substitution", "merged-refund":
+				// Original native obligations still fill, but these outputs
+				// cannot establish the source-bound financial role. Preserve
+				// acceptance without inferring a zero or gross escrow price.
+				if proof.Action != "accept-unpriced" || proof.PriceLovelace != "" {
+					t.Fatal("unbound marker/refund acquired financial price or lost raw fill", scenario, proof)
+				}
+				_, source, er := cardano.DecodeMarket("jpg-v2", offer.UTxO(), "mainnet", nil)
+				if er != nil {
+					t.Fatal(er)
+				}
+				event := aggregateSpendEvent(offer.Spent.TxHash, "fixture", source, proof, true)
+				if event["kind"] != "accept" || event["amountLovelace"] != nil || saleFromEvent(offer.Spent.TxHash, time.Unix(1, 0), event) != nil {
+					t.Fatal("uncertain financial role created sale/volume", scenario, event)
+				}
+			default:
+				if proof.Action != "" {
+					t.Fatal("incomplete native/canonical/fee evidence acquired action", scenario, proof)
+				}
 			}
 		})
 	}
@@ -486,5 +600,106 @@ func TestJPGV2PairMinimumProjectionRollbackAndRetry(t *testing.T) {
 	}
 	if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM sales WHERE price_lovelace='5500000'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("minimum retry changed price or duplicated sale", count, err)
+	}
+}
+
+func TestJPGV2PairEqualRefundAndProceedsHaveEquivalentExactRoles(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	_, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 9_000_000, false, false)
+	// 9M escrow - 5M fixed ADA - 2M original native deposit = 2M seller.
+	// Two separate identical exact2M owner outputs are equivalent refund roles.
+	proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+	if err != nil || proof.Action != "accept" || proof.PriceLovelace != "9000000" {
+		t.Fatal("equal distinct exact refund/proceeds became ambiguous", proof, err)
+	}
+}
+
+func TestJPGV2PairADAOnlyAliasKeepsOriginalStakeAddressAndAdditiveNet(t *testing.T) {
+	for _, alternateStake := range []bool{false, true} {
+		t.Run(strconv.FormatBool(alternateStake), func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx := context.Background()
+			_, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, true, jpgPairFixtureOptions{AliasStake: alternateStake})
+			proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+			if err != nil || proof.Action != "accept" || proof.PriceLovelace != "5500000" {
+				t.Fatal("complete ADA-only alias not attributed", proof, err)
+			}
+			// Conserve the whole body while removing the fixed3M alias payment from
+			// the taker authority. A large old funding change cannot replace both that
+			// obligation and the independent seller/source-ADA net acquisition.
+			outputs[1].Address, _ = cardano.FromKeys(strings.Repeat("66", 28), "", "mainnet")
+			missing, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if alternateStake {
+				if missing.Action != "" {
+					t.Fatal("original full stake payout was substituted", missing)
+				}
+			} else if missing.Action != "accept-unpriced" || missing.PriceLovelace != "" {
+				t.Fatal("same-address old change reused to cover additive ADA roles", missing)
+			}
+		})
+	}
+}
+
+func TestJPGV2PairWalletFundedNativeMinimumIsAcceptedWithoutPrice(t *testing.T) {
+	for _, collection := range []bool{false, true} {
+		t.Run(strconv.FormatBool(collection), func(t *testing.T) {
+			e := integrationEngine(t)
+			ctx := context.Background()
+			ask, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, collection, false, true, true, 5_500_000, true, false, jpgPairFixtureOptions{NativeADAFromWallet: true})
+			proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+			if err != nil || proof.Action != "accept-unpriced" || proof.PriceLovelace != "" {
+				t.Fatal("wallet minimum became economic price or cancellation", proof, err)
+			}
+			source, err := e.spendEvidence(ctx, ask, "jpg-v2", outputs)
+			if err != nil || source.Action != "offer-source" {
+				t.Fatal("unpriced pair ask was not suppressed", source, err)
+			}
+			jpgPairHistoryOnly(t, e)
+			work := Work{Kind: "spend-tx", Venue: "jpg-v2", Address: ask.Address, TxHash: ask.Spent.TxHash, Match: &ask}
+			for range 2 {
+				if err = e.Process(ctx, claimWork(t, e, work)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var accepts, wrongKinds, sales int
+			var priced bool
+			var volume string
+			err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity WHERE kind='accept'),(SELECT count(*) FROM activity WHERE kind IN ('cancel','sale','unlist')),(SELECT count(*) FROM sales),(SELECT body?'amountLovelace' FROM activity WHERE kind='accept'),COALESCE((SELECT sum(volume_lovelace)::text FROM market_volume_totals),'0')`).Scan(&accepts, &wrongKinds, &sales, &priced, &volume)
+			if err != nil || accepts != 1 || wrongKinds != 0 || sales != 0 || priced || volume != "0" {
+				t.Fatal("unpriced legacy fill duplicated or acquired financial volume", accepts, wrongKinds, sales, priced, volume, err)
+			}
+		})
+	}
+}
+
+func TestJPGV2PairAllADAOnlyAliasObligationsAreAdditive(t *testing.T) {
+	e := integrationEngine(t)
+	ctx := context.Background()
+	_, offer, outputs := jpgOfferHistoryFixtureTerms(t, e, false, false, true, true, 5_500_000, true, true, jpgPairFixtureOptions{SplitAlias: true})
+	proof, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+	if err != nil || proof.Action != "accept" || proof.PriceLovelace != "5500000" {
+		t.Fatal("multiple original alias addresses lost", proof, err)
+	}
+	// All original full-address ADA obligations still pay. Redirect one ADA of
+	// ordinary actor change while conserving every Value and the actual fee.
+	// Seller+sourceADA+only the first alias would incorrectly cover this body;
+	// adding every original alias obligation must leave its price unavailable.
+	last := len(outputs) - 1
+	change := outputs[last]
+	change.Value.Coins = json.Number(new(big.Int).Sub(change.UTxO().Quantity("lovelace"), big.NewInt(1000000)).String())
+	outputs[last] = change
+	diverted := change
+	diverted.Index = uint32(len(outputs))
+	diverted.Address, _ = cardano.FromKeys(strings.Repeat("66", 28), "", "mainnet")
+	diverted.Value.Coins = "1000000"
+	diverted.Value.Assets = map[string]json.Number{}
+	outputs = append(outputs, diverted)
+	missing, err := e.spendEvidence(ctx, offer, "jpg-v2", outputs)
+	if err != nil || missing.Action != "accept-unpriced" || missing.PriceLovelace != "" {
+		t.Fatal("old funding change paid additive alias roles twice", missing, err)
 	}
 }

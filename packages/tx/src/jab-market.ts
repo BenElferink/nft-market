@@ -1,3 +1,4 @@
+import {jabPointerBytes,jabPointerData,jabPointerFromBytes,parseJabPointer,type JabPointer} from "./jab-pointer.ts";
 import { Data } from "@evolution-sdk/evolution";
 import { cardanoBech32ToHex } from "./address.ts";
 import { bytesToHex } from "./hex.ts";
@@ -28,7 +29,7 @@ export const JAB_STAKE_HASHES: readonly string[] = Object.freeze([
 ]);
 
 export type JabCredential = { kind: "key" | "script"; hash: string };
-export type JabAddress = { payment: JabCredential; stake: JabCredential | null };
+export type JabAddress = { payment: JabCredential; stake: JabCredential | null; pointer?:JabPointer };
 export type JabWithdrawal =
   | { kind: "address"; address: JabAddress }
   | { kind: "token"; policyId: string; count: bigint };
@@ -96,13 +97,14 @@ function credential(data: Data.Data | undefined): JabCredential | null {
   const value = hash(data.fields[0]);
   return value ? { kind: data.index === 0n ? "key" : "script", hash: value } : null;
 }
-function parseAddress(data: Data.Data | undefined, keyPayment = true): JabAddress | null {
+export function parseJabAddress(data: Data.Data | undefined, keyPayment = true): JabAddress | null {
   const f = fields(data, 0, 2);
   if (!f) return null;
   const payment = credential(f[0]);
   if (!payment || (keyPayment && payment.kind !== "key")) return null;
   if (fields(f[1], 1, 0)) return { payment, stake: null };
   const some = fields(f[1], 0, 1);
+  const pointer=some&&parseJabPointer(some[0]);if(pointer)return {payment,stake:null,pointer};
   const inline = some && fields(some[0], 0, 1);
   const stake = inline ? credential(inline[0]) : null;
   return stake ? { payment, stake } : null;
@@ -110,7 +112,7 @@ function parseAddress(data: Data.Data | undefined, keyPayment = true): JabAddres
 function parseWithdrawal(data: Data.Data | undefined): JabWithdrawal | null {
   const address = fields(data, 0, 1);
   if (address) {
-    const parsed = parseAddress(address[0]);
+    const parsed = parseJabAddress(address[0]);
     return parsed ? { kind: "address", address: parsed } : null;
   }
   const token = fields(data, 1, 1);
@@ -141,7 +143,7 @@ function parsedData(raw: unknown): Data.Data | null {
 export function parseJabInstantBuyDatum(data: Data.Data): JabInstantBuyDatum | null {
   const f = fields(data, 0, 5);
   if (!f) return null;
-  const seller = parseAddress(f[0]);
+  const seller = parseJabAddress(f[0]);
   const listingMarket = parseWithdrawal(f[1]);
   const affiliate = optional(f[2], parseWithdrawal);
   const price = int(f[3]);
@@ -177,18 +179,21 @@ function credentialData(value: JabCredential): Data.Constr {
   return c(value.kind === "key" ? 0 : 1, [rawBytes(value.hash, 28)]);
 }
 export function jabAddressData(value: JabAddress): Data.Constr {
-  return c(0, [credentialData(value.payment), value.stake ? c(0, [c(0, [credentialData(value.stake)])]) : c(1, [])]);
+  if(value.pointer&&value.stake)throw new Error("JOB address cannot have both pointer and stake credential.");
+  return c(0, [credentialData(value.payment), value.pointer?c(0,[jabPointerData(value.pointer)]):value.stake ? c(0, [c(0, [credentialData(value.stake)])]) : c(1, [])]);
 }
 export function jabAddressToBech32(value: JabAddress, network = "mainnet"): string {
   if (network !== "mainnet") throw new Error("JOB V2 deployment is verified only for mainnet.");
   jabAddressData(value);
   const payment = rawBytes(value.payment.hash, 28);
   const stake = value.stake ? rawBytes(value.stake.hash, 28) : null;
-  const type = stake ? (value.payment.kind === "script" ? 1 : 0) + (value.stake?.kind === "script" ? 2 : 0) : value.payment.kind === "script" ? 7 : 6;
-  const bytes = new Uint8Array(stake ? 57 : 29);
+  const pointer=value.pointer?jabPointerBytes(value.pointer):null;
+  const type = pointer?(value.payment.kind==="script"?5:4):stake ? (value.payment.kind === "script" ? 1 : 0) + (value.stake?.kind === "script" ? 2 : 0) : value.payment.kind === "script" ? 7 : 6;
+  const bytes = new Uint8Array(pointer?29+pointer.length:stake ? 57 : 29);
   bytes[0] = (type << 4) | 1;
   bytes.set(payment, 1);
   if (stake) bytes.set(stake, 29);
+  if(pointer)bytes.set(pointer,29);
   const address = bech32FromAddressBytes(bytes);
   if (!address) throw new Error("Invalid JOB address.");
   return address;
@@ -196,6 +201,7 @@ export function jabAddressToBech32(value: JabAddress, network = "mainnet"): stri
 export function jabAddressFromBech32(address: string): JabAddress {
   const bytes = rawBytes(cardanoBech32ToHex(address));
   const type = bytes[0]! >> 4;
+  if((bytes[0]!&15)===1&&(type===4||type===5)&&bytes.length>29)return {payment:{kind:type===5?"script":"key",hash:bytesToHex(bytes.subarray(1,29))},stake:null,pointer:jabPointerFromBytes(bytes.subarray(29))};
   if ((bytes[0]! & 15) !== 1 || ![0, 1, 2, 3, 6, 7].includes(type) || bytes.length !== (type < 4 ? 57 : 29)) throw new Error("Unsupported JOB mainnet address shape.");
   return { payment: { kind: [1, 3, 7].includes(type) ? "script" : "key", hash: bytesToHex(bytes.subarray(1, 29)) }, stake: type < 4 ? { kind: type >= 2 ? "script" : "key", hash: bytesToHex(bytes.subarray(29)) } : null };
 }
@@ -290,3 +296,5 @@ export function planJabAcceptOffer(opts: { datum: JabOfferDatum; inputLovelace: 
   if (sellerLovelace <= 0n) throw new Error("JOB offer fees exceed the offered price.");
   return { kind: "acceptOffer", price: d.price, inputLovelace: opts.inputLovelace, asset: { ...opts.selectedAsset }, sellerAddress: jabAddressToBech32(seller, opts.network), sellerLovelace, offerorAddress: jabAddressToBech32(d.offeror, opts.network), offerorLovelace: opts.inputLovelace - d.price, provisionBase: base.provisionBase, royaltyLovelace: base.royaltyLovelace, treasuryLovelace: base.treasuryLovelace, provisions: base.provisions, buyerPaymentLovelace: 0n };
 }
+
+export { basePlan as jabEconomicPlan };

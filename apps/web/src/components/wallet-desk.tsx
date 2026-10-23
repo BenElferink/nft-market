@@ -1,7 +1,11 @@
 "use client";
 
+import { BundleMigrationControl } from "./bundle-migration-control";
+import { JpgBatchCancelActions } from "./jpg-batch-cancel-actions";
+import { walletSessionKey } from "@/lib/wallet-session-key";
+
 import { Button } from "@/components/ui/button";
-import { Tag, PackageMinus, Pencil, ArrowRightLeft, ShoppingBag, HandCoins } from "lucide-react";
+import { Tag, PackageMinus, Pencil, ShoppingBag, HandCoins } from "lucide-react";
 
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 
@@ -12,6 +16,7 @@ import type {
   ChainId,
   CollectionRecord,
   Listing,
+  Offer,
   TxIntent,
 } from "@aggro/types";
 import {
@@ -29,7 +34,6 @@ import {
   compactNumber,
   formatAgo,
   listIntent,
-  migrateIntent,
   offerIntent,
   readAppNetwork,
   unlistIntent,
@@ -50,7 +54,7 @@ import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
 import { identitySameAccount, ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
-import { connectedNetworkError, listingAccessForSession, migrateHint } from "@/lib/listing-access";
+import { connectedNetworkError, listingAccessForSession } from "@/lib/listing-access";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { AddToCart } from "@/lib/cart";
 import { parseAdaAmount } from "@/lib/sanitize";
@@ -117,6 +121,18 @@ export function WalletDesk({
   const discoveryCSV = discoveryAddresses.addresses.join(",");
   const discoveryKey = `${requestKey}:${discoveryCSV}`;
   const freshListings = discovery?.key === discoveryKey ? discovery.rows : EMPTY_LISTINGS;
+  const offerScopeKey=JSON.stringify([walletSessionKey(session),discoveryKey,ownPage]),[offerBinding,setOfferBinding]=useState({key:offerScopeKey,epoch:0});
+  if(offerBinding.key!==offerScopeKey)setOfferBinding({key:offerScopeKey,epoch:offerBinding.epoch+1});
+  const offerKey=JSON.stringify([offerBinding.key,offerBinding.epoch]),[offerDiscovery,setOfferDiscovery]=useState<{key:string;rows:Offer[];error?:string}|null>(null);
+  const ownerOffers=offerDiscovery?.key===offerKey?offerDiscovery.rows:[];
+  useEffect(()=>{
+    if(!ownPage||networkError||deskChain!=="cardano"||!discoveryCSV)return;
+    const controller=new AbortController();
+    void publicAPI.walletOffers({path:{chain:deskChain},query:{address,paymentAddresses:discoveryCSV.split(",")},signal:controller.signal}).then(rows=>{
+      if(controller.signal.aborted)return;if(!Array.isArray(rows))throw new Error("Invalid wallet offer response.");setOfferDiscovery({key:offerKey,rows});
+    }).catch(()=>{if(!controller.signal.aborted)setOfferDiscovery({key:offerKey,rows:[],error:"Owned offer lookup failed. Refresh this wallet to try again."});});
+    return()=>controller.abort();
+  },[address,deskChain,discoveryCSV,offerKey,ownPage,networkError]);
   const inventory = useMemo(() => {
     const nftListings = mergeWalletListings(listings, freshListings).filter(walletInventoryListing);
     const nftHoldings = holdings.filter((holding) =>
@@ -213,6 +229,9 @@ export function WalletDesk({
       <p className="break-all font-mono text-xs text-muted" title={address}>
         {address}
       </p>
+      {ownPage && deskChain === "cardano" ? <JpgBatchCancelActions listings={mergeWalletListings(listings, freshListings)} offers={ownerOffers} /> : null}
+      {ownPage && !networkError && deskChain === "cardano" && discoveryCSV && offerDiscovery?.key !== offerKey ? <p role="status" className="text-sm text-muted">Loading existing owned offers…</p> : null}
+      {ownPage && offerDiscovery?.key === offerKey && offerDiscovery.error ? <p role="status" className="break-words text-sm text-danger">{offerDiscovery.error}</p> : null}
       <Tabs id="wallet-inventory" label="Wallet inventory" value={tab} onChange={setTab} className="seg" options={[
         { value: "listed", label: `Listed ${compactNumber(inventory.listed.length)}` },
         { value: "unlisted", label: `Unlisted ${compactNumber(inventory.unlisted.length)}` },
@@ -232,7 +251,7 @@ export function WalletDesk({
       <VirtualGrid
         items={rows}
         getKey={(item) =>
-          item.status === "listed" ? item.listing.id : item.holding.unit
+          item.status === "listed" ? item.listing.projectionId ?? item.listing.id : item.holding.unit
         }
         estimateRowHeight={380}
         columns={{ min: 2, mid: 3, max: 4 }}
@@ -363,7 +382,7 @@ function WalletAsset({
         badge={<ActivityKindBadge kind={listing && listingHasAsk(listing) ? "list" : "unlist"} size="s" data-testid="wallet-asset-status" />}
         cornerBadge={<AssetKindBadge quantity={holding.quantity} truncate />}
         subtitle={<Link href={collectionHref} className="block truncate tracking-tight" title={collectionLabel}>{collectionLabel}</Link>}
-        quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing && (listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
+        quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
         metadata={listing && listingHasAsk(listing) ? <>
           <VenueBadge venue={listing.venue} chain={listing.chain} size="s" />
           {listedAgo ? <time className="text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago" suppressHydrationWarning>{listedAgo}</time> : null}
@@ -432,16 +451,8 @@ function WalletAsset({
               <Pencil className="size-3.5 shrink-0" aria-hidden="true" />Update price
             </Button>
           ) : null}
-          {canMigrate && listing ? (
-            <Button variant="primary"
-              type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
-              title={migrateHint(listing.venue)}
-              onClick={() => setPending(migrateIntent(listing))}
-            >
-              <ArrowRightLeft className="size-3.5 shrink-0" aria-hidden="true" />Migrate to Aggro
-            </Button>
-          ) : null}
+          {canMigrate && listing ? <BundleMigrationControl listing={listing} compact/> : null}
+          {listing?.auction ? <Link href={assetHref} className="btn-primary max-w-full whitespace-normal px-2.5 py-1 text-xs">View auction</Link> : null}
           {canBuy && listing ? (
             <>
               <Link

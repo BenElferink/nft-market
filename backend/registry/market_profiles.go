@@ -47,13 +47,17 @@ var loadProfiles = sync.OnceValue(func() []MarketProfile {
 	hashPattern := regexp.MustCompile(`^[a-f0-9]{56}$`)
 	for _, p := range document.Profiles {
 		key := p.Network + ":" + p.PaymentHash
-		if p.ID == "" || ids[p.ID] || hashes[key] || p.Network != "mainnet" || !hashPattern.MatchString(p.PaymentHash) || p.Evidence.Ticket == "" || p.Evidence.Reason == "" || p.MaxOrders < 1 || p.MaxOrders > 10 {
+		if p.ID == "" || ids[p.ID] || hashes[key] || p.Network != "mainnet" || !hashPattern.MatchString(p.PaymentHash) || p.Evidence.Ticket == "" || p.Evidence.Reason == "" || p.MaxOrders < 1 || p.MaxOrders > 10 && (p.ID != "cnft-v3-escrow" || p.MaxOrders > 16) {
 			panic(fmt.Sprintf("invalid market profile %q", p.ID))
 		}
 		if p.Language != "PlutusV1" && p.Language != "PlutusV2" && p.Language != "PlutusV3" && p.Language != "Native" {
 			panic("invalid market script language")
 		}
-		if len(p.Actions) != 5 {
+		expectedActions := 5
+		if _, ok := p.Actions["settleAuction"]; ok {
+			expectedActions++
+		}
+		if len(p.Actions) != expectedActions {
 			panic("incomplete market action gate")
 		}
 		for _, a := range []string{"buy", "unlist", "migrate", "acceptOffer", "cancelOffer"} {

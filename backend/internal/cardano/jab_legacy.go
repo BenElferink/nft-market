@@ -22,6 +22,7 @@ type JabLegacyDatum struct {
 type JabLegacyBuyPlan struct {
 	*LegacyBuyPlan
 	Order                                                               *JabLegacyDatum
+	IncidentalAssets                                                    []Asset
 	SellerPayoutLovelace                                                *big.Int
 	CombinesSellerAndEscrow, RequiresUniquePayoutAddresses              bool
 	ForbidsPubkeyOutputDatums, RequiresSourceNFT, RequiresBuyerDelivery bool
@@ -226,7 +227,16 @@ func PlanJabLegacyBuy(d *JabLegacyDatum, u UTxO) (*JabLegacyBuyPlan, error) {
 		return nil, err
 	}
 	s := d.Sale
-	if len(assets) != 1 || assets[0].Unit != s.Policy+s.Name || !IsNFT(assets[0].Unit, assets[0].Quantity) {
+	incidental := []Asset{}
+	found := false
+	for _, asset := range assets {
+		if asset.Unit == s.Policy+s.Name {
+			found = IsNFT(asset.Unit, asset.Quantity)
+		} else {
+			incidental = append(incidental, asset)
+		}
+	}
+	if !found {
 		return nil, errors.New("JOB legacy buy requires exactly its datum NFT")
 	}
 	programFee := jabLegacyThreshold(new(big.Int).Quo(new(big.Int).Mul(s.Price, big.NewInt(200)), big.NewInt(10000)))
@@ -270,7 +280,7 @@ func PlanJabLegacyBuy(d *JabLegacyDatum, u UTxO) (*JabLegacyBuyPlan, error) {
 	}
 	redeemer, _ := JabLegacyRedeemer("buy")
 	plan := &LegacyBuyPlan{Datum: &d.LegacyMarketDatum, NominalPrice: new(big.Int).Set(s.Price), Price: new(big.Int).Set(s.Price), ValidatorSellerMinimum: new(big.Int).Sub(new(big.Int).Sub(s.Price, programFee), royalty), SellerLovelace: seller, RoyaltyLovelace: royalty, VenueFeeLovelace: fee, DepositLovelace: coins, Payouts: payouts, Redeemer: redeemer, RequiresSingleSigner: true, AggroFeeSignerCompatible: false, RequiresSingleScriptInput: true, ForbidsInlineDatums: true, ForbidsReferenceInputs: true}
-	return &JabLegacyBuyPlan{LegacyBuyPlan: plan, Order: d, SellerPayoutLovelace: new(big.Int).Set(sellerOutput), CombinesSellerAndEscrow: true, RequiresUniquePayoutAddresses: true, ForbidsPubkeyOutputDatums: true, RequiresSourceNFT: true, RequiresBuyerDelivery: true, ProgramAllowsAdditionalSigners: true}, nil
+	return &JabLegacyBuyPlan{LegacyBuyPlan: plan, Order: d, IncidentalAssets: incidental, SellerPayoutLovelace: new(big.Int).Set(sellerOutput), CombinesSellerAndEscrow: true, RequiresUniquePayoutAddresses: true, ForbidsPubkeyOutputDatums: true, RequiresSourceNFT: true, RequiresBuyerDelivery: true, ProgramAllowsAdditionalSigners: true}, nil
 }
 func jabLegacyAuthenticatedSource(u UTxO, network string) (any, error) {
 	if network != "mainnet" || u.DatumType != "hash" || !Hash.MatchString(u.DatumHash) {

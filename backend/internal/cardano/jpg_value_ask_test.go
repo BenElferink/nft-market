@@ -9,6 +9,7 @@ import (
 
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"github.com/btcsuite/btcd/btcutil/bech32"
 	"github.com/fxamacker/cbor/v2"
 	"golang.org/x/crypto/blake2b"
 )
@@ -80,7 +81,7 @@ func TestJPGValueAskExactNativeAndMixedProgram(t *testing.T) {
 }
 
 func TestJPGValueAskRejectsSourceAndDatumAmbiguity(t *testing.T) {
-	for _, name := range []string{"network", "profile", "ref", "index", "ref-script", "datum-hash", "inline-hash", "bundle", "quantity", "invalid-ada", "wildcard", "no-owner", "negative", "same-nft", "empty-value", "pointer-payout", "pointer-source"} {
+	for _, name := range []string{"network", "profile", "ref", "index", "ref-script", "datum-hash", "inline-hash", "bundle", "quantity", "invalid-ada", "wildcard", "no-owner", "negative", "same-nft", "empty-value", "out-of-range-pointer-payout", "out-of-range-pointer-source"} {
 		t.Run(name, func(t *testing.T) {
 			u := jpgValueAskFixture(t, false)
 			network := "mainnet"
@@ -104,12 +105,11 @@ func TestJPGValueAskRejectsSourceAndDatumAmbiguity(t *testing.T) {
 				u.Assets = append(u.Assets, Asset{Unit: strings.Repeat("bb", 28), Quantity: "1"})
 			case "quantity":
 				u.Assets[0].Quantity = "2"
-			case "pointer-source":
-				a, err := common.NewAddressFromParts(common.AddressTypeScriptPointer, 1, legacyPurchaseHex(t, JPGV2ScriptHash), []byte{1, 2, 3})
-				if err != nil {
-					t.Fatal(err)
-				}
-				u.Address = a.String()
+			case "out-of-range-pointer-source":
+				raw := append([]byte{0x51}, legacyPurchaseHex(t, JPGV2ScriptHash)...)
+				raw = append(raw, []byte{0x90, 0x80, 0x80, 0x80, 0, 0, 0}...)
+				words, _ := bech32.ConvertBits(raw, 8, 5, true)
+				u.Address, _ = bech32.Encode("addr", words)
 			case "invalid-ada":
 				u.Lovelace = "01"
 			default:
@@ -137,8 +137,8 @@ func TestJPGValueAskRejectsSourceAndDatumAmbiguity(t *testing.T) {
 				if name == "no-owner" {
 					p[0] = marketAddr(0x22, false, false)
 				}
-				if name == "pointer-payout" {
-					p[0] = marketC(0, marketC(0, legacyPurchaseHex(t, strings.Repeat("11", 28))), marketC(0, marketC(1, uint64(1), uint64(2), uint64(3))))
+				if name == "out-of-range-pointer-payout" {
+					p[0] = marketC(0, marketC(0, legacyPurchaseHex(t, strings.Repeat("11", 28))), marketC(0, marketC(1, uint64(0x100000000), uint64(2), uint64(3))))
 				}
 				if name == "empty-value" {
 					p[1] = map[any]any{}
@@ -166,8 +166,8 @@ func TestJPGValueAskProjectionOmitsAbsentNativeAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanJPGValueAsk(u, "mainnet", a.String()); err == nil {
-		t.Fatal("pointer buyer cannot be built by current browser SDK")
+	if plan, err := PlanJPGValueAsk(u, "mainnet", a.String()); err != nil || plan.BuyerAddress != a.String() {
+		t.Fatal("bounded pointer buyer identity must remain exact", err)
 	}
 }
 
@@ -232,8 +232,55 @@ func TestJPGValueAskQuantityBoundsKeepNativeAskIdentity(t *testing.T) {
 			t.Fatal("unsigned exact or aggregate consideration overflow admitted")
 		}
 		order, err := DecodeForeignOrder(u, "mainnet")
-		if err == nil && (order.JPGValueAsk != nil || !order.RecoveryOnly) {
-			t.Fatal("overflow gained a trading action", order)
+		if err != nil || order.JPGGeneralValue == nil || order.RecoveryOnly {
+			t.Fatal("valid aggregate consideration lost the complete-Value split adapter", order, err)
+		}
+	}
+}
+
+func TestJPGValueAskPointerSourcePayoutAndBuyer(t *testing.T) {
+	u := jpgValueAskFixture(t, false)
+	source, _ := common.NewAddressFromParts(common.AddressTypeScriptPointer, 1, legacyPurchaseHex(t, JPGV2ScriptHash), []byte{0, 0, 0})
+	u.Address = source.String()
+	d, _ := AuthenticatedDatum(u)
+	_, f, _ := Constr(d)
+	_, payout, _ := Constr(f[1].([]any)[0])
+	payout[0] = marketC(0, marketC(0, legacyPurchaseHex(t, strings.Repeat("11", 28))), marketC(0, marketC(1, uint64(0xffffffff), uint64(0xffff), uint64(0xffff))))
+	raw, _ := PlutusDataCBOR(d)
+	hash := blake2b.Sum256(raw)
+	u.Datum, u.DatumHash = hex.EncodeToString(raw), hex.EncodeToString(hash[:])
+	ask, err := ParseJPGValueAsk(u, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address, err := Address(ask.RefundAddress, "mainnet", true)
+	if err != nil || address.Type() != common.AddressTypeKeyPointer {
+		t.Fatal("pointer seller lost identity", err)
+	}
+	buyer, _ := common.NewAddressFromParts(common.AddressTypeKeyPointer, 1, legacyPurchaseHex(t, strings.Repeat("77", 28)), []byte{0, 0, 0})
+	plan, err := PlanJPGValueAsk(u, "mainnet", buyer.String())
+	if err != nil || plan.BuyerAddress != buyer.String() || plan.Outputs[len(plan.Outputs)-1].Address != buyer.String() {
+		t.Fatal("pointer buyer lost identity", err)
+	}
+}
+
+func TestJPGValueAskRejectsPayoutPointerComponentOverflowBeforeNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		field int
+		value any
+	}{{0, uint64(0x100000000)}, {1, uint64(0x10000)}, {2, uint64(0x10000)}, {0, int64(-1)}, {1, int64(-1)}, {2, int64(-1)}} {
+		u := jpgValueAskFixture(t, false)
+		d, _ := AuthenticatedDatum(u)
+		_, fields, _ := Constr(d)
+		_, payout, _ := Constr(fields[1].([]any)[0])
+		pointer := []any{uint64(0), uint64(0), uint64(0)}
+		pointer[tc.field] = tc.value
+		payout[0] = marketC(0, marketC(0, legacyPurchaseHex(t, strings.Repeat("11", 28))), marketC(0, marketC(1, pointer...)))
+		raw, _ := PlutusDataCBOR(d)
+		hash := blake2b.Sum256(raw)
+		u.Datum, u.DatumHash = hex.EncodeToString(raw), hex.EncodeToString(hash[:])
+		if _, err := ParseJPGValueAsk(u, "mainnet"); err == nil {
+			t.Fatal("out-of-range pointer must not be normalized into a different payout", tc.field, tc.value)
 		}
 	}
 }
