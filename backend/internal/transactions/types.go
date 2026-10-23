@@ -178,13 +178,11 @@ type Validation struct {
 	RequiredKeys  []string     `json:"requiredKeys"`
 }
 type Provider interface {
-	Resolve(context.Context, []cardano.Ref) ([]cardano.UTxO, error)
+	provider.LedgerQueries
+	provider.DatumReader
+	provider.Evaluator
+	provider.Submitter
 	ByUnit(context.Context, string) ([]cardano.UTxO, error)
-	Datum(context.Context, string) (string, error)
-	Protocol(context.Context) (provider.Protocol, error)
-	Tip(context.Context) (int64, error)
-	Evaluate(context.Context, string) ([]provider.Evaluation, error)
-	Submit(context.Context, string) (string, error)
 }
 
 // FeeSigner is private to the authorizer process. Sign receives raw body-hash
