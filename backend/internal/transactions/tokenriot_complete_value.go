@@ -16,6 +16,9 @@ func tokenRiotCompleteListing(l Listing, source cardano.UTxO, order *cardano.For
 	if err != nil {
 		return err
 	}
+	if live.TokenRiot == nil || live.TokenRiot.Kind != "ask" {
+		return errors.New("Token Riot listing source must be an original Swappable ask")
+	}
 	*order = *live
 	if l.MarketOrder == nil {
 		return errors.New("Token Riot complete source requires its authenticated order manifest")
@@ -35,6 +38,9 @@ func tokenRiotCompletePaymentUnit(b *Build, order *cardano.ForeignOrder) (string
 	if order.TokenRiotValue == nil {
 		return b.SelectedPaymentUnit, nil
 	}
+	if order.TokenRiot == nil || order.TokenRiot.Kind != "ask" {
+		return "", errors.New("Token Riot purchase requires a Swappable ask")
+	}
 	if len(b.SelectedReceives) > 0 && !tokenRiotSameAssets(b.SelectedReceives, order.TokenRiotValue.Manifest.Offered) {
 		return "", errors.New("Token Riot source delivers its complete reviewed Value")
 	}
@@ -48,6 +54,9 @@ func tokenRiotCompletePaymentUnit(b *Build, order *cardano.ForeignOrder) (string
 			return "", errors.New("ADA price selects no native token")
 		}
 		return "", nil
+	}
+	if len(payments) == 0 {
+		return "", errors.New("Token Riot native purchase has no original payment obligation")
 	}
 	assets := payments[0].Value.Assets
 	if len(assets) != 1 || assets[0].Quantity != d.Payment.Amount.String() || assets[0].Unit[:56] != d.Payment.PolicyID || b.SelectedPaymentUnit != "" && b.SelectedPaymentUnit != assets[0].Unit {

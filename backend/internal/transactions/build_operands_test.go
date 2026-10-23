@@ -22,7 +22,7 @@ func TestBuildOperandsDoNotSilentlyChangeTheOperation(t *testing.T) {
 			}
 		})
 	}
-	for _, b := range []Build{{Action: "accept-offer", SelectedReceives: []cardano.Asset{}}, {Action: "migrate", Items: []Item{{}}, MigrationOrder: &cardano.MarketOrderManifest{}}, {Action: "settle-auction", Auction: &Listing{}, AuctionAction: "close"}} {
+	for _, b := range []Build{{Action: "accept-offer", SelectedReceives: []cardano.Asset{}}, {Action: "migrate", Listing: &Listing{}, Items: []Item{{}}, MigrationOrder: &cardano.MarketOrderManifest{}}, {Action: "settle-auction", Auction: &Listing{}, AuctionAction: "close"}} {
 		if err := validateBuildOperands(&b); err != nil {
 			t.Fatal(err)
 		}

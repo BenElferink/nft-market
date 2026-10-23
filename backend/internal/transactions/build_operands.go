@@ -8,6 +8,9 @@ func validateBuildOperands(b *Build) error {
 	if b == nil {
 		return errors.New("missing market operation")
 	}
+	if b.Action == "migrate" && (b.Listing == nil || len(b.Listings) > 0 || b.Offer != nil) {
+		return errors.New("migration requires exactly one source listing without offer or batch operands")
+	}
 	if b.JPGCancelSource != nil && (b.Action != "cancel-offer" || b.Offer == nil || b.Offer.Venue != "jpg-v2" || b.Offer.MarketProfile != "jpg-v2-swap" || b.JPGCancelSource.Profile != "jpg-v2-swap" || b.Listing != nil || len(b.Listings) > 0 || len(b.Offers) > 0 || b.SourceOrder != nil || b.CNFTAction != "") {
 		return errors.New("JPG owner cancellation source requires one exact existing offer without other source operands")
 	}
