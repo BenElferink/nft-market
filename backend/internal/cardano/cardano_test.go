@@ -268,9 +268,12 @@ func TestCapturedAdapterParity(t *testing.T) {
 				}
 				return
 			}
-			if f.Name == "tokhunListingFixture" {
-				if listing != nil || offer != nil {
-					t.Fatal("accepted historical invalid hex unit containing 70kh")
+			if f.Venue != "aggro" {
+				// These old parity captures used a generic inferred escrow ABI.
+				// None is exact deployment/datum evidence. The profile decoder
+				// must reject them, including the native JPG fee collector.
+				if e == nil || listing != nil || offer != nil {
+					t.Fatal("accepted an unverified historical generic venue fixture")
 				}
 				return
 			}

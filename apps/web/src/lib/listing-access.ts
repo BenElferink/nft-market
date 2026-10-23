@@ -11,10 +11,15 @@ import {
   resolveChain,
   venueActionUnavailable,
   venueCan,
+  marketOrderCan,
+  marketActionReason,
+  marketProfileById,
 } from "@aggro/types";
-import { inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
+import { cardanoBech32ToHex, inferWalletNetwork, readAppNetwork, walletNetworkError, type Cip30NetworkId } from "@aggro/tx";
+import { isJpgValueCartListing, marketOrderFitsCart } from "./cart-order";
 import { walletOwnerAddress } from "@/lib/asset-owner";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import {
   controlsPayment,
   identityFromAddresses,
@@ -38,6 +43,8 @@ export type ListingAccess = {
   offerDisabledReason?: string;
   canUnlist: boolean;
   canMigrate: boolean;
+  /** Separate confirmed recovery and Aggro listing, never an atomic migrate intent. */
+  canStagedMigrate: boolean;
   canUpdatePrice: boolean;
   canList: boolean;
   canCart: boolean;
@@ -45,17 +52,42 @@ export type ListingAccess = {
 };
 
 type ListingKey = Pick<Listing, "seller" | "venue"> & {
+  marketProfile?: string;
+  marketAddress?: string;
+  marketOwnerKey?: string;
   chain?: ChainId;
   priceLovelace?: string;
+  recoveryOnly?: boolean;
+  nativePrice?: Listing["nativePrice"];
+  priceAssets?: Listing["priceAssets"];
+  marketOrder?: Listing["marketOrder"];
   asset?: Partial<Pick<Listing["asset"], "quantity" | "unit">>;
 };
+
+/** Only Wayup's authenticated datum owner can authorize its stake-key recovery. */
+function controlsWayupOwner(listing: ListingKey, identity: WalletIdentity): boolean {
+  if (listing.venue !== "wayup" || !listing.marketOwnerKey || !/^[0-9a-f]{56}$/.test(listing.marketOwnerKey)) return false;
+  const profile = listing.marketProfile ? marketProfileById(listing.marketProfile) : null;
+  if (profile?.id !== "wayup-ask" || profile.abi !== "wayup-v2" || profile.venue !== "wayup" || profile.network !== "mainnet" || profile.language !== "PlutusV2") return false;
+  try {
+    const market = cardanoBech32ToHex(listing.marketAddress ?? ""), header = Number.parseInt(market.slice(0, 2), 16), kind = header >> 4;
+    if ((header & 15) !== 1 || ![1, 3, 7].includes(kind) || market.slice(2, 58) !== profile.paymentHash || market.length !== (kind === 7 ? 58 : 114)) return false;
+  } catch { return false; }
+  return identity.addresses.some(address => {
+    try {
+      const raw = cardanoBech32ToHex(address), header = Number.parseInt(raw.slice(0, 2), 16), kind = header >> 4;
+      if ((header & 15) !== 1 || ![0, 2, 6].includes(kind) || raw.length !== (kind === 6 ? 58 : 114)) return false;
+      return raw.slice(2, 58) === listing.marketOwnerKey || (kind === 0 && raw.slice(58) === listing.marketOwnerKey);
+    } catch { return false; }
+  });
+}
 
 function tradeFlags(listing: ListingKey) {
   const kind = assetKindFromQuantity(listing.asset?.quantity);
   const burned = kind === "burned";
   const nft = kind === "nft";
-  const buyOk = venueCan(listing.venue, "buy") && !burned;
-  const offerOk = venueCan("aggro", "offer") && nft;
+  const buyOk = marketOrderCan(listing, "buy") && !burned;
+  const offerOk = venueCan("aggro", "offer") && nft && !listing.recoveryOnly;
   return {
     kind,
     burned,
@@ -64,8 +96,8 @@ function tradeFlags(listing: ListingKey) {
     offerOk,
     buyDisabledReason: burned
       ? "This asset is burned"
-      : !venueCan(listing.venue, "buy")
-        ? venueActionUnavailable(listing.venue, "buy")
+      : !marketOrderCan(listing, "buy")
+        ? marketActionReason(listing, "buy") ?? venueActionUnavailable(listing.venue, "buy")
         : undefined,
     offerDisabledReason: assetKindActionReason(kind, "offer") ?? undefined,
   };
@@ -97,6 +129,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -113,10 +146,22 @@ export function listingAccess(opts: {
   const connected = Boolean((identity.address || identity.addresses.length > 0) && opts.connectedChain);
   const chainMatch = !opts.connectedChain || opts.connectedChain === chain;
   const owner = walletOwnerAddress(opts.listing.seller);
-  const ownAccount = Boolean(connected && chainMatch && owner && identitySameAccount(identity, owner));
-  const isSeller = Boolean(connected && chainMatch && owner && controlsPayment(identity, owner));
+  const wayupOwner = controlsWayupOwner(opts.listing, identity);
+  const ownAccount = Boolean(connected && chainMatch && (wayupOwner || (owner && identitySameAccount(identity, owner))));
+  const isSeller = Boolean(connected && chainMatch && (opts.listing.venue === "wayup" ? wayupOwner : owner && controlsPayment(identity, owner)));
   const flags = tradeFlags(opts.listing);
   const listed = listingHasAsk(opts.listing);
+  const profile = opts.listing.marketProfile ? marketProfileById(opts.listing.marketProfile) : null;
+
+  if (isAggroFeeReceiptUnit(opts.listing.asset?.unit)) {
+    return {
+      chain, isSeller: false, ownAccount, chainMatch,
+      canBuy: false, canOffer: false, showOffer: false,
+      canUnlist: !opts.networkError && listed && isSeller && marketOrderCan(opts.listing, "unlist"),
+      canMigrate: false, canStagedMigrate: false, canUpdatePrice: false, canList: false, canCart: false,
+      reason: ownAccount ? "seller" : connected ? "buyer" : "guest",
+    };
+  }
 
   if (opts.networkError) {
     return {
@@ -131,6 +176,7 @@ export function listingAccess(opts: {
       offerDisabledReason: opts.networkError,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -149,6 +195,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
       canCart: false,
@@ -167,6 +214,7 @@ export function listingAccess(opts: {
       showOffer: false,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: !flags.burned,
       canCart: false,
@@ -183,8 +231,9 @@ export function listingAccess(opts: {
       canBuy: false,
       canOffer: false,
       showOffer: false,
-      canUnlist: listed && isSeller && venueCan(opts.listing.venue, "unlist"),
-      canMigrate: listed && isSeller && venueCan(opts.listing.venue, "migrate") && !flags.burned,
+      canUnlist: listed && isSeller && marketOrderCan(opts.listing, "unlist"),
+      canMigrate: listed && isSeller && marketOrderCan(opts.listing, "migrate") && !flags.burned,
+      canStagedMigrate: listed && isSeller && flags.nft && !opts.listing.recoveryOnly && opts.listing.venue !== "aggro" && profile?.migration === "staged" && marketOrderCan(opts.listing, "unlist"),
       canUpdatePrice: listed && isSeller && venueCan(opts.listing.venue, "updatePrice") && !flags.burned,
       canList: false,
       canCart: false,
@@ -205,9 +254,10 @@ export function listingAccess(opts: {
       offerDisabledReason: flags.offerDisabledReason,
       canUnlist: false,
       canMigrate: false,
+      canStagedMigrate: false,
       canUpdatePrice: false,
       canList: false,
-      canCart: listed && flags.buyOk,
+      canCart: listed && flags.buyOk && marketOrderFitsCart(opts.listing) && (isJpgValueCartListing(opts.listing) || !opts.listing.nativePrice && !opts.listing.priceAssets?.length),
       reason: "guest",
     };
   }
@@ -224,9 +274,10 @@ export function listingAccess(opts: {
     offerDisabledReason: flags.offerDisabledReason,
     canUnlist: false,
     canMigrate: false,
+    canStagedMigrate: false,
     canUpdatePrice: false,
     canList: false,
-    canCart: listed && flags.buyOk,
+    canCart: listed && flags.buyOk && marketOrderFitsCart(opts.listing) && (isJpgValueCartListing(opts.listing) || !opts.listing.nativePrice && !opts.listing.priceAssets?.length),
     reason: "buyer",
   };
 }
@@ -278,6 +329,8 @@ export function chainConnectHint(chain: ChainId = DEFAULT_CHAIN): string {
   return `Connect ${names[chain]} to trade this NFT.`;
 }
 
-export function migrateHint(venue: Listing["venue"]): string {
-  return `Migrate from ${VENUE_LABEL[venue]} onto Aggro`;
+export function migrateHint(venue: Listing["venue"], staged = false): string {
+  return staged
+    ? `Recover from ${VENUE_LABEL[venue]}, then review a separate Aggro listing`
+    : `Migrate from ${VENUE_LABEL[venue]} onto Aggro`;
 }

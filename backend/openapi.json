@@ -1504,7 +1504,8 @@
             "name": "address",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "A network-matched key stake address, or a validated key-payment address. Payment lookup includes its same-key enterprise projection and returns no invented stake identity."
           }
         ],
         "responses": {
@@ -1609,6 +1610,21 @@
             "name": "address",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "paymentAddresses",
+            "description": "Optional public discovery hints: at most 200 network-matched key-payment addresses. Enterprise projections and payment owner keys are derived by the server; these hints grant no signing authority.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "maxLength": 200
+              }
             }
           }
         ],
@@ -4908,6 +4924,399 @@
           }
         }
       }
+    },
+    "/transactions/prepare": {
+      "post": {
+        "operationId": "prepareTransaction",
+        "summary": "Resolve live foreign order or exact-source listing terms before confirmation",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TxIntent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareTransactionInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/listings/{id}/auction-bids": {
+      "get": {
+        "operationId": "auctionBids",
+        "summary": "Find qualified existing bids for an authenticated auction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded qualified existing bids; more candidates require another explicit read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bids": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Offer"
+                      }
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "bids",
+                    "hasMore"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/offers/{id}/activity-escrows": {
+      "get": {
+        "operationId": "activityEscrows",
+        "summary": "Find current authenticated existing Activity escrows and their counter",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded current escrow inventory; continue explicitly using the returned cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "escrows": {
+                      "type": "array",
+                      "maxItems": 32,
+                      "items": {
+                        "$ref": "#/components/schemas/Offer"
+                      }
+                    },
+                    "counter": {
+                      "$ref": "#/components/schemas/CNFTExchangeCounter"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "escrows",
+                    "counter",
+                    "hasMore"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/market/activity-escrows": {
+      "get": {
+        "operationId": "marketActivityEscrows",
+        "summary": "Find current authenticated existing Activity escrows without an asset or owner target",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded current escrow inventory; continue explicitly using the returned cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "escrows": {
+                      "type": "array",
+                      "maxItems": 32,
+                      "items": {
+                        "$ref": "#/components/schemas/Offer"
+                      }
+                    },
+                    "counter": {
+                      "$ref": "#/components/schemas/CNFTExchangeCounter"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "escrows",
+                    "counter",
+                    "hasMore"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wallet/{chain}/offers": {
+      "get": {
+        "operationId": "walletOffers",
+        "summary": "Indexed existing offers owned by validated payment-address hints",
+        "parameters": [
+          {
+            "name": "chain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "address",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "paymentAddresses",
+            "description": "Optional public discovery hints: at most 200 network-matched key-payment addresses. Enterprise projections and payment owner keys are derived by the server; these hints grant no signing authority.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Offer"
+                  },
+                  "maxItems": 500
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Rejected or temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5038,6 +5447,57 @@
             "items": {
               "$ref": "#/components/schemas/AssetTrait"
             }
+          },
+          "marketProfile": {
+            "type": "string",
+            "description": "Reviewed script deployment identity. Display metadata is independently checked against live inputs."
+          },
+          "marketAddress": {
+            "type": "string"
+          },
+          "marketTerms": {
+            "$ref": "#/components/schemas/MarketTerms"
+          },
+          "marketOwnerKey": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$",
+            "description": "Authenticated source datum cancellation key. It can be a stake key for Wayup; never grants authority without live revalidation."
+          },
+          "nativePrice": {
+            "$ref": "#/components/schemas/NativePrice"
+          },
+          "priceAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Exact chosen native payment quantities in the prepared transaction."
+          },
+          "recoveryOnly": {
+            "type": "boolean",
+            "description": "Authenticated owner recovery only. The zero ADA price is not a sale quote. Buying, cart selection and offers are unavailable for this order form."
+          },
+          "marketOrder": {
+            "$ref": "#/components/schemas/MarketOrderManifest"
+          },
+          "projectionId": {
+            "type": "string",
+            "description": "Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged."
+          },
+          "priceScope": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "order"
+            ]
+          },
+          "auction": {
+            "$ref": "#/components/schemas/MarketAuctionState"
+          },
+          "cnftClose": {
+            "$ref": "#/components/schemas/CNFTCloseState"
           }
         },
         "required": [
@@ -5086,6 +5546,57 @@
           },
           "offeror": {
             "type": "string"
+          },
+          "marketProfile": {
+            "type": "string",
+            "description": "Reviewed script deployment identity. Display metadata is independently checked against live inputs."
+          },
+          "marketAddress": {
+            "type": "string"
+          },
+          "marketTerms": {
+            "$ref": "#/components/schemas/MarketTerms"
+          },
+          "amountAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Actual native asset proceeds escrowed in the existing offer, separate from amountLovelace."
+          },
+          "targetListing": {
+            "$ref": "#/components/schemas/UtxoRef",
+            "description": "Exact original ask output bound by the existing offering. It must be consumed with the offer to accept."
+          },
+          "recoveryOnly": {
+            "type": "boolean",
+            "description": "Authenticated owner cancellation only; this order is not eligible for acceptance."
+          },
+          "marketOrder": {
+            "$ref": "#/components/schemas/MarketOrderManifest"
+          },
+          "projectionId": {
+            "type": "string",
+            "description": "Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged."
+          },
+          "priceScope": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "order"
+            ]
+          },
+          "auctionBid": {
+            "$ref": "#/components/schemas/MarketAuctionBid"
+          },
+          "cnftClose": {
+            "$ref": "#/components/schemas/CNFTCloseState"
+          },
+          "targetSourceOrder": {
+            "$ref": "#/components/schemas/MarketOrderManifest",
+            "description": "Authenticated original protocol peer without a fabricated NFT listing. Required for the Token Riot ADA-only Swappable raw peer form."
           }
         },
         "required": [
@@ -5255,6 +5766,38 @@
           },
           "collectionPolicyId": {
             "type": "string"
+          },
+          "priceAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume."
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
+          },
+          "priceScope": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "order"
+            ],
+            "description": "An order price is a bundle total, never an allocated per-asset price."
+          },
+          "projectionId": {
+            "type": "string",
+            "description": "Presentation identity for an asset or policy membership; canonical order identity and source outref remain unchanged."
           }
         },
         "required": [
@@ -5294,6 +5837,14 @@
           },
           "side": {
             "$ref": "#/components/schemas/PayoutSide"
+          },
+          "assets": {
+            "type": "array",
+            "maxItems": 256,
+            "description": "Exact native asset quantities, in raw ledger units, transferred in this payout. These are never ADA amounts.",
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
           }
         },
         "required": [
@@ -5314,7 +5865,9 @@
           "reject-offer",
           "migrate",
           "registry-update",
-          "update-price"
+          "update-price",
+          "settle-auction",
+          "redeem-activity"
         ]
       },
       "TxBuildTarget": {
@@ -5377,6 +5930,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "sourceUtxo": {
+            "$ref": "#/components/schemas/UtxoRef",
+            "description": "Exact confirmed wallet output to consume for a separately reviewed single-NFT Aggro listing. Cannot be batched with another listing."
+          },
+          "maxRoyaltyBps": {
+            "type": "string",
+            "pattern": "^[0-9]+$",
+            "description": "Royalty ceiling returned by exact-source listing preparation. Must still equal the current registry at build and validation."
           }
         },
         "required": [
@@ -5423,6 +5985,27 @@
                 "items": {
                   "$ref": "#/components/schemas/Listing"
                 }
+              },
+              "selectedPaymentUnit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$",
+                "description": "Explicit payment token selection for a native wildcard-priced source. Independently checked against its live datum."
+              },
+              "selectedPayments": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/MarketPaymentSelection"
+                }
+              },
+              "selectedReceives": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/NativeAssetAmount"
+                }
               }
             },
             "required": [
@@ -5445,6 +6028,14 @@
                 "items": {
                   "$ref": "#/components/schemas/Listing"
                 }
+              },
+              "cnftAction": {
+                "type": "string",
+                "enum": [
+                  "close",
+                  "emergency-close"
+                ],
+                "description": "Explicit original DirectSale timeout or emergency exit; never an order creation."
               }
             },
             "required": [
@@ -5513,6 +6104,27 @@
               },
               "offer": {
                 "$ref": "#/components/schemas/Offer"
+              },
+              "cnftAction": {
+                "type": "string",
+                "enum": [
+                  "close",
+                  "emergency-close"
+                ],
+                "description": "Explicit original DirectSale timeout or emergency exit; never an order creation."
+              },
+              "offers": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Offer"
+                },
+                "description": "Explicit same-owner existing cancellation group:2 JPG V2 ADA-only offers, or2..16 CNFT Escrows. Required offer equals the first source; original datums and complete refunds are independently verified."
+              },
+              "jpgCancelSource": {
+                "$ref": "#/components/schemas/MarketOrderManifest",
+                "description": "Exact native JPG V2 source returned with one same-owner existing ADA offer under grouped C0. No Listing or NFT is invented; service-free full-source recovery only."
               }
             },
             "required": [
@@ -5538,6 +6150,26 @@
               },
               "assetUnit": {
                 "type": "string"
+              },
+              "selectedPayments": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/MarketPaymentSelection"
+                }
+              },
+              "selectedReceives": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/NativeAssetAmount"
+                }
+              },
+              "sourceOrder": {
+                "$ref": "#/components/schemas/MarketOrderManifest",
+                "description": "Explicit original protocol source for a supported bound offer without an NFT Listing. Mutually exclusive with listing and assetUnit."
               }
             },
             "required": [
@@ -5579,11 +6211,86 @@
               },
               "listing": {
                 "$ref": "#/components/schemas/Listing"
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/TxBuildListItem"
+                }
+              },
+              "migrationOrder": {
+                "$ref": "#/components/schemas/MarketOrderManifest",
+                "description": "Source-bound original Value allocation to explicitly priced new Aggro asks and owner refund. Returned by preparation and independently reconstructed during validation."
               }
             },
             "required": [
               "action",
               "listing"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "settle-auction"
+                ]
+              },
+              "auction": {
+                "$ref": "#/components/schemas/Listing"
+              },
+              "auctionAction": {
+                "type": "string",
+                "enum": [
+                  "collect-bids",
+                  "close",
+                  "emergency-close"
+                ]
+              },
+              "bids": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Offer"
+                }
+              }
+            },
+            "required": [
+              "action",
+              "auction",
+              "auctionAction"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "redeem-activity"
+                ]
+              },
+              "escrows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "$ref": "#/components/schemas/Offer"
+                }
+              },
+              "exchangeCounter": {
+                "$ref": "#/components/schemas/CNFTExchangeCounter"
+              }
+            },
+            "required": [
+              "action",
+              "escrows"
             ],
             "additionalProperties": false
           }
@@ -5611,7 +6318,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Payout"
-            }
+            },
+            "maxItems": 512
           },
           "notes": {
             "type": "array",
@@ -5700,7 +6408,9 @@
               "bid",
               "accept",
               "reject",
-              "cancel"
+              "cancel",
+              "update-auction",
+              "redeem-activity"
             ]
           },
           "policyId": {
@@ -5732,6 +6442,43 @@
           "previousAmountLovelace": {
             "type": "string",
             "pattern": "^[0-9]+$"
+          },
+          "amountAssets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            },
+            "description": "Authenticated native consideration in raw ledger units, separate from ADA amounts and never converted to ADA volume."
+          },
+          "nativePrice": {
+            "$ref": "#/components/schemas/NativePrice",
+            "description": "Native listing terms, including a policy wildcard before the buyer chooses an exact payment token."
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "marketOrder": {
+            "$ref": "#/components/schemas/MarketOrderManifest"
+          },
+          "priceScope": {
+            "type": "string",
+            "enum": [
+              "asset",
+              "order"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
+          },
+          "targetSourceOrder": {
+            "$ref": "#/components/schemas/MarketOrderManifest",
+            "description": "Original coupled protocol peer retained for a raw exchange; does not create sale or NFT membership."
           }
         },
         "required": [
@@ -6531,6 +7278,14 @@
             "pattern": "^[0-9]+$"
           },
           "bidLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "venueFeeLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "escrowContributionLovelace": {
             "type": "string",
             "pattern": "^[0-9]+$"
           }
@@ -7432,6 +8187,532 @@
           "asOf"
         ],
         "additionalProperties": false
+      },
+      "MarketTerms": {
+        "type": "object",
+        "properties": {
+          "payouts": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/Payout"
+            }
+          },
+          "sellerLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "royaltyLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "venueFeeLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "depositLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "escrowLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "nftDepositLovelace": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "payouts",
+          "sellerLovelace",
+          "royaltyLovelace",
+          "venueFeeLovelace",
+          "depositLovelace",
+          "escrowLovelace",
+          "nftDepositLovelace"
+        ],
+        "additionalProperties": false
+      },
+      "PrepareTransactionInput": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "$ref": "#/components/schemas/TxIntent"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "intent",
+          "wallet"
+        ],
+        "additionalProperties": false
+      },
+      "NativeAssetAmount": {
+        "type": "object",
+        "properties": {
+          "unit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "unit",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "NativePrice": {
+        "type": "object",
+        "description": "Native token price in raw ledger units. Not an ADA valuation. Wildcards require an explicit selected payment token under the policy.",
+        "properties": {
+          "policyId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "assetName": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{2}){0,32}$"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "anyToken": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "policyId",
+          "assetName",
+          "quantity",
+          "anyToken"
+        ],
+        "additionalProperties": false
+      },
+      "MarketOrderValue": {
+        "type": "object",
+        "properties": {
+          "lovelace": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Exact unsigned raw ledger quantity, bounded independently to uint64."
+          },
+          "assets": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
+          }
+        },
+        "required": [
+          "lovelace"
+        ],
+        "additionalProperties": false
+      },
+      "MarketOrderSource": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/UtxoRef"
+          },
+          "address": {
+            "type": "string"
+          },
+          "datumHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Hash of the original authenticated datum bytes; inline datums retain their original encoding."
+          },
+          "value": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "ref",
+          "address",
+          "datumHash",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "MarketPolicyAmount": {
+        "type": "object",
+        "properties": {
+          "policyId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "policyId",
+          "quantity"
+        ],
+        "additionalProperties": false
+      },
+      "MarketOrderObligation": {
+        "type": "object",
+        "properties": {
+          "payoutIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "address": {
+            "type": "string"
+          },
+          "exact": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          },
+          "wildcards": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/MarketPolicyAmount"
+            }
+          }
+        },
+        "required": [
+          "payoutIndex",
+          "address",
+          "exact"
+        ],
+        "additionalProperties": false
+      },
+      "MarketSourceAllocation": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "taker",
+              "maker",
+              "protocol",
+              "continuation",
+              "burn"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "role",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "MarketOrderManifest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "orderId": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "mainnet",
+              "preprod",
+              "preview"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MarketOrderSource"
+          },
+          "makerAuthority": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "refundAddress": {
+            "type": "string"
+          },
+          "offered": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
+          },
+          "obligations": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/MarketOrderObligation"
+            }
+          },
+          "sourceAllocations": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/MarketSourceAllocation"
+            }
+          },
+          "walletFunding": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 80,
+            "description": "Explicit ordinary wallet native assets that supplement advertised delivery. Original source allocations still partition the complete source; taker allocations plus this funding equal Offered. Protocol validators independently bind each deficit and active wallet.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "value": {
+                  "$ref": "#/components/schemas/MarketOrderValue"
+                }
+              },
+              "required": [
+                "address",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "version",
+          "orderId",
+          "network",
+          "profile",
+          "source",
+          "makerAuthority",
+          "refundAddress",
+          "offered",
+          "obligations"
+        ],
+        "additionalProperties": false,
+        "description": "One authenticated order per source outref. Asset views are memberships; the economic price belongs to the complete order. Preparation and private validation independently reconstruct this manifest from live evidence."
+      },
+      "MarketPaymentSelection": {
+        "type": "object",
+        "properties": {
+          "payoutIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "policyId": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "assets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/NativeAssetAmount"
+            }
+          }
+        },
+        "required": [
+          "payoutIndex",
+          "policyId",
+          "assets"
+        ],
+        "additionalProperties": false
+      },
+      "MarketAuctionState": {
+        "type": "object",
+        "properties": {
+          "deadlineMs": {
+            "type": "string"
+          },
+          "batcherDeadlineMs": {
+            "type": "string"
+          },
+          "reserveLovelace": {
+            "type": "string"
+          },
+          "highest": {
+            "type": "object",
+            "properties": {
+              "ownerKeyHash": {
+                "type": "string"
+              },
+              "amountLovelace": {
+                "type": "string"
+              },
+              "bidTimeMs": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ownerKeyHash",
+              "amountLovelace",
+              "bidTimeMs"
+            ],
+            "additionalProperties": false
+          },
+          "emergencyKeyHash": {
+            "type": "string"
+          },
+          "advertisedValue": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "deadlineMs",
+          "batcherDeadlineMs",
+          "reserveLovelace",
+          "advertisedValue"
+        ],
+        "additionalProperties": false
+      },
+      "MarketAuctionBid": {
+        "type": "object",
+        "properties": {
+          "unlockingValidatorHash": {
+            "type": "string"
+          },
+          "witnessPolicy": {
+            "type": "string"
+          },
+          "validFromMs": {
+            "type": "string"
+          },
+          "validToMs": {
+            "type": "string"
+          },
+          "wantedValue": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "unlockingValidatorHash",
+          "witnessPolicy",
+          "validFromMs",
+          "validToMs",
+          "wantedValue"
+        ],
+        "additionalProperties": false
+      },
+      "CNFTCloseState": {
+        "type": "object",
+        "properties": {
+          "timeout": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Original CloseInfo POSIX milliseconds."
+          },
+          "emergencyKey": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}$"
+          },
+          "requiredValue": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "requiredValue"
+        ],
+        "additionalProperties": false
+      },
+      "MarketOrderPayment": {
+        "type": "object",
+        "properties": {
+          "payoutIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "address": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          }
+        },
+        "required": [
+          "payoutIndex",
+          "address",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "CNFTExchangeCounter": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/MarketOrderSource"
+          },
+          "count": {
+            "type": "string",
+            "pattern": "^(0|-?[1-9][0-9]*)$"
+          },
+          "rewardRate": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "burnQuantity": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "nextCount": {
+            "type": "string",
+            "pattern": "^(0|-?[1-9][0-9]*)$"
+          },
+          "activityUnit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$"
+          },
+          "rewardUnit": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{56}(?:[a-f0-9]{2}){0,32}$"
+          },
+          "continuationValue": {
+            "$ref": "#/components/schemas/MarketOrderValue"
+          },
+          "rewards": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/components/schemas/MarketOrderPayment"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "count",
+          "activityUnit",
+          "rewardUnit",
+          "rewardRate",
+          "burnQuantity",
+          "nextCount",
+          "continuationValue",
+          "rewards"
+        ],
+        "additionalProperties": false,
+        "description": "Authenticated original Exchanger counter plus exact selected burn, owner rewards and continuing value. Read-only inventory has zero burn; preparation reconstructs selection-dependent fields."
       }
     }
   }

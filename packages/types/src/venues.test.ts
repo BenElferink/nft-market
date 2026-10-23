@@ -46,7 +46,7 @@ describe("third-party venues", () => {
       venueFromAddress(
         "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
       ),
-    ).toBe("wayup");
+    ).toBe(null);
     expect(venueFromAddress(VENUE_ADDRESSES["jpg-v3-ask-v1"])).toBe("jpg-v3");
     expect(venueFromAddress(VENUE_ADDRESSES["jpg-v2-enterprise"])).toBe("jpg-v2");
     expect(venueFromAddress(CNFTIO_ADDRESSES[0])).toBe("cnftio");

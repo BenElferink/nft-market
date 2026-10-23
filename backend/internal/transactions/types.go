@@ -13,10 +13,11 @@ import (
 )
 
 type Payout struct {
-	Address  string `json:"address"`
-	Lovelace string `json:"lovelace"`
-	Label    string `json:"label,omitempty"`
-	Side     string `json:"side,omitempty"`
+	Address  string          `json:"address"`
+	Lovelace string          `json:"lovelace"`
+	Label    string          `json:"label,omitempty"`
+	Side     string          `json:"side,omitempty"`
+	Assets   []cardano.Asset `json:"assets,omitempty"`
 }
 type Asset struct {
 	PolicyID string `json:"policyId"`
@@ -25,20 +26,45 @@ type Asset struct {
 	Quantity string `json:"quantity,omitempty"`
 	Decimals *int   `json:"decimals,omitempty"`
 }
+type MarketTerms struct {
+	Escrow     string   `json:"escrowLovelace"`
+	NFTDeposit string   `json:"nftDepositLovelace"`
+	Payouts    []Payout `json:"payouts"`
+	Seller     string   `json:"sellerLovelace"`
+	Royalty    string   `json:"royaltyLovelace"`
+	VenueFee   string   `json:"venueFeeLovelace"`
+	Deposit    string   `json:"depositLovelace"`
+}
+type PrepareRequest struct {
+	Intent Intent `json:"intent"`
+	Wallet Wallet `json:"wallet"`
+}
 type Listing struct {
-	ID          string      `json:"id"`
-	Venue       string      `json:"venue"`
-	Chain       string      `json:"chain,omitempty"`
-	UTxO        cardano.Ref `json:"utxo"`
-	Asset       Asset       `json:"asset"`
-	Name        string      `json:"name"`
-	Image       string      `json:"image"`
-	Price       string      `json:"priceLovelace"`
-	Seller      string      `json:"seller"`
-	PolicyID    string      `json:"collectionPolicyId"`
-	ListedAt    string      `json:"listedAt,omitempty"`
-	Description string      `json:"description,omitempty"`
-	Files       []struct {
+	CNFTClose      *cardano.CNFTCloseState      `json:"cnftClose,omitempty"`
+	ProjectionID   string                       `json:"projectionId,omitempty"`
+	PriceScope     string                       `json:"priceScope,omitempty"`
+	Auction        *cardano.MarketAuctionState  `json:"auction,omitempty"`
+	MarketOrder    *cardano.MarketOrderManifest `json:"marketOrder,omitempty"`
+	RecoveryOnly   bool                         `json:"recoveryOnly,omitempty"`
+	NativePrice    *cardano.NativePrice         `json:"nativePrice,omitempty"`
+	PriceAssets    []cardano.Asset              `json:"priceAssets,omitempty"`
+	MarketOwnerKey string                       `json:"marketOwnerKey,omitempty"`
+	MarketProfile  string                       `json:"marketProfile,omitempty"`
+	MarketAddress  string                       `json:"marketAddress,omitempty"`
+	MarketTerms    *MarketTerms                 `json:"marketTerms,omitempty"`
+	ID             string                       `json:"id"`
+	Venue          string                       `json:"venue"`
+	Chain          string                       `json:"chain,omitempty"`
+	UTxO           cardano.Ref                  `json:"utxo"`
+	Asset          Asset                        `json:"asset"`
+	Name           string                       `json:"name"`
+	Image          string                       `json:"image"`
+	Price          string                       `json:"priceLovelace"`
+	Seller         string                       `json:"seller"`
+	PolicyID       string                       `json:"collectionPolicyId"`
+	ListedAt       string                       `json:"listedAt,omitempty"`
+	Description    string                       `json:"description,omitempty"`
+	Files          []struct {
 		Src  string `json:"src"`
 		Mime string `json:"mime,omitempty"`
 		Name string `json:"name,omitempty"`
@@ -49,21 +75,35 @@ type Listing struct {
 	} `json:"traits,omitempty"`
 }
 type Offer struct {
-	ID       string      `json:"id"`
-	Venue    string      `json:"venue"`
-	Chain    string      `json:"chain,omitempty"`
-	UTxO     cardano.Ref `json:"utxo"`
-	Kind     string      `json:"kind"`
-	PolicyID string      `json:"policyId"`
-	Name     string      `json:"assetName,omitempty"`
-	Amount   string      `json:"amountLovelace"`
-	Offeror  string      `json:"offeror"`
+	TargetSourceOrder *cardano.MarketOrderManifest `json:"targetSourceOrder,omitempty"`
+	CNFTClose         *cardano.CNFTCloseState      `json:"cnftClose,omitempty"`
+	ProjectionID      string                       `json:"projectionId,omitempty"`
+	PriceScope        string                       `json:"priceScope,omitempty"`
+	AuctionBid        *cardano.MarketAuctionBid    `json:"auctionBid,omitempty"`
+	MarketOrder       *cardano.MarketOrderManifest `json:"marketOrder,omitempty"`
+	RecoveryOnly      bool                         `json:"recoveryOnly,omitempty"`
+	AmountAssets      []cardano.Asset              `json:"amountAssets,omitempty"`
+	TargetListing     *cardano.Ref                 `json:"targetListing,omitempty"`
+	MarketProfile     string                       `json:"marketProfile,omitempty"`
+	MarketAddress     string                       `json:"marketAddress,omitempty"`
+	MarketTerms       *MarketTerms                 `json:"marketTerms,omitempty"`
+	ID                string                       `json:"id"`
+	Venue             string                       `json:"venue"`
+	Chain             string                       `json:"chain,omitempty"`
+	UTxO              cardano.Ref                  `json:"utxo"`
+	Kind              string                       `json:"kind"`
+	PolicyID          string                       `json:"policyId"`
+	Name              string                       `json:"assetName,omitempty"`
+	Amount            string                       `json:"amountLovelace"`
+	Offeror           string                       `json:"offeror"`
 }
 type Item struct {
-	Unit     string `json:"unit"`
-	Price    string `json:"priceLovelace"`
-	Quantity string `json:"quantity,omitempty"`
-	Name     string `json:"name,omitempty"`
+	Unit          string       `json:"unit"`
+	Price         string       `json:"priceLovelace"`
+	Quantity      string       `json:"quantity,omitempty"`
+	Name          string       `json:"name,omitempty"`
+	SourceUTxO    *cardano.Ref `json:"sourceUtxo,omitempty"`
+	MaxRoyaltyBPS string       `json:"maxRoyaltyBps,omitempty"`
 }
 type Target struct {
 	Kind     string `json:"kind"`
@@ -71,16 +111,29 @@ type Target struct {
 	Name     string `json:"assetName,omitempty"`
 }
 type Build struct {
-	Action    string    `json:"action"`
-	Items     []Item    `json:"items,omitempty"`
-	Listings  []Listing `json:"listings,omitempty"`
-	Listing   *Listing  `json:"listing,omitempty"`
-	Offer     *Offer    `json:"offer,omitempty"`
-	AssetUnit string    `json:"assetUnit,omitempty"`
-	NewPrice  string    `json:"newPriceLovelace,omitempty"`
-	Amount    string    `json:"amountLovelace,omitempty"`
-	Target    *Target   `json:"target,omitempty"`
-	Offeror   string    `json:"offeror,omitempty"`
+	JPGCancelSource     *cardano.MarketOrderManifest          `json:"jpgCancelSource,omitempty"`
+	SourceOrder         *cardano.MarketOrderManifest          `json:"sourceOrder,omitempty"`
+	Escrows             []Offer                               `json:"escrows,omitempty"`
+	ExchangeCounter     *cardano.CNFTExchangeCounter          `json:"exchangeCounter,omitempty"`
+	Offers              []Offer                               `json:"offers,omitempty"`
+	CNFTAction          string                                `json:"cnftAction,omitempty"`
+	MigrationOrder      *cardano.MarketOrderManifest          `json:"migrationOrder,omitempty"`
+	Auction             *Listing                              `json:"auction,omitempty"`
+	AuctionAction       string                                `json:"auctionAction,omitempty"`
+	Bids                []Offer                               `json:"bids,omitempty"`
+	SelectedPayments    []cardano.MarketOrderPaymentSelection `json:"selectedPayments,omitempty"`
+	SelectedReceives    []cardano.Asset                       `json:"selectedReceives,omitempty"`
+	SelectedPaymentUnit string                                `json:"selectedPaymentUnit,omitempty"`
+	Action              string                                `json:"action"`
+	Items               []Item                                `json:"items,omitempty"`
+	Listings            []Listing                             `json:"listings,omitempty"`
+	Listing             *Listing                              `json:"listing,omitempty"`
+	Offer               *Offer                                `json:"offer,omitempty"`
+	AssetUnit           string                                `json:"assetUnit,omitempty"`
+	NewPrice            string                                `json:"newPriceLovelace,omitempty"`
+	Amount              string                                `json:"amountLovelace,omitempty"`
+	Target              *Target                               `json:"target,omitempty"`
+	Offeror             string                                `json:"offeror,omitempty"`
 }
 type Intent struct {
 	Kind         string   `json:"kind"`
@@ -109,12 +162,14 @@ type Request struct {
 	Witnesses  string `json:"witnesses,omitempty"`
 }
 type Confirmation struct {
-	Service    string `json:"serviceLovelace"`
-	Seller     string `json:"sellerLovelace"`
-	Royalty    string `json:"royaltyLovelace"`
-	NFTDeposit string `json:"nftDepositLovelace"`
-	Ask        string `json:"askLovelace"`
-	Bid        string `json:"bidLovelace"`
+	VenueFee           string `json:"venueFeeLovelace,omitempty"`
+	EscrowContribution string `json:"escrowContributionLovelace,omitempty"`
+	Service            string `json:"serviceLovelace"`
+	Seller             string `json:"sellerLovelace"`
+	Royalty            string `json:"royaltyLovelace"`
+	NFTDeposit         string `json:"nftDepositLovelace"`
+	Ask                string `json:"askLovelace"`
+	Bid                string `json:"bidLovelace"`
 }
 type Validation struct {
 	BodyHash      string       `json:"bodyHash"`
@@ -156,11 +211,11 @@ func (e *PendingSubmissionError) Error() string {
 	return "signed transaction submission outcome is pending"
 }
 
-type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid *big.Int }
+type amounts struct{ Service, Seller, Royalty, NFTDeposit, Ask, Bid, VenueFee, EscrowContribution *big.Int }
 
 func newAmounts() amounts {
-	return amounts{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
+	return amounts{new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)}
 }
 func (a amounts) confirmation() Confirmation {
-	return Confirmation{a.Service.String(), a.Seller.String(), a.Royalty.String(), a.NFTDeposit.String(), a.Ask.String(), a.Bid.String()}
+	return Confirmation{Service: a.Service.String(), Seller: a.Seller.String(), Royalty: a.Royalty.String(), NFTDeposit: a.NFTDeposit.String(), Ask: a.Ask.String(), Bid: a.Bid.String(), VenueFee: a.VenueFee.String(), EscrowContribution: a.EscrowContribution.String()}
 }

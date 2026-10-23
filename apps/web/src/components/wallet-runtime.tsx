@@ -12,7 +12,7 @@ import { Drawer } from "@/components/drawer";
 import { ConnectChainPicker } from "@/components/chain-filter";
 import { useDisplayedWallets, type DisplayedWallet } from "@/lib/use-displayed-wallets";
 import { submitRegistryTransaction } from "@/lib/registry-submit";
-import { evaluateSubmit } from "@/lib/submit-intent";
+import { evaluateSubmit, type SubmissionObserver } from "@/lib/submit-intent";
 import { cardanoBech32ToHex, cardanoHexToBech32, stakeAddressFrom } from "@/lib/cardano-address";
 import { EMPTY_HELD_UNITS, nftUnitsFromBalance } from "@/lib/wallet-balance";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -138,6 +138,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
 
   const walletApi = cardano.handler?.enabledApi;
   const submissionScope = JSON.stringify([sessionSlice.isConnected, sessionSlice.connectedChain, sessionSlice.networkId, sessionSlice.address, sessionSlice.stakeAddress, sessionSlice.addresses]);
+  const sessionToken = useMemo(() => ({ scope: submissionScope, api: walletApi }), [submissionScope, walletApi]);
   const liveSubmission = useRef<{ scope: string; api: typeof walletApi } | null>(null);
   useLayoutEffect(() => {
     liveSubmission.current = { scope: submissionScope, api: walletApi };
@@ -145,7 +146,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
   }, [submissionScope, walletApi]);
 
   const submitIntent = useCallback(
-    async (intent: TxIntent) => {
+    async (intent: TxIntent, observer?: SubmissionObserver) => {
       const api = walletApi;
       const active = liveSubmission.current;
       if (!active || active.scope !== submissionScope || active.api !== api) return { status: "error" as const, message: "The wallet session changed. Review this action again." };
@@ -160,6 +161,7 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
         addresses: sessionSlice.addresses,
         stakeAddress: sessionSlice.stakeAddress,
         isCurrent: () => liveSubmission.current === active,
+        observer,
         walletApi: api
           ? {
               signTx: (tx, partial) => api.signTx(tx, partial ?? true),
@@ -169,6 +171,14 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
     },
     [walletApi, submissionScope, sessionSlice, cip30Addresses],
   );
+
+  const refreshUtxos = useCallback(async () => {
+    const active = liveSubmission.current;
+    if (!active || active.scope !== submissionScope || active.api !== walletApi || !walletApi) throw new Error("Reconnect the original wallet to refresh ownership.");
+    const rows = await walletApi.getUtxos();
+    if (liveSubmission.current !== active) throw new Error("The wallet changed during ownership refresh. Review this action again.");
+    return rows ?? [];
+  }, [submissionScope, walletApi]);
 
   const submitRegistry = useCallback<WalletSession["submitRegistry"]>(async (request, reviewedServiceLovelace) => {
     const api = cardano.handler?.enabledApi;
@@ -220,6 +230,8 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       signLoyaltyData,
       canSignData,
       discoverHolderHints,
+      refreshUtxos,
+      sessionToken,
       connectTarget,
       setConnectTarget,
       ...sessionSlice,
@@ -239,6 +251,8 @@ function RuntimeSession({ request, onSession }: { request: { chain: ChainId; id:
       signLoyaltyData,
       canSignData,
       discoverHolderHints,
+      refreshUtxos,
+      sessionToken,
       connectTarget,
       setConnectTarget,
       sessionSlice,

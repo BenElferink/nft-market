@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,11 +17,20 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/coder/websocket"
+	"github.com/fxamacker/cbor/v2"
 )
 
 func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 	unit, hash := strings.Repeat("a", 56)+"01", strings.Repeat("b", 64)
 	wallet, err := cardano.FromKeys(strings.Repeat("c", 56), strings.Repeat("d", 56), "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	constr := func(fields ...any) cbor.Tag { return cbor.Tag{Number: 121, Content: fields} }
+	key, _ := hex.DecodeString(strings.Repeat("c", 56))
+	stake, _ := hex.DecodeString(strings.Repeat("d", 56))
+	payoutAddress := constr(constr(key), constr(constr(constr(stake))))
+	encoded, err := cbor.Marshal(constr([]any{constr(payoutAddress, uint64(42000000))}, key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,9 +44,9 @@ func TestOwnerReadSkipsUnneededDatumAndReferenceScriptRequests(t *testing.T) {
 			if venueOutput.Load() {
 				w.Write(store.JSON([]store.Document{{
 					"transaction_id": hash, "output_index": 0,
-					"address": "addr1zxgx3far7qygq0k6epa0zcvcvrevmn0ypsnfsue94nsn3tvpw288a4x0xf8pxgcntelxmyclq83s0ykeehchz2wtspks905plm",
+					"address": "addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7efvjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8ekstg4qrx",
 					"value":   store.Document{"coins": 2000000, "assets": store.Document{unit[:56] + "." + unit[56:]: 1}},
-					"datum":   store.Document{"owner": wallet, "payouts": []store.Document{{"amount": "42000000"}}},
+					"datum":   hex.EncodeToString(encoded), "datum_type": "inline",
 				}}))
 				return
 			}

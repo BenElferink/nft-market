@@ -1,7 +1,11 @@
 "use client";
 
+import { BundleMigrationControl } from "./bundle-migration-control";
+import { JpgBatchCancelActions } from "./jpg-batch-cancel-actions";
+import { walletSessionKey } from "@/lib/wallet-session-key";
+
 import { Button } from "@/components/ui/button";
-import { Tag, PackageMinus, Pencil, ArrowRightLeft, ShoppingBag, HandCoins } from "lucide-react";
+import { Tag, PackageMinus, Pencil, ShoppingBag, HandCoins } from "lucide-react";
 
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 
@@ -12,6 +16,7 @@ import type {
   ChainId,
   CollectionRecord,
   Listing,
+  Offer,
   TxIntent,
 } from "@aggro/types";
 import {
@@ -29,12 +34,13 @@ import {
   compactNumber,
   formatAgo,
   listIntent,
-  migrateIntent,
   offerIntent,
+  readAppNetwork,
   unlistIntent,
   updatePriceIntent,
 } from "@aggro/tx";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
+import { ListingNativeConsideration } from "@/components/native-assets";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import {
   AssetKindBadge,
@@ -43,20 +49,26 @@ import {
 } from "@/components/venue-badge";
 import { PageIntro } from "@/components/page-intro";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
+import { StagedMigrationControl } from "@/components/staged-migration-control";
 import { VirtualGrid } from "@/components/virtual-grid";
 import { useWalletSession } from "@/components/wallet-session";
 import { shortAddr } from "@/lib/address";
 import { identitySameAccount, ownsWalletPage, sessionIdentity } from "@/lib/cardano-address";
-import { connectedNetworkError, listingAccessForSession, migrateHint } from "@/lib/listing-access";
+import { connectedNetworkError, listingAccessForSession } from "@/lib/listing-access";
 import { sessionHoldsUnit } from "@/lib/wallet-balance";
 import { AddToCart } from "@/lib/cart";
 import { parseAdaAmount } from "@/lib/sanitize";
 import {
   holdingFromUnit,
+  mergeWalletListings,
+  walletDiscoveryAddresses,
+  walletInventoryListing,
   splitWalletInventory,
   type InventoryItem,
   type WalletHolding,
 } from "@/lib/wallet-inventory";
+
+const EMPTY_LISTINGS: Listing[] = [];
 
 const EMPTY_COLLECTIONS: readonly Pick<
   CollectionRecord,
@@ -98,17 +110,40 @@ export function WalletDesk({
     setPageAddresses([]);
     setPageStake(null);
   }
+  const [discovery, setDiscovery] = useState<{ key: string; rows: Listing[]; error?: string } | null>(null);
+  // CIP-30 addresses supplement discovery only on the connected wallet's own
+  // page. Public holdings remain useful on every page and never grant control.
+  const discoveryAddresses = useMemo(() => walletDiscoveryAddresses([
+    ...(ownPage && !networkError && session.connectedChain === deskChain ? [...session.addresses, session.address ?? ""] : []),
+    address,
+    ...pageAddresses,
+  ], readAppNetwork() === "mainnet" ? 1 : 0), [ownPage, networkError, session.connectedChain, session.addresses, session.address, deskChain, address, pageAddresses]);
+  const discoveryCSV = discoveryAddresses.addresses.join(",");
+  const discoveryKey = `${requestKey}:${discoveryCSV}`;
+  const freshListings = discovery?.key === discoveryKey ? discovery.rows : EMPTY_LISTINGS;
+  const offerScopeKey=JSON.stringify([walletSessionKey(session),discoveryKey,ownPage]),[offerBinding,setOfferBinding]=useState({key:offerScopeKey,epoch:0});
+  if(offerBinding.key!==offerScopeKey)setOfferBinding({key:offerScopeKey,epoch:offerBinding.epoch+1});
+  const offerKey=JSON.stringify([offerBinding.key,offerBinding.epoch]),[offerDiscovery,setOfferDiscovery]=useState<{key:string;rows:Offer[];error?:string}|null>(null);
+  const ownerOffers=offerDiscovery?.key===offerKey?offerDiscovery.rows:[];
+  useEffect(()=>{
+    if(!ownPage||networkError||deskChain!=="cardano"||!discoveryCSV)return;
+    const controller=new AbortController();
+    void publicAPI.walletOffers({path:{chain:deskChain},query:{address,paymentAddresses:discoveryCSV.split(",")},signal:controller.signal}).then(rows=>{
+      if(controller.signal.aborted)return;if(!Array.isArray(rows))throw new Error("Invalid wallet offer response.");setOfferDiscovery({key:offerKey,rows});
+    }).catch(()=>{if(!controller.signal.aborted)setOfferDiscovery({key:offerKey,rows:[],error:"Owned offer lookup failed. Refresh this wallet to try again."});});
+    return()=>controller.abort();
+  },[address,deskChain,discoveryCSV,offerKey,ownPage,networkError]);
   const inventory = useMemo(() => {
-    const nftListings = listings.filter((listing) => isCatalogNft(listing.asset));
+    const nftListings = mergeWalletListings(listings, freshListings).filter(walletInventoryListing);
     const nftHoldings = holdings.filter((holding) =>
       isCatalogNft({ quantity: holding.quantity, assetName: holding.assetName }),
     );
     return splitWalletInventory(
       nftListings,
-      { address, addresses: pageAddresses, stakeAddress: pageStake },
+      { address, addresses: [...pageAddresses, ...discoveryAddresses.addresses], stakeAddress: pageStake },
       nftHoldings,
     );
-  }, [listings, address, pageAddresses, pageStake, holdings]);
+  }, [listings, freshListings, address, pageAddresses, pageStake, holdings, discoveryAddresses.addresses]);
 
   useEffect(() => {
     let cancelled = false;
@@ -136,6 +171,19 @@ export function WalletDesk({
       cancelled = true;
     };
   }, [address, deskChain]);
+
+  useEffect(() => {
+    if (deskChain !== "cardano" || !discoveryCSV) return;
+    const controller = new AbortController();
+    void publicAPI.walletListings({ path: { chain: deskChain }, query: { address, paymentAddresses: discoveryCSV.split(",") }, signal: controller.signal })
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(rows)) throw new Error("Invalid wallet listing response.");
+        setDiscovery({ key: discoveryKey, rows });
+      })
+      .catch(() => { if (!controller.signal.aborted) setDiscovery({ key: discoveryKey, rows: [], error: "Owner recovery lookup failed. Refresh this wallet to try again." }); });
+    return () => controller.abort();
+  }, [address, deskChain, discoveryKey, discoveryCSV]);
 
   useEffect(() => {
     const have = new Set(
@@ -181,10 +229,15 @@ export function WalletDesk({
       <p className="break-all font-mono text-xs text-muted" title={address}>
         {address}
       </p>
+      {ownPage && deskChain === "cardano" ? <JpgBatchCancelActions listings={mergeWalletListings(listings, freshListings)} offers={ownerOffers} /> : null}
+      {ownPage && !networkError && deskChain === "cardano" && discoveryCSV && offerDiscovery?.key !== offerKey ? <p role="status" className="text-sm text-muted">Loading existing owned offers…</p> : null}
+      {ownPage && offerDiscovery?.key === offerKey && offerDiscovery.error ? <p role="status" className="break-words text-sm text-danger">{offerDiscovery.error}</p> : null}
       <Tabs id="wallet-inventory" label="Wallet inventory" value={tab} onChange={setTab} className="seg" options={[
         { value: "listed", label: `Listed ${compactNumber(inventory.listed.length)}` },
         { value: "unlisted", label: `Unlisted ${compactNumber(inventory.unlisted.length)}` },
       ]} />
+      {discovery?.key === discoveryKey && discovery.error ? <p role="status" className="break-words text-sm text-danger">{discovery.error}</p> : null}
+      {discoveryAddresses.truncated ? <p role="status" className="text-sm text-muted">Owner lookup covers the first 200 payment addresses.</p> : null}
       {(["listed", "unlisted"] as const).map((panel) => <TabPanel key={panel} id="wallet-inventory" value={panel} selectedValue={tab}>
       {panel === tab ? <>
       {networkError ? <p className="text-sm text-danger">{networkError}</p> : null}
@@ -198,7 +251,7 @@ export function WalletDesk({
       <VirtualGrid
         items={rows}
         getKey={(item) =>
-          item.status === "listed" ? item.listing.id : item.holding.unit
+          item.status === "listed" ? item.listing.projectionId ?? item.listing.id : item.holding.unit
         }
         estimateRowHeight={380}
         columns={{ min: 2, mid: 3, max: 4 }}
@@ -256,6 +309,20 @@ function WalletAsset({
   const holding =
     item.status === "unlisted" ? item.holding : listingToHolding(item.listing);
   const deskChain = listing?.chain ?? chain;
+  // An unlisted holding carries display identity only. The staged controller
+  // resumes its saved source by unit; this stub cannot authorize recovery.
+  const stagedListing: Listing = listing ?? {
+    id: `holding:${holding.unit}`,
+    venue: "aggro",
+    chain: deskChain,
+    utxo: { txHash: "", index: 0 },
+    asset: { unit: holding.unit, policyId: holding.policyId, assetName: holding.assetName, quantity: holding.quantity },
+    name: holding.name,
+    image: holding.image ?? "",
+    priceLovelace: "0",
+    seller: pageAddress,
+    collectionPolicyId: holding.policyId,
+  };
   const assetHref = assetPath(holding.unit, deskChain);
   const collection = collections.find(
     (row) => row.policyId.toLowerCase() === holding.policyId.toLowerCase(),
@@ -265,12 +332,14 @@ function WalletAsset({
     collection?.title ?? defaultCollectionTitle(holding.policyId);
   const access = listing ? listingAccessForSession(listing, session) : null;
   const networkError = connectedNetworkError(session);
+  const [stagedActive, setStagedActive] = useState(false);
   const canUnlist = Boolean(ownPage && listing && access?.canUnlist);
   const canUpdatePrice = Boolean(ownPage && listing && access?.canUpdatePrice);
   const canMigrate = Boolean(ownPage && listing && access?.canMigrate);
   const canList =
     ownPage &&
     !networkError &&
+    !stagedActive &&
     item.status === "unlisted" &&
     assetKindFromQuantity(holding.quantity) !== "burned" &&
     sessionHoldsUnit(session.heldUnits, holding.unit);
@@ -282,7 +351,7 @@ function WalletAsset({
     item.status === "unlisted";
   const offerUnlistedOk =
     canOfferUnlisted && assetKindFromQuantity(holding.quantity) === "nft" && Boolean(pageAddress);
-  const showPrice = canUnlist || canUpdatePrice || canList || canOfferUnlisted;
+  const showPrice = !listing?.recoveryOnly && (canUpdatePrice || canList || canOfferUnlisted);
   const currencyChain = listing?.chain ?? session.connectedChain ?? undefined;
   const [ada, setAda] = useState(listing ? adaAmount(listing.priceLovelace) : "");
   const [pending, setPending] = useState<TxIntent | null>(null);
@@ -290,7 +359,7 @@ function WalletAsset({
   const canPrice = "lovelace" in parsed;
   const confirmLabel =
     pending?.kind === "unlist"
-      ? "Confirm unlist"
+      ? listing?.recoveryOnly ? "Confirm recovery" : "Confirm unlist"
       : pending?.kind === "list"
         ? "Confirm list"
         : pending?.kind === "offer"
@@ -313,7 +382,7 @@ function WalletAsset({
         badge={<ActivityKindBadge kind={listing && listingHasAsk(listing) ? "list" : "unlist"} size="s" data-testid="wallet-asset-status" />}
         cornerBadge={<AssetKindBadge quantity={holding.quantity} truncate />}
         subtitle={<Link href={collectionHref} className="block truncate tracking-tight" title={collectionLabel}>{collectionLabel}</Link>}
-        quote={listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
+        quote={listing?.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing && (listing.marketOrder || listing.nativePrice || listing.priceAssets?.length) ? <ListingNativeConsideration listing={listing} /> : listing && listingHasAsk(listing) ? <AssetCardPrice label="Current ask" amount={listing.priceLovelace} chain={listing.chain} /> : undefined}
         metadata={listing && listingHasAsk(listing) ? <>
           <VenueBadge venue={listing.venue} chain={listing.chain} size="s" />
           {listedAgo ? <time className="text-[11px] text-muted" dateTime={listing.listedAt} data-testid="wallet-listed-ago" suppressHydrationWarning>{listedAgo}</time> : null}
@@ -334,6 +403,7 @@ function WalletAsset({
           <p className="text-xs text-danger">{parsed.error}</p>
         ) : null}
         <div className="mt-auto flex flex-wrap gap-1.5">
+          {ownPage ? <StagedMigrationControl listing={stagedListing} compact onActiveChange={setStagedActive} /> : null}
           {canList ? (
             <Button variant="primary"
               type="button"
@@ -363,7 +433,7 @@ function WalletAsset({
               className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
               onClick={() => setPending(unlistIntent([listing]))}
             >
-              <PackageMinus className="size-3.5 shrink-0" aria-hidden="true" />Unlist
+              <PackageMinus className="size-3.5 shrink-0" aria-hidden="true" />{listing.recoveryOnly ? "Recover assets" : "Unlist"}
             </Button>
           ) : null}
           {canUpdatePrice && listing ? (
@@ -381,16 +451,8 @@ function WalletAsset({
               <Pencil className="size-3.5 shrink-0" aria-hidden="true" />Update price
             </Button>
           ) : null}
-          {canMigrate && listing ? (
-            <Button variant="primary"
-              type="button"
-              className="max-w-full whitespace-normal px-2.5 py-1 text-xs"
-              title={migrateHint(listing.venue)}
-              onClick={() => setPending(migrateIntent(listing))}
-            >
-              <ArrowRightLeft className="size-3.5 shrink-0" aria-hidden="true" />Migrate to Aggro
-            </Button>
-          ) : null}
+          {canMigrate && listing ? <BundleMigrationControl listing={listing} compact/> : null}
+          {listing?.auction ? <Link href={assetHref} className="btn-primary max-w-full whitespace-normal px-2.5 py-1 text-xs">View auction</Link> : null}
           {canBuy && listing ? (
             <>
               <Link
@@ -399,7 +461,7 @@ function WalletAsset({
               >
                 <ShoppingBag className="size-3.5 shrink-0" aria-hidden="true" />Buy
               </Link>
-              <AddToCart listing={listing} />
+              <AddToCart listing={listing} disabled={!access?.canCart} />
             </>
           ) : null}
           {canOfferUnlisted ? (

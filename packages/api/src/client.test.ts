@@ -41,3 +41,12 @@ describe("generated storefront client conforms to the checked-in OpenAPI contrac
     for (const [key, value] of Object.entries(input.headers ?? {})) expect(new Headers(request?.headers).get(key)).toBe(value);
   });
 });
+
+
+it("serializes bounded wallet payment-address hints as the documented CSV query", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("[]", { headers: { "content-type": "application/json" } }));
+  const client = createAPIClient("https://api.example", { fetcher });
+  await client.walletListings({ path: { chain: "cardano" }, query: { address: "stake1page", paymentAddresses: ["addr1base", "addr1enterprise"] } });
+  const url = new URL(String(fetcher.mock.calls[0]![0]));
+  expect(url.searchParams.getAll("paymentAddresses")).toEqual(["addr1base,addr1enterprise"]);
+});

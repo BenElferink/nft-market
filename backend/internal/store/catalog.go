@@ -22,7 +22,7 @@ func (db *DB) CollectionBatch(ctx context.Context, ids []string) ([]Document, er
 	return db.Documents(ctx, `SELECT body - ARRAY['catalogWindow','catalogEtag'] FROM collections WHERE chain='cardano' AND policy_id=ANY($1::text[]) ORDER BY policy_id`, ids)
 }
 func (db *DB) RecentListings(ctx context.Context, limit int) ([]Document, error) {
-	return db.Documents(ctx, `SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits','asset',(l.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,l.body->'asset'->>'quantity')))) FROM listings l LEFT JOIN assets a ON a.chain=l.chain AND a.unit=l.unit WHERE l.chain='cardano' AND COALESCE(a.quantity,l.body->'asset'->>'quantity')='1' AND left(lower(COALESCE(a.asset_name,l.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280') ORDER BY listed_at_ms DESC,l.id LIMIT $1`, limit)
+	return db.Documents(ctx, `SELECT l.body || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN l.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(l.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,l.body->'asset'->>'quantity'))) END FROM market_listing_cards l LEFT JOIN assets a ON a.chain=l.chain AND a.unit=l.unit WHERE l.chain='cardano' AND COALESCE(a.quantity,l.body->'asset'->>'quantity')='1' AND left(lower(COALESCE(a.asset_name,l.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280') ORDER BY listed_at_ms DESC,l.id LIMIT $1`, limit)
 }
 func (db *DB) RecentOffers(ctx context.Context, limit int) ([]Document, error) {
 	return db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' ORDER BY (body->>'createdAtSlot')::bigint DESC NULLS LAST,id DESC LIMIT $1`, limit)
@@ -38,6 +38,9 @@ func Stub(asset Document) Document {
 	}
 	ref := Document{"txHash": strings.Repeat("0", 64), "index": 0}
 	out := Document{"id": "asset:" + unit, "venue": "aggro", "chain": "cardano", "utxo": ref, "asset": Document{"unit": unit, "policyId": unit[:56], "assetName": unit[56:], "quantity": asset["quantity"]}, "name": name, "image": String(asset, "image"), "priceLovelace": "0", "seller": "", "collectionPolicyId": unit[:56]}
+	if String(asset, "quantity") == "" {
+		delete(out["asset"].(Document), "quantity")
+	}
 	for _, k := range []string{"files", "description", "traits"} {
 		if v := asset[k]; v != nil {
 			out[k] = v
@@ -52,15 +55,20 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 	if len(unit) < 56 {
 		return nil, errors.New("invalid asset unit")
 	}
-	listings, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=$1 ORDER BY price_num,id`, unit)
+	listings, e := db.Documents(ctx, `SELECT body FROM market_listing_assets WHERE chain='cardano' AND unit=$1 ORDER BY `+listingPriceRankSQL+`,price_num,id`, unit)
 	if e != nil {
 		return nil, e
 	}
-	offers, e := db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' AND unit=$1 ORDER BY amount_lovelace::numeric DESC,id LIMIT 100`, unit)
+	offers, e := db.Documents(ctx, `SELECT body FROM market_offer_targets WHERE chain='cardano' AND (unit=$1 OR (body ? 'marketOrder' AND kind='collection' AND policy_id=left($1,56))) ORDER BY amount_lovelace::numeric DESC,id,unit LIMIT 100`, unit)
 	if e != nil {
 		return nil, e
 	}
-	sales, e := db.Documents(ctx, `SELECT body FROM sales WHERE chain='cardano' AND unit=$1 ORDER BY sold_at_ms DESC,id LIMIT 100`, unit)
+	peers, e := db.tokenRiotRawPeerOffers(ctx, unit)
+	if e != nil {
+		return nil, e
+	}
+	offers = append(offers, peers...)
+	sales, e := db.Documents(ctx, `SELECT body FROM market_sale_assets WHERE chain='cardano' AND unit=$1 ORDER BY sold_at_ms DESC,id LIMIT 100`, unit)
 	if e != nil {
 		return nil, e
 	}
@@ -85,11 +93,11 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 					l[k] = v
 				}
 			}
-			if a, ok := l["asset"].(map[string]any); ok {
+			if a, ok := l["asset"].(map[string]any); ok && MarketOrderDocument(l) == nil {
 				a["quantity"] = asset["quantity"]
 			}
 		}
-		resolved = Document{"listing": l, "listed": String(l, "priceLovelace") != "0"}
+		resolved = Document{"listing": l, "listed": marketDocumentListed(l)}
 	} else if asset != nil {
 		stub := Stub(asset)
 		listings = append(listings, stub)
@@ -98,6 +106,22 @@ func (db *DB) AssetPage(ctx context.Context, unit string) (Document, error) {
 		sale := sales[0]
 		l := Document{"id": "asset:" + unit, "venue": "aggro", "chain": "cardano", "utxo": Document{"txHash": strings.Repeat("0", 64), "index": 0}, "asset": sale["asset"], "name": sale["name"], "image": sale["image"], "priceLovelace": "0", "seller": "", "collectionPolicyId": unit[:56]}
 		resolved = Document{"listing": l, "listed": false}
+	}
+	if resolved == nil {
+		stub := rawOfferTargetStub(unit, offers)
+		if stub == nil {
+			stub = tokenRiotRawPeerStub(unit, offers)
+		}
+		if stub == nil {
+			stub, e = db.rawOrderHistoryStub(ctx, unit)
+			if e != nil {
+				return nil, e
+			}
+		}
+		if stub != nil {
+			listings = append(listings, stub)
+			resolved = Document{"listing": stub, "listed": false}
+		}
 	}
 	return Document{"catalog": Document{"listings": listings, "offers": offers, "sales": sales, "collections": collections}, "resolved": resolved}, nil
 }
@@ -117,7 +141,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	if collection == nil {
 		return Document{"collection": nil, "listings": []Document{}, "offers": []Document{}, "sales": []Document{}, "latestMintImage": "", "hasMore": false}, nil
 	}
-	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT unit FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND body->'asset'->>'quantity'='1' AND left(lower(body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	unitsDocs, e := db.Documents(ctx, `SELECT jsonb_build_object('unit',unit) FROM(SELECT unit FROM assets WHERE chain='cardano' AND policy_id=$1 AND `+nftSQL+` UNION SELECT unit FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND NOT(body ? 'marketOrder') AND body->'asset'->>'quantity'='1' AND left(lower(body->'asset'->>'assetName'),8) NOT IN ('000643b0','0014df10','001bc280')) u ORDER BY unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -137,7 +161,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	for _, asset := range assets {
 		byAsset[String(asset, "unit")] = asset
 	}
-	asks, e := db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY price_num,id`, units)
+	asks, e := db.Documents(ctx, `SELECT body FROM market_listing_assets WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY `+listingPriceRankSQL+`,price_num,id`, units)
 	if e != nil {
 		return nil, e
 	}
@@ -165,7 +189,7 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 			rows = append(rows, ask)
 		}
 	}
-	offers, e := db.Documents(ctx, `SELECT body FROM offers WHERE chain='cardano' AND policy_id=$1 ORDER BY amount_lovelace::numeric DESC,id LIMIT $2 OFFSET $3`, policy, limit+1, offset)
+	offers, e := db.Documents(ctx, `SELECT body FROM market_offer_targets WHERE chain='cardano' AND policy_id=$1 ORDER BY amount_lovelace::numeric DESC,id,unit LIMIT $2 OFFSET $3`, policy, limit+1, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -182,8 +206,15 @@ func (db *DB) Desk(ctx context.Context, policy string, limit, offset int) (Docum
 	}
 	return Document{"collection": collection, "listings": rows, "offers": offers, "sales": []Document{}, "latestMintImage": image, "hasMore": more}, nil
 }
-func (db *DB) WalletListings(ctx context.Context, address, stake string) ([]Document, error) {
-	return db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND (seller=$1 OR ($2<>'' AND seller_stake=$2)) ORDER BY listed_at_ms DESC,id LIMIT 500`, address, stake)
+
+// WalletListings discovers public rows only. Payment-address hints never grant
+// cancellation authority; transaction preparation still authenticates the datum
+// and requires the actual wallet payment-key signature.
+func (db *DB) WalletListings(ctx context.Context, address, stake string, paymentAddresses, paymentKeys []string) ([]Document, error) {
+	if len(paymentAddresses) > 400 || len(paymentKeys) > 200 {
+		return nil, errors.New("wallet discovery exceeds its safe limit")
+	}
+	return db.Documents(ctx, `SELECT body FROM listings WHERE chain='cardano' AND (seller=$1 OR ($2<>'' AND seller_stake=$2) OR seller=ANY($3::text[]) OR (body ? 'marketOwnerKey' AND body->>'marketOwnerKey'=ANY($4::text[]))) ORDER BY listed_at_ms DESC,id LIMIT 500`, address, stake, paymentAddresses, paymentKeys)
 }
 func (db *DB) Home(ctx context.Context) (Document, error) {
 	home, e := db.Document(ctx, `SELECT body FROM home_rollups WHERE scope='cardano'`)
@@ -248,18 +279,28 @@ func (db *DB) Search(ctx context.Context, query string) ([]Document, error) {
 	return out, nil
 }
 func (db *DB) Activity(ctx context.Context, policy, unit string) ([]Document, error) {
-	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,'')) FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=a.policy_id WHERE a.chain='cardano'`
+	projection, focusJoin, collectionPolicy := "", "", "a.policy_id"
+	if unit != "" {
+		collectionPolicy = "left($1,56)"
+		focusJoin = ` LEFT JOIN assets focused ON focused.chain=a.chain AND focused.unit=$1`
+		projection = ` || CASE WHEN a.body->>'priceScope'='order' THEN jsonb_build_object('unit',$1::text,'policyId',left($1,56),'name',COALESCE(NULLIF(focused.name,''),substr($1,57)),'image',COALESCE(focused.image,'')) ELSE '{}'::jsonb END`
+	} else if policy != "" {
+		collectionPolicy = "$1"
+		focusJoin = ` LEFT JOIN LATERAL (SELECT unit FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND m.policy_id=$1 AND m.unit<>'' ORDER BY CASE m.role WHEN 'traded' THEN 0 WHEN 'offered' THEN 1 ELSE 2 END,m.unit LIMIT 1) member ON true LEFT JOIN assets focused ON focused.chain=a.chain AND focused.unit=member.unit`
+		projection = ` || CASE WHEN a.body->>'priceScope'='order' THEN jsonb_build_object('unit',COALESCE(member.unit,''),'policyId',$1::text,'name',COALESCE(NULLIF(focused.name,''),substr(member.unit,57),''),'image',COALESCE(focused.image,'')) ELSE '{}'::jsonb END`
+	}
+	query := `SELECT a.body||jsonb_build_object('collectionLogo',COALESCE(c.logo,''),'collectionTitle',COALESCE(c.title,''))` + projection + ` FROM activity a LEFT JOIN collections c ON c.chain=a.chain AND c.policy_id=` + collectionPolicy + focusJoin + ` WHERE a.chain='cardano'`
 	args := []any{}
 	if unit != "" {
 		args = append(args, unit)
-		query += " AND a.unit=$1"
+		query += " AND (a.unit=$1 OR EXISTS(SELECT 1 FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND (m.unit=$1 OR (m.role='requested-policy' AND m.policy_id=left($1,56)))))"
 	}
 	if policy != "" {
 		args = append(args, policy)
 		if unit == "" {
-			query += " AND a.policy_id=$1"
+			query += " AND (a.policy_id=$1 OR EXISTS(SELECT 1 FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND m.policy_id=$1))"
 		} else {
-			query += " AND a.policy_id=$2"
+			query += " AND (a.policy_id=$2 OR EXISTS(SELECT 1 FROM activity_members m WHERE m.chain=a.chain AND m.activity_id=a.id AND m.policy_id=$2))"
 		}
 	}
 	rows, e := db.Documents(ctx, query+` ORDER BY a.at_ms DESC,a.id LIMIT 200`, args...)
@@ -282,21 +323,23 @@ func UpsertAsset(ctx context.Context, q Querier, d Document) error {
 	return e
 }
 func UpsertListing(ctx context.Context, q Querier, d Document, run string) error {
+	normalizeMarketOrder(d)
 	a, _ := d["asset"].(map[string]any)
 	u := String(a, "unit")
 	d["runId"] = run
 	d["unit"] = u
-	_, e := q.Exec(ctx, `INSERT INTO listings(chain,id,collection_policy_id,unit,seller,seller_stake,price_num,listed_at_ms,needs_meta,run_id,body) SELECT 'cardano',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb WHERE NOT EXISTS(SELECT FROM spent_market_outputs WHERE outref=($10::jsonb->'utxo'->>'txHash')||'#'||($10::jsonb->'utxo'->>'index')) ON CONFLICT(chain,id) DO UPDATE SET seller=EXCLUDED.seller,seller_stake=EXCLUDED.seller_stake,price_num=EXCLUDED.price_num,listed_at_ms=EXCLUDED.listed_at_ms,needs_meta=EXCLUDED.needs_meta,run_id=EXCLUDED.run_id,body=EXCLUDED.body`, d["id"], d["collectionPolicyId"], u, d["seller"], d["sellerStake"], d["priceLovelace"], Number(d, "listedAtMs"), String(d, "image") == "", run, JSON(d))
+	_, e := q.Exec(ctx, `INSERT INTO listings(chain,id,collection_policy_id,unit,seller,seller_stake,price_num,listed_at_ms,needs_meta,run_id,body) SELECT 'cardano',$1,$2,$3,$4,$5,$6,$7,$8,$9,market_order_price_scope($10::jsonb) WHERE NOT EXISTS(SELECT FROM spent_market_outputs WHERE outref=($10::jsonb->'utxo'->>'txHash')||'#'||($10::jsonb->'utxo'->>'index')) ON CONFLICT(chain,id) DO UPDATE SET seller=EXCLUDED.seller,seller_stake=EXCLUDED.seller_stake,price_num=EXCLUDED.price_num,listed_at_ms=EXCLUDED.listed_at_ms,needs_meta=EXCLUDED.needs_meta,run_id=EXCLUDED.run_id,body=EXCLUDED.body`, d["id"], d["collectionPolicyId"], u, d["seller"], d["sellerStake"], d["priceLovelace"], Number(d, "listedAtMs"), String(d, "image") == "", run, JSON(d))
 	return e
 }
 func UpsertOffer(ctx context.Context, q Querier, d Document, run string) error {
+	normalizeMarketOrder(d)
 	unit := String(d, "policyId") + String(d, "assetName")
 	if String(d, "kind") == "collection" {
 		unit = ""
 	}
 	d["unit"] = unit
 	d["runId"] = run
-	_, e := q.Exec(ctx, `INSERT INTO offers(chain,id,policy_id,unit,kind,run_id,amount_lovelace,body) SELECT 'cardano',$1,$2,$3,$4,$5,$6,$7::jsonb WHERE NOT EXISTS(SELECT FROM spent_market_outputs WHERE outref=($7::jsonb->'utxo'->>'txHash')||'#'||($7::jsonb->'utxo'->>'index')) ON CONFLICT(chain,id) DO UPDATE SET amount_lovelace=EXCLUDED.amount_lovelace,run_id=EXCLUDED.run_id,body=EXCLUDED.body`, d["id"], d["policyId"], unit, d["kind"], run, d["amountLovelace"], JSON(d))
+	_, e := q.Exec(ctx, `INSERT INTO offers(chain,id,policy_id,unit,kind,run_id,amount_lovelace,body) SELECT 'cardano',$1,$2,$3,$4,$5,$6,market_order_price_scope($7::jsonb) WHERE NOT EXISTS(SELECT FROM spent_market_outputs WHERE outref=($7::jsonb->'utxo'->>'txHash')||'#'||($7::jsonb->'utxo'->>'index')) ON CONFLICT(chain,id) DO UPDATE SET amount_lovelace=EXCLUDED.amount_lovelace,run_id=EXCLUDED.run_id,body=EXCLUDED.body`, d["id"], d["policyId"], unit, d["kind"], run, d["amountLovelace"], JSON(d))
 	return e
 }
 func EnsureCollection(ctx context.Context, q Querier, policy string) error {
@@ -328,8 +371,8 @@ func RefreshLockedCollection(ctx context.Context, tx pgx.Tx, policy string) erro
        max(collection_stem) FILTER(WHERE left(lower(asset_name),8)<>'000643b0') AS stem,
        min(created_at_slot) AS first_slot,max(created_at_slot) AS last_slot
       FROM assets WHERE chain='cardano' AND policy_id=$1
-    ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),
-    bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1),
+    ),book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
+    bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND NOT (body ? 'amountAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),
     volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total),
     mint AS(SELECT image FROM assets WHERE chain='cardano' AND policy_id=$1 AND left(lower(asset_name),8)<>'000643b0' AND image<>'' ORDER BY created_at_slot DESC NULLS LAST,fetched_at DESC,asset_name DESC LIMIT 1),
     derived AS(SELECT
@@ -359,7 +402,7 @@ func RefreshMarketCollection(ctx context.Context, tx pgx.Tx, policy string) erro
 	if _, err := tx.Exec(ctx, `SELECT policy_id FROM collections WHERE chain='cardano' AND policy_id=$1 FOR UPDATE`, policy); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$'),volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
+	_, err := tx.Exec(ctx, `WITH book AS(SELECT min(price_num)::text AS floor FROM listings WHERE chain='cardano' AND collection_policy_id=$1 AND price_num>0 AND NOT (body ? 'nativePrice') AND NOT (body ? 'priceAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),bids AS(SELECT max(amount_lovelace::numeric)::text AS best FROM offers WHERE chain='cardano' AND policy_id=$1 AND amount_lovelace ~ '^[0-9]+$' AND NOT (body ? 'amountAssets') AND ((NOT(body ? 'marketOrder') AND COALESCE(body->>'priceScope','')<>'order') OR market_order_scalar_nft_price(body)) AND COALESCE(body->>'recoveryOnly','false')<>'true'),volume AS(SELECT COALESCE((SELECT volume_lovelace::text FROM market_volume_totals WHERE chain='cardano' AND policy_id=$1),'0') AS total) UPDATE collections SET floor_lovelace=book.floor,best_bid_lovelace=bids.best,volume_lovelace=volume.total,updated_at=(EXTRACT(EPOCH FROM clock_timestamp())*1000)::bigint,body=body||jsonb_build_object('floorLovelace',book.floor,'bestBidLovelace',bids.best,'volumeLovelace',volume.total) FROM book,bids,volume WHERE chain='cardano' AND policy_id=$1`, policy)
 	return err
 }
 
@@ -384,7 +427,7 @@ func (db *DB) RefreshHome(ctx context.Context) error {
 		unique := map[string]Document{}
 		for _, days := range []int{1, 7, 30, 90} {
 			key := fmt.Sprint(days)
-			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(unit) body,price_lovelace,sold_at_ms,id FROM sales WHERE chain='cardano' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 ORDER BY unit,price_lovelace::numeric DESC,sold_at_ms DESC,id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
+			rows, e := Documents(ctx, tx, `SELECT body FROM (SELECT DISTINCT ON(unit) body,price_lovelace,sold_at_ms,id FROM sales WHERE chain='cardano' AND COALESCE(body->>'priceScope','')<>'order' AND sold_at_ms>EXTRACT(EPOCH FROM now()-make_interval(days=>$1))*1000 ORDER BY unit,price_lovelace::numeric DESC,sold_at_ms DESC,id) highest ORDER BY price_lovelace::numeric DESC,sold_at_ms DESC,id LIMIT 100`, days)
 			if e != nil {
 				return e
 			}

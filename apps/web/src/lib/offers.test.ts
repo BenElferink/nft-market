@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Offer } from "@aggro/types";
+import {VENUE_ADDRESSES} from "@aggro/types";
 import { assetOfferMatches, assetUnit, offersForAsset, offersForCollection } from "./offers";
 
 const policy = "a".repeat(56);
@@ -57,4 +58,12 @@ describe("offersForCollection", () => {
     );
     expect(rows.map((row) => row.id)).toEqual(["high", "low"]);
   });
+});
+
+
+describe("complete Value offer projections",()=>{
+ const ref={txHash:"dd".repeat(32),index:0},unit=policy+"41";
+ const value:Offer={...offer({kind:"collection",assetName:undefined,marketProfile:"jpg-v2-swap",marketAddress:VENUE_ADDRESSES["jpg-v2"],venue:"jpg-v2",utxo:ref}),marketOrder:{version:1,orderId:"jpg-v2-swap:"+ref.txHash+"#0",network:"mainnet",profile:"jpg-v2-swap",source:{ref,address:VENUE_ADDRESSES["jpg-v2"],datumHash:"ee".repeat(32),value:{lovelace:"10000000"}},makerAuthority:"11".repeat(28),refundAddress:"maker",offered:[],obligations:[{payoutIndex:0,address:"maker",exact:{lovelace:"0",assets:[{unit,quantity:"7"}]},wildcards:[{policyId:policy,quantity:"3"}]}]}};
+ it("shows a matching wildcard/raw target on the real asset and collection offer views once per source",()=>{expect(offersForAsset([value,{...value,projectionId:"other"}],{policyId:policy,assetName:"41"})).toHaveLength(1);expect(offersForAsset([value],{policyId:policy,assetName:"42"})).toHaveLength(1);expect(offersForCollection([{...value,kind:"asset",assetName:"41"},value],policy)).toHaveLength(1);});
+ it("keeps unrelated policies and changed source identities out of Value matching",()=>{expect(offersForAsset([value],{policyId:"ff".repeat(28),assetName:"41"})).toEqual([]);expect(offersForAsset([{...value,utxo:{...ref,index:1}}],{policyId:policy,assetName:"42"})).toEqual([]);});
 });

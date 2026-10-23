@@ -38,11 +38,11 @@ func WithReservedAuthorization(raw, keyHash string) (string, error) {
 		return "", e
 	}
 	rows = append(rows, dummy)
-	original[0], e = Encode(cbor.Tag{Number: 258, Content: rows})
+	original[0], e = witnessEncode.Marshal(cbor.Tag{Number: 258, Content: rows})
 	if e != nil {
 		return "", e
 	}
-	witness, e := Encode(original)
+	witness, e := witnessEncode.Marshal(original)
 	if e != nil {
 		return "", e
 	}

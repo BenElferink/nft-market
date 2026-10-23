@@ -1,0 +1,44 @@
+{
+  "provenance": {
+    "source": "https://api.koios.rest/api/v1/tx_info",
+    "datumSource": "https://api.koios.rest/api/v1/datum_info",
+    "network": "mainnet",
+    "observedSpendTransaction": "8a9d0227d4811f5e5823939c3b375217a84a792d50990b08d070280dbfb2d81e",
+    "validContract": true,
+    "role": "Original spent DirectSale basket with compatible990 Activity fields; observed action is owner cancellation, not a synthetic buy or claim of current liveness."
+  },
+  "profile": "cnft-v3-direct",
+  "paymentHash": "cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a",
+  "datumCbor": "d8799f581c9cef11e2cfc305c7959b446e4b3a331a8922b749b67f46361ad066559fd8799f581c9cef11e2cfc305c7959b446e4b3a331a8922b749b67f46361ad06655a140a1401a02355690ffd8799f581c01e716578abae032d84503c03c6779b3458e1a467fbe324a8f878ad2a140a1401a000f4240ffd8799f581c3889deb535d5ac8451e5bcf9c4b43bd2cc07449bd4e80711326505b6a140a1401a001dc130ffffd8799fd8799fd87a80d8799f581cb05e7d27917ead7f23f99ae177091ef86b739538793e3677f1273cf5ffa1581c19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2a54e416e746953686170653035353036014e416e746953686170653130333139014e416e746953686170653132303433014e416e746953686170653232343333014e416e74695368617065323331343801ffff484143544956495459581c9902279d9e834859a5fca5b9a334d070aa1ae686be2f49407aae5ea944434e4654581c6cfbfedd8c8ea23d264f5ae3ef039217100c210bb66de8711f21c903581cd7eeb5342b35372519c7938133563518d8f3d7ce86e56ec278fbf84dff",
+  "datumHash": "153fde03a203498735cc17ca9db49a62ca71249c990d947207f16aae34afe916",
+  "source": {
+    "txHash": "68ffc4db3c878a2694624aa029bf5c2a7fbb9dec3806b9f3666068d3c22d0975",
+    "index": 0,
+    "address": "addr1w89s3lfv7gkugker5llecq6x3k2vjvfnvp4692laeqe6w6s93vj3j",
+    "lovelace": "2172366",
+    "assets": [
+      {
+        "unit": "19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2416e746953686170653035353036",
+        "quantity": "1"
+      },
+      {
+        "unit": "19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2416e746953686170653130333139",
+        "quantity": "1"
+      },
+      {
+        "unit": "19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2416e746953686170653132303433",
+        "quantity": "1"
+      },
+      {
+        "unit": "19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2416e746953686170653232343333",
+        "quantity": "1"
+      },
+      {
+        "unit": "19719b7e971fd05c7d568539cc966880c8f0ed41003a6ab12af21fa2416e746953686170653233313438",
+        "quantity": "1"
+      }
+    ],
+    "datumType": "hash",
+    "datumHash": "153fde03a203498735cc17ca9db49a62ca71249c990d947207f16aae34afe916"
+  }
+}

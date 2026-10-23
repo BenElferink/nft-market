@@ -21,6 +21,8 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/registry"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 )
@@ -44,6 +46,9 @@ func TestPublicCatalogBrowserQA(t *testing.T) {
 	}
 	if err = json.Unmarshal(raw, &captured); err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("NFT_MARKET_PRIVATE_VENUE_BROWSER_QA") == "true" {
+		captured.Catalog.Listings = append(captured.Catalog.Listings, privateVenueBrowserListings(t, store.String(captured.Catalog.Collections[0], "policyId"))...)
 	}
 	for _, c := range captured.Catalog.Collections {
 		_, err = db.Pool.Exec(ctx, `INSERT INTO collections(chain,policy_id,title,description,logo,banner,socials,owner_address,owner_stake_key,royalty_bps,title_owner_set,assets_complete,body) VALUES('cardano',$1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,true,true,$10::jsonb)`, c["policyId"], c["title"], c["description"], c["logo"], c["banner"], store.JSON(c["socials"]), c["ownerAddress"], c["ownerStakeKey"], store.Number(c, "royaltyBps"), store.JSON(c))
@@ -230,4 +235,63 @@ func TestPublicCatalogBrowserQA(t *testing.T) {
 	if err = <-done; !errors.Is(err, http.ErrServerClosed) {
 		t.Fatalf("private browser API stopped unexpectedly: %v", err)
 	}
+}
+
+// Presentation fixtures only: no live datum, signing API, or submission path.
+// The separate venue browser harness replaces the wallet in a disposable copy.
+func privateVenueBrowserListings(t *testing.T, policy string) []store.Document {
+	t.Helper()
+	owner, err := cardano.FromKeys(strings.Repeat("11", 28), strings.Repeat("22", 28), "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stakeSeller, err := cardano.FromKeys(strings.Repeat("33", 28), strings.Repeat("22", 28), "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenRiotSeller, err := cardano.FromKeys(strings.Repeat("11", 28), strings.Repeat("66", 28), "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []store.Document
+	for i, fixture := range []struct{ name, profile, seller, key string }{
+		{"Wayup stake owner", "wayup-ask", stakeSeller, strings.Repeat("22", 28)},
+		{"Wayup payment owner", "wayup-ask", owner, strings.Repeat("11", 28)},
+		{"Wayup missing owner", "wayup-ask", stakeSeller, ""},
+		{"Wayup wrong owner", "wayup-ask", stakeSeller, strings.Repeat("44", 28)},
+		{"Token Riot payment owner", "tokenriot-market", tokenRiotSeller, strings.Repeat("11", 28)},
+		{"JPG legacy owner recovery", "jpg-legacy-buysell", owner, strings.Repeat("11", 28)},
+		{"Genesis v2 owner recovery", "genesis-v2", owner, strings.Repeat("11", 28)},
+		{"Genesis v3 owner recovery", "genesis-v3", owner, strings.Repeat("11", 28)},
+		{"Flipr owner recovery", "flipr-v1", owner, strings.Repeat("11", 28)},
+		{"Flipr v2 owner recovery", "flipr-v2", owner, strings.Repeat("11", 28)},
+	} {
+		profile, ok := registry.MarketProfileByID(fixture.profile)
+		if !ok {
+			t.Fatalf("unknown private browser market profile %q", fixture.profile)
+		}
+		hash, err := cardano.Bytes(profile.PaymentHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		address, err := common.NewAddressFromParts(common.AddressTypeScriptNone, 1, hash, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assetName := fmt.Sprintf("%x", fixture.name)
+		listing := store.Document{
+			"id": "private-venue:" + fixture.name, "chain": "cardano", "venue": profile.Venue,
+			"marketProfile": fixture.profile, "marketAddress": address.String(),
+			"seller": fixture.seller, "name": fixture.name, "image": "/art/token.svg",
+			"priceLovelace": "10000000", "collectionPolicyId": policy,
+			"listedAt": "2026-10-21T00:00:00Z", "traits": []store.Document{},
+			"utxo":  store.Document{"txHash": strings.Repeat(fmt.Sprintf("%02x", 0xd0+i), 32), "index": 0},
+			"asset": store.Document{"policyId": policy, "assetName": assetName, "unit": policy + assetName, "quantity": "1"},
+		}
+		if fixture.key != "" {
+			listing["marketOwnerKey"] = fixture.key
+		}
+		out = append(out, listing)
+	}
+	return out
 }

@@ -6,18 +6,24 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
-import { loyaltyKey } from "@/lib/loyalty";
 import { useFeeQuote } from "@/lib/use-fee-quote";
-import { sameIntentAction } from "@/lib/submit-intent";
+import { intentHasForeignOrders } from "@aggro/tx";
+import { sameIntentAction, type SubmissionObserver } from "@/lib/submit-intent";
+import { walletSessionKey } from "@/lib/wallet-session-key";
 import type { TxIntent } from "@aggro/types";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
+import { FeeReceiptNotice } from "@/components/fee-receipt-notice";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { hideIntentListings } from "@/lib/spent-listings";
 import { useTradingUnavailable } from "@/components/trading-status";
 import { pendingMessage, pendingTransaction, pendingConfirmed, type PendingTransaction, ExpiredSubmissionError, retryPending } from "@/lib/pending-transaction";
+
+import {CnftEscrowBatchReview} from "./cnft-escrow-batch-review";
+import { CnftAuctionReview } from "./cnft-auction-review";
+import { JpgOwnerCancelReview } from "./jpg-owner-cancel-review";
 
 function checkoutNotes(notes: string[]): string[] {
   return notes.filter((note) => !/third-party/i.test(note) && !/redeemer/i.test(note));
@@ -28,8 +34,13 @@ function ConfirmBody({ intent }: { intent: TxIntent }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">{intent.description}</p>
-      {intent.build?.action === "accept-offer" ? <p className="break-all text-sm" data-testid="confirm-asset-unit">NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</p> : null}
+      {intent.build?.action === "accept-offer" && (intent.build.listing || intent.build.assetUnit) ? <p className="break-all text-sm" data-testid="confirm-asset-unit">{intent.build.listing?.marketOrder ? <>Selected source: {intent.build.listing.utxo.txHash}#{intent.build.listing.utxo.index}</> : <>NFT to sell: {intent.build.listing?.asset.unit ?? intent.build.assetUnit}</>}</p> : null}
+      {intent.build?.action === "settle-auction" ? <CnftAuctionReview listing={intent.build.auction} intent={intent} /> : null}
+      <CnftEscrowBatchReview intent={intent}/>
+      <JpgOwnerCancelReview intent={intent}/>
       <FeeBreakdown intent={intent} collapsible={false} />
+      <FeeReceiptNotice intent={intent} />
+      {intent.build?.action === "list" && intent.build.items[0]?.sourceUtxo ? <p className="break-words text-sm" data-testid="staged-list-terms">Recovered NFT output: {intent.build.items[0].sourceUtxo.txHash}#{intent.build.items[0].sourceUtxo.index}. Royalty ceiling: {Number(intent.build.items[0].maxRoyaltyBps) / 100}%.</p> : null}
       {notes.length ? (
         <ul data-testid="tx-confirm-notes" className="space-y-1 text-sm text-muted">
           {notes.map((note) => (
@@ -47,17 +58,18 @@ type TxConfirmDrawerProps = {
   intent: TxIntent | null;
   confirmLabel: string;
   onPending?: (pending: boolean) => void;
-  onConfirmed?: () => void;
+  onConfirmed?: (hash?: string) => void;
+  submissionObserver?: SubmissionObserver;
   returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
 export function TxConfirmDrawer(props: TxConfirmDrawerProps) {
   const session = useWalletSession();
-  const identity = JSON.stringify([session.isConnected, session.connectedChain, loyaltyKey(session)]);
+  const identity = walletSessionKey(session);
   return <WalletTxConfirmDrawer key={identity} {...props} />;
 }
 
-function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, onConfirmed, returnFocusRef }: TxConfirmDrawerProps) {
+function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending, onConfirmed, submissionObserver, returnFocusRef }: TxConfirmDrawerProps) {
   const session = useWalletSession();
   const toast = useToast();
   const networkError = connectedNetworkError(session);
@@ -105,7 +117,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
       hideIntentListings(intent);
       refreshWalletBenefits(session);
       onPending?.(false);
-      onConfirmed?.();
+      onConfirmed?.(entry.hash);
       onClose();
     } else setError("Previous transaction confirmed. Review this action again.");
   }, [intent, toast, onClose, onPending, onConfirmed, session]);
@@ -123,7 +135,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         return;
       }
       if (!reviewed) return;
-      const result = await session.submitIntent(reviewed);
+      const result = submissionObserver ? await session.submitIntent(reviewed, submissionObserver) : await session.submitIntent(reviewed);
       if (!active.current) return;
       if (result.status === "need-wallet") {
         if (visible.current) session.openConnect({ chain: "cardano" });
@@ -138,7 +150,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
       toast.ok(result.message);
       hideIntentListings(reviewed);
       onPending?.(false);
-      onConfirmed?.();
+      onConfirmed?.(result.hash);
       onClose();
     } catch (cause) {
       if (!active.current) return;
@@ -147,7 +159,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
     } finally {
       if (active.current) { attempt.current = false; setBusy(false); }
     }
-  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending,onConfirmed]);
+  },[reviewed,networkError,tradingError,session,toast,onClose,pending,finishPending,onPending,onConfirmed,submissionObserver]);
 
   const retrySigned = async () => {
     if (attempt.current || !session.address) return;
@@ -203,8 +215,8 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
               {networkError ?? tradingError ?? error ?? quoteError}
             </p>
           ) : null}
-          {quoteError || error && reviewed?.feeQuote ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
-          {quoteError ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          {quoteError || error && reviewed?.build ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => {setError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />{intent && intentHasForeignOrders(intent) ? "Refresh transaction and review again" : "Refresh service fee and review again"}</Button> : null}
+          {quoteError && fee.errorStage !== "terms" && intent?.aggroService ? <Button type="button" className="w-full px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
           <Button
             type="button"
             data-testid="tx-confirm"
@@ -221,7 +233,7 @@ function WalletTxConfirmDrawer({ open, onClose, intent, confirmLabel, onPending,
         </div>
       }
     >
-      {reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">Checking your current service fee…</p> : null}
+      {fee.needsWallet ? <p className="text-sm text-muted">Connect your wallet to load current transaction terms.</p> : reviewed ? <ConfirmBody intent={reviewed} /> : !quoteError ? <p role="status">{intent && intentHasForeignOrders(intent) ? "Checking current transaction terms…" : "Checking your current service fee…"}</p> : null}
       {reviewed?.feeQuote ? <p className="mt-3 text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. This quote expires in a few minutes; an expired quote requires a fresh review.</p> : null}
       {reviewed?.feeQuote?.holderCategories?.length ? <p className="mt-2 text-sm text-muted">Holder benefits applied: {reviewed.feeQuote.holderCategories.join(", ")}. Final service fee: {Number(reviewed.feeQuote.serviceLovelace) / 1_000_000} ADA.</p> : null}
       {session.address ? <Link className="mt-3 inline-block text-sm underline" href="/discounts" onClick={onClose}>Your Aggro fees and progress</Link> : null}

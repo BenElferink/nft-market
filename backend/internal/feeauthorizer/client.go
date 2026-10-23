@@ -32,7 +32,7 @@ type RemoteError struct {
 
 func (e *RemoteError) Error() string { return e.Message }
 
-var operations = map[string]bool{"/loyalty/challenge": true, "/loyalty/verify": true, "/loyalty/summary": true, "/loyalty/quote": true, "/loyalty/holder/challenge": true, "/loyalty/holder/verify": true, "/transactions/validate": true, "/transactions/submit": true, "/registry/validate": true, "/registry/submit": true}
+var operations = map[string]bool{"/loyalty/challenge": true, "/loyalty/verify": true, "/loyalty/summary": true, "/loyalty/quote": true, "/loyalty/holder/challenge": true, "/loyalty/holder/verify": true, "/transactions/prepare": true, "/transactions/validate": true, "/transactions/submit": true, "/registry/validate": true, "/registry/submit": true}
 
 func NewClient(ctx context.Context, origin, audience, caFile string) (*Client, error) {
 	u, e := url.Parse(origin)

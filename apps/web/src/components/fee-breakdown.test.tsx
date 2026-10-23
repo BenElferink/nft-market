@@ -15,9 +15,69 @@ import {
   updatePriceIntent,
 } from "@aggro/tx";
 import { BULK_TX_SERVICE_FEE, TX_SERVICE_FEE } from "@aggro/types";
-import type { Listing, Offer } from "@aggro/types";
+import type { Listing, Offer, TxIntent } from "@aggro/types";
 
 afterEach(cleanup);
+
+it("deducts actual source ADA rather than a normalized refund from foreign buy funding", () => {
+  const terms = { payouts: [], sellerLovelace: "50000000", royaltyLovelace: "0", venueFeeLovelace: "1000000", depositLovelace: "1000000", escrowLovelace: "800000", nftDepositLovelace: "2000000" };
+  const listing: Listing = { ...aggro, venue: "jpg-v3", marketTerms: terms };
+  const intent: TxIntent = { kind: "buy", venue: "jpg-v3", description: "Buy", aggroService: true, notes: [], build: { action: "buy", listings: [listing] }, payouts: [
+    { address: "seller", lovelace: "50000000", label: "Seller" },
+    { address: "fee", lovelace: "1000000", label: "Venue fee" },
+    { address: "seller", lovelace: "1000000", label: "Source escrow returned to owner" },
+    { address: "buyer", lovelace: "2000000", label: "ADA with your NFT" },
+    { address: "aggro", lovelace: "5000000", label: "Aggro service fee" },
+  ] };
+  expect(breakdownLines(intent).total).toBe(58_200_000n);
+});
+
+it("keeps foreign offer escrow out of the accepting wallet's additional funding", () => {
+  const offer: Offer = { id: "external", venue: "jamonbread", utxo: { txHash: "cc", index: 0 }, kind: "collection", policyId: "aa".repeat(28), offeror: "offeror", amountLovelace: "100000000", marketTerms: { payouts: [], sellerLovelace: "97500000", royaltyLovelace: "0", venueFeeLovelace: "2500000", depositLovelace: "2000000", escrowLovelace: "102000000", nftDepositLovelace: "3000000" } };
+  const intent: TxIntent = { kind: "accept-offer", venue: offer.venue, description: "Accept", aggroService: false, notes: [], build: { action: "accept-offer", offer }, payouts: [
+    { address: "seller", label: "Seller", lovelace: "97500000", side: "credit" },
+    { address: "treasury", label: "Venue fee", lovelace: "2500000", side: "info" },
+    { address: "offeror", label: "ADA with the offeror's NFT", lovelace: "3000000", side: "info" },
+    { address: "", label: "Additional output funding", lovelace: "1000000" },
+  ] };
+  const result = breakdownLines(intent, "200000");
+  expect(result.total).toBe(1_200_000n);
+  expect(result.received).toBe(97_500_000n);
+});
+
+it("keeps same-recipient mixed order amounts and source funding separate", () => {
+  const terms = (seller: string, royalty: string, venueFee: string, deposit: string, escrow: string) => ({ payouts: [{ address: "same-seller", label: "Seller", lovelace: seller }, { address: "same-seller", label: "Collection royalties", lovelace: royalty }, { address: "same-seller", label: "Venue fee", lovelace: venueFee }, { address: "same-seller", label: "Source escrow returned to owner", lovelace: deposit }, { address: "buyer", label: "ADA with your NFT", lovelace: "2000000" }], sellerLovelace: seller, royaltyLovelace: royalty, venueFeeLovelace: venueFee, depositLovelace: deposit, escrowLovelace: escrow, nftDepositLovelace: "2000000" });
+  const first: Listing = { ...aggro, name: "First source", utxo: { txHash: "first", index: 0 }, priceLovelace: "88000000", marketTerms: terms("83600000", "4400000", "0", "3000000", "3000000") };
+  const second: Listing = { ...aggro, name: "Second source", venue: "jpg-v3", utxo: { txHash: "second", index: 1 }, priceLovelace: "55000000", marketTerms: terms("50000000", "2000000", "3000000", "2000000", "1000000") };
+  const intent: TxIntent = { kind: "buy", venue: "aggro", description: "Buy mixed sources", aggroService: true, notes: [], build: { action: "buy", listings: [first, second] }, payouts: [...first.marketTerms!.payouts, ...second.marketTerms!.payouts, { address: "aggro", label: "Aggro service fee", lovelace: "25000000" }] };
+  render(<FeeBreakdown intent={intent} collapsible={false} combine />);
+  const groups = screen.getAllByTestId("order-review");
+  expect(groups).toHaveLength(2);
+  expect(groups[0]).toHaveAttribute("data-source", "first#0");
+  expect(groups[1]).toHaveAttribute("data-source", "second#1");
+  expect(groups[0]).toHaveTextContent("Seller₳83.6");
+  expect(groups[0]).toHaveTextContent("Collection royalties₳4.4");
+  expect(groups[1]).toHaveTextContent("Seller₳50");
+  expect(groups[1]).toHaveTextContent("Venue fee₳3");
+  expect(groups[1]).toHaveTextContent("Source escrow returned to owner₳2");
+  expect(groups[1]).toHaveTextContent("ADA already locked in this source₳1");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳173");
+  expect(screen.getAllByText("Aggro service fee")).toHaveLength(1);
+});
+
+it("shows every mixed unlist refund and keeps asks informational with one service fee", () => {
+  const first: Listing = { ...aggro, name: "Aggro refund", utxo: { txHash: "first", index: 0 }, marketTerms: { payouts: [], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "0", depositLovelace: "3000000", escrowLovelace: "3000000", nftDepositLovelace: "0" } };
+  const second: Listing = { ...first, venue: "wayup", name: "Wayup refund", utxo: { txHash: "second", index: 1 }, marketTerms: { ...first.marketTerms!, depositLovelace: "2000000", escrowLovelace: "1000000" } };
+  const intent: TxIntent = { kind: "unlist", venue: "aggro", description: "Unlist selected sources", aggroService: true, notes: [], build: { action: "unlist", listings: [first, second] }, payouts: [{ address: "owner", label: "Returned to you", lovelace: "3000000", side: "info" }, { address: "owner", label: "Returned to you", lovelace: "2000000", side: "info" }, { address: "owner", label: "Ask", lovelace: first.priceLovelace, side: "info" }, { address: "owner", label: "Ask", lovelace: second.priceLovelace, side: "info" }, { address: "", label: "Additional output funding", lovelace: "1000000" }, { address: "aggro", label: "Aggro service fee", lovelace: "25000000" }] };
+  render(<FeeBreakdown intent={intent} collapsible={false} />);
+  const groups = screen.getAllByTestId("order-review");
+  expect(groups[0]).toHaveTextContent("Returned to you₳3");
+  expect(groups[1]).toHaveTextContent("Returned to you₳2");
+  expect(groups[1]).toHaveTextContent("Additional output funding₳1");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳26");
+  expect(screen.queryByTestId("tx-breakdown-receive")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Aggro service fee")).toHaveLength(1);
+});
 
 const aggro: Listing = {
   id: "a",
@@ -265,7 +325,7 @@ describe("breakdown conservation", () => {
     const update = breakdownLines(updatePriceIntent(aggro, "88000000"));
     expect(update.rows[0]).toEqual({ label: "New ask", value: "₳88", side: "info" });
     expect(update.total).toBe(TX_SERVICE_FEE);
-    expect(() => migrateIntent({ ...aggro, venue: "cnftio" })).toThrow(/not available/);
+    expect(() => migrateIntent({ ...aggro, venue: "cnftio" })).toThrow(/awaiting verification/);
   });
 
   it("does not show contract notes in the checkout breakdown", () => {

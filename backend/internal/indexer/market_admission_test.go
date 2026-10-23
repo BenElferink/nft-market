@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/fxamacker/cbor/v2"
@@ -27,9 +26,11 @@ func TestAggroOfferAdmissionAcrossIngestionAndRepair(t *testing.T) {
 			old.Address = r.Scripts["ask"].Address
 			inputVenue := "aggro"
 			if path == "produced-external" {
-				inputVenue, old.Address = "jpg-v3", "external-fixture"
-				owner, _ := cardano.FromKeys(strings.Repeat("11", 28), "", "mainnet")
-				old.Datum = store.Document{"owner": owner, "payouts": []store.Document{{"amount": "10000000"}}}
+				inputVenue, old.Address = "jpg-v3", "addr1w8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7eg0fcr8k"
+				ownerAddress := cbor.Tag{Number: 121, Content: []any{cbor.Tag{Number: 121, Content: []any{bytes.Repeat([]byte{0x11}, 28)}}, cbor.Tag{Number: 122, Content: []any{}}}}
+				old.Datum = cborHex(t, cbor.Tag{Number: 121, Content: []any{[]any{cbor.Tag{Number: 121, Content: []any{ownerAddress, uint64(10000000)}}}, bytes.Repeat([]byte{0x11}, 28)}})
+				old.DatumType = "inline"
+				old.DatumHash = ""
 				e.Venues = []Venue{{Venue: inputVenue, Address: old.Address}}
 			}
 			valid := old

@@ -40,6 +40,9 @@ func displayADA(raw string) string {
 func activityLabel(d Document) string {
 	price, previous := displayADA(String(d, "amountLovelace")), displayADA(String(d, "previousAmountLovelace"))
 	name := String(d, "name")
+	if String(d, "priceScope") == "order" {
+		name = "order"
+	}
 	if name == "" {
 		name = "asset"
 	}
@@ -65,6 +68,12 @@ func activityLabel(d Document) string {
 		}
 		return "Asset bid " + price
 	case "accept":
+		if d["targetSourceOrder"] != nil {
+			return "Exchanged the original bound native Offering and ADA peer"
+		}
+		if price == "" {
+			return "Accepted " + bid + "; settlement price unavailable"
+		}
 		return "Accepted " + bid + " for " + price
 	case "reject":
 		return "Rejected " + bid + " for " + price
@@ -104,13 +113,13 @@ func presentActivity(rows []Document) []Document {
 			}
 		}
 		if r["kind"] == "accept" {
-			accepted[String(r, "txHash")+":"+String(r, "unit")] = true
+			accepted[activitySettlementKey(r)] = true
 		}
 	}
 	out := []Document{}
 	seen := map[string]bool{}
 	for _, r := range rows {
-		if r["kind"] == "list" && hide[String(r, "listingId")] || r["kind"] == "sale" && accepted[String(r, "txHash")+":"+String(r, "unit")] || seen[String(r, "id")] {
+		if r["kind"] == "list" && hide[String(r, "listingId")] || r["kind"] == "sale" && accepted[activitySettlementKey(r)] || seen[String(r, "id")] {
 			continue
 		}
 		seen[String(r, "id")] = true
@@ -121,7 +130,7 @@ func presentActivity(rows []Document) []Document {
 		if String(r, "title") == "" {
 			r["title"] = r["assetName"]
 		}
-		if r["amountLovelace"] == nil {
+		if r["amountLovelace"] == nil && r["priceLovelace"] != nil {
 			r["amountLovelace"] = r["priceLovelace"]
 		}
 		if r["offerKind"] == "collection" {
@@ -138,6 +147,13 @@ func presentActivity(rows []Document) []Document {
 	return out
 }
 
+func activitySettlementKey(d Document) string {
+	if orderID := String(d, "orderId"); orderID != "" {
+		return String(d, "txHash") + ":order:" + orderID
+	}
+	return String(d, "txHash") + ":unit:" + String(d, "unit")
+}
+
 func AssetStory(events []Document, catalog Document, unit string) Document {
 	headline := "No recorded market activity yet."
 	listings, _ := catalog["listings"].([]Document)
@@ -150,13 +166,13 @@ func AssetStory(events []Document, catalog Document, unit string) Document {
 		}
 	}
 	ask := ""
-	if listing != nil && String(listing, "seller") != "" && String(listing, "priceLovelace") != "0" {
+	if listing != nil && String(listing, "priceScope") != "order" && String(listing, "seller") != "" && String(listing, "priceLovelace") != "0" {
 		ask = displayADA(String(listing, "priceLovelace"))
 	}
 	var lastSale Document
 	relists, bids := 0, 0
 	for _, e := range events {
-		if e["kind"] == "sale" && lastSale == nil {
+		if e["kind"] == "sale" && String(e, "priceScope") != "order" && lastSale == nil {
 			lastSale = e
 		}
 		if e["kind"] == "bid" {

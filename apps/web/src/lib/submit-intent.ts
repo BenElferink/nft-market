@@ -1,11 +1,16 @@
+import { jpgCancelSourceIdentity } from "./jpg-owner-cancel-review";
+import { rawPeerIdentity } from "./tokenriot-raw-peer-review";
 import type { Validation } from "@aggro/api";
 import { publicAPI } from "./public-api";
+import { cnftExchangeCounterIdentity } from "./cnft-exchange-review";
 import { pendingTransaction, rememberPending, forgetPending, pendingConfirmed, definitiveRejection, pendingMessage, type RecoveryLookup } from "./pending-transaction";
 import { CHAIN_LABEL, CONNECTOR_FOR_CHAIN, resolveChain, type TxIntent } from "@aggro/types";
 import {
   cip30CanSignIntent,
   inferWalletNetwork,
   readAppNetwork,
+  escrowContribution,
+  intentSettlementAmounts,
   walletNetworkError,
   type Cip30NetworkId,
   type NetworkId,
@@ -20,6 +25,13 @@ export type SubmitIntentResult =
 export type Cip30SignApi = {
   signTx: (txCborHex: string, partialSign?: boolean) => Promise<string>;
   submitTx?: (txCborHex: string) => Promise<string>;
+};
+
+/** Persist workflow progress after signing, before any network submission. */
+export type ObservedIntentSubmission = { intent: TxIntent; cbor: string; hash: string; wallet: ValidationInput["wallet"] };
+export type SubmissionObserver = {
+  beforeSign?: (submission: ObservedIntentSubmission) => void | Promise<void>;
+  onSigned?: (submission: ObservedIntentSubmission) => void | Promise<void>;
 };
 
 export type SubmitHooks = {
@@ -55,23 +67,40 @@ function assertConfirmation(intent: TxIntent, builtHash: string, result: Validat
   if (!/^[a-f0-9]{64}$/.test(builtHash) || result.bodyHash !== builtHash) throw new Error("Validated transaction body hash differs from the browser transaction.");
   if (!/^[0-9]+$/.test(result.expiresAtSlot) || !result.requiredKeys.length) throw new Error("Invalid transaction validation context.");
   const shown = (...labels: string[]) => intent.payouts.reduce((sum, row) => sum + (row.label && labels.includes(row.label) ? BigInt(row.lovelace) : 0n), 0n);
-  const check = (field: keyof Validation["confirmation"], ...labels: string[]) => {
-    if (BigInt(result.confirmation[field]) !== shown(...labels)) throw new Error("Validated confirmation amounts changed. Refresh and confirm again.");
+  const checkAmount = (field: keyof Validation["confirmation"], expected: bigint) => {
+    if (BigInt(result.confirmation[field] ?? "0") !== expected) throw new Error("Validated confirmation amounts changed. Refresh and confirm again.");
   };
+  const check = (field: keyof Validation["confirmation"], ...labels: string[]) => checkAmount(field, shown(...labels));
   check("serviceLovelace", "Aggro service fee");
   if (["buy", "accept-offer", "offer"].includes(intent.kind)) {
-    check("sellerLovelace", "Seller", "Sellers"); check("royaltyLovelace", "Collection royalties", "Collections royalties");
+    const amounts = intentSettlementAmounts(intent);
+    checkAmount("sellerLovelace", amounts.seller);
+    checkAmount("royaltyLovelace", amounts.royalty);
+    checkAmount("venueFeeLovelace", amounts.venueFee);
+    if (intent.kind !== "offer") checkAmount("nftDepositLovelace", amounts.nftDeposit);
   }
-  if (intent.kind === "buy") check("nftDepositLovelace", "ADA with your NFT");
-  if (intent.kind === "accept-offer") check("nftDepositLovelace", "ADA with the offeror's NFT");
-  if (["list", "unlist", "update-price"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
+  if (BigInt(result.confirmation.escrowContributionLovelace ?? "0") !== escrowContribution(intent)) throw new Error("Validated order funding changed. Refresh and confirm again.");
+  if (["list", "unlist", "update-price", "migrate"].includes(intent.kind)) check("askLovelace", "Ask", "Asks", "New ask");
   if (["cancel-offer", "reject-offer"].includes(intent.kind)) check("bidLovelace", "Returned to you", "Returned to offeror");
 }
 
 /** Quotes and displayed prices can change while the submitted action stays identical. */
 export function sameIntentAction(a: TxIntent | undefined, b: TxIntent | null | undefined): boolean {
   if (!a || !b) return false;
-  return JSON.stringify([a.kind,a.chain,a.venue,a.build ?? a.description]) === JSON.stringify([b.kind,b.chain,b.venue,b.build ?? b.description]);
+  const identity = (intent: TxIntent): unknown => {
+    const spec = intent.build;
+    if (!spec) return intent.description;
+    const order = (row: { utxo: { txHash: string; index: number }; venue: string; marketProfile?: string }) => [row.venue, row.marketProfile, row.utxo.txHash, row.utxo.index];
+    if (spec.action === "buy") return [spec.action, spec.listings.map(order), spec.selectedPaymentUnit ?? "", spec.selectedPayments ?? [], spec.selectedReceives ?? null];
+    if (spec.action === "unlist") return [spec.action,spec.listings.map(order),spec.cnftAction];
+    if (spec.action === "migrate") return [spec.action, order(spec.listing),spec.items?.map(item=>[item.unit,item.quantity??"1",item.priceLovelace,item.sourceUtxo])];
+    if (spec.action === "redeem-activity") return [spec.action,spec.escrows.map(order),cnftExchangeCounterIdentity(spec.exchangeCounter)];
+    if (spec.action === "settle-auction") return [spec.action,order(spec.auction),spec.auctionAction,spec.bids?.map(order)??[]];
+    if (spec.action === "cancel-offer") return [spec.action, order(spec.offer),spec.offers?.map(order),spec.cnftAction,jpgCancelSourceIdentity(spec.jpgCancelSource)];
+    if (spec.action === "accept-offer" || spec.action === "reject-offer") return [spec.action, order(spec.offer), spec.listing ? order(spec.listing) : null, spec.action === "accept-offer" ? [spec.assetUnit,spec.selectedPayments??[],spec.selectedReceives??null,rawPeerIdentity(spec.sourceOrder)] : undefined];
+    return spec;
+  };
+  return JSON.stringify([a.kind,a.chain,a.venue,identity(a)]) === JSON.stringify([b.kind,b.chain,b.venue,identity(b)]);
 }
 
 function shortHash(hash: string): string {
@@ -92,6 +121,7 @@ export async function evaluateSubmit(opts: {
   hooks?: SubmitHooks;
   /** Fences every asynchronous step to the wallet session that began review. */
   isCurrent?: () => boolean;
+  observer?: SubmissionObserver;
 }): Promise<SubmitIntentResult> {
   if (!opts.connected) return { status: "need-wallet" };
   if (!cip30CanSignIntent(opts.intent)) {
@@ -149,9 +179,12 @@ export async function evaluateSubmit(opts: {
     const validation = await (opts.hooks?.validateUnsigned ?? (input => publicAPI.validateTransaction({ body: input })))(request);
     assertCurrent();
     assertConfirmation(opts.intent, built.hash, validation);
+    await opts.observer?.beforeSign?.({ intent: opts.intent, cbor: built.cbor, hash: built.hash, wallet: request.wallet });
+    assertCurrent();
     const witness = await opts.walletApi.signTx(built.cbor, true);
     const entry = { kind: "market" as const, hash: built.hash, wallet: changeAddress, request: { ...request, witnesses: witness } };
     rememberPending(entry);
+    await opts.observer?.onSigned?.({ intent: opts.intent, cbor: built.cbor, hash: built.hash, wallet: request.wallet });
     // A wallet may change while its signature prompt is open. Preserve that
     // exact signed body for explicit recovery, without sending it automatically.
     if (opts.isCurrent?.() === false) return { status: "pending", hash: built.hash, message: pendingMessage(built.hash) };

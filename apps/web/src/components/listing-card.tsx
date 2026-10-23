@@ -8,9 +8,10 @@ import { AssetCard, AssetCardPrice } from "@/components/asset-card";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { AssetKindBadge, ChainBadge, VenueBadge } from "@/components/venue-badge";
 import { AddToCart } from "@/lib/cart";
-import { listingAccessForSession } from "@/lib/listing-access";
+import { listingAccessForSession, migrateHint } from "@/lib/listing-access";
 import { useListingSpent } from "@/lib/spent-listings";
 import { useWalletSession } from "@/components/wallet-session";
+import { ListingNativeConsideration } from "@/components/native-assets";
 
 export function ListingCard({
   listing,
@@ -44,7 +45,7 @@ export function ListingCard({
     subtitle={<Link href={collectionPath(listing.collectionPolicyId, listing.chain)} className="block truncate" title={collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}>
       {collectionTitle || defaultCollectionTitle(listing.collectionPolicyId)}
     </Link>}
-    quote={<AssetCardPrice label={listed ? "Current ask" : "No current ask"} amount={listed ? listing.priceLovelace : undefined} chain={listing.chain} amountTestId="listing-card-amount" />}
+    quote={listing.recoveryOnly ? <p className="text-xs text-muted">Owner recovery</p> : listing.marketOrder || listing.nativePrice || listing.priceAssets?.length ? <ListingNativeConsideration listing={listing} /> : <AssetCardPrice label={listed ? "Current ask" : "No current ask"} amount={listed ? listing.priceLovelace : undefined} chain={listing.chain} amountTestId="listing-card-amount" />}
     metadata={listed ? <><VenueBadge venue={listing.venue} chain={listing.chain} />
       {listedAgo ? <time className="shrink-0 text-[11px] text-muted" data-testid="listed-ago" dateTime={listing.listedAt} suppressHydrationWarning>{listedAgo}</time> : null}</> : showChain ? <ChainBadge chain={listing.chain} /> : undefined}
     actions={<ListingCardActions listing={listing} showMigrate={showMigrate} onBuy={onBuy} />}
@@ -104,7 +105,7 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy, compac
           ) : null}
           {listed && access.canUnlist ? (
             <Link href={href} className="btn-primary px-2.5 py-1 text-xs">
-              Unlist
+              {listing.recoveryOnly ? "Recover assets" : "Unlist"}
             </Link>
           ) : null}
           {access.reason === "wrong-chain" ? (
@@ -112,8 +113,8 @@ export function ListingCardActions({ listing, showMigrate = false, onBuy, compac
               View
             </Link>
           ) : null}
-          {listed && showMigrate && access.canMigrate ? (
-            <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs">
+          {listed && showMigrate && (access.canMigrate || access.canStagedMigrate) ? (
+            <Link href={migrateHref} className="btn-ghost px-2.5 py-1 text-xs" title={migrateHint(listing.venue, access.canStagedMigrate)}>
               Migrate
             </Link>
           ) : null}

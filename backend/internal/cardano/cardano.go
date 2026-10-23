@@ -28,6 +28,10 @@ var Decimal = regexp.MustCompile(`^[0-9]+$`)
 var decode, _ = cbor.DecOptions{DupMapKey: cbor.DupMapKeyEnforcedAPF, MaxNestedLevels: 32, MaxArrayElements: 4096, MaxMapPairs: 4096, IntDec: cbor.IntDecConvertNone}.DecMode()
 var encode, _ = cbor.CanonicalEncOptions().EncMode()
 
+// Witness maps contain original signed/hash-authenticated Plutus CBOR, which
+// may use indefinite lists. Rewrap the map without normalizing those bytes.
+var witnessEncode, _ = cbor.EncOptions{Sort: cbor.SortCanonical, IndefLength: cbor.IndefLengthAllowed}.EncMode()
+
 func Decode(data []byte, out any) error {
 	if len(data) == 0 || len(data) > 100000 {
 		return errors.New("CBOR exceeds limit")
@@ -278,6 +282,16 @@ func Constr(v any) (uint64, []any, bool) {
 	if tag.Number >= 1280 && tag.Number <= 1400 {
 		return tag.Number - 1280 + 7, fields, true
 	}
+	// General Plutus constructors carry [uint64 alternative, fields]. This is
+	// a semantic view only: retain authenticated original CBOR for hashing,
+	// script integrity, evaluation and signing, including nonminimal lengths.
+	if tag.Number == 102 && len(fields) == 2 {
+		index := integer(fields[0])
+		arguments, valid := fields[1].([]any)
+		if index != nil && index.IsUint64() && valid {
+			return index.Uint64(), arguments, true
+		}
+	}
 	return 0, nil, false
 }
 func Datum(raw any) (any, error) {
@@ -377,7 +391,8 @@ func DecodeAsk(raw any) (*Ask, error) {
 		return nil, errors.New("invalid seller royalty ceiling")
 	}
 	a.Stake, ok = option(f[4])
-	if !ok || a.Seller == "" || a.Policy == "" || a.Name == "" || len(a.Name) > 64 || a.Price == nil || a.Price.Sign() <= 0 {
+	nameBytes, validName := f[2].([]byte)
+	if !ok || !validName || len(nameBytes) > 32 || a.Seller == "" || a.Policy == "" || a.Price == nil || a.Price.Sign() <= 0 {
 		return nil, errors.New("invalid Ask fields")
 	}
 	i, f, ok = Constr(f[5])
@@ -438,7 +453,8 @@ func DecodeBid(raw any) (*Bid, error) {
 		return nil, errors.New("invalid Bid target")
 	}
 	b.Name = hexField(f[1], -1)
-	if b.Name == "" || len(b.Name) > 64 {
+	nameBytes, validName := f[1].([]byte)
+	if !validName || len(nameBytes) > 32 {
 		return nil, errors.New("invalid Bid asset")
 	}
 	b.Kind = "asset"
@@ -489,6 +505,9 @@ func DecodeRegistry(raw any) (*Registry, error) {
 	return r, nil
 }
 func DecodeMarket(venue string, u UTxO, network string, release *config.Release) (store.Document, store.Document, error) {
+	if venue == "tokenriot" {
+		return TokenRiotMarketDocuments(u, nil, network)
+	}
 	var seller, policy, name string
 	var price *big.Int
 	if venue == "aggro" {
@@ -519,67 +538,105 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 		} else {
 			return nil, nil, errors.New("unrecognized Aggro datum")
 		}
-	} else if venue == "jpg-v2" && u.Address == LegacyJPGAddress {
-		sale, err := DecodeLegacyJPGSale(u, network)
+	} else {
+		if venue == "cnftio" {
+			if listing, offer, handled, err := CNFTAuctionDocuments(u, network); handled {
+				return listing, offer, err
+			}
+		}
+		order, err := DecodeForeignOrder(u, network)
 		if err != nil {
 			return nil, nil, err
 		}
-		seller, _ = FromKeys(sale.Seller, "", network)
-		policy, name, price = sale.Policy, sale.AssetName, sale.Price
-	} else if venue == "flipr" || venue == "cnftio" {
-		v, e := Datum(u.Datum)
-		if e != nil {
-			return nil, nil, e
+		if order.Profile.Venue != venue {
+			return nil, nil, errors.New("venue label differs from exact script profile")
 		}
-		i, f, ok := Constr(v)
-		if !ok || i != 0 || len(f) < 4 {
-			return nil, nil, errors.New("invalid escrow datum")
+		if order.FliprNative != nil {
+			return FliprNativeListingDocument(u, order), nil, nil
 		}
-		key := hexField(f[0], 28)
-		price = integer(f[1])
-		policy = hexField(f[2], 28)
-		name = hexField(f[3], -1)
-		if key == "" || policy == "" || name == "" || len(name) > 64 || price == nil || price.Sign() <= 0 {
-			return nil, nil, errors.New("invalid escrow fields")
+		if order.CNFT != nil && (order.CNFT.Legacy != nil || order.CNFT.Direct != nil) {
+			keys := []string{}
+			if release != nil && release.ServiceFeeVersion == "holder-v1" {
+				keys = append(keys, release.FeeAuthorizationKeyHash)
+			}
+			if err = QualifyCNFTValueOrder(u, order.CNFT, keys...); err != nil {
+				return nil, nil, err
+			}
+			order.Policy, order.Name = order.CNFT.Policy, order.CNFT.Name
+			order.RecoveryOnly = order.CNFT.RecoveryOnly
+			order.Price = new(big.Int).Set(order.CNFT.Price)
 		}
-		seller, _ = FromKeys(key, "", network)
-	} else {
-		d, e := NormalizeMarket(u.Datum, network)
-		if e != nil {
-			return nil, nil, e
+		if order.CNFT != nil && order.Kind == "ask" {
+			return CNFTListingDocument(u, order), nil, nil
 		}
-		for _, k := range []string{"beneficier", "owner", "seller"} {
-			if s := store.String(d, k); s != "" {
-				if a, e := common.NewAddress(s); e == nil {
-					if _, ok := a.PayloadPayload().(common.AddressPayloadKeyHash); ok {
-						seller = s
-						break
-					}
+		if order.Kind != "ask" {
+			offer := store.Document{"id": venue + "-offer:" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "kind": order.Kind, "policyId": order.Policy, "amountLovelace": order.Price.String(), "offeror": order.Seller, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+			if order.RecoveryOnly {
+				offer["recoveryOnly"] = true
+			}
+			if order.CNFT != nil {
+				for key, value := range CNFTOfferFields(order) {
+					offer[key] = value
 				}
 			}
-		}
-		if seller == "" {
-			seller = "unknown"
-		}
-		raw := store.String(d, "amount")
-		if raw == "" {
-			raw = store.String(d, "price")
-		}
-		if raw != "" {
-			price, _ = new(big.Int).SetString(raw, 10)
-		}
-		if price == nil {
-			if payouts, ok := d["payouts"].([]any); ok {
-				price = new(big.Int)
-				for _, v := range payouts {
-					m, _ := v.(map[string]any)
-					n, _ := new(big.Int).SetString(store.String(m, "amount"), 10)
-					if n != nil {
-						price.Add(price, n)
-					}
+			if order.JPGValueOffer != nil {
+				offer["marketOrder"] = order.JPGValueOffer.Manifest
+			} else if order.Profile.ID == "jpg-v2-swap" {
+				// The strict single-target decoder preserves its public identity;
+				// the manifest additionally authenticates the complete existing offer.
+				if full, e := ParseJPGValueOffer(u, network); e == nil {
+					offer["marketOrder"] = full.Manifest
 				}
 			}
+			if order.VenueValue != nil {
+				offer["marketOrder"] = order.VenueValue.Manifest
+			}
+			if order.LegacyJPGValue != nil {
+				offer["marketOrder"] = order.LegacyJPGValue.Manifest
+			}
+			if order.Kind == "asset" {
+				offer["assetName"] = order.Name
+			}
+			return nil, offer, nil
 		}
+		unit := order.Policy + order.Name
+		listing := store.Document{"id": venue + ":" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": order.Policy, "assetName": order.Name, "unit": unit, "quantity": u.Quantity(unit).String()}, "name": DisplayName(order.Name, unit[len(unit)-16:]), "image": "", "priceLovelace": order.Price.String(), "seller": order.Seller, "collectionPolicyId": order.Policy, "marketOwnerKey": order.Owner, "marketProfile": order.Profile.ID, "marketAddress": u.Address, "marketTerms": order.Terms()}
+		if order.VenueValue != nil {
+			listing["marketOrder"] = order.VenueValue.Manifest
+		}
+		if order.LegacyNamedValue != nil {
+			listing["marketOrder"] = *order.LegacyNamedValue
+		}
+		if order.JPGV3Basket != nil {
+			listing["marketOrder"] = order.JPGV3Basket.Manifest
+		}
+		if order.LegacyJPGValue != nil {
+			listing["marketOrder"] = order.LegacyJPGValue.Manifest
+			if len(order.LegacyJPGValue.PriceAssets) > 0 {
+				listing["priceAssets"] = order.LegacyJPGValue.PriceAssets
+			}
+		}
+		if order.JPGGeneralValue != nil {
+			listing["marketOrder"] = order.JPGGeneralValue.Manifest
+			if len(order.JPGGeneralValue.PriceAssets) > 0 {
+				listing["priceAssets"] = order.JPGGeneralValue.PriceAssets
+			}
+		}
+		if order.Profile.ID == "jpg-v2-swap" && order.JPGGeneralValue == nil {
+			if full, e := ParseJPGPairedSource(u, network); e == nil {
+				listing["marketOrder"] = full.Manifest
+			}
+		}
+		if order.JPGValueAsk != nil {
+			listing["priceAssets"] = order.JPGValueAsk.PriceAssets
+			if order.JPGValueAsk.NativePrice != nil {
+				listing["nativePrice"] = order.JPGValueAsk.NativePrice
+			}
+		}
+		if order.RecoveryOnly {
+			listing["recoveryOnly"] = true
+		}
+		return listing, nil, nil
 	}
 	if price == nil || price.Sign() <= 0 {
 		return nil, nil, errors.New("missing listing price")
@@ -605,72 +662,6 @@ func DecodeMarket(venue string, u UTxO, network string, release *config.Release)
 	name = picked.Unit[56:]
 	listing := store.Document{"id": venue + ":" + u.Ref.String(), "venue": venue, "chain": "cardano", "utxo": u.Ref, "asset": store.Document{"policyId": policy, "assetName": name, "unit": picked.Unit, "quantity": picked.Quantity}, "name": DisplayName(name, picked.Unit[len(picked.Unit)-16:]), "image": "", "priceLovelace": price.String(), "seller": seller, "collectionPolicyId": policy}
 	return listing, nil, nil
-}
-func NormalizeMarket(raw any, network string) (store.Document, error) {
-	if d, ok := raw.(map[string]any); ok {
-		return d, nil
-	}
-	v, e := Datum(raw)
-	if e != nil {
-		return nil, e
-	}
-	ints := []*big.Int{}
-	addresses := []string{}
-	keys := []string{}
-	var walk func(any) error
-	walk = func(v any) error {
-		if n := integer(v); n != nil {
-			if n.Sign() > 0 {
-				ints = append(ints, n)
-			}
-			return nil
-		}
-		switch n := v.(type) {
-		case []byte:
-			if len(n) == 28 {
-				keys = append(keys, hex.EncodeToString(n))
-			} else if a, e := common.NewAddressFromBytes(n); e == nil {
-				addresses = append(addresses, a.String())
-			}
-		case []any:
-			for _, x := range n {
-				if e := walk(x); e != nil {
-					return e
-				}
-			}
-		case cbor.Tag:
-			return walk(n.Content)
-		case map[any]any:
-			for k, x := range n {
-				walk(k)
-				walk(x)
-			}
-		}
-		return nil
-	}
-	if e = walk(v); e != nil {
-		return nil, e
-	}
-	if len(ints) > 1 || (len(ints) == 1 && (ints[0].Cmp(big.NewInt(1000000)) < 0 || ints[0].Cmp(big.NewInt(100000000000000)) > 0)) {
-		return nil, errors.New("ambiguous payout datum requires a pinned decoder")
-	}
-	out := store.Document{}
-	if len(ints) == 1 {
-		out["amount"] = ints[0].String()
-		out["price"] = ints[0].String()
-	}
-	seller := ""
-	if len(addresses) > 0 {
-		seller = addresses[0]
-	} else if len(keys) > 0 {
-		seller, _ = FromKeys(keys[0], "", network)
-	}
-	if seller != "" {
-		for _, k := range []string{"owner", "seller", "beneficier", "offeror"} {
-			out[k] = seller
-		}
-	}
-	return out, nil
 }
 
 type Transaction struct {
@@ -790,12 +781,12 @@ func mergeWitnesses(unsigned, witness, missingKey string) (string, *Transaction,
 	for _, k := range keys {
 		rows = append(rows, byKey[k][0])
 	}
-	encoded, e := Encode(cbor.Tag{Number: 258, Content: rows})
+	encoded, e := witnessEncode.Marshal(cbor.Tag{Number: 258, Content: rows})
 	if e != nil {
 		return "", nil, e
 	}
 	original[0] = encoded
-	merged, e := Encode(original)
+	merged, e := witnessEncode.Marshal(original)
 	if e != nil {
 		return "", nil, e
 	}

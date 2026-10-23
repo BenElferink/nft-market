@@ -6,13 +6,16 @@ beforeEach(mockBaseLoyalty);
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider } from "./cart";
-import { MockWalletSession } from "@/components/wallet-session";
+import { AddToCart, CART_STORAGE_KEY, CartLink, CartProvider, cartAcceptsListing, useCart } from "./cart";
+import { MockWalletSession, useWalletSession, WalletSessionContext } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import type { Listing, TxIntent } from "@aggro/types";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 import { evaluateSubmit } from "@/lib/submit-intent";
-import { SERVICE_ADDRESS } from "@aggro/types";
+import { SERVICE_ADDRESS, VENUE_ADDRESSES } from "@aggro/types";
+import { buyIntent, legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
+import * as feeQuote from "@/lib/use-fee-quote";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -77,6 +80,11 @@ function wrap(
   );
 }
 
+function ProviderToken({ token, children }: { token: object; children: ReactNode }) {
+  const session = useWalletSession();
+  return <WalletSessionContext.Provider value={{ ...session, sessionToken: token }}>{children}</WalletSessionContext.Provider>;
+}
+
 async function addToCart(
   listings: Listing[],
   address?: string,
@@ -104,11 +112,40 @@ async function addToCart(
 }
 
 describe("cart breakdown", () => {
+  it("discloses the receipt alongside prepared legacy cart terms before signing", async () => {
+    const legacy: Listing = { ...alpha, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"] };
+    const reviewed: TxIntent = { kind: "buy", venue: "jpg-v2", aggroService: true, payouts: [{ address: "addr_buyer", label: "ADA with your NFT", lovelace: "1500000" }], notes: [], description: "Legacy purchase", build: { action: "buy", listings: [legacy] } };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    const raw = JSON.stringify([legacy]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(null, "addr_buyer"));
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(within(drawer).getByTestId("fee-receipt-notice")).toHaveTextContent("persistent Aggro fee receipt");
+    expect(within(drawer).getByTestId("fee-breakdown")).toHaveTextContent("ADA with your NFT");
+  });
+
+  it("rejects current and recovered receipt targets while retaining ordinary cart assets", async () => {
+    const key = "ab".repeat(28), policyId = legacyFeePolicy(key), assetName = "01".repeat(32);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    const receipt = { ...alpha, id: "receipt", name: "Receipt", asset: { policyId, assetName, unit: policyId + assetName, quantity: "1" } };
+    const raw = JSON.stringify([receipt, alpha]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(<AddToCart listing={receipt} />));
+    expect(screen.getByTestId("add-to-cart")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(drawer).toHaveTextContent("Alpha");
+    expect(drawer).not.toHaveTextContent("Receipt");
+  });
+
   it("shows collection royalties for the listing's policy", async () => {
     await addToCart([alpha]);
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collections royalties");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳4.4");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
     expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("addr_hero");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳95");
     expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳83.6");
@@ -119,12 +156,13 @@ describe("cart breakdown", () => {
   it("applies each collection's royalty across two collections", async () => {
     await addToCart([alpha, relic]);
     const preview = screen.getByTestId("fee-breakdown");
-    expect(preview).toHaveTextContent("Sellers");
-    expect(preview).toHaveTextContent("₳137.5");
-    expect(preview).toHaveTextContent("Collections royalties");
-    expect(preview).toHaveTextContent("₳5.5");
-    expect(preview).not.toHaveTextContent("₳83.6");
-    expect(preview).toHaveTextContent("₳5.5");
+    expect(preview).toHaveTextContent("Seller");
+    expect(preview).toHaveTextContent("₳83.6");
+    expect(preview).toHaveTextContent("₳53.9");
+    expect(preview).toHaveTextContent("Collection royalties");
+    expect(preview).toHaveTextContent("₳4.4");
+    expect(preview).toHaveTextContent("₳1.1");
+    expect(screen.getAllByTestId("order-review")).toHaveLength(2);
     expect(preview).not.toHaveTextContent("Seller 1% tax");
     expect(preview).toHaveTextContent("₳25");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳172");
@@ -157,10 +195,11 @@ describe("cart breakdown", () => {
     fireEvent.click(screen.getAllByTestId("add-to-cart")[1]!);
     fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
     await waitFor(() => expect(screen.getByTestId("cart-drawer")).toBeInTheDocument());
-    expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Collections royalties");
+    expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Collection royalties");
     expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳172");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Sellers");
-    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳143");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Seller");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳88");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("₳55");
   });
 
   it("does not double-charge when the same listing is added twice", async () => {
@@ -267,6 +306,7 @@ describe("cart breakdown", () => {
       ...alpha,
       id: `cap:${index}`,
       name: `Cap ${index}`,
+      utxo: { txHash: alpha.utxo.txHash, index },
     }));
     render(
       wrap(
@@ -309,6 +349,140 @@ describe("cart breakdown", () => {
   });
 });
 
+describe("explicit cart source reviews", () => {
+  it.each(["provider", "address-set"])("ignores an old cart completion after a same-address %s change", async change => {
+    let token = {}, addresses = ["addr_buyer"];
+    let finish!: (result: SubmitIntentResult) => void;
+    const submit = vi.fn(() => new Promise<SubmitIntentResult>(resolve => { finish = resolve; }));
+    const hide = vi.spyOn(spentListings, "hideIntentListings");
+    const view = () => <ToastProvider><MockWalletSession address="addr_buyer" addresses={addresses} chain="cardano" networkId={1} submitIntent={submit}><ProviderToken token={token}><CartProvider collections={collections}><CartLink /><AddToCart listing={alpha} /></CartProvider></ProviderToken></MockWalletSession></ToastProvider>;
+    const { rerender } = render(view());
+    fireEvent.click(screen.getByTestId("add-to-cart"));
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    await waitFor(() => expect(screen.getByTestId("cart-sign")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("cart-sign"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    if (change === "provider") token = {};
+    else addresses = ["addr_buyer", "addr_another_owner"];
+    rerender(view());
+    await act(async () => { finish({ status: "ok", message: "Previous session completed" }); });
+    expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+    expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
+    expect(hide).not.toHaveBeenCalled();
+  });
+
+  it("keeps an incompatible cart intact until the user selects a compatible subset", async () => {
+    const legacy: Listing = { ...relic, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"] };
+    const submit = vi.fn<(intent: TxIntent) => Promise<SubmitIntentResult>>(async () => ({ status: "ok", message: "Selected purchase confirmed" }));
+    await addToCart([alpha, legacy], "addr_buyer", submit);
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/separate transaction/);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Relic #1" }));
+    await waitFor(() => expect(screen.getByTestId("cart-sign")).toBeEnabled());
+    expect(screen.getByTestId("cart-selection")).toHaveTextContent("1 of 2 sources selected");
+    fireEvent.click(screen.getByTestId("cart-sign"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0]).toMatchObject({ build: { action: "buy", listings: [alpha] } });
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY)!)).toEqual([legacy]);
+  });
+
+  it("does not add a new source to an open review automatically", async () => {
+    await addToCart([alpha], "addr_buyer");
+    act(() => {
+      const raw = JSON.stringify([alpha, relic]);
+      localStorage.setItem(CART_STORAGE_KEY, raw);
+      window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    });
+    expect(screen.getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Relic #1" })).not.toBeChecked();
+    expect(screen.getByTestId("cart-selection")).toHaveTextContent("1 of 2 sources selected");
+    expect(screen.getAllByTestId("order-review")).toHaveLength(1);
+  });
+
+  it("requires selection of a replaced output even when its display ID is unchanged", async () => {
+    await addToCart([alpha], "addr_buyer");
+    act(() => {
+      const raw = JSON.stringify([{ ...alpha, utxo: { txHash: "replacement", index: 1 }, priceLovelace: "90000000" }]);
+      localStorage.setItem(CART_STORAGE_KEY, raw);
+      window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    });
+    expect(screen.getByRole("checkbox", { name: "Select Alpha" })).not.toBeChecked();
+    expect(screen.getByTestId("cart-selection")).toHaveTextContent("selected source changed");
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha" }));
+    await waitFor(() => expect(screen.getByTestId("cart-sign")).toBeEnabled());
+    expect(screen.getByTestId("order-review")).toHaveAttribute("data-source", "replacement#1");
+  });
+
+  it("blocks the entire multi-source review after replacement until a new explicit selection", async () => {
+    const submit = vi.fn<(intent: TxIntent) => Promise<SubmitIntentResult>>(async () => ({ status: "error", message: "Stop at mock wallet" }));
+    await addToCart([alpha, relic], "addr_buyer", submit);
+    const replace = (txHash: string) => act(() => {
+      const raw = JSON.stringify([{ ...alpha, utxo: { txHash, index: 1 } }, relic]);
+      localStorage.setItem(CART_STORAGE_KEY, raw);
+      window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    });
+    replace("replacement");
+    expect(screen.getByRole("checkbox", { name: "Select Relic #1" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Alpha" })).not.toBeChecked();
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha" }));
+    await waitFor(() => expect(screen.getByTestId("cart-sign")).toBeEnabled());
+    expect(screen.getByTestId("cart-selection")).not.toHaveTextContent("changed");
+    expect(screen.getAllByTestId("order-review")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("cart-sign"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].build).toMatchObject({ action: "buy", listings: [{ utxo: { txHash: "replacement", index: 1 } }, relic] });
+    replace("replacement-again");
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    await waitFor(() => expect(screen.getByTestId("cart-sign")).toBeEnabled());
+    expect(screen.getByTestId("cart-selection")).not.toHaveTextContent("changed");
+    expect(screen.getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
+  it("retains a replacement output after the original signed output confirms", async () => {
+    const hide = vi.spyOn(spentListings, "hideIntentListings");
+    let finish!: (result: SubmitIntentResult) => void;
+    const submit = vi.fn(() => new Promise<SubmitIntentResult>(resolve => { finish = resolve; }));
+    await addToCart([alpha], "addr_buyer", submit);
+    fireEvent.click(screen.getByTestId("cart-sign"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const replacement = { ...alpha, utxo: { txHash: "replacement", index: 1 } };
+    act(() => {
+      const raw = JSON.stringify([replacement, relic]);
+      localStorage.setItem(CART_STORAGE_KEY, raw);
+      window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    });
+    await act(async () => { finish({ status: "ok", message: "Original purchase confirmed" }); });
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY)!)).toEqual([replacement, relic]);
+    expect(hide.mock.calls.at(-1)?.[0].build).toMatchObject({ action: "buy", listings: [] });
+    expect(screen.getByRole("checkbox", { name: "Select Relic #1" })).not.toBeChecked();
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+  });
+
+  it("lets the user exclude their own or unverified source before reviewing a purchase", async () => {
+    const unverified: Listing = { ...relic, venue: "jamonbread", marketProfile: "unverified", seller: "addr_other" };
+    const raw = JSON.stringify([alpha, unverified]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    render(wrap(null, "addr_seller"));
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Alpha" }));
+    expect(screen.getByRole("checkbox", { name: "Select Alpha" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Relic #1" }));
+    expect(screen.getByRole("checkbox", { name: "Select Relic #1" })).toBeDisabled();
+    expect(screen.getByTestId("cart-selection")).toHaveTextContent("0 of 2");
+    expect(screen.getByTestId("cart-sign")).toBeDisabled();
+  });
+});
+
 it("routes fee verification recovery to Discounts and closes the cart", async () => {
   const { publicAPI } = await import("@/lib/public-api");
   vi.spyOn(publicAPI, "loyaltyQuote").mockRejectedValueOnce(new Error("Verify wallet ownership"));
@@ -346,6 +520,61 @@ it("preserves pending checkout and retries only the saved signature", async () =
   expect(submit).toHaveBeenCalledOnce();
   expect(screen.getByTestId("cart-drawer")).toBeInTheDocument();
   expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it("shows an earlier saved purchase that becomes pending after the cart opens", async () => {
+  const hash = "21".repeat(32);
+  const original = buyIntent([relic], 0n);
+  const sign = vi.fn(async () => "aabb");
+  const build = vi.fn(async () => ({ cbor: "deadbeef", hash: "22".repeat(32) }));
+  const submit = vi.fn(async (intent: TxIntent) => {
+    recovery.rememberPending({ kind: "market", hash, wallet: SERVICE_ADDRESS, request: { intent: original, cbor: "00", witnesses: "00" } });
+    return evaluateSubmit({
+      intent, connected: true, address: SERVICE_ADDRESS, networkId: 1,
+      walletApi: { signTx: sign },
+      hooks: { buildUnsigned: build, transactionStatus: async () => ({ confirmed: false }) },
+    });
+  });
+  await addToCart([alpha], SERVICE_ADDRESS, submit);
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Alpha");
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await waitFor(() => expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash));
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Relic #1");
+  expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Alpha");
+  expect(screen.getByTestId("tx-breakdown-total")).toHaveTextContent("₳62");
+  expect(build).not.toHaveBeenCalled();
+  expect(sign).not.toHaveBeenCalled();
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it.each(["registry", "missing"] as const)("hides the new review when a pending result has %s recovery", async (kind) => {
+  const hash = "23".repeat(32);
+  const submit = vi.fn(async (): Promise<SubmitIntentResult> => {
+    if (kind === "registry") recovery.rememberPending({ kind, hash, wallet: "addr_buyer", request: { cbor: "00", witnesses: "00" } });
+    return { status: "pending", hash, message: recovery.pendingMessage(hash) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+  expect(screen.getByTestId("cart-sign")).toHaveTextContent("Check transaction status");
+  expect(localStorage.getItem(CART_STORAGE_KEY)).toContain(alpha.id);
+});
+
+it("keeps a newer saved hash and purchase together when a pending result arrives late", async () => {
+  const hash = "24".repeat(32), older = "25".repeat(32);
+  const original = buyIntent([relic], 0n);
+  const submit = vi.fn(async (): Promise<SubmitIntentResult> => {
+    recovery.rememberPending({ kind: "market", hash, wallet: "addr_buyer", request: { intent: original, cbor: "00", witnesses: "00" } });
+    return { status: "pending", hash: older, message: recovery.pendingMessage(older) };
+  });
+  await addToCart([alpha], "addr_buyer", submit);
+  fireEvent.click(screen.getByTestId("cart-sign"));
+  await screen.findByTestId("cart-pending");
+  expect(screen.getByTestId("cart-pending")).toHaveTextContent(hash);
+  expect(screen.getByTestId("cart-pending")).not.toHaveTextContent(older);
+  expect(screen.getByTestId("order-review")).toHaveTextContent("Relic #1");
+  expect(screen.getByTestId("fee-breakdown")).not.toHaveTextContent("Alpha");
 });
 
 it("keeps an acknowledged real submission in the cart until its exact ledger confirmation", async () => {
@@ -567,5 +796,50 @@ describe("shared cart card collection identity", () => {
     const card = await screen.findByTestId("listing-card");
     expect(within(card).getByRole("link", { name: "Cardano Orbit", exact: true })).toHaveAttribute("href", `/collections/cardano/${alpha.collectionPolicyId}`);
     expect(within(card).queryByRole("link", { name: "Other chain" })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("cart native/recovery admission", () => {
+  it.each(["jpg-v3-ask","wayup-ask"])("keeps %s complete raw baskets in cart as one source order", async profile=>{
+    const row:Listing={...alpha,id:"basket-"+profile,venue:profile==="jpg-v3-ask"?"jpg-v3":"wayup",marketProfile:profile,marketOrder:{version:1,orderId:profile+":"+alpha.utxo.txHash+"#"+alpha.utxo.index,network:"mainnet",profile,source:{ref:alpha.utxo,address:alpha.seller,datumHash:"11".repeat(32),value:{lovelace:"2000000",assets:[{unit:alpha.asset.unit,quantity:"17"}]}},makerAuthority:"22".repeat(28),refundAddress:alpha.seller,offered:[{unit:alpha.asset.unit,quantity:"17"}],obligations:[{payoutIndex:0,address:alpha.seller,exact:{lovelace:alpha.priceLovelace}}]}};
+    expect(cartAcceptsListing(row)).toBe(true);
+    render(wrap(<AddToCart listing={row}/>));
+    fireEvent.click(screen.getByTestId("add-to-cart"));
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY)!)).toEqual([row]);
+    expect(cartAcceptsListing({...row,marketProfile:"jpg-v2-swap"})).toBe(false);
+    expect(cartAcceptsListing({...row,marketOrder:{...row.marketOrder!,obligations:[{...row.marketOrder!.obligations[0]!,wildcards:[{policyId:alpha.asset.policyId,quantity:"1"}]}]}})).toBe(false);
+  });
+
+  const denied: Listing[] = [
+    { ...alpha, id: "recovery", recoveryOnly: true, priceLovelace: "0" },
+    { ...alpha, id: "native", nativePrice: { policyId: "b".repeat(56), assetName: "", quantity: "500", anyToken: false }, priceLovelace: "0" },
+    { ...alpha, id: "wildcard", nativePrice: { policyId: "b".repeat(56), assetName: "", quantity: "500", anyToken: true } },
+    { ...alpha, id: "mixed", priceAssets: [{ unit: "b".repeat(56), quantity: "9007199254740993" }] },
+    { ...alpha, id: "stub", priceLovelace: "0" },
+  ];
+
+  it.each(denied)("rejects $id through both the control and direct provider admission", row => {
+    function DirectAdd() { const cart = useCart(); return <button onClick={() => cart.add(row)}>Direct add</button>; }
+    expect(cartAcceptsListing(row)).toBe(false);
+    render(wrap(<><AddToCart listing={row} /><DirectAdd /></>));
+    expect(screen.getByTestId("add-to-cart")).toBeDisabled();
+    fireEvent.click(screen.getByText("Direct add"));
+    expect(screen.getByRole("button", { name: "Cart" })).toBeInTheDocument();
+    expect(screen.queryByTestId("toast")).not.toBeInTheDocument();
+  });
+
+  it("removes native/mixed/recovery/stub rows on persisted restore without stripping ordinary metadata", async () => {
+    const ordinary: Listing = { ...alpha, marketOwnerKey: "ab".repeat(28), description: "Preserve metadata", traits: [{ trait: "Role", value: "Owner" }] };
+    const raw = JSON.stringify([...denied, ordinary]);
+    localStorage.setItem(CART_STORAGE_KEY, raw);
+    window.dispatchEvent(new StorageEvent("storage", { key: CART_STORAGE_KEY, newValue: raw }));
+    function Inspect() { return <output data-testid="cart-raw">{JSON.stringify(useCart().items)}</output>; }
+    render(wrap(<Inspect />));
+    expect(JSON.parse(screen.getByTestId("cart-raw").textContent!)).toEqual([ordinary]);
+    fireEvent.click(screen.getByRole("button", { name: /^cart/i }));
+    const drawer = await screen.findByTestId("cart-drawer");
+    expect(within(drawer).getAllByTestId("cart-source")).toHaveLength(1);
+    expect(within(drawer).getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
   });
 });

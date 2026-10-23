@@ -53,6 +53,7 @@ describe("SiteHeader", () => {
     expect(screen.getByTestId("site-menu")).toBeInTheDocument();
     const drawer = within(screen.getByTestId("site-menu"));
     expect(drawer.getByRole("link", { name: "Market" })).toBeInTheDocument();
+    expect(drawer.getByRole("link", { name: "Redemptions" })).toHaveAttribute("href", "/market/activity-redemption");
     expect(drawer.getByRole("link", { name: "Market" })).toHaveClass("nav-tab");
     const appearance = drawer.getByRole("region", { name: "Appearance" });
     const navigation = drawer.getByRole("navigation", { name: "Menu navigation" });

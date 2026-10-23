@@ -25,7 +25,7 @@ func (c *check) transactionService(fallback *big.Int) error {
 	}
 	if fee.Sign() == 0 {
 		for _, out := range c.tx.Ledger.Outputs() {
-			ref, role, ok := tag(out)
+			ref, role, ok := c.serviceTag(out)
 			if ok && ref == "transaction-service" && role == 5 {
 				return errors.New("zero service fee must omit service output")
 			}
@@ -35,7 +35,7 @@ func (c *check) transactionService(fallback *big.Int) error {
 	}
 	c.summary.Service.Set(fee)
 	return c.expectedOutput(c.s.Release.ServiceAddress, fee, map[string]*big.Int{}, func(out common.TransactionOutput) bool {
-		ref, role, ok := tag(out)
+		ref, role, ok := c.serviceTag(out)
 		return ok && ref == "transaction-service" && role == 5
 	})
 }
@@ -146,7 +146,7 @@ func mustAmount(raw string) *big.Int {
 	return n
 }
 func (c *check) walletNFT(unit string) (cardano.UTxO, error) {
-	if !cardano.Unit.MatchString(unit) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") || strings.HasPrefix(unit[56:], "001bc280") {
+	if !cardano.Unit.MatchString(unit) || c.s.isFeeReceiptPolicy(unit[:56]) || strings.HasPrefix(unit[56:], "000643b0") || strings.HasPrefix(unit[56:], "0014df10") || strings.HasPrefix(unit[56:], "001bc280") {
 		return cardano.UTxO{}, errors.New("bid settlement requires an NFT")
 	}
 	var hit *cardano.UTxO
@@ -185,6 +185,9 @@ func solePolicyNFT(u cardano.UTxO, unit string) error {
 	return nil
 }
 func (c *check) settlement(ctx context.Context) error {
+	if hasForeignBuild(c.r.Intent.Build) {
+		return c.foreignSettlement(ctx)
+	}
 	spec := c.r.Intent.Build
 	fee := new(big.Int)
 	switch spec.Action {
@@ -192,9 +195,13 @@ func (c *check) settlement(ctx context.Context) error {
 		if len(spec.Items) < 1 || len(spec.Items) > 10 {
 			return errors.New("list requires one to ten assets")
 		}
+		constrained, err := constrainedList(spec, true)
+		if err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for _, item := range spec.Items {
-			if !cardano.Unit.MatchString(item.Unit) || seen[item.Unit] {
+			if !cardano.Unit.MatchString(item.Unit) || c.s.isFeeReceiptPolicy(item.Unit[:56]) || seen[item.Unit] {
 				return errors.New("invalid or repeated listing unit")
 			}
 			seen[item.Unit] = true
@@ -208,9 +215,17 @@ func (c *check) settlement(ctx context.Context) error {
 			}
 			holder := ""
 			for _, u := range c.inputs {
+				if constrained != nil && u.Ref != *item.SourceUTxO {
+					continue
+				}
 				if u.Quantity(item.Unit).Cmp(qty) >= 0 {
 					key, err := paymentKey(u.Address, c.s.Network)
 					if err == nil && c.walletKeys[key] {
+						if constrained != nil {
+							if err = ordinaryListingSource(u, item, c.r.Wallet, c.s.Network); err != nil {
+								return err
+							}
+						}
 						holder = u.Address
 						break
 					}
@@ -224,6 +239,9 @@ func (c *check) settlement(ctx context.Context) error {
 			record, err := c.liveRegistry(ctx, item.Unit[:56])
 			if err != nil {
 				return err
+			}
+			if constrained != nil && mustAmount(item.MaxRoyaltyBPS).Cmp(big.NewInt(record.RoyaltyBPS)) != 0 {
+				return errors.New("the royalty registry changed; review the exact-source listing again")
 			}
 			if err = c.fillable(price, record, holder, twoADA, 0); err != nil {
 				return err
@@ -271,7 +289,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		seenUnits := map[string]bool{}
 		for _, l := range spec.Listings {
-			u, a, err := c.ask(l)
+			_, a, err := c.aggroListingSettlement(l)
 			if err != nil {
 				return err
 			}
@@ -280,51 +298,6 @@ func (c *check) settlement(ctx context.Context) error {
 				return errors.New("duplicate purchased unit")
 			}
 			seenUnits[unit] = true
-			c.summary.Ask.Add(c.summary.Ask, a.Price)
-			seller, err := cardano.FromKeys(a.Seller, a.Stake, c.s.Network)
-			if err != nil {
-				return err
-			}
-			if spec.Action == "unlist" {
-				if err = c.requireSigner(a.Seller); err != nil {
-					return err
-				}
-				found := -1
-				for i, out := range c.tx.Ledger.Outputs() {
-					if !c.usedOutputs[i] && out.Address().String() == c.r.Wallet.ChangeAddress && out.Datum() == nil && out.DatumHash() == nil && out.ScriptRef() == nil && equalAssets(assets(out), inputAssets(u)) && out.Amount().Cmp(mustAmount(u.Lovelace)) >= 0 {
-						found = i
-						break
-					}
-				}
-				if found < 0 {
-					return errors.New("unlist does not return the entire script value")
-				}
-				c.usedOutputs[found] = true
-				continue
-			}
-			buyerKey, _ := paymentKey(c.r.Wallet.ChangeAddress, c.s.Network)
-			if err = c.requireSigner(buyerKey); err != nil {
-				return err
-			}
-			if a.Seller == buyerKey {
-				return errors.New("seller cannot buy their own listing")
-			}
-			extra := inputAssets(u)
-			record, err := c.registry(a.Policy)
-			if err != nil {
-				return err
-			}
-			if big.NewInt(record.RoyaltyBPS).Cmp(a.MaxRoyaltyBPS) > 0 {
-				return errors.New("royalty exceeds the seller-authorized ceiling")
-			}
-			delete(extra, unit)
-			if err = c.payRoyalties(u, a.Price, a.Policy, seller, 0, mustAmount(u.Lovelace), extra); err != nil {
-				return err
-			}
-			if err = c.tagged(u, 3, c.r.Wallet.ChangeAddress, twoADA, map[string]*big.Int{unit: u.Quantity(unit)}); err != nil {
-				return err
-			}
-			c.summary.NFTDeposit.Add(c.summary.NFTDeposit, twoADA)
 		}
 		fee = serviceFee(len(spec.Listings))
 	case "update-price":
@@ -362,7 +335,7 @@ func (c *check) settlement(ctx context.Context) error {
 		c.summary.Ask.Set(next)
 		fee.Set(serviceFee(1))
 	case "offer":
-		if spec.Target == nil || !cardano.Policy.MatchString(spec.Target.PolicyID) || (spec.Target.Kind != "asset" && spec.Target.Kind != "collection") {
+		if spec.Target == nil || !cardano.Policy.MatchString(spec.Target.PolicyID) || c.s.isFeeReceiptPolicy(spec.Target.PolicyID) || (spec.Target.Kind != "asset" && spec.Target.Kind != "collection") {
 			return errors.New("invalid offer target")
 		}
 		target := spec.Target
@@ -372,7 +345,7 @@ func (c *check) settlement(ctx context.Context) error {
 		}
 		if target.Kind == "asset" {
 			unit := target.PolicyID + target.Name
-			if !cardano.Unit.MatchString(unit) || target.Name == "" || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") || strings.HasPrefix(target.Name, "001bc280") {
+			if !cardano.Unit.MatchString(unit) || strings.HasPrefix(target.Name, "000643b0") || strings.HasPrefix(target.Name, "0014df10") || strings.HasPrefix(target.Name, "001bc280") {
 				return errors.New("invalid NFT offer target")
 			}
 			rows, err := c.liveUnit(ctx, unit)

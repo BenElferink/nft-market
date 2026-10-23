@@ -1,14 +1,16 @@
 import { beforeEach } from "vitest";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 beforeEach(mockBaseLoyalty);
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { legacyFeePolicy } from "@aggro/tx";
+import * as approved from "@aggro/tx/approved-release";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { OfferForm } from "./offer-form";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
 import type { ChainId } from "@aggro/types";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function renderForm(
   props: {
@@ -35,6 +37,13 @@ function renderForm(
 }
 
 describe("OfferForm", () => {
+  it.each([undefined, "01".repeat(32)])("excludes reviewed receipt policies from collection and asset offers (%s)", (assetName) => {
+    const key = "ab".repeat(28);
+    vi.spyOn(approved, "approvedFeeAuthorizationKeys").mockReturnValue([key]);
+    render(<ToastProvider><OfferForm policyId={legacyFeePolicy(key)} assetName={assetName} /></ToastProvider>);
+    expect(screen.queryByTestId("offer-form")).not.toBeInTheDocument();
+  });
+
   it("guides pristine amounts and announces invalid edited or cleared amounts", () => {
     renderForm();
     const input = screen.getByLabelText("Amount");

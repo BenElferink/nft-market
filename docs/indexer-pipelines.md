@@ -44,7 +44,58 @@ policy completes without writing another collection. Confirmed consumption still
 removes an output even when its datum is unsupported; structural refund parsing
 remains independent so malformed owned outputs can be cancelled.
 
+The same existing policy window hydrates ADA-only outputs from authenticated
+foreign offer/swap profiles before applying the decoded target-policy filter.
+This covers JPG V2 exact/collection offers, legacy JPG offers and JOB offers;
+unknown script roles and opaque datums do not acquire another discovery path.
+It does not widen the window or perform an all-history offer scan.
+
 Spent windows reconcile every spent listing/bid and relevant new output. An unpublished datum on a produced output becomes an independent durable repair; it cannot block confirmed input consumption. Book removal uses the confirmed outref and canonical venue/offer IDs, even for unsupported outputs. Provider transport failures and incomplete settlement evidence remain retryable. Book reconciliation uses bounded Kupo output/spent history without requiring Blockfrost. Dense spent-slot hydration subdivides creation ranges and retains only the target transaction, with bounded aggregate memory and explicit retryable gaps. Aggro sale/accept accounting requires the native confirmed `spent_at.redeemer`, exact installed script address, and per-input tagged payout/NFT evidence and one unique transaction-wide service marker. Historical royalty changes do not alter a confirmed old split; validator payout minima permit overpayment and unused tags. Supported external Buy branches also require a pinned address, seller payment and NFT delivery. Unknown/shared redeemers and missing historical proof still reconcile the book as unlisting/cancellation, but do not contribute sale prices, volume or rankings. Kupo 2.10+ introduced optional spent redeemers; older migrated rows can remain null until the provider reindexes ([upstream changelog](https://github.com/CardanoSolutions/kupo/blob/master/CHANGELOG.md#2100---2025-01-03)). All affected book deletions/inserts, tombstones, activity/sales, per-item completion and window progress commit atomically. A historically spent successor cannot be resurrected by an older created-window delivery. Stable cursors only advance after all items finish.
+
+Composed purchases retain each order's own source outref, payout tags, ordered
+output offset and fee evidence. An Aggro service marker cannot satisfy a foreign
+fee, and an indexed JPG V3/Wayup fee tag cannot satisfy another source outref.
+Sales and volume use each order's proven price, excluding Aggro buyer service
+fees and returned listing deposits. JPG V3's existing gross-price model includes
+its datum payouts and mandatory venue fee. Duplicate produced outrefs reject the
+whole projection. Duplicate delivery and projection failure retain the same
+transaction-wide atomicity as individual purchases.
+
+JPG V2 listed-offer acceptance requires retained canonical body metadata and both
+exact source orders, with C1 redeemers and one required signer equal to the ask
+owner. The offer buyer receives the requested NFT; distinct ordinary outputs to
+the ask datum's full seller address carry the exact offer residual and complete
+source ADA refund. Fixed offer payouts use separate remaining outputs. The
+accepted offer contributes one sale at its escrow price. The consumed source ask
+is removed without a second advertised-price sale or unlisting event. An
+incomplete pair cannot fall back to the normal ask-price recognizer, even when
+offer proceeds happen to cover the advertised ask payouts.
+Seller residuals normalized upward to a current minimum output remain unproven
+by this exact-residual recognizer. The listed-pair builder rejects such forms;
+wallet-held historical fills with top-ups remain a separate accounting gap.
+
+Migration `025_canonical_spending_inputs.sql` adds nullable canonical spending
+references and the complete spending-redeemer index map to retained transaction
+history. New successful bodies write both atomically; explicit empty sets remain
+empty, while phase-2 failures and older rows have unavailable evidence. An exact
+lookup resolves at most 256 retained input outrefs. Every indexed Plutus input
+must resolve to an authenticated JPG V2 source with its matching C1 redeemer, and
+the reviewed form allows at most two such inputs. The successful pinned JPG V2
+program excludes other script hashes. Inputs absent from the complete redeemer
+map may remain unresolved funding; the indexer does not infer their addresses.
+Direct wallet fills additionally require an exact retained NFT source controlled
+by the sole body actor, rather than inferring a seller from wallet change.
+
+This migration is forward-only metadata retention, not a historical backfill.
+Ordinary wallet outputs are still retained only by the existing watched/CIP-68
+rules; there is no creator-transaction fallback or broad wallet-output capture.
+Older rows without canonical references/redeemers/actor evidence, missing script
+peers, and wallet fills whose exact NFT source was never retained remain
+unclassified for sale accounting while confirmed books reconcile. A signed
+market resync cannot manufacture these missing canonical sources. Establishing
+historical coverage requires the reviewed isolated canonical replay workflow and
+explicit source-retention evidence; current UTxOs or provider-only payouts are
+insufficient substitutes.
 
 Rollups recompute home/rankings, floor/volume/sales and top-sold windows from committed data. Listing/offer joins preserve ownership, venue capabilities, stable pagination/order and empty states. Mainnet slot timestamps are chain-derived, rather than wall-clock indexing time.
 

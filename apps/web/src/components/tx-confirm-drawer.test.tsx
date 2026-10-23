@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { TxIntent } from "@aggro/types";
+import type { Listing, Offer, TxIntent } from "@aggro/types";
+import * as feeQuote from "@/lib/use-fee-quote";
 import type { SubmitIntentResult } from "@/lib/submit-intent";
 import { MockWalletSession } from "./wallet-session";
 import { ToastProvider } from "./toast";
@@ -9,10 +10,43 @@ import { rememberPending } from "@/lib/pending-transaction";
 import { TxConfirmDrawer } from "./tx-confirm-drawer";
 const intent: TxIntent = { kind: "buy", venue: "aggro", chain: "cardano", description: "Buy NFT", aggroService: true, payouts: [], notes: [] };
 afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks();});
+
+it("does not present unprepared foreign output amounts to a disconnected wallet", () => {
+  const external: TxIntent = { ...intent, venue: "jpg-v3", payouts: [{ address: "seller", lovelace: "100000000", label: "Seller" }], build: { action: "buy", listings: [{ id: "ask", venue: "jpg-v3", utxo: { txHash: "bb", index: 0 }, asset: { policyId: "aa".repeat(28), assetName: "01", unit: "aa".repeat(28) + "01" }, name: "NFT", image: "", priceLovelace: "100000000", seller: "other", collectionPolicyId: "aa".repeat(28) }] } };
+  render(<ToastProvider><MockWalletSession address={null} chain={null}><TxConfirmDrawer open onClose={() => {}} intent={external} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>);
+  expect(screen.getByText("Connect your wallet to load current transaction terms.")).toBeInTheDocument();
+  expect(screen.queryByTestId("fee-breakdown")).not.toBeInTheDocument();
+});
 function review(submit: (intent: TxIntent) => Promise<SubmitIntentResult>) {
   render(<ToastProvider><MockWalletSession address="addr_buyer" chain="cardano" networkId={1} submitIntent={submit}><TxConfirmDrawer open onClose={() => {}} intent={intent} confirmLabel="Confirm buy" /></MockWalletSession></ToastProvider>);
 }
 describe("confirmation before wallet signing", () => {
+  it.each(["jpg-legacy-buysell", "jpg-legacy-offers", "genesis-v2", "genesis-v3", "flipr-v1", "flipr-v2"])("discloses the persistent receipt for a reviewed %s purchase even with a zero service fee", (marketProfile) => {
+    const listing: Listing = { id: "legacy", venue: marketProfile.startsWith("genesis-") ? "genesishouse" : marketProfile.startsWith("flipr-") ? "flipr" : "jpg-v2", marketProfile, utxo: { txHash: "ab".repeat(32), index: 0 }, asset: { policyId: "cd".repeat(28), assetName: "01", unit: "cd".repeat(28) + "01", quantity: "1" }, name: "Legacy NFT", image: "", priceLovelace: "1000000", seller: "addr_seller", collectionPolicyId: "cd".repeat(28) };
+    const reviewed: TxIntent = { ...intent, venue: listing.venue, build: { action: "buy", listings: [listing] }, payouts: [{ label: "Aggro service fee", address: "addr_service", lovelace: "0" }, { label: "NFT output deposit", address: "addr_buyer", lovelace: "1500000" }] };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    review(vi.fn());
+    const note = screen.getByTestId("fee-receipt-notice");
+    expect(note).toHaveTextContent("persistent Aggro fee receipt");
+    expect(note).toHaveTextContent("Other wallets may display it");
+    expect(note).toHaveTextContent("cannot be burned with your wallet signature alone");
+    expect(note).toHaveClass("break-words");
+    expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("NFT output deposit");
+    expect(screen.getByTestId("tx-confirm")).toBeEnabled();
+  });
+
+  it("keeps ordinary purchase confirmation free of receipt terms", () => {
+    review(vi.fn());
+    expect(screen.queryByTestId("fee-receipt-notice")).not.toBeInTheDocument();
+  });
+
+  it("does not attach a receipt disclosure to service-free foreign offer fills", () => {
+    const reviewed: TxIntent = { ...intent, aggroService: false, kind: "accept-offer", venue: "jpg-v2", build: { action: "accept-offer", offer: { id: "legacy-offer", venue: "jpg-v2", marketProfile: "jpg-legacy-offers", utxo: { txHash: "ab".repeat(32), index: 1 }, kind: "asset", policyId: "cd".repeat(28), assetName: "01", offeror: "addr_offeror", amountLovelace: "1000000" }, assetUnit: "cd".repeat(28) + "01" } };
+    vi.spyOn(feeQuote, "useFeeQuote").mockReturnValue({ intent: reviewed, refresh: vi.fn(), error: undefined, errorStage: undefined, needsWallet: false, loading: false });
+    review(vi.fn());
+    expect(screen.queryByTestId("fee-receipt-notice")).not.toBeInTheDocument();
+  });
+
   it("latches a reentrant sign attempt before the disabled state paints", async () => {
     const submit = vi.fn(async () => {
       if (submit.mock.calls.length === 1) screen.getByTestId("tx-confirm").click();
@@ -157,4 +191,13 @@ it("does not offer another signature when restored recovery is malformed", async
   await screen.findByTestId("tx-confirm-error");
   expect(submit).not.toHaveBeenCalled();
   sessionStorage.clear();
+});
+
+it("maps every escrow cancellation source to its complete refund and burn in the real drawer",()=>{
+ const policy="aa".repeat(28),unit=policy+"41",witness="bb".repeat(28)+"42",address="addr_owner";
+ const offers:Offer[]=[0,1].map(index=>({id:`bid-${index}`,venue:"cnftio",chain:"cardano",marketProfile:"cnft-v3-escrow",marketAddress:"addr_script",utxo:{txHash:"cc".repeat(32),index},kind:"asset",policyId:policy,assetName:"41",offeror:address,amountLovelace:"100000000",marketOrder:{version:1,orderId:`cnft-v3-escrow:${"cc".repeat(32)}#${index}`,profile:"cnft-v3-escrow",network:"mainnet",source:{ref:{txHash:"cc".repeat(32),index},address:"addr_script",datumHash:"dd".repeat(32),value:{lovelace:"100000000",assets:[{unit,quantity:"17"},{unit:witness,quantity:"1"}]}},makerAuthority:"11".repeat(28),refundAddress:address,offered:[],obligations:[],sourceAllocations:[{role:"maker",address,value:{lovelace:"100000000",assets:[{unit,quantity:"17"}]}},{role:"burn",value:{lovelace:"0",assets:[{unit:witness,quantity:"1"}]}}]}}));
+ const reviewed:TxIntent={kind:"cancel-offer",chain:"cardano",venue:"cnftio",description:"Cancel two existing escrow sources",aggroService:false,notes:[],payouts:offers.map(()=>({address,lovelace:"100000000",assets:[{unit,quantity:"17"}],label:"Returned to you",side:"info"})),build:{action:"cancel-offer",offer:offers[0]!,offers}};
+ vi.spyOn(feeQuote,"useFeeQuote").mockReturnValue({intent:reviewed,refresh:vi.fn(),error:undefined,errorStage:undefined,needsWallet:false,loading:false});
+ review(vi.fn());const section=screen.getByTestId("cnft-escrow-source-review");
+ expect(section).toHaveTextContent(`${"cc".repeat(32)}#0`);expect(section).toHaveTextContent(`${"cc".repeat(32)}#1`);expect(section).toHaveTextContent("Complete owner refund");expect(section).toHaveTextContent("Bid witness tokens burned");expect(section).toHaveTextContent("17 raw units");expect(section).toHaveTextContent(address);expect(screen.getByTestId("fee-breakdown")).toHaveTextContent("Returned to you");expect(screen.getByTestId("tx-confirm")).toBeEnabled();
 });

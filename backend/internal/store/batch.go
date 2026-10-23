@@ -9,11 +9,11 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 	if err != nil {
 		return nil, err
 	}
-	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM listings WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,price_num,id`, units)
+	asks, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM market_listing_assets WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,`+listingPriceRankSQL+`,price_num,id`, units)
 	if err != nil {
 		return nil, err
 	}
-	sales, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM sales WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,sold_at_ms DESC,id`, units)
+	sales, err := db.Documents(ctx, `SELECT DISTINCT ON (unit) body FROM market_sale_assets WHERE chain='cardano' AND unit=ANY($1::text[]) ORDER BY unit,sold_at_ms DESC,id`, units)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (db *DB) ResolveAssets(ctx context.Context, units []string) (Document, erro
 					listing[key] = value
 				}
 			}
-			if ref, ok := listing["asset"].(map[string]any); ok {
+			if ref, ok := listing["asset"].(map[string]any); ok && MarketOrderDocument(listing) == nil {
 				ref["quantity"] = a["quantity"]
 			}
 		} else if listing == nil && a != nil {

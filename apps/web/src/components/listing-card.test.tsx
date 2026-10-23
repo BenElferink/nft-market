@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ListingCard } from "./listing-card";
+import { ListingCard, ListingCardActions } from "./listing-card";
 import { CartProvider } from "@/lib/cart";
 import { MockWalletSession } from "@/components/wallet-session";
 import { ToastProvider } from "@/components/toast";
-import { assetPath, type Listing } from "@aggro/types";
+import { assetPath, VENUE_ADDRESSES, type Listing } from "@aggro/types";
+import { addressFromPaymentStake } from "@aggro/tx/scripts";
 
 afterEach(cleanup);
 beforeEach(() => { listing.id = crypto.randomUUID(); });
@@ -27,6 +28,26 @@ const listing: Listing = {
 };
 
 describe("ListingCard", () => {
+  it.each([false, true])("links owned staged recovery to the asset flow with truthful terms (compact=%s)", (compact) => {
+    const owner = addressFromPaymentStake("33".repeat(28), null, "mainnet");
+    const external: Listing = { ...listing, venue: "jpg-v2", marketProfile: "jpg-legacy-buysell", marketAddress: VENUE_ADDRESSES["jpg-v2-buysell"], seller: owner };
+    render(<ToastProvider><MockWalletSession address={owner} chain="cardano" networkId={1}>
+      <ListingCardActions listing={external} showMigrate compact={compact} />
+    </MockWalletSession></ToastProvider>);
+    const migrate = screen.getByRole("link", { name: "Migrate", exact: true });
+    expect(migrate).toHaveAttribute("href", assetPath(external.asset.unit, external.chain, { migrate: true }));
+    expect(migrate).toHaveAttribute("title", "Recover from JPG Store, then review a separate Aggro listing");
+    expect(screen.getByRole("link", { name: "Unlist", exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Buy", exact: true })).not.toBeInTheDocument();
+  });
+
+  it("leaves atomic migration links available with their original description", () => {
+    const owner = addressFromPaymentStake("33".repeat(28), null, "mainnet");
+    const external: Listing = { ...listing, marketProfile: "jpg-v3-ask", marketAddress: VENUE_ADDRESSES["jpg-v3"], seller: owner };
+    render(<ToastProvider><MockWalletSession address={owner} chain="cardano"><ListingCardActions listing={external} showMigrate /></MockWalletSession></ToastProvider>);
+    expect(screen.getByRole("link", { name: "Migrate", exact: true })).toHaveAttribute("title", "Migrate from JPG Store onto Aggro");
+  });
+
   it("preserves exact large ask amounts and collection navigation", () => {
     render(<ToastProvider><CartProvider><ListingCard listing={{ ...listing, priceLovelace: "9007199254740993" }} collectionTitle="Hero collection" /></CartProvider></ToastProvider>);
     expect(screen.getByTestId("listing-card-amount")).toHaveTextContent("₳9007199254.740993");

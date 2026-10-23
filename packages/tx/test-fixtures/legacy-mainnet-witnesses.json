@@ -1,0 +1,192 @@
+{
+  "note": "Raw datum/redeemer preimages extracted from Koios tx_cbor and body hashes reverified; resolved inputs authenticated with tx_info or retained historical Kupo row. Historical success alone does not enable a new builder.",
+  "witnesses": [
+    {
+      "profile": "genesis-v2",
+      "txHash": "f1cdad2592aee2feddc62277b9ea3f415b7681caad089b3b12ba8e14a2ba1342",
+      "validContract": true,
+      "scriptHash": "fe762a90c4e7a3c2810f5b4e2b37f96f049c25a9172044e86f23f44e",
+      "source": {
+        "txHash": "129c52c32a4e587986da98150dd41ee3fb3ab54654a361da17a95b67f9e0d57c",
+        "index": 0,
+        "address": "addr1w8l8v25scnn68s5ppad5u2ehl9hsf8p94ytjq38gdu3lgnscg4pa8",
+        "lovelace": "1814813",
+        "assets": [
+          {
+            "unit": "b25dbfc9f384c037cfb1bcc7c346bd49528ad1da9b1105df0c1125166173",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "ba246179f295a18dd3bc3b713ee10f34021180c4b6bb137fecf96aebc015f559",
+      "datumCbor": "d866820086581cb25dbfc9f384c037cfb1bcc7c346bd49528ad1da9b1105df0c1125164261731a004c4b40581cb40e9e80dfbd06dd72e18f3b08389f6ca9b9a62a4228b276a1d705bc190190581cffca0902850c7fe8dae54d30b135c7bf2dcf23b02cc40cc2891ace31",
+      "redeemerCbor": "d866820180",
+      "requiredSigners": [
+        "b40e9e80dfbd06dd72e18f3b08389f6ca9b9a62a4228b276a1d705bc"
+      ]
+    },
+    {
+      "profile": "genesis-v3",
+      "txHash": "54170a3a05f14ed2206d3381c7e622b34300521d352348322efa6e3330b288dc",
+      "validContract": true,
+      "scriptHash": "85a51b82cf24be7053565d6189dbda829f16c9c1ebf1ce506965d54a",
+      "source": {
+        "txHash": "514e073ccf6a56d2838ae722c401eafe74295a3cf73f5a268d311c59b9636447",
+        "index": 0,
+        "address": "addr1wxz62xuzeujtuuzn2ewkrzwmm2pf79kfc84lrnjsd9ja2jscv3gy0",
+        "lovelace": "1814813",
+        "assets": [
+          {
+            "unit": "4c1abf6285a002ba379f32182fc02e0ce11b87e3d65f2527c7cf03e06e66745469746c65",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "355235547fe8e717a3fdfc43ab5358371456d9a4ef726e709bbc85540c2d1661",
+      "datumCbor": "d866820088581c4c1abf6285a002ba379f32182fc02e0ce11b87e3d65f2527c7cf03e0486e66745469746c651a004c4b40581c035be6c0694348eeb3687d19c17a8f222842cd02cf53735ac9d296c3190190581cffca0902850c7fe8dae54d30b135c7bf2dcf23b02cc40cc2891ace3118c8581c035be6c0694348eeb3687d19c17a8f222842cd02cf53735ac9d296c3",
+      "redeemerCbor": "d866820180",
+      "requiredSigners": [
+        "035be6c0694348eeb3687d19c17a8f222842cd02cf53735ac9d296c3"
+      ]
+    },
+    {
+      "profile": "cnft-v3-direct",
+      "txHash": "0d6651c0ffc9459b3a449529d9bcd78ac59f65df36ccc7908dcefaa43daecbc3",
+      "validContract": true,
+      "scriptHash": "cb08fd2cf22dc45b23a7ff9c03468d94c93133606ba2abfdc833a76a",
+      "source": {
+        "txHash": "132fbf76e632a40a3d541f197d25327bbcf1b1048f5c6a755e971fa0afa26f99",
+        "index": 0,
+        "address": "addr1w89s3lfv7gkugker5llecq6x3k2vjvfnvp4692laeqe6w6s93vj3j",
+        "lovelace": "1724100",
+        "assets": [
+          {
+            "unit": "21514b6c51f0aaa0c9c337329ce93c52fad208cfd0b4ccd51074d9dc50494e4b44494e4f413749443232",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "01b0a5859b26947e41d83c92c111c4d5b173fe31fc8a38c5e46010915735de4a",
+      "datumCbor": "d8799f581c89a6083debdfd0707debe13cf75213064a114517a6c8081c6f4633549fd8799f581c89a6083debdfd0707debe13cf75213064a114517a6c8081c6f463354a140a1401a00d59f80ffd8799f581c01e716578abae032d84503c03c6779b3458e1a467fbe324a8f878ad2a140a1401a000f4240ffffd8799fd8799fd87a80d8799f581cb05e7d27917ead7f23f99ae177091ef86b739538793e3677f1273cf5ffa1581c21514b6c51f0aaa0c9c337329ce93c52fad208cfd0b4ccd51074d9dca14e50494e4b44494e4f41374944323201ffff484143544956495459581c525da7e55559e091dd6ed93c115c4b7d53c6416bc7de07af9587daee44434e4654581c6cfbfedd8c8ea23d264f5ae3ef039217100c210bb66de8711f21c903581cd7eeb5342b35372519c7938133563518d8f3d7ce86e56ec278fbf84dff",
+      "redeemerCbor": "d87980",
+      "requiredSigners": [
+        "89a6083debdfd0707debe13cf75213064a114517a6c8081c6f463354"
+      ]
+    },
+    {
+      "profile": "cnft-v2",
+      "txHash": "1ade71f4bcd293054c738c4c899a834aeae800e57bff658d6741ab5db2d87d51",
+      "validContract": true,
+      "scriptHash": "483788748bd6129043bfc87fba9c0b5bc7e49b892efdc9dd783e3285",
+      "source": {
+        "txHash": "6d4dd575533ded3038a62d0aaec4431b1e5626f0ee6e594639a816e68e90eeed",
+        "index": 0,
+        "address": "addr1w9yr0zr530tp9yzrhly8lw5upddu0eym3yh0mjwa0qlr9pgmkzgv0",
+        "lovelace": "1851850",
+        "assets": [
+          {
+            "unit": "f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a6c306c306c306c306c306c306c306c",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "1d3c6308047c3d1ee27cb0d1a005bc36457f3ac05081b3b9ed2ac12117704977",
+      "datumCbor": "d866820084581cedcae19fdf89e808829d2049e71ab03973d7874e4d50b632d9404b02581c3342ca8c073a11b7664bd105123353e79c01116cc465915133fdcf75d8668200821a03473bc014d866820180",
+      "redeemerCbor": "d87980",
+      "requiredSigners": [
+        "edcae19fdf89e808829d2049e71ab03973d7874e4d50b632d9404b02"
+      ]
+    },
+    {
+      "profile": "jpg-legacy-buysell",
+      "txHash": "0575f36cb22b2120d9e23e74c065d7626129c1b16ae40aab8c37fd592b722b15",
+      "validContract": true,
+      "scriptHash": "4a59ebd93ea53d1bbf7f82232c7b012700a0cf4bb78d879dabb1a20a",
+      "source": {
+        "txHash": "a92f61f4cecddb9383399b9daf6521398326d2a6c2e1fff490fe7233963f48a0",
+        "index": 0,
+        "address": "addr1w999n67e86jn6xal07pzxtrmqynspgx0fwmcmpua4wc6yzsxpljz3",
+        "lovelace": "1758582",
+        "assets": [
+          {
+            "unit": "2bf500f9dbef559c647d7df4d59f8ddf7f72371c43c82d61f251de214272696768744c656166477561726469616e34363737",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "d787ece41ea86a46edda9540ffd87d53684decfd0e3e202efe48c634bd4a569e",
+      "datumCbor": "d8799f581c2e32b13383b54bd74746b61c98e7963b97d622f6f4f8dfa7a33f6c6b1a05b8d800581c2bf500f9dbef559c647d7df4d59f8ddf7f72371c43c82d61f251de21564272696768744c656166477561726469616e34363737581c6d67a452cad9a1745896bc1aa5393ac40b286fdd402ad202970c7d031832ff",
+      "redeemerCbor": "d87980",
+      "requiredSigners": [
+        "ab1027269bccb59118614e3159d2274be2e4c190a1ef596244385bb9"
+      ]
+    },
+    {
+      "profile": "jpg-legacy-offers",
+      "txHash": "ef1ab287ef8b9edaf226407d9830eb0bb8ff621a1b74820c6969bfe789297972",
+      "validContract": true,
+      "scriptHash": "a55f409501bf65805bb0dc76f6f9ae90b61e19ed870bc00256813608",
+      "source": {
+        "txHash": "dc3e4f4cb11701d4a6766f9d4257c8b82b1fb1e1e6558d8b0004f0aab8eaff54",
+        "index": 0,
+        "address": "addr1zxj47sy4qxlktqzmkrw8dahe46gtv8seakrshsqz26qnvzypw288a4x0xf8pxgcntelxmyclq83s0ykeehchz2wtspksr3q9nx",
+        "lovelace": "30000000",
+        "assets": []
+      },
+      "datumHash": "12f128b8b3b06e0de7761318fdbc0ef9b2ccfb7299c22023f03ddfb86ad02e55",
+      "datumCbor": "d8799f581c8744d0217762098b9195d70b96d5ad68b300ca299c6fee1c643219b69fd8799fd8799fd8799f581cbab0380645450ea8eaacd922623cfac41ad993235c37923e243d2bdbffd8799fd8799fd8799f581cdfb48387b3045d9d21da6ca9ab0fa31b627528d10a7e4419910da916ffffffffa140d8799f00a1401a0016e360ffffd8799fd8799fd8799f581c70e60f3b5ea7153e0acc7a803e4401d44b8ed1bae1c7baaad1a62a72ffd8799fd8799fd8799f581c1e78aae7c90cc36d624f7b3bb6d86b52696dc84e490f343eba89005fffffffffa140d8799f00a1401a000f1b30ffffd8799fd8799fd8799f581c8744d0217762098b9195d70b96d5ad68b300ca299c6fee1c643219b6ffd8799fd8799fd8799f581cdb0bf3fc3732251199d1c1e696d2e2c7bb63743d186388af25930f63ffffffffa1581c6d97a40d6bd2b11d6d5d6fea11aec2a2c73af8a43c0021885923b4e0d8799f00a1581a41424853784a6f736570684d6972616e6461546965724330373301ffffffff",
+      "redeemerCbor": "d87a80",
+      "requiredSigners": [
+        "511916f54aec0b0a3521b1f4a0e9ee370f99f542a9942f9d9ed7cb31"
+      ]
+    },
+    {
+      "profile": "flipr-v1",
+      "txHash": "f4fbd19bbc5d118094989ebb311acfa772d14f4a323b0ebbfa91627cff4ea927",
+      "validContract": true,
+      "scriptHash": "ac036d365ea5d81f7cfbffc067a7c519041c79e47b68b0b883b7bd11",
+      "source": {
+        "txHash": "61c5f85175bb80dc5520cea09f84a6a17a1387564b0e3e31f57333c696614442",
+        "index": 0,
+        "address": "addr1wxkqxmfkt6jas8mul0luqea8c5vsg8reu3ak3v9cswmm6yg2u9mrh",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "cf5dbee65d0b7d2019a511c8af842a19da8a127a3398160a4b19f5244b616275746f4972657a756d69373735",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "8f01ff83421fd3c241cee89c25c657ed84769cf4727aec70086f5bdc0b5f29dd",
+      "datumCbor": "d866820086581cd58d439a0bd5e68542274a3e382b0faf0bb81ac160396c46cedeba9d1a2faf0800581ccf5dbee65d0b7d2019a511c8af842a19da8a127a3398160a4b19f524504b616275746f4972657a756d69373735581cd58d439a0bd5e68542274a3e382b0faf0bb81ac160396c46cedeba9dc24100",
+      "redeemerCbor": "d866820180",
+      "requiredSigners": [
+        "d58d439a0bd5e68542274a3e382b0faf0bb81ac160396c46cedeba9d"
+      ]
+    },
+    {
+      "profile": "flipr-v2",
+      "txHash": "41f2d8a58e270519df72f5f37453a41750c0457b8e1291a09b4a09a222f25557",
+      "validContract": true,
+      "scriptHash": "f16f90ccb2795b16c55e59898203b5126c506c729207192c9760e18d",
+      "source": {
+        "txHash": "1a91cee188bc63c6ee84c1c2fefdc4154f57c6a62c822de41f77d9cb4dba20bc",
+        "index": 0,
+        "address": "addr1w8cklyxvkfu4k9k9tevcnqsrk5fxc5rvw2fqwxfvjaswrrgzlu9dt",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "915c6730d25a826f7014a97fc4034066132527d59cc255dcb20b00004353574150204f726967696e73203030312d502023303233",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "32730cdda31770aacb26bf50de5bc96169199301088f9bbe78b3ed4213ab603e",
+      "datumCbor": "d8799f581c7e6c405942dc2f5c4d5e1f2646a94337d953cd5a48d2cb4b778870fc1b000000dd30699c00581c915c6730d25a826f7014a97fc4034066132527d59cc255dcb20b000058184353574150204f726967696e73203030312d502023303233581ccfd1e9d74d5a4478fad9fa50d13b5941cedfd2b30cc0919af065a42518644040581c7e6c405942dc2f5c4d5e1f2646a94337d953cd5a48d2cb4b778870fc00ff",
+      "redeemerCbor": "d87a80",
+      "requiredSigners": [
+        "7e6c405942dc2f5c4d5e1f2646a94337d953cd5a48d2cb4b778870fc"
+      ]
+    }
+  ]
+}

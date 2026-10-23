@@ -20,6 +20,8 @@ const ACTIVITY_KIND: Record<ActivityEvent["kind"], { label: string; variant: Bad
   list: { label: "Listed", variant: "cardano", Icon: Tag },
   sale: { label: "Sold", variant: "up", Icon: CircleDollarSign },
   "update-price": { label: "Price updated", variant: "accent", Icon: ArrowDownUp },
+  "redeem-activity": { label: "Activity redeemed", variant: "accent", Icon: HandCoins },
+  "update-auction": { label: "Auction updated", variant: "accent", Icon: ArrowDownUp },
   unlist: { label: "Unlisted", variant: "down", Icon: PackageMinus },
   bid: { label: "Offer placed", variant: "accent", Icon: HandCoins },
   accept: { label: "Offer accepted", variant: "up", Icon: Check },

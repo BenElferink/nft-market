@@ -12,6 +12,7 @@
     "./scripts": "./src/scripts.ts",
     "./plutus-data": "./src/plutus-data.ts",
     "./venue-spend": "./src/venue-spend.ts",
+    "./staged-recovery": "./src/staged-recovery.ts",
     "./witness": "./src/witness.ts",
     "./registry-build": "./src/registry-build.ts",
     "./address": "./src/address.ts",
@@ -21,7 +22,8 @@
   "dependencies": {
     "@aggro/api": "workspace:*",
     "@aggro/types": "workspace:*",
-    "@evolution-sdk/evolution": "^0.5.13"
+    "@evolution-sdk/evolution": "0.5.13",
+    "@noble/hashes": "2.4.0"
   },
   "devDependencies": {
     "tsx": "4.23.15"

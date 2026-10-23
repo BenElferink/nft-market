@@ -134,9 +134,9 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	if c.Chain == "midnight" {
 		return out, nil
 	}
-	table, at, policy := "listings", "listed_at_ms", "collection_policy_id"
+	table, at, policy := "market_listing_cards", "listed_at_ms", "collection_policy_id"
 	if kind == "sales" {
-		table = "sales"
+		table = "market_sale_cards"
 		at = "sold_at_ms"
 	}
 	args := []any{c.Chain, c.From, c.To}
@@ -152,7 +152,13 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	if c.Query != "" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(c.Query)
 		p := param("%" + escaped + "%")
-		where = append(where, "(f.id ILIKE "+p+" OR f.unit ILIKE "+p+" OR f."+policy+" ILIKE "+p+" OR COALESCE(NULLIF(a.name,''),f.body->>'name','') ILIKE "+p+" OR COALESCE(collection.title,'') ILIKE "+p+")")
+		membership := "market_order_members m"
+		identity := "m.document_kind='listings' AND m.document_id=f.id"
+		if kind == "sales" {
+			membership, identity = "sale_members m", "m.sale_id=f.id"
+		}
+		where = append(where, "(f.id ILIKE "+p+" OR f.unit ILIKE "+p+" OR f."+policy+" ILIKE "+p+" OR COALESCE(NULLIF(a.name,''),f.body->>'name','') ILIKE "+p+" OR COALESCE(collection.title,'') ILIKE "+p+
+			" OR EXISTS(SELECT 1 FROM "+membership+" LEFT JOIN assets member_asset ON member_asset.chain=m.chain AND member_asset.unit=m.unit LEFT JOIN collections member_collection ON member_collection.chain=m.chain AND member_collection.policy_id=m.policy_id WHERE m.chain=f.chain AND "+identity+" AND (m.unit ILIKE "+p+" OR m.policy_id ILIKE "+p+" OR COALESCE(member_asset.name,'') ILIKE "+p+" OR COALESCE(member_collection.title,'') ILIKE "+p+")))")
 	}
 	if c.ID != "" {
 		p, id := param(c.At), param(c.ID)
@@ -160,8 +166,8 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	}
 	body := `f.body || jsonb_build_object('id',f.id,'chain',f.chain)`
 	if kind == "listings" {
-		where = append(where, `f.seller<>'' AND f.price_num>0 AND f.price_num=trunc(f.price_num) AND f.price_num NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)`, `COALESCE(a.quantity,f.body->'asset'->>'quantity')='1'`, `left(lower(COALESCE(a.asset_name,f.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280')`)
-		body += ` || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits','asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity')))) || jsonb_build_object('seller',f.seller,'priceLovelace',trunc(f.price_num)::text)`
+		where = append(where, `f.seller<>'' AND ((f.price_num>0 AND f.price_num=trunc(f.price_num) AND f.price_num NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)) OR (f.price_num=0 AND (f.body ? 'marketOrder' OR (jsonb_typeof(f.body->'nativePrice')='object' AND f.body->'nativePrice'->>'policyId' ~ '^[a-f0-9]{56}$' AND f.body->'nativePrice'->>'quantity' ~ '^[1-9][0-9]*$') OR jsonb_array_length(CASE WHEN jsonb_typeof(f.body->'priceAssets')='array' THEN f.body->'priceAssets' ELSE '[]'::jsonb END)>0))) AND COALESCE(f.body->>'recoveryOnly','false')<>'true'`, `COALESCE(a.quantity,f.body->'asset'->>'quantity')='1'`, `left(lower(COALESCE(a.asset_name,f.body->'asset'->>'assetName')),8) NOT IN ('000643b0','0014df10','001bc280')`)
+		body += ` || jsonb_strip_nulls(jsonb_build_object('name',a.body->>'name','image',a.body->>'image','files',a.body->'files','description',a.body->>'description','traits',a.body->'traits')) || CASE WHEN f.body ? 'marketOrder' THEN '{}'::jsonb ELSE jsonb_build_object('asset',(f.body->'asset')||jsonb_build_object('quantity',COALESCE(a.quantity,f.body->'asset'->>'quantity'))) END || jsonb_build_object('seller',f.seller,'priceLovelace',trunc(f.price_num)::text)`
 	} else {
 		body += ` || jsonb_build_object('name',COALESCE(NULLIF(a.name,''),f.body->>'name',''),'image',COALESCE(NULLIF(a.image,''),f.body->>'image',''),'priceLovelace',f.price_lovelace)`
 	}

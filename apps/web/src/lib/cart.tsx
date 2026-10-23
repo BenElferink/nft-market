@@ -6,7 +6,7 @@ import { RefreshCw, ArrowRight, Wallet, ShoppingBag, LoaderCircle, SearchCheck }
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { refreshWalletBenefits, skipHolderBenefits } from "@/lib/holder-benefits";
-import { loyaltyKey } from "@/lib/loyalty";
+import { walletSessionKey } from "@/lib/wallet-session-key";
 import { useFeeQuote } from "@/lib/use-fee-quote";
 import { publicAPI } from "@/lib/public-api";
 import {
@@ -23,15 +23,20 @@ import {
 } from "react";
 import type { CollectionRecord, Listing, TxIntent } from "@aggro/types";
 import { BULK_TX_ASSET_CAP, VENUE_LABEL, listingHasAsk, resolveChain } from "@aggro/types";
-import { buyIntent, collectionRoyalty } from "@aggro/tx";
+import { buyIntent, collectionRoyalty, intentHasForeignOrders } from "@aggro/tx";
+import { isAggroFeeReceiptUnit } from "@/lib/fee-receipts";
 import { CartGlyph } from "@/components/brand-marks";
 import { Drawer } from "@/components/drawer";
 import { FeeBreakdown } from "@/components/fee-breakdown";
+import { FeeReceiptNotice } from "@/components/fee-receipt-notice";
 import { ListingCard } from "@/components/listing-card";
 import { useToast } from "@/components/toast";
 import { useWalletSession } from "@/components/wallet-session";
 import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
-import { connectedNetworkError } from "@/lib/listing-access";
+import { connectedNetworkError, listingAccessForSession } from "@/lib/listing-access";
+import { isJpgValueCartListing, marketOrderFitsCart } from "./cart-order";
+import { useJpgBatchPaymentSelection } from "@/components/jpg-batch-payment-selection";
+import { orderSourceKey } from "@/lib/order-source";
 import { hideIntentListings } from "@/lib/spent-listings";
 import { pendingTransaction, pendingConfirmed, pendingMessage, retryPending, ExpiredSubmissionError, type PendingTransaction } from "@/lib/pending-transaction";
 import { useClientReady } from "@/lib/use-client-ready";
@@ -79,6 +84,15 @@ function isStoredListing(value: unknown): value is Listing {
   return true;
 }
 
+/** JPG Value choices are resolved per original source; other profiles retain their existing price admission. */
+export function cartAcceptsListing(listing: Listing): boolean {
+  return marketOrderFitsCart(listing) && !listing.recoveryOnly &&
+    (isJpgValueCartListing(listing) || !listing.nativePrice &&
+      (listing.priceAssets === undefined || Array.isArray(listing.priceAssets) && listing.priceAssets.length === 0) &&
+      /^[1-9][0-9]*$/.test(listing.priceLovelace)) && listingHasAsk(listing) &&
+    !isAggroFeeReceiptUnit(listing.asset.unit);
+}
+
 function parseStoredCart(raw: string | null): Listing[] {
   if (!raw) return [];
   try {
@@ -86,9 +100,11 @@ function parseStoredCart(raw: string | null): Listing[] {
     if (!Array.isArray(parsed)) return [];
     const listings: Listing[] = [];
     const seen = new Set<string>();
+    const sources = new Set<string>();
     for (const row of parsed) {
-      if (!isStoredListing(row) || seen.has(row.id)) continue;
+      if (!isStoredListing(row) || !cartAcceptsListing(row) || seen.has(row.id) || sources.has(orderSourceKey(row))) continue;
       seen.add(row.id);
+      sources.add(orderSourceKey(row));
       listings.push(row);
       if (listings.length >= BULK_TX_ASSET_CAP) break;
     }
@@ -104,9 +120,7 @@ let cartCache: Listing[] = EMPTY_CART;
 let lastCartRaw: string | null = null;
 
 function sameListings(a: Listing[], b: Listing[]): boolean {
-  return (
-    a.length === b.length && a.every((item, index) => item.id === b[index]?.id)
-  );
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function emitCart() {
@@ -132,7 +146,7 @@ function getServerCartSnapshot(): Listing[] {
 }
 
 function commitCart(items: Listing[]): void {
-  cartCache = items.slice(0, BULK_TX_ASSET_CAP);
+  cartCache = items.filter(cartAcceptsListing).slice(0, BULK_TX_ASSET_CAP);
   const next = JSON.stringify(cartCache);
   try {
     if (localStorage.getItem(CART_STORAGE_KEY) !== next) {
@@ -194,10 +208,10 @@ export function CartProvider({
       setOpen,
       add: (listing) => {
         const cur = getCartSnapshot();
-        if (!listingHasAsk(listing)) return;
-        if (cur.some((item) => item.id === listing.id)) return;
+        if (!cartAcceptsListing(listing)) return;
+        if (cur.some((item) => item.id === listing.id || orderSourceKey(item) === orderSourceKey(listing))) return;
         if (cur.length >= BULK_TX_ASSET_CAP) {
-          toast.error(`Cart is full (${BULK_TX_ASSET_CAP} assets per transaction)`);
+          toast.error(`Cart is full (${BULK_TX_ASSET_CAP} orders per transaction)`);
           return;
         }
         commitCart([...cur, listing]);
@@ -240,7 +254,8 @@ export function AddToCart({
 }) {
   const cart = useCart();
   const ready = useClientReady();
-  const inCart = cart.items.some((i) => i.id === listing.id);
+  const selected = cart.items.find(i=>orderSourceKey(i)===orderSourceKey(listing));
+  const inCart = selected !== undefined;
   const desk = size === "desk";
   const label = inCart ? "Remove from cart" : "Add to cart";
   return (
@@ -252,8 +267,8 @@ export function AddToCart({
       aria-label={iconOnly ? label : undefined}
       aria-pressed={inCart}
       title={iconOnly ? label : undefined}
-      disabled={disabled || !ready}
-      onClick={() => (inCart ? cart.remove(listing.id) : cart.add(listing))}
+      disabled={disabled || !ready || !cartAcceptsListing(listing)}
+      onClick={() => (inCart ? cart.remove(selected!.id) : cart.add(listing))}
     >
       <CartGlyph className={desk ? "h-4 w-4" : "h-3.5 w-3.5"} />
       {iconOnly ? null : label}
@@ -294,13 +309,13 @@ function CartDrawer({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const attempt = useRef(false);
-  const walletScope = JSON.stringify([session.isConnected, session.connectedChain, loyaltyKey(session)]);
+  const walletScope = walletSessionKey(session);
   const liveIdentity = useRef({ wallet: session.address, generation: 0 });
   useLayoutEffect(() => {
     liveIdentity.current = { wallet: session.address, generation: liveIdentity.current.generation + 1 };
     return () => { liveIdentity.current.generation += 1; };
   }, [walletScope, session.address]);
-  const [pendingNotice, setPendingNotice] = useState<{ wallet: string; message: string } | null>(null);
+  const [pendingNotice, setPendingNotice] = useState<{ wallet: string; message: string; intent?: TxIntent } | null>(null);
   const [seenIdentity, setSeenIdentity] = useState(walletScope);
   if (seenIdentity !== walletScope) {
     setSeenIdentity(walletScope);
@@ -308,6 +323,13 @@ function CartDrawer({
     setSubmitError(null);
   }
   const pending = pendingNotice?.wallet === session.address ? pendingNotice.message : null;
+  const pendingIntent = pending && pendingNotice?.intent?.build?.action === "buy" ? pendingNotice.intent : null;
+  const [selection, setSelection] = useState<{ open: boolean; keys: string[] }>({ open: false, keys: [] });
+  if (selection.open !== cart.open) {
+    setSelection({ open: cart.open, keys: cart.open ? cart.items.map(orderSourceKey) : [] });
+  }
+  const selected = useMemo(() => cart.items.filter(item => selection.keys.includes(orderSourceKey(item))), [cart.items, selection.keys]);
+  const staleSelection = selection.keys.some(key => !cart.items.some(item => orderSourceKey(item) === key));
   const [royaltyError, setRoyaltyError] = useState<string | null>(null);
   const [extra, setExtra] = useState<
     readonly CartCollection[]
@@ -323,9 +345,9 @@ function CartDrawer({
   const missingPolicies = useMemo(() => {
     const known = new Set(royaltyCollections.map((row) => row.policyId.toLowerCase()));
     return [
-      ...new Set(cart.items.map((item) => item.collectionPolicyId.toLowerCase())),
+      ...new Set(selected.filter(item => item.venue === "aggro").map((item) => item.collectionPolicyId.toLowerCase())),
     ].filter((id) => /^[0-9a-f]{56}$/.test(id) && !known.has(id));
-  }, [cart.items, royaltyCollections]);
+  }, [selected, royaltyCollections]);
   useEffect(() => {
     if (missingPolicies.length === 0) return;
     let cancelled = false;
@@ -349,21 +371,24 @@ function CartDrawer({
       cancelled = true;
     };
   }, [missingPolicies]);
+  const unavailableSelection = selected.some(item => !cartAcceptsListing(item) || !listingAccessForSession(item, session).canCart);
+  const batchPayments = useJpgBatchPaymentSelection(selected, cart.open && !pending);
   let intent: ReturnType<typeof buyIntent> | null = null;
   let intentError: string | null = null;
-  if (cart.items.length > 0 && missingPolicies.length === 0) {
+  if (selected.length > 0 && !staleSelection && !unavailableSelection && missingPolicies.length === 0 && batchPayments.ready) {
     try {
-      intent = buyIntent(cart.items, (listing) =>
+      intent = buyIntent(selected, (listing) =>
         collectionRoyalty(listing, royaltyCollections),
       );
+      if (intent.build?.action === "buy" && batchPayments.selections.length) intent = { ...intent, build: { ...intent.build, selectedPayments: batchPayments.selections } };
     } catch (error) {
       intentError = error instanceof Error ? error.message : "This cart cannot be signed.";
     }
   }
-  const fee = useFeeQuote(intent, cart.open);
-  const reviewed = fee.intent;
+  const fee = useFeeQuote(intent, cart.open && !pending);
+  const reviewed = pendingIntent ?? (!pending ? fee.intent : null);
   const identity = sessionIdentity(session);
-  const ownItem = cart.items.some((item) =>
+  const ownItem = selected.some((item) =>
     identitySameAccount(identity, item.seller),
   );
   const networkError = connectedNetworkError(session);
@@ -373,18 +398,24 @@ function CartDrawer({
     !networkError &&
     session.connectedChain === "cardano" &&
     !ownItem &&
+    selected.length > 0 &&
+    !staleSelection &&
+    !unavailableSelection && batchPayments.ready &&
     !intentError && !activeRoyaltyError && missingPolicies.length === 0 &&
-    cart.items.every((item) => (item.chain ?? "cardano") === "cardano");
+    selected.every((item) => (item.chain ?? "cardano") === "cardano");
 
   const finishPurchase = useCallback((signedIntent: TxIntent, message: string) => {
     if (signedIntent.build?.action !== "buy" || !Array.isArray(signedIntent.build.listings)) {
       setSubmitError("Previous transaction completed. Review your cart again.");
       return;
     }
-    const purchased = new Set(signedIntent.build.listings.map((listing) => listing.id));
-    hideIntentListings(signedIntent);
-    const remaining = getCartSnapshot().filter((listing) => !purchased.has(listing.id));
+    const purchased = new Set(signedIntent.build.listings.map(orderSourceKey));
+    const current = getCartSnapshot();
+    // A reused display ID must not hide a different current output.
+    hideIntentListings({ ...signedIntent, build: { ...signedIntent.build, listings: signedIntent.build.listings.filter(source => !current.some(item => item.id === source.id && orderSourceKey(item) !== orderSourceKey(source))) } });
+    const remaining = current.filter((listing) => !purchased.has(orderSourceKey(listing)));
     commitCart(remaining);
+    setSelection(current => ({ ...current, keys: [] }));
     toast.ok(message);
     refreshWalletBenefits(session);
     if (remaining.length === 0) cart.setOpen(false);
@@ -409,7 +440,7 @@ function CartDrawer({
       if (cancelled || generation !== liveIdentity.current.generation) return;
       try {
         const entry = pendingTransaction(wallet);
-        if (entry) setPendingNotice({ wallet, message: pendingMessage(entry.hash) });
+        if (entry) setPendingNotice({ wallet, message: pendingMessage(entry.hash), intent: entry.kind === "market" ? (entry.request as { intent?: TxIntent }).intent : undefined });
         else setPendingNotice(null);
       } catch (cause) {
         setSubmitError(cause instanceof Error ? cause.message : "Transaction recovery is unavailable.");
@@ -449,7 +480,7 @@ function CartDrawer({
       if (!entry) throw new Error("Recovery record is unavailable. Check the transaction hash before another signature.");
       if (resend) {
         const message = await retryPending(entry);
-        if (generation === liveIdentity.current.generation) setPendingNotice({ wallet, message });
+        if (generation === liveIdentity.current.generation) setPendingNotice({ wallet, message, intent: entry.kind === "market" ? (entry.request as { intent?: TxIntent }).intent : undefined });
       } else if (await pendingConfirmed(entry)) finishPending(entry, generation);
     } catch (cause) {
       if (generation !== liveIdentity.current.generation) return;
@@ -470,10 +501,25 @@ function CartDrawer({
           Nothing here yet. Add listings from the market.
         </p>
       ) : (
-        <div className="grid gap-3">
-          {cart.items.map((listing) => (
-            <ListingCard key={listing.id} listing={listing} collectionTitle={cardCollections.find(row => row.policyId.toLowerCase() === listing.collectionPolicyId.toLowerCase() && resolveChain(row.chain) === resolveChain(listing.chain))?.title} />
-          ))}
+        <div className="grid min-w-0 gap-3">
+          <p className="text-sm text-muted">Select the sources to purchase in one transaction. Unselected items stay in your cart. Up to {BULK_TX_ASSET_CAP} assets may fit; each contract can have a lower limit.</p>
+          {cart.items.map((listing) => {
+            const source = orderSourceKey(listing);
+            const checked = selection.keys.includes(source);
+            const access = listingAccessForSession(listing, session);
+            return <div key={`${listing.id}:${source}`} className="min-w-0 space-y-2 [&>.asset-card]:h-auto" data-testid="cart-source">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" className="size-4 shrink-0" checked={checked} disabled={Boolean(pending) || submitting || !checked && !access.canCart} onChange={() => {
+                  setSubmitError(null);
+                  setSelection(current => ({ ...current, keys: [...current.keys.filter(key => key !== source && cart.items.some(item => orderSourceKey(item) === key)), ...(!checked ? [source] : [])] }));
+                }} />
+                <span className="min-w-0 break-words">Select {listing.name}</span>
+              </label>
+              <ListingCard listing={listing} collectionTitle={cardCollections.find(row => row.policyId.toLowerCase() === listing.collectionPolicyId.toLowerCase() && resolveChain(row.chain) === resolveChain(listing.chain))?.title} />
+              {!access.canCart ? <p className="break-words text-xs text-muted">{access.ownAccount ? "This is your own listing." : access.buyDisabledReason ?? "This source is unavailable for this wallet or network."}</p> : null}
+            </div>;
+          })}
+          {!pending ? <p role="status" data-testid="cart-selection" className="text-sm">{selected.length} of {cart.items.length} sources selected for one review.{staleSelection ? " A selected source changed or was removed. Change the selection or reopen the cart to review its current outputs." : ""}</p> : null}
         </div>
       )}
       {cart.items.length > 0 || pending ? (
@@ -482,14 +528,15 @@ function CartDrawer({
             <p role="status" data-testid="cart-pending" className="break-all text-sm text-muted">{pending}</p>
             <Button type="button" className="w-full px-4 py-2 text-sm" disabled={submitting} onClick={() => void recoverSigned(true)}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Retry previous signed transaction</Button>
           </> : null}
-          {reviewed ? (
-          <FeeBreakdown intent={reviewed} collapsible={false} combine />
+          {!pending ? batchPayments.control : null}
+          {!pending && fee.needsWallet ? <p className="text-sm text-muted">Connect your wallet to load current transaction terms.</p> : reviewed ? (
+          <><FeeBreakdown intent={reviewed} collapsible={false} combine /><FeeReceiptNotice intent={reviewed} /></>
           ) : null}
           {missingPolicies.length > 0 && !activeRoyaltyError ? <p role="status" className="text-sm text-muted">Loading cart royalties…</p> : null}
-          {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />Refresh service fee and review again</Button> : null}
-          {fee.error && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
-          {fee.error ? <Button type="button" className="px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
-          {fee.loading ? <p role="status" className="text-sm text-muted">Checking your current service fee…</p> : null}
+          {fee.error || submitError && reviewed?.feeQuote ? <Button type="button" className="px-3 py-2 text-sm" onClick={()=>{setSubmitError(null);refreshWalletBenefits(session);fee.refresh();}}><RefreshCw className="size-4 shrink-0" aria-hidden="true" />{intent && intentHasForeignOrders(intent) ? "Refresh transaction and review again" : "Refresh service fee and review again"}</Button> : null}
+          {fee.error && fee.errorStage !== "terms" && session.address ? <Link className="inline-block text-sm underline" href="/discounts" onClick={() => cart.setOpen(false)}>Manage fee verification and holder benefits</Link> : null}
+          {fee.error && fee.errorStage !== "terms" ? <Button type="button" className="px-3 py-2 text-sm" onClick={() => { skipHolderBenefits(session); setSubmitError(null); fee.refresh(); }}><ArrowRight className="size-4 shrink-0" aria-hidden="true" />Continue at loyalty fee without holder benefit</Button> : null}
+          {fee.loading ? <p role="status" className="text-sm text-muted">{intent && intentHasForeignOrders(intent) ? "Checking current transaction terms…" : "Checking your current service fee…"}</p> : null}
           {reviewed?.feeQuote ? <p className="text-sm text-muted">Current fee tier: {reviewed.feeQuote.tier}. {reviewed.feeQuote.holderCategories?.length ? `Holder benefits applied: ${reviewed.feeQuote.holderCategories.join(", ")}. ` : ""}An expired quote requires a fresh fee review.</p> : null}
           {networkError || activeRoyaltyError || intentError || submitError || fee.error ? (
             <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
@@ -501,10 +548,10 @@ function CartDrawer({
             data-testid="cart-sign"
             variant="primary"
             className="w-full rounded-[var(--radius-control)] px-4 py-2 text-sm"
-            disabled={submitting || (!pending && (fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem))}
+            disabled={submitting || (!pending && (selected.length === 0 || staleSelection || !batchPayments.ready || fee.loading || Boolean(fee.error) || missingPolicies.length > 0 || Boolean(activeRoyaltyError) || Boolean(intentError) || Boolean(networkError) || ownItem || unavailableSelection))}
             onClick={() => {
               if (pending) { void recoverSigned(false); return; }
-              if (attempt.current || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
+              if (attempt.current || staleSelection || unavailableSelection || !batchPayments.ready || missingPolicies.length > 0 || activeRoyaltyError || networkError) return;
               const generation = liveIdentity.current.generation;
               attempt.current = true;
               void (async () => {
@@ -527,7 +574,14 @@ function CartDrawer({
                     return;
                   }
                   if (result.status === "pending") {
-                    if (session.address) setPendingNotice({ wallet: session.address, message: result.message });
+                    if (session.address) {
+                      const entry = pendingTransaction(session.address);
+                      setPendingNotice({
+                        wallet: session.address,
+                        message: entry && entry.hash !== result.hash ? pendingMessage(entry.hash) : result.message,
+                        intent: entry?.kind === "market" ? (entry.request as { intent?: TxIntent }).intent : undefined,
+                      });
+                    }
                     return;
                   }
                   finishPurchase(reviewed, result.message);
@@ -546,8 +600,14 @@ function CartDrawer({
               ? "Signing…"
               : pending
                 ? "Check transaction status"
+              : staleSelection
+                ? "Select current sources again"
+              : selected.length === 0
+                ? "Select sources to review"
               : networkError
                 ? "Wrong network"
+              : intentError
+                ? "Choose compatible sources"
                 : canSign
                   ? "Sign bulk buy"
                   : ownItem

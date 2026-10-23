@@ -1,0 +1,69 @@
+{
+  "provenance": {
+    "endpoint": "https://api.koios.rest/api/v1/tx_info",
+    "retrievedAt": "2026-10-22",
+    "note": "Original datum preimages verified by hash; source values remain exact."
+  },
+  "witnesses": [
+    {
+      "txHash": "8af397e1dd0e7efcf47fe63976a2825206c9f5e469fbecbbaf00ccc9b3f16521",
+      "validContract": true,
+      "scriptHash": "821b4bf7aaf48d3e641cd70355f86de9ff6bf1ef97950a8b1c97729c",
+      "datumHash": "4f8fe6119e18c9019d8e0c3c6a94947ce68da647110d532711fb5bcdfe57078d",
+      "datumCbor": "d866820084d866820082d866820081581c21b6271014b14ff40d54fe8ee56638769445809d863fb1f08feb02d5d866820081d866820081d866820081581c22051fa5a7ec84b52fd63c56b77ca2332cc26ac1258b77ad8021186b1a004c4b40d866820082581c95ab9a125c900c14cf7d39093e3577b0c8e39c9f7548a8301a28ee2d4c4164614964696f7432333836d866820180",
+      "redeemerCbor": "d866820080",
+      "source": {
+        "txHash": "a9dfc6abc9a8c2997e741efe2b4aec67c0e205f8b0505222f5afed41708ccb55",
+        "index": 0,
+        "address": "addr1wxppkjlh4t6g60nyrntsx40cdh5l76l3a7te2z5trjth98qc6mflw",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "95ab9a125c900c14cf7d39093e3577b0c8e39c9f7548a8301a28ee2d4164614964696f7432333836",
+            "quantity": "1"
+          }
+        ]
+      }
+    },
+    {
+      "txHash": "863119045fefe54c32d07beb80b04836891af46eceded0e392fd0babbaf9e17d",
+      "validContract": true,
+      "scriptHash": "821b4bf7aaf48d3e641cd70355f86de9ff6bf1ef97950a8b1c97729c",
+      "datumHash": "89e0608e77c246e18edf627b1883ec269ff20daf574e77373acaca45f847f519",
+      "datumCbor": "d866820084d866820082d866820081581cf241d200b08bd1ba553952059bddba0f6129e6bf0d16c4baa2453d28d866820081d866820081d866820081581c9b1a47cc4aaac7fe70e6945d30f6dbc19dd39cf43e677f7a323cb0c51a04c4b400d866820082581c206c651b110d91d26106e8aa9237e09ac23c6be854f0f3c2e733866855474f415454726962654754464f3230323130323738d866820081d8668200821902eed866820082d866820081581c930504ea12784ced94329e8e75790b8ec398a380aec108a6e076abe3d866820081d866820081d866820081581cef9539de073f22abc6937bb23e9ae0a2c0876c7fc27342529686ea4a",
+      "redeemerCbor": "d866820180",
+      "source": {
+        "txHash": "eb7f6e87f27d352a69fd5ab3f1995c139642e663e05ed724fab77cc3d71b0a89",
+        "index": 0,
+        "address": "addr1wxppkjlh4t6g60nyrntsx40cdh5l76l3a7te2z5trjth98qc6mflw",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "206c651b110d91d26106e8aa9237e09ac23c6be854f0f3c2e7338668474f415454726962654754464f3230323130323738",
+            "quantity": "1"
+          }
+        ]
+      }
+    },
+    {
+      "txHash": "4037e845e95f358197d20110dac282d08ce53f4446c61d36a754507132766eba",
+      "validContract": true,
+      "scriptHash": "821b4bf7aaf48d3e641cd70355f86de9ff6bf1ef97950a8b1c97729c",
+      "datumHash": "306d3ca0a318e0c0f4076beb413d3152f90bfa4c36241c00c32b14b3b55a95c5",
+      "datumCbor": "d866820084d866820082d866820081581c21b6271014b14ff40d54fe8ee56638769445809d863fb1f08feb02d5d866820081d866820081d866820081581c22051fa5a7ec84b52fd63c56b77ca2332cc26ac1258b77ad8021186b1a004c4b40d866820082581c95ab9a125c900c14cf7d39093e3577b0c8e39c9f7548a8301a28ee2d4c4164614964696f7431343236d866820180",
+      "redeemerCbor": "d866820180",
+      "source": {
+        "txHash": "68a4f08ea6b504b3b976ea5674a360cdaec521ce510ec6514beac58f7a822d40",
+        "index": 0,
+        "address": "addr1wxppkjlh4t6g60nyrntsx40cdh5l76l3a7te2z5trjth98qc6mflw",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "95ab9a125c900c14cf7d39093e3577b0c8e39c9f7548a8301a28ee2d4164614964696f7431343236",
+            "quantity": "1"
+          }
+        ]
+      }
+    }
+  ]
+}

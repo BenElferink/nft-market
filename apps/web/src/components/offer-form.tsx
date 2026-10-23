@@ -9,6 +9,7 @@ import { offerIntent, type SaleRoyalty } from "@aggro/tx";
 import { identitySameAccount, sessionIdentity } from "@/lib/cardano-address";
 import { connectedNetworkError } from "@/lib/listing-access";
 import { parseAdaAmount } from "@/lib/sanitize";
+import { isAggroFeeReceiptPolicy } from "@/lib/fee-receipts";
 import { TxConfirmDrawer } from "@/components/tx-confirm-drawer";
 import { useWalletSession } from "@/components/wallet-session";
 
@@ -39,6 +40,7 @@ export function OfferForm({
   const networkError = connectedNetworkError(session);
   const isAsset = Boolean(assetName);
   const isOwner = Boolean(ownerAddress && identitySameAccount(sessionIdentity(session), ownerAddress));
+  const receipt = isAggroFeeReceiptPolicy(policyId);
   const [ada, setAda] = useState("");
   const [touched, setTouched] = useState(false);
   const amountHelpId = useId();
@@ -47,7 +49,7 @@ export function OfferForm({
   const amountError = touched && "error" in parsed && !disabled ? parsed.error : null;
   const lovelace = "lovelace" in parsed ? parsed.lovelace : 0n;
   const intent = useMemo(() => {
-    if (disabled || isOwner || lovelace <= 0n) return null;
+    if (disabled || isOwner || receipt || lovelace <= 0n) return null;
     try {
       return offerIntent(
         lovelace.toString(),
@@ -69,6 +71,7 @@ export function OfferForm({
   }, [
     disabled,
     isOwner,
+    receipt,
     lovelace,
     isAsset,
     assetName,
@@ -83,7 +86,7 @@ export function OfferForm({
   ]);
   const canReview = !disabled && !networkError && "lovelace" in parsed && intent !== null;
 
-  if (isOwner) {
+  if (isOwner || receipt) {
     return null;
   }
 

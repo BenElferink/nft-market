@@ -249,10 +249,10 @@ func TestRegistryOutputRejectsUnauthenticatedOriginalAndLivePolicy(t *testing.T)
 	}
 }
 
-func TestExternalSaleRequiresPinnedBuyAndActualPayment(t *testing.T) {
+func TestUnverifiedGenericVenueCannotFabricateSale(t *testing.T) {
 	for _, scenario := range []string{"paid-buy", "cancel", "underpaid", "unknown-redeemer", "unapproved-address"} {
 		t.Run(scenario, func(t *testing.T) {
-			e := integrationEngine(t)
+			e := legacyJPGEngine()
 			ctx := context.Background()
 			m := marketMatch(t, "41", 0, strings.Repeat("b", 64))
 			p := strings.Repeat("a", 56)
@@ -277,11 +277,7 @@ func TestExternalSaleRequiresPinnedBuyAndActualPayment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "paid-buy" {
-				if proof.Action != "buy" || proof.Unit != p+"41" {
-					t.Fatalf("valid external sale lost %+v", proof)
-				}
-			} else if proof.Action != "" {
+			if proof.Action != "" {
 				t.Fatalf("unproven external sale accepted %+v", proof)
 			}
 		})

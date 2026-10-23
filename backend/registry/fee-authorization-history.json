@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "networks": {
+    "mainnet": [],
+    "preprod": [],
+    "preview": []
+  }
+}

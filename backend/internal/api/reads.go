@@ -15,6 +15,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
 )
 
 func (s *Server) publicConfig(r *http.Request) (any, error) {
@@ -277,16 +278,31 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 		return nil, err
 	}
 	address := r.URL.Query().Get("address")
-	if !strings.HasPrefix(address, "stake") || cardano.Stake(address) != address {
-		return nil, invalid("Use the wallet stake address.")
-	}
-	if _, err := cardano.Address(address, s.Config.Public.Network, false); err != nil {
-		return nil, invalid("Address network mismatch.")
+	stakeLookup := strings.HasPrefix(address, "stake") && cardano.Stake(address) == address
+	var paymentAddresses []string
+	if stakeLookup {
+		if a, err := cardano.Address(address, s.Config.Public.Network, false); err != nil || a.Type() != common.AddressTypeNoneKey {
+			return nil, invalid("Invalid key stake address or network.")
+		}
+	} else {
+		var err error
+		paymentAddresses, _, err = walletListingAddresses([]string{address}, s.Config.Public.Network)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := s.verify(r.Context()); err != nil {
 		return nil, err
 	}
-	rows, err := s.Provider.RawUTxOs(r.Context(), address, "")
+	var rows []cardano.UTxO
+	var err error
+	if stakeLookup {
+		rows, err = s.Provider.RawUTxOs(r.Context(), address, "")
+	} else {
+		// Exact payment address plus its same-key enterprise projection. This
+		// public lookup never fabricates a stake key or grants signing control.
+		rows, err = s.Provider.ResolveAddresses(r.Context(), paymentAddresses)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +320,7 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 	if len(enterprises) > 200 {
 		return nil, invalid("Wallet address lookup exceeds its safe limit.")
 	}
-	if len(enterprises) > 0 {
+	if stakeLookup && len(enterprises) > 0 {
 		addresses := []string{}
 		for e := range enterprises {
 			addresses = append(addresses, e)
@@ -350,7 +366,11 @@ func (s *Server) holdings(r *http.Request) (any, error) {
 			assets = append(assets, store.Document{"unit": u, "policyId": u[:56], "assetName": u[56:], "quantity": n.String(), "name": cardano.DisplayName(u[56:], u[:8])})
 		}
 	}
-	return store.Document{"assets": assets, "addresses": addresses, "stakeAddress": address}, nil
+	var stakeAddress any
+	if stakeLookup {
+		stakeAddress = address
+	}
+	return store.Document{"assets": assets, "addresses": addresses, "stakeAddress": stakeAddress}, nil
 }
 func (s *Server) walletListings(r *http.Request) (any, error) {
 	if err := chain(r); err != nil {
@@ -360,7 +380,11 @@ func (s *Server) walletListings(r *http.Request) (any, error) {
 	if _, err := cardano.Address(a, s.Config.Public.Network, false); err != nil {
 		return nil, invalid("Invalid wallet address.")
 	}
-	return s.DB.WalletListings(r.Context(), a, cardano.Stake(a))
+	addresses, keys, err := walletListingAddresses(r.URL.Query()["paymentAddresses"], s.Config.Public.Network)
+	if err != nil {
+		return nil, err
+	}
+	return s.DB.WalletListings(r.Context(), a, cardano.Stake(a), addresses, keys)
 }
 func (s *Server) rate(r *http.Request) (any, error) {
 	valid := func(n float64) bool { return n > 0 && n <= 1000 && !math.IsNaN(n) && !math.IsInf(n, 0) }

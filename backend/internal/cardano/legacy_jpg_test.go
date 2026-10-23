@@ -11,6 +11,7 @@ import (
 
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/fxamacker/cbor/v2"
+	"golang.org/x/crypto/blake2b"
 )
 
 func TestLegacyJPGPublishedProgramMatchesExactDeployment(t *testing.T) {
@@ -52,7 +53,7 @@ func TestLegacyJPGPublishedProgramMatchesExactDeployment(t *testing.T) {
 func legacyJPGFixture(t *testing.T, name []byte) (UTxO, []any) {
 	t.Helper()
 	fields := []any{bytes.Repeat([]byte{0x11}, 28), uint64(60000000), bytes.Repeat([]byte{0xaa}, 28), name, bytes.Repeat([]byte{0x33}, 28), uint64(50)}
-	u := UTxO{Address: LegacyJPGAddress, Assets: []Asset{{Unit: strings.Repeat("aa", 28) + hex.EncodeToString(name), Quantity: "1"}}, Datum: cbor.Tag{Number: 121, Content: fields}}
+	u := UTxO{Address: LegacyJPGAddress, Lovelace: "2000000", Assets: []Asset{{Unit: strings.Repeat("aa", 28) + hex.EncodeToString(name), Quantity: "1"}}, Datum: cbor.Tag{Number: 121, Content: fields}}
 	return u, fields
 }
 
@@ -63,6 +64,14 @@ func TestLegacyJPGTypedDatumAndListing(t *testing.T) {
 		if err != nil || sale.Royalty != strings.Repeat("33", 28) || sale.RoyaltyPerMille.Cmp(big.NewInt(50)) != 0 {
 			t.Fatal("typed royalty datum lost", sale, err)
 		}
+		raw, err := PlutusDataCBOR(u.Datum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash := blake2b.Sum256(raw)
+		u.Datum = hex.EncodeToString(raw)
+		u.DatumHash = hex.EncodeToString(hash[:])
+		u.DatumType = "hash"
 		listing, _, err := DecodeMarket("jpg-v2", u, "mainnet", nil)
 		seller, _ := FromKeys(strings.Repeat("11", 28), "", "mainnet")
 		if err != nil || listing["seller"] != seller || listing["priceLovelace"] != "60000000" || Stake(listing["seller"].(string)) != "" {

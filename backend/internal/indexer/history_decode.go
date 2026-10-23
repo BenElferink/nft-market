@@ -17,14 +17,20 @@ import (
 )
 
 type historyTransaction struct {
-	ID                  string
-	Inputs              []cardano.Ref
-	Outputs             []provider.Match
-	Mints               map[string]*big.Int
-	Metadata            store.Document
-	MetadataUnsupported bool
-	Datums              map[string]string
-	Redeemers           map[int]string
+	ID                       string
+	Inputs                   []cardano.Ref
+	References               []cardano.Ref
+	RequiredExtraSignatories []string
+	Fee                      *string
+	Successful               bool
+	Outputs                  []provider.Match
+	Mints                    map[string]*big.Int
+	Metadata                 store.Document
+	MetadataUnsupported      bool
+	Datums                   map[string]string
+	Redeemers                map[int]string
+	MintingRedeemers         map[int]string
+	ValidityInterval         *historyValidityInterval
 }
 
 // Ogmios returns ledger-applied transactions, including phase-2 failures.
@@ -32,7 +38,7 @@ type historyTransaction struct {
 // redeemers must never be applied. Collateral return keeps the ledger index
 // len(ordinary outputs), rather than being renumbered to zero.
 func decodeHistoryTransaction(raw store.Document, b Block, network string) (historyTransaction, error) {
-	t := historyTransaction{ID: strings.ToLower(store.String(raw, "id")), Outputs: []provider.Match{}, Mints: map[string]*big.Int{}, Metadata: store.Document{}, Datums: map[string]string{}, Redeemers: map[int]string{}}
+	t := historyTransaction{ID: strings.ToLower(store.String(raw, "id")), References: []cardano.Ref{}, Outputs: []provider.Match{}, Mints: map[string]*big.Int{}, Metadata: store.Document{}, Datums: map[string]string{}, Redeemers: map[int]string{}}
 	if !cardano.Hash.MatchString(t.ID) {
 		return t, errors.New("invalid history transaction id")
 	}
@@ -40,6 +46,7 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 	if spends != "inputs" && spends != "collaterals" {
 		return t, errors.New("missing ledger transaction outcome")
 	}
+	t.Successful = spends == "inputs"
 	inputKey := "inputs"
 	if spends == "collaterals" {
 		inputKey = "collaterals"
@@ -67,6 +74,51 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 		}
 		return a.TxHash < c.TxHash
 	})
+	// Ogmios calls CIP-31 reference inputs `references`. Failed phase-2
+	// transactions do not apply their ordinary input/reference evidence.
+	if t.Successful {
+		if rawFee, present := raw["fee"]; present {
+			fee, valid := historyLedgerFee(rawFee)
+			if !valid {
+				return t, errors.New("invalid history ledger fee")
+			}
+			t.Fee = &fee
+		}
+		// This is the body required-signers field, not all vkey witnesses. Missing
+		// historical evidence stays nil and cannot authenticate a fill actor.
+		if value, present := raw["requiredExtraSignatories"]; present {
+			keys, ok := value.([]any)
+			if !ok || len(keys) > 65535 {
+				return t, errors.New("invalid history required extra signatories")
+			}
+			t.RequiredExtraSignatories = make([]string, 0, len(keys))
+			seenKeys := map[string]bool{}
+			for _, value := range keys {
+				key, ok := value.(string)
+				if !ok || !cardano.Policy.MatchString(key) || key != strings.ToLower(key) || seenKeys[key] {
+					return t, errors.New("invalid or duplicate history required extra signatory")
+				}
+				seenKeys[key] = true
+				t.RequiredExtraSignatories = append(t.RequiredExtraSignatories, key)
+			}
+		}
+		if value, present := raw["references"]; present {
+			references, ok := value.([]any)
+			if !ok || len(references) > 65535 {
+				return t, errors.New("invalid history reference inputs")
+			}
+			for _, value := range references {
+				d := mapOf(value)
+				n, valid := strictInteger(d["index"])
+				ref := cardano.Ref{TxHash: strings.ToLower(store.String(mapOf(d["transaction"]), "id")), Index: uint32(n)}
+				if !valid || n < 0 || n > 65535 || !cardano.Hash.MatchString(ref.TxHash) || seen[ref.String()] || ref.TxHash == t.ID {
+					return t, errors.New("invalid or overlapping history reference input")
+				}
+				seen[ref.String()] = true
+				t.References = append(t.References, ref)
+			}
+		}
+	}
 	// Ogmios 7 omits this key for an empty ledger output list. A present
 	// malformed value still rejects the block rather than losing evidence.
 	value, present := raw["outputs"]
@@ -144,6 +196,10 @@ func decodeHistoryTransaction(raw store.Document, b Block, network string) (hist
 			}
 			t.Redeemers[int(n)] = datum
 		}
+	}
+	t.MintingRedeemers, t.ValidityInterval, err = decodeHistoryValueEvidence(raw, t.Mints)
+	if err != nil {
+		return t, err
 	}
 	labels := mapOf(mapOf(raw["metadata"])["labels"])
 	for _, key := range []string{"721", "0"} {

@@ -6,10 +6,12 @@ import {
   TransactionWitnessSet,
   VKey,
 } from "@evolution-sdk/evolution";
+import { decodeDatumTransaction, serializeWalletWitnessTransaction } from "./datum-witness.ts";
+import { transactionBodyBytes } from "./cbor-slices.ts";
 
-function validateWitnesses(tx: Transaction.Transaction): void {
+function validateWitnesses(tx: Transaction.Transaction, bodyHash: TransactionHash.TransactionHash): void {
   if (tx.isValid !== true) throw new Error("Collateral-only transactions are not supported.");
-  const digest = TransactionHash.toBytes(TransactionBody.toHash(tx.body));
+  const digest = TransactionHash.toBytes(bodyHash);
   const witnesses = tx.witnessSet.vkeyWitnesses ?? [];
   if (witnesses.length === 0) throw new Error("A wallet signature is required.");
   // Current builders use Shelley key addresses. Byron bootstrap signatures need
@@ -31,7 +33,7 @@ function validateWitnesses(tx: Transaction.Transaction): void {
 }
 
 export function assembleSignedCbor(unsignedCbor: string, witnessCbor: string): { cbor: string; hash: string } {
-  const tx = Transaction.fromCBORHex(unsignedCbor);
+  const tx = decodeDatumTransaction(unsignedCbor), bodyHash = TransactionBody.toHashFromBytes(transactionBodyBytes(unsignedCbor));
   const extra = TransactionWitnessSet.fromCBORHex(witnessCbor);
   // CIP-30 partial signing adds keys only. Scripts, datums, or redeemers must
   // remain exactly those evaluated by the builder.
@@ -58,12 +60,15 @@ export function assembleSignedCbor(unsignedCbor: string, witnessCbor: string): {
     isValid: tx.isValid,
     auxiliaryData: tx.auxiliaryData,
   });
-  validateWitnesses(signed);
-  return { cbor: Transaction.toCBORHex(signed), hash: TransactionHash.toHex(TransactionBody.toHash(tx.body)) };
+  validateWitnesses(signed, bodyHash);
+  // Preserve the exact datum/redeemer encodings evaluated before CIP-30
+  // signing. A new domain object alone loses the transaction's format cache.
+  const cbor = serializeWalletWitnessTransaction(signed, unsignedCbor);
+  return { cbor, hash: TransactionHash.toHex(bodyHash) };
 }
 
 export function signedTxFromCbor(cbor: string): { tx: Transaction.Transaction; hash: string } {
-  const tx = Transaction.fromCBORHex(cbor);
-  validateWitnesses(tx);
-  return { tx, hash: TransactionHash.toHex(TransactionBody.toHash(tx.body)) };
+  const tx = decodeDatumTransaction(cbor), bodyHash = TransactionBody.toHashFromBytes(transactionBodyBytes(cbor));
+  validateWitnesses(tx, bodyHash);
+  return { tx, hash: TransactionHash.toHex(bodyHash) };
 }

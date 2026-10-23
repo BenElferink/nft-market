@@ -55,9 +55,26 @@ func (p *privateProvider) Protocol(context.Context) (provider.Protocol, error) {
 	return p.protocol, nil
 }
 func (p *privateProvider) Tip(context.Context) (int64, error) { return p.tip, nil }
-func (p *privateProvider) Evaluate(context.Context, string) ([]provider.Evaluation, error) {
+func (p *privateProvider) Evaluate(_ context.Context, wire string) ([]provider.Evaluation, error) {
 	p.evaluations++
-	return nil, p.evaluationError
+	if p.evaluationError != nil {
+		return nil, p.evaluationError
+	}
+	tx, err := cardano.ParseTransaction(wire)
+	if err != nil {
+		return nil, err
+	}
+	// This private unit fixture is a declared-budget stub. The browser compiled-
+	// script integration independently measures the deployed programs.
+	results := []provider.Evaluation{}
+	for key, value := range tx.Ledger.Witnesses().Redeemers().Iter() {
+		tag, err := executionTag(key.Tag)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, provider.Evaluation{Tag: tag, Index: int64(key.Index), Memory: strconv.FormatInt(value.ExUnits.Memory, 10), CPU: strconv.FormatInt(value.ExUnits.Steps, 10)})
+	}
+	return results, nil
 }
 func (p *privateProvider) Submit(_ context.Context, wire string) (string, error) {
 	p.submissions++

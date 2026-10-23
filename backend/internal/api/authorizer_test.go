@@ -47,3 +47,31 @@ func TestPublicAuthorizerFailureNeverFallsBackToLocalWrites(t *testing.T) {
 	_, e := s.forwardFee(httptest.NewRequest("POST", "/loyalty/quote", nil), "/loyalty/quote", nil)
 	publicStatus(t, e, 503)
 }
+
+func TestVenuePreparationUsesPrivateReadOnlyBoundary(t *testing.T) {
+	calls := 0
+	s := Server{Authorizer: feeCallerFunc(func(_ context.Context, path string, body any) (json.RawMessage, error) {
+		calls++
+		if path != "/transactions/prepare" {
+			t.Fatalf("unexpected path %s", path)
+		}
+		raw, err := json.Marshal(body)
+		if err != nil || !strings.Contains(string(raw), `"action":"cancel-offer"`) {
+			t.Fatalf("preparation intent lost: %s %v", raw, err)
+		}
+		return json.RawMessage(`{"kind":"cancel-offer","aggroService":false}`), nil
+	})}
+	r := httptest.NewRequest("POST", "/transactions/prepare", strings.NewReader(`{"intent":{"kind":"cancel-offer","build":{"action":"cancel-offer"}},"wallet":{"changeAddress":"wallet"}}`))
+	if _, err := s.prepareTransaction(r); err != nil || calls != 1 {
+		t.Fatalf("private preparation failed: %v", err)
+	}
+	for _, extra := range []string{`"witnesses":"signed"`, `"cbor":"body"`, `"feeQuoteId":"quote"`} {
+		r = httptest.NewRequest("POST", "/transactions/prepare", strings.NewReader(`{"intent":{},"wallet":{},`+extra+`}`))
+		if _, err := s.prepareTransaction(r); err == nil {
+			t.Fatal("preparation accepted signing/submission fields")
+		}
+	}
+	if calls != 1 {
+		t.Fatal("invalid preparation reached private service")
+	}
+}

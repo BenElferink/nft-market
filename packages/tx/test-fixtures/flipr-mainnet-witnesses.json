@@ -1,0 +1,109 @@
+{
+  "note": "Confirmed mainnet historical Flipr V1 purchase. Original datum/redeemer bytes and their hashes were read from Koios, never reconstructed. No buyer required-signatory list was returned by this endpoint; the buyer address below is derived from the confirmed NFT output, not a fabricated historical signer.",
+  "sourceURL": "https://api.koios.rest/api/v1/tx_info",
+  "datumSourceURL": "https://api.koios.rest/api/v1/datum_info",
+  "transactions": [
+    {
+      "profile": "flipr-v1",
+      "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+      "slot": 57671862,
+      "scriptHash": "ac036d365ea5d81f7cfbffc067a7c519041c79e47b68b0b883b7bd11",
+      "validContract": true,
+      "source": {
+        "txHash": "2f6c96664ba8a501de6c2e41ce686b8d52a502efa87aa6d5b3891b67318e02f6",
+        "index": 0,
+        "address": "addr1wxkqxmfkt6jas8mul0luqea8c5vsg8reu3ak3v9cswmm6yg2u9mrh",
+        "lovelace": "2000000",
+        "assets": [
+          {
+            "unit": "b715cfb00e681b64f7185c7a80451d64213f542bcbe841a54adef05c526f636b3030303938",
+            "quantity": "1"
+          }
+        ]
+      },
+      "datumHash": "5767d9edcb84c7b2e75dfa65907afe23bdc02acab7fa0b3878e6a533e9f066ea",
+      "datumCBOR": "d866820086581cffdb13373ff4a2ca98657a357176967b4533799f74607b9bf31ed1941a00989680581cb715cfb00e681b64f7185c7a80451d64213f542bcbe841a54adef05c49526f636b3030303938581cffdb13373ff4a2ca98657a357176967b4533799f74607b9bf31ed194c24100",
+      "redeemerHash": "f7f2f57c58b5e4872201ab678928b0d63935e82d022d385e1bad5bfe347e89d8",
+      "redeemerCBOR": "d866820080",
+      "outputs": [
+        {
+          "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+          "index": 0,
+          "address": "addr1q880dv0gg9djt9pf40g7p49vqhlzk7xzgtp5hssy2duzdtsal7vpcc5e2r2scnlr96jhyjlp67et8upgl8wl579l6g9szxrhlc",
+          "lovelace": "2000000",
+          "assets": [
+            {
+              "unit": "b715cfb00e681b64f7185c7a80451d64213f542bcbe841a54adef05c526f636b3030303938",
+              "quantity": "1"
+            }
+          ]
+        },
+        {
+          "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+          "index": 4,
+          "address": "addr1q880dv0gg9djt9pf40g7p49vqhlzk7xzgtp5hssy2duzdtsal7vpcc5e2r2scnlr96jhyjlp67et8upgl8wl579l6g9szxrhlc",
+          "lovelace": "7799399",
+          "assets": [
+            {
+              "unit": "f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a68616c657867686f73746461646479",
+              "quantity": "1"
+            },
+            {
+              "unit": "9d3f45e10a42a76b7da76c9b820a6e3a47e610d8b046ba53beeb972932373333",
+              "quantity": "1"
+            },
+            {
+              "unit": "f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a68616c6578",
+              "quantity": "1"
+            },
+            {
+              "unit": "f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a68616c6578616e646572",
+              "quantity": "1"
+            },
+            {
+              "unit": "0aa7ba1629821d8d3007ecaa07140c0370140ecd11f72fa486e57e64547269616450616e64617331323735",
+              "quantity": "1"
+            },
+            {
+              "unit": "0aa7ba1629821d8d3007ecaa07140c0370140ecd11f72fa486e57e64547269616450616e64617332333138",
+              "quantity": "1"
+            },
+            {
+              "unit": "0aa7ba1629821d8d3007ecaa07140c0370140ecd11f72fa486e57e64547269616450616e64617333393139",
+              "quantity": "1"
+            },
+            {
+              "unit": "3d250a78df7ad14e9472d9b63159ef2d099740c593c0ba53059f144a456e6c69676874656e6d696e743039363634",
+              "quantity": "1"
+            },
+            {
+              "unit": "9d3f45e10a42a76b7da76c9b820a6e3a47e610d8b046ba53beeb972930313534",
+              "quantity": "1"
+            }
+          ]
+        },
+        {
+          "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+          "index": 1,
+          "address": "addr1q8lakyeh8l629j5cv4ar2utkjea52vmena6xq7um7v0dr998yzacsyyyjaj0uu6vlhs6t8q9mz9r4s7g4uuxv0y6xg3qrx3php",
+          "lovelace": "1000000",
+          "assets": []
+        },
+        {
+          "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+          "index": 2,
+          "address": "addr1q8lakyeh8l629j5cv4ar2utkjea52vmena6xq7um7v0dr998yzacsyyyjaj0uu6vlhs6t8q9mz9r4s7g4uuxv0y6xg3qrx3php",
+          "lovelace": "1000000",
+          "assets": []
+        },
+        {
+          "txHash": "8ec500951ab09899501288862b5bd285af5b61c953c86d56312e75297cb634f3",
+          "index": 3,
+          "address": "addr1q8lakyeh8l629j5cv4ar2utkjea52vmena6xq7um7v0dr998yzacsyyyjaj0uu6vlhs6t8q9mz9r4s7g4uuxv0y6xg3qrx3php",
+          "lovelace": "9800000",
+          "assets": []
+        }
+      ]
+    }
+  ]
+}

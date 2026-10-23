@@ -121,7 +121,9 @@ func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, erro
 
 func (e *Engine) historyEnabled() bool { return e.Provider.Config.HistorySource == "ogmios" }
 func (e *Engine) historyWatchHash() string {
-	keys := []string{e.Provider.Config.Public.Network}
+	// Retention changes invalidate old coverage: an installed cursor cannot
+	// authenticate references, ordinals or body signers acquired after this version.
+	keys := []string{e.Provider.Config.Public.Network, "historical-references-and-body-signers-v2"}
 	for _, v := range e.Watch() {
 		keys = append(keys, v.Venue+":"+v.Address)
 	}
@@ -214,11 +216,13 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			return err
 		}
 		transactions = append(transactions, t)
-		for _, ref := range t.Inputs {
-			key := ref.String()
-			if !seenRefs[key] {
-				refs = append(refs, key)
-				seenRefs[key] = true
+		for _, inputs := range [][]cardano.Ref{t.Inputs, t.References} {
+			for _, ref := range inputs {
+				key := ref.String()
+				if !seenRefs[key] {
+					refs = append(refs, key)
+					seenRefs[key] = true
+				}
 			}
 		}
 	}
@@ -247,6 +251,11 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 	for ordinal, t := range transactions {
 		var err error
 		relevant := false
+		for _, ref := range t.References {
+			if m, known := knownOutputs[ref.String()]; known && (m.Spent != nil || m.Created == nil || m.Created.Slot > b.Slot) {
+				return errors.New("history reference output unavailable at transaction")
+			}
+		}
 		for index, ref := range t.Inputs {
 			m, ok := knownOutputs[ref.String()]
 			if !ok {
@@ -259,7 +268,7 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			inputIndex := uint32(index)
 			m.Spent = &provider.MatchSpend{Point: provider.Point{Slot: b.Slot, Hash: b.Hash}, TxHash: t.ID, InputIndex: &inputIndex, Redeemer: t.Redeemers[index]}
 			knownOutputs[ref.String()] = m
-			if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m)); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE chain_history_outputs SET spent_slot=$2,spend_tx=$3,body=$4::jsonb,spent_tx_index=$5 WHERE outref=$1`, ref.String(), b.Slot, t.ID, store.JSON(m), ordinal); err != nil {
 				return err
 			}
 			if watch[m.Address] {
@@ -275,7 +284,7 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 		}
 		for _, m := range t.Outputs {
 			units := []string{}
-			keep := watch[m.Address]
+			keep := watch[m.Address] || tokenRiotConfigurationOutput(m, e.Provider.Config.Public.Network) || cnftHistoricalDependencyOutput(m, e.Provider.Config.Public.Network)
 			for unit := range m.Value.Assets {
 				units = append(units, unit)
 				if referenceUnit(unit) {
@@ -288,13 +297,28 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			}
 			relevant = true
 			sort.Strings(units)
-			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_outputs(outref,transaction_id,output_index,address,created_slot,units,body) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`, m.UTxO().Ref.String(), m.TxHash, m.Index, m.Address, b.Slot, units, store.JSON(m)); err != nil {
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_outputs(outref,transaction_id,output_index,address,created_slot,units,body,created_tx_index) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`, m.UTxO().Ref.String(), m.TxHash, m.Index, m.Address, b.Slot, units, store.JSON(m), ordinal); err != nil {
 				return err
 			}
 			knownOutputs[m.UTxO().Ref.String()] = m
 		}
 		if relevant {
-			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs) VALUES($1,$2,$3::jsonb)`, t.ID, b.Slot, store.JSON(t.Outputs)); err != nil {
+			var bodySignatories any
+			var spendingInputs any
+			var spendingRedeemers any
+			var minted, mintingRedeemers, validity any
+			if t.RequiredExtraSignatories != nil {
+				bodySignatories = store.JSON(t.RequiredExtraSignatories)
+			}
+			if t.Successful {
+				refs := append([]cardano.Ref{}, t.Inputs...)
+				spendingInputs = store.JSON(refs)
+				spendingRedeemers = store.JSON(t.Redeemers)
+				minted = store.JSON(historyMintStrings(t.Mints))
+				mintingRedeemers = store.JSON(t.MintingRedeemers)
+				validity = store.JSON(t.ValidityInterval)
+			}
+			if _, err = tx.Exec(ctx, `INSERT INTO chain_history_transactions(transaction_id,slot,outputs,reference_inputs,transaction_index,spends_inputs,required_extra_signatories,spending_inputs,spending_redeemers,transaction_mint,minting_redeemers,validity_interval,transaction_fee) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13)`, t.ID, b.Slot, store.JSON(t.Outputs), store.JSON(t.References), ordinal, t.Successful, bodySignatories, spendingInputs, spendingRedeemers, minted, mintingRedeemers, validity, t.Fee); err != nil {
 				return err
 			}
 		}

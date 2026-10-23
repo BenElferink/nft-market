@@ -36,7 +36,17 @@ func (c *check) bindHolderInputs(q loyalty.ValidatedQuote) error {
 			return errors.New("holder NFT cannot be minted or burned")
 		}
 		c.walletKeys[key] = true
-		if err = c.requireSigner(key); err != nil {
+		if c.legacySettlement != nil {
+			if referenced {
+				return errors.New("legacy holder evidence must be consumed without references")
+			}
+			if err = c.walletRole(key); err != nil {
+				return err
+			}
+			// The ordinary consumed input requires this actual wallet witness.
+			// Adding it to required_signers would change the legacy V1 context.
+			c.required[key] = true
+		} else if err = c.requireSigner(key); err != nil {
 			return err
 		}
 		if referenced {
@@ -61,7 +71,11 @@ func (c *check) checkHolderRetention(q loyalty.ValidatedQuote) error {
 			if n == nil || n.Sign() == 0 {
 				continue
 			}
-			if found || n.String() != "1" || c.usedOutputs[i] || out.Address().String() != c.r.Wallet.ChangeAddress || out.Datum() != nil || out.DatumHash() != nil || out.ScriptRef() != nil {
+			address, err := cardano.OutputAddress(out)
+			if err != nil {
+				return err
+			}
+			if found || n.String() != "1" || c.usedOutputs[i] || address != c.r.Wallet.ChangeAddress || out.Datum() != nil || out.DatumHash() != nil || out.ScriptRef() != nil {
 				return errors.New("holder NFT must return in ordinary verified wallet change")
 			}
 			found = true

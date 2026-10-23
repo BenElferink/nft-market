@@ -1,0 +1,374 @@
+{
+  "provenance": {
+    "source": "https://api.koios.rest/api/v1/tx_info",
+    "request": {
+      "_tx_hashes": [
+        "2180b4ad7b348900c85901deb074f742643de0a31a883e1b7717b0b0a80e2db5",
+        "9e0f1a16b4f108025930675c7419a2e0dcbaa01fd247d8bf0f921ee480d4dfa5"
+      ],
+      "_inputs": true,
+      "_scripts": true,
+      "_assets": true,
+      "_metadata": true
+    },
+    "retrievedAt": "2026-10-21",
+    "limitation": "Historical successful spends; newly built transactions require separate evaluation. Cancel vector is a price update and proves Cancel authority, not a completed wallet recovery."
+  },
+  "witnesses": [
+    {
+      "spendingTxHash": "2180b4ad7b348900c85901deb074f742643de0a31a883e1b7717b0b0a80e2db5",
+      "action": "buy",
+      "validContract": true,
+      "scriptHash": "a76f0fb801a29f591e9871576508d85b0b5f3c38774f65032f58fdad",
+      "spentOutput": {
+        "txHash": "4d58e1417ef0c2afb44b2ca92a24f65442d13ee22248c3493619e1764f2d94fc",
+        "index": 0
+      },
+      "datumHash": "6e462644a11edb08fa84f9ca841ee02a55474f9620b3a11de7575ed1f5eb3e39",
+      "datumCBOR": "d8799f9fd8799fd8799fd8799f581c48dc188cd7a3fa245498144a5469c34ea11c54975587529269430016ffd8799fd8799fd8799f581ca2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497ffffffff1a007a1200ffd8799fd8799fd8799f581c48dc188cd7a3fa245498144a5469c34ea11c54975587529269430016ffd8799fd8799fd8799f581ca2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497ffffffff1a000f4240ffff581ca2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497ff",
+      "datum": {
+        "fields": [
+          {
+            "list": [
+              {
+                "fields": [
+                  {
+                    "fields": [
+                      {
+                        "fields": [
+                          {
+                            "bytes": "48dc188cd7a3fa245498144a5469c34ea11c54975587529269430016"
+                          }
+                        ],
+                        "constructor": 0
+                      },
+                      {
+                        "fields": [
+                          {
+                            "fields": [
+                              {
+                                "fields": [
+                                  {
+                                    "bytes": "a2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497"
+                                  }
+                                ],
+                                "constructor": 0
+                              }
+                            ],
+                            "constructor": 0
+                          }
+                        ],
+                        "constructor": 0
+                      }
+                    ],
+                    "constructor": 0
+                  },
+                  {
+                    "int": 8000000
+                  }
+                ],
+                "constructor": 0
+              },
+              {
+                "fields": [
+                  {
+                    "fields": [
+                      {
+                        "fields": [
+                          {
+                            "bytes": "48dc188cd7a3fa245498144a5469c34ea11c54975587529269430016"
+                          }
+                        ],
+                        "constructor": 0
+                      },
+                      {
+                        "fields": [
+                          {
+                            "fields": [
+                              {
+                                "fields": [
+                                  {
+                                    "bytes": "a2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497"
+                                  }
+                                ],
+                                "constructor": 0
+                              }
+                            ],
+                            "constructor": 0
+                          }
+                        ],
+                        "constructor": 0
+                      }
+                    ],
+                    "constructor": 0
+                  },
+                  {
+                    "int": 1000000
+                  }
+                ],
+                "constructor": 0
+              }
+            ]
+          },
+          {
+            "bytes": "a2b990e0c40026e9e9381abdb18ba9f4bf80bd65f7c19263357f6497"
+          }
+        ],
+        "constructor": 0
+      },
+      "redeemerCBOR": "d8799f00ff",
+      "input": {
+        "txHash": "4d58e1417ef0c2afb44b2ca92a24f65442d13ee22248c3493619e1764f2d94fc",
+        "index": 0,
+        "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtdzhxgwp3qqym57jwq6hkcch205h7qt6e0hcxfxxdtlvjts0mgwkz",
+        "lovelace": "1323170",
+        "assets": [
+          {
+            "unit": "1af660e4c58514a2f0ea167deca340381e55bed4aea60bc09c211417416e76696c5465737432353835",
+            "quantity": "1"
+          }
+        ]
+      },
+      "outputs": [
+        {
+          "index": 0,
+          "address": "addr1q90s3fj0tq89s9e4qu8pk8fvu2dwd9p2k3wvladpw37j9qeg79la6tvt3a2e44s73x0rr6hfpw0zp897mv0w32xxclgs3zy35v",
+          "lovelace": "1155080",
+          "assets": [],
+          "datumHash": "d3036b88d06e319b49f9f19078e56026b783e33b67a4351d17e68e9ee77b441a",
+          "inlineDatum": {
+            "bytes": "b0dd061fadfdc7e5e2c4bf9f37ca138369683538bac96d71931832b9ce2fafe7"
+          }
+        },
+        {
+          "index": 1,
+          "address": "addr1q9ydcxyv673l5fz5nq2y54rfcd82z8z5ja2cw55jd9psq94zhxgwp3qqym57jwq6hkcch205h7qt6e0hcxfxxdtlvjts2l2udl",
+          "lovelace": "8000000",
+          "assets": [],
+          "datumHash": null,
+          "inlineDatum": null
+        },
+        {
+          "index": 2,
+          "address": "addr1q9ydcxyv673l5fz5nq2y54rfcd82z8z5ja2cw55jd9psq94zhxgwp3qqym57jwq6hkcch205h7qt6e0hcxfxxdtlvjts2l2udl",
+          "lovelace": "1000000",
+          "assets": [],
+          "datumHash": null,
+          "inlineDatum": null
+        },
+        {
+          "index": 3,
+          "address": "addr1q9ydcxyv673l5fz5nq2y54rfcd82z8z5ja2cw55jd9psq94zhxgwp3qqym57jwq6hkcch205h7qt6e0hcxfxxdtlvjts2l2udl",
+          "lovelace": "589276166",
+          "assets": [
+            {
+              "unit": "19f4f7ff228bb1f98fc86280597cce31effe277762ab20fa0decea54486f6d657250756e6b73313733",
+              "quantity": "1"
+            },
+            {
+              "unit": "19f4f7ff228bb1f98fc86280597cce31effe277762ab20fa0decea54486f6d657250756e6b7332373839",
+              "quantity": "1"
+            },
+            {
+              "unit": "1af660e4c58514a2f0ea167deca340381e55bed4aea60bc09c211417416e76696c5465737432353835",
+              "quantity": "1"
+            },
+            {
+              "unit": "279c909f348e533da5808898f87f9a14bb2c3dfbbacccd631d927a3f534e454b",
+              "quantity": "53682"
+            },
+            {
+              "unit": "2b43a53d30347c1983d632e0437e2dec5a5c00ee3007627f1f0b1d30467574757265426f743033303036",
+              "quantity": "1"
+            },
+            {
+              "unit": "34b75dfcf4c0a6cfcad47dc4bb5b0d6a754a11aec72cf1503f41f69f666f726765",
+              "quantity": "1498"
+            },
+            {
+              "unit": "3d250a78df7ad14e9472d9b63159ef2d099740c593c0ba53059f144a456e6c69676874656e6d696e743039373138",
+              "quantity": "1"
+            },
+            {
+              "unit": "885742cd7e0dad321622b5d3ad186797bd50c44cbde8b48be1583fbd534b554c4c",
+              "quantity": "349"
+            },
+            {
+              "unit": "d715d2b6dfc95a26058eb516669d3027bd34d98909e2a7b9f4fce0714e656d6f6e69756d536b756c6c3039303533",
+              "quantity": "1"
+            },
+            {
+              "unit": "d715d2b6dfc95a26058eb516669d3027bd34d98909e2a7b9f4fce0714e656d6f6e69756d536b756c6c3130383734",
+              "quantity": "1"
+            },
+            {
+              "unit": "f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a646f64696c616e6e65",
+              "quantity": "1"
+            }
+          ],
+          "datumHash": null,
+          "inlineDatum": null
+        }
+      ]
+    },
+    {
+      "spendingTxHash": "9e0f1a16b4f108025930675c7419a2e0dcbaa01fd247d8bf0f921ee480d4dfa5",
+      "action": "cancel",
+      "validContract": true,
+      "scriptHash": "a76f0fb801a29f591e9871576508d85b0b5f3c38774f65032f58fdad",
+      "spentOutput": {
+        "txHash": "c19fc78afc6fb8d876e38b8e2d162220b9b838bb7e0a6f81bc2e56445f777807",
+        "index": 2
+      },
+      "datumHash": "a31a56d52401090faf77b2a9821e78fda414ca06a7c5e01e993e488413c6f29a",
+      "datumCBOR": "d8799f9fd8799fd8799fd8799f581c7cee1d9706dcd55cead15808e24e9ea64ce2904d5fa703007464c977ffd8799fd8799fd8799f581c5d3429223e928532ace863b349aba5175382445d51ede81ceb3fd440ffffffff1a12b89f44ffd8799fd8799fd8799f581c664d79d1ad5d034679ee9e21aaa93e6ccb7383021bee3c3eb1528a7affd8799fd8799fd8799f581c309e0ca5db3b0cc33fe280f95fe1aceae7ed37dbf9b430b8f469b2edffffffff1a019e708bffff581c5d3429223e928532ace863b349aba5175382445d51ede81ceb3fd440ff",
+      "datum": {
+        "fields": [
+          {
+            "list": [
+              {
+                "fields": [
+                  {
+                    "fields": [
+                      {
+                        "fields": [
+                          {
+                            "bytes": "7cee1d9706dcd55cead15808e24e9ea64ce2904d5fa703007464c977"
+                          }
+                        ],
+                        "constructor": 0
+                      },
+                      {
+                        "fields": [
+                          {
+                            "fields": [
+                              {
+                                "fields": [
+                                  {
+                                    "bytes": "5d3429223e928532ace863b349aba5175382445d51ede81ceb3fd440"
+                                  }
+                                ],
+                                "constructor": 0
+                              }
+                            ],
+                            "constructor": 0
+                          }
+                        ],
+                        "constructor": 0
+                      }
+                    ],
+                    "constructor": 0
+                  },
+                  {
+                    "int": 314089284
+                  }
+                ],
+                "constructor": 0
+              },
+              {
+                "fields": [
+                  {
+                    "fields": [
+                      {
+                        "fields": [
+                          {
+                            "bytes": "664d79d1ad5d034679ee9e21aaa93e6ccb7383021bee3c3eb1528a7a"
+                          }
+                        ],
+                        "constructor": 0
+                      },
+                      {
+                        "fields": [
+                          {
+                            "fields": [
+                              {
+                                "fields": [
+                                  {
+                                    "bytes": "309e0ca5db3b0cc33fe280f95fe1aceae7ed37dbf9b430b8f469b2ed"
+                                  }
+                                ],
+                                "constructor": 0
+                              }
+                            ],
+                            "constructor": 0
+                          }
+                        ],
+                        "constructor": 0
+                      }
+                    ],
+                    "constructor": 0
+                  },
+                  {
+                    "int": 27160715
+                  }
+                ],
+                "constructor": 0
+              }
+            ]
+          },
+          {
+            "bytes": "5d3429223e928532ace863b349aba5175382445d51ede81ceb3fd440"
+          }
+        ],
+        "constructor": 0
+      },
+      "redeemerCBOR": "d87a80",
+      "input": {
+        "txHash": "c19fc78afc6fb8d876e38b8e2d162220b9b838bb7e0a6f81bc2e56445f777807",
+        "index": 2,
+        "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt2axs5jy05js5e2e6rrkdy6hfgh2wpygh23ah5pe6el63qqggu07f",
+        "lovelace": "1340410",
+        "assets": [
+          {
+            "unit": "8fead602858a1d90c9c2f8e6cd6ba3fa086c668f0bc84193356f5545000de1404c696c53617070797336303339",
+            "quantity": "1"
+          }
+        ]
+      },
+      "outputs": [
+        {
+          "index": 0,
+          "address": "addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt2axs5jy05js5e2e6rrkdy6hfgh2wpygh23ah5pe6el63qqggu07f",
+          "lovelace": "1340410",
+          "assets": [
+            {
+              "unit": "8fead602858a1d90c9c2f8e6cd6ba3fa086c668f0bc84193356f5545000de1404c696c53617070797336303339",
+              "quantity": "1"
+            }
+          ],
+          "datumHash": "9cf684cc607ad6130c80827c114dfa4e7c4a9ff702c15e4ac031b44d857c6cc6",
+          "inlineDatum": null
+        },
+        {
+          "index": 1,
+          "address": "addr1qx68zqqmcfhy2jvj7ugffvrx0utykjeq9k2vfzy5lyn3defg79la6tvt3a2e44s73x0rr6hfpw0zp897mv0w32xxclgsle8hll",
+          "lovelace": "1000000",
+          "assets": [],
+          "datumHash": null,
+          "inlineDatum": null
+        },
+        {
+          "index": 2,
+          "address": "addr1q97wu8vhqmwd2h8269vq3cjwn6nyec5sf406wqcqw3jvja6axs5jy05js5e2e6rrkdy6hfgh2wpygh23ah5pe6el63qqp22gm8",
+          "lovelace": "4000000",
+          "assets": [],
+          "datumHash": null,
+          "inlineDatum": null
+        },
+        {
+          "index": 3,
+          "address": "addr1q97wu8vhqmwd2h8269vq3cjwn6nyec5sf406wqcqw3jvja6axs5jy05js5e2e6rrkdy6hfgh2wpygh23ah5pe6el63qqp22gm8",
+          "lovelace": "31514918",
+          "assets": [
+            {
+              "unit": "e496dc345dcdb3a6beddf6d5cb18ddc7f9fda1c361dc01b6ca26765249524f575054543031313635",
+              "quantity": "1"
+            }
+          ],
+          "datumHash": null,
+          "inlineDatum": null
+        }
+      ]
+    }
+  ]
+}

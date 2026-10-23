@@ -1,8 +1,8 @@
-import { SERVICE_ADDRESS, type TxIntent } from "@aggro/types";
+import { SERVICE_ADDRESS, type Listing, type TxIntent } from "@aggro/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIError, type Validation } from "@aggro/api";
 import { pendingTransaction, type RecoveryLookup } from "./pending-transaction";
-import { evaluateSubmit } from "./submit-intent";
+import { evaluateSubmit, sameIntentAction } from "./submit-intent";
 
 afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
@@ -117,10 +117,57 @@ describe("evaluateSubmit", () => {
 });
 
 function validValidation(): Validation { return { bodyHash: "11".repeat(32), expiresAtSlot: "400", requiredKeys: ["aa".repeat(28)], confirmation: { serviceLovelace: "0", sellerLovelace: "0", royaltyLovelace: "0", nftDepositLovelace: "0", askLovelace: "0", bidLovelace: "0" } }; }
+
+it("does not sign when validated migration prices differ from the selected asks",async()=>{
+ const f=submitFixture();
+ const migration:TxIntent={...intent,kind:"migrate",payouts:[{address:"",lovelace:"17000000",label:"Ask",side:"info"},{address:"",lovelace:"29000000",label:"Ask",side:"info"}]};
+ f.validateUnsigned.mockResolvedValue({...validValidation(),confirmation:{...validValidation().confirmation,askLovelace:"17000000"}});
+ expect(await evaluateSubmit({...f.opts,intent:migration})).toMatchObject({status:"error",message:expect.stringMatching(/confirmation amounts changed/i)});
+ expect(f.signTx).not.toHaveBeenCalled();
+});
 function submitFixture() {
  const signTx = vi.fn(async () => "aabb"), submitSigned = vi.fn(async () => ({ hash: "11".repeat(32) })), validateUnsigned = vi.fn(async () => validValidation());
  return { signTx, submitSigned, validateUnsigned, opts: { intent, connected: true, address: SERVICE_ADDRESS, networkId: 1 as const, appNetwork: "mainnet" as const, walletApi: { signTx }, hooks: { buildUnsigned: async () => ({ cbor: "deadbeef", hash: "11".repeat(32) }), validateUnsigned, submitSigned, transactionStatus: async () => ({confirmed:false}) } } };
 }
+describe("staged workflow signing journal", () => {
+ it("validates workflow proof before opening a signature", async () => {
+  const fixture=submitFixture();
+  const result=await evaluateSubmit({...fixture.opts,observer:{beforeSign:()=>{throw new Error("Recovery proof changed");}}});
+  expect(result).toMatchObject({status:"error",message:"Recovery proof changed"});
+  expect(fixture.signTx).not.toHaveBeenCalled();
+  expect(fixture.submitSigned).not.toHaveBeenCalled();
+  expect(pendingTransaction(SERVICE_ADDRESS)).toBeNull();
+ });
+ it("fences an asynchronous workflow check before signing", async () => {
+  const fixture=submitFixture();let current=true;
+  const result=await evaluateSubmit({...fixture.opts,isCurrent:()=>current,observer:{beforeSign:async()=>{current=false;}}});
+  expect(result).toMatchObject({status:"error",message:expect.stringMatching(/session changed/)});
+  expect(fixture.signTx).not.toHaveBeenCalled();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+ it("persists the original signed journal before workflow bookkeeping and submission", async () => {
+  const fixture=submitFixture();
+  const onSigned=vi.fn(async submission=>{
+   expect(submission).toMatchObject({hash:"11".repeat(32),cbor:"deadbeef",intent,wallet:{changeAddress:SERVICE_ADDRESS}});
+   expect(pendingTransaction(SERVICE_ADDRESS)).toMatchObject({hash:submission.hash,request:{cbor:"deadbeef",witnesses:"aabb"}});
+   expect(fixture.submitSigned).not.toHaveBeenCalled();
+  });
+  expect(await evaluateSubmit({...fixture.opts,observer:{onSigned}})).toMatchObject({status:"pending"});
+  expect(onSigned).toHaveBeenCalledOnce();expect(fixture.submitSigned).toHaveBeenCalledOnce();
+ });
+ it("keeps the identical signed body recoverable if workflow persistence fails", async () => {
+  const fixture=submitFixture();
+  expect(await evaluateSubmit({...fixture.opts,observer:{onSigned:()=>{throw new Error("Progress could not be saved");}}})).toMatchObject({status:"error",message:"Progress could not be saved"});
+  expect(pendingTransaction(SERVICE_ADDRESS)).toMatchObject({hash:"11".repeat(32),request:{cbor:"deadbeef",witnesses:"aabb"}});
+  expect(fixture.signTx).toHaveBeenCalledOnce();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+ it("retains workflow evidence without submitting after a wallet change in its prompt", async () => {
+  const fixture=submitFixture();let current=true;
+  fixture.signTx.mockImplementationOnce(async()=>{current=false;return "aabb";});
+  const onSigned=vi.fn();
+  expect(await evaluateSubmit({...fixture.opts,isCurrent:()=>current,observer:{onSigned}})).toMatchObject({status:"pending",hash:"11".repeat(32)});
+  expect(onSigned).toHaveBeenCalledOnce();expect(fixture.submitSigned).not.toHaveBeenCalled();
+ });
+});
 describe("checkout cancellation when the wallet session changes", () => {
  it("does not open signing after the wallet changes during a delayed build", async () => {
   const f = submitFixture();
@@ -257,4 +304,38 @@ it("matches pending actions across requotes while distinguishing different build
  const requoted={...base,payouts:[{label:"Aggro service fee",lovelace:"4000000"}],feeQuote:{id:"new"}} as TxIntent;
  expect(sameIntentAction(base,requoted)).toBe(true);
  expect(sameIntentAction(base,{...requoted,build:{action:"list",items:[{unit:"bb",priceLovelace:"10000000"}]}})).toBe(false);
+});
+
+it("matches prepared foreign orders by outref while keeping selected offer NFTs distinct", () => {
+  const listing: Listing = { id: "ask", venue: "jpg-v3", chain: "cardano", marketProfile: "jpg-v3-ask", marketAddress: "script", utxo: { txHash: "bb".repeat(32), index: 1 }, asset: { policyId: "aa".repeat(28), assetName: "01", unit: "aa".repeat(28) + "01" }, name: "NFT", image: "", priceLovelace: "50000000", seller: "seller", collectionPolicyId: "aa".repeat(28) };
+  const base: TxIntent = { ...intent, venue: "jpg-v3", build: { action: "buy", listings: [listing] } };
+  const prepared: TxIntent = { ...base, build: { action: "buy", listings: [{ ...listing, priceLovelace: "51000000", marketTerms: { payouts: [], sellerLovelace: "50000000", royaltyLovelace: "0", venueFeeLovelace: "1000000", depositLovelace: "2000000", escrowLovelace: "2000000", nftDepositLovelace: "2000000" } }] } };
+  expect(sameIntentAction(base, prepared)).toBe(true);
+  expect(sameIntentAction(base, { ...prepared, build: { action: "buy", listings: [{ ...listing, utxo: { ...listing.utxo, index: 2 } }] } })).toBe(false);
+  const offer = { id: "offer", venue: "jpg-v2" as const, kind: "collection" as const, utxo: listing.utxo, policyId: listing.collectionPolicyId, offeror: "offeror", amountLovelace: "50000000" };
+  const accept: TxIntent = { ...intent, kind: "accept-offer", venue: "jpg-v2", aggroService: false, build: { action: "accept-offer", offer, assetUnit: listing.asset.unit } };
+  expect(sameIntentAction(accept, { ...accept, build: { action: "accept-offer", offer, assetUnit: offer.policyId + "02" } })).toBe(false);
+});
+
+it("checks merged venue financial components before opening wallet signing", async () => {
+  const f = submitFixture();
+  const terms = { payouts: [{ address: "treasury", label: "Venue fee and royalties", lovelace: "3500000" }], sellerLovelace: "96500000", royaltyLovelace: "1000000", venueFeeLovelace: "2500000", depositLovelace: "2000000", escrowLovelace: "102000000", nftDepositLovelace: "2000000" };
+  const offer = { id: "offer", venue: "jamonbread" as const, kind: "collection" as const, utxo: { txHash: "aa".repeat(32), index: 0 }, policyId: "aa".repeat(28), amountLovelace: "100000000", offeror: "other", marketTerms: terms };
+  const reviewed: TxIntent = { ...intent, kind: "accept-offer", venue: "jamonbread", aggroService: false, build: { action: "accept-offer", offer }, payouts: [{ address: "treasury", label: "Venue fee and royalties", lovelace: "3500000", side: "info" }] };
+  f.validateUnsigned.mockResolvedValue({ ...validValidation(), confirmation: { ...validValidation().confirmation, sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: terms.venueFeeLovelace, nftDepositLovelace: terms.nftDepositLovelace, escrowContributionLovelace: terms.escrowLovelace } });
+  expect((await evaluateSubmit({ ...f.opts, intent: reviewed })).status).toBe("pending");
+  expect(f.signTx).toHaveBeenCalledTimes(1);
+  sessionStorage.clear();
+  f.signTx.mockClear();
+  f.validateUnsigned.mockResolvedValue({ ...validValidation(), confirmation: { ...validValidation().confirmation, sellerLovelace: terms.sellerLovelace, royaltyLovelace: terms.royaltyLovelace, venueFeeLovelace: "2500001", nftDepositLovelace: terms.nftDepositLovelace, escrowContributionLovelace: terms.escrowLovelace } });
+  expect(await evaluateSubmit({ ...f.opts, intent: reviewed })).toMatchObject({ status: "error", message: expect.stringMatching(/confirmation amounts changed/i) });
+  expect(f.signTx).not.toHaveBeenCalled();
+});
+
+it("keeps DirectSale owner cancel, expiry close and emergency close distinct in pending recovery",()=>{
+ const listing:Listing={id:"direct",chain:"cardano",venue:"cnftio",marketProfile:"cnft-v3-direct",utxo:{txHash:"bb".repeat(32),index:0},asset:{unit:"aa".repeat(28),policyId:"aa".repeat(28),assetName:"",quantity:"7"},collectionPolicyId:"aa".repeat(28),name:"Raw source",image:"",seller:SERVICE_ADDRESS,priceLovelace:"0"};
+ const owner:TxIntent={...intent,kind:"unlist",venue:"cnftio",aggroService:false,build:{action:"unlist",listings:[listing]}};
+ const close:TxIntent={...owner,build:{action:"unlist",listings:[listing],cnftAction:"close"}};
+ const emergency:TxIntent={...owner,build:{action:"unlist",listings:[listing],cnftAction:"emergency-close"}};
+ expect(sameIntentAction(owner,close)).toBe(false);expect(sameIntentAction(close,emergency)).toBe(false);expect(sameIntentAction(close,structuredClone(close))).toBe(true);
 });

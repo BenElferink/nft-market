@@ -1,12 +1,14 @@
-import { Address, Assets, Data, DatumHash, Effect, NativeScripts, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet } from "@evolution-sdk/evolution";
+import { Address, Assets, Data, DatumHash, Effect, NativeScripts, Redeemer, Redeemers, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet } from "@evolution-sdk/evolution";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { bytesToHex, hexToBytes } from "./hex.ts";
 import type { PublicUTxO } from "@aggro/api";
-import { decodeUTxO, makePublicProvider, type PublicAPI } from "./public-provider.ts";
+import { decodeUTxO, makePublicProvider, rawInlineDatum, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
 
 const wallet = addressFromPaymentStake("11".repeat(28), "22".repeat(28), "mainnet");
 const unit = "ab".repeat(28) + "41";
-const datumHash = "cd".repeat(32);
+const datumHash = DatumHash.toHex(Data.toDatumHash(1n));
 const row: PublicUTxO = { txHash: "aa".repeat(32), index: 2, address: wallet, lovelace: "9007199254740993", assets: [{ unit, quantity: "9007199254740993" }], datum: "01", datumType: "inline", datumHash, referenceScript: { cbor: "4100", language: "PlutusV3" } };
 function apiFixture() {
   const api = {
@@ -78,6 +80,18 @@ describe("public Promise and Effect Cardano provider", () => {
     api.evaluate.mockClear(); await expect(provider.evaluateTx(tx, [decodeUTxO(row)])).rejects.toThrow(/Synthetic/); await expect(Effect.runPromise(provider.effect.evaluateTx(tx, [decodeUTxO(row)]))).rejects.toThrow(/Synthetic/); expect(api.evaluate).not.toHaveBeenCalled();
     await expect(provider.submitTx(tx)).rejects.toThrow(/validated marketplace submission/);
   });
+  it("leaves unrelated hash datums on wallet funding inputs outside the evaluated witness set", async () => {
+    const { api, provider } = apiFixture();
+    api.utxos.mockResolvedValue([{ ...row, datumType: "hash" }]);
+    const initial = transaction();
+    const tx = new Transaction.Transaction({ ...initial,
+      body: new TransactionBody.TransactionBody({ ...initial.body, inputs: [new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(row.txHash), index: BigInt(row.index) })] }),
+      witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ tag: "mint", index: 0n, data: 0n, exUnits: new Redeemer.ExUnits({ mem: 1n, steps: 1n }) })]) }),
+    });
+    await provider.evaluateTx(tx);
+    expect(api.datum).not.toHaveBeenCalled();
+    expect(api.evaluate).toHaveBeenCalledWith({ body: { cbor: Transaction.toCBORHex(tx) } });
+  });
   it("rejects missing/ambiguous units and retains provider errors in Effect", async () => {
     const { api, provider } = apiFixture(); api.utxos.mockResolvedValueOnce([]).mockResolvedValueOnce([row, row]);
     await expect(provider.getUtxoByUnit(unit)).rejects.toThrow(/missing or ambiguous/); await expect(Effect.runPromise(provider.effect.getUtxoByUnit(unit))).rejects.toThrow(/missing or ambiguous/);
@@ -87,5 +101,21 @@ describe("public Promise and Effect Cardano provider", () => {
     vi.useFakeTimers(); const { api, provider } = apiFixture(); const hash = TransactionHash.fromHex(row.txHash);
     api.transactionStatus.mockResolvedValueOnce({ confirmed: false }).mockResolvedValueOnce({ confirmed: true }); const confirmed = provider.awaitTx(hash, 1, 1000); await vi.advanceTimersByTimeAsync(500); expect(await confirmed).toBe(true); expect(api.transactionStatus).toHaveBeenCalledTimes(2);
     api.transactionStatus.mockClear(); expect(await Effect.runPromise(provider.effect.awaitTx(hash, 500, 0))).toBe(false); expect(api.transactionStatus).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("inline provider datum uses bounded semantic decoding", () => {
+  it.each(["5b000000000000000100", "9b000000000000000100", "bb00000000000000010001", "5f5b000000000000000100ff", "d8799b000000000000000100"])("retains original inline wire and optional verified hash for %s", raw => {
+    const hash = bytesToHex(blake2b(hexToBytes(raw), { dkLen: 32 }));
+    for (const expectedHash of [hash, undefined]) {
+      const output = decodeUTxO({ ...row, datum: raw, datumHash: expectedHash });
+      expect(output.datumOption?._tag).toBe("InlineDatum");
+      expect(rawInlineDatum(output)).toEqual({ cbor: raw, ...(expectedHash ? { hash: expectedHash } : {}) });
+    }
+    expect(() => decodeUTxO({ ...row, datum: raw, datumHash: "00".repeat(32) })).toThrow(/hash does not match/);
+  });
+  it.each(["5bffffffffffffffff", "9b000000000000000200", "bb00000000000000020001180002", "a25b00000000000000010001410002", "d8795b0000000000000000"])("rejects invalid inline CBOR before provider use", raw => {
+    expect(() => decodeUTxO({ ...row, datum: raw, datumHash: undefined })).toThrow();
   });
 });

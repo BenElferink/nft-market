@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"math/big"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -212,6 +213,12 @@ func (e *Engine) marketWindow(ctx context.Context, j *queue.Job, w Work) error {
 				bid, err := cardano.DecodeBid(m.Datum)
 				has = err != nil || bid.Policy == w.Policy
 			}
+			if !has && foreignOfferWindowCandidate(m, w.Venue, e.Provider.Config.Public.Network) {
+				// Foreign bids also escrow only ADA. Hydrate known offer/swap
+				// deployments inside this same bounded address window, then let
+				// scanOutput filter the authenticated target policy before writes.
+				has = true
+			}
 			if !has {
 				continue
 			}
@@ -337,9 +344,33 @@ func (e *Engine) decoded(ctx context.Context, m provider.Match, venue string) (s
 		}
 		u.Datum = d
 	}
-	listing, offer, err := cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
+	var listing, offer store.Document
+	var err error
+	if venue == "tokenriot" {
+		var target *cardano.UTxO
+		auth, authErr := cardano.AuthenticateTokenRiotCompleteOrder(u, e.Provider.Config.Public.Network)
+		if authErr != nil {
+			err = authErr
+		} else {
+			if auth.Datum.Kind == "offer" {
+				target, err = e.tokenRiotOriginalTarget(ctx, u)
+			}
+			if err == nil {
+				listing, offer, err = cardano.TokenRiotMarketDocuments(u, target, e.Provider.Config.Public.Network)
+			}
+		}
+	} else {
+		listing, offer, err = cardano.DecodeMarket(venue, u, e.Provider.Config.Public.Network, e.Provider.Config.Public.Release)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", errUnsupportedMarketOutput, err)
+	}
+	for _, d := range []store.Document{listing, offer} {
+		for _, policy := range store.MarketDocumentPolicies(d) {
+			if e.isFeeReceiptPolicy(policy) {
+				return nil, nil, fmt.Errorf("%w: fee authorization receipts cannot be market targets", errUnsupportedMarketOutput)
+			}
+		}
 	}
 	if listing != nil {
 		listing["listedAt"] = SlotTime(u.CreatedSlot, e.Provider.Config.Public.Network).Format(time.RFC3339)
@@ -388,7 +419,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 		}
 		return err
 	}
-	if w.Policy != "" && ((listing != nil && store.String(listing, "collectionPolicyId") != w.Policy) || (offer != nil && store.String(offer, "policyId") != w.Policy)) {
+	if w.Policy != "" && ((listing != nil && !documentHasPolicy(listing, w.Policy)) || (offer != nil && !documentHasPolicy(offer, w.Policy))) {
 		return e.commitMarket(ctx, j, w, func(tx pgx.Tx) error { return e.completeMarket(ctx, tx, w) })
 	}
 	live, err := e.marketLiveRef(ctx, m.UTxO().Ref)
@@ -410,7 +441,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 				if err = e.openEvent(ctx, tx, listing, "list"); err != nil {
 					return err
 				}
-				if err = store.RefreshMarketCollection(ctx, tx, store.String(listing, "collectionPolicyId")); err != nil {
+				if err = refreshMarketDocument(ctx, tx, listing); err != nil {
 					return err
 				}
 			}
@@ -424,7 +455,7 @@ func (e *Engine) scanOutput(ctx context.Context, j *queue.Job, w Work) error {
 				if err = e.openEvent(ctx, tx, offer, "bid"); err != nil {
 					return err
 				}
-				if err = store.RefreshMarketCollection(ctx, tx, store.String(offer, "policyId")); err != nil {
+				if err = refreshMarketDocument(ctx, tx, offer); err != nil {
 					return err
 				}
 			}
@@ -450,7 +481,7 @@ func PersistEvent(ctx context.Context, q store.Querier, d store.Document) error 
 			d["atMs"] = at.UnixMilli()
 		}
 	}
-	_, err := q.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body) VALUES('cardano',$1,$2,NULLIF($3,''),$4,$5,$6::jsonb) ON CONFLICT(chain,id) DO UPDATE SET at_ms=EXCLUDED.at_ms,body=EXCLUDED.body`, d["id"], d["policyId"], d["unit"], store.Number(d, "atMs"), d["kind"], store.JSON(d))
+	_, err := q.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body) VALUES('cardano',$1,$2,NULLIF($3,''),$4,$5,market_order_price_scope($6::jsonb)) ON CONFLICT(chain,id) DO UPDATE SET policy_id=EXCLUDED.policy_id,unit=EXCLUDED.unit,kind=EXCLUDED.kind,at_ms=EXCLUDED.at_ms,body=EXCLUDED.body`, d["id"], d["policyId"], d["unit"], store.Number(d, "atMs"), d["kind"], store.JSON(d))
 	return err
 }
 func (e *Engine) registryOutput(ctx context.Context, j *queue.Job, w Work) error {
@@ -564,10 +595,15 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 	if len(produced) == 0 && !e.historyEnabled() {
 		return errors.New("transaction outputs unavailable from history source")
 	}
+	producedRefs := map[uint32]bool{}
 	for _, m := range produced {
 		if m.TxHash != w.TxHash {
 			return errors.New("mismatched transaction output proof")
 		}
+		if producedRefs[m.Index] {
+			return errors.New("duplicate transaction output proof")
+		}
+		producedRefs[m.Index] = true
 		u := m.UTxO()
 		coins, ok := new(big.Int).SetString(u.Lovelace, 10)
 		if !ok {
@@ -670,26 +706,31 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 		}
 		policies := map[string]bool{}
 		for _, d := range listings {
-			policies[store.String(d, "collectionPolicyId")] = true
+			for _, policy := range store.MarketDocumentPolicies(d) {
+				policies[policy] = true
+			}
 		}
 		for _, d := range offers {
-			policies[store.String(d, "policyId")] = true
+			for _, policy := range store.MarketDocumentPolicies(d) {
+				policies[policy] = true
+			}
 		}
 		for _, event := range events {
 			if err = PersistEvent(ctx, tx, event); err != nil {
 				return err
 			}
 			if event["kind"] == "sale" || event["kind"] == "accept" {
-				unit := store.String(event, "unit")
-				if unit == "" {
+				sale := saleFromEvent(w.TxHash, at, event)
+				if sale == nil {
 					continue
 				}
-				sale := store.Document{"id": "sale:" + w.TxHash + ":" + unit, "venue": event["venue"], "chain": "cardano", "asset": store.Document{"policyId": unit[:56], "assetName": unit[56:], "unit": unit, "quantity": "1"}, "name": event["name"], "image": event["image"], "priceLovelace": event["amountLovelace"], "collectionPolicyId": unit[:56], "soldAt": at.Format(time.RFC3339), "soldAtMs": at.UnixMilli()}
-				_, err = tx.Exec(ctx, `INSERT INTO sales(chain,id,collection_policy_id,unit,sold_at_ms,price_lovelace,body) VALUES('cardano',$1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(chain,id) DO UPDATE SET price_lovelace=EXCLUDED.price_lovelace,body=EXCLUDED.body`, sale["id"], unit[:56], unit, at.UnixMilli(), sale["priceLovelace"], store.JSON(sale))
+				err = store.UpsertSale(ctx, tx, sale)
 				if err != nil {
 					return err
 				}
-				policies[unit[:56]] = true
+				for _, policy := range store.MarketDocumentPolicies(sale) {
+					policies[policy] = true
+				}
 			}
 		}
 		for id, venue := range seen {
@@ -718,7 +759,9 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				if err = store.UpsertListing(ctx, tx, l, w.Window); err != nil {
 					return err
 				}
-				policies[store.String(l, "collectionPolicyId")] = true
+				for _, policy := range store.MarketDocumentPolicies(l) {
+					policies[policy] = true
+				}
 			}
 		}
 		for _, o := range createdOffers {
@@ -728,10 +771,19 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 				if err = store.UpsertOffer(ctx, tx, o, w.Window); err != nil {
 					return err
 				}
-				policies[store.String(o, "policyId")] = true
+				for _, policy := range store.MarketDocumentPolicies(o) {
+					policies[policy] = true
+				}
 			}
 		}
+		orderedPolicies := make([]string, 0, len(policies))
 		for policy := range policies {
+			if policy != "" {
+				orderedPolicies = append(orderedPolicies, policy)
+			}
+		}
+		sort.Strings(orderedPolicies)
+		for _, policy := range orderedPolicies {
 			if err = store.RefreshMarketCollection(ctx, tx, policy); err != nil {
 				return err
 			}
@@ -741,30 +793,58 @@ func (e *Engine) spendTx(ctx context.Context, j *queue.Job, w Work) error {
 }
 
 func listingEvent(d store.Document, at string) store.Document {
-	if at == "" || store.String(d, "seller") == "" || !positiveAmount(d["priceLovelace"]) {
+	if at == "" || store.String(d, "seller") == "" || d["recoveryOnly"] == true || (!positiveAmount(d["priceLovelace"]) && d["nativePrice"] == nil && !hasNativeConsideration(d["priceAssets"]) && store.MarketOrderDocument(d) == nil) {
 		return nil
 	}
-	return store.Document{"id": "list:" + store.String(d, "id"), "kind": "list", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["collectionPolicyId"], "unit": listingUnit(d), "name": d["name"], "image": d["image"], "amountLovelace": d["priceLovelace"], "listingId": d["id"], "txHash": mapOf(d["utxo"])["txHash"]}
+	out := store.Document{"id": "list:" + store.String(d, "id"), "kind": "list", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["collectionPolicyId"], "unit": listingUnit(d), "name": d["name"], "image": d["image"], "amountLovelace": d["priceLovelace"], "listingId": d["id"], "txHash": mapOf(d["utxo"])["txHash"]}
+	if d["priceAssets"] != nil {
+		out["amountAssets"] = d["priceAssets"]
+	}
+	if d["nativePrice"] != nil {
+		out["nativePrice"] = d["nativePrice"]
+	}
+	copyOrderEvent(out, d)
+	return out
 }
 func offerUnit(d store.Document) string {
-	if d["kind"] == "asset" && store.String(d, "assetName") != "" {
-		return store.String(d, "policyId") + store.String(d, "assetName")
+	name, named := d["assetName"].(string)
+	policy := store.String(d, "policyId")
+	if d["kind"] == "asset" && named && cardano.Policy.MatchString(policy) && cardano.Unit.MatchString(policy+name) {
+		return policy + name
 	}
 	return ""
 }
 func listingUnit(d store.Document) string { return store.String(mapOf(d["asset"]), "unit") }
+func sameMarketPrice(a, b store.Document) bool {
+	if a["priceLovelace"] != b["priceLovelace"] {
+		return false
+	}
+	normalized := func(value any) string {
+		var decoded any
+		if json.Unmarshal(store.JSON(value), &decoded) != nil {
+			return "invalid"
+		}
+		return string(store.JSON(decoded))
+	}
+	return normalized(a["nativePrice"]) == normalized(b["nativePrice"]) && normalized(a["priceAssets"]) == normalized(b["priceAssets"]) && a["recoveryOnly"] == b["recoveryOnly"]
+}
+
 func positiveAmount(v any) bool {
 	n, ok := new(big.Int).SetString(JoinText(v), 10)
 	return ok && n.Sign() > 0
 }
 func bidEvent(d store.Document, at string) store.Document {
-	if at == "" || !positiveAmount(d["amountLovelace"]) {
+	if at == "" || d["recoveryOnly"] == true || (!positiveAmount(d["amountLovelace"]) && !hasNativeConsideration(d["amountAssets"]) && store.MarketOrderDocument(d) == nil) {
 		return nil
 	}
 	out := store.Document{"id": "bid:" + store.String(d, "id"), "kind": "bid", "venue": d["venue"], "chain": "cardano", "at": at, "policyId": d["policyId"], "offerKind": d["kind"], "amountLovelace": d["amountLovelace"], "txHash": mapOf(d["utxo"])["txHash"]}
+	if d["amountAssets"] != nil {
+		out["amountAssets"] = d["amountAssets"]
+	}
 	if u := offerUnit(d); u != "" {
 		out["unit"] = u
 	}
+	copyOrderEvent(out, d)
 	return out
 }
 func EventsFromSpend(hash string, at time.Time, listings, offers, createdListings, createdOffers []store.Document, outputs []TxOutput, watch []Venue, evidence ...map[string]SpendEvidence) []store.Document {
@@ -790,7 +870,7 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				if u == exact {
 					return u
 				}
-			} else if strings.HasPrefix(u, store.String(d, "policyId")) && len(u) > 56 {
+			} else if d["kind"] == "collection" && cardano.Policy.MatchString(store.String(d, "policyId")) && cardano.Unit.MatchString(u) && strings.HasPrefix(u, store.String(d, "policyId")) {
 				return u
 			}
 		}
@@ -798,6 +878,10 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 	}
 	for _, offer := range offers {
 		add(bidEvent(offer, store.String(offer, "postedAt")))
+		if store.MarketOrderDocument(offer) != nil {
+			add(aggregateSpendEvent(hash, stamp, offer, proofs[store.String(offer, "id")], true))
+			continue
+		}
 		moved := ""
 		refund, retained := false, false
 		for _, out := range outputs {
@@ -828,21 +912,27 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 			matches := listingUnit(old) == offerUnit(offer) || (offer["kind"] == "collection" && old["collectionPolicyId"] == offer["policyId"])
 			if matches {
 				for _, next := range createdListings {
-					if listingUnit(next) == listingUnit(old) && next["priceLovelace"] == old["priceLovelace"] {
+					if listingUnit(next) == listingUnit(old) && sameMarketPrice(next, old) {
 						samePrice = true
 					}
 				}
 			}
 		}
 		proof := proofs[store.String(offer, "id")]
-		if moved != "" && proof.Action == "accept" && proof.Unit == moved {
+		if moved != "" && proof.Action == "accept" && proof.Unit == moved && proofConsideration(proof, offer["amountLovelace"]) {
 			kind = "accept"
+			if positiveAmount(proof.PriceLovelace) {
+				event["amountLovelace"] = proof.PriceLovelace
+			}
+			if validNativeConsideration(proof.PriceAssets) {
+				event["amountAssets"] = proof.PriceAssets
+			}
 		} else if moved == "" && refund && (retained || samePrice) {
 			kind = "reject"
 			ids := []string{}
 			for _, next := range createdListings {
 				for _, old := range listings {
-					if listingUnit(next) == listingUnit(old) && next["priceLovelace"] == old["priceLovelace"] {
+					if listingUnit(next) == listingUnit(old) && sameMarketPrice(next, old) {
 						id := store.String(next, "id")
 						ids = append(ids, id)
 						suppressed[id] = true
@@ -858,7 +948,16 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 	}
 	for _, listing := range listings {
 		add(listingEvent(listing, store.String(listing, "postedAt")))
+		if store.MarketOrderDocument(listing) != nil {
+			add(aggregateSpendEvent(hash, stamp, listing, proofs[store.String(listing, "id")], false))
+			continue
+		}
 		unit := listingUnit(listing)
+		if proof := proofs[store.String(listing, "id")]; proof.Action == "offer-source" && proof.Unit == unit {
+			// The paired offer owns the one acceptance and gross-price record.
+			// Consuming its source ask is not another sale at the old ask price.
+			continue
+		}
 		var successor store.Document
 		for _, next := range createdListings {
 			if listingUnit(next) == unit {
@@ -867,7 +966,7 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 			}
 		}
 		base := store.Document{"venue": listing["venue"], "chain": "cardano", "at": stamp, "policyId": listing["collectionPolicyId"], "unit": unit, "name": listing["name"], "image": listing["image"], "amountLovelace": listing["priceLovelace"], "txHash": hash}
-		if successor != nil && successor["priceLovelace"] != listing["priceLovelace"] && positiveAmount(successor["priceLovelace"]) {
+		if successor != nil && successor["recoveryOnly"] != true && !sameMarketPrice(successor, listing) && (positiveAmount(successor["priceLovelace"]) || successor["nativePrice"] != nil || hasNativeConsideration(successor["priceAssets"])) {
 			id := store.String(successor, "id")
 			suppressed[id] = true
 			base["id"] = "price:" + hash + ":" + unit
@@ -880,12 +979,20 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 				base["image"] = successor["image"]
 			}
 			base["amountLovelace"] = successor["priceLovelace"]
-			base["previousAmountLovelace"] = listing["priceLovelace"]
+			if successor["priceAssets"] != nil {
+				base["amountAssets"] = successor["priceAssets"]
+			}
+			if successor["nativePrice"] != nil {
+				base["nativePrice"] = successor["nativePrice"]
+			}
+			if listing["nativePrice"] == nil && !hasNativeConsideration(listing["priceAssets"]) {
+				base["previousAmountLovelace"] = listing["priceLovelace"]
+			}
 			base["suppressListingIds"] = []string{id}
 			add(base)
 			continue
 		}
-		if successor != nil && successor["priceLovelace"] == listing["priceLovelace"] {
+		if successor != nil && sameMarketPrice(successor, listing) {
 			if successor["venue"] == listing["venue"] {
 				suppressed[store.String(successor, "id")] = true
 			}
@@ -905,8 +1012,14 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 			if !watching[out.Address] {
 				kind := "unlist"
 				proof := proofs[store.String(listing, "id")]
-				if proof.Action == "buy" && proof.Unit == unit && !SameWallet(out.Address, store.String(listing, "seller")) {
+				if proof.Action == "buy" && proof.Unit == unit && proofConsideration(proof, listing["priceLovelace"]) && !SameWallet(out.Address, store.String(listing, "seller")) {
 					kind = "sale"
+					if positiveAmount(proof.PriceLovelace) || proof.PriceLovelace == "0" && validNativeConsideration(proof.PriceAssets) {
+						base["amountLovelace"] = proof.PriceLovelace
+					}
+					if validNativeConsideration(proof.PriceAssets) {
+						base["amountAssets"] = proof.PriceAssets
+					}
 				}
 				base["id"] = kind + ":" + hash + ":" + unit
 				base["kind"] = kind
@@ -921,7 +1034,7 @@ func EventsFromSpend(hash string, at time.Time, listings, offers, createdListing
 		}
 		old := false
 		for _, d := range listings {
-			if listingUnit(d) == listingUnit(listing) {
+			if store.MarketOrderDocument(d) == nil && store.MarketOrderDocument(listing) == nil && listingUnit(d) == listingUnit(listing) {
 				old = true
 			}
 		}

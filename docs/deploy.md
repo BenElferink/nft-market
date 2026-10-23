@@ -40,6 +40,16 @@ function runtime metadata.
 Changing the project setting affects new deployments; preview verification does
 not rebuild or verify the currently serving production deployment.
 
+## Git deployment gate
+
+`apps/web/vercel.json` disables automatic deployments from `main`. Merging a PR
+therefore does not authorize or publish a production storefront. The explicitly
+approved venue PR branch is enabled for its preview check; its embedded release
+manifests remain null, so trading stays unavailable. Preview verification does
+not initialize a release or activate the backend. Keep deployment protection in
+place. An operator must explicitly review the production deployment gate and
+release order before changing the `main` rule or deploying/promoting production.
+
 ## Release order
 
 1. Follow [GKE setup](gke.md): private database, migrations, verified WAL/backup restoration and early external/mainnet backfill. Confirm API health, response contracts, HTTPS and canonical/preview origin admission, including rejected-origin checks.
@@ -47,7 +57,7 @@ not rebuild or verify the currently serving production deployment.
 3. Run Go race and real PostgreSQL tests, decoder/query parity, browser construction→Go validation→mocked signing→submission, existing Aiken regressions, literal Secret/deployment tests and both image architectures. Verify signed-write tampering, stale ownership, invalid CBOR/witnesses, network mismatch, rate limits and private media permissions.
 4. Run lint, typechecks, generated-contract drift checks and the storefront production build using only the two variables. Exercise all flows at 320/768/1440 widths, keyboard navigation, loading/empty/error states and API outages. Captured API browser fixtures are useful regression evidence but do not replace the deployed Go API pass.
 5. Complete the Codex Security repository scan across Go, browser transactions, Aiken and deployment boundaries. Resolve in-scope findings and rerun affected checks.
-6. Have the operator review concrete unsigned mainnet transactions, sign any agreed lifecycle smoke checks in their wallet and inspect confirmed ledger outputs and indexed reconciliation. Evaluation alone does not prove ledger settlement. Foreign venue spending remains disabled.
+6. Have the operator review concrete unsigned mainnet transactions, sign any agreed lifecycle smoke checks in their wallet and inspect confirmed ledger outputs and indexed reconciliation. Evaluation alone does not prove ledger settlement. Third-party actions additionally require the reviewed per-script capability gates and exact supported order forms in the [venue reference](third-party-venues.md); unverified actions stay disabled. New listings and offers target Aggro.
 7. After cutover validation, remove obsolete variables from the linked Vercel project and local storefront examples: database/TLS/pool settings, Kupo/Ogmios, Blockfrost, registry seeds, media origin, site-origin and quote overrides. Provider credentials remain in the backend-only file. Deploy the storefront once after the gates pass.
 
 Do not publish a storefront claiming active trading before the operator release and audit gates. No permanent testnet environment is required; private synthetic UTxOs are confined to test providers and are rejected by the public API.

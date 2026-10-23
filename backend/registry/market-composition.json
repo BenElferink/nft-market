@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "maxOrders": 10,
+  "mixed": [
+    {
+      "profiles": [
+        "aggro",
+        "jpg-v3-ask"
+      ],
+      "actions": [
+        "buy",
+        "unlist"
+      ],
+      "maxOrders": 10
+    },
+    {
+      "profiles": [
+        "aggro",
+        "wayup-ask"
+      ],
+      "actions": [
+        "buy",
+        "unlist"
+      ],
+      "maxOrders": 10
+    },
+    {
+      "profiles": [
+        "jpg-v3-ask",
+        "wayup-ask"
+      ],
+      "actions": [
+        "buy",
+        "unlist"
+      ],
+      "maxOrders": 10
+    },
+    {
+      "profiles": [
+        "aggro",
+        "jpg-v3-ask",
+        "wayup-ask"
+      ],
+      "actions": [
+        "buy",
+        "unlist"
+      ],
+      "maxOrders": 10
+    }
+  ],
+  "sourceOffers": [
+    {
+      "source": "aggro",
+      "offer": "aggro"
+    },
+    {
+      "source": "jpg-v2-swap",
+      "offer": "jpg-v2-swap"
+    },
+    {
+      "source": "tokenriot-market",
+      "offer": "tokenriot-market"
+    }
+  ]
+}

@@ -1,0 +1,241 @@
+{
+  "offer": {
+    "id": "tr-complete-offer",
+    "venue": "tokenriot",
+    "chain": "cardano",
+    "utxo": {
+      "txHash": "8888888888888888888888888888888888888888888888888888888888888888",
+      "index": 0
+    },
+    "marketProfile": "tokenriot-market",
+    "marketAddress": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+    "marketOrder": {
+      "version": 1,
+      "orderId": "tokenriot-market:8888888888888888888888888888888888888888888888888888888888888888#0",
+      "network": "mainnet",
+      "profile": "tokenriot-market",
+      "source": {
+        "ref": {
+          "txHash": "8888888888888888888888888888888888888888888888888888888888888888",
+          "index": 0
+        },
+        "address": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+        "datumHash": "237211c1f18ec8aa21d392763e3b2ea04e1661087c47720f32c49c614796e23a",
+        "value": {
+          "lovelace": "6000000",
+          "assets": [
+            {
+              "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+              "quantity": "5"
+            }
+          ]
+        }
+      },
+      "makerAuthority": "22222222222222222222222222222222222222222222222222222222",
+      "refundAddress": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+      "offered": [
+        {
+          "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+          "quantity": "5"
+        }
+      ],
+      "obligations": [
+        {
+          "payoutIndex": 0,
+          "address": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+          "exact": {
+            "lovelace": "60000000"
+          }
+        }
+      ]
+    },
+    "kind": "asset",
+    "policyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "assetName": "41",
+    "amountLovelace": "6000000",
+    "amountAssets": [
+      {
+        "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+        "quantity": "5"
+      }
+    ],
+    "offeror": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+    "targetListing": {
+      "txHash": "a7026477e58f219fd04781685dc28509bb62b91b7ce8d245f56802893fdfeed7",
+      "index": 8
+    },
+    "targetSourceOrder": {
+      "version": 1,
+      "orderId": "tokenriot-market:a7026477e58f219fd04781685dc28509bb62b91b7ce8d245f56802893fdfeed7#8",
+      "network": "mainnet",
+      "profile": "tokenriot-market",
+      "source": {
+        "ref": {
+          "txHash": "a7026477e58f219fd04781685dc28509bb62b91b7ce8d245f56802893fdfeed7",
+          "index": 8
+        },
+        "address": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+        "datumHash": "33176c6140ece555c204875a9369fe52bc56e3d7e626fe2ae0d07c5ebc23edf3",
+        "value": {
+          "lovelace": "60000000"
+        }
+      },
+      "makerAuthority": "11111111111111111111111111111111111111111111111111111111",
+      "refundAddress": "addr1vyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygatvcjl",
+      "offered": [],
+      "obligations": [
+        {
+          "payoutIndex": 0,
+          "address": "addr1vyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygatvcjl",
+          "exact": {
+            "lovelace": "3868000"
+          }
+        },
+        {
+          "payoutIndex": 1,
+          "address": "addr1q9gp7mfa2mz0ejn8j8pycs7ydh8dvrrpf4n96ep8medg7psedsx55jhewdw8ag088qtv2hm3mygyg5ry74xr38n56nnsw6xqh3",
+          "exact": {
+            "lovelace": "132000"
+          }
+        }
+      ]
+    }
+  },
+  "stub": {
+    "id": "asset:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+    "venue": "aggro",
+    "chain": "cardano",
+    "utxo": {
+      "txHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "index": 0
+    },
+    "seller": "",
+    "priceLovelace": "0",
+    "name": "Native Offering",
+    "image": "",
+    "asset": {
+      "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+      "policyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "assetName": "41"
+    },
+    "collectionPolicyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "actor": "addr1vyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygatvcjl",
+  "maker": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+  "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd41",
+  "historicalUnit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+  "historicalStub": {
+    "id": "asset:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+    "venue": "aggro",
+    "chain": "cardano",
+    "utxo": {
+      "txHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "index": 0
+    },
+    "seller": "",
+    "priceLovelace": "0",
+    "name": "Recorded raw exchange",
+    "image": "",
+    "asset": {
+      "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+      "policyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "assetName": "42"
+    },
+    "collectionPolicyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "event": {
+    "id": "accept:raw-peer-history",
+    "kind": "accept",
+    "venue": "tokenriot",
+    "label": "Raw assets exchanged",
+    "at": "2026-10-23T00:13:30.574Z",
+    "ago": "1m",
+    "policyId": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+    "title": "Recorded raw exchange",
+    "amountLovelace": "0",
+    "amountAssets": [
+      {
+        "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+        "quantity": "5"
+      }
+    ],
+    "priceScope": "order",
+    "marketOrder": {
+      "version": 1,
+      "orderId": "tokenriot-market:8888888888888888888888888888888888888888888888888888888888888888#0",
+      "network": "mainnet",
+      "profile": "tokenriot-market",
+      "source": {
+        "ref": {
+          "txHash": "8888888888888888888888888888888888888888888888888888888888888888",
+          "index": 0
+        },
+        "address": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+        "datumHash": "237211c1f18ec8aa21d392763e3b2ea04e1661087c47720f32c49c614796e23a",
+        "value": {
+          "lovelace": "6000000",
+          "assets": [
+            {
+              "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+              "quantity": "5"
+            }
+          ]
+        }
+      },
+      "makerAuthority": "22222222222222222222222222222222222222222222222222222222",
+      "refundAddress": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+      "offered": [
+        {
+          "unit": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd42",
+          "quantity": "5"
+        }
+      ],
+      "obligations": [
+        {
+          "payoutIndex": 0,
+          "address": "addr1vy3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs44r503",
+          "exact": {
+            "lovelace": "60000000"
+          }
+        }
+      ]
+    },
+    "targetSourceOrder": {
+      "version": 1,
+      "orderId": "tokenriot-market:a7026477e58f219fd04781685dc28509bb62b91b7ce8d245f56802893fdfeed7#8",
+      "network": "mainnet",
+      "profile": "tokenriot-market",
+      "source": {
+        "ref": {
+          "txHash": "a7026477e58f219fd04781685dc28509bb62b91b7ce8d245f56802893fdfeed7",
+          "index": 8
+        },
+        "address": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
+        "datumHash": "33176c6140ece555c204875a9369fe52bc56e3d7e626fe2ae0d07c5ebc23edf3",
+        "value": {
+          "lovelace": "60000000"
+        }
+      },
+      "makerAuthority": "11111111111111111111111111111111111111111111111111111111",
+      "refundAddress": "addr1vyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygatvcjl",
+      "offered": [],
+      "obligations": [
+        {
+          "payoutIndex": 0,
+          "address": "addr1vyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygatvcjl",
+          "exact": {
+            "lovelace": "3868000"
+          }
+        },
+        {
+          "payoutIndex": 1,
+          "address": "addr1q9gp7mfa2mz0ejn8j8pycs7ydh8dvrrpf4n96ep8medg7psedsx55jhewdw8ag088qtv2hm3mygyg5ry74xr38n56nnsw6xqh3",
+          "exact": {
+            "lovelace": "132000"
+          }
+        }
+      ]
+    }
+  }
+}

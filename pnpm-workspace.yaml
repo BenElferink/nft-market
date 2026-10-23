@@ -4,3 +4,6 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+
+patchedDependencies:
+  "@evolution-sdk/evolution@0.5.13": patches/evolution-0.5.13-pointer-address.patch

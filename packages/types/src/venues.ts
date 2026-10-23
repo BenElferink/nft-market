@@ -1,3 +1,6 @@
+import { MARKET_PROFILES } from "./market-profile.ts";
+import { marketAddressIdentity } from "./market-address.ts";
+
 export type Venue =
   | "aggro"
   | "jpg-v2"
@@ -33,7 +36,7 @@ export const VENUE_LABEL: Record<Venue, string> = {
  * Flipr / Tokhun: CRFA registry enterprise scripts.
  * Jam on Bread: InstantBuy + Offer hashes from the published SDK, plus each
  * accepted stake credential (listings sit at script+script addresses).
- * Crashr: ask validator (JPG v3 fork) enterprise and script+stake forms.
+ * Crashr: ask/offer validator enterprise and script+stake forms, still gated.
  * Wayup: Anvil ask (script hash a76f0fb8…). Listings often sit at script+stake
  * forms of the same payment credential; watch enterprise plus known bases.
  * CNFT.io V1–V3 and Genesis House: published enterprise marketplace scripts.
@@ -51,7 +54,7 @@ export const VENUE_ADDRESSES = {
   "jpg-v2-offers-v1-enterprise":
     "addr1wxj47sy4qxlktqzmkrw8dahe46gtv8seakrshsqz26qnvzqzuwupu",
   "jpg-v3":
-    "addr1xxzvcf02fs5e282qk3pmjkau2emtcsj5wrukxak3np90n2evjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8eksg6pw3p",
+    "addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7efvjel5h55fgjcxgchp830r7h2l5msrlpt8262r3nvr8ekstg4qrx",
   "jpg-v3-ask-v1":
     "addr1w8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7eg0fcr8k",
   wayup: "addr1wxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mtg578qlk",
@@ -67,8 +70,12 @@ export const VENUE_ADDRESSES = {
   "cnftio-v1": "addr1wx38kptjhuurcag7zdvh5cq98rjxt0ulf6ed7jtmz5gpkfcgjyyx3",
   "cnftio-v2": "addr1w9yr0zr530tp9yzrhly8lw5upddu0eym3yh0mjwa0qlr9pgmkzgv0",
   "cnftio-v3": "addr1w89s3lfv7gkugker5llecq6x3k2vjvfnvp4692laeqe6w6s93vj3j",
+  "genesishouse-v1": "addr1w895peuljuv63nx0an8rpam5v869ddyju5c8yv0xv9tujfg706num",
   genesishouse: "addr1w8l8v25scnn68s5ppad5u2ehl9hsf8p94ytjq38gdu3lgnscg4pa8",
+  "genesishouse-v3": "addr1wxz62xuzeujtuuzn2ewkrzwmm2pf79kfc84lrnjsd9ja2jscv3gy0",
+  "genesishouse-v4": "addr1w8wluwhuyjy3sa5q5qrgqpr46aupxste82c5x2lhlman00c8yu5p2",
   tokenriot: "addr1wyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje0cu7alse",
+  "tokenriot-base": "addr1xyu8w45g3uqpdk7d7ksaw7qk4j58uenqqgr4eu3zrfsje06nazx36k8xtuv03fk4sqmyxse0rxmjxkhtrpv0feywkw4sfm7c0v",
 } as const;
 
 /** Jam on Bread InstantBuy (script hash ceb5d9e9…) + each published stake credential. */
@@ -109,8 +116,8 @@ export const CNFTIO_ADDRESSES = [
   VENUE_ADDRESSES["cnftio-v2"],
   VENUE_ADDRESSES["cnftio-v3"],
 ] as const;
-export const GENESISHOUSE_ADDRESSES = [VENUE_ADDRESSES.genesishouse] as const;
-export const TOKENRIOT_ADDRESSES = [VENUE_ADDRESSES.tokenriot] as const;
+export const GENESISHOUSE_ADDRESSES = [VENUE_ADDRESSES.genesishouse, VENUE_ADDRESSES["genesishouse-v1"], VENUE_ADDRESSES["genesishouse-v3"], VENUE_ADDRESSES["genesishouse-v4"]] as const;
+export const TOKENRIOT_ADDRESSES = [VENUE_ADDRESSES.tokenriot, VENUE_ADDRESSES["tokenriot-base"]] as const;
 export const JAMONBREAD_ADDRESSES = [
   VENUE_ADDRESSES.jamonbread,
   ...JAMONBREAD_INSTANT_BUY_ADDRESSES,
@@ -152,30 +159,21 @@ const ADDRESS_VENUE: Array<[Set<string>, Venue]> = [
   [new Set(TOKENRIOT_ADDRESSES), "tokenriot"],
 ];
 
-/**
- * Same payment credential, other header (enterprise vs base). Wayup listings
- * in particular lock at many script+stake addresses of hash a76f0fb8….
- */
-const VENUE_ADDRESS_PREFIXES: Array<[string, Venue]> = [
-  ["addr1wxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt", "wayup"],
-  ["addr1zxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt", "wayup"],
-  ["addr1xxnk7racqx3f7kg7npc4weggmpdskheu8pm57egr9av0mt", "wayup"],
-  ["addr1w8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7e", "jpg-v3"],
-  ["addr1z8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7e", "jpg-v3"],
-  ["addr1x8rjw3pawl0kelu4mj3c8x20fsczf5pl744s9mxz9v8n7e", "jpg-v3"],
-];
-
 /** True when `address` is a known marketplace script, not a wallet lister. */
 export function isVenueScriptAddress(address: string, extra?: Partial<Record<Venue, string[]>>): boolean {
   return venueFromAddress(address, extra) != null;
 }
 
 export function venueFromAddress(address: string, extra?: Partial<Record<Venue, string[]>>): Venue | null {
+  const identity = marketAddressIdentity(address);
+  if (!identity) return null;
+  const known = MARKET_PROFILES.find(p => p.network === identity.network && p.paymentHash === identity.paymentHash);
+  if (known) {
+    if (!["ask", "offer", "swap", "market"].includes(known.role)) return null;
+    return isVenue(known.venue) ? known.venue : null;
+  }
   for (const [addrs, venue] of ADDRESS_VENUE) {
     if (addrs.has(address)) return venue;
-  }
-  for (const [prefix, venue] of VENUE_ADDRESS_PREFIXES) {
-    if (address.startsWith(prefix)) return venue;
   }
   if (extra) {
     for (const [venue, addrs] of Object.entries(extra) as Array<[Venue, string[]]>) {
@@ -184,6 +182,8 @@ export function venueFromAddress(address: string, extra?: Partial<Record<Venue, 
   }
   return null;
 }
+
+function isVenue(value: string): value is Venue { return Object.hasOwn(VENUE_LABEL, value); }
 
 export function defaultWatchAddresses(extra: string[] = []): string[] {
   return [
@@ -204,6 +204,8 @@ export type VenueAction =
   | "list"
   | "offer"
   | "collectionOffer"
+  | "acceptOffer"
+  | "cancelOffer"
   | "updatePrice"
   | "migrate";
 
@@ -216,6 +218,8 @@ function caps(overrides: Partial<VenueCapabilities> = {}): VenueCapabilities {
     list: false,
     offer: false,
     collectionOffer: false,
+    acceptOffer: false,
+    cancelOffer: false,
     updatePrice: false,
     migrate: true,
     ...overrides,
@@ -224,10 +228,10 @@ function caps(overrides: Partial<VenueCapabilities> = {}): VenueCapabilities {
 
 /**
  * Aggro Ask/Bid/registry cover list, unlist, buy, asset+collection offers, and
- * in-place price updates. Third-party adapters only expose scripts we watch:
- * JPG v2 and Jam on Bread have offer addresses (decode/settle existing bids);
- * JPG v3 / Crashr / Flipr / Tokhun / Wayup / CNFT.io / Genesis House / Token
- * Riot are ask (buy/unlist) only. New lists and new bids always go on Aggro.
+ * in-place price updates. Foreign settlement is gated by the exact deployment
+ * profile, independently from order creation. Use marketOrderCan for foreign
+ * orders; venue-wide flags deliberately cannot authorize one contract version.
+ * New listings and new bids always go on Aggro.
  * `migrate` means unlist on that venue and relist on Aggro.
  */
 export const VENUE_CAPABILITIES: Record<Venue, VenueCapabilities> = {
@@ -235,6 +239,8 @@ export const VENUE_CAPABILITIES: Record<Venue, VenueCapabilities> = {
     list: true,
     offer: true,
     collectionOffer: true,
+    acceptOffer: true,
+    cancelOffer: true,
     updatePrice: true,
     migrate: false,
   }),

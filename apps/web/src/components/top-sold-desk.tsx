@@ -14,6 +14,7 @@ import {
 import { AssetKindBadge, VenueBadge } from "@/components/venue-badge";
 import { ActivityKindBadge } from "@/components/activity-kind-badge";
 import { AssetCard, AssetCardPrice } from "@/components/asset-card";
+import { NativeAssets } from "@/components/native-assets";
 import {
   RankedDesk,
   rankClass,
@@ -37,7 +38,7 @@ export function SaleTile({ sale, rank }: { sale: Sale; rank?: number }) {
     badge={<ActivityKindBadge kind="sale" size="s" />}
     cornerBadge={rank !== undefined ? <Badge size="s" variant="accent" className="tabular">#{rank}</Badge> : undefined}
     subtitle={<><p className="truncate" title={collection}>{collection}</p><AssetKindBadge quantity={sale.asset.quantity} truncate /></>}
-    quote={<AssetCardPrice label="Sold for" amount={sale.priceLovelace} chain={sale.chain} amountTestId="sale-card-amount" />}
+    quote={sale.priceAssets?.length ? <div className="min-w-0 space-y-1"><p className="text-[11px] text-muted">Sold for</p><NativeAssets assets={sale.priceAssets} />{/^[1-9][0-9]*$/.test(sale.priceLovelace) ? <AssetCardPrice label="ADA consideration" amount={sale.priceLovelace} chain={sale.chain} /> : null}</div> : <AssetCardPrice label="Sold for" amount={sale.priceLovelace} chain={sale.chain} amountTestId="sale-card-amount" />}
     metadata={<><VenueBadge venue={sale.venue} chain={sale.chain} />
       <time data-testid="sale-sold-at" className="shrink-0 text-[11px] text-muted" dateTime={Number.isFinite(at) ? sale.soldAt : undefined} suppressHydrationWarning>{soldAgoLabel(sale.soldAt)}</time></>}
   />;
@@ -74,10 +75,10 @@ function SaleListRow({
       </span>
       <div className="col-span-2 col-start-2 flex min-w-0 items-stretch gap-1.5 sm:shrink-0">
         <div className="market-quotes sale-quote-group sale-quote-group-compact">
-          <SalePriceQuote
+          {sale.priceAssets?.length ? <div className="min-w-0"><NativeAssets assets={sale.priceAssets} />{/^[1-9][0-9]*$/.test(sale.priceLovelace) ? <SalePriceQuote priceLovelace={sale.priceLovelace} chain={sale.chain} /> : null}</div> : <SalePriceQuote
             priceLovelace={sale.priceLovelace}
             chain={sale.chain}
-          />
+          />}
           <SoldAgoQuote soldAt={sale.soldAt} />
         </div>
         {showChain ? <ChainListQuote chain={sale.chain} /> : null}
@@ -106,8 +107,8 @@ export function TopSoldDesk({
       defaultView={defaultView}
       presentation={homepage ? "sales" : undefined}
       homepage={homepage}
-      filterItem={(sale, chain) => matchesChain(sale.chain, chain)}
-      getKey={(sale) => sale.id}
+      filterItem={(sale, chain) => sale.priceScope !== "order" && matchesChain(sale.chain, chain)}
+      getKey={(sale) => sale.projectionId ?? sale.id}
       emptyMessage="No sales in this range."
       filterTestIdPrefix="top-sold"
       carouselStepLabels={{ prev: "Previous sales", next: "Next sales" }}

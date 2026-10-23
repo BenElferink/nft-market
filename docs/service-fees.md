@@ -102,6 +102,7 @@ The public API forwards these named operations to the private Go authorizer:
 | `/loyalty/holder/challenge`, `/loyalty/holder/verify` | Prove control of an active/holding payment key |
 | `/loyalty/summary` | Authenticated stable/pending counts, health, personalized schedule and benefit presentation |
 | `/loyalty/quote` | Immutable price/evidence snapshot for one intent or registry operation |
+| `/transactions/prepare` | Resolve foreign settlement and protocol minima before review/quoting; no signing authority |
 | `/transactions/validate`, `/transactions/submit` | Independently validate, authorize and dispatch marketplace transactions |
 | `/registry/validate`, `/registry/submit` | The equivalent registry flow, retaining initialization exemption |
 
@@ -114,6 +115,18 @@ network fees; actual ledger contents and settlement are independently checked.
 A quote binds atomically to one body hash. Identical validation is idempotent;
 ordinary tier advancement preserves a valid quote. Expired, revoked or ownership-
 invalid quotes require refresh and renewed review.
+
+Foreign buys and migration use the service quote after live preparation. Pure
+foreign unlist, offer cancellation and acceptance are service-free and cannot
+obtain fee authorization witnesses. All new listings and offers use Aggro. See
+the [venue protocol reference](third-party-venues.md) for profile gates, escrow
+funding and treasury minimum ADA in confirmations.
+
+Staged recovery/relisting uses two explicit intents. The foreign recovery has no
+Aggro service fee. Only after exact-output confirmation and fresh wallet
+ownership checks does the separate Aggro listing obtain its current royalty
+ceiling and a new private service quote. A rejected listing review retains the
+completed recovery; no fee quote or second signature is obtained automatically.
 
 The public API cannot write proofs, sessions, quotes, candidates, authorization
 records, program configuration or earned credits. It may only forward requests

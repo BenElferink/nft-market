@@ -1,0 +1,543 @@
+diff --git a/src/Address.ts b/src/Address.ts
+index c5a620e..53bd391 100644
+--- a/src/Address.ts
++++ b/src/Address.ts
+@@ -5,14 +5,44 @@
+ import { bech32 } from "@scure/base"
+ import { Effect as Eff, Equal, FastCheck, Hash, Inspectable, ParseResult, Schema } from "effect"
+-
++
+-import * as Bytes29 from "./Bytes29.js"
+-import * as Bytes57 from "./Bytes57.js"
+ import * as Credential from "./Credential.js"
+ import * as KeyHash from "./KeyHash.js"
+ import * as NetworkId from "./NetworkId.js"
+ import * as ScriptHash from "./ScriptHash.js"
+ import { addressFromSeed as _addressFromSeed } from "./sdk/wallet/Derivation.js"
+-
++
++/** Conway pointer components are SlotNo32, TxIx Word16 and CertIx Word16. */
++export const StakePointer = Schema.Struct({
++  slot: Schema.Int.pipe(Schema.between(0, 0xffffffff)),
++  txIndex: Schema.Int.pipe(Schema.between(0, 0xffff)),
++  certIndex: Schema.Int.pipe(Schema.between(0, 0xffff))
++})
++export type StakePointer = typeof StakePointer.Type
++
++// Preserve accepted in-range nonminimal pointer groups when a real address is
++// decoded. Never use a base/enterprise surrogate for a pointer recipient.
++const pointerWire = new WeakMap<Address, Uint8Array>()
++function readPointer(bytes: Uint8Array): StakePointer | undefined {
++  let offset = 29
++  const read = (groups: number, maximum: number): number | undefined => {
++    let value = 0
++    for (let index = 0; index < groups && offset < bytes.length; index++) {
++      const byte = bytes[offset++]!
++      value = value * 128 + (byte & 127)
++      if (!(byte & 128)) return value <= maximum ? value : undefined
++    }
++    return undefined
++  }
++  const slot = read(5, 0xffffffff), txIndex = read(3, 0xffff), certIndex = read(3, 0xffff)
++  return slot === undefined || txIndex === undefined || certIndex === undefined || offset !== bytes.length
++    ? undefined : { slot, txIndex, certIndex }
++}
++function pointerGroups(value: number): number[] {
++  const bytes = [value % 128]
++  for (let remaining = Math.floor(value / 128); remaining > 0; remaining = Math.floor(remaining / 128)) bytes.unshift(128 | remaining % 128)
++  return bytes
++}
++
+ /**
+  * @since 2.0.0
+  * @category Schema
+@@ -20,13 +50,15 @@ import { addressFromSeed as _addressFromSeed } from "./sdk/wallet/Derivation.js"
+ export class Address extends Schema.Class<Address>("AddressStructure")({
+   networkId: NetworkId.NetworkId,
+   paymentCredential: Credential.Credential,
+-  stakingCredential: Schema.optional(Credential.Credential)
++  stakingCredential: Schema.optional(Credential.Credential),
++  pointer: Schema.optional(StakePointer)
+ }) {
+   toJSON() {
+     return {
+       networkId: this.networkId,
+       paymentCredential: this.paymentCredential.toJSON(),
+-      stakingCredential: this.stakingCredential?.toJSON()
++      stakingCredential: this.stakingCredential?.toJSON(),
++      pointer: this.pointer
+     }
+   }
+-
++
+@@ -46,7 +78,8 @@ export class Address extends Schema.Class<Address>("AddressStructure")({
+       ((this.stakingCredential === undefined && that.stakingCredential === undefined) ||
+         (this.stakingCredential !== undefined &&
+           that.stakingCredential !== undefined &&
+-          Equal.equals(this.stakingCredential, that.stakingCredential)))
++          Equal.equals(this.stakingCredential, that.stakingCredential))) &&
++      ((this.pointer === undefined && that.pointer === undefined) || (this.pointer !== undefined && that.pointer !== undefined && this.pointer.slot === that.pointer.slot && this.pointer.txIndex === that.pointer.txIndex && this.pointer.certIndex === that.pointer.certIndex))
+     )
+   }
+-
++
+@@ -54,7 +87,7 @@ export class Address extends Schema.Class<Address>("AddressStructure")({
+     return Hash.cached(
+       this,
+       Hash.combine(Hash.combine(Hash.number(this.networkId))(Hash.hash(this.paymentCredential)))(
+-        Hash.hash(this.stakingCredential)
++        this.pointer ? Hash.combine(Hash.number(this.pointer.slot))(Hash.combine(Hash.number(this.pointer.txIndex))(Hash.number(this.pointer.certIndex))) : Hash.hash(this.stakingCredential)
+       )
+     )
+   }
+@@ -62,18 +95,31 @@ export class Address extends Schema.Class<Address>("AddressStructure")({
+-
++
+ /**
+  * Transform from bytes to AddressStructure
+- * Handles both BaseAddress (57 bytes) and EnterpriseAddress (29 bytes)
++ * Handles base, enterprise and in-range Shelley pointer payment addresses
+  *
+  * @since 2.0.0
+  * @category Transformations
+  */
+ export const FromBytes = Schema.transformOrFail(
+-  Schema.Union(Schema.typeSchema(Bytes57.BytesFromHex), Schema.typeSchema(Bytes29.BytesFromHex)),
++  Schema.Uint8ArrayFromSelf,
+   Schema.typeSchema(Address),
+   {
+     strict: true,
+     encode: (_, __, ___, toA) =>
+       Eff.gen(function* () {
++        const original = pointerWire.get(toA)
++        if (original && !toA.pointer) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address changed"))
++        if (toA.pointer) {
++          if (toA.networkId > 15 || toA.stakingCredential || !Schema.is(StakePointer)(toA.pointer)) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Invalid or ambiguous stake pointer"))
++          if (original) {
++            const decoded = readPointer(original)
++            if (!decoded || decoded.slot !== toA.pointer.slot || decoded.txIndex !== toA.pointer.txIndex || decoded.certIndex !== toA.pointer.certIndex) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address changed"))
++            const expectedHeader = (toA.paymentCredential._tag === "KeyHash" ? 0x40 : 0x50) | toA.networkId
++            if (original[0] !== expectedHeader || !original.subarray(1, 29).every((byte, index) => byte === toA.paymentCredential.hash[index])) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address credentials changed"))
++            return original.slice()
++          }
++          return new Uint8Array([(toA.paymentCredential._tag === "KeyHash" ? 0x40 : 0x50) | toA.networkId, ...toA.paymentCredential.hash, ...pointerGroups(toA.pointer.slot), ...pointerGroups(toA.pointer.txIndex), ...pointerGroups(toA.pointer.certIndex)])
++        }
+         if (toA.stakingCredential) {
+           // BaseAddress encoding (57 bytes)
+           const paymentBit = toA.paymentCredential._tag === "KeyHash" ? 0 : 1
+@@ -103,6 +149,14 @@ export const FromBytes = Schema.transformOrFail(
+         const networkId = header & 0b00001111
+         const addressTypeBits = (header >> 4) & 0b1111
+-
++
++        if (addressTypeBits === 4 || addressTypeBits === 5) {
++          const pointer = readPointer(fromA)
++          if (!pointer) return yield* ParseResult.fail(new ParseResult.Type(ast, fromA, "Invalid or out-of-range pointer address"))
++          const paymentCredential = addressTypeBits === 4 ? KeyHash.fromBytes(fromA.slice(1, 29)) : ScriptHash.fromBytes(fromA.slice(1, 29))
++          const address = Address.make({ networkId, paymentCredential, pointer })
++          pointerWire.set(address, fromA.slice())
++          return address
++        }
+         if (fromA.length === 57) {
+           // BaseAddress (with staking credential): CIP-19 header types 0-3
+           if (addressTypeBits > 0b0011) {
+@@ -228,7 +282,7 @@ export const isScript = (address: Address): boolean => address.paymentCredential
+  * @since 2.0.0
+  * @category Utils
+  */
+-export const isEnterprise = (address: Address): boolean => address.stakingCredential === undefined
++export const isEnterprise = (address: Address): boolean => address.stakingCredential === undefined && address.pointer === undefined
+-
++
+ /**
+  * Get network ID from AddressStructure
+@@ -306,7 +360,7 @@ export const arbitrary = FastCheck.record({
+  * @category Model
+  */
+ export interface AddressDetails {
+-  readonly type: "Base" | "Enterprise"
++  readonly type: "Base" | "Enterprise" | "Pointer"
+   readonly networkId: NetworkId.NetworkId
+   readonly address: {
+     readonly bech32: string
+@@ -314,6 +368,7 @@ export interface AddressDetails {
+   }
+   readonly paymentCredential: Credential.Credential
+   readonly stakingCredential?: Credential.Credential
++  readonly pointer?: StakePointer
+ }
+-
++
+ /**
+@@ -344,14 +399,15 @@ export const getAddressDetails = (address: string): AddressDetails | undefined =
+     // Try bech32 first
+     const parsed = fromBech32(address)
+     return {
+-      type: parsed.stakingCredential ? "Base" : "Enterprise",
++      type: parsed.pointer ? "Pointer" : parsed.stakingCredential ? "Base" : "Enterprise",
+       networkId: parsed.networkId,
+       address: {
+         bech32: address,
+         hex: toHex(parsed)
+       },
+       paymentCredential: parsed.paymentCredential,
+-      stakingCredential: parsed.stakingCredential
++      stakingCredential: parsed.stakingCredential,
++      pointer: parsed.pointer
+     }
+     // eslint-disable-next-line @typescript-eslint/no-unused-vars
+   } catch (_bech32Error) {
+@@ -359,14 +415,15 @@ export const getAddressDetails = (address: string): AddressDetails | undefined =
+       // Try hex
+       const parsed = fromHex(address)
+       return {
+-        type: parsed.stakingCredential ? "Base" : "Enterprise",
++        type: parsed.pointer ? "Pointer" : parsed.stakingCredential ? "Base" : "Enterprise",
+         networkId: parsed.networkId,
+         address: {
+           bech32: toBech32(parsed),
+           hex: address
+         },
+         paymentCredential: parsed.paymentCredential,
+-        stakingCredential: parsed.stakingCredential
++        stakingCredential: parsed.stakingCredential,
++      pointer: parsed.pointer
+       }
+       // eslint-disable-next-line @typescript-eslint/no-unused-vars
+     } catch (_hexError) {
+diff --git a/dist/Address.js b/dist/Address.js
+index 922efee..96e2eb4 100644
+--- a/dist/Address.js
++++ b/dist/Address.js
+@@ -3,27 +3,61 @@
+  */
+ import { bech32 } from "@scure/base";
+ import { Effect as Eff, Equal, FastCheck, Hash, Inspectable, ParseResult, Schema } from "effect";
+-import * as Bytes29 from "./Bytes29.js";
+-import * as Bytes57 from "./Bytes57.js";
+ import * as Credential from "./Credential.js";
+ import * as KeyHash from "./KeyHash.js";
+ import * as NetworkId from "./NetworkId.js";
+ import * as ScriptHash from "./ScriptHash.js";
+ import { addressFromSeed as _addressFromSeed } from "./sdk/wallet/Derivation.js";
++/** Conway pointer components are SlotNo32, TxIx Word16 and CertIx Word16. */
++export const StakePointer = Schema.Struct({
++  slot: Schema.Int.pipe(Schema.between(0, 0xffffffff)),
++  txIndex: Schema.Int.pipe(Schema.between(0, 0xffff)),
++  certIndex: Schema.Int.pipe(Schema.between(0, 0xffff))
++});
++// Preserve accepted in-range nonminimal pointer groups when a real address is
++// decoded. Never use a base/enterprise surrogate for a pointer recipient.
++const pointerWire = new WeakMap();
++function readPointer(bytes) {
++  let offset = 29;
++  const read = (groups, maximum) => {
++    let value = 0;
++    for (let index = 0; index < groups && offset < bytes.length; index++) {
++      const byte = bytes[offset++];
++      value = value * 128 + (byte & 127);
++      if (!(byte & 128)) return value <= maximum ? value : undefined;
++    }
++    return undefined;
++  };
++  const slot = read(5, 0xffffffff),
++    txIndex = read(3, 0xffff),
++    certIndex = read(3, 0xffff);
++  return slot === undefined || txIndex === undefined || certIndex === undefined || offset !== bytes.length ? undefined : {
++    slot,
++    txIndex,
++    certIndex
++  };
++}
++function pointerGroups(value) {
++  const bytes = [value % 128];
++  for (let remaining = Math.floor(value / 128); remaining > 0; remaining = Math.floor(remaining / 128)) bytes.unshift(128 | remaining % 128);
++  return bytes;
++}
+ /**
+  * @since 2.0.0
+  * @category Schema
+  */
+-export class Address extends /*#__PURE__*/Schema.Class("AddressStructure")({
++export class Address extends Schema.Class("AddressStructure")({
+   networkId: NetworkId.NetworkId,
+   paymentCredential: Credential.Credential,
+-  stakingCredential: /*#__PURE__*/Schema.optional(Credential.Credential)
++  stakingCredential: Schema.optional(Credential.Credential),
++  pointer: Schema.optional(StakePointer)
+ }) {
+   toJSON() {
+     return {
+       networkId: this.networkId,
+       paymentCredential: this.paymentCredential.toJSON(),
+-      stakingCredential: this.stakingCredential?.toJSON()
++      stakingCredential: this.stakingCredential?.toJSON(),
++      pointer: this.pointer
+     };
+   }
+   toString() {
+@@ -33,22 +67,35 @@ export class Address extends /*#__PURE__*/Schema.Class("AddressStructure")({
+     return this.toJSON();
+   }
+   [Equal.symbol](that) {
+-    return that instanceof Address && this.networkId === that.networkId && Equal.equals(this.paymentCredential, that.paymentCredential) && (this.stakingCredential === undefined && that.stakingCredential === undefined || this.stakingCredential !== undefined && that.stakingCredential !== undefined && Equal.equals(this.stakingCredential, that.stakingCredential));
++    return that instanceof Address && this.networkId === that.networkId && Equal.equals(this.paymentCredential, that.paymentCredential) && (this.stakingCredential === undefined && that.stakingCredential === undefined || this.stakingCredential !== undefined && that.stakingCredential !== undefined && Equal.equals(this.stakingCredential, that.stakingCredential)) && (this.pointer === undefined && that.pointer === undefined || this.pointer !== undefined && that.pointer !== undefined && this.pointer.slot === that.pointer.slot && this.pointer.txIndex === that.pointer.txIndex && this.pointer.certIndex === that.pointer.certIndex);
+   }
+   [Hash.symbol]() {
+-    return Hash.cached(this, Hash.combine(Hash.combine(Hash.number(this.networkId))(Hash.hash(this.paymentCredential)))(Hash.hash(this.stakingCredential)));
++    return Hash.cached(this, Hash.combine(Hash.combine(Hash.number(this.networkId))(Hash.hash(this.paymentCredential)))(this.pointer ? Hash.combine(Hash.number(this.pointer.slot))(Hash.combine(Hash.number(this.pointer.txIndex))(Hash.number(this.pointer.certIndex))) : Hash.hash(this.stakingCredential)));
+   }
+ }
+ /**
+  * Transform from bytes to AddressStructure
+- * Handles both BaseAddress (57 bytes) and EnterpriseAddress (29 bytes)
++ * Handles base, enterprise and in-range Shelley pointer payment addresses
+  *
+  * @since 2.0.0
+  * @category Transformations
+  */
+-export const FromBytes = /*#__PURE__*/Schema.transformOrFail(Schema.Union(Schema.typeSchema(Bytes57.BytesFromHex), Schema.typeSchema(Bytes29.BytesFromHex)), Schema.typeSchema(Address), {
++export const FromBytes = Schema.transformOrFail(Schema.Uint8ArrayFromSelf, Schema.typeSchema(Address), {
+   strict: true,
+   encode: (_, __, ___, toA) => Eff.gen(function* () {
++    const original = pointerWire.get(toA);
++    if (original && !toA.pointer) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address changed"));
++    if (toA.pointer) {
++      if (toA.networkId > 15 || toA.stakingCredential || !Schema.is(StakePointer)(toA.pointer)) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Invalid or ambiguous stake pointer"));
++      if (original) {
++        const decoded = readPointer(original);
++        if (!decoded || decoded.slot !== toA.pointer.slot || decoded.txIndex !== toA.pointer.txIndex || decoded.certIndex !== toA.pointer.certIndex) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address changed"));
++        const expectedHeader = (toA.paymentCredential._tag === "KeyHash" ? 0x40 : 0x50) | toA.networkId;
++        if (original[0] !== expectedHeader || !original.subarray(1, 29).every((byte, index) => byte === toA.paymentCredential.hash[index])) return yield* ParseResult.fail(new ParseResult.Type(StakePointer.ast, toA, "Decoded pointer address credentials changed"));
++        return original.slice();
++      }
++      return new Uint8Array([(toA.paymentCredential._tag === "KeyHash" ? 0x40 : 0x50) | toA.networkId, ...toA.paymentCredential.hash, ...pointerGroups(toA.pointer.slot), ...pointerGroups(toA.pointer.txIndex), ...pointerGroups(toA.pointer.certIndex)]);
++    }
+     if (toA.stakingCredential) {
+       // BaseAddress encoding (57 bytes)
+       const paymentBit = toA.paymentCredential._tag === "KeyHash" ? 0 : 1;
+@@ -76,6 +123,18 @@ export const FromBytes = /*#__PURE__*/Schema.transformOrFail(Schema.Union(Schema
+     const header = fromA[0];
+     const networkId = header & 0b00001111;
+     const addressTypeBits = header >> 4 & 0b1111;
++    if (addressTypeBits === 4 || addressTypeBits === 5) {
++      const pointer = readPointer(fromA);
++      if (!pointer) return yield* ParseResult.fail(new ParseResult.Type(ast, fromA, "Invalid or out-of-range pointer address"));
++      const paymentCredential = addressTypeBits === 4 ? KeyHash.fromBytes(fromA.slice(1, 29)) : ScriptHash.fromBytes(fromA.slice(1, 29));
++      const address = Address.make({
++        networkId,
++        paymentCredential,
++        pointer
++      });
++      pointerWire.set(address, fromA.slice());
++      return address;
++    }
+     if (fromA.length === 57) {
+       // BaseAddress (with staking credential): CIP-19 header types 0-3
+       if (addressTypeBits > 0b0011) {
+@@ -127,7 +186,7 @@ export const FromBytes = /*#__PURE__*/Schema.transformOrFail(Schema.Union(Schema
+  * @since 2.0.0
+  * @category Transformations
+  */
+-export const FromHex = /*#__PURE__*/Schema.compose(Schema.Uint8ArrayFromHex, FromBytes).annotations({
++export const FromHex = Schema.compose(Schema.Uint8ArrayFromHex, FromBytes).annotations({
+   identifier: "AddressStructure.FromHex"
+ });
+ /**
+@@ -136,7 +195,7 @@ export const FromHex = /*#__PURE__*/Schema.compose(Schema.Uint8ArrayFromHex, Fro
+  * @since 2.0.0
+  * @category Transformations
+  */
+-export const FromBech32 = /*#__PURE__*/Schema.transformOrFail(Schema.String, Schema.typeSchema(Address), {
++export const FromBech32 = Schema.transformOrFail(Schema.String, Schema.typeSchema(Address), {
+   strict: true,
+   encode: (_, __, ___, toA) => Eff.gen(function* () {
+     const prefix = toA.networkId === 0 ? "addr_test" : "addr";
+@@ -193,7 +252,7 @@ export const isScript = address => address.paymentCredential?._tag === "ScriptHa
+  * @since 2.0.0
+  * @category Utils
+  */
+-export const isEnterprise = address => address.stakingCredential === undefined;
++export const isEnterprise = address => address.stakingCredential === undefined && address.pointer === undefined;
+ /**
+  * Get network ID from AddressStructure
+  *
+@@ -207,12 +266,12 @@ export const getNetworkId = address => address.networkId;
+  * @since 2.0.0
+  * @category Functions
+  */
+-export const fromBech32 = /*#__PURE__*/Schema.decodeSync(FromBech32);
+-export const toBech32 = /*#__PURE__*/Schema.encodeSync(FromBech32);
+-export const fromHex = /*#__PURE__*/Schema.decodeSync(FromHex);
+-export const toHex = /*#__PURE__*/Schema.encodeSync(FromHex);
+-export const fromBytes = /*#__PURE__*/Schema.decodeSync(FromBytes);
+-export const toBytes = /*#__PURE__*/Schema.encodeSync(FromBytes);
++export const fromBech32 = Schema.decodeSync(FromBech32);
++export const toBech32 = Schema.encodeSync(FromBech32);
++export const fromHex = Schema.decodeSync(FromHex);
++export const toHex = Schema.encodeSync(FromHex);
++export const fromBytes = Schema.decodeSync(FromBytes);
++export const toBytes = Schema.encodeSync(FromBytes);
+ /**
+  * Derive an address from a BIP-39 seed phrase.
+  *
+@@ -240,7 +299,7 @@ export const fromSeed = (seed, options = {}) => _addressFromSeed(seed, options).
+  * @since 2.0.0
+  * @category Arbitrary
+  */
+-export const arbitrary = /*#__PURE__*/FastCheck.record({
++export const arbitrary = FastCheck.record({
+   networkId: NetworkId.arbitrary,
+   paymentCredential: Credential.arbitrary,
+   stakingCredential: FastCheck.option(Credential.arbitrary)
+@@ -276,14 +335,15 @@ export const getAddressDetails = address => {
+     // Try bech32 first
+     const parsed = fromBech32(address);
+     return {
+-      type: parsed.stakingCredential ? "Base" : "Enterprise",
++      type: parsed.pointer ? "Pointer" : parsed.stakingCredential ? "Base" : "Enterprise",
+       networkId: parsed.networkId,
+       address: {
+         bech32: address,
+         hex: toHex(parsed)
+       },
+       paymentCredential: parsed.paymentCredential,
+-      stakingCredential: parsed.stakingCredential
++      stakingCredential: parsed.stakingCredential,
++      pointer: parsed.pointer
+     };
+     // eslint-disable-next-line @typescript-eslint/no-unused-vars
+   } catch (_bech32Error) {
+@@ -291,14 +351,15 @@ export const getAddressDetails = address => {
+       // Try hex
+       const parsed = fromHex(address);
+       return {
+-        type: parsed.stakingCredential ? "Base" : "Enterprise",
++        type: parsed.pointer ? "Pointer" : parsed.stakingCredential ? "Base" : "Enterprise",
+         networkId: parsed.networkId,
+         address: {
+           bech32: toBech32(parsed),
+           hex: address
+         },
+         paymentCredential: parsed.paymentCredential,
+-        stakingCredential: parsed.stakingCredential
++        stakingCredential: parsed.stakingCredential,
++        pointer: parsed.pointer
+       };
+       // eslint-disable-next-line @typescript-eslint/no-unused-vars
+     } catch (_hexError) {
+@@ -328,4 +389,3 @@ export const getStakingCredential = address => {
+   const details = getAddressDetails(address);
+   return details?.stakingCredential;
+ };
+-//# sourceMappingURL=Address.js.map
+\ No newline at end of file
+diff --git a/dist/Address.d.ts b/dist/Address.d.ts
+index 90c6837..8c89177 100644
+--- a/dist/Address.d.ts
++++ b/dist/Address.d.ts
+@@ -6,20 +6,43 @@ import * as Credential from "./Credential.js";
+ import * as KeyHash from "./KeyHash.js";
+ import * as NetworkId from "./NetworkId.js";
+ import * as ScriptHash from "./ScriptHash.js";
++/** Conway pointer components are SlotNo32, TxIx Word16 and CertIx Word16. */
++export declare const StakePointer: Schema.Struct<{
++    slot: Schema.filter<typeof Schema.Int>;
++    txIndex: Schema.filter<typeof Schema.Int>;
++    certIndex: Schema.filter<typeof Schema.Int>;
++}>;
++export type StakePointer = typeof StakePointer.Type;
+ declare const Address_base: Schema.Class<Address, {
+     networkId: Schema.refine<number, typeof Schema.NonNegative>;
+     paymentCredential: Schema.Union<[typeof KeyHash.KeyHash, typeof ScriptHash.ScriptHash]>;
+     stakingCredential: Schema.optional<Schema.Union<[typeof KeyHash.KeyHash, typeof ScriptHash.ScriptHash]>>;
++    pointer: Schema.optional<Schema.Struct<{
++        slot: Schema.filter<typeof Schema.Int>;
++        txIndex: Schema.filter<typeof Schema.Int>;
++        certIndex: Schema.filter<typeof Schema.Int>;
++    }>>;
+ }, Schema.Struct.Encoded<{
+     networkId: Schema.refine<number, typeof Schema.NonNegative>;
+     paymentCredential: Schema.Union<[typeof KeyHash.KeyHash, typeof ScriptHash.ScriptHash]>;
+     stakingCredential: Schema.optional<Schema.Union<[typeof KeyHash.KeyHash, typeof ScriptHash.ScriptHash]>>;
++    pointer: Schema.optional<Schema.Struct<{
++        slot: Schema.filter<typeof Schema.Int>;
++        txIndex: Schema.filter<typeof Schema.Int>;
++        certIndex: Schema.filter<typeof Schema.Int>;
++    }>>;
+ }>, never, {
+     readonly networkId: number;
+ } & {
+     readonly paymentCredential: KeyHash.KeyHash | ScriptHash.ScriptHash;
+ } & {
+-    readonly stakingCredential?: KeyHash.KeyHash | ScriptHash.ScriptHash | undefined;
++    readonly pointer?: {
++        readonly slot: number;
++        readonly txIndex: number;
++        readonly certIndex: number;
++    };
++} & {
++    readonly stakingCredential?: KeyHash.KeyHash | ScriptHash.ScriptHash;
+ }, {}, {}>;
+ /**
+  * @since 2.0.0
+@@ -41,7 +64,12 @@ export declare class Address extends Address_base {
+         } | {
+             _tag: "ScriptHash";
+             hash: string;
+-        } | undefined;
++        };
++        pointer: {
++            readonly slot: number;
++            readonly txIndex: number;
++            readonly certIndex: number;
++        };
+     };
+     toString(): string;
+     [Inspectable.NodeInspectSymbol](): unknown;
+@@ -50,19 +78,19 @@ export declare class Address extends Address_base {
+ }
+ /**
+  * Transform from bytes to AddressStructure
+- * Handles both BaseAddress (57 bytes) and EnterpriseAddress (29 bytes)
++ * Handles base, enterprise and in-range Shelley pointer payment addresses
+  *
+  * @since 2.0.0
+  * @category Transformations
+  */
+-export declare const FromBytes: Schema.transformOrFail<Schema.Union<[Schema.SchemaClass<Uint8Array<ArrayBufferLike>, Uint8Array<ArrayBufferLike>, never>, Schema.SchemaClass<Uint8Array<ArrayBufferLike>, Uint8Array<ArrayBufferLike>, never>]>, Schema.SchemaClass<Address, Address, never>, never>;
++export declare const FromBytes: Schema.transformOrFail<typeof Schema.Uint8ArrayFromSelf, Schema.SchemaClass<Address, Address, never>, never>;
+ /**
+  * Transform from hex string to AddressStructure
+  *
+  * @since 2.0.0
+  * @category Transformations
+  */
+-export declare const FromHex: Schema.transform<Schema.Schema<Uint8Array<ArrayBufferLike>, string, never>, Schema.transformOrFail<Schema.Union<[Schema.SchemaClass<Uint8Array<ArrayBufferLike>, Uint8Array<ArrayBufferLike>, never>, Schema.SchemaClass<Uint8Array<ArrayBufferLike>, Uint8Array<ArrayBufferLike>, never>]>, Schema.SchemaClass<Address, Address, never>, never>>;
++export declare const FromHex: Schema.transform<Schema.Schema<Uint8Array<ArrayBufferLike>, string, never>, Schema.transformOrFail<typeof Schema.Uint8ArrayFromSelf, Schema.SchemaClass<Address, Address, never>, never>>;
+ /**
+  * Transform from Bech32 string to AddressStructure
+  *
+@@ -150,7 +178,7 @@ export declare const arbitrary: FastCheck.Arbitrary<Address>;
+  * @category Model
+  */
+ export interface AddressDetails {
+-    readonly type: "Base" | "Enterprise";
++    readonly type: "Base" | "Enterprise" | "Pointer";
+     readonly networkId: NetworkId.NetworkId;
+     readonly address: {
+         readonly bech32: string;
+@@ -158,6 +186,7 @@ export interface AddressDetails {
+     };
+     readonly paymentCredential: Credential.Credential;
+     readonly stakingCredential?: Credential.Credential;
++    readonly pointer?: StakePointer;
+ }
+ /**
+  * Parse address from bech32 or hex string and extract all details
+@@ -200,4 +229,3 @@ export declare const getPaymentCredential: (address: string) => Credential.Crede
+  */
+ export declare const getStakingCredential: (address: string) => Credential.Credential | undefined;
+ export {};
+-//# sourceMappingURL=Address.d.ts.map
+\ No newline at end of file
