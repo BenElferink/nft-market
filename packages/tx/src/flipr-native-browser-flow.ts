@@ -1,4 +1,5 @@
 import { fliprNativeSourceManifest } from "./flipr-native-value.ts";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { marketOrderManifestKey } from "./market-order-manifest.ts";
 import { Address, Assets, Data, DatumHash, KeyHash, ScriptHash, Time, Transaction, TransactionBody, TransactionHash, TransactionInput, TxOut, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type Payout, type TxBuildSpec, type TxIntent } from "@aggro/types";
@@ -106,7 +107,7 @@ export async function buildFliprNativeOperation(input: { client: ChainClient; ne
   const script = await resolveVenueScript(client, utxo, new Map(), input.network);
   if (script._tag !== "PlutusV1" || ScriptHash.toHex(ScriptHash.fromScript(script)) !== FLIPR_HASHES["flipr-v2"]) throw new Error("Flipr native buy requires its exact deployed V1 program.");
   if (!client.getCurrentTime) throw new Error("Flipr native buy requires the authoritative chain clock.");
-  const now = await client.getCurrentTime(), expiry = BigInt(Date.parse(wallet.feeQuote!.expiresAt)), from = now / 1000n * 1000n, until = (expiry < now + 300_000n ? expiry : now + 300_000n) / 1000n * 1000n;
+  const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, input.network), from = now / 1000n * 1000n, until = expiry / 1000n * 1000n;
   if (until <= now) throw new Error("Flipr native quote expired before construction.");
   const outputs: PlannedOutput[] = [...settlement.outputs, settlement.nftOutput!], serviceAddress = release.serviceAddress, serviceLovelace = wallet.expectedServiceLovelace;
   if (outputs.some(output => output.address === serviceAddress) || [wallet.changeAddress, ...(wallet.addresses ?? [])].includes(serviceAddress)) throw new Error("Flipr native service address aliases a payout or wallet address.");

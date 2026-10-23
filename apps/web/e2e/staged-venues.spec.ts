@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { TxIntent } from "@aggro/types";
+import { VENUE_ADDRESSES, type Listing, type TxIntent } from "@aggro/types";
 import { cardanoHexToBech32 } from "../../../packages/tx/src/address";
 
 test.skip(process.env.NFT_MARKET_PRIVATE_STAGED_BROWSER_QA !== "true", "Requires the disposable staged-venues QA app; production wallets are never used.");
@@ -91,12 +91,12 @@ async function focusWithin(page: Page, drawer: Locator) {
   expect(await drawer.evaluate(node => node.contains(document.activeElement))).toBe(true);
 }
 
-for (const width of [320, 768, 1440]) {
+for (const width of [320, 639, 640, 1023, 1024, 1440]) {
   test(`separate recovery, durable retry and current Aggro review retain user intent at ${width}px`, async ({ page }, info) => {
     const state = await prepare(page, width); await open(page);
     const trigger = page.getByTestId("qa-eligible").getByRole("button", { name: "Migrate in two steps", exact: true });
     await expect(trigger).toBeEnabled();
-    await expect(page.getByTestId("qa-unverified").getByTestId("staged-migration-control")).toHaveCount(0);
+    await expect(page.getByTestId("qa-disabled").getByTestId("staged-migration-control")).toHaveCount(0);
     await trigger.focus(); await page.keyboard.press("Enter");
     const progress = page.getByTestId("staged-migration-drawer");
     await expect(progress).toBeVisible(); await focusWithin(page, progress);
@@ -179,10 +179,36 @@ for (const width of [320, 768, 1440]) {
     expect(state.retries).toHaveLength(1); await fits(page, state);
   });
 
-  test(`unverified, guest, shared-stake and wrong-network recovery stay disabled at ${width}px`, async ({ page }) => {
+  test(`native source requires an explicit positive Aggro ADA price after reload at ${width}px`, async ({ page }) => {
+    const state = await prepare(page, width);
+    const source: Listing = { id: "native-price-browser-source", venue: "flipr", chain: "cardano", marketProfile: "flipr-v2", marketAddress: VENUE_ADDRESSES["flipr-v2"], marketOwnerKey: "11".repeat(28), seller: owner, utxo: { txHash: "cc".repeat(32), index: 0 }, asset: { unit, policyId: unit.slice(0, 56), assetName: unit.slice(56), quantity: "1" }, name: "Native-priced source recovery", image: "", priceLovelace: "0", nativePrice: { policyId: "bb".repeat(28), assetName: "", quantity: "3", anyToken: false } };
+    await page.addInitScript(({ source, key }) => {
+      if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, JSON.stringify({ version: 1, id: "native-price-browser-qa", revision: 0, network: "mainnet", source, priceLovelace: "", recovered: false, complete: false }));
+    }, { source, key: storageKey });
+    await open(page);
+    await page.getByTestId("qa-eligible").getByRole("button", { name: "Resume Aggro migration", exact: true }).click();
+    let progress = page.getByTestId("staged-migration-drawer");
+    await expect(progress.getByLabel("New Aggro price (ADA)")).toHaveValue("");
+    await expect(progress.getByRole("button", { name: "Review recovery", exact: true })).toBeDisabled();
+    await page.reload();
+    await page.getByTestId("qa-eligible").getByRole("button", { name: "Resume Aggro migration", exact: true }).click();
+    progress = page.getByTestId("staged-migration-drawer");
+    const price = progress.getByLabel("New Aggro price (ADA)"), review = progress.getByRole("button", { name: "Review recovery", exact: true });
+    await expect(price).toHaveValue("");
+    await price.fill("0"); await expect(review).toBeDisabled();
+    await price.fill("19.500001"); await expect(review).toBeEnabled();
+    await fits(page, state, progress); await review.click();
+    await expect(page.getByTestId("tx-confirm")).toBeEnabled();
+    await fits(page, state, page.getByTestId("tx-confirm-drawer"));
+    expect((await record(page)).priceLovelace).toBe("19500001");
+    expect(state.prepares.at(-1)?.intent.build).toMatchObject({ action: "unlist", listings: [{ marketProfile: "flipr-v2", priceLovelace: "0", nativePrice: source.nativePrice }] });
+    expect(await events(page)).toEqual([]); expect(state.quotes).toEqual([]); expect(state.retries).toEqual([]);
+  });
+
+  test(`disabled venue, guest, shared-stake and wrong-network recovery stay disabled at ${width}px`, async ({ page }) => {
     const state = await prepare(page, width); await open(page);
     await expect(page.getByTestId("qa-eligible").getByRole("button", { name: "Migrate in two steps", exact: true })).toBeEnabled();
-    await expect(page.getByTestId("qa-unverified").getByTestId("staged-migration-control")).toHaveCount(0);
+    await expect(page.getByTestId("qa-disabled").getByTestId("staged-migration-control")).toHaveCount(0);
     for (const wallet of [
       { address: null, networkId: 1 },
       { address: cardanoHexToBech32("01" + "22".repeat(28) + "77".repeat(28)), networkId: 1 },

@@ -12,6 +12,7 @@ import { assertTokenRiotInputComposition, authenticateTokenRiotOrder, planTokenR
 import { planTokenRiotCancelTimeLock } from "./tokenriot-lock.ts";
 import { planTokenRiotTokenBuy } from "./tokenriot-token-buy.ts";
 import { planTokenRiotCancelValueOffer, planTokenRiotValueOffer } from "./tokenriot-value-offer.ts";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 export function isTokenRiotBuild(spec: TxBuildSpec): boolean {
     if (spec.action === "buy" || spec.action === "unlist")
         return spec.listings.some(l => l.venue === "tokenriot");
@@ -50,8 +51,8 @@ export async function buildTokenRiotOperation(opts: {
         throw new Error("Unsupported Token Riot operation.");
     if (!client.getCurrentTime)
         throw new Error("Token Riot requires the authoritative mainnet chain clock.");
-    const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300000n;
-    const validity = { from: now / 1000n * 1000n, until: (expiry < now + 300000n ? expiry : now + 300000n) / 1000n * 1000n };
+    const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, network);
+    const validity = { from: now / 1000n * 1000n, until: expiry / 1000n * 1000n };
     if (validity.until <= now)
         throw new Error("Token Riot validity has expired.");
     wallet.operationValidity = validity;

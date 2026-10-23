@@ -2,11 +2,13 @@ import type { PropsWithChildren } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicUTxO } from "@aggro/api";
+import { cardanoHexToBech32 } from "@aggro/tx/address";
 import { VENUE_ADDRESSES, type Listing, type TxIntent } from "@aggro/types";
 import { addressFromPaymentStake } from "@aggro/tx/scripts";
 import { listIntent, unlistIntent } from "@aggro/tx";
 import { deriveStagedRecoveryProof } from "@aggro/tx/staged-recovery";
 import deployments from "../../../../packages/tx/test-fixtures/legacy-deployments.json";
+import { stagedC8UI } from "../../../../packages/tx/test-fixtures/staged-c8-ui";
 import { mockBaseLoyalty } from "@/test/loyalty-fixtures";
 import { clearHolderBenefits } from "@/lib/holder-benefits";
 import { publicAPI } from "@/lib/public-api";
@@ -67,6 +69,122 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); clearHolderBenefits(); sessionStorage.clear(); });
 
 describe("two separate wallet confirmations", () => {
+  it("captures the exact locked recovery receipt before signing and restores it without a current config lookup", async () => {
+    const f = stagedC8UI();
+    vi.mocked(publicAPI.prepareTransaction).mockResolvedValue(f.intent);
+    vi.mocked(publicAPI.utxos).mockResolvedValue([f.nodeOutput]);
+    const submit = vi.fn(async (intent: TxIntent, observer?: SubmissionObserver): Promise<SubmitIntentResult> => {
+      const observed = { intent, ...f.recovery };
+      await observer?.beforeSign?.(observed);
+      walletSigns(intent);
+      rememberPending({ kind: "market", wallet: f.address, hash: f.recovery.hash, request: { intent, ...f.recovery, bodyHash: f.recovery.hash, witnesses: "00" } });
+      await observer?.onSigned?.(observed);
+      return { status: "pending", hash: f.recovery.hash, message: "Locked recovery pending" };
+    });
+    const first = render(view(submit, vi.fn(async () => [f.ownedCbor]), f.address, 1, f.listing));
+    await reviewRecovery();
+    expect(walletSigns).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("tx-confirm"));
+    await screen.findByText("Locked recovery pending");
+    expect(readStagedMigration(unit, "mainnet")?.recovery).toEqual({ ...f.recovery, recoveryReview: f.recoveryReview });
+    expect(walletSigns).toHaveBeenCalledTimes(1);
+    first.unmount();
+    render(view(submit, vi.fn(async () => [f.ownedCbor]), f.address, 1, f.listing));
+    await openMigration();
+    expect(await screen.findByRole("button", { name: "Review Aggro listing" })).toBeEnabled();
+    expect(readStagedMigration(unit, "mainnet")).toMatchObject({ recovered: true, recovery: { recoveryReview: f.recoveryReview } });
+    expect(vi.mocked(publicAPI.utxos).mock.calls.every(([request]) => request.body.refs?.every(ref => ref.txHash === f.recovery.hash))).toBe(true);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(walletSigns).toHaveBeenCalledTimes(1);
+  });
+  it("reconstructs a locked recovery receipt from interrupted pending intent before resuming", async () => {
+    const f = stagedC8UI();
+    createStagedMigration(f.listing, "mainnet", "100000000");
+    rememberPending({ kind: "market", wallet: f.address, hash: f.recovery.hash, request: { intent: f.intent, ...f.recovery, bodyHash: f.recovery.hash, witnesses: "00" } });
+    vi.mocked(publicAPI.utxos).mockResolvedValue([f.nodeOutput]);
+    const submit = vi.fn<WalletSession["submitIntent"]>();
+    render(view(submit, vi.fn(async () => [f.ownedCbor]), f.address, 1, f.listing));
+    await openMigration();
+    expect(await screen.findByRole("button", { name: "Review Aggro listing" })).toBeEnabled();
+    expect(readStagedMigration(unit, "mainnet")).toMatchObject({ recovered: true, recovery: { cbor: f.recovery.cbor, hash: f.recovery.hash, recoveryReview: f.recoveryReview } });
+    expect(pendingTransaction(f.address)).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+    expect(walletSigns).not.toHaveBeenCalled();
+  });
+  it("rejects a changed prepared locked-recovery fee before signing or persisting a receipt", async () => {
+    const f = stagedC8UI();
+    const changed = structuredClone(f.intent);
+    if (changed.build?.action !== "unlist") throw new Error("Expected unlist.");
+    changed.build.listings[0]!.marketTerms!.payouts[0]!.lovelace = "1000001";
+    vi.mocked(publicAPI.prepareTransaction).mockResolvedValue(changed);
+    const submit = vi.fn(async (intent: TxIntent, observer?: SubmissionObserver): Promise<SubmitIntentResult> => {
+      await observer?.beforeSign?.({ intent, ...f.recovery });
+      walletSigns(intent);
+      return { status: "error", message: "unreachable" };
+    });
+    render(view(submit, vi.fn(async () => [f.ownedCbor]), f.address, 1, f.listing));
+    await reviewRecovery();
+    fireEvent.click(screen.getByTestId("tx-confirm"));
+    expect(await screen.findByTestId("tx-confirm-error")).toHaveTextContent(/cashier|review|funding/i);
+    expect(readStagedMigration(unit, "mainnet")?.recovery).toBeUndefined();
+    expect(walletSigns).not.toHaveBeenCalled();
+    expect(pendingTransaction(f.address)).toBeNull();
+  });
+
+  it("retains complete source metadata across reload and the recovery preparation boundary", async () => {
+    const manifest: NonNullable<Listing["marketOrder"]> = {
+      version: 1, orderId: `jpg-legacy-buysell:${listing.utxo.txHash}#0`, network: "mainnet", profile: "jpg-legacy-buysell",
+      source: { ref: listing.utxo, address: listing.marketAddress!, datumHash: "ab".repeat(32), value: { lovelace: "3000000", assets: [{ unit: "00".repeat(28), quantity: "17" }, { unit, quantity: "1" }] } },
+      makerAuthority: key, refundAddress: address, offered: [{ unit, quantity: "1" }],
+      obligations: [{ payoutIndex: 0, address, exact: { lovelace: listing.priceLovelace } }],
+    };
+    const completeSource: Listing = { ...listing, id: manifest.orderId, marketOrder: manifest, recoveryOnly: false };
+    const submit = vi.fn<WalletSession["submitIntent"]>();
+    const first = render(view(submit, vi.fn(async () => [ownedCbor]), address, 1, completeSource));
+    await openMigration();
+    expect(readStagedMigration(unit, "mainnet")?.source.marketOrder).toEqual(manifest);
+    first.unmount();
+    render(view(submit, vi.fn(async () => [ownedCbor]), address, 1, completeSource));
+    await openMigration();
+    fireEvent.click(screen.getByRole("button", { name: "Review recovery" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+    expect(vi.mocked(publicAPI.prepareTransaction).mock.calls.at(-1)?.[0].body.intent.build).toMatchObject({ action: "unlist", listings: [{ marketOrder: manifest, recoveryOnly: false }] });
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("requires an explicit Aggro ADA price for native-priced recovery and preserves the blank draft on reload", async () => {
+    const nativeSource: Listing = { ...listing, venue: "flipr", marketProfile: "flipr-v2", marketAddress: VENUE_ADDRESSES["flipr-v2"], priceLovelace: "0", nativePrice: { policyId: "ef".repeat(28), assetName: "41", quantity: "17", anyToken: false } };
+    const submit = vi.fn<WalletSession["submitIntent"]>();
+    const first = render(view(submit, vi.fn(async () => [ownedCbor]), address, 1, nativeSource));
+    await openMigration();
+    expect(screen.getByLabelText("New Aggro price (ADA)")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Review recovery" })).toBeDisabled();
+    expect(readStagedMigration(unit, "mainnet")).toMatchObject({ source: { priceLovelace: "0", nativePrice: nativeSource.nativePrice }, priceLovelace: "" });
+    first.unmount();
+    render(view(submit, vi.fn(async () => [ownedCbor]), address, 1, nativeSource));
+    await openMigration();
+    expect(screen.getByLabelText("New Aggro price (ADA)")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("New Aggro price (ADA)"), { target: { value: "0" } });
+    expect(screen.getByRole("button", { name: "Review recovery" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("New Aggro price (ADA)"), { target: { value: "72.500001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review recovery" }));
+    await waitFor(() => expect(screen.getByTestId("tx-confirm")).toBeEnabled());
+    expect(readStagedMigration(unit, "mainnet")?.priceLovelace).toBe("72500001");
+    expect(vi.mocked(publicAPI.prepareTransaction).mock.calls.at(-1)?.[0].body.intent.build).toMatchObject({ action: "unlist", listings: [{ nativePrice: nativeSource.nativePrice, priceLovelace: "0" }] });
+    expect(submit).not.toHaveBeenCalled();
+    expect(walletSigns).not.toHaveBeenCalled();
+  });
+  it("resumes confirmed recovery from a payment-key pointer address without another recovery signature", async () => {
+    saveRecovery(true);
+    const pointer = cardanoHexToBech32("41" + key + "000000")!;
+    const submit = vi.fn<WalletSession["submitIntent"]>();
+    render(view(submit, vi.fn(async () => [ownedCbor]), pointer));
+    await openMigration();
+    expect(await screen.findByRole("button", { name: "Review Aggro listing" })).toBeEnabled();
+    expect(readStagedMigration(unit, "mainnet")?.recovery).toEqual(recovery);
+    expect(submit).not.toHaveBeenCalled();
+    expect(walletSigns).not.toHaveBeenCalled();
+  });
+
   it("opens recovery without signing and leaves no signed journal after the first wallet rejection", async () => {
     const submit = vi.fn(async (): Promise<SubmitIntentResult> => ({ status: "error", message: "Wallet rejected recovery" }));
     render(view(submit, vi.fn(async () => [ownedCbor])));

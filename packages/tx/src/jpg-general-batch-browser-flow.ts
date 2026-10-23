@@ -1,5 +1,6 @@
 import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, ScriptHash, Time, TransactionHash, TransactionInput, mainnet, type Transaction, type UTxO } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { marketProfileCan, type Payout, type Listing, type MarketPaymentSelection, type TxIntent } from "@aggro/types";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
@@ -52,7 +53,7 @@ export async function buildJpgGeneralBatchOperation(input:{client:ChainClient;wa
  if(payoutKey(input.intent.payouts)!==payoutKey(expectedView))throw new Error("JPG batch complete source review or service amount changed.");
  const script=await resolveVenueScript(client,original[0]!,new Map(),"mainnet");if(script._tag!=="PlutusV2"||ScriptHash.toHex(ScriptHash.fromScript(script))!==JPG_V2_HASH)throw new Error("JPG batch pinned program changed.");
  if(!client.getCurrentTime)throw new Error("JPG batch requires the authoritative chain clock.");
- const now=await client.getCurrentTime(),expiry=wallet.feeQuote?BigInt(Date.parse(wallet.feeQuote.expiresAt)):now+300000n,from=now/1000n*1000n,until=(expiry<now+300000n?expiry:now+300000n)/1000n*1000n;if(until<=now)throw new Error("JPG batch fee quote expired.");
+ const now=await client.getCurrentTime(),expiry=transactionValidityDeadline(now,wallet.feeQuote,input.network),from=now/1000n*1000n,until=expiry/1000n*1000n;if(until<=now)throw new Error("JPG batch fee quote expired.");
  let builder=client.newTx().collectFrom({inputs:original,redeemer:new Data.Constr({index:buy?1n:0n,fields:[]})}).attachScript({script}).addSigner({keyHash:KeyHash.fromHex(plan.requiredSigner)});
  for(const output of outputs)builder=builder.payToAddress({address:Address.fromBech32(output.address),assets:output.assets,datum:output.datum?new InlineDatum.InlineDatum({data:output.datum}):undefined,autoMinUtxo:false});
  const required=new Map(plan.priceAssets.map(a=>[a.unit,BigInt(a.quantity)])),funded=new Map<string,bigint>(),spends=wallet.operationWalletSpends??=new Map<string,Set<string>>();

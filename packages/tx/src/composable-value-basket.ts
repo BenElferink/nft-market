@@ -1,5 +1,6 @@
 import { Address, Assets, Data, DatumHash, KeyHash, ScriptHash, Time, TransactionHash, mainnet, type Transaction, type UTxO } from "@evolution-sdk/evolution";
 import type { Listing } from "@aggro/types";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import type { ProtocolParameters } from "@evolution-sdk/evolution/sdk/provider/Provider";
 import type { BuildWallet } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
@@ -65,7 +66,7 @@ export async function prepareComposedValueFinal(client: ChainClient, wallet: Bui
   const release = contractRelease("mainnet"), charged = wallet.operationServiceRequired === true;
   if (release.serviceFeeVersion !== "holder-v1" || wallet.expectedServiceAddress !== release.serviceAddress || (charged ? !wallet.feeQuote || wallet.feeQuote.feeAuthorizationKeyHash !== release.feeAuthorizationKeyHash || wallet.expectedServiceLovelace !== feeQuoteServiceFee(wallet.feeQuote, { assetCount: count, network: "mainnet", releaseId: release.id, changeAddress: wallet.changeAddress, action }) : wallet.feeQuote !== undefined || wallet.expectedServiceLovelace !== 0n)) throw new Error("Composed baskets require the source-count quote or their service-free exit policy.");
   if (!client.getCurrentTime) throw new Error("Composed baskets require authoritative chain time.");
-  const now = await client.getCurrentTime(), from = now / 1000n * 1000n, expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300000n, until = (expiry < now + 300000n ? expiry : now + 300000n) / 1000n * 1000n;
+  const now = await client.getCurrentTime(), from = now / 1000n * 1000n, expiry = transactionValidityDeadline(now, wallet.feeQuote, "mainnet"), until = expiry / 1000n * 1000n;
   if (until <= now) throw new Error("Composed basket quote expired.");
   wallet.operationValidity = { from, until };
   return { sources: [], action, prefixOutputs: 0, registryRefs: [], signers: [], session: composedValueSession(wallet), from, until };

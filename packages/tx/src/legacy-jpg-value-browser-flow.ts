@@ -1,5 +1,6 @@
 import { Address, Assets, Data, DatumHash, KeyHash, ScriptHash, Time, TransactionHash, TransactionInput, mainnet, type Transaction, type UTxO } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { marketProfileByHash, marketProfileCan, type Listing, type Offer, type Payout, type MarketPaymentSelection, type TxBuildSpec, type TxIntent } from "@aggro/types";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
@@ -121,7 +122,7 @@ export async function buildLegacyJpgValueOperation(input: {
         throw new Error("Original a55f deployed V1 program changed.");
     if (!client.getCurrentTime)
         throw new Error("Original a55f needs authoritative chain time.");
-    const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300000n, from = now / 1000n * 1000n, until = (expiry < now + 300000n ? expiry : now + 300000n) / 1000n * 1000n;
+    const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, input.network), from = now / 1000n * 1000n, until = expiry / 1000n * 1000n;
     if (until <= now)
         throw new Error("Original a55f quote expired.");
     const redeemer = new Data.Constr({ index: cancel ? 0n : 1n, fields: [] });

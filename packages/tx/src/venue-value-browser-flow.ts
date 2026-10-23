@@ -1,5 +1,6 @@
 import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, ScriptHash, Time, TransactionHash, TransactionInput, mainnet, type Transaction, type UTxO } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { marketProfileById, marketProfileCan, type TxBuildSpec, type TxIntent, type Payout } from "@aggro/types";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
@@ -121,7 +122,7 @@ export async function buildVenueValueOperation(input: {
     wallet.operationOutputCount = outputs.length;
     if (!client.getCurrentTime)
         throw new Error("Authoritative chain clock required.");
-    const now = await client.getCurrentTime(), from = now / 1000n * 1000n, expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300000n, until = (expiry < now + 300000n ? expiry : now + 300000n) / 1000n * 1000n;
+    const now = await client.getCurrentTime(), from = now / 1000n * 1000n, expiry = transactionValidityDeadline(now, wallet.feeQuote, input.network), until = expiry / 1000n * 1000n;
     wallet.operationValidity = { from, until };
     const signers = [...new Set([settlement.requiredSigner, ...fundingSigners, ...(charged ? [authorization!] : []), ...(wallet.feeQuote?.holderEvidence ?? []).map(e => e.holderPaymentKey), ...(action === "accept-offer" ? [jpgValuePaymentKey(wallet.changeAddress)!] : [])])];
     // The original InstantBuy C1 owner exit accepts key-controlled inline funding.

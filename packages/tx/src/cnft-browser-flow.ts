@@ -1,5 +1,6 @@
 import { Address, Assets, AssetName, Data, DatumHash, KeyHash, NativeScripts, PlutusV1, PolicyId, ScriptHash, Time, Transaction, TransactionHash, TransactionInput, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type Offer, type TxBuildSpec, type TxIntent } from "@aggro/types";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import type { ChainClient } from "./evolution.ts";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
 import { authenticateDatum, datumWitnessPreimages, serializeDatumTransaction, transactionRedeemers } from "./datum-witness.ts";
@@ -75,8 +76,8 @@ export async function buildCnftOperation(input: { client: ChainClient; network: 
     if (!nftInput) throw new Error("The selected CNFT offer NFT is not an ordinary connected-wallet input."); actorAddress = Address.toBech32(nftInput.address);
   }
   if (!client.getCurrentTime) throw new Error("CNFT requires the authoritative mainnet chain clock.");
-  const now = await client.getCurrentTime(), quoteExpiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
-  let until = (quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n) / 1000n * 1000n;
+  const now = await client.getCurrentTime(), quoteExpiry = transactionValidityDeadline(now, wallet.feeQuote, input.network);
+  let until = quoteExpiry / 1000n * 1000n;
   const from = now / 1000n * 1000n;
   if (!cancelling && decoded.direct?.close?.timeout != null && until > decoded.direct.close.timeout) until = decoded.direct.close.timeout / 1000n * 1000n;
   if (until <= now) throw new Error("CNFT order or fee quote has expired.");

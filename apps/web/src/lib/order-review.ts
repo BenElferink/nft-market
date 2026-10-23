@@ -6,6 +6,7 @@ import { assertCnftPreparedOrderReview } from "./cnft-order-review";
 import { assertCnftExchangePreparedReview } from "./cnft-exchange-review";
 import { orderSourceKey } from "./order-source";
 import { assertJpgBatchCancellationReview } from "./jpg-batch-review";
+import { assertMarketOrderManifest, cardanoBech32ToHex } from "@aggro/tx";
 
 export type OrderReview = {
   key: string;
@@ -19,7 +20,7 @@ export type OrderReview = {
 type Terms = NonNullable<Listing["marketTerms"]>;
 const amountFields = ["sellerLovelace", "royaltyLovelace", "venueFeeLovelace", "depositLovelace", "escrowLovelace", "nftDepositLovelace"] as const;
 
-type SourceReview = Pick<Listing,"utxo"|"venue"|"marketProfile"|"marketAddress"|"marketOrder">;
+type SourceReview = Pick<Listing,"utxo"|"venue"|"marketProfile"|"marketAddress"|"marketOrder"> & { seller?: string; offeror?: string; marketOwnerKey?: string };
 function reviewedSources(intent:TxIntent):SourceReview[] {
   const b=intent.build;
   if(!b)return [];
@@ -31,10 +32,41 @@ function reviewedSources(intent:TxIntent):SourceReview[] {
   if(b.action==="redeem-activity")return b.escrows;
   return [];
 }
-function manifestSourceIdentity(row:SourceReview, jpgCancellation = false):string {
+type TokenRiotOwnerReturn = "unlist" | "cancel-offer";
+function manifestSourceIdentity(row:SourceReview, jpgCancellation = false, tokenRiotReturn?: TokenRiotOwnerReturn):string {
   const m=row.marketOrder;
   const value=(v:NonNullable<SourceReview["marketOrder"]>["source"]["value"])=>[v.lovelace,(v.assets??[]).map(a=>[a.unit,a.quantity])];
-  return JSON.stringify([orderSourceKey(row),row.venue,row.marketProfile,row.marketAddress,m&&[m.version,m.orderId,m.network,m.profile,[m.source.ref.txHash,m.source.ref.index,m.source.address,m.source.datumHash,value(m.source.value)],m.makerAuthority,jpgCancellation || ["cnft-v1","cnft-v2","cnft-v3-direct","cnft-v3-auction"].includes(m.profile)?null:[m.refundAddress,m.offered.map(a=>[a.unit,a.quantity]),m.walletFunding??[]],jpgCancellation ? null : m.obligations.map(p=>[p.payoutIndex,p.address,value(p.exact),(p.wildcards??[]).map(w=>[w.policyId,w.quantity])])]]);
+  return JSON.stringify([orderSourceKey(row),row.venue,row.marketProfile,row.marketAddress,m&&[m.version,m.orderId,m.network,m.profile,[m.source.ref.txHash,m.source.ref.index,m.source.address,m.source.datumHash,value(m.source.value)],m.makerAuthority,jpgCancellation || ["cnft-v1","cnft-v2","cnft-v3-direct","cnft-v3-auction"].includes(m.profile)?null:[m.refundAddress,tokenRiotReturn?[]:m.offered.map(a=>[a.unit,a.quantity]),m.walletFunding??[]],jpgCancellation ? null : tokenRiotReturn === "cancel-offer" ? [] : m.obligations.map(p=>[p.payoutIndex,p.address,value(p.exact),(p.wildcards??[]).map(w=>[w.policyId,w.quantity])])]]);
+}
+
+/** A withdrawal stops offering the source for trade. Only the exact complete
+ * maker return can normalize that operation metadata; trade reviews stay exact. */
+function tokenRiotOwnerReturn(draft: TxIntent, prepared: TxIntent): TokenRiotOwnerReturn | undefined {
+  const before = draft.build, after = prepared.build;
+  if (before?.action !== "unlist" && before?.action !== "cancel-offer") return undefined;
+  const sources = before.action === "unlist" ? before.listings : [before.offer];
+  if (!sources.some(source => source.venue === "tokenriot" || source.marketProfile === "tokenriot-market")) return undefined;
+  const fail = (): never => { throw new Error("The original Token Riot source or complete owner return changed. Open a fresh recovery review."); };
+  if (sources.length !== 1 || draft.kind !== before.action || prepared.kind !== draft.kind || draft.venue !== "tokenriot" || prepared.venue !== draft.venue || resolveChain(draft.chain) !== "cardano" || resolveChain(prepared.chain) !== "cardano" || draft.aggroService || prepared.aggroService || after?.action !== "unlist" && after?.action !== "cancel-offer" || after.action !== before.action || Object.entries(before).some(([key, value]) => !["action", before.action === "unlist" ? "listings" : "offer"].includes(key) && value !== undefined) || Object.entries(after).some(([key, value]) => !["action", after.action === "unlist" ? "listings" : "offer"].includes(key) && value !== undefined)) return fail();
+  const resolved = after.action === "unlist" ? after.listings : [after.offer];
+  if (resolved.length !== 1) return fail();
+  const original: SourceReview = sources[0]!, current: SourceReview = resolved[0]!;
+  const owner = (source: SourceReview) => before.action === "unlist" ? source.seller : source.offeror;
+  const identity = (source: SourceReview) => JSON.stringify([orderSourceKey(source), source.venue, source.marketProfile, source.marketAddress]);
+  if (original.venue !== "tokenriot" || original.marketProfile !== "tokenriot-market" || identity(original) !== identity(current) || owner(original) !== owner(current) || original.marketOwnerKey !== undefined && original.marketOwnerKey !== current.marketOwnerKey) return fail();
+  // Older thin projections may have no manifest on either side. They retain
+  // their existing compatibility path and acquire no manifest exception.
+  if (!original.marketOrder && !current.marketOrder) return undefined;
+  const manifest = current.marketOrder;
+  if (!manifest) return fail();
+  if (!Array.isArray(manifest.offered) || !Array.isArray(manifest.obligations) || original.marketOrder && (!Array.isArray(original.marketOrder.offered) || !Array.isArray(original.marketOrder.obligations))) return fail();
+  try { assertMarketOrderManifest(manifest); if (original.marketOrder) assertMarketOrderManifest(original.marketOrder); } catch { return fail(); }
+  const value = (v: typeof manifest.source.value) => JSON.stringify([v.lovelace, (v.assets ?? []).map(asset => [asset.unit, asset.quantity])]);
+  const allocation = manifest.sourceAllocations;
+  const refund = cardanoBech32ToHex(manifest.refundAddress), kind = Number.parseInt(refund.slice(0, 2), 16) >> 4;
+  if (manifest.network !== "mainnet" || manifest.profile !== "tokenriot-market" || manifest.source.address !== current.marketAddress || orderSourceKey({ utxo: manifest.source.ref }) !== orderSourceKey(current) || manifest.refundAddress !== owner(original) || ![0, 2, 4, 6].includes(kind) || refund.slice(2, 58) !== manifest.makerAuthority || current.marketOwnerKey !== undefined && current.marketOwnerKey !== manifest.makerAuthority || manifest.offered.length !== 0 || manifest.walletFunding !== undefined && (!Array.isArray(manifest.walletFunding) || manifest.walletFunding.length !== 0) || allocation?.length !== 1 || allocation[0]!.role !== "maker" || allocation[0]!.address !== manifest.refundAddress || value(allocation[0]!.value) !== value(manifest.source.value) || before.action === "cancel-offer" && manifest.obligations.length !== 0) return fail();
+  if (original.marketOrder && manifestSourceIdentity(original, false, before.action) !== manifestSourceIdentity(current, false, before.action)) return fail();
+  return before.action;
 }
 
 function validTerms(terms: Terms | undefined): terms is Terms {
@@ -64,8 +96,9 @@ export function assertPreparedOrderReview(draft: TxIntent, prepared: TxIntent, c
   const sameAction = prepared.kind === draft.kind && resolveChain(prepared.chain) === resolveChain(draft.chain) && prepared.aggroService === draft.aggroService;
   const sources=reviewedSources(draft),resolved=reviewedSources(prepared);
   const jpgCancellation=assertJpgBatchCancellationReview(draft,prepared,changeAddress) || assertJpgOwnerCancelReview(draft,prepared,changeAddress);
+  const tokenRiotReturn = tokenRiotOwnerReturn(draft, prepared);
   if(before?.action==="cancel-offer"&&before.offers?.length){const identity=(o:typeof before.offer)=>[orderSourceKey(o),o.offeror,o.venue,o.marketProfile,o.marketAddress];if(!sameAction||after?.action!=="cancel-offer"||!after.offers?.length||JSON.stringify(before.offers.map(identity))!==JSON.stringify(after.offers?.map(identity))||JSON.stringify(identity(after.offer))!==JSON.stringify(identity(after.offers[0]!)))throw new Error("The selected offer sources or owner changed. Open a fresh review.");}
-  if(sources.some(source=>source.marketOrder) && (!sameAction || after?.action!==before?.action || sources.length!==resolved.length || sources.some((source,index)=>manifestSourceIdentity(source,jpgCancellation)!==manifestSourceIdentity(resolved[index]!,jpgCancellation)))) throw new Error("The original order Value, authority or payment obligations changed. Open a fresh review.");
+  if(sources.some(source=>source.marketOrder) && (!sameAction || after?.action!==before?.action || sources.length!==resolved.length || sources.some((source,index)=>manifestSourceIdentity(source,jpgCancellation,tokenRiotReturn)!==manifestSourceIdentity(resolved[index]!,jpgCancellation,tokenRiotReturn)))) throw new Error("The original order Value, authority or payment obligations changed. Open a fresh review.");
   const selections=(intent:TxIntent)=>{
     const b=intent.build;
     return b&&(b.action==="buy"||b.action==="accept-offer")?[b.action==="buy"?b.selectedPaymentUnit:undefined,b.selectedPayments??[],b.selectedReceives??null]:null;

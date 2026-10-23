@@ -1,4 +1,5 @@
 import {jabLegacySourceManifest} from "./jab-remaining-value.ts";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import {marketOrderManifestKey} from "./market-order-manifest.ts";
 import { Address, Assets, Data, DatumHash, KeyHash, PlutusV1, ScriptHash, Time, Transaction, TransactionHash, TransactionInput, TxOut, mainnet, type UTxO } from "@evolution-sdk/evolution";
 import { marketProfileByHash, marketProfileCan, type Listing, type TxBuildSpec, type TxIntent } from "@aggro/types";
@@ -75,8 +76,8 @@ export async function buildJabLegacyOperation(input: { client: ChainClient; netw
   const script = await resolveVenueScript(client, utxo, new Map(), input.network);
   if (script._tag !== "PlutusV1" || ScriptHash.toHex(ScriptHash.fromScript(script)) !== JAB_LEGACY_HASH) throw new Error("JOB legacy exact deployed V1 program is missing.");
   if (!client.getCurrentTime) throw new Error("JOB legacy requires the authoritative chain clock.");
-  const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
-  const from = now / 1000n * 1000n, until = (expiry < now + 300_000n ? expiry : now + 300_000n) / 1000n * 1000n;
+  const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, input.network);
+  const from = now / 1000n * 1000n, until = expiry / 1000n * 1000n;
   if (until <= now) throw new Error("JOB legacy fee quote expired before construction.");
   const serviceAddress = release.serviceAddress, serviceLovelace = action === "buy" ? wallet.expectedServiceLovelace! : 0n;
   const outputs = [...settlement.outputs, ...(settlement.nftOutput ? [settlement.nftOutput] : [])];

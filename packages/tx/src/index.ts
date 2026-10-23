@@ -10,6 +10,7 @@ export * from "./holder-discovery.ts";
 export { legacyFeePolicy } from "./legacy-fee-policy.ts";
 
 export { marketOrderWalletValue, marketOrderFundingStatus, type MarketOrderWalletValue } from "./market-order-wallet.ts";
+export { assertMarketOrderManifest, marketRawQuantity } from "./market-order-manifest.ts";
 export { isValueOffer, valueOfferIntent, valueOfferSellerAmount } from "./value-offer-intent.ts";
 
 export { isTokenRiotCompleteOffer, tokenRiotCompleteOfferIntent, tokenRiotCompleteOfferTarget } from "./tokenriot-complete-intent.ts";

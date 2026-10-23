@@ -1,5 +1,5 @@
-import { Address, Assets, Data, InlineDatum, KeyHash, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet, TxOut, UTxO, ScriptHash } from "@evolution-sdk/evolution";
-import { describe, expect, it, vi } from "vitest";
+import { Address, Assets, Data, InlineDatum, KeyHash, Time, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet, TxOut, UTxO, ScriptHash, mainnet } from "@evolution-sdk/evolution";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SERVICE_ADDRESS } from "@aggro/types";
 import type { Listing } from "@aggro/types";
 import { buildUnsignedTx, finishTransaction, type BuildWallet } from "./build-tx.ts";
@@ -41,17 +41,17 @@ function fixture(price = 100_000_000n, bps = 500n) {
     getProtocolParameters: vi.fn(async () => ({ coinsPerUtxoByte: 4310n })),
     newTx: () => {
       const outputs: TxOut.TransactionOutput[] = [], inputs: UTxO.UTxO[] = [], signers: KeyHash.KeyHash[] = [];
-      let ttl: bigint | undefined;
+      let ttl: bigint | undefined, validityIntervalStart: bigint | undefined;
       const builder = {
         outputs,
         attachScript: () => builder, readFrom: () => builder,
         collectFrom: ({ inputs: added }: { inputs: UTxO.UTxO[] }) => { inputs.push(...added); return builder; },
         addSigner: ({ keyHash }: { keyHash: KeyHash.KeyHash }) => { signers.push(keyHash); return builder; },
         payToAddress: (params: { address: Address.Address; assets: Assets.Assets; datum?: InlineDatum.InlineDatum }) => { outputs.push(new TxOut.TransactionOutput({ address: params.address, assets: params.assets, datumOption: params.datum })); return builder; },
-        setValidity: ({ to }: { to: bigint }) => { ttl = to / 1000n; return builder; },
+        setValidity: ({ from, to }: { from: bigint; to: bigint }) => { validityIntervalStart = Time.unixTimeToSlot(from, mainnet.slotConfig); ttl = Time.unixTimeToSlot(to, mainnet.slotConfig); return builder; },
         build: async ({ availableUtxos }: { availableUtxos: UTxO.UTxO[] }) => {
           availableAfterBuild = availableUtxos;
-          return { toTransaction: async () => new Transaction.Transaction({ body: new TransactionBody.TransactionBody({ inputs: inputs.map((input) => new TransactionInput.TransactionInput({ transactionId: input.transactionId, index: input.index })), outputs, fee: 200_000n, ttl, requiredSigners: signers.length ? signers as [KeyHash.KeyHash, ...KeyHash.KeyHash[]] : undefined }), witnessSet: new TransactionWitnessSet.TransactionWitnessSet({}), isValid: true, auxiliaryData: null }) };
+          return { toTransaction: async () => new Transaction.Transaction({ body: new TransactionBody.TransactionBody({ inputs: inputs.map((input) => new TransactionInput.TransactionInput({ transactionId: input.transactionId, index: input.index })), outputs, fee: 200_000n, ttl, validityIntervalStart, requiredSigners: signers.length ? signers as [KeyHash.KeyHash, ...KeyHash.KeyHash[]] : undefined }), witnessSet: new TransactionWitnessSet.TransactionWitnessSet({}), isValid: true, auxiliaryData: null }) };
         },
       };
       builders.push(builder);
@@ -218,11 +218,57 @@ it("rejects price updates whose live royalty cannot meet the settlement minimum"
 it("uses a bound loyalty quote and limits the finished transaction TTL", async () => {
   const f = fixture();
   const expiresAt = new Date(Date.now() + 30_000).toISOString();
-  const quote: FeeQuote = { id: "quoted", programId: "program", network: "mainnet", releaseId: releases.mainnet.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: 300, tier: 3, serviceLovelace: "2000000", expiresAt, expiresAtSlot: String(Math.ceil(Date.parse(expiresAt)/1000)), identityVerified: true };
+  const quote: FeeQuote = { id: "quoted", programId: "program", network: "mainnet", releaseId: releases.mainnet.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: 300, tier: 3, serviceLovelace: "2000000", expiresAt, expiresAtSlot: Time.unixTimeToSlot(BigInt(Date.parse(expiresAt)), mainnet.slotConfig).toString(), identityVerified: true };
   const intent = applyFeeQuote(buyIntent([row], { bps: 500n, address: owner }), quote);
   const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
   expect(tagged(tx, PayRole.Service)).toHaveLength(1);
   expect(Assets.lovelaceOf(tagged(tx, PayRole.Service)[0]!.assets)).toBe(2_000_000n);
   expect(tx.body.ttl).toBeLessThanOrEqual(BigInt(quote.expiresAtSlot));
   await expect(buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent: { ...intent, feeQuote: { ...quote, action: "list" } } })).rejects.toThrow(/action differs/);
+});
+
+describe("quote wall and ledger-slot validity construction", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-23T02:03:04.875Z")); });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+  function quote(patch: Partial<FeeQuote> = {}): FeeQuote {
+    const providerTip = Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig) - 1n;
+    return { id: "older-tip-quote", programId: "program", network: "mainnet", releaseId: releases.mainnet.id, changeAddress: buyer, action: "buy", assetCount: 1, confirmedCount: 0, tier: 0, serviceLovelace: "5000000", expiresAt: new Date(Date.now() + 300_000).toISOString(), expiresAtSlot: (providerTip + 300n).toString(), identityVerified: false, ...patch };
+  }
+  it("builds a valid quoted transaction when a one-second older chain tip gives the earlier expiry slot", async () => {
+    const f = fixture(), bound = quote();
+    const intent = applyFeeQuote(buyIntent([row], { bps: 500n, address: owner }), bound);
+    const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
+    expect(tx.body.ttl).toBe(BigInt(bound.expiresAtSlot));
+    expect(Time.slotToUnixTime(tx.body.ttl!, mainnet.slotConfig)).toBeLessThan(BigInt(Date.parse(bound.expiresAt)));
+  });
+  it("keeps a shorter wall expiry when the slot quote remains valid longer", async () => {
+    const f = fixture(), bound = quote({ expiresAt: new Date(Date.now() + 25_250).toISOString() });
+    const intent = applyFeeQuote(buyIntent([row], { bps: 500n, address: owner }), bound);
+    const tx = Transaction.fromCBORHex((await buildUnsignedTx({ client: f.client, wallet, network: "mainnet", intent })).cbor);
+    expect(tx.body.ttl).toBe(Time.unixTimeToSlot(BigInt(Date.parse(bound.expiresAt)), mainnet.slotConfig));
+  });
+  it("fails before finalization when the quote's slot has expired or its network differs", async () => {
+    for (const bound of [quote({ expiresAtSlot: Time.unixTimeToSlot(BigInt(Date.now()), mainnet.slotConfig).toString() }), quote({ network: "preview" }), quote({ network: "unknown" })]) {
+      const f = fixture();
+      await expect(finishTransaction(f.client, f.client.newTx(), { ...wallet, feeQuote: bound }, [f.cash])).rejects.toThrow(/expired|network/);
+      expect(f.client.getProtocolParameters).not.toHaveBeenCalled();
+    }
+  });
+  it("retains an exact compatible protocol interval and rejects one exceeding the quote instead of changing it", async () => {
+    const f = fixture(), bound = quote(), now = BigInt(Date.now());
+    const deadline = Time.slotToUnixTime(BigInt(bound.expiresAtSlot), mainnet.slotConfig);
+    const validity = { from: now / 1000n * 1000n, until: deadline - 10_000n };
+    const tx = Transaction.fromCBORHex((await finishTransaction(f.client, f.client.newTx(), { ...wallet, feeQuote: bound, operationValidity: validity }, [f.cash])).cbor);
+    expect(Time.slotToUnixTime(tx.body.validityIntervalStart!, mainnet.slotConfig)).toBe(validity.from);
+    expect(Time.slotToUnixTime(tx.body.ttl!, mainnet.slotConfig)).toBe(validity.until);
+    const incompatible = { ...validity, until: deadline + 1000n }, checked = { ...incompatible }, other = fixture();
+    await expect(finishTransaction(other.client, other.client.newTx(), { ...wallet, feeQuote: bound, operationValidity: incompatible }, [other.cash])).rejects.toThrow(/incompatible.*expiry/);
+    expect(incompatible).toEqual(checked);
+    expect(other.client.getProtocolParameters).not.toHaveBeenCalled();
+  });
+  it("keeps the finished-body expiry-slot guard even if a builder changes the requested validity", async () => {
+    const f = fixture(), bound = quote(), builder = f.client.newTx(), setValidity = builder.setValidity.bind(builder);
+    vi.spyOn(builder, "setValidity").mockImplementation(input => setValidity({ ...input, to: Time.slotToUnixTime(BigInt(bound.expiresAtSlot) + 1n, mainnet.slotConfig) }));
+    await expect(finishTransaction(f.client, builder, { ...wallet, feeQuote: bound }, [f.cash])).rejects.toThrow(/exceeds the fee quote expiry slot/);
+  });
 });

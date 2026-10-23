@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { Address, Assets, Data, KeyHash, PrivateKey, Time, Transaction, TransactionHash, TransactionBody, TxOut, mainnet } from "@evolution-sdk/evolution";
+import { Address, Assets, CBOR, Data, KeyHash, PrivateKey, Redeemer, Redeemers, Time, Transaction, TransactionHash, TransactionBody, TransactionInput, TransactionWitnessSet, TxOut, mainnet } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
 import type { ContractRelease, PublicUTxO } from "@aggro/api";
 import type { Listing, Offer, TxIntent } from "@aggro/types";
@@ -22,6 +22,8 @@ import { bytesToHex, hexToBytes } from "./hex.ts";
 import { makePublicChainClient, type PublicAPI } from "./public-provider.ts";
 import { addressFromPaymentStake } from "./scripts.ts";
 import { decodeTokenRiotDatum, tokenRiotPayToAddress, tokenRiotPayToData } from "./tokenriot-market.ts";
+import { parseTokenRiotValueOrder } from "./tokenriot-complete-value.ts";
+import { assertStagedRecoveryOutput, deriveStagedRecoveryProof, parseStagedRecoveryReview, stagedRecoveryReview, verifyStagedWalletOutput } from "./staged-recovery.ts";
 const hasDB = databaseBackedIntegrationEnabled(), authority = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex("79".repeat(32))));
 const seed = "11".repeat(32), walletKey = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex(seed))), wallet = addressFromPaymentStake(walletKey, "22".repeat(28), "mainnet");
 const nativePolicy = "cd".repeat(28), nativeUnit = nativePolicy + "41", remote = { payment: "77".repeat(28), stake: "88".repeat(28) };
@@ -113,6 +115,52 @@ function mutated(result: Produced, body: TransactionBody.TransactionBody) {
     return { cbor: Transaction.toCBORHexWithFormat(tx, walletWitnessFormat(result.built.cbor)), hash: TransactionHash.toHex(TransactionBody.toHash(body)) };
 }
 describe("Token Riot remaining browser to independent Go and exact deployed-program flows", () => {
+    it.skipIf(!hasDB)("retains a locked C8 complete-source staged receipt across private validation and later config changes", async () => {
+        const env = environment("locked"), ancillary = "de".repeat(28);
+        env.source.assets = [...env.source.assets, { unit: ancillary, quantity: "18446744073709551615" }];
+        if (env.intent.build?.action !== "unlist") throw new Error("locked source missing");
+        const original = env.intent.build.listings[0]!;
+        original.marketOrder = parseTokenRiotValueOrder({ ...env.source, datumType: "inline", datumCbor: String(env.source.datum) }).manifest;
+        const intent = await prepare(env);
+        if (intent.build?.action !== "unlist") throw new Error("prepared locked source missing");
+        const listing = intent.build.listings[0]!, { client, evaluated } = clientFor(env), built = await buildUnsignedTx({ client, intent, wallet: env.walletContext, network: "mainnet" });
+        expect(evaluated.at(-1)).toBe(built.cbor);
+        expect(await harness.run({ ...fixture(env, intent, built), validateOnly: true }, "TestBrowserProducedTransactionFixture")).toContain("PRIVATE_VALIDATION:");
+        const options = { ...built, listing, wallet: env.walletContext, network: "mainnet" as const }, review = stagedRecoveryReview({ ...options, intent });
+        expect(review?.configurationRef).toEqual({ txHash: env.configuration.txHash, index: env.configuration.index });
+        expect(review?.cashier.lovelace).toBe(listing.marketTerms!.payouts[0]!.lovelace);
+        const receipt = parseStagedRecoveryReview(JSON.parse(JSON.stringify(review))), proof = deriveStagedRecoveryProof({ ...options, recoveryReview: receipt });
+        expect(proof.assets).toEqual([...env.source.assets].sort((a, b) => a.unit.localeCompare(b.unit)));
+        expect(proof.address).toBe(original.seller);
+        expect(() => deriveStagedRecoveryProof({ ...options, listing: original, recoveryReview: receipt })).not.toThrow();
+        const tx = Transaction.fromCBORHex(built.cbor), output = tx.body.outputs[proof.returnedUtxo.index]!, changeIndex = tx.body.outputs.findIndex((o, index) => index > 1 && Address.toBech32(o.address) === wallet);
+        if (changeIndex < 0) throw new Error("ordinary change missing");
+        const cash = tx.body.outputs[1]!, change = tx.body.outputs[changeIndex]!;
+        const mutations = [
+            new TransactionBody.TransactionBody({ ...tx.body, referenceInputs: undefined }),
+            new TransactionBody.TransactionBody({ ...tx.body, referenceInputs: [new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex("99".repeat(32)), index: BigInt(env.configuration.index) })] }),
+            new TransactionBody.TransactionBody({ ...tx.body, outputs: tx.body.outputs.map((o, i) => i === 1 ? new TxOut.TransactionOutput({ ...cash, address: Address.fromBech32(wallet) }) : o) }),
+            new TransactionBody.TransactionBody({ ...tx.body, outputs: tx.body.outputs.map((o, i) => i === 1 ? new TxOut.TransactionOutput({ ...cash, assets: Assets.merge(cash.assets, Assets.fromLovelace(1n)) }) : i === changeIndex ? new TxOut.TransactionOutput({ ...change, assets: Assets.merge(change.assets, Assets.fromLovelace(-1n)) }) : o) }),
+            new TransactionBody.TransactionBody({ ...tx.body, outputs: tx.body.outputs.map((o, i) => i === proof.returnedUtxo.index ? new TxOut.TransactionOutput({ ...output, assets: Assets.merge(output.assets, Assets.fromHexStrings(ancillary, "", -1n)) }) : i === changeIndex ? new TxOut.TransactionOutput({ ...change, assets: Assets.merge(change.assets, Assets.fromHexStrings(ancillary, "", 1n)) }) : o) }),
+        ];
+        const result: Produced = { env, intent, built, tx };
+        for (const body of mutations) {
+            const altered = mutated(result, body);
+            expect(() => deriveStagedRecoveryProof({ ...options, ...altered, recoveryReview: receipt })).toThrow();
+            await expect(harness.run({ ...fixture(env, intent, altered), validateOnly: true }, "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+        }
+        const redeemer = tx.witnessSet.redeemers!.toArray()[0]!, changed = new Transaction.Transaction({ ...tx, witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...tx.witnessSet, redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ ...redeemer, data: c(0, []) })]) }) }), wrongRedeemer = { cbor: Transaction.toCBORHexWithFormat(changed, walletWitnessFormat(built.cbor)), hash: built.hash };
+        expect(() => deriveStagedRecoveryProof({ ...options, ...wrongRedeemer, recoveryReview: receipt })).toThrow(/cancellation/);
+        await expect(harness.run({ ...fixture(env, intent, wrongRedeemer), validateOnly: true }, "TestBrowserProducedTransactionFixture")).rejects.toThrow();
+        // Restoration reads only the original receipt and returned output. The
+        // previously referenced configuration may now be spent or replaced.
+        env.rows.splice(env.rows.indexOf(env.configuration), 1);
+        const restored = deriveStagedRecoveryProof({ ...options, recoveryReview: receipt });
+        expect(restored).toEqual(proof);
+        assertStagedRecoveryOutput(restored, [{ ...restored.returnedUtxo, address: restored.address, lovelace: restored.lovelace, assets: restored.assets }], "mainnet", env.walletContext);
+        const walletOutput = CBOR.toCBORHex([CBOR.fromCBORHex(TransactionInput.toCBORHex(new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(built.hash), index: BigInt(restored.returnedUtxo.index) }))), CBOR.fromCBORHex(TxOut.toCBORHex(output))]);
+        verifyStagedWalletOutput(restored, [walletOutput], "mainnet", env.walletContext);
+    }, 180_000);
     for (const scenario of ["token", "empty-name", "wildcard", "locked", "ada-offer", "native-offer", "cancel"] as const) {
         it(`executes ${scenario} with exact full Values and explicit ADA/native amounts`, async () => {
             const env = environment(scenario), intent = await prepare(env), { client, evaluated } = clientFor(env);

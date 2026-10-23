@@ -42,6 +42,7 @@ import type {
 } from "@aggro/types";
 import { SERVICE_ADDRESS, TX_SERVICE_FEE, NFT_OUTPUT_LOVELACE, VENUE_LABEL, BULK_TX_ASSET_CAP, venueCan, marketComposition, sourceOfferCompatibility } from "@aggro/types";
 import { aggroServiceFee, feeOperationAssetCount, feeQuoteServiceFee, type FeeQuote, royaltyAmount, sellerProceeds } from "./fees.ts";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { type ChainClient } from "./evolution.ts";
 import { bytesToHex, splitUnit } from "./hex.ts";
 import type { NetworkId } from "./network.ts";
@@ -348,8 +349,8 @@ function collectLegacyOwnerInput(builder: ReturnType<QueryClient["newTx"]>, wall
 async function tokenRiotOperationValidity(client: QueryClient, wallet: BuildWallet): Promise<TokenRiotValidity> {
   if (wallet.operationValidity) return wallet.operationValidity;
   if (!client.getCurrentTime) fail("Token Riot requires the authoritative mainnet chain clock.");
-  const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
-  const validity = { from: now / 1000n * 1000n, until: (expiry < now + 300_000n ? expiry : now + 300_000n) / 1000n * 1000n };
+  const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, "mainnet");
+  const validity = { from: now / 1000n * 1000n, until: expiry / 1000n * 1000n };
   if (validity.until <= now) fail("Token Riot validity has expired. Refresh before signing.");
   wallet.operationValidity = validity;
   return validity;
@@ -498,10 +499,12 @@ export async function finishTransaction(
   check?: (tx: Transaction.Transaction) => void,
 ): Promise<BuiltTx> {
   const now = client.getCurrentTime ? await client.getCurrentTime() : BigInt(Date.now());
-  const quoteExpiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now + 300_000n;
+  const quoteExpiry = transactionValidityDeadline(now, wallet.feeQuote);
+  if (wallet.feeQuote && addr(wallet.changeAddress).networkId !== (wallet.feeQuote.network === "mainnet" ? 1 : 0)) fail("Fee quote network differs from this transaction.");
   const from = wallet.operationValidity?.from ?? now;
-  const to = wallet.operationValidity?.until ?? (quoteExpiry < now + 300_000n ? quoteExpiry : now + 300_000n);
+  const to = wallet.operationValidity?.until ?? quoteExpiry;
   if (to <= now) fail("Fee quote has expired; refresh before signing.");
+  if (from >= to || wallet.feeQuote && to > quoteExpiry) fail("Checked protocol validity is incompatible with the fee quote expiry. Refresh before signing.");
   const legacySettlement = wallet.operationLegacySettlement;
   const jabLegacy = jabLegacyOperationFor(wallet);
   const payerKey = wallet.feeQuote ? paymentKeyHashHex(wallet.changeAddress) : undefined;

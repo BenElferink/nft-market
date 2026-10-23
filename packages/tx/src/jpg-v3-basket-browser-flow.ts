@@ -1,5 +1,6 @@
 import { Address, Assets, Data, DatumHash, InlineDatum, KeyHash, ScriptHash, Time, TransactionHash, TransactionInput, mainnet, type Transaction, type UTxO } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 import { marketProfileByHash, marketProfileCan, type Payout, type MarketPaymentSelection, type TxBuildSpec, type TxIntent } from "@aggro/types";
 import type { BuildWallet, BuiltTx, finishTransaction } from "./build-tx.ts";
 import type { ChainClient } from "./evolution.ts";
@@ -92,7 +93,7 @@ export async function buildJpgV3BasketOperation(input: {
         throw new Error("JPG V3 complete basket program changed.");
     if (!client.getCurrentTime)
         throw new Error("JPG V3 complete basket buy requires the authoritative chain clock.");
-    const now = await client.getCurrentTime(), expiry = wallet.feeQuote ? BigInt(Date.parse(wallet.feeQuote.expiresAt)) : now+300000n, from = now / 1000n * 1000n, until = (expiry < now + 300000n ? expiry : now + 300000n) / 1000n * 1000n;
+    const now = await client.getCurrentTime(), expiry = transactionValidityDeadline(now, wallet.feeQuote, input.network), from = now / 1000n * 1000n, until = expiry / 1000n * 1000n;
     if (until <= now)
         throw new Error("JPG V3 complete basket fee quote expired.");
     let builder = client.newTx().collectFrom({ inputs: [source], redeemer: new Data.Constr({ index: spec.action === "buy" ? 0n : 1n, fields: spec.action === "buy" ? [0n] : [] }) }).attachScript({ script }).addSigner({ keyHash: KeyHash.fromHex(settlement.requiredSigner) });

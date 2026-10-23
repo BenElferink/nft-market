@@ -104,6 +104,12 @@ that hash without signing a replacement. Use transaction status and the existing
 authenticated expired-unspent recovery check to distinguish settlement from safe
 expiry. Absence from an indexer alone proves neither failure nor spendability.
 
+Browser construction caps validity at the earliest of the normal five-minute
+budget, the quote wall-clock expiry and its network-specific ledger-slot expiry.
+Protocol planners may shorten that interval further. An expired quote or an
+incompatible preplanned interval requires a fresh review; construction never
+extends a quote to accommodate a stale provider tip.
+
 Disabling the signer stops new authorizations but cannot revoke an already signed,
 valid body. Its ledger TTL bounds that exposure. Do not renew expired quotes or
 silently swap an NFT/listing to make an old signature usable. Rollback suspends quotes

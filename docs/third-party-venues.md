@@ -443,8 +443,10 @@ bundles and coupled orders do not gain relisting authority. An active-lock exit
 uses its separately admitted cancellation branch; it cannot inherit an ordinary
 unlocked cancellation plan. Every source is prepared and checked live before signing.
 
-1. Choose a new Aggro price and explicitly review the ordinary service-free
-   recovery. The existing deployed cancellation program returns the full source
+1. Choose a new positive ADA price for the Aggro listing and explicitly review
+   the ordinary service-free recovery. Native-priced sources start with a blank
+   new price; that unsigned choice may survive reload, but recovery review and
+   signing require the user to enter a positive price. The existing deployed cancellation program returns the full source
    Value to its owner. V1 recovery has no inline datums or reference inputs.
    Wallet funding pays its network fee independently of the returned deposit.
 2. Persist the original recovery CBOR/body hash, source outref, unit, wallet,
@@ -472,8 +474,10 @@ fresh ownership check. The returned deposit remains wallet value; the Aggro ask
 has its own minimum ADA and service fee.
 
 Progress lives in this browser tab's session storage, separately from the signed
-transaction retry journal. Reloading or refreshing the asset from listed to
-unlisted preserves the workflow. Original CBOR is rechecked on restoration;
+transaction retry journal. Its bounded source record retains the complete original
+Value, raw price and obligations, source identity and maker authority. Reloading or
+refreshing the asset from listed to unlisted preserves the workflow, including
+owners using payment-key pointer addresses. Original CBOR is rechecked on restoration;
 stored flags are progress hints, not ledger or ownership evidence. Operation and
 revision checks prevent delayed responses from replacing newer progress.
 Wallet/payment-address/network/provider changes invalidate active reviews,
@@ -482,6 +486,16 @@ saved progress after fresh node and wallet checks. Full bounded CIP-30 address
 sets support owners whose payment key differs from the change key. Corrupt or
 unresolved signed records block replacement signatures rather than guessing
 success. New listings and offers remain Aggro-only.
+
+A qualified Token Riot C8 locked recovery also retains a bounded review receipt
+with the exact configuration outref and ordered cashier output. Restoration
+checks that receipt against the saved body, source Value, owner return, signer
+and redeemer without substituting a newer configuration. The receipt is a
+projection of the reviewed transaction; live preparation and independent private
+validation authenticate the configuration and remain mandatory before signing.
+Withdrawal review permits only the exact complete maker return: unlisting keeps
+original obligations, while offer cancellation removes target trade obligations.
+Trade and offer-fill reviews retain their original exact terms.
 
 Deploy the matching transaction API/authorizer before exposing this frontend;
 older preparation cannot authorize exact-source listings. No schema migration,

@@ -16,7 +16,12 @@ import { publicAPI } from "@/lib/public-api";
 import { parseAdaAmount } from "@/lib/sanitize";
 import { forgetPending, pendingTransaction, retryPending } from "@/lib/pending-transaction";
 import { sameIntentAction, type SubmissionObserver, type ObservedIntentSubmission } from "@/lib/submit-intent";
-import { clearStagedMigration, createStagedMigration, readStagedMigration, stagedMigrationOwner, stagedPendingBody, STAGED_MIGRATION_CHANGED, updateStagedMigration, type StagedMigration, type StagedBody } from "@/lib/staged-migration";
+import { clearStagedMigration, createStagedMigration, readStagedMigration, stagedMigrationOwner, stagedPendingBody, stagedPrice, STAGED_MIGRATION_CHANGED, updateStagedMigration, type StagedMigration, type StagedBody } from "@/lib/staged-migration";
+
+function priceInAda(value: string): string {
+  if (!stagedPrice(value)) return "";
+  return (BigInt(value) / 1_000_000n).toString() + "." + (BigInt(value) % 1_000_000n).toString().padStart(6, "0");
+}
 
 type Props = { listing: Listing; compact?: boolean; preferMigrate?: boolean; onActiveChange?: (active: boolean) => void };
 export function StagedMigrationControl(props: Props) {
@@ -72,7 +77,7 @@ function WalletStagedMigration({ listing, compact, preferMigrate, onActiveChange
     const candidates = [...new Set([session.address, ...session.addresses])].flatMap(address => {
       const pending = address ? pendingTransaction(address) : null;
       const candidate = pending ? stagedPendingBody(saved, pending) : null;
-      return candidate ? [candidate] : [];
+      return candidate && pending ? [{ ...candidate, pendingRequest: pending.request }] : [];
     });
     if (!candidates.length) return saved;
     if (new Set(candidates.map(candidate => candidate.body.hash)).size !== 1) throw new Error("Multiple signed transactions need ledger checks before another migration signature.");
@@ -80,11 +85,15 @@ function WalletStagedMigration({ listing, compact, preferMigrate, onActiveChange
     const helper = await import("@aggro/tx/staged-recovery");
     guard(); current(saved);
     if (candidate.kind === "recovery") {
-      helper.deriveStagedRecoveryProof({ cbor: candidate.body.cbor, hash: candidate.body.hash, listing: saved.source, wallet: candidate.body.wallet, network });
-      return updateStagedMigration(saved, { recovery: candidate.body });
+      const request = candidate.pendingRequest;
+      const intent = typeof request === "object" && request !== null && "intent" in request ? request.intent : undefined;
+      const recoveryReview = helper.stagedRecoveryReview({ ...candidate.body, listing: saved.source, network, intent });
+      const recovery = { ...candidate.body, ...(recoveryReview ? { recoveryReview } : {}) };
+      helper.deriveStagedRecoveryProof({ ...recovery, listing: saved.source, network });
+      return updateStagedMigration(saved, { recovery });
     }
     if (!saved.recovery) throw new Error("Recovery evidence is missing.");
-    const output = helper.deriveStagedRecoveryProof({ cbor: saved.recovery.cbor, hash: saved.recovery.hash, listing: saved.source, wallet: saved.recovery.wallet, network });
+    const output = helper.deriveStagedRecoveryProof({ ...saved.recovery, listing: saved.source, network });
     if (candidate.sourceIndex !== output.returnedUtxo.index) throw new Error("Saved listing does not use the exact recovered output.");
     return updateStagedMigration(saved, { listing: candidate.body, priceLovelace: candidate.priceLovelace });
   }, [current, guard, network, session]);
@@ -112,7 +121,7 @@ function WalletStagedMigration({ listing, compact, preferMigrate, onActiveChange
     }
     if (!saved.recovery) return null;
     const helper = await import("@aggro/tx/staged-recovery");
-    const expectedOutput = helper.deriveStagedRecoveryProof({ cbor: saved.recovery.cbor, hash: saved.recovery.hash, listing: saved.source, wallet: saved.recovery.wallet, network });
+    const expectedOutput = helper.deriveStagedRecoveryProof({ ...saved.recovery, listing: saved.source, network });
     guard(); current(saved);
     const rows = await publicAPI.utxos({ body: { refs: [expectedOutput.returnedUtxo] }, deadlineMs: 8000 });
     guard(); current(saved);
@@ -158,13 +167,15 @@ function WalletStagedMigration({ listing, compact, preferMigrate, onActiveChange
     if (review.kind === "recovery") {
       if (!sameIntentAction(unlistIntent([saved.source]), submission.intent) || saved.recovery && saved.recovery.hash !== signed.hash) throw new Error("Signed recovery differs from the saved source.");
       const helper = await import("@aggro/tx/staged-recovery");
-      helper.deriveStagedRecoveryProof({ cbor: signed.cbor, hash: signed.hash, listing: saved.source, wallet: signed.wallet, network });
+      const recoveryReview = helper.stagedRecoveryReview({ ...signed, listing: saved.source, network, intent: submission.intent });
+      if (recoveryReview) signed.recoveryReview = recoveryReview;
+      helper.deriveStagedRecoveryProof({ ...signed, listing: saved.source, network });
       if (persist) updateStagedMigration(saved, { recovery: signed });
     } else {
       const spec = submission.intent.build;
       if (!saved.recovered || !saved.recovery || spec?.action !== "list" || spec.items.length !== 1 || spec.items[0]?.unit !== saved.source.asset.unit || spec.items[0].priceLovelace !== saved.priceLovelace || submission.intent.venue !== "aggro") throw new Error("Signed listing differs from the separate Aggro review.");
       const helper = await import("@aggro/tx/staged-recovery");
-      const returned = helper.deriveStagedRecoveryProof({ cbor: saved.recovery.cbor, hash: saved.recovery.hash, listing: saved.source, wallet: saved.recovery.wallet, network }).returnedUtxo;
+      const returned = helper.deriveStagedRecoveryProof({ ...saved.recovery, listing: saved.source, network }).returnedUtxo;
       if (spec.items[0].sourceUtxo?.txHash !== returned.txHash || spec.items[0].sourceUtxo.index !== returned.index || saved.listing && saved.listing.hash !== signed.hash) throw new Error("Aggro listing must consume the exact recovered output.");
       if (persist) updateStagedMigration(saved, { listing: signed });
     }
@@ -177,12 +188,13 @@ function WalletStagedMigration({ listing, compact, preferMigrate, onActiveChange
       const saved = readStagedMigration(listing.asset.unit, network);
       if (saved) {
         if (!stagedMigrationOwner(saved, session)) throw new Error("Connect the wallet that controls the original recovery owner.");
-        setAda((BigInt(saved.priceLovelace) / 1_000_000n).toString() + "." + (BigInt(saved.priceLovelace) % 1_000_000n).toString().padStart(6, "0"));
+        setAda(priceInAda(saved.priceLovelace));
         if (!saved.complete) await check(saved);
       } else {
         if (!eligible || tradingError) throw new Error(tradingError ?? "This contract's recovery is not verified for this wallet.");
-        const next = createStagedMigration(listing, network, listing.priceLovelace);
-        setAda((BigInt(next.priceLovelace) / 1_000_000n).toString() + "." + (BigInt(next.priceLovelace) % 1_000_000n).toString().padStart(6, "0"));
+        const nativePrice = listing.nativePrice || listing.priceAssets?.length || listing.marketOrder?.obligations.some(row => row.exact.assets?.length || row.wildcards?.length);
+        const next = createStagedMigration(listing, network, !nativePrice && stagedPrice(listing.priceLovelace) ? listing.priceLovelace : "");
+        setAda(priceInAda(next.priceLovelace));
         await check(next);
       }
     });

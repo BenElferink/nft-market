@@ -17,6 +17,7 @@ import { TOKENRIOT_MARKET_HASH, assertTokenRiotInputComposition, tokenRiotOutsid
 import { marketOrderManifestKey } from "./market-order-manifest.ts";
 import { authenticateTokenRiotCompleteOrder, tokenRiotCommercialPrice, parseTokenRiotValueOrder, planTokenRiotCompleteBuy, planTokenRiotCompleteOffer, planTokenRiotCompleteRemove, tokenRiotCompletePaymentUnit, tokenRiotCompleteView, type TokenRiotCompletePlan } from "./tokenriot-complete-value.ts";
 import type { ForeignTerms } from "./foreign-settlement.ts";
+import { transactionValidityDeadline } from "./transaction-validity.ts";
 const id = (r: {transactionId:TransactionHash.TransactionHash;index:bigint})=>`${TransactionHash.toHex(r.transactionId)}#${r.index}`;
 const refId = (r:{txHash:string;index:number})=>`${r.txHash}#${r.index}`;
 const rows=(v:Assets.Assets)=>Assets.getUnits(v).filter(u=>u!=="lovelace").sort().map(unit=>({unit,quantity:Assets.getByUnit(v,unit).toString()}));
@@ -35,7 +36,7 @@ export async function buildTokenRiotCompleteOperation(opts:{client:ChainClient;n
  if(opts.network!=="mainnet"||!spec||!isTokenRiotCompleteBuild(spec)||!client.getCurrentTime)throw new Error("Token Riot complete Value requires its exact mainnet action and clock.");
  if(spec.action!=="buy"&&spec.action!=="unlist"&&spec.action!=="accept-offer"&&spec.action!=="cancel-offer")throw new Error("Unsupported complete Value action.");
  const originalReview=JSON.stringify(intent),session=sessionKey(wallet),action=spec.action;
- const now=await client.getCurrentTime(),expiry=wallet.feeQuote?BigInt(Date.parse(wallet.feeQuote.expiresAt)):now+300000n,validity={from:now/1000n*1000n,until:(expiry<now+300000n?expiry:now+300000n)/1000n*1000n};
+ const now=await client.getCurrentTime(),expiry=transactionValidityDeadline(now,wallet.feeQuote,opts.network),validity={from:now/1000n*1000n,until:expiry/1000n*1000n};
  if(validity.until<=now)throw new Error("Token Riot validity expired.");
  const cache=new Map(),sources:UTxO.UTxO[]=[];
  const resolve=async(expected:Pick<Listing|Offer,"utxo"|"venue"|"marketProfile"|"marketAddress">,operation:"buy"|"unlist"|"acceptOffer"|"cancelOffer")=>{

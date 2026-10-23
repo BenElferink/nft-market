@@ -1,5 +1,5 @@
 import type { PublicUTxO } from "@aggro/api";
-import { marketProfileById, type Listing, type Venue } from "@aggro/types";
+import { marketProfileById, type Listing, type MarketOrderManifest, type TxIntent, type Venue } from "@aggro/types";
 import { Address, Assets, CBOR, Data, DatumHash, InlineDatum, KeyHash, Mint, PlutusV1, PlutusV2, PrivateKey, Redeemer, Redeemers, Script, ScriptHash, ScriptRef, Transaction, TransactionBody, TransactionHash, TransactionInput, TransactionWitnessSet, TxOut } from "@evolution-sdk/evolution";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ import tokenRiot from "../test-fixtures/tokenriot-mainnet.json";
 import { bytesToHex, hexToBytes } from "./hex.ts";
 import { readCborSlices, replaceTransactionWitness, transactionBodyBytes } from "./cbor-slices.ts";
 import { addressFromPaymentStake, scriptAddressFromHash } from "./scripts.ts";
-import { assertStagedRecoveryOutput, deriveStagedRecoveryProof, verifyStagedWalletOutput, type StagedRecoveryProof } from "./staged-recovery.ts";
+import { assertStagedRecoveryOutput, deriveStagedRecoveryProof, parseStagedRecoveryReview, stagedRecoveryReview, verifyStagedWalletOutput, type StagedRecoveryProof, type StagedRecoveryReview } from "./staged-recovery.ts";
 
 const key = KeyHash.toHex(KeyHash.fromPrivateKey(PrivateKey.fromHex("11".repeat(32))));
 const address = addressFromPaymentStake(key, "77".repeat(28), "mainnet");
@@ -41,6 +41,88 @@ function walletCbor(proof: StagedRecoveryProof, changes: Partial<TxOut.Transacti
   for (const item of proof.assets) assets = Assets.merge(assets, Assets.fromHexStrings(item.unit.slice(0, 56), item.unit.slice(56), BigInt(item.quantity), 0n));
   return CBOR.toCBORHex([CBOR.fromCBORHex(TransactionInput.toCBORHex(new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(ref.txHash), index: BigInt(ref.index) }))), CBOR.fromCBORHex(TxOut.toCBORHex(new TxOut.TransactionOutput({ address: Address.fromBech32(proof.address), assets, ...changes })))]);
 }
+
+function lockedFixture() {
+  const f = fixture("tokenriot-market"), configurationRef = { txHash: "dd".repeat(32), index: 2 }, cashier = addressFromPaymentStake("33".repeat(28), null, "mainnet");
+  const original: MarketOrderManifest = { version: 1, orderId: `tokenriot-market:${source.txHash}#${source.index}`, network: "mainnet", profile: "tokenriot-market", source: { ref: source, address: f.listing.marketAddress!, datumHash: "ee".repeat(32), value: { lovelace: "3000000", assets: [{ unit, quantity: "1" }, { unit: ancillary, quantity: "7" }] } }, makerAuthority: key, refundAddress: address, offered: [{ unit, quantity: "1" }, { unit: ancillary, quantity: "7" }], obligations: [{ payoutIndex: 0, address, exact: { lovelace: "100000000" } }] };
+  const prepared: MarketOrderManifest = { ...structuredClone(original), offered: [], sourceAllocations: [{ role: "maker", address, value: structuredClone(original.source.value) }] };
+  const listing = { ...f.listing, marketOrder: original };
+  const tx = changedBody(f.tx, { outputs: [f.output, new TxOut.TransactionOutput({ address: Address.fromBech32(cashier), assets: Assets.fromLovelace(1000000n) }), f.tx.body.outputs[0]!], referenceInputs: [new TransactionInput.TransactionInput({ transactionId: TransactionHash.fromHex(configurationRef.txHash), index: BigInt(configurationRef.index) })] });
+  const locked = new Transaction.Transaction({ ...tx, witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...tx.witnessSet, redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ ...tx.witnessSet.redeemers!.toArray()[0]!, data: new Data.Constr({ index: 8n, fields: [] }) })]) }) });
+  const intent: TxIntent = { kind: "unlist", venue: "tokenriot", chain: "cardano", aggroService: false, description: "Reviewed locked recovery", notes: [], build: { action: "unlist", listings: [{ ...listing, marketOrder: prepared, marketTerms: { payouts: [{ address: cashier, lovelace: "1000000", label: "Venue fee" }], sellerLovelace: "0", royaltyLovelace: "0", venueFeeLovelace: "1", depositLovelace: "3000000", escrowLovelace: "3000000", nftDepositLovelace: "0" } }] }, payouts: [{ address, lovelace: "3000000", assets: original.source.value.assets, label: "Returned to you", side: "info" }, { address: cashier, lovelace: "1", label: "Venue fee", side: "debit" }, { address, lovelace: "999999", label: "Additional output funding", side: "debit" }] };
+  const review: StagedRecoveryReview = { kind: "tokenriot-c8", configurationRef, cashier: { address: cashier, lovelace: "1000000" } };
+  const options = (value = locked) => { const cbor = Transaction.toCBORHex(value); return { cbor, hash: bytesToHex(blake2b(transactionBodyBytes(cbor), { dkLen: 32 })), listing, wallet, network: "mainnet" as const }; };
+  return { tx: locked, listing, intent, review, options };
+}
+
+describe("bounded Token Riot C8 staged review projection", () => {
+  it("retains only the exact prepared fee/reference receipt and resumes from original bytes", () => {
+    const f = lockedFixture(), review = stagedRecoveryReview({ ...f.options(), intent: f.intent });
+    expect(review).toEqual(f.review);
+    expect(parseStagedRecoveryReview(JSON.parse(JSON.stringify(review)))).toEqual(review);
+    const proof = deriveStagedRecoveryProof({ ...f.options(), recoveryReview: review });
+    expect(proof.returnedUtxo.index).toBe(0);
+    expect(proof.assets).toEqual(f.listing.marketOrder.source.value.assets);
+    expect(() => assertStagedRecoveryOutput(proof, [row(proof)], "mainnet", wallet)).not.toThrow();
+    expect(() => verifyStagedWalletOutput(proof, [walletCbor(proof)], "mainnet", wallet)).not.toThrow();
+    expect(() => deriveStagedRecoveryProof(f.options())).toThrow(/references/);
+  });
+  it("keeps C0 and other owner exits free of C8 receipt exceptions", () => {
+    const f = fixture("tokenriot-market"), cbor = Transaction.toCBORHex(f.tx), options = { cbor, hash: f.derive().txHash, listing: f.listing, wallet, network: "mainnet" as const };
+    expect(stagedRecoveryReview({ ...options, intent: undefined })).toBeUndefined();
+    expect(parseStagedRecoveryReview(undefined)).toBeUndefined();
+    expect(() => deriveStagedRecoveryProof({ ...options, recoveryReview: lockedFixture().review })).toThrow(/configuration reference/);
+    const legacy = fixture(), raw = Transaction.toCBORHex(legacy.tx);
+    expect(() => deriveStagedRecoveryProof({ cbor: raw, hash: legacy.derive().txHash, listing: legacy.listing, wallet, network: "mainnet", recoveryReview: lockedFixture().review })).toThrow(/Token Riot source/);
+  });
+  it("rejects malformed receipt addresses, references, amounts and additional fields", () => {
+    const { review } = lockedFixture();
+    for (const value of [null, {}, { ...review, kind: "c8" }, { ...review, extra: true }, { ...review, configurationRef: { ...review.configurationRef, index: 65536 } }, { ...review, configurationRef: { ...review.configurationRef, txHash: "00" } }, { ...review, configurationRef: { ...review.configurationRef, extra: true } }, ...["0", "01", "-1", "1.1", "18446744073709551616"].map(lovelace => ({ ...review, cashier: { ...review.cashier, lovelace } })), { ...review, cashier: { ...review.cashier, address: addressFromPaymentStake(key, null, "preview") } }, { ...review, cashier: { ...review.cashier, address: scriptAddressFromHash(ScriptHash.fromHex("33".repeat(28)), "mainnet") } }, { ...review, cashier: { ...review.cashier, assets: [] } }]) expect(() => parseStagedRecoveryReview(value)).toThrow();
+  });
+  it("rejects changed prepared source, allocations, fee, ordered review and minimum funding", () => {
+    const f = lockedFixture();
+    const mutations: Array<(intent: TxIntent) => void> = [
+      intent => { intent.aggroService = true; },
+      intent => { if (intent.build?.action === "unlist") intent.build.listings.push(intent.build.listings[0]!); },
+      intent => { if (intent.build?.action === "unlist") delete intent.build.listings[0]!.marketOrder; },
+      intent => { if (intent.build?.action === "unlist") intent.build.listings[0]!.marketOrder!.sourceAllocations![0]!.role = "taker"; },
+      intent => { if (intent.build?.action === "unlist") intent.build.listings[0]!.marketOrder!.source.datumHash = "11".repeat(32); },
+      intent => { if (intent.build?.action === "unlist") intent.build.listings[0]!.marketTerms!.payouts[0]!.lovelace = "1000001"; },
+      intent => { if (intent.build?.action === "unlist") intent.build.listings[0]!.marketTerms!.sellerLovelace = "1"; },
+      intent => { intent.payouts[1]!.lovelace = "2"; },
+      intent => { intent.payouts[0]!.assets = [{ unit, quantity: "1" }]; },
+      intent => { intent.payouts.reverse(); },
+      intent => { intent.payouts[2]!.lovelace = "999998"; },
+      intent => { intent.payouts.push({ address: otherAddress, lovelace: "1", label: "Other", side: "debit" }); },
+    ];
+    for (const mutate of mutations) { const intent = structuredClone(f.intent); mutate(intent); expect(() => stagedRecoveryReview({ ...f.options(), intent })).toThrow(); }
+  });
+  it("rejects substituted references, cashier/source Values, output roles and redeemers", () => {
+    const f = lockedFixture(), body = f.tx.body, cashier = body.outputs[1]!, returned = body.outputs[0]!;
+    const bodies = [
+      new TransactionBody.TransactionBody({ ...body, referenceInputs: undefined }),
+      new TransactionBody.TransactionBody({ ...body, referenceInputs: [...body.referenceInputs!, body.referenceInputs![0]!] }),
+      new TransactionBody.TransactionBody({ ...body, referenceInputs: [body.inputs[0]!] }),
+      new TransactionBody.TransactionBody({ ...body, inputs: [...body.inputs, body.referenceInputs![0]!] }),
+      new TransactionBody.TransactionBody({ ...body, collateralInputs: [body.referenceInputs![0]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [returned, new TxOut.TransactionOutput({ ...cashier, address: Address.fromBech32(otherAddress) }), body.outputs[2]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [returned, new TxOut.TransactionOutput({ ...cashier, assets: Assets.fromLovelace(1000001n) }), body.outputs[2]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [returned, new TxOut.TransactionOutput({ ...cashier, assets: Assets.merge(cashier.assets, Assets.fromHexStrings(ancillary, "", 1n)) }), body.outputs[2]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [new TxOut.TransactionOutput({ ...returned, assets: Assets.merge(returned.assets, Assets.fromHexStrings(ancillary, "", -1n)) }), cashier, body.outputs[2]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [new TxOut.TransactionOutput({ ...returned, assets: Assets.merge(returned.assets, Assets.fromLovelace(-1n)) }), cashier, body.outputs[2]!] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [returned, cashier, new TxOut.TransactionOutput({ ...body.outputs[2]!, address: cashier.address })] }),
+      new TransactionBody.TransactionBody({ ...body, outputs: [cashier, returned, body.outputs[2]!] }),
+    ];
+    for (const changed of bodies) expect(() => deriveStagedRecoveryProof({ ...f.options(new Transaction.Transaction({ ...f.tx, body: changed })), recoveryReview: f.review })).toThrow();
+    const redeemer = f.tx.witnessSet.redeemers!.toArray()[0]!;
+    for (const data of [new Data.Constr({ index: 0n, fields: [] }), new Data.Constr({ index: 8n, fields: [0n] })]) {
+      const changed = new Transaction.Transaction({ ...f.tx, witnessSet: new TransactionWitnessSet.TransactionWitnessSet({ ...f.tx.witnessSet, redeemers: Redeemers.makeRedeemerMap([new Redeemer.Redeemer({ ...redeemer, data })]) }) });
+      expect(() => deriveStagedRecoveryProof({ ...f.options(changed), recoveryReview: f.review })).toThrow(/cancellation/);
+    }
+    expect(() => deriveStagedRecoveryProof({ ...f.options(), recoveryReview: { ...f.review, configurationRef: { ...f.review.configurationRef, index: 1 } } })).toThrow(/configuration reference/);
+    expect(() => deriveStagedRecoveryProof({ ...f.options(), recoveryReview: { ...f.review, cashier: { ...f.review.cashier, lovelace: "1000001" } } })).toThrow(/cashier/);
+  });
+});
 
 describe("staged recovery binds the original transaction body", () => {
   it.each(profiles)("snapshots exact %s output index, address and complete Value", profile => {
