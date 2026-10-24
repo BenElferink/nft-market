@@ -4,7 +4,9 @@ import (
 	"errors"
 	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"net/http"
+	"time"
 )
 
 func (s *Server) forwardFee(r *http.Request, path string, b any) (any, error) {
@@ -13,7 +15,14 @@ func (s *Server) forwardFee(r *http.Request, path string, b any) (any, error) {
 	}
 	v, e := s.Authorizer.Call(r.Context(), path, b)
 	if e != nil {
+		var capacity provider.AdmissionError
+		if errors.As(e, &capacity) {
+			return nil, e
+		}
 		var remote *feeauthorizer.RemoteError
+		if errors.As(e, &remote) && remote.Status == 429 {
+			return nil, provider.AdmissionError{RetryAfter: time.Second}
+		}
 		if errors.As(e, &remote) && remote.Status == 400 {
 			return nil, invalid(remote.Message)
 		}

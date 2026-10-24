@@ -4,14 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
 	"time"
 
-	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
-	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -74,34 +69,19 @@ func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string,
 	defer func() { data["topology"] = buildPipelineTopology(data, topologySummary) }()
 	derivePipelineProgress(data, nil)
 	data["tipSlot"] = nil
+	data["tipObservedAt"] = nil
+	data["tipUnavailableAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 	data["tipStatus"] = "unavailable"
-	data["tipReason"] = "Ogmios is not configured"
-	endpoint := os.Getenv("OGMIOS_URL")
-	if endpoint == "" {
-		return data, "partial", "Database observed; live tip is unavailable", nil
+	data["tipReason"] = "Live tip is unavailable: the read-only collector does not open provider sessions."
+	metrics, metricsErr := db.ProviderAdmissionMetrics(ctx)
+	if metricsErr != nil {
+		data["providerAdmissionStatus"] = "unavailable"
+		data["providerAdmissionReason"] = "Shared provider admission metrics are unavailable."
+	} else {
+		data["providerAdmission"] = metrics
+		data["providerAdmissionStatus"] = "ok"
 	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "ws" && u.Scheme != "wss" && u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(endpoint, "\r\n") {
-		return data, "partial", "Database observed; Ogmios configuration is invalid", nil
-	}
-	// The provider is configured solely for queryNetwork/tip. No Kupo,
-	// Blockfrost or application credentials are read by the collector.
-	tipCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	client := provider.New(config.Config{OgmiosURL: endpoint, OgmiosKey: os.Getenv("OGMIOS_API_KEY")})
-	slot, err := client.Tip(tipCtx)
-	if err != nil {
-		data["tipReason"] = "Ogmios tip query failed"
-		return data, "partial", "Database observed; live tip query failed", nil
-	}
-	if slot <= 0 {
-		return nil, "unavailable", "Invalid Ogmios tip", errors.New("invalid tip")
-	}
-	derivePipelineProgress(data, &slot)
-	data["tipSlot"] = slot
-	data["tipStatus"] = "ok"
-	data["tipReason"] = ""
-	return data, "ok", "", nil
+	return data, "partial", "Database observed; live tip requires a fresh admitted worker observation", nil
 }
 
 // Acceptance and coverage are distinct: only covered_slot establishes the

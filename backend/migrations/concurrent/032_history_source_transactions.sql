@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY IF NOT EXISTS evidence_archive_source_transactions ON chain_history_outputs(transaction_id);

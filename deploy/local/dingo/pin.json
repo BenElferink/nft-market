@@ -1,0 +1,10 @@
+{
+  "release": "v0.87.1",
+  "commit": "8d3796436788d4d05f11abc3a27ad51bf4a15895",
+  "releasePublishedAt": "2026-10-22T21:54:18Z",
+  "upstream": "https://github.com/blinklabs-io/dingo",
+  "testedPlatform": "darwin-arm64",
+  "archiveURL": "https://github.com/blinklabs-io/dingo/releases/download/v0.87.1/dingo-v0.87.1-darwin-arm64.tar.gz",
+  "archiveSHA256": "bfd4f467cdd3b76a3bb4b68cb141a8515821aa73dea5abdb395544a5ec170454",
+  "binarySHA256": "d2a3210dd9731fb769c1db4d54ded27a813b4478fd3d6b58a6d5ae2be3a6846d"
+}

@@ -28,6 +28,7 @@ import (
 )
 
 type Client struct {
+	Admission        AdmissionStore
 	Config           config.Config
 	BlockfrostBudget func(context.Context) (bool, error)
 	Workload         string
@@ -107,6 +108,10 @@ func (c *Client) request(ctx context.Context, method, endpoint, key string, body
 	if e != nil {
 		return errors.New("invalid upstream request")
 	}
+	providerName := c.requestProvider(req.URL)
+	if c.admissionRequired() && c.Admission == nil && providerName != "" {
+		return ErrAdmissionUnavailable
+	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -146,13 +151,25 @@ func (c *Client) request(ctx context.Context, method, endpoint, key string, body
 				return ErrBlockfrostDisabled
 			}
 		}
+		if providerName != "" {
+			if _, err := c.AcquireAdmission(ctx, providerName); err != nil {
+				return err
+			}
+		}
 		started := time.Now()
 		resp, e := c.HTTP.Do(req)
 		c.recordUsage(req.URL, resp, e, time.Since(started))
 		if e != nil {
 			return safeTransportError(ctx, e)
 		}
-		if resp.StatusCode == 429 && attempt < 4 && !paid {
+		if resp.StatusCode == 429 && providerName != "" {
+			resp.Body.Close()
+			if err := c.admissionCooldown(ctx, providerName, time.Second); err != nil {
+				return err
+			}
+			return AdmissionError{RetryAfter: time.Second}
+		}
+		if resp.StatusCode == 429 && attempt < 4 && !paid && !durableRPC(body) {
 			resp.Body.Close()
 			select {
 			case <-ctx.Done():
@@ -194,7 +211,34 @@ func HTTPURL(raw string) string {
 func WSURL(raw string) string {
 	return strings.Replace(strings.Replace(HTTPURL(raw), "https://", "wss://", 1), "http://", "ws://", 1)
 }
+func durableRPC(body any) bool {
+	switch b := body.(type) {
+	case map[string]any:
+		return b["method"] == "submitTransaction"
+	case map[string]string:
+		return b["method"] == "submitTransaction"
+	}
+	return false
+}
+
 func (c *Client) RPC(ctx context.Context, method string, params any, out any) error {
+	if c.Admission != nil || c.admissionRequired() {
+		session, err := c.Connect(ctx)
+		if err != nil {
+			// Preserve SQL queue guidance before inspecting its HTTP429 unwrap.
+			var capacity AdmissionError
+			if errors.As(err, &capacity) {
+				return err
+			}
+			var status HTTPError
+			if errors.As(err, &status) && status.Status == http.StatusTooManyRequests {
+				return AdmissionError{RetryAfter: 30 * time.Second}
+			}
+			return err
+		}
+		defer session.Close()
+		return session.CallInto(ctx, method, params, out)
+	}
 	if c.Config.OgmiosURL == "" {
 		return errors.New("Ogmios is unavailable")
 	}
@@ -217,6 +261,7 @@ func (c *Client) RPC(ctx context.Context, method string, params any, out any) er
 }
 
 type Session struct {
+	lease     *AdmissionLease
 	client    *Client
 	release   func()
 	closeOnce sync.Once
@@ -233,6 +278,16 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 			return nil, ErrPublicBudget
 		}
 		release = func() { c.publicBudget.active.Add(-1) }
+	}
+	lease, err := c.AcquireProviderSession(ctx, "ogmios")
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if lease != nil {
+		previous := release
+		release = func() { previous(); lease.Close() }
+		ctx = lease.Context()
 	}
 	// Serialize upgrades, not established sessions. Every waiter must observe
 	// the preceding upgrade's rejection before spending another attempt.
@@ -270,14 +325,39 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 	if c.Config.OgmiosKey != "" {
 		h.Set("dmtr-api-key", c.Config.OgmiosKey)
 	}
+	// Bind before dialing: expiry must wait for the dial to finish closing,
+	// even if the handshake was in flight when its context was canceled.
+	var dialDone chan struct{}
+	var socket *websocket.Conn
+	if lease != nil {
+		dialDone = make(chan struct{})
+		lease.OnExpireChecked(func() error {
+			select {
+			case <-dialDone:
+				if socket != nil {
+					socket.CloseNow()
+				}
+				return nil
+			case <-time.After(2 * time.Second):
+				return ErrAdmissionUnavailable
+			}
+		})
+	}
 	s, response, e := websocket.Dial(ctx, WSURL(c.Config.OgmiosURL), &websocket.DialOptions{HTTPHeader: h, HTTPClient: c.HTTP})
+	socket = s
+	if dialDone != nil {
+		close(dialDone)
+	}
 	if e != nil {
-		release()
+		defer release()
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
 			if response.StatusCode == http.StatusTooManyRequests {
 				c.handshakeMu.Lock()
 				c.handshakeAfter = time.Now().Add(30 * time.Second)
 				c.handshakeMu.Unlock()
+				if err := c.admissionCooldown(ctx, "ogmios", 30*time.Second); err != nil {
+					return nil, err
+				}
 				return nil, fmt.Errorf("Ogmios connection failed: %w", ogmiosAdmissionFailure(response))
 			}
 			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
@@ -285,7 +365,7 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
 	}
 	s.SetReadLimit(8000000)
-	return &Session{Socket: s, client: c, release: release}, nil
+	return &Session{Socket: s, client: c, release: release, lease: lease}, nil
 }
 
 func (c *Client) lockHandshake(ctx context.Context) (func(), error) {
@@ -296,6 +376,13 @@ func (c *Client) lockHandshake(ctx context.Context) (func(), error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func (s *Session) AdmissionDeadline() time.Time {
+	if s.lease == nil {
+		return time.Time{}
+	}
+	return s.lease.Deadline()
 }
 
 func (s *Session) Close() {
@@ -334,16 +421,38 @@ func (s *Session) callInto(ctx context.Context, method string, params any, out a
 			return 0, err
 		}
 	}
+	if s.lease != nil {
+		if err := s.lease.RecordCall(ctx); err != nil {
+			return 0, err
+		}
+		if err := s.lease.RecordMessage(ctx); err != nil {
+			return 0, err
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, s.lease.Deadline())
+		defer cancel()
+	}
 	s.id++
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if e := s.Socket.Write(ctx, websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "method": method, "params": params, "id": s.id})); e != nil {
+		if s.lease != nil && !time.Now().Before(s.lease.Deadline()) {
+			return 0, ErrAdmissionLeaseLost
+		}
 		return 0, errors.New("Ogmios send failed")
 	}
 	for {
 		_, b, e := s.Socket.Read(ctx)
 		if e != nil {
+			if s.lease != nil && !time.Now().Before(s.lease.Deadline()) {
+				return 0, ErrAdmissionLeaseLost
+			}
 			return 0, fmt.Errorf("Ogmios response failed: %w", safeTransportError(ctx, e))
+		}
+		if s.lease != nil {
+			if err := s.lease.RecordMessage(ctx); err != nil {
+				return 0, err
+			}
 		}
 		var envelope struct {
 			ID     int             `json:"id"`
@@ -366,6 +475,11 @@ func (s *Session) callInto(ctx context.Context, method string, params any, out a
 		d.UseNumber()
 		if e = d.Decode(out); e != nil {
 			return 0, errors.New("invalid Ogmios result")
+		}
+		if method == "nextBlock" && s.lease != nil {
+			if err := s.lease.RecordStreamEvent(ctx); err != nil {
+				return 0, err
+			}
 		}
 		return len(envelope.Result), nil
 	}
@@ -707,6 +821,8 @@ func (c *Client) script(ctx context.Context, hash string) (*cardano.Script, erro
 			return nil, e
 		}
 		return s, nil
+	} else if isAdmissionFailure(e) {
+		return nil, e
 	}
 	var metadata struct {
 		Type string `json:"type"`
@@ -772,6 +888,8 @@ func (c *Client) Protocol(ctx context.Context) (Protocol, error) {
 		if p, e := ProtocolFromOgmios(primary); e == nil {
 			return p, nil
 		}
+	} else if isAdmissionFailure(e) {
+		return Protocol{}, e
 	}
 	// A matching Blockfrost endpoint is the optional schema/outage fallback.
 	var d store.Document

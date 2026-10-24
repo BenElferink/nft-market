@@ -34,7 +34,7 @@ func Run(ctx context.Context, command string) error {
 	}
 	defer db.Close()
 	if command == "console-grants" {
-		_, e = db.Pool.Exec(ctx, `SELECT console_auth.reconcile_grants(); SELECT console_observe.reconcile_grants();`)
+		_, e = db.Pool.Exec(ctx, `SELECT console_auth.reconcile_grants(); SELECT console_observe.reconcile_grants(); SELECT provider_admission_reconcile_grants();`)
 		if e != nil {
 			return errors.New("console privilege reconciliation failed")
 		}

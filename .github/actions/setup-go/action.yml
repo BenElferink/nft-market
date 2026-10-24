@@ -23,7 +23,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.modules }}
-        key: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}
+        key: go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum', 'backend/compat/*/go.sum') }}
         restore-keys: |
           go-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
     - name: Cache Go compiler output
@@ -32,7 +32,7 @@ runs:
         path: ${{ steps.paths.outputs.build }}
         # Immutable keys refresh daily, not once per dependency change or commit.
         # Workload separation prevents a non-race job seeding an incomplete race cache.
-        key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.workload }}-${{ hashFiles('backend/go.sum') }}-${{ steps.paths.outputs.day }}
+        key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.workload }}-${{ hashFiles('backend/go.sum', 'backend/compat/*/go.sum') }}-${{ steps.paths.outputs.day }}
         restore-keys: |
-          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.workload }}-${{ hashFiles('backend/go.sum') }}-
+          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.workload }}-${{ hashFiles('backend/go.sum', 'backend/compat/*/go.sum') }}-
           go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ inputs.workload }}-

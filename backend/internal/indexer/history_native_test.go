@@ -1,0 +1,404 @@
+package indexer
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/benelferink/nft-market/backend/internal/evidence"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/blinklabs-io/gouroboros/cbor"
+	"github.com/blinklabs-io/gouroboros/ledger"
+	"github.com/blinklabs-io/gouroboros/ledger/common"
+	"golang.org/x/crypto/blake2b"
+)
+
+func nativeFixture(t testing.TB, era string, typ uint) (provider.OriginalBlock, Block) {
+	t.Helper()
+	file := "testdata/native/" + era + "_block.hex"
+	if era == "conway" {
+		file = "../evidence/testdata/conway_block.hex"
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := ledger.NewBlockFromCbor(typ, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := evidence.Capture(evidence.Key{Network: "mainnet", Kind: evidence.Block, Hash: n.Hash().String()}, wire, evidence.Provenance{Source: "adder-utxorpc", BlockHash: n.Hash().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := provider.OriginalBlock{BlockType: typ, Height: int64(n.BlockNumber()), Point: provider.Point{Slot: int64(n.SlotNumber()), Hash: n.Hash().String()}, Ancestor: n.PrevHash().String(), Original: p}
+	b, err := DecodeOriginalBlock(o, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o, b
+}
+
+func TestNativeMultiEraOriginalProjection(t *testing.T) {
+	for _, v := range []struct {
+		era string
+		typ uint
+	}{{"byron", ledger.BlockTypeByronMain}, {"shelley", ledger.BlockTypeShelley}, {"allegra", ledger.BlockTypeAllegra}, {"mary", ledger.BlockTypeMary}, {"alonzo", ledger.BlockTypeAlonzo}, {"babbage", ledger.BlockTypeBabbage}, {"conway", ledger.BlockTypeConway}} {
+		t.Run(v.era, func(t *testing.T) {
+			o, b := nativeFixture(t, v.era, v.typ)
+			if b.Hash != o.Point.Hash || b.Slot != o.Point.Slot || len(b.Transactions) == 0 {
+				t.Fatal("lost block identity/transactions", b)
+			}
+			for _, d := range b.Transactions {
+				got, err := decodeHistoryTransaction(d, b, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.RequiredExtraSignatories == nil || got.References == nil || got.ValidityInterval == nil || got.MintingRedeemers == nil {
+					t.Fatal("known-empty evidence became unknown", got)
+				}
+				// The native projection traverses the exact same wire/decoder path
+				// as Ogmios JSON; UseNumber prevents quantity precision loss.
+				wire := store.JSON(d)
+				decoder := json.NewDecoder(bytes.NewReader(wire))
+				decoder.UseNumber()
+				var ogmios store.Document
+				if err = decoder.Decode(&ogmios); err != nil {
+					t.Fatal(err)
+				}
+				want, err := decodeHistoryTransaction(ogmios, b, "mainnet")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatal("native/JSON projection differs")
+				}
+				if v.typ >= ledger.BlockTypeShelley {
+					parts := b.OriginalEvidence[got.ID]
+					if len(parts) < 2 {
+						t.Fatal("original body/witness evidence missing")
+					}
+					for _, part := range parts {
+						if err = part.Verify(); err != nil || !bytes.Contains(o.Original.CBOR, part.CBOR) {
+							t.Fatal("original component changed", err)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+type nativeFixtureStream struct {
+	events   []provider.ChainEvent
+	terminal error
+	calls    int
+}
+
+func (s *nativeFixtureStream) Next(context.Context) (provider.ChainEvent, error) {
+	if s.calls >= len(s.events) {
+		return provider.ChainEvent{}, s.terminal
+	}
+	e := s.events[s.calls]
+	s.calls++
+	return e, nil
+}
+func (s *nativeFixtureStream) Acknowledge(context.Context, provider.Checkpoint) error { return nil }
+func (s *nativeFixtureStream) Close() error                                           { return nil }
+
+func TestNativePullStablePrefixDuplicateRollbackAndFailure(t *testing.T) {
+	o, b := nativeFixture(t, "conway", ledger.BlockTypeConway)
+	cp := provider.Checkpoint{Network: "mainnet", Height: b.Height - 1, Point: &provider.Point{Slot: b.Slot - 1, Hash: b.Ancestor}}
+	forward := provider.ChainEvent{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: b.Slot + StabilitySlots, Hash: b.Hash}}
+	for _, kind := range []string{"yield", "disconnect", "invalid", "shallow-reset", "deep-reset", "unstable", "duplicate"} {
+		t.Run(kind, func(t *testing.T) {
+			s := &nativeFixtureStream{events: []provider.ChainEvent{forward}, terminal: provider.ErrChainSourceYield}
+			start := cp
+			switch kind {
+			case "disconnect":
+				s.terminal = provider.ErrChainSourceUnavailable
+			case "invalid":
+				s.terminal = provider.ErrChainSourceEvidence
+			case "shallow-reset":
+				s.events = append(s.events, provider.ChainEvent{Direction: provider.ChainBackward, RollbackTo: cp.Point, Tip: forward.Tip})
+			case "deep-reset":
+				s.events = append(s.events, provider.ChainEvent{Direction: provider.ChainBackward, RollbackTo: &provider.Point{Slot: 1, Hash: strings.Repeat("f", 64)}, Tip: forward.Tip})
+			case "unstable":
+				s.events[0].Tip.Slot--
+			case "duplicate":
+				start.Height = b.Height
+				start.Point = &o.Point
+			}
+			pull, err := pullNativeHistory(context.Background(), s, start, nil, 48)
+			switch kind {
+			case "invalid":
+				if !errors.Is(err, provider.ErrChainSourceEvidence) || len(pull.blocks) != 0 {
+					t.Fatal(pull, err)
+				}
+			case "deep-reset":
+				if !errors.Is(err, errHistoryRollback) || len(pull.blocks) != 0 {
+					t.Fatal(pull, err)
+				}
+			case "shallow-reset", "duplicate":
+				if !errors.Is(err, provider.ErrChainSourceYield) || len(pull.blocks) != 0 {
+					t.Fatal(pull, err)
+				}
+			case "unstable":
+				if err != nil || !pull.atTip || len(pull.blocks) != 0 || pull.stableThrough != b.Slot-1 {
+					t.Fatal(pull, err)
+				}
+			default:
+				if err != nil || len(pull.blocks) != 1 || pull.blocks[0].Hash != b.Hash {
+					t.Fatal(pull, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeOriginalRejectsNetworkIdentityEraAndBodyCorruption(t *testing.T) {
+	o, _ := nativeFixture(t, "conway", ledger.BlockTypeConway)
+	for _, variant := range []string{"network", "hash", "height", "slot", "ancestor", "era", "corrupt"} {
+		t.Run(variant, func(t *testing.T) {
+			bad := o
+			bad.Original.CBOR = bytes.Clone(o.Original.CBOR)
+			switch variant {
+			case "network":
+				bad.Original.Key.Network = "preview"
+			case "hash":
+				bad.Point.Hash = strings.Repeat("f", 64)
+			case "height":
+				bad.Height++
+			case "slot":
+				bad.Point.Slot++
+			case "ancestor":
+				bad.Ancestor = strings.Repeat("f", 64)
+			case "era":
+				bad.BlockType = ledger.BlockTypeConway + 1
+			case "corrupt":
+				bad.Original.CBOR[len(bad.Original.CBOR)-10] ^= 1
+				var err error
+				bad.Original, err = evidence.Capture(bad.Original.Key, bad.Original.CBOR, bad.Original.Provenance)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := DecodeOriginalBlock(bad, "mainnet"); err == nil {
+				t.Fatal("invalid original block accepted")
+			}
+		})
+	}
+}
+
+// This constructed ledger fixture covers the PR51 fields absent in many public
+// blocks. Its original bytes are the fixture bytes, never a claim of a real
+// mainnet block. The expected Ogmios document is built independently below.
+func syntheticNativeFixture(t testing.TB, failed bool) (provider.OriginalBlock, Block, store.Document) {
+	t.Helper()
+	template, _ := nativeFixture(t, "conway", ledger.BlockTypeConway)
+	encode := func(v any) cbor.RawMessage {
+		raw, err := cbor.Encode(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	a, b, c, d := bytes.Repeat([]byte{0x11}, 32), bytes.Repeat([]byte{0x22}, 32), bytes.Repeat([]byte{0x33}, 32), bytes.Repeat([]byte{0x44}, 32)
+	policy := bytes.Repeat([]byte{0xee}, 28)
+	signer := bytes.Repeat([]byte{0x55}, 28)
+	addrBytes := append([]byte{0x61}, bytes.Repeat([]byte{0x66}, 28)...)
+	addr, err := common.NewAddressFromBytes(addrBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	datum := []byte{0xd8, 0x79, 0x9f, 0x18, 0x01, 0xff}
+	sum := blake2b.Sum256(datum)
+	dh := hex.EncodeToString(sum[:])
+	value := []any{uint64(9007199254740993), map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): uint64(9007199254740993)}}}
+	out := map[uint]any{0: addrBytes, 1: value, 2: []any{uint64(1), cbor.Tag{Number: 24, Content: datum}}}
+	aux := encode(cbor.Tag{Number: 259, Content: map[uint]any{0: map[uint]any{721: map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): map[string]any{"name": "native-evidence"}}}}}})
+	auxHash := blake2b.Sum256(aux)
+	body := encode(map[uint]any{0: []any{[]any{b, uint64(2)}, []any{a, uint64(1)}}, 1: []any{out}, 2: uint64(18446744073709551615), 3: uint64(9007199254740995), 7: auxHash[:], 8: uint64(9007199254740993), 9: map[cbor.ByteString]any{cbor.NewByteString(policy): map[cbor.ByteString]any{cbor.NewByteString([]byte("A")): int64(7), cbor.NewByteString([]byte("B")): int64(-1)}}, 13: []any{[]any{b, uint64(0)}}, 14: []any{signer, bytes.Repeat([]byte{0x44}, 28)}, 16: out, 17: uint64(42), 18: []any{[]any{d, uint64(2)}, []any{c, uint64(1)}}})
+	witness := encode(map[uint]any{4: []any{cbor.RawMessage(datum)}, 5: []any{[]any{uint64(0), uint64(0), cbor.RawMessage{0xd8, 0x79, 0x80}, []any{uint64(1), uint64(2)}}, []any{uint64(1), uint64(0), cbor.RawMessage{0xd8, 0x7a, 0x80}, []any{uint64(1), uint64(2)}}}})
+	var parts []cbor.RawMessage
+	if _, err = cbor.Decode(template.Original.CBOR, &parts); err != nil {
+		t.Fatal(err)
+	}
+	parts[1], parts[2], parts[3] = encode([]cbor.RawMessage{body}), encode([]cbor.RawMessage{witness}), encode(map[uint]cbor.RawMessage{0: aux})
+	invalid := []uint{}
+	if failed {
+		invalid = []uint{0}
+	}
+	parts[4] = encode(invalid)
+	var hashes []byte
+	for _, part := range parts[1:] {
+		h := blake2b.Sum256(part)
+		hashes = append(hashes, h[:]...)
+	}
+	bodyHash := blake2b.Sum256(hashes)
+	var header, headerBody []cbor.RawMessage
+	if _, err = cbor.Decode(parts[0], &header); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = cbor.Decode(header[0], &headerBody); err != nil {
+		t.Fatal(err)
+	}
+	headerBody[7] = encode(bodyHash[:])
+	header[0] = encode(headerBody)
+	parts[0] = encode(header)
+	wire := encode(parts)
+	native, err := ledger.NewBlockFromCbor(ledger.BlockTypeConway, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := evidence.Capture(evidence.Key{Network: "mainnet", Kind: evidence.Block, Hash: native.Hash().String()}, wire, evidence.Provenance{Source: "synthetic-native-fixture", BlockHash: native.Hash().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := provider.OriginalBlock{BlockType: ledger.BlockTypeConway, Height: int64(native.BlockNumber()), Point: provider.Point{Slot: int64(native.SlotNumber()), Hash: native.Hash().String()}, Ancestor: native.PrevHash().String(), Original: p}
+	block, err := DecodeOriginalBlock(original, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := historyRawOutput(addr.String(), "9007199254740993", hex.EncodeToString(policy)+"41", "9007199254740993", "")
+	output["datum"], output["datumHash"] = hex.EncodeToString(datum), dh
+	expected := historyRawTx(native.Transactions()[0].Hash().String(), []any{store.Document{"transaction": store.Document{"id": hex.EncodeToString(a)}, "index": int64(1)}, store.Document{"transaction": store.Document{"id": hex.EncodeToString(b)}, "index": int64(2)}}, []any{output}, store.Document{hex.EncodeToString(policy): store.Document{"41": "7", "42": "-1"}})
+	expected["references"] = []any{store.Document{"transaction": store.Document{"id": hex.EncodeToString(c)}, "index": int64(1)}, store.Document{"transaction": store.Document{"id": hex.EncodeToString(d)}, "index": int64(2)}}
+	expected["requiredExtraSignatories"] = []any{strings.Repeat("44", 28), hex.EncodeToString(signer)}
+	expected["fee"] = store.Document{"ada": store.Document{"lovelace": json.Number("18446744073709551615")}}
+	expected["datums"] = store.Document{dh: hex.EncodeToString(datum)}
+	expected["redeemers"] = []any{store.Document{"validator": store.Document{"purpose": "spend", "index": int64(0)}, "redeemer": "d87980"}, store.Document{"validator": store.Document{"purpose": "mint", "index": int64(0)}, "redeemer": "d87a80"}}
+	expected["validityInterval"] = store.Document{"invalidBefore": uint64(9007199254740993), "invalidAfter": uint64(9007199254740995)}
+	expected["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{hex.EncodeToString(policy): store.Document{"41": store.Document{"name": "native-evidence"}}}}}}
+	if failed {
+		expected["spends"] = "collaterals"
+		expected["collaterals"] = []any{store.Document{"transaction": store.Document{"id": hex.EncodeToString(b)}, "index": int64(0)}}
+		expected["collateralReturn"] = output
+	}
+	return original, block, expected
+}
+
+func TestNativePR51ProjectionParityAndExactDatum(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		_, b, expected := syntheticNativeFixture(t, failed)
+		got, err := decodeHistoryTransaction(b.Transactions[0], b, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := decodeHistoryTransaction(expected, b, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Metadata byte-key identity is deliberately richer than Ogmios JSON;
+		// compare the contextual CIP25 lookup separately rather than collapsing.
+		gotMD, wantMD := got.Metadata, want.Metadata
+		got.Metadata, want.Metadata = nil, nil
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("PR51 native parity differs\ngot %#v\nwant %#v", got, want)
+		}
+		if !failed && store.String(CIP25(gotMD, strings.Repeat("ee", 28)+"41"), "name") != store.String(CIP25(wantMD, strings.Repeat("ee", 28)+"41"), "name") {
+			t.Fatal("metadata byte identity lost")
+		}
+		if len(got.Outputs) != 1 || got.Outputs[0].Datum != "d8799f1801ff" {
+			t.Fatal("datum normalized", got.Outputs)
+		}
+		if failed && (got.Outputs[0].Index != 1 || len(got.Mints) != 0 || len(got.Redeemers) != 0 || got.Fee != nil) {
+			t.Fatal("phase2 failure applied ordinary effects", got)
+		}
+	}
+}
+
+func TestNativeByronBoundaryNeverInventsOrdinaryCheckpoint(t *testing.T) {
+	previous := bytes.Repeat([]byte{0x11}, 32)
+	// A small valid boundary wire fixture keeps the dropped body as an
+	// indefinite list, as required by the pinned Byron decoder.
+	wire, err := cbor.Encode([]any{[]any{int32(764824073), previous, make([]byte, 32), []any{uint64(1), []any{uint64(100)}}, []any{map[uint]any{}}}, cbor.RawMessage{0x9f, 0xff}, []any{map[uint]any{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := ledger.NewBlockFromCbor(ledger.BlockTypeByronEbb, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := evidence.Capture(evidence.Key{Network: "mainnet", Kind: evidence.Block, Hash: native.Hash().String()}, wire, evidence.Provenance{Source: "synthetic-ebb", BlockHash: native.Hash().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := provider.OriginalBlock{BlockType: ledger.BlockTypeByronEbb, Height: int64(native.BlockNumber()), Point: provider.Point{Slot: int64(native.SlotNumber()), Hash: native.Hash().String()}, Ancestor: native.PrevHash().String(), Original: p}
+	b, err := DecodeOriginalBlock(o, "mainnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !b.EpochBoundary || b.Slot != -1 || len(b.Transactions) != 0 || b.Height != 100 {
+		t.Fatal("boundary became an ordinary block", b)
+	}
+	cp := provider.Checkpoint{Network: "mainnet", Height: 100, Point: &provider.Point{Slot: 21599, Hash: hex.EncodeToString(previous)}}
+	s := &nativeFixtureStream{events: []provider.ChainEvent{{Direction: provider.ChainForward, Block: &o, Tip: provider.Point{Slot: 30000, Hash: b.Hash}}}, terminal: provider.ErrChainSourceYield}
+	pull, err := pullNativeHistory(context.Background(), s, cp, nil, 48)
+	if !errors.Is(err, provider.ErrChainSourceYield) || len(pull.blocks) != 0 {
+		t.Fatal("boundary checkpoint would be committed", pull, err)
+	}
+}
+
+func TestNativeCapturedOgmiosMaryTransactionParity(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/parity/mainnet-mary-history.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var captured store.Document
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err = decoder.Decode(&captured); err != nil {
+		t.Fatal(err)
+	}
+	block, err := ParseBlock(captured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ogmios := range block.Transactions {
+		wire, err := hex.DecodeString(store.String(ogmios, "cbor"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := ledger.NewTransactionFromCbor(ledger.TxTypeMary, wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parts []cbor.RawMessage
+		if _, err = cbor.Decode(wire, &parts); err != nil || len(parts) < 2 {
+			t.Fatal("original transaction components unavailable", err)
+		}
+		projection, err := nativeHistoryTransaction(tx, parts[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeHistoryTransaction(projection, block, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := decodeHistoryTransaction(ogmios, block, "mainnet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The original body proves the required-signers field is absent in this
+		// era. This is stronger than the old JSON omission's unknown evidence.
+		if got.RequiredExtraSignatories == nil || len(got.RequiredExtraSignatories) != 0 || want.RequiredExtraSignatories != nil {
+			t.Fatal("unexpected captured signer evidence")
+		}
+		got.RequiredExtraSignatories = nil
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("captured Ogmios/native transaction projection differs for %s\ngot %#v\nwant %#v", got.ID, got, want)
+		}
+	}
+}

@@ -259,8 +259,8 @@ func TestWayupBundleAndTokenRecoveryUsesExactOwnerAndCompleteSourceValue(t *test
 					}
 					source := wayupRecoverySource(t, wayupTestData(t, d), assets)
 					// Positive raw baskets now have a priced adapter as well. Request
-                    // the explicit owner-only decoder to test cancellation.
-                    order, err := DecodeForeignRecovery(source, "mainnet")
+					// the explicit owner-only decoder to test cancellation.
+					order, err := DecodeForeignRecovery(source, "mainnet")
 					if err != nil || !order.RecoveryOnly || order.Wayup == nil || order.Owner != d.Owner || order.Seller != full || order.Kind != "ask" || order.Price.Sign() != 0 || order.Escrow.String() != source.Lovelace || order.Deposit.String() != source.Lovelace || len(order.Payouts) != 0 {
 						t.Fatal("recovery invented a sale, changed identity or lost escrow", order, err)
 					}

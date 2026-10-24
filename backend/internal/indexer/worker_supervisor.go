@@ -1,0 +1,212 @@
+package indexer
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/store"
+)
+
+const sourceLeaseTTL = time.Minute
+const sourceLeaseRenew = 10 * time.Second
+const workerDrainTimeout = 35 * time.Second
+
+var ErrWorkerDrainTimeout = errors.New("worker pipelines exceeded shutdown deadline")
+
+func NewProcessID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(id[:]), nil
+}
+
+type WorkerStatus struct {
+	chainReady         atomic.Bool
+	marketReady        atomic.Bool
+	archiveEnabled     bool
+	archiveHealthy     atomic.Bool
+	archiveFailures    atomic.Uint64
+	archiveLastSuccess atomic.Int64
+}
+
+func (s *WorkerStatus) setReady(pipeline string, ready bool) {
+	if pipeline == "chain" {
+		s.chainReady.Store(ready)
+	} else if pipeline == "market" {
+		s.marketReady.Store(ready)
+	}
+}
+
+type namedPipeline struct {
+	name string
+	run  func(context.Context) error
+}
+
+// supervise gives each pipeline its own cancellation scope, then drains every
+// started pipeline on startup/runtime failure or SIGTERM. An engine exclusively
+// owns its Run/Close lifetime; the supervisor never closes a running engine.
+func supervise(ctx context.Context, pipelines []namedPipeline, drain time.Duration) error {
+	if len(pipelines) == 0 || drain <= 0 {
+		return errors.New("invalid worker supervisor")
+	}
+	results := make(chan error, len(pipelines))
+	cancels := make([]context.CancelFunc, 0, len(pipelines))
+	for _, p := range pipelines {
+		child, cancel := context.WithCancel(ctx)
+		cancels = append(cancels, cancel)
+		go func() {
+			err := p.run(child)
+			if err == nil && child.Err() == nil {
+				err = errors.New("pipeline stopped unexpectedly")
+			}
+			if err != nil {
+				err = fmt.Errorf("%s: %w", p.name, err)
+			}
+			results <- err
+		}()
+	}
+	var first error
+	remaining := len(pipelines)
+	select {
+	case <-ctx.Done():
+	case first = <-results:
+		remaining--
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	timer := time.NewTimer(drain)
+	defer timer.Stop()
+	for remaining > 0 {
+		select {
+		case err := <-results:
+			remaining--
+			if first == nil && err != nil && !errors.Is(err, context.Canceled) {
+				first = err
+			}
+		case <-timer.C:
+			return errors.Join(first, ErrWorkerDrainTimeout)
+		}
+	}
+	if ctx.Err() != nil && errors.Is(first, context.Canceled) {
+		return nil
+	}
+	return first
+}
+
+// RunContinuous runs the continuously scheduled pipelines and private metrics
+// publisher without an HTTP request. Pool/provider admission is shared; mutable
+// engine state, proof sessions, queue claims and contexts are independent.
+func RunContinuous(ctx context.Context, chain, market *Engine) error {
+	if chain == nil || market == nil || chain == market || chain.DB == nil || chain.DB != market.DB || chain.Provider == nil || market.Provider == nil || chain.Provider == market.Provider {
+		return errors.New("continuous worker requires two independent engines/providers and one shared database pool")
+	}
+	if chain.DB.Pool.Config().MaxConns > 4 {
+		return errors.New("continuous worker SQL pool exceeds four connections")
+	}
+	if chain.Provider.Config.Public.Network != market.Provider.Config.Public.Network {
+		return errors.New("continuous worker networks differ")
+	}
+	processID, err := NewProcessID()
+	if err != nil {
+		return err
+	}
+	status := &WorkerStatus{archiveEnabled: chain.ArchiveMaintenance != nil}
+	chain.ProcessID, market.ProcessID = processID, processID
+	chain.WorkerStatus, market.WorkerStatus = status, status
+	// Queue is a value receiver, so even its metrics reader copies all fields.
+	// Finish immutable configuration before any engine or publisher starts.
+	chain.Queue.SourceLeaseRequired, market.Queue.SourceLeaseRequired = true, true
+	chain.continuousWorker, market.continuousWorker = true, true
+	pipelines := []namedPipeline{
+		{"chain", func(ctx context.Context) error { return chain.Run(ctx, "chain") }},
+		{"market", func(ctx context.Context) error { return market.Run(ctx, "market") }},
+		{"metrics", func(ctx context.Context) error { return publishWorkerMetrics(ctx, chain, status) }},
+	}
+	if status.archiveEnabled {
+		pipelines = append(pipelines, namedPipeline{"archive", func(ctx context.Context) error { return maintainWorkerArchive(ctx, chain, status) }})
+	}
+	return supervise(ctx, pipelines, workerDrainTimeout)
+}
+
+// sourceWorker alone owns discovery, root cursor scheduling and metadata
+// repairs. Standby processes continue catalog/market projection claims while
+// waiting to acquire this lease; they do not open a competing chain stream.
+func (e *Engine) sourceWorker(ctx context.Context, name string) error {
+	idle := idleBackoff{}
+	for ctx.Err() == nil {
+		acquireCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		lease, err := e.DB.AcquireWorkerLease(acquireCtx, "chain-source:"+e.Provider.Config.Public.Network, e.ProcessID, sourceLeaseTTL)
+		cancel()
+		if errors.Is(err, store.ErrWorkerLeaseHeld) {
+			if !pause(ctx, idle.next()) {
+				return nil
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("acquire chain source: %w", err)
+		}
+		leaseCtx, cancel := context.WithCancel(store.WithWorkerLease(provider.WithAdmissionClass(ctx, provider.AdmissionIngestion), lease))
+		if err := e.Queue.RecoverSourceClaims(leaseCtx); err != nil {
+			cancel()
+			releaseCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = lease.Release(releaseCtx)
+			stop()
+			return err
+		}
+		renewResult := make(chan error, 1)
+		go func() {
+			ticker := time.NewTicker(sourceLeaseRenew)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-leaseCtx.Done():
+					renewResult <- nil
+					return
+				case <-ticker.C:
+					renewCtx, stop := context.WithTimeout(leaseCtx, 10*time.Second)
+					err := lease.Renew(renewCtx, sourceLeaseTTL)
+					stop()
+					if err != nil {
+						cancel()
+						renewResult <- err
+						return
+					}
+				}
+			}
+		}()
+		err = e.worker(leaseCtx, name)
+		cancel()
+		renewErr := <-renewResult
+		releaseCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		releaseErr := lease.Release(releaseCtx)
+		stop()
+		if ctx.Err() != nil {
+			return nil
+		}
+		return errors.Join(err, renewErr, releaseErr)
+	}
+	return nil
+}
+
+// A quiet queue makes at most one claim every two seconds; fresh work resets
+// immediately to 100 ms. This never pauses the continuously scheduled source.
+type idleBackoff struct{ delay time.Duration }
+
+func (b *idleBackoff) next() time.Duration {
+	if b.delay == 0 {
+		b.delay = 100 * time.Millisecond
+	} else {
+		b.delay = min(2*time.Second, 2*b.delay)
+	}
+	return b.delay
+}
+func (b *idleBackoff) reset() { b.delay = 0 }

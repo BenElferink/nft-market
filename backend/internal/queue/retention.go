@@ -7,43 +7,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PruneHistory retains 14 days of operational receipts. Never prune live work,
-// unresolved/parked failures, chain data, or the anti-resurrection tombstones.
-// Each receipt/job delete is capped at 500; even a huge window is incremental.
+// Unresolved projection failures can outlive their queue receipt. Preserve the
+// original retry source even when the generic queue failure is already resolved.
+const operationalEvidenceHold = `EXISTS(SELECT FROM index_sync_failures f WHERE f.chain='cardano' AND f.resolved_at IS NULL AND (f.id=j.idempotency_key OR f.entity_key=j.payload->>'unit' OR f.entity_key=j.payload->>'txHash' OR f.entity_key=(j.payload->'match'->>'transaction_id')||'#'||(j.payload->'match'->>'output_index') OR f.body->>'datumHash'=COALESCE(j.waiting_datum_hash,j.payload->'match'->>'datum_hash')))`
+
+// PruneHistory trims completed operational detail after 14 days. Durable final
+// receipts, claim tokens, idempotency keys, windows, cursors, signed resync state
+// and rollback tombstones survive. Unresolved/dormant work is never trimmed.
+// The per-row marker resumes the bounded indexed scan without age-only deletion.
 func (q Queue) PruneHistory(ctx context.Context, name string) error {
 	pipeline := "chain"
 	if strings.HasPrefix(name, "market-") {
 		pipeline = "market"
 	}
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM queue_failures WHERE job_id IN(SELECT job_id FROM queue_failures WHERE queue=$1 AND resolved_at<now()-interval '14 days' ORDER BY resolved_at,job_id FOR UPDATE SKIP LOCKED LIMIT 500)`, name); err != nil {
+		if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout='5s'`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM indexer_jobs WHERE id IN(SELECT j.id FROM indexer_jobs j WHERE j.queue=$1 AND j.finished_at<now()-interval '14 days' AND NOT EXISTS(SELECT FROM queue_failures f WHERE f.job_id=j.id) ORDER BY j.finished_at,j.id FOR UPDATE SKIP LOCKED LIMIT 500)`, name); err != nil {
+		if _, err := tx.Exec(ctx, `WITH picked AS(SELECT f.job_id FROM queue_failures f JOIN indexer_jobs j ON j.id=f.job_id WHERE f.queue=$1 AND f.resolved_at<now()-interval '14 days' AND f.detail_pruned_at IS NULL AND j.finished_at IS NOT NULL AND j.payload->>'kind' IS DISTINCT FROM 'sync-market-policy' AND NOT `+operationalEvidenceHold+` AND NOT `+dormantJob+` ORDER BY f.resolved_at,f.job_id FOR UPDATE OF f SKIP LOCKED LIMIT 500) UPDATE queue_failures f SET payload=public.evidence_archive_operational_receipt(f.payload),detail_pruned_at=clock_timestamp() FROM picked p WHERE f.job_id=p.job_id`, name); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT w.id FROM work_windows w WHERE w.pipeline=$1 AND w.completed_at<now()-interval '14 days' AND w.pending=0 AND NOT EXISTS(SELECT FROM indexer_jobs j WHERE j.finished_at IS NULL AND j.payload->>'window'=w.id) AND NOT EXISTS(SELECT FROM queue_failures f WHERE f.resolved_at IS NULL AND f.payload->>'window'=w.id) ORDER BY w.completed_at,w.id FOR UPDATE SKIP LOCKED LIMIT 8`, pipeline)
-		if err != nil {
+		if _, err := tx.Exec(ctx, `WITH picked AS(SELECT j.id FROM indexer_jobs j WHERE j.queue=$1 AND j.finished_at<now()-interval '14 days' AND j.detail_pruned_at IS NULL AND j.payload->>'kind' IS DISTINCT FROM 'sync-market-policy' AND NOT EXISTS(SELECT FROM queue_failures f WHERE f.job_id=j.id AND f.resolved_at IS NULL) AND NOT `+operationalEvidenceHold+` AND NOT `+dormantJob+` ORDER BY j.finished_at,j.id FOR UPDATE SKIP LOCKED LIMIT 500) UPDATE indexer_jobs j SET payload=public.evidence_archive_operational_receipt(j.payload),last_error=NULL,detail_pruned_at=clock_timestamp() FROM picked p WHERE j.id=p.id`, name); err != nil {
 			return err
 		}
-		windows := []string{}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			windows = append(windows, id)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `DELETE FROM window_completions WHERE (window_id,item_key) IN(SELECT window_id,item_key FROM window_completions WHERE window_id=ANY($1::text[]) ORDER BY window_id,item_key LIMIT 500)`, windows); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `DELETE FROM work_windows w WHERE w.id=ANY($1::text[]) AND NOT EXISTS(SELECT FROM window_completions c WHERE c.window_id=w.id)`, windows)
+		_, err := tx.Exec(ctx, `WITH picked AS(SELECT w.id FROM work_windows w WHERE w.pipeline=$1 AND w.completed_at<now()-interval '14 days' AND w.pending=0 AND w.detail_pruned_at IS NULL AND NOT EXISTS(SELECT FROM indexer_jobs j WHERE j.finished_at IS NULL AND j.payload->>'window'=w.id) AND NOT EXISTS(SELECT FROM queue_failures f WHERE f.resolved_at IS NULL AND f.payload->>'window'=w.id) ORDER BY w.completed_at,w.id FOR UPDATE SKIP LOCKED LIMIT 8) UPDATE work_windows w SET body=w.body-'diagnostics'-'debug',detail_pruned_at=clock_timestamp() FROM picked p WHERE w.id=p.id`, pipeline)
 		return err
 	})
 }

@@ -61,5 +61,8 @@ func (a *admission) cleanupDue() bool {
 }
 
 func durableLimit(r *http.Request) bool {
+	if r.Method == http.MethodPost && (r.URL.Path == "/assets/batch" || r.URL.Path == "/collections/batch") {
+		return false
+	}
 	return r.Method != http.MethodGet && r.Method != http.MethodHead
 }

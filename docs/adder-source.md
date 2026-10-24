@@ -1,0 +1,118 @@
+# Native Adder source
+
+`HISTORY_SOURCE=ogmios` remains the default. The optional `adder` source runs a
+separate pinned executable so Adder 0.45.0 and its gOuroboros 0.204.1 graph cannot
+alter the backend's gOuroboros 0.210.0 / Plutigo 0.8.0 graph. Build the executable
+with the repository's Go 1.27.2 runtime:
+
+```sh
+go -C backend/compat/adder build -mod=readonly -o /absolute/path/aggro-adder ./cmd/aggro-adder
+```
+
+The executable embeds Adder's real pipeline with a demand-driven UTxO RPC input
+and an unbuffered blocking output. It does not use the stock input's normalized
+protobuf fallback, fixed-start automatic reconnect, observer/SSE output or
+ambiguous rollback mapping. A private stdin/stdout protocol carries original
+bytes and fixed error labels. Credentials travel through stdin; the backend
+does not inherit its secret-bearing environment into the child or pass keys in
+command arguments. HTTP/2 TLS verifies the configured endpoint; redirects are
+rejected. Plain HTTP is accepted only for loopback qualification by backend
+configuration validation.
+
+## Configuration and target qualification
+
+The source requires all of these explicit settings:
+
+| Setting | Requirement |
+| --- | --- |
+| `HISTORY_SOURCE` | `adder` |
+| `ADDER_BRIDGE_PATH` | Absolute path to the executable regular file |
+| `UTXORPC_URL` | Reviewed HTTPS v1beta UTxO RPC endpoint |
+| `UTXORPC_API_KEY` | Target credential, when required |
+| `UTXORPC_KEY_HEADER` | Defaults to `dmtr-api-key`; valid HTTP header name |
+| `UTXORPC_ORIGINAL_CBOR_VERIFIED` | `true` only after target byte/format qualification |
+| `UTXORPC_METERING_VERIFIED` | `true` only after target tier/quota/stream-metering receipt |
+
+Both verification flags default to false and fail startup when `adder` is
+selected without them. They record operator receipts; setting them does not
+establish those receipts. These settings authorize neither a paid plan nor a
+production source switch. The selected Free admission policy stays globally
+bounded across replicas. Unary `ReadGenesis`, stream openings, received
+protocol messages and stream events are counted separately; none is silently
+declared a billable unit. The existing v1alpha original-CBOR sample is not a
+v1beta Adder qualification.
+
+The accepted `NativeBytes` format is one exact node-to-client CBOR wrapper
+`[block_type, original_block]`. Missing bytes, normalized-only protobuf,
+unwrapped bytes, trailing data and eras after Conway fail closed. In particular,
+the local Dingo qualification's unwrapped format is not implicitly accepted.
+UTxO RPC must provide `ReadGenesis` with the configured network magic and a
+post-action `Tip` on each FollowTip action. The independent Ogmios source must
+also prove the configured network and exact saved slot/hash on each open.
+
+## Commit, rollback and recovery
+
+The application requests one event at a time. The native input has no application
+prefetch queue. Native messages and backend frames have byte bounds; a discovery
+pull is also bounded by total bytes, blocks, responses, mint units and time.
+The child owns a six-second cancellation deadline and a seven-second hard exit
+which survive backend death. An independently watched parent pipe cancels a
+stalled provider immediately on EOF. Cancellation also closes blocked output.
+The backend waits for actual child termination before releasing its shared
+provider session; uncertain owners are retained for explicit recovery under the
+[provider admission contract](provider-admission.md).
+
+The authoritative decoder verifies header/body identity using the pinned backend
+codec, preserves original body/witness/auxiliary slices with transaction ordinal
+and block provenance, and projects complete Values, datum preimages, canonical
+input/reference ordering, signer sets, purpose/index redeemers, mint/burn,
+validity presence, metadata, collateral outcomes and actual successful fees.
+Original standalone transaction envelopes are never synthesized from block
+components. Only transactions selected by the existing history retention rules
+enqueue original components into the SQL archive outbox. The complete chain is
+not archived.
+
+The provider process and session close before waiting for SQL. History evidence,
+projections, jobs and the existing watch-bound checkpoint then commit in one
+queue/source-fenced transaction. The source acknowledges only the exact durable
+row after commit; FollowTip itself has no remote commit-ACK operation. A failed
+or ambiguous commit/ACK therefore resumes SQL's saved point. The watch
+fingerprint and 2160-slot stability rule remain unchanged. Byron epoch boundaries
+never become invented ordinary-block checkpoints.
+
+`Reset` identifies a retained point. `Undo` identifies a removed block and maps
+to its original-header ancestor, using a known in-pull or durable point. The
+post-action chain tip remains separate and may be ahead of that stream cursor;
+it is usable as the retained point only when its hash binds the removed header's
+ancestor. An unknown ancestor fails closed. Uncommitted suffixes can be
+discarded. A rollback or contradiction
+crossing the durable point freezes affected work for the existing explicit
+recovery process; it does not authorize a SQL rewind.
+
+An unavailable native transport may fall back at the discovery boundary to
+freshly verified Ogmios from the same durable slot/hash. Malformed native
+evidence, wrong network/point and unsupported format do not trigger silent
+fallback. A validated stable prefix may commit after an ordinary transport end
+or admission yield. Original full-block/transaction components remain unknown
+when the legacy Ogmios JSON path is used. Fresh listing and transaction queries
+retain their separate validated ledger path.
+
+## Local checks
+
+Use a fresh loopback PostgreSQL 16 `aggro_go_ci` database for the SQL fixtures.
+Never point `TEST_DATABASE_URL` at development or production data.
+
+```sh
+go -C backend test -race -count=1 ./internal/indexer -run 'TestNative'
+go -C backend test -race -count=1 ./internal/provider ./internal/config -run 'Test(Native|Adder)'
+go -C backend/compat/adder test -mod=readonly -race -count=1 ./...
+go -C backend/compat/adder vet ./...
+go -C backend/compat/adder mod verify
+```
+
+The offline multi-era and constructed PR51 fixtures, HTTP/2 loopback provider,
+real parent-death subprocess tests, SQL failures, claim fencing, duplicate
+restart, source close before SQL waits, and exact-point Ogmios fallback test the
+source implementation. They do not establish live metering, production
+original-byte availability, provider termination behavior after a frozen host,
+deployment, cutover or activation.

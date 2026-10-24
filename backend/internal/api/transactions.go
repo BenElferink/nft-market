@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
 	"net/http"
@@ -33,6 +34,10 @@ func submissionResponse(hash string, err error) (any, error) {
 }
 
 func transactionError(err error) error {
+	var capacity provider.AdmissionError
+	if errors.As(err, &capacity) || errors.Is(err, provider.ErrAdmissionUnavailable) || errors.Is(err, provider.ErrAdmissionLeaseLost) {
+		return err
+	}
 	message := err.Error()
 	if regexp.MustCompile(`^Listing price changed\. Live price: [0-9]+ lovelace\.$`).MatchString(message) || regexp.MustCompile(`^An exact payout or bid is below the minimum UTxO \([0-9]+ lovelace\)\.`).MatchString(message) {
 		return invalid(message)

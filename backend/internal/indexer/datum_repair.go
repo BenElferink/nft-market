@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/evidence"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/jackc/pgx/v5"
@@ -51,15 +53,33 @@ func datumBackoff(hash string, misses int) time.Duration {
 }
 
 func (e *Engine) storedDatum(ctx context.Context, hash string) (string, error) {
-	var cbor string
-	err := e.DB.Pool.QueryRow(ctx, `SELECT cbor FROM chain_history_datums WHERE hash=$1`, hash).Scan(&cbor)
+	var cbor *string
+	var archived *int64
+	err := e.DB.Pool.QueryRow(ctx, `SELECT cbor,archive_record_id FROM chain_history_datums WHERE hash=$1`, hash).Scan(&cbor, &archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
-	if err == nil {
-		err = validateHistoryDatum(hash, cbor)
+	if err != nil {
+		return "", err
 	}
-	return cbor, err
+	if cbor == nil {
+		if archived == nil || e.Evidence == nil {
+			return "", errors.New("retained original datum requires verified archive")
+		}
+		p, err := e.Evidence.ReadEvidence(ctx, evidence.Key{Network: e.Provider.Config.Public.Network, Kind: evidence.Datum, Hash: hash})
+		if err != nil {
+			return "", err
+		}
+		raw := hex.EncodeToString(p.CBOR)
+		if err = validateHistoryDatum(hash, raw); err != nil {
+			return "", err
+		}
+		return raw, nil
+	}
+	if err = validateHistoryDatum(hash, *cbor); err != nil {
+		return "", err
+	}
+	return *cbor, nil
 }
 
 func (e *Engine) historyDatum(ctx context.Context, hash string) (string, error) {
@@ -110,7 +130,7 @@ func (e *Engine) historyDatum(ctx context.Context, hash string) (string, error) 
 		err = provider.ValidateDatum(hash, cbor)
 		if err == nil {
 			err = e.DB.WithTx(ctx, func(tx pgx.Tx) error {
-				if _, err := tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2) ON CONFLICT DO NOTHING`, hash, cbor); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL`, hash, cbor); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `DELETE FROM datum_lookup_state WHERE hash=$1 AND lease_token=$2`, hash, token); err != nil {

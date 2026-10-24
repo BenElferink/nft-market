@@ -82,8 +82,8 @@ type OriginalBlock struct {
 }
 
 // On backward events RollbackTo is the RETAINED ancestor (nil means origin),
-// never the header of a removed block. NFT-184 must translate Adder Undo/Reset
-// distinctly before constructing this event. A rollback across committed
+// never the header of a removed block. The Adder adapter translates Undo/Reset
+// distinctly and preserves the independent current chain tip. A rollback across committed
 // evidence freezes affected work for explicit recovery; no silent SQL rewind.
 type ChainEvent struct {
 	Direction  ChainDirection
@@ -92,10 +92,11 @@ type ChainEvent struct {
 	Tip        Point
 }
 
-// ChainSource is the authoritative ingestion seam for NFT-184. Open must prove
-// the configured network and intersect the exact saved checkpoint, including on
-// failover. It cannot fall back to normalized JSON/protobuf without native CBOR.
-// Existing Ogmios ingestion remains wired as before; no new source is enabled.
+// ChainSource supplies original native blocks when the explicitly enabled source
+// passes its capability gates. Open proves the configured network and intersects
+// the exact saved checkpoint. A native stream never substitutes normalized JSON
+// or protobuf for original CBOR. The indexer separately retains verified Ogmios
+// JSON fallback at the durable checkpoint; that path leaves originals unknown.
 type ChainSource interface {
 	Open(context.Context, Checkpoint) (ChainStream, error)
 }

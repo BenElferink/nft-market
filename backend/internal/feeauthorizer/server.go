@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -104,7 +105,7 @@ func (s *Server) wrap(fn operation) http.HandlerFunc {
 		defer s.inFlight.Add(-1)
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		r = r.WithContext(ctx)
+		r = r.WithContext(provider.WithAdmissionClass(ctx, provider.AdmissionTransaction))
 		if err := s.caller(ctx, r.Header.Get("Authorization")); err != nil {
 			respond(w, 403, store.Document{"error": "Private caller is not authorized."})
 			return
@@ -113,7 +114,11 @@ func (s *Server) wrap(fn operation) http.HandlerFunc {
 		if e != nil {
 			status, message := 503, "Fee authorization unavailable."
 			var p publicError
-			if errors.As(e, &p) {
+			var capacity provider.AdmissionError
+			if errors.As(e, &capacity) {
+				status, message = 429, "Chain provider is busy."
+				w.Header().Set("Retry-After", strconv.Itoa(capacity.RetryAfterSeconds()))
+			} else if errors.As(e, &p) {
 				status, message = p.Status, p.Message
 			}
 			slog.Warn("fee authorization rejected", "operation", r.URL.Path, "error", e)
