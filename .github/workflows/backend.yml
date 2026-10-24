@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - backend/**
+      - deploy/local/dingo/**
+      - scripts/check-go-compat.sh
       - packages/tx/test-fixtures/**
       - .github/actions/setup-go/**
       - .github/workflows/backend.yml
@@ -11,6 +13,8 @@ on:
     branches: [main]
     paths:
       - backend/**
+      - deploy/local/dingo/**
+      - scripts/check-go-compat.sh
       - packages/tx/test-fixtures/**
       - .github/actions/setup-go/**
       - .github/workflows/backend.yml
@@ -62,3 +66,19 @@ jobs:
         run: go build ./...
       - name: Race tests with real PostgreSQL migrations
         run: go test -race -count=1 ./...
+
+  compatibility:
+    name: Isolated ${{ matrix.profile }} compatibility graph
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [adder, dingo]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+        with:
+          workload: compatibility-${{ matrix.profile }}-race
+      - name: Explicit module build, race tests and vet
+        run: sh scripts/check-go-compat.sh "${{ matrix.profile }}"

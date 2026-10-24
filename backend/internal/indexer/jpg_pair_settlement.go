@@ -52,6 +52,11 @@ func (e *Engine) jpgV2HistoricalInputs(ctx context.Context, m provider.Match, re
 	if len(addresses) == 0 {
 		return "", nil, false, false, nil
 	}
+	releaseArchive, pinErr := e.PinHistoryDatums(ctx, m.Spent.TxHash, m.DatumHash)
+	if pinErr != nil {
+		return "", nil, false, false, pinErr
+	}
+	defer releaseArchive()
 	tx, err := e.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return "", nil, false, false, err

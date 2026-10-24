@@ -7,12 +7,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/provider"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/idtoken"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -82,6 +84,15 @@ func (c *Client) Call(ctx context.Context, path string, payload any) (json.RawMe
 	raw, e := io.ReadAll(io.LimitReader(response.Body, 500001))
 	if e != nil || len(raw) > 500000 || !json.Valid(raw) {
 		return nil, errors.New("invalid authorizer response")
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		retry := 1
+		if values := response.Header.Values("Retry-After"); len(values) == 1 {
+			if seconds, err := strconv.Atoi(values[0]); err == nil && seconds >= 1 && seconds <= 60 {
+				retry = seconds
+			}
+		}
+		return nil, provider.AdmissionError{RetryAfter: time.Duration(retry) * time.Second}
 	}
 	if response.StatusCode != 200 {
 		var b struct {

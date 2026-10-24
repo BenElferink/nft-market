@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/evidence"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
@@ -32,12 +33,18 @@ type Venue struct {
 	Address string `json:"address"`
 }
 type Engine struct {
-	mintStart    *Block
-	historyProof historyProof
-	DB           *store.DB
-	Provider     *provider.Client
-	Queue        queue.Queue
-	Venues       []Venue
+	mintStart          *Block
+	historyProof       historyProof
+	DB                 *store.DB
+	Provider           *provider.Client
+	ChainSource        provider.ChainSource
+	Evidence           evidence.Reader
+	Queue              queue.Queue
+	Venues             []Venue
+	ProcessID          string
+	WorkerStatus       *WorkerStatus
+	ArchiveMaintenance func(context.Context) error
+	continuousWorker   bool
 }
 type Work struct {
 	Kind      string          `json:"kind"`
@@ -97,92 +104,131 @@ func (e *Engine) Kick(ctx context.Context, pipeline string) error {
 	return err
 }
 func (e *Engine) Run(ctx context.Context, pipeline string) error {
+	if pipeline != "chain" && pipeline != "market" {
+		return errors.New("unknown pipeline")
+	}
+	if e.ProcessID == "" {
+		var err error
+		e.ProcessID, err = NewProcessID()
+		if err != nil {
+			return err
+		}
+	}
+	if !e.Queue.SourceLeaseRequired {
+		e.Queue.SourceLeaseRequired = true
+	}
+	defer e.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if err := cardano.VerifyRelease(e.Provider.Config.Public.Release); err != nil {
 		return err
 	}
-	if err := e.Provider.Verify(ctx, e.ProofAddresses()); err != nil {
+	if err := e.Provider.Verify(provider.WithAdmissionClass(ctx, provider.AdmissionStartup), e.ProofAddresses()); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	if pipeline == "chain" {
 		e.mintStart = nativeAssetStart(e.Provider.Config.Public.Network)
 	}
 	if err := e.Kick(ctx, pipeline); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
+	if e.WorkerStatus != nil {
+		e.WorkerStatus.setReady(pipeline, true)
+		defer e.WorkerStatus.setReady(pipeline, false)
+	}
+	// Preserve the standalone deployment profile. Only the combined allocation
+	// uses one worker per queue to bound in-flight payloads and shared resources.
 	counts := map[string]int{}
 	if pipeline == "chain" {
 		counts = map[string]int{"chain-indexer-discover": 1, "chain-indexer-policy": 2, "chain-indexer-asset": 4}
 	} else if pipeline == "market" {
 		counts = map[string]int{"market-indexer": 2, "market-indexer-item": 4}
-	} else {
-		return errors.New("unknown pipeline")
+	}
+	if e.continuousWorker {
+		for name := range counts {
+			counts[name] = 1
+		}
 	}
 	var wg sync.WaitGroup
+	results := make(chan error, 7)
 	for name, n := range counts {
 		for i := 0; i < n; i++ {
 			wg.Add(1)
-			go func() { defer wg.Done(); e.worker(ctx, name) }()
+			go func() {
+				defer wg.Done()
+				if name == "chain-indexer-discover" {
+					results <- e.sourceWorker(ctx, name)
+				} else {
+					results <- e.worker(provider.WithAdmissionClass(ctx, provider.AdmissionBatch), name)
+				}
+			}()
 		}
 	}
+	defer wg.Wait()
+	defer cancel()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			wg.Wait()
-			e.Close()
 			return nil
+		case err := <-results:
+			if err == nil && ctx.Err() == nil {
+				err = errors.New("indexer queue stopped unexpectedly")
+			}
+			return err
 		case <-ticker.C:
 			if err := e.Kick(ctx, pipeline); err != nil {
-				slog.Error("indexer kick failed", "pipeline", pipeline, "error", err)
+				return fmt.Errorf("%s recurring kick: %w", pipeline, err)
 			}
 		}
 	}
 }
-func (e *Engine) worker(ctx context.Context, name string) {
+func (e *Engine) worker(ctx context.Context, name string) error {
 	nextRecovery := time.Time{}
+	idle := idleBackoff{}
 	for ctx.Err() == nil {
 		// Maintenance is independent of idle polling, bounded to once per worker
 		// every 30 seconds. Recovery keeps final-claim crashes durable.
 		if time.Now().After(nextRecovery) {
 			nextRecovery = time.Now().Add(30 * time.Second)
 			if err := e.Queue.Recover(ctx, name); err != nil {
-				slog.Error("queue recovery failed", "queue", name, "error", err)
-				if !pause(ctx, time.Second) {
-					return
-				}
-				continue
+				return fmt.Errorf("%s recovery: %w", name, err)
 			}
 			if err := e.Queue.PruneHistory(ctx, name); err != nil {
-				slog.Error("queue history retention failed", "queue", name, "error", err)
+				return fmt.Errorf("%s history retention: %w", name, err)
 			}
 		}
 		ready, err := e.historyQueueReady(ctx, name)
-		if err != nil || !ready {
-			if err != nil {
-				slog.Error("history readiness failed", "queue", name, "error", err)
-			}
-			if !pause(ctx, time.Second) {
-				return
+		if err != nil {
+			return fmt.Errorf("%s history readiness: %w", name, err)
+		}
+		if !ready {
+			if !pause(ctx, idle.next()) {
+				return nil
 			}
 			continue
 		}
 		j, err := e.Queue.Claim(ctx, name)
 		if err != nil {
-			slog.Error("queue claim failed", "queue", name, "error", err)
-			if !pause(ctx, time.Second) {
-				return
-			}
-			continue
+			return fmt.Errorf("%s claim: %w", name, err)
 		}
 		if j == nil {
-			if !pause(ctx, 250*time.Millisecond) {
-				return
+			if !pause(ctx, idle.next()) {
+				return nil
 			}
 			continue
 		}
+		idle.reset()
 		jobCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
+		renewErrors := make(chan error, 1)
 		go func() {
 			defer close(done)
 			ticker := time.NewTicker(30 * time.Second)
@@ -192,7 +238,8 @@ func (e *Engine) worker(ctx context.Context, name string) {
 				case <-jobCtx.Done():
 					return
 				case <-ticker.C:
-					if e.Queue.Renew(jobCtx, j) != nil {
+					if err := e.Queue.Renew(jobCtx, j); err != nil {
+						renewErrors <- err
 						cancel()
 						return
 					}
@@ -202,8 +249,33 @@ func (e *Engine) worker(ctx context.Context, name string) {
 		err = e.Process(jobCtx, j)
 		cancel()
 		<-done
+		select {
+		case renewErr := <-renewErrors:
+			if !errors.Is(renewErr, queue.ErrLostClaim) && ctx.Err() == nil {
+				return fmt.Errorf("%s claim renewal: %w", name, renewErr)
+			}
+		default:
+		}
 		if err != nil {
 			failureCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			yielded := errors.Is(err, provider.ErrAdmissionLeaseLost) || errors.Is(err, provider.ErrChainSourceYield)
+			if ctx.Err() != nil || yielded || errors.Is(err, store.ErrWorkerLeaseLost) || errors.Is(err, queue.ErrLostClaim) {
+				abandonErr := e.Queue.Abandon(failureCtx, j)
+				stop()
+				if abandonErr != nil && !errors.Is(abandonErr, queue.ErrLostClaim) {
+					return abandonErr
+				}
+				if ctx.Err() != nil {
+					return nil
+				}
+				if errors.Is(err, store.ErrWorkerLeaseLost) {
+					return err
+				}
+				if yielded && !pause(ctx, 100*time.Millisecond) {
+					return nil
+				}
+				continue
+			}
 			var missing *missingDatum
 			var deferred *deferredDatum
 			if name == "market-indexer-item" && (errors.As(err, &missing) || errors.As(err, &deferred)) {
@@ -227,8 +299,12 @@ func (e *Engine) worker(ctx context.Context, name string) {
 			failure := e.Queue.Fail(failureCtx, j, err)
 			stop()
 			slog.Error("indexer job failed", "queue", name, "job", j.ID, "error", err, "recordError", failure)
+			if failure != nil && !errors.Is(failure, queue.ErrLostClaim) {
+				return fmt.Errorf("%s record failure: %w", name, failure)
+			}
 		}
 	}
+	return nil
 }
 func pause(ctx context.Context, d time.Duration) bool {
 	select {
@@ -242,6 +318,11 @@ func (e *Engine) Process(ctx context.Context, j *queue.Job) error {
 	var w Work
 	if err := json.Unmarshal(j.Payload, &w); err != nil {
 		return errors.New("invalid queue payload")
+	}
+	if e.Queue.SourceLeaseRequired && (w.Kind == "chain-start" || w.Kind == "chain-discover" || w.Kind == "chain-metadata-repair") {
+		if j.Queue != "chain-indexer-discover" || store.WorkerLeaseFromContext(ctx) == nil {
+			return store.ErrWorkerLeaseLost
+		}
 	}
 	switch w.Kind {
 	case "chain-start":
@@ -330,11 +411,12 @@ func (e *Engine) chainStart(ctx context.Context, j *queue.Job) error {
 }
 
 type Block struct {
-	Height, Slot  int64
-	Hash          string
-	Ancestor      string
-	EpochBoundary bool
-	Transactions  []store.Document
+	Height, Slot     int64
+	Hash             string
+	Ancestor         string
+	EpochBoundary    bool
+	Transactions     []store.Document
+	OriginalEvidence map[string][]evidence.Payload `json:"-"`
 }
 
 func strictInteger(v any) (int64, bool) {
@@ -465,6 +547,11 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 	progress := chainProgress{Height: height, Slot: slot, Hash: hash}
 	queuedUnits := map[string]bool{}
 	deadline := time.Now().Add(90 * time.Second)
+	if admitted, ok := s.(interface{ AdmissionDeadline() time.Time }); ok {
+		if d := admitted.AdmissionDeadline(); !d.IsZero() && d.Add(-500*time.Millisecond).Before(deadline) {
+			deadline = d.Add(-500 * time.Millisecond)
+		}
+	}
 	sawForward := false
 	atTip := false
 	stop := "bound"
@@ -474,6 +561,9 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 	for ; responses < 10000 && len(blocks) < 5000 && time.Now().Before(deadline); responses++ {
 		r, responseBytes, err := s.CallSized(ctx, "nextBlock", map[string]any{})
 		if err != nil {
+			if errors.Is(err, provider.ErrAdmissionLeaseLost) && len(blocks) > 0 {
+				return historyPull{blocks: blocks, stop: "provider-yield", bytes: bufferedBytes}, nil
+			}
 			return historyPull{}, err
 		}
 		tip := store.Number(mapOf(r["tip"]), "slot")
@@ -545,7 +635,7 @@ func pullHistoryBlocks(ctx context.Context, s historyBlockStream, height, slot i
 
 func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 	defer func() {
-		if errors.Is(resultErr, loyalty.ErrChainRegression) || errors.Is(resultErr, errHistoryRollback) {
+		if errors.Is(resultErr, loyalty.ErrChainRegression) || errors.Is(resultErr, errHistoryRollback) || errors.Is(resultErr, provider.ErrChainCheckpointContradiction) {
 			suspensionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if err := loyalty.Suspend(suspensionCtx, e.DB, e.Provider.Config.Public.Network); err != nil {
@@ -591,46 +681,39 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		bootstrap = e.mintStart
 		height, slot, hash = bootstrap.Height, bootstrap.Slot, bootstrap.Hash
 	}
-	s, closeStream, err := e.connectHistoryStream(ctx)
-	if err != nil {
-		return err
-	}
-	defer closeStream()
-	var point any = "origin"
-	if height >= 0 {
-		point = map[string]any{"slot": slot, "id": hash}
-	}
-	r, err := s.Call(ctx, "findIntersection", map[string]any{"points": []any{point}})
-	if err != nil {
-		return err
-	}
-	if r["intersection"] == nil {
-		return errors.New("saved chain intersection is unavailable")
-	}
-	if height >= 0 {
-		p := mapOf(r["intersection"])
-		if store.Number(p, "slot") != slot || store.String(p, "id") != hash {
-			return errors.New("saved chain intersection changed")
-		}
-	}
-
 	blocks := []Block{}
 	if bootstrap != nil {
-		intersection := mapOf(r["intersection"])
-		if store.Number(intersection, "slot") != bootstrap.Slot || store.String(intersection, "id") != bootstrap.Hash {
-			return errors.New("native-asset start checkpoint was not authenticated")
-		}
 		blocks = append(blocks, *bootstrap)
 	}
-	pull, err := pullHistoryBlocks(ctx, s, height, slot, hash, blocks, discoveryUnits)
+	var pull historyPull
+	var sourceStream provider.ChainStream
+	var sourceCheckpoint provider.Checkpoint
+	if e.ChainSource != nil {
+		sourceCheckpoint, err = e.sourceCheckpoint(ctx, j, height, slot, hash)
+		if err != nil {
+			return err
+		}
+		pull, sourceStream, err = e.pullChainSource(ctx, sourceCheckpoint, blocks)
+		if errors.Is(err, provider.ErrChainSourceUnavailable) {
+			// A failed native pull has no acknowledged progress. Prove Ogmios
+			// afresh and resume the same durable point; retain original full-block
+			// evidence as unknown on this legacy JSON transport.
+			if err = e.Provider.VerifyChainCheckpoint(ctx, sourceCheckpoint); err == nil {
+				pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap)
+			}
+		}
+	} else {
+		if e.Provider.Config.HistorySource == "adder" {
+			return errors.New("Adder chain source is not configured")
+		}
+		pull, err = e.pullOgmiosHistory(ctx, height, slot, hash, bootstrap)
+	}
 	if err != nil {
 		return err
 	}
 	blocks, atTip, stableThrough := pull.blocks, pull.atTip, pull.stableThrough
-	// The authenticated pull is fully buffered. Release provider capacity before
-	// waiting for the commit fence or projecting its ledger effects.
-	closeStream()
-	return e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
+	// Both source paths have released their provider capacity before this fence.
+	err = e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var current int64
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(714903519)"); err != nil {
 			return err
@@ -725,6 +808,23 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if sourceStream != nil {
+		// ACK only the exact durable row, including an empty-origin commit.
+		// A crash/read error here safely replays the already committed prefix.
+		h, s, hsh, readErr := e.historyCursor(ctx)
+		if readErr != nil {
+			return readErr
+		}
+		saved, readErr := e.sourceCheckpoint(ctx, j, h, s, hsh)
+		if readErr != nil {
+			return readErr
+		}
+		return sourceStream.Acknowledge(ctx, saved)
+	}
+	return nil
 }
 
 // Cursor commits and kicks share this lock, so a recurring root cannot create

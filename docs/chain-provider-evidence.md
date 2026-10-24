@@ -1,10 +1,18 @@
 # Chain provider and original evidence contract
 
 This reference freezes the PR51 compatibility boundary at
-`24a47d69cd1db674d57e6e9b444d94ed677cff3f`. It defines internal adapter contracts;
-Adder ingestion, shared provider admission, archive storage/retention, worker
-supervision and hosting are separate implementations. Existing Ogmios ingestion,
-public OpenAPI and browser construction remain in use.
+`24a47d69cd1db674d57e6e9b444d94ed677cff3f` and defines the internal adapter
+contracts used by the gated chain and evidence implementations. The default
+Ogmios source, public OpenAPI and browser construction retain their existing
+semantics. Shared provider admission, the selectable Adder bridge, archive
+storage/retention and combined worker implement separate parts of this contract;
+source availability does not qualify or activate a production target.
+
+See [provider admission](provider-admission.md), [Adder source](adder-source.md),
+[selective evidence archive](evidence-archive.md),
+[continuous worker](continuous-worker.md) and [local Dingo qualification](dingo-local.md)
+for configuration, verification commands, supported limits and recovery behavior.
+Cloud hosting and activation remain separately gated.
 
 ## Dependency profiles
 
@@ -15,12 +23,19 @@ import, `replace`, vendoring or a local patch to make a failing graph compile.
 | --- | --- | --- | --- | --- | --- |
 | `backend/go.mod` | 1.27.2 / 1.27.2 | absent | 0.210.0 | 0.8.0 | absent / 0.19.2 |
 | `backend/compat/adder/go.mod` | 1.27.2 / 1.27.2 | 0.45.0 | 0.204.1 | 0.6.1 | 0.1.0 / 0.19.2 |
+| `backend/compat/dingo/go.mod` (local only) | 1.27.2 / 1.27.2 | absent | 0.213.11 | 0.9.10 | absent / 0.19.2 |
 
-The compatibility module pins the released Adder adapter for offline tests; it is
-not a running process, service definition or production ingestion adapter. Its
-`go.sum` pins the resolved graph. Backend dependencies and sums are unchanged.
+The Adder compatibility module pins the released graph and contains the
+`cmd/aggro-adder` process bridge. The backend launches that configured executable
+through private pipes, retaining a byte boundary between dependency graphs.
+The bridge replaces the stock lossy UTxO RPC input with demand-driven original
+block delivery and blocking output. It does not enable ingestion by default or
+qualify a production provider. Each module's `go.sum` pins its resolved graph.
 Adder 0.45.0 is commit `be2e6f75307b50ef31af06ac1ba548056ca0c3d9`, module checksum
 `h1:rhV8sZpItTV7gnip8+BGQ56y2ZFzdLHT44rBR5gcf6c=`.
+The Dingo 0.87.1 profile has no production caller; its selected local coverage,
+upstream runtime, release-binary audit gap and production deferral are documented
+in the [local qualification](dingo-local.md).
 
 Upstream [Adder's manifest](https://github.com/blinklabs-io/adder/blob/be2e6f75307b50ef31af06ac1ba548056ca0c3d9/go.mod)
 requires Go 1.26.0; its gOuroboros/Plutigo/SDK profiles require Go 1.25.7 and
@@ -48,8 +63,8 @@ codec. The isolated module is not a production approval for either approach.
 | Submission | `Client.Submit` | Private validator after wallet-witness/fresh-ledger checks; durable candidate and body hash survive an ambiguous response; no automatic re-signing |
 | Datum preimage | `Client.Datum` validates exact hash-bound bytes from existing providers; `chain_history_datums.cbor` | Cardano decoders, indexer repair, APIs and transaction continuations; current `ReadEvidence` supports only this existing datum capability |
 | Retained settlement | `chain_history_outputs.body`, `chain_history_transactions`, raw member tables | `cnft_settlement`, `tokenriot_settlement`, JPG/venue Value settlement, store views/volume; unavailable evidence cannot authenticate a sale |
-| Future native source | `provider.ChainSource`/`ChainStream` | NFT-184; no implementation or source flag is installed by this contract |
-| Future original retrieval | `evidence.Reader`, `Payload`, `Locator` | NFT-186/187; unavailable block/transaction originals return `ErrUnavailable`, not reconstructed bytes |
+| Selectable native source | `provider.ChainSource`/`ChainStream` with the isolated Adder bridge | Original NativeBytes, exact point, bounded pull and commit acknowledgement; opt-in capability and provider gates apply |
+| Original retrieval | `evidence.Reader`, `Payload`, `Locator`, selective SQL outbox and private archive | Only authenticated captured originals are available; absent block/transaction originals remain `ErrUnavailable`, never reconstructed bytes |
 
 `transactions.Provider` composes `LedgerQueries`, `DatumReader`, `Evaluator` and
 `Submitter` plus its existing `ByUnit` discovery method. Its method set is
@@ -195,14 +210,17 @@ Searchable normalized history, memberships, accounting/loyalty, cursors and
 rollback protection remain in SQL. Referenced generations outlive every row and
 retained backup; no age-only deletion.
 
-No migration is added by this freeze. Transactional 024–026, concurrent
+The original freeze added no migration. Transactional 024–026, concurrent
 `027_market_order_owner_key.sql`, transactional 028–029 and all existing concurrent
 indexes remain byte-identical; `evidence/testdata/pr51.json` pins their SHA-256s.
-At this baseline there are no migrations after 029. The migration runner's applied
-checksum checks and transactional-before-concurrent ordering remain unchanged.
-Archive/source/fence owners must inspect current main for newer migrations before
-allocating the next unused ID, and document any additive columns/roles plus
-producer/consumer compatibility. No public API schema change is needed here.
+The later implementation adds 030 for global provider admission, 031–032 for
+archive/retention, 033 for worker leases and observations, and 034 for bounded
+console stream views plus its concurrent ordered index. The migration
+runner's applied-checksum checks and transactional-before-concurrent ordering
+remain unchanged. Reinspect current main before allocating another identifier;
+never modify an already-applied migration. The linked implementation references
+explain additive schema/role contracts and producer/consumer compatibility.
+No public API schema change is needed here.
 
 ## Local compatibility checks
 
@@ -216,14 +234,16 @@ go -C backend vet ./...
 go -C backend build ./...
 go -C backend mod verify
 go -C backend/compat/adder test -mod=readonly -count=1 ./... github.com/blinklabs-io/adder/input/utxorpc github.com/blinklabs-io/adder/event
-go -C backend/compat/adder mod verify
+sh scripts/check-go-compat.sh adder
+sh scripts/check-go-compat.sh dingo
 ```
 
 The first command needs `TEST_DATABASE_URL` for SQL cases. Private browser
 handshake tests are invoked by the corresponding `packages/tx` integration tests;
 standalone Go runs skip those wrappers. Explicit live-provider tests remain opt-in.
-The nested compatibility module is excluded from `go -C backend test ./...`;
-run its separate command explicitly. No command above dispatches hosted CI. Local fixtures do not prove deployed
+Both nested compatibility modules are excluded from `go -C backend test ./...`;
+run their separate commands explicitly. No command above dispatches hosted CI.
+Local fixtures do not prove deployed
 provider original-byte availability, stream metering, live recovery or activation.
 
 Regression anchors:
@@ -245,3 +265,10 @@ Regression anchors:
 * Existing Cardano codec/Plutus and browser → Go transaction fixtures guard exact
   hashes, deployed scripts, network/action/composition restrictions and signing
   intent; the separate Adder module exercises its pinned native-block/event path.
+
+The backend CI definition invokes both compatibility graphs explicitly; the
+backend module's `go test ./...` does not traverse nested modules. The Dingo
+source checks do not download a platform executable. Its actual-process byte
+receipt remains the separately reproduced [local qualification](dingo-local.md).
+Hosted CI execution and billing remain separate from these source definitions
+and local results.

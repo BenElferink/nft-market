@@ -20,7 +20,12 @@ type Job struct {
 	Attempts  int
 	Token     int64
 }
-type Queue struct{ DB *store.DB }
+type Queue struct {
+	DB *store.DB
+	// Enabled by the real engine lifecycle, including the standalone command.
+	// Projection-only queues retain their independent per-job SQL claims.
+	SourceLeaseRequired bool
+}
 
 // A disposition belongs to a recorded output/hash pair, not every use of that
 // hash. Explicit dependencies cover spent inputs; detached output jobs already
@@ -131,6 +136,16 @@ func (q Queue) Fail(ctx context.Context, j *Job, cause error) error {
 
 func (q Queue) Commit(ctx context.Context, j *Job, fn func(pgx.Tx) error) error {
 	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		lease := store.WorkerLeaseFromContext(ctx)
+		protected := j.Queue == "chain-indexer-discover"
+		if protected && q.SourceLeaseRequired && lease == nil {
+			return store.ErrWorkerLeaseLost
+		}
+		if protected && lease != nil {
+			if err := lease.Assert(ctx, tx); err != nil {
+				return err
+			}
+		}
 		var live bool
 		e := tx.QueryRow(ctx, `SELECT claim_token=$2 AND locked_until>now() AND finished_at IS NULL FROM indexer_jobs WHERE id=$1::uuid FOR UPDATE`, j.ID, j.Token).Scan(&live)
 		if e != nil {
@@ -149,7 +164,39 @@ func (q Queue) Commit(ctx context.Context, j *Job, fn func(pgx.Tx) error) error 
 		if tag.RowsAffected() != 1 {
 			return ErrLostClaim
 		}
+		if protected && lease != nil {
+			return lease.Assert(ctx, tx)
+		}
 		return nil
+	})
+}
+
+// Abandon returns interrupted work to its queue without consuming a retry or
+// completing a window. A replaced claim can never release its successor.
+func (q Queue) Abandon(ctx context.Context, j *Job) error {
+	tag, err := q.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET locked_until=NULL,attempts=GREATEST(attempts-1,0) WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>clock_timestamp()`, j.ID, j.Token)
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrLostClaim
+	}
+	return err
+}
+
+// RecoverSourceClaims fences work left by the prior source owner immediately
+// after lease acquisition. Its old commit is already invalid; advancing the job
+// token also prevents its renew/fail path from delaying the replacement source.
+func (q Queue) RecoverSourceClaims(ctx context.Context) error {
+	lease := store.WorkerLeaseFromContext(ctx)
+	if lease == nil {
+		return store.ErrWorkerLeaseLost
+	}
+	return q.DB.WithTx(ctx, func(tx pgx.Tx) error {
+		if err := lease.Assert(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE indexer_jobs SET locked_until=NULL,claim_token=claim_token+1 WHERE queue='chain-indexer-discover' AND finished_at IS NULL AND locked_until IS NOT NULL`); err != nil {
+			return err
+		}
+		return lease.Assert(ctx, tx)
 	})
 }
 

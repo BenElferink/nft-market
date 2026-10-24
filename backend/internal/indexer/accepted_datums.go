@@ -55,7 +55,7 @@ func (e *Engine) acceptedDatum(ctx context.Context, m provider.Match) error {
 			return err
 		}
 		return e.DB.WithTx(ctx, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2) ON CONFLICT DO NOTHING`, m.DatumHash, raw); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO chain_history_datums(hash,cbor) VALUES($1,$2) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL`, m.DatumHash, raw); err != nil {
 				return err
 			}
 			return wakeMarketDatumJobs(ctx, tx, m.DatumHash)
@@ -118,6 +118,15 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	if e.Provider.Config.Public.Network != m.Network {
 		return nil, errors.New("accepted manifest network mismatch")
 	}
+	hashes := make([]string, 0, len(m.Entries))
+	for _, entry := range m.Entries {
+		hashes = append(hashes, entry.Hash)
+	}
+	releaseArchive, pinErr := e.PinHistoryDatums(ctx, "", hashes...)
+	if pinErr != nil {
+		return nil, pinErr
+	}
+	defer releaseArchive()
 	tx, err := e.DB.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err

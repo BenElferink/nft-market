@@ -124,7 +124,7 @@ func (p Payload) Verify() error {
 var ErrUnavailable = errors.New("original evidence unavailable")
 
 // Reader returns ErrUnavailable for absent/unknown bytes, never an empty success
-// or reconstructed JSON. Corruption and identity mismatches are errors. A future
+// or reconstructed JSON. Corruption and identity mismatches are errors. The
 // SQL/archive reader verifies a trusted locator before returning the same bytes.
 type Reader interface {
 	ReadEvidence(context.Context, Key) (Payload, error)
@@ -134,7 +134,8 @@ type Reader interface {
 // object generation. Offset/Length refer to compressed bytes; SHA256 covers the
 // original uncompressed CBOR. ManifestSHA256 binds the generation, schema,
 // network, key and provenance. A locator is not a public or signed URL.
-// No archive I/O, manifest writer, retention or eviction is implemented here.
+// Archive I/O, immutable manifests and retention live in internal/archive and
+// internal/store; this package only defines the byte-identity contract.
 type Locator struct {
 	Compression        string     `json:"compression"`
 	Key                Key        `json:"key"`

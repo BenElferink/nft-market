@@ -42,8 +42,13 @@ type Public struct {
 	TradingAvailable bool     `json:"tradingAvailable"`
 }
 type Config struct {
-	TrustedProxyCIDRs []netip.Prefix
-	TrustedFrontendIP netip.Addr
+	ProviderAdmission                            ProviderAdmission
+	UTxORPCURL, UTxORPCKey                       string
+	AdderBridgePath, UTxORPCKeyHeader            string
+	UTxORPCOriginalCBOR, UTxORPCMeteringVerified bool
+	DatabaseMaxConnections                       int32
+	TrustedProxyCIDRs                            []netip.Prefix
+	TrustedFrontendIP                            netip.Addr
 
 	BlockfrostFallbackUntil                                         time.Time
 	HistorySource                                                   string
@@ -78,7 +83,10 @@ func Load() (Config, error) {
 		}
 		c.BlockfrostFallbackUntil = until
 	}
-	if c.HistorySource != "ogmios" && c.HistorySource != "kupo" {
+	if err := c.loadProviderAdmission(); err != nil {
+		return c, err
+	}
+	if c.HistorySource != "ogmios" && c.HistorySource != "kupo" && c.HistorySource != "adder" {
 		return c, errors.New("invalid HISTORY_SOURCE")
 	}
 	for _, origin := range []string{c.Public.StorefrontOrigin, c.Public.APIOrigin} {
@@ -93,7 +101,7 @@ func Load() (Config, error) {
 		c.AllowedOrigins["http://localhost:3000"] = true
 		c.AllowedOrigins["http://127.0.0.1:3000"] = true
 	}
-	for _, raw := range []string{c.KupoURL, c.OgmiosURL, c.KoiosURL} {
+	for _, raw := range []string{c.KupoURL, c.OgmiosURL, c.KoiosURL, c.UTxORPCURL} {
 		if raw == "" {
 			continue
 		}
@@ -148,6 +156,9 @@ func Load() (Config, error) {
 			return c, errors.New("trusted proxy configuration requires the exact Gateway frontend IP")
 		}
 		c.TrustedFrontendIP = ip.Unmap()
+	}
+	if err := ValidateChainSource(&c); err != nil {
+		return c, err
 	}
 	// The API verifies release bytes, provider identity and registry initialization
 	// before advertising trading. Merely supplying a file never enables it.

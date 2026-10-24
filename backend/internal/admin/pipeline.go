@@ -272,14 +272,16 @@ func ReadPipelineChildren(ctx context.Context, db *store.DB, parent, cursor, sta
 		// policy before LIMIT, even though only 101 nodes can be returned.
 		pageQuery := `SELECT kind,key,aux FROM ` + pageSource + ` WHERE kind IN (` + kindList + `) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY kind,key,aux LIMIT $8`
 		if id.Kind == "stream" {
-			// Jobs sort before windows. Read only the remaining window capacity
-			// after fixing the eligible job page, retaining every state/parent/
-			// cursor predicate before its LIMIT. LIMIT 0 avoids unused venue I/O.
-			branch := func(kind, states, limitSQL string) string {
-				return `(SELECT kind,key,aux FROM console_observe.pipeline_stream_candidates WHERE kind='` + kind + `' AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT ` + limitSQL + `)`
+			// Each kind is bounded by the known page limit. A computed remaining
+			// LIMIT hides that bound from the planner and sorts every venue window.
+			// Skip windows entirely when jobs fill the page; otherwise the final
+			// identity-page limit discards at most one extra bounded window page.
+			branch := func(kind, states, gate string) string {
+				source := map[string]string{"job": "pipeline_stream_jobs", "window": "pipeline_stream_windows"}[kind]
+				return `(SELECT kind,key,aux FROM console_observe.` + source + ` WHERE kind='` + kind + `' AND (` + gate + `) AND ($4='' OR $4 IN (` + states + `)) AND (` + condition + `) AND ($4='' OR state=$4) AND (kind,key,aux)>($5,$6,$7) ORDER BY key LIMIT $8)`
 			}
-			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved','dormant'", "$8")
-			windows := branch("window", "'active','complete','superseded'", "GREATEST(0,$8-(SELECT count(*) FROM stream_jobs))")
+			jobs := branch("job", "'ready','leased','delayed','exhausted','complete','retryable','parked','resolved','dormant'", "true")
+			windows := branch("window", "'active','complete','superseded'", "(SELECT count(*) FROM stream_jobs)<$8")
 			pageQuery = `WITH stream_jobs AS MATERIALIZED ` + jobs + ` SELECT kind,key,aux FROM (SELECT kind,key,aux FROM stream_jobs UNION ALL ` + windows + `) stream_page ORDER BY kind,key,aux LIMIT $8`
 		}
 

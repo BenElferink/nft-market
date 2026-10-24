@@ -64,7 +64,10 @@ func Open(ctx context.Context, c config.Config) (*DB, error) {
 		pc.ConnConfig.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: c.DatabaseServerName}
 		pc.ConnConfig.Fallbacks = nil
 	}
-	pc.MaxConns = 8
+	pc.MaxConns, e = c.DatabasePoolLimit()
+	if e != nil {
+		return nil, e
+	}
 	pc.MaxConnLifetime = 30 * time.Minute
 	pc.ConnConfig.ConnectTimeout = 10 * time.Second
 	pool, e := pgxpool.NewWithConfig(ctx, pc)

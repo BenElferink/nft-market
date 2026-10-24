@@ -779,6 +779,13 @@ func (s Service) submit(ctx context.Context, r Request, registryOperation *Regis
 	}
 	hash, err := s.Provider.Submit(ctx, signed)
 	if err != nil {
+		// AdmissionError proves that no submit payload was dispatched. Preserve the
+		// same reviewed body/witnesses and let the caller retry after backpressure.
+		// Every error after a possible write remains ambiguous under the body hash.
+		var capacity provider.AdmissionError
+		if errors.As(err, &capacity) {
+			return "", err
+		}
 		return "", &PendingSubmissionError{Hash: tx.Hash}
 	}
 	if !strings.EqualFold(hash, tx.Hash) {

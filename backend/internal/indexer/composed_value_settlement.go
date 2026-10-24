@@ -27,6 +27,11 @@ func (e *Engine) composedValueHistoricalInputs(ctx context.Context, match provid
 	if !e.historyEnabled() || e.DB == nil || match.Spent == nil || !cardano.Hash.MatchString(match.Spent.TxHash) || match.Spent.Slot <= 0 {
 		return none, false, false, nil
 	}
+	releaseArchive, pinErr := e.PinHistoryDatums(ctx, match.Spent.TxHash, match.DatumHash)
+	if pinErr != nil {
+		return none, false, false, pinErr
+	}
+	defer releaseArchive()
 	tx, err := e.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return none, false, false, err

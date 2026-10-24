@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
 	"github.com/benelferink/nft-market/backend/internal/provider"
@@ -74,7 +75,7 @@ func (e *Engine) connectHistoryStream(ctx context.Context) (*provider.Session, f
 		e.historyProof.generation++
 		e.discardHistoryProof()
 	}
-	s, err := e.Provider.Connect(ctx)
+	s, err := e.Provider.Connect(provider.WithAdmissionClass(ctx, provider.AdmissionIngestion))
 	if err != nil {
 		unlock()
 		return nil, nil, err
@@ -119,7 +120,9 @@ func (e *Engine) historyQueueReady(ctx context.Context, name string) (bool, erro
 	return ready, err
 }
 
-func (e *Engine) historyEnabled() bool { return e.Provider.Config.HistorySource == "ogmios" }
+func (e *Engine) historyEnabled() bool {
+	return e.Provider.Config.HistorySource == "ogmios" || e.Provider.Config.HistorySource == "adder"
+}
 func (e *Engine) historyWatchHash() string {
 	// Retention changes invalidate old coverage: an installed cursor cannot
 	// authenticate references, ordinals or body signers acquired after this version.
@@ -303,6 +306,14 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 			knownOutputs[m.UTxO().Ref.String()] = m
 		}
 		if relevant {
+			// Retain only components of transactions selected by the existing
+			// history rules. The outbox, projection and cursor share this commit;
+			// no complete chain archive is introduced by the native source.
+			for _, payload := range b.OriginalEvidence[t.ID] {
+				if _, err = store.CaptureEvidence(ctx, tx, payload, archive.Context{Reason: "history", BlockSlot: b.Slot, TransactionID: t.ID, ObservedAt: time.Now()}); err != nil {
+					return err
+				}
+			}
 			var bodySignatories any
 			var spendingInputs any
 			var spendingRedeemers any
@@ -330,7 +341,7 @@ func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b B
 				return err
 			}
 			var inserted string
-			err = tx.QueryRow(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT DO NOTHING RETURNING hash`, hash, datum).Scan(&inserted)
+			err = tx.QueryRow(ctx, `INSERT INTO chain_history_datums(hash,cbor) SELECT $1,$2 WHERE EXISTS(SELECT FROM chain_history_outputs WHERE body->>'datum_hash'=$1) ON CONFLICT(hash) DO UPDATE SET cbor=EXCLUDED.cbor WHERE chain_history_datums.cbor IS NULL RETURNING hash`, hash, datum).Scan(&inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}

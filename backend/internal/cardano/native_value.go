@@ -5,7 +5,7 @@ package cardano
 // explicit token choice under PolicyID before transaction preparation.
 type NativePrice struct {
 	PolicyID string `json:"policyId"`
-	Name string `json:"assetName"`
+	Name     string `json:"assetName"`
 	Quantity string `json:"quantity"`
-	AnyToken bool `json:"anyToken"`
+	AnyToken bool   `json:"anyToken"`
 }

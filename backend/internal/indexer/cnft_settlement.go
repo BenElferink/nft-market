@@ -52,6 +52,11 @@ func (e *Engine) cnftHistoricalEvidence(ctx context.Context, m provider.Match, p
 	if !e.historyEnabled() || e.DB == nil || m.Spent == nil || m.Created == nil || !cardano.Hash.MatchString(m.Spent.TxHash) || m.Spent.Slot <= 0 {
 		return nil, nil
 	}
+	releaseArchive, pinErr := e.PinHistoryDatums(ctx, m.Spent.TxHash, m.DatumHash)
+	if pinErr != nil {
+		return nil, pinErr
+	}
+	defer releaseArchive()
 	tx, err := e.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err

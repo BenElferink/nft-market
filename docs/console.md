@@ -167,6 +167,12 @@ tables and two fixed expression-statistics objects before running migrations. Th
 writes while indexing existing history. A failed concurrent build must be inspected
 and its invalid index repaired before retrying; the tool never drops indexes.
 Fresh databases create the same indexes through migration `019`.
+Migration `034` adds kind-specific stream candidate views with the same seven
+safe identity/state/parent columns. Its companion
+`migrations/concurrent/034_pipeline_stream.sql` builds one ordered partial index
+on validated market windows through the ordinary migrator's concurrent-index
+phase. It lets a bounded stream page read windows in key order instead of
+sorting every historical window at the venue; no raw-table role grant is added.
 
 `console-migrate` uses the console image with the existing migrator identity,
 waits for both managed roles, applies embedded additive migrations and runs a
@@ -245,6 +251,16 @@ bounded limit. `GET /api/v1/pipeline/node` resolves an exact node for deep links
 Hierarchy reads keep the three-second statement deadline and use transaction-local
 custom plans so repeated prepared requests retain parent-specific selectivity. This
 setting does not change PostgreSQL defaults or other service transactions.
+Stream reads select a bounded job page and, when capacity remains, a bounded
+window page before resolving node details. Existing window/catalog parents take
+precedence over a stream link, and an absent stream parent has no children.
+State filters and keyset cursors apply before each kind's limit, including the
+job-to-window page boundary; completed historical evidence remains visible.
+The collector reads shared admission counters through SQL. Its independent
+Ogmios tip probe is disabled; live tip and lag stay unavailable with an explicit
+observation time/reason until an admitted worker observation supplies them. See
+[shared provider admission](provider-admission.md) for the Free limits and recovery
+contract.
 Node fields expose safe identifiers, numeric evidence, relation links and
 allowlisted details; arbitrary job payloads, claim tokens and raw errors are
 excluded. The existing indexer observation gains an additive typed topology.

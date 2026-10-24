@@ -1,4 +1,5 @@
-// This module qualifies an isolated Adder graph; it is not backend ingestion.
+// The executable ingestion bridge keeps this isolated Adder graph separate from
+// the backend. These fixtures freeze its native bytes and lossy event boundary.
 package addercompat_test
 
 import (

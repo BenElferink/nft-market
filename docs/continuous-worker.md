@@ -1,0 +1,122 @@
+# Continuous chain and market worker
+
+`backend worker` runs both indexers continuously, including when the API has no
+visitors. It creates separate chain and market engines and provider clients,
+sharing one SQL pool and the durable provider admission policy. It does not open
+an HTTP listener. The standalone `chain-indexer` and `market-indexer` commands
+remain available; the chain command uses the same source lease protection.
+
+## Launch limits
+
+The process uses `GOMAXPROCS=1`, a 1536 MiB Go soft memory limit (or a lower
+existing `GOMEMLIMIT`), and four SQL connections shared by the two engines,
+source renewal and metrics. `WORKER_DATABASE_MAX_CONNECTIONS` may lower the pool
+to two or three; values outside 2–4 fail before connecting. A soft Go memory
+limit is not a container memory limit. The intended allocation is one CPU and
+2 GiB; it still requires the workload qualification owned by P-NFT-13.
+
+Each queue has one worker: chain discovery, policy, asset, market dispatch and
+market item. The second process can increase projection capacity without opening
+a second authoritative chain stream. Request services and workers share the
+provider quotas described in [chain provider evidence](chain-provider-evidence.md).
+Replica count never increases the selected Free allowances.
+
+Quiet queues back off from 100 ms to two seconds; completed work resets the
+delay. Root kicks continue every minute. Neither live ingestion nor projection
+recovery depends on HTTP traffic. Expected provider turn expiry returns
+interrupted work immediately without recording a data failure or consuming a
+retry. The source reconnects from the committed checkpoint.
+
+When private evidence archiving is explicitly enabled, both engines receive the
+same verified reader and one additional supervised maintenance loop delivers the
+durable outbox. Its work is bounded to 30 seconds, with a five-second normal
+cadence. Object/verification failures record a fixed safe metric and back off
+from one to 30 seconds while indexing continues; SQL persistence or recording
+failure stops the supervised worker. Raw object errors never enter these logs.
+Archive access is default off, and eviction retains its separate qualification
+and activation gates.
+
+Only indexing and explicitly supported historical operator commands open the
+archive client. The API and authorizer do not acquire GCS identities or hydration
+write permissions from shared environment variables. Their live/unspent/pending
+dependencies must remain pinned hot in SQL. Enabling eviction therefore requires
+verified consumer/pin coverage, not just a configured reader constructor.
+
+## Ownership and recovery
+
+Migration `033_worker_lease.sql` adds `worker_leases` and private
+`worker_processes` snapshots. Apply migrations through the existing release
+procedure before starting this command. The worker does not migrate on startup.
+Only the indexer role receives these table privileges.
+
+Every process receives a cryptographically random identity. Exactly one holds
+`chain-source:<network>` for one minute, renewing every ten seconds. This lease
+owns all discovery-queue work, including root cursor scheduling and historical
+metadata repair. Standby processes can still claim catalog and market jobs.
+
+Every protected queue commit locks and checks the source owner and monotonic
+fence before writing, and checks its deadline again with the database wall clock
+immediately before commit. Per-job claim tokens and deadlines remain mandatory
+for every queue. The lease row survives release so old fences cannot be reused.
+Taking over the source also advances tokens on interrupted discovery claims;
+the old process cannot renew, fail or commit those claims. Finished checkpoints,
+ledger effects, queued successors and signed resync completion retain their
+existing transaction boundaries.
+
+SIGTERM cancels both pipelines, stops new claims, interrupts network work and
+drains started engines before their resources close. Interrupted claims return
+without consuming a retry; already committed work remains committed. Startup,
+queue, lease-renewal or metrics-database failure cancels both pipelines. The
+supervisor allows 35 seconds to drain and reports a deadline failure if necessary.
+A managed process restart opens the persisted checkpoint; it never installs an
+uncommitted received point. After a hard crash, a replacement waits for the
+source lease deadline, then recovers source claims immediately. An unreleased
+Ogmios session fails closed until confirmed termination/recovery: SQL expiry
+alone cannot prove that a frozen old process closed its physical socket.
+Source-lease replacement never bypasses that admission gate. Ordinary projection
+claims retain their existing visibility/recovery rules.
+
+## Private capacity snapshots
+
+Every 15 seconds the process writes schema version 1 to
+`worker_processes.metrics` and structured logs. Snapshot rows are keyed by
+process identity and contain:
+
+- Chain/market startup readiness and current source owner, fence and lease
+  deadline. Overall `ready` requires both initialized pipelines and a live
+  source lease; it does not assert that historical indexing is caught up.
+- Process user plus system CPU percentage relative to one CPU. The first sample
+  is unknown. Go heap/system allocation bytes and current/maximum SQL connections
+  are separate measurements; Go allocation bytes are not resident memory.
+- Per-queue runnable count and oldest runnable age, plus delayed, leased,
+  exhausted and dormant counts. Runnable uses the same admission rules as
+  claiming. Age starts at `run_at`; delayed, currently leased and accepted
+  unavailable datum jobs do not produce runnable age. Revealed datum evidence
+  wakes the matching jobs normally.
+- Archive enablement/health, fixed failure count and last successful maintenance
+  time. An archive outage is visible separately from ingestion readiness.
+
+Stopped processes clear readiness when SQL is available. A hard crash can leave
+a snapshot behind, so consumers must verify freshness and compare source fence
+information with the current lease. Reject missing/stale CPU, SQL or provider
+evidence rather than treating it as zero pressure. Aggregate queues once per
+database, not once per process. Combine queue age and CPU with the shared
+provider-admission/SQL bottleneck evidence before changing capacity; snapshots
+alone never authorize cloud changes. The bounded capacity controller owns its
+thresholds and decision history. Snapshot cleanup trims operational process
+identities older than 24 hours in bounded batches; it never deletes searchable
+indexing evidence.
+
+## Local verification
+
+The focused tests use the existing dedicated loopback `aggro_go_ci` database
+guard and disposable provider fixtures. They cover fenced replacement and
+expiry, callback rollback, interrupted claims, dormant/runnable classification,
+pipeline failure/drain and an actual SIGTERM subprocess. A two-process fixture
+checks zero-visitor progress, single-connection admission and source handoff
+against original persisted evidence. Run the relevant packages with `-race` and
+`TEST_DATABASE_URL` pointing only to that disposable fixture database.
+
+Local fixtures do not qualify production throughput, a complete chain replay,
+the target Cloud Run allocation or a live provider. Deployment, production data,
+paid enrollment, signing and trading activation retain their separate gates.

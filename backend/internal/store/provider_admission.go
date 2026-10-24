@@ -1,0 +1,67 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+// AdmissionPort is private backend state. ID is an opaque SHA256 digest of the
+// configured port, shared across consumers; it must never contain credentials.
+type AdmissionPort struct{ Network, Provider, ID string }
+type AdmissionDecision struct {
+	Allowed    bool
+	RetryAfter time.Duration
+}
+type ProviderSessionRequest struct {
+	Port              AdmissionPort
+	Owner             string
+	Class             int16
+	Token             int64
+	Wait, Hold, Grace time.Duration
+}
+type ProviderSessionDecision struct {
+	AdmissionDecision
+	Token     int64
+	UsableFor time.Duration
+}
+
+func (db *DB) ReserveProviderRequest(ctx context.Context, p AdmissionPort, class int16, limit int) (AdmissionDecision, error) {
+	var d AdmissionDecision
+	var ms int
+	err := db.Pool.QueryRow(ctx, `SELECT allowed,retry_after_ms FROM provider_request_reserve($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, class, limit).Scan(&d.Allowed, &ms)
+	d.RetryAfter = time.Duration(ms) * time.Millisecond
+	return d, err
+}
+func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSessionRequest) (ProviderSessionDecision, error) {
+	var d ProviderSessionDecision
+	var usable, retry int
+	err := db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms FROM provider_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()).Scan(&d.Allowed, &d.Token, &usable, &retry)
+	d.UsableFor = time.Duration(usable) * time.Millisecond
+	d.RetryAfter = time.Duration(retry) * time.Millisecond
+	return d, err
+}
+func (db *DB) RecordProviderMetric(ctx context.Context, p AdmissionPort, kind string, count int) error {
+	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_record($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, kind, count)
+	return err
+}
+func (db *DB) ProviderCooldown(ctx context.Context, p AdmissionPort, d time.Duration) error {
+	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_cooldown($1,$2,$3,$4)`, p.Network, p.Provider, p.ID, d.Milliseconds())
+	return err
+}
+
+// ProviderAdmissionMetrics intentionally excludes private port identities and
+// endpoint text. Calls, wire messages and stream events remain separate; false
+// billingKnown means that no billing coefficients/period have been qualified.
+func (db *DB) ProviderAdmissionMetrics(ctx context.Context) ([]Document, error) {
+	return db.Documents(ctx, `SELECT row_to_json(m) FROM (SELECT network,provider,requests_admitted AS "requestsAdmitted",requests_rejected AS "requestsRejected",sessions_admitted AS "sessionsAdmitted",sessions_rejected AS "sessionsRejected",active_sessions AS "activeSessions",waiting_sessions AS "waitingSessions",blocked_expired_sessions AS "blockedExpiredSessions",protocol_calls AS "protocolCalls",protocol_messages AS "protocolMessages",stream_events AS "streamEvents",billing_known AS "billingKnown" FROM provider_admission_metrics()) m`)
+}
+
+// ConfirmProviderSessionTerminated is an owner-only recovery operation. Runtime
+// database roles cannot execute it. The operator must first prove physical peer
+// termination and save a reviewed receipt whose SHA256 is recorded atomically.
+// Expiry alone, an empty SQL queue, or a process-local timeout is not that proof.
+func (db *DB) ConfirmProviderSessionTerminated(ctx context.Context, p AdmissionPort, owner string, token int64, confirmationSHA256 string) (bool, error) {
+	var recovered bool
+	err := db.Pool.QueryRow(ctx, `SELECT provider_session_confirm_terminated($1,$2,$3,$4,$5,true,$6)`, p.Network, p.Provider, p.ID, owner, token, confirmationSHA256).Scan(&recovered)
+	return recovered, err
+}

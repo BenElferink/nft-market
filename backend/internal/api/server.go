@@ -145,7 +145,11 @@ func (s *Server) wrap(fn operation, limit int) http.HandlerFunc {
 		if err != nil {
 			status, message := 503, "Service temporarily unavailable."
 			var p publicError
-			if errors.As(err, &p) {
+			var capacity provider.AdmissionError
+			if errors.As(err, &capacity) {
+				status, message = 429, "Chain provider is busy; retry after the indicated delay."
+				w.Header().Set("Retry-After", strconv.Itoa(capacity.RetryAfterSeconds()))
+			} else if errors.As(err, &p) {
 				status, message = p.Status, p.Message
 			} else {
 				slog.Error("API operation failed", "path", r.URL.Path, "error", err)
@@ -188,7 +192,16 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(provider.WithPublicBudget(ctx)))
+		ctx = provider.WithPublicBudget(ctx)
+		class := provider.AdmissionPublic
+		path := r.URL.Path
+		if path == "/assets/batch" || path == "/collections/batch" {
+			class = provider.AdmissionBatch
+		}
+		if strings.HasPrefix(path, "/transactions/") || strings.HasPrefix(path, "/registry/") || strings.HasPrefix(path, "/loyalty/") || strings.HasPrefix(path, "/chain/") {
+			class = provider.AdmissionTransaction
+		}
+		next.ServeHTTP(w, r.WithContext(provider.WithAdmissionClass(ctx, class)))
 	})
 }
 func (s *Server) allow(r *http.Request, limit int) (bool, error) {

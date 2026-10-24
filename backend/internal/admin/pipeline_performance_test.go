@@ -41,6 +41,10 @@ func TestPipelineIndexedHierarchyWithLargeCompletedHistory(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `SELECT console_observe.reconcile_grants()`); err != nil {
 		t.Fatal(err)
 	}
+	var indexReady bool
+	if err := db.Pool.QueryRow(ctx, `SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid='public.console_windows_market_stream_key'::regclass`).Scan(&indexReady); err != nil || !indexReady {
+		t.Fatalf("stream page index is not ready: %v %v", indexReady, err)
+	}
 	web := diagnosticRoleDB(t, db, "aggro_console_web")
 	var defaultPlanMode string
 	if err := web.Pool.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&defaultPlanMode); err != nil {
@@ -142,6 +146,43 @@ func TestPipelineStreamCandidateFiltersPreserveParentPrecedence(t *testing.T) {
 		t.Fatalf("stream projection drift: %d %v", differences, err)
 	}
 
+	// The per-kind optimized candidates must remain exactly the canonical
+	// safe parent projection, including absent, malformed and catalog parents.
+	unknownAddress := "addr_test1" + strings.Repeat("z", 30)
+	if _, err = db.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload)VALUES
+ ('chain-indexer-asset',jsonb_build_object('kind','market-window','policy',$1::text,'address',$2::text,'stream','created','credential','SECRET')),
+ ('market-indexer',jsonb_build_object('kind','market-window','address',$3::text,'stream','created','credential','SECRET')),
+ ('market-indexer',jsonb_build_object('kind','market-window','address','invalid-address','stream','created'))`, f.Policy, f.Address, unknownAddress); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body)VALUES
+ ('unknown-stream-window','market',$2,0,0,1,0,'{"stream":"created"}'),
+ ('invalid-stream-window','market',$1,0,0,1,0,'{"stream":"unknown"}'),
+ ('invalid-address-window','market','invalid-address',0,0,1,0,'{"stream":"created"}')`, f.Address, unknownAddress); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Pool.QueryRow(ctx, `WITH optimized AS (
+ SELECT * FROM console_observe.pipeline_stream_jobs UNION ALL SELECT * FROM console_observe.pipeline_stream_windows)
+ SELECT count(*) FROM (
+ (SELECT kind,key,aux,state,parent_kind,parent_key,parent_aux FROM console_observe.pipeline_nodes WHERE parent_kind='stream' EXCEPT ALL SELECT * FROM optimized)
+ UNION ALL
+ (SELECT * FROM optimized EXCEPT ALL SELECT kind,key,aux,state,parent_kind,parent_key,parent_aux FROM console_observe.pipeline_nodes WHERE parent_kind='stream')) differences`).Scan(&differences); err != nil || differences != 0 {
+		t.Fatalf("optimized stream projection drift: %d %v", differences, err)
+	}
+	var jobsOID, windowsOID uint32
+	if err = db.Pool.QueryRow(ctx, `SELECT 'public.indexer_jobs'::regclass::oid,'public.work_windows'::regclass::oid`).Scan(&jobsOID, &windowsOID); err != nil {
+		t.Fatal(err)
+	}
+	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	var rawJobs, rawWindows, safeJobs, safeWindows, safeWrite bool
+	if err = web.Pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,$1::oid,'SELECT'),has_table_privilege(current_user,$2::oid,'SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_jobs','SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_windows','SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_windows','UPDATE')`, jobsOID, windowsOID).Scan(&rawJobs, &rawWindows, &safeJobs, &safeWindows, &safeWrite); err != nil || rawJobs || rawWindows || !safeJobs || !safeWindows || safeWrite {
+		t.Fatalf("optimized views widened role privileges: %v %v %v %v %v %v", rawJobs, rawWindows, safeJobs, safeWindows, safeWrite, err)
+	}
+	unknown, err := ReadPipelineChildren(ctx, web, pipelineID(pipelineIdentity{Kind: "stream", Key: unknownAddress, Aux: "created"}), "", "", 100)
+	if err != nil || len(unknown.Items) != 0 {
+		t.Fatalf("absent stream parent acquired children: %+v %v", unknown, err)
+	}
+
 	for _, test := range []struct {
 		aux      string
 		want     string
@@ -231,6 +272,73 @@ func TestPipelineStageFallbackRequiresMissingCursor(t *testing.T) {
 		}
 		if !found {
 			t.Fatal("fallback work hidden without cursor parent", test.stage)
+		}
+	}
+}
+
+func TestPipelineStreamPageTransitionsPreserveCanonicalOrder(t *testing.T) {
+	db := adminIntegrationDB(t)
+	f := seedPipelineFixture(t, db)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO indexer_jobs(queue,payload,finished_at)SELECT 'market-indexer',jsonb_build_object('kind','market-window','address',$1::text,'stream','created','credential','SECRET'),CASE WHEN g%2=0 THEN now() END FROM generate_series(1,103)g`, f.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Pool.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body,completed_at)VALUES('complete-stream-a','market',$1,0,0,1,0,'{"stream":"created"}',now()),('complete-stream-b','market',$1,0,0,1,0,'{"stream":"created"}',now())`, f.Address); err != nil {
+		t.Fatal(err)
+	}
+	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	parent := pipelineID(pipelineIdentity{Kind: "stream", Key: f.Address, Aux: "created"})
+	for _, tc := range []struct {
+		state string
+		limit int
+	}{{"", 100}, {"", 2}, {"complete", 100}, {"ready", 100}, {"active", 1}} {
+		rows, err := db.Pool.Query(ctx, `SELECT kind,key,aux FROM console_observe.pipeline_nodes WHERE parent_kind='stream' AND parent_key=$1 AND parent_aux='created' AND ($2='' OR state=$2) ORDER BY kind,key,aux`, f.Address, tc.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{}
+		for rows.Next() {
+			var id pipelineIdentity
+			if err := rows.Scan(&id.Kind, &id.Key, &id.Aux); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			want = append(want, pipelineID(id))
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		rows.Close()
+		got := []string{}
+		cursor := ""
+		for page := 0; ; page++ {
+			if page > len(want)+1 {
+				t.Fatal("stream pagination did not terminate")
+			}
+			part, err := ReadPipelineChildren(ctx, web, parent, cursor, tc.state, tc.limit)
+			if err != nil {
+				t.Fatal(tc, err)
+			}
+			for _, node := range part.Items {
+				got = append(got, node.ID)
+				raw, _ := json.Marshal(node)
+				if strings.Contains(string(raw), "SECRET") {
+					t.Fatal("stream page leaked fixture payload")
+				}
+			}
+			if part.NextCursor == nil {
+				break
+			}
+			cursor = *part.NextCursor
+		}
+		if len(got) != len(want) {
+			t.Fatalf("stream kind boundary omitted rows: %+v got=%d want=%d", tc, len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("stream kind boundary reordered/duplicated row: %+v index=%d", tc, i)
+			}
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # Go indexing pipelines
 
-Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and `backend/internal/store`. The fresh schema is `backend/migrations/001_init.sql`. Chain and market processes are separate Deployments in `cardano`, with durable PostgreSQL queues and independent progress.
+Implementation lives in `backend/internal/indexer`, `backend/internal/queue` and `backend/internal/store`. The fresh schema starts at `backend/migrations/001_init.sql`; apply later migrations through the release procedure. Chain and market pipelines have durable PostgreSQL queues and independent progress. Existing GKE deployments run separate commands; the implemented [`backend worker` supervisor](continuous-worker.md) runs separate engines in one continuous allocation. Target deployment remains a separate release operation.
 
 ## Startup and scheduling
 
@@ -8,15 +8,21 @@ Both workers verify any installed release script hashes/addresses, Ogmios networ
 
 When supplied, the paired `X-Most-Recent-Checkpoint`/`ETag` headers on a valid bounded match response provide a checkpoint candidate even if the result is empty. The candidate still requires an exact Ogmios slot/hash intersection. Malformed, ambiguous or unverifiable headers never establish provider identity. Diagnostics report only transport/error categories, without provider URLs or credentials.
 
-Each process kicks its pipeline on startup. Durable `chain-start` and `market-start` follow-ups keep work moving; `backend queue-kick chain|market` provides an explicit additional kick. There is no Vercel cron or request-side worker. Scaling a process to zero leaves queued work durable.
+Each engine kicks its pipeline on startup. Durable `chain-start` and `market-start` follow-ups keep work moving; `backend queue-kick chain|market` provides an explicit additional kick. There is no Vercel cron or request-side worker. Indexing remains continuous without visitors; queued work survives process restarts. The combined-worker profile stays at one or two instances, with one fenced source leader.
 
-| Queue | Concurrent workers per process | Claim visibility |
-| --- | --- | --- |
-| `chain-indexer-discover` | 1 | 180 seconds |
-| `chain-indexer-policy` | 2 | 180 seconds |
-| `chain-indexer-asset` | 4 | 90 seconds |
-| `market-indexer` | 2 | 180 seconds |
-| `market-indexer-item` | 4 | 90 seconds |
+| Queue | Combined worker | Standalone command | Claim visibility |
+| --- | --- | --- | --- |
+| `chain-indexer-discover` | 1 | 1 | 180 seconds |
+| `chain-indexer-policy` | 1 | 2 | 180 seconds |
+| `chain-indexer-asset` | 1 | 4 | 90 seconds |
+| `market-indexer` | 1 | 2 | 180 seconds |
+| `market-indexer-item` | 1 | 4 | 90 seconds |
+
+Only the source lease holder claims `chain-indexer-discover`, including metadata
+repair/root jobs. Other queues can progress on both processes using independent
+job fences. Idle polling backs off to two seconds and resets after fresh work;
+periodic root kicks continue every minute. Source ownership, shutdown and private
+capacity metrics are specified in the linked continuous-worker reference.
 
 The stable boundary remains `Ogmios tip - 2160` slots; durable market/catalog windows also stop at a freshly authenticated Kupo checkpoint. Each response must prove coverage through its requested end. Policy windows narrow only on bounded-response overflow, to the existing 16000-slot floor. Market windows distinguish response/row overflow from outages, subdivide dense history down to a one-slot span, and park irreducible coverage with an explicit retryable failure and 30-minute cooldown. Neither advances merely because an upstream call failed. The base policy span is 1000000 slots; market spans are capped at 8000000. Four policy shards retain the existing concurrency/backpressure pattern. Unresolved entity failures keep affected collections incomplete without pausing unrelated chain discovery. A discovery pull that ends at its block/unit/time budget enqueues its successor atomically; it stops self-chaining at the stable tip. Global market windows similarly hand off fair address scheduling immediately, with delayed wakeups at the tip. Periodic kicks retain the home-rollup cadence; continuations skip that expensive rollup.
 
@@ -129,9 +135,13 @@ Never erase production progress to make a worker green.
 Inspect unresolved `queue_failures` (including `parked_at`) and
 `index_sync_failures` regularly. Diagnose provider availability or malformed work
 before an explicit signed resync or reviewed queue retry. Automatic caps do not
-mean successful completion. Completed operational jobs and receipts retain
-14 days of history. Maintenance removes at most 500 jobs/receipts and examines
-eight closed windows per pass, preserving active/parked work, chain data and
-consumption tombstones. Deep-reorg recovery requires a verified isolated replay
+mean successful completion. Completed operational detail retains 14 days of
+history. Maintenance trims bulky match/metadata detail from at most 500 jobs and
+500 resolved failures, and diagnostic/debug detail from eight closed windows per
+pass. Durable job IDs, claim tokens, idempotency keys, completion receipts, window
+and resync/cursor state remain in SQL. Active, unresolved, parked, dormant and
+signed-resync work, chain data and consumption tombstones remain protected.
+See [selective evidence archives](evidence-archive.md) for the separate default-off
+raw-payload eviction protocol. Deep-reorg recovery requires a verified isolated replay
 and explicit operator cutover; it never performs automatic undo in production.
 The authenticated Mary bootstrap is never used to rewind a fork.

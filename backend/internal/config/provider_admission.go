@@ -1,0 +1,85 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ProviderAdmission can lower the selected Free limits. A paid tier is an
+// explicit operator decision and cannot be selected by autoscaling or retries.
+type ProviderAdmission struct {
+	Required       bool
+	KupoRPS        int
+	UTxORPCRPS     int
+	QueueWait      time.Duration
+	SessionHold    time.Duration
+	ReconnectGrace time.Duration
+}
+
+func (p ProviderAdmission) Defaults() ProviderAdmission {
+	if p.KupoRPS == 0 {
+		p.KupoRPS = 5
+	}
+	if p.UTxORPCRPS == 0 {
+		p.UTxORPCRPS = 5
+	}
+	if p.QueueWait == 0 {
+		p.QueueWait = 12 * time.Second
+	}
+	if p.SessionHold == 0 {
+		p.SessionHold = 8 * time.Second
+	}
+	if p.ReconnectGrace == 0 {
+		p.ReconnectGrace = 2 * time.Second
+	}
+	return p
+}
+func (c *Config) loadProviderAdmission() error {
+	if plan := strings.TrimSpace(os.Getenv("PROVIDER_PLAN")); plan != "" && plan != "free" {
+		return errors.New("PROVIDER_PLAN must be free; paid transition requires operator approval and qualification")
+	}
+	p := c.ProviderAdmission.Defaults()
+	p.Required = true
+	for _, item := range []struct {
+		name   string
+		target *int
+		max    int
+	}{
+		{"KUPO_REQUESTS_PER_SECOND", &p.KupoRPS, 5}, {"UTXORPC_REQUESTS_PER_SECOND", &p.UTxORPCRPS, 5},
+	} {
+		if raw := os.Getenv(item.name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > item.max {
+				return errors.New(item.name + " must be 1 through 5 on the selected Free plan")
+			}
+			*item.target = n
+		}
+	}
+	for _, item := range []struct {
+		name     string
+		target   *time.Duration
+		min, max int
+	}{
+		{"PROVIDER_ADMISSION_QUEUE_WAIT_MS", &p.QueueWait, 50, 15000},
+		{"PROVIDER_SESSION_HOLD_MS", &p.SessionHold, 100, 8000},
+		{"PROVIDER_RECONNECT_GRACE_MS", &p.ReconnectGrace, 2000, 5000},
+	} {
+		if raw := os.Getenv(item.name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < item.min || n > item.max {
+				return errors.New("invalid " + item.name)
+			}
+			*item.target = time.Duration(n) * time.Millisecond
+		}
+	}
+	c.ProviderAdmission = p
+	c.UTxORPCURL, c.UTxORPCKey = os.Getenv("UTXORPC_URL"), os.Getenv("UTXORPC_API_KEY")
+	c.AdderBridgePath = os.Getenv("ADDER_BRIDGE_PATH")
+	c.UTxORPCKeyHeader = env("UTXORPC_KEY_HEADER", "dmtr-api-key")
+	c.UTxORPCOriginalCBOR = os.Getenv("UTXORPC_ORIGINAL_CBOR_VERIFIED") == "true"
+	c.UTxORPCMeteringVerified = os.Getenv("UTXORPC_METERING_VERIFIED") == "true"
+	return nil
+}
