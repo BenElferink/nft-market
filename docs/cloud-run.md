@@ -11,6 +11,12 @@ and [canonical implementation contract](https://linear.app/yulegent/document/bli
 for authority and target qualification. Source validation is separate from cloud
 creation, deployment verification, recovery acceptance and activation.
 
+Cloud Run Service creation selects the exact resource ID through the `serviceId`
+query parameter and omits the top-level `name` field, which the native
+`CreateServiceRequest` requires to be empty. Preserve the returned operation and
+service UID/URI for reconciliation and subsequent requests; an uncertain create
+outcome requires checking that operation and exact service before any retry.
+
 ## Inputs and naming
 
 Copy `deploy/cloudrun/target.example.json` outside the repository and complete
