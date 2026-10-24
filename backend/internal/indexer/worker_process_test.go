@@ -47,7 +47,13 @@ func TestContinuousWorkerProcessFixture(t *testing.T) {
 		p.ConfigureAdmission(db)
 		return &Engine{DB: db, Provider: p, Queue: queue.Queue{DB: db}}
 	}
-	if err = RunContinuous(ctx, newEngine("fixture-chain"), newEngine("fixture-market")); err != nil {
+	chain, market := newEngine("fixture-chain"), newEngine("fixture-market")
+	if os.Getenv("NFT216_CLOUD_RUN_DRAIN") == "1" {
+		err = RunContinuousWithDrain(ctx, chain, market, 7*time.Second)
+	} else {
+		err = RunContinuous(ctx, chain, market)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }
@@ -196,6 +202,13 @@ func waitWorkerFixture(t *testing.T, ctx context.Context, db *store.DB, query st
 }
 
 func TestContinuousWorkerTwoProcessesProgressWithoutHTTPAndHandoff(t *testing.T) {
+	testContinuousWorkerTwoProcessesProgressWithoutHTTPAndHandoff(t)
+}
+func TestCloudRunContinuousWorkerTwoProcessesProgressAndSIGTERM(t *testing.T) {
+	t.Setenv("NFT216_CLOUD_RUN_DRAIN", "1")
+	testContinuousWorkerTwoProcessesProgressWithoutHTTPAndHandoff(t)
+}
+func testContinuousWorkerTwoProcessesProgressWithoutHTTPAndHandoff(t *testing.T) {
 	e := integrationEngine(t)
 	e.Provider.Config.HistorySource = "ogmios"
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

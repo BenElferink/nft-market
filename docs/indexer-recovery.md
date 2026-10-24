@@ -1,5 +1,7 @@
 # Verified isolated replay
 
+For the local PostgreSQL logical rehearsal and separately gated Cloud SQL recovery/cutover, see [Migration and evidence recovery](migration-recovery.md).
+
 Use this workflow after a confirmed deep rollback or unrecoverable derived-state
 defect. It is deliberately an operator action. Ordinary retries, signed resyncs
 and the last-Allegra bootstrap do not rewind a saved chain point.

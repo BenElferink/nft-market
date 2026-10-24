@@ -22,6 +22,14 @@ func WorkerDatabasePoolLimit() (int32, error) {
 
 func (c Config) DatabasePoolLimit() (int32, error) {
 	if c.DatabaseMaxConnections == 0 {
+		switch c.Runtime.Workload {
+		case "api", "authorizer", "console", "collector", "controller":
+			return 2, nil
+		case "worker":
+			return 4, nil
+		case "migration", "operator":
+			return 1, nil
+		}
 		return 8, nil
 	}
 	if c.DatabaseMaxConnections < 1 || c.DatabaseMaxConnections > 8 {

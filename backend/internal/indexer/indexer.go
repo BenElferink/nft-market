@@ -96,6 +96,10 @@ func (e *Engine) Kick(ctx context.Context, pipeline string) error {
 	if pipeline != "chain" && pipeline != "market" {
 		return errors.New("pipeline must be chain or market")
 	}
+	if e.Provider != nil && e.Provider.Config.Runtime.Workload == "operator" {
+		_, err := e.DB.Pool.Exec(ctx, `SELECT public.operator_queue_kick($1)`, pipeline)
+		return err
+	}
 	name := "chain-indexer-discover"
 	if pipeline == "market" {
 		name = "market-indexer"

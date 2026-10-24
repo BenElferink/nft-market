@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
+	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/blake2b"
@@ -122,7 +123,19 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	for _, entry := range m.Entries {
 		hashes = append(hashes, entry.Hash)
 	}
-	releaseArchive, pinErr := e.PinHistoryDatums(ctx, "", hashes...)
+	var releaseArchive func()
+	var pinErr error
+	if e.Provider.Config.Runtime.Workload == "operator" && e.Evidence != nil {
+		pinner, ok := e.Evidence.(interface {
+			PinOperatorHistoricalDatums(context.Context, []string) (func(), error)
+		})
+		if !ok {
+			return nil, errors.New("operator evidence reader lacks scoped datum pins")
+		}
+		releaseArchive, pinErr = pinner.PinOperatorHistoricalDatums(ctx, hashes)
+	} else {
+		releaseArchive, pinErr = e.PinHistoryDatums(ctx, "", hashes...)
+	}
 	if pinErr != nil {
 		return nil, pinErr
 	}
@@ -143,7 +156,7 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 	// Uncorrelated IN subqueries build bounded membership sets even when the
 	// statement uses bind parameters. Preserve all three dependency identities
 	// and fence the matching rows in one global lock order without mutating jobs.
-	rows, err := tx.Query(ctx, `SELECT COALESCE(locked_until>clock_timestamp(),false) FROM indexer_jobs WHERE finished_at IS NULL AND ((queue='market-indexer-item' AND idempotency_key IN (SELECT 'market-datum:'||unnest($1::text[]))) OR waiting_datum_outref IN (SELECT unnest($1::text[])) OR ((payload->'match'->>'transaction_id')||'#'||(payload->'match'->>'output_index') IN (SELECT unnest($1::text[])))) ORDER BY id FOR UPDATE`, refs)
+	rows, err := tx.Query(ctx, `SELECT active FROM public.operator_lock_datum_claims($1::text[])`, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +173,12 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 		return nil, err
 	}
 	available, existing := 0, 0
+	fence, _ := maintenance.OperationFromContext(ctx)
+	type acceptedWrite struct {
+		AcceptedDatumEntry
+		HasBytes bool `json:"hasBytes"`
+	}
+	pending := []acceptedWrite{}
 	for _, entry := range m.Entries {
 		var body []byte
 		if err = tx.QueryRow(ctx, `SELECT body FROM chain_history_outputs WHERE outref=$1`, entry.Outref).Scan(&body); err != nil {
@@ -196,12 +215,19 @@ func (e *Engine) AcceptUnavailableDatums(ctx context.Context, raw []byte, apply 
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		} else if apply {
-			if _, err = tx.Exec(ctx, `INSERT INTO accepted_unavailable_datums(outref,datum_hash,address,cohort,evidence,revealed_at) VALUES($1,$2,$3,$4,$5,CASE WHEN $6 THEN now() ELSE NULL END)`, entry.Outref, entry.Hash, entry.Address, m.Cohort, evidenceRef, hasBytes); err != nil {
-				return nil, err
-			}
+			pending = append(pending, acceptedWrite{entry, hasBytes})
 		}
 	}
 	if apply {
+		if len(pending) > 0 {
+			body, err := json.Marshal(pending)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = tx.Exec(ctx, `SELECT public.operator_accept_datums($1::jsonb,$2,$3,$4,$5,$6)`, body, m.Cohort, m.Evidence, m.EvidenceSHA256, fence.Owner, fence.Token); err != nil {
+				return nil, err
+			}
+		}
 		if err = tx.Commit(ctx); err != nil {
 			return nil, err
 		}

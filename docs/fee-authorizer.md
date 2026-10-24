@@ -1,8 +1,8 @@
 # Private fee authorizer operations
 
 The `backend fee-authorizer` process owns wallet proofs, fee quotes and validated
-candidate attribution. It uses the same immutable backend image as the API, with a
-separate workload identity, database role and private listener. It never receives a
+candidate attribution. It uses the same pinned backend source as the API, with a
+separate image/workload identity, database role and private listener. It never receives a
 request to sign an arbitrary hash; named operations independently reconstruct and
 validate transaction intent, body, ownership and wallet signatures.
 
@@ -31,13 +31,14 @@ Required runtime configuration:
 
 | Setting | Consumer |
 | --- | --- |
+| `FEE_AUTHORIZER_TRANSPORT` | API and authorizer; `application-tls` (default) or explicit `cloud-run` |
 | `FEE_AUTHORIZER_URL` | API and authorizer; exact private HTTPS origin |
 | `FEE_AUTHORIZER_AUDIENCE` | Must equal that origin; pins the Google ID-token audience |
-| `FEE_AUTHORIZER_CA_FILE` | API; trusted internal serving CA file |
-| `FEE_AUTHORIZER_CALLER_EMAIL` | Authorizer; exact permitted API Google service account |
+| `FEE_AUTHORIZER_CA_FILE` | API in application TLS mode; trusted internal serving CA file |
+| `FEE_AUTHORIZER_CALLER_EMAIL` | Authorizer, and Cloud Run API; exact permitted API Google service account |
 | `FEE_AUTHORIZER_KMS_KEY_VERSION` | Authorizer only; full immutable key-version resource |
-| `FEE_AUTHORIZER_TLS_CERT`, `FEE_AUTHORIZER_TLS_KEY` | Authorizer serving certificate/key paths |
-| `FEE_AUTHORIZER_LISTEN` | Private listener, default `:8443` |
+| `FEE_AUTHORIZER_TLS_CERT`, `FEE_AUTHORIZER_TLS_KEY` | Application TLS authorizer serving certificate/key paths |
+| `FEE_AUTHORIZER_LISTEN` | Application TLS default `:8443`; Cloud Run binds validated PORT, default candidate `:8080` |
 
 Generated GKE manifests use `https://fee-authorizer.cardano.svc:8443`, accept the
 existing API Workload Identity `aggro-media@PROJECT.iam.gserviceaccount.com`, and
@@ -48,12 +49,76 @@ these namespace-scoped objects through the normal secret-safe operator procedure
 Never place the serving key in the API namespace. Rotation requires reviewed CA
 rollover and pod restarts; no TLS-verification bypass is supported.
 
-The Service is ClusterIP only. Network policy permits API pods to reach the TLS
+In GKE application TLS mode, the Service is ClusterIP only. Network policy permits API pods to reach the TLS
 listener; no HTTPRoute/Gateway exposes it. Every named operation requires a Google
 ID token with the pinned audience, verified issuer and exact service-account email.
 Health probes use private TCP readiness after startup key verification. Authenticated
 `GET /health/ready` checks the process dependencies. Provider/database secrets remain
 server-side; the API receives no KMS resource or signing credentials.
+
+## Cloud Run platform TLS and the private route
+
+Set `FEE_AUTHORIZER_TRANSPORT=cloud-run` explicitly on both the API and private
+authorizer. This mode requires `RUNTIME_PLATFORM=cloud-run`, platform-provided
+`K_SERVICE` and a valid `PORT`; request headers never select it. The exact external
+`https://SERVICE.run.app` origin and ID-token audience must be identical, without
+an explicit port, path, query, credentials or trailing slash. Set the exact API
+service-account email as `FEE_AUTHORIZER_CALLER_EMAIL` on both processes.
+
+Cloud Run terminates external HTTPS, and the private container listens on HTTP at
+validated PORT. Serving certificate/key and custom-CA settings are rejected in
+this mode. The API still uses external HTTPS with verified system roots and the
+exact service hostname. Default application TLS remains supported for GKE, with
+its explicit custom CA and serving certificate/key; it is never silently treated
+as container HTTP. The API client refuses KMS resources or serving-key settings.
+
+The private authorizer has **internal ingress and IAM invocation enabled**, with
+only the exact API service account granted `roles/run.invoker`. API, worker,
+console, collector and capacity-controller identities receive no authorizer SQL
+write role or KMS signing permission. The separately approved authorizer identity
+alone receives the scoped immutable-key grants. Resource/IAM creation, key use,
+release installation and exposure remain separate operator release gates.
+
+The API sends the same ADC-generated Google ID token in `Authorization` and
+`X-Serverless-Authorization`. The platform checks the latter when both are
+present and removes that copy's signature before forwarding. The application
+independently validates the intact `Authorization` signature, issuer, audience,
+verified exact caller email and subject. It never accepts a forwarded email or
+platform-header value as proof of identity. Duplicate Authorization, wrong Host,
+browser Origin, unsupported Forwarded, inconsistent forwarded host/scheme and
+plaintext requests to the application-TLS mode fail closed. Cloud Run's HTTP
+container requires the configured Host and its HTTPS forwarding context; those
+headers are consistency checks, **not proof of internal ingress or IAM**.
+[Google service-to-service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service).
+
+Use the canonical [Direct VPC private route](cloud-run.md): private-ranges-only
+egress, Private Google Access on the subnet, and a private DNS zone for only the
+authorizer's exact hostname with A records `199.36.153.8`, `.9`, `.10`, `.11`.
+Public provider traffic retains direct egress. The HTTPS client resolves that
+hostname, validates every answer against `199.36.153.8/30` and dials only the
+validated literal addresses while retaining the configured TLS hostname.
+Missing/mixed/public/IPv6 answers, a lost private route or an alternate target
+fail before dispatch. Dialing has a five-second bound. Environment proxies and
+redirects are disabled; there is no public ingress or alternate-provider fallback.
+[Google's documented Private Google Access route](https://docs.cloud.google.com/run/docs/securing/private-networking).
+
+The platform candidate uses concurrency four and the runtime enforces four
+in-flight named operations per container, with the separately budgeted authorizer
+SQL pool of two. Body/response limits, quote expiry, exact wallet witnesses,
+durable receipt/body binding, pending hashes and idempotent recovery remain in
+the existing application/SQL boundary. Network or cold-start failure never asks
+the API to sign locally or silently extend a quote. Incoming readiness is
+SQL-only and authenticated; no provider poll keeps the service warm. See the
+[bounded runtime lifecycle](cloud-run-runtime.md) for startup/drain behavior.
+
+Local synthetic OAuth/JWK and TLS-to-HTTP fixtures establish source behavior,
+including unchanged intent after transport and route failure without fallback.
+They do not prove a real platform's IAM/ingress/private route. Target qualification
+must separately record successful private invocation by the exact API identity,
+public invocation denied even with a valid caller token, wrong-identity denial,
+and private-route loss denied without fallback. Preserve the original
+[NFT-109 trust gate](https://linear.app/yulegent/issue/NFT-109) for actual key,
+identity, network and immutable release evidence before enabling the authorizer.
 
 ## Database cutover
 

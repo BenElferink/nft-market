@@ -3,20 +3,17 @@ package feeauthorizer
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"github.com/benelferink/nft-market/backend/internal/provider"
-	"golang.org/x/oauth2"
-	"google.golang.org/api/idtoken"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"golang.org/x/oauth2"
 )
 
 // Caller exposes named operations, never a general signing or arbitrary URL API.
@@ -24,8 +21,9 @@ type Caller interface {
 	Call(context.Context, string, any) (json.RawMessage, error)
 }
 type Client struct {
-	origin string
-	http   *http.Client
+	origin    string
+	http      *http.Client
+	transport *http.Transport
 }
 type RemoteError struct {
 	Status  int
@@ -36,29 +34,77 @@ func (e *RemoteError) Error() string { return e.Message }
 
 var operations = map[string]bool{"/loyalty/challenge": true, "/loyalty/verify": true, "/loyalty/summary": true, "/loyalty/quote": true, "/loyalty/holder/challenge": true, "/loyalty/holder/verify": true, "/transactions/prepare": true, "/transactions/validate": true, "/transactions/submit": true, "/registry/validate": true, "/registry/submit": true}
 
+// NewClient preserves the existing application-TLS/custom-CA constructor.
 func NewClient(ctx context.Context, origin, audience, caFile string) (*Client, error) {
-	u, e := url.Parse(origin)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || audience == "" || caFile == "" {
-		return nil, errors.New("invalid private authorizer endpoint")
+	return NewConfiguredClient(ctx, Settings{URL: origin, Audience: audience, CAFile: caFile, Transport: ApplicationTLS})
+}
+
+func NewConfiguredClient(ctx context.Context, settings Settings) (*Client, error) {
+	return newConfiguredClient(ctx, settings, defaultClientDependencies())
+}
+
+func newConfiguredClient(ctx context.Context, settings Settings, dependencies clientDependencies) (*Client, error) {
+	if settings.KMSVersion != "" || settings.TLSCert != "" || settings.TLSKey != "" {
+		return nil, errors.New("authorizer API client cannot configure signing or serving keys")
 	}
-	raw, e := os.ReadFile(caFile)
-	if e != nil {
-		return nil, e
+	u, err := settings.endpoint()
+	if err != nil {
+		return nil, err
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(raw) {
-		return nil, errors.New("invalid authorizer TLS CA")
+	var roots *x509.CertPool
+	switch settings.Transport {
+	case ApplicationTLS:
+		if settings.CAFile == "" {
+			return nil, errors.New("application authorizer TLS requires its explicit CA")
+		}
+		raw, err := os.ReadFile(settings.CAFile)
+		if err != nil {
+			return nil, errors.New("authorizer TLS CA is unavailable")
+		}
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(raw) {
+			return nil, errors.New("invalid authorizer TLS CA")
+		}
+	case CloudRunPlatformTLS:
+		if settings.CAFile != "" || settings.TLSCert != "" || settings.TLSKey != "" || !serviceAccountEmail.MatchString(settings.CallerEmail) {
+			return nil, errors.New("platform authorizer requires its exact caller and verified system TLS without application keys")
+		}
+		roots, err = dependencies.systemRoots()
+		if err != nil || roots == nil {
+			return nil, errors.New("authorizer system TLS roots are unavailable")
+		}
+	default:
+		return nil, errors.New("unsupported fee authorizer transport")
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	transport.Proxy = nil
+	transport.DialTLSContext = nil
+	transport.DialTLS = nil
+	transport.TLSClientConfig = configuredTLS(roots, u.Hostname())
 	transport.ResponseHeaderTimeout = 25 * time.Second
-	base := &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	source, e := idtoken.NewTokenSource(ctx, audience)
-	if e != nil {
-		return nil, e
+	transport.TLSHandshakeTimeout = 5 * time.Second
+	transport.MaxConnsPerHost = 4
+	transport.MaxIdleConnsPerHost = 2
+	transport.IdleConnTimeout = 60 * time.Second
+	var base http.RoundTripper = transport
+	if settings.Transport == CloudRunPlatformTLS {
+		transport.DialContext = privateAuthorizerDial(u.Host, dependencies)
+		base = platformAuthorizationTransport{base: transport}
 	}
-	authenticated := &http.Client{Transport: &oauth2.Transport{Base: transport, Source: source}, Timeout: base.Timeout, CheckRedirect: base.CheckRedirect}
-	return &Client{strings.TrimSuffix(origin, "/"), authenticated}, nil
+	source, err := dependencies.tokenSource(ctx, settings.Audience)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, err
+	}
+	authenticated := &http.Client{Transport: &oauth2.Transport{Base: base, Source: source}, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &Client{origin: settings.URL, http: authenticated, transport: transport}, nil
+}
+
+func (c *Client) Close() error {
+	if c.transport != nil {
+		c.transport.CloseIdleConnections()
+	}
+	return nil
 }
 func (c *Client) Call(ctx context.Context, path string, payload any) (json.RawMessage, error) {
 	if !operations[path] {

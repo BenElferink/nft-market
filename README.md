@@ -38,7 +38,7 @@ The separate [operator console](docs/console.md) packages its React/Vite UI and 
 
 ## Development and verification
 
-Use Node 24.21.0 or a later Node 24 release, pnpm 10.17.1, Go 1.27.2, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
+Use Node 24.21.0 or a later Node 24 release, pnpm 10.17.1, Go 1.27.3, Aiken 1.1.23 and Docker with Buildx. `make doctor` also checks the GKE operator tools. Copy `.env.example` to the storefront env file; backend-only examples are in `deploy/gke/backend.env.example`.
 
 ```bash
 pnpm install --frozen-lockfile

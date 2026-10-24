@@ -45,15 +45,19 @@ export function createForeignGoHarness(approved: Readonly<Record<string, readonl
       if (!/^Test[A-Za-z0-9]+$/.test(test)) throw new Error("Invalid private fixture test name.");
       const file = path.join(directory, `fixture-${fixtureNumber++}.json`);
       writeFileSync(file, JSON.stringify(input));
+      let phase: "compile" | "execute" = "compile";
       try {
         await compile();
+        phase = "execute";
         return (await exec(binary, ["-test.run", `^${test}$`, "-test.count=1", "-test.v"], {
           cwd: backend, env: { ...process.env, GOMAXPROCS: "2", NFT_MARKET_PRIVATE_BROWSER_FIXTURE: file }, timeout: 90_000, maxBuffer: 4 * 1024 * 1024,
         })).stdout;
       } catch (error) {
-        const output = error && typeof error === "object" && "stdout" in error ? String(error.stdout) : String(error);
-        const stderr = error && typeof error === "object" && "stderr" in error ? String(error.stderr) : "";
-        throw new Error(`Private foreign fixture failed (${test}): ${output}\n${stderr}`);
+        const output = error && typeof error === "object" && "stdout" in error ? String(error.stdout ?? "") : "";
+        const stderr = error && typeof error === "object" && "stderr" in error ? String(error.stderr ?? "") : "";
+        const message = error && typeof error === "object" && "message" in error ? String(error.message) : String(error);
+        const diagnostic = output.trim() || stderr.trim() ? `${output}\n${stderr}` : message;
+        throw new Error(`Private foreign fixture failed (${test}, ${phase}): ${diagnostic}`, { cause: error });
       } finally { rmSync(file, { force: true }); }
     },
     cleanup() { rmSync(directory, { recursive: true, force: true }); },

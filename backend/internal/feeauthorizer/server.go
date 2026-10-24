@@ -31,9 +31,11 @@ type Server struct {
 	Loyalty               *loyalty.Service
 	Signer                transactions.FeeSigner
 	Audience, CallerEmail string
+	Transport             string
 	// VerifyCaller is supplied only by local tests. Production uses Google OIDC.
-	VerifyCaller func(context.Context, string) error
-	inFlight     atomic.Int32
+	VerifyCaller    func(context.Context, string) error
+	validateIDToken func(context.Context, string, string) (*idtoken.Payload, error)
+	inFlight        atomic.Int32
 }
 
 type publicError struct {
@@ -84,7 +86,11 @@ func (s *Server) caller(ctx context.Context, authorization string) error {
 	if len(authorization) > 8192 || len(authorization) < 8 || authorization[:7] != "Bearer " || s.Audience == "" || s.CallerEmail == "" {
 		return errors.New("private caller unavailable")
 	}
-	p, e := idtoken.Validate(ctx, authorization[7:], s.Audience)
+	validate := s.validateIDToken
+	if validate == nil {
+		validate = idtoken.Validate
+	}
+	p, e := validate(ctx, authorization[7:], s.Audience)
 	if e != nil {
 		return e
 	}
@@ -97,7 +103,11 @@ func (s *Server) caller(ctx context.Context, authorization string) error {
 }
 func (s *Server) wrap(fn operation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.inFlight.Add(1) > 16 {
+		limit := int32(16)
+		if s.Transport == CloudRunPlatformTLS {
+			limit = 4
+		}
+		if s.inFlight.Add(1) > limit {
 			s.inFlight.Add(-1)
 			respond(w, 503, store.Document{"error": "Authorizer is busy."})
 			return
@@ -106,7 +116,11 @@ func (s *Server) wrap(fn operation) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
 		r = r.WithContext(provider.WithAdmissionClass(ctx, provider.AdmissionTransaction))
-		if err := s.caller(ctx, r.Header.Get("Authorization")); err != nil {
+		if err := s.privateContext(r); err != nil {
+			respond(w, 403, store.Document{"error": "Private request context is not authorized."})
+			return
+		}
+		if (s.VerifyCaller == nil && len(r.Header.Values("Authorization")) != 1) || s.caller(ctx, r.Header.Get("Authorization")) != nil {
 			respond(w, 403, store.Document{"error": "Private caller is not authorized."})
 			return
 		}

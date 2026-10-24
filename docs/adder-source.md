@@ -3,7 +3,7 @@
 `HISTORY_SOURCE=ogmios` remains the default. The optional `adder` source runs a
 separate pinned executable so Adder 0.45.0 and its gOuroboros 0.204.1 graph cannot
 alter the backend's gOuroboros 0.210.0 / Plutigo 0.8.0 graph. Build the executable
-with the repository's Go 1.27.2 runtime:
+with the repository's Go 1.27.3 runtime:
 
 ```sh
 go -C backend/compat/adder build -mod=readonly -o /absolute/path/aggro-adder ./cmd/aggro-adder

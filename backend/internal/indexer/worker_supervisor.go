@@ -105,6 +105,15 @@ func supervise(ctx context.Context, pipelines []namedPipeline, drain time.Durati
 // publisher without an HTTP request. Pool/provider admission is shared; mutable
 // engine state, proof sessions, queue claims and contexts are independent.
 func RunContinuous(ctx context.Context, chain, market *Engine) error {
+	return RunContinuousWithDrain(ctx, chain, market, workerDrainTimeout)
+}
+
+// RunContinuousWithDrain applies an explicitly shorter platform allowance while
+// retaining the legacy 35s lifecycle for existing callers.
+func RunContinuousWithDrain(ctx context.Context, chain, market *Engine, drain time.Duration) error {
+	if drain <= 0 || drain > workerDrainTimeout {
+		return errors.New("invalid continuous worker drain allowance")
+	}
 	if chain == nil || market == nil || chain == market || chain.DB == nil || chain.DB != market.DB || chain.Provider == nil || market.Provider == nil || chain.Provider == market.Provider {
 		return errors.New("continuous worker requires two independent engines/providers and one shared database pool")
 	}
@@ -133,7 +142,7 @@ func RunContinuous(ctx context.Context, chain, market *Engine) error {
 	if status.archiveEnabled {
 		pipelines = append(pipelines, namedPipeline{"archive", func(ctx context.Context) error { return maintainWorkerArchive(ctx, chain, status) }})
 	}
-	return supervise(ctx, pipelines, workerDrainTimeout)
+	return supervise(ctx, pipelines, drain)
 }
 
 // sourceWorker alone owns discovery, root cursor scheduling and metadata

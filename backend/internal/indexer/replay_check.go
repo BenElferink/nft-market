@@ -22,26 +22,13 @@ func (e *Engine) ReplayCheck(ctx context.Context, floor int64) (store.Document, 
 	if err := e.Provider.Verify(ctx, e.ProofAddresses()); err != nil {
 		return nil, err
 	}
-	tx, err := e.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	// Admission uses this same bounded pool. Authenticate the captured point
+	// before reserving its sole operator connection for the SQL snapshot.
+	checkpoint, err := e.replayCheckpoint(ctx, e.DB.Pool, floor)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SET LOCAL statement_timeout='120s'"); err != nil {
-		return nil, err
-	}
-	var slot int64
-	var hash string
-	if e.historyEnabled() {
-		var covered int64
-		var watch string
-		err = tx.QueryRow(ctx, `SELECT slot,block_hash,covered_slot,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&slot, &hash, &covered, &watch)
-		if err != nil || covered < floor || watch != e.historyWatchHash() || !cardano.Hash.MatchString(hash) {
-			return nil, errors.New("replay authenticated history coverage is incomplete")
-		}
-	} else if err = tx.QueryRow(ctx, "SELECT slot,block_hash FROM block_cursors WHERE chain='cardano'").Scan(&slot, &hash); err != nil || slot < floor || !cardano.Hash.MatchString(hash) {
-		return nil, errors.New("replay chain coverage is incomplete")
-	}
+	slot, hash := checkpoint.slot, checkpoint.hash
 	session, err := e.Provider.Connect(ctx)
 	if err != nil {
 		return nil, err
@@ -58,7 +45,40 @@ func (e *Engine) ReplayCheck(ctx context.Context, floor int64) (store.Document, 
 	// The exact checkpoint is authenticated. Database verification can take
 	// substantially longer and needs no further upstream connection.
 	session.Close()
+	tx, err := e.DB.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SET LOCAL statement_timeout='120s'"); err != nil {
+		return nil, err
+	}
+	current, err := e.replayCheckpoint(ctx, tx, floor)
+	if err != nil {
+		return nil, err
+	}
+	if current != checkpoint {
+		return nil, errors.New("replay checkpoint or coverage changed during authentication; stop writers and retry")
+	}
 	return replayDatabaseCheck(ctx, tx, e.Watch(), floor, slot, hash)
+}
+
+type replayCheckpoint struct {
+	slot, covered int64
+	hash, watch   string
+}
+
+func (e *Engine) replayCheckpoint(ctx context.Context, q store.Querier, floor int64) (replayCheckpoint, error) {
+	var point replayCheckpoint
+	if e.historyEnabled() {
+		err := q.QueryRow(ctx, `SELECT slot,block_hash,covered_slot,watch_hash FROM chain_history_cursor WHERE chain='cardano'`).Scan(&point.slot, &point.hash, &point.covered, &point.watch)
+		if err != nil || point.covered < floor || point.watch != e.historyWatchHash() || !cardano.Hash.MatchString(point.hash) {
+			return point, errors.New("replay authenticated history coverage is incomplete")
+		}
+	} else if err := q.QueryRow(ctx, "SELECT slot,block_hash FROM block_cursors WHERE chain='cardano'").Scan(&point.slot, &point.hash); err != nil || point.slot < floor || !cardano.Hash.MatchString(point.hash) {
+		return point, errors.New("replay chain coverage is incomplete")
+	}
+	return point, nil
 }
 
 func replayDatabaseCheck(ctx context.Context, q store.Querier, venues []Venue, floor, slot int64, hash string) (store.Document, error) {

@@ -54,7 +54,7 @@ const screens = [
     path: "/infrastructure",
     name: "infrastructure",
     title: "Infrastructure",
-    description: "Kubernetes",
+    description: "Runtime & resources",
     icon: Layers3,
     primary: false,
   },
@@ -109,7 +109,7 @@ export function App() {
     queryFn: ({ signal }) => get("/api/v1/session", signal),
     enabled: !expired,
     retry: false,
-    refetchInterval: 15_000,
+    refetchInterval: (query) => record(query.state.data).authenticated === true ? 15_000 : false,
     refetchIntervalInBackground: false,
   });
   const sessionData = record(session.data);

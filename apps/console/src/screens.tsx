@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { ArrowUpRight, Search, X } from "lucide-react";
 import { get, request, type ResponseFor } from "./api";
@@ -27,6 +27,7 @@ import {
 import { History } from "./history";
 import { Pipeline } from "./Pipeline";
 import { DatabaseWorkspace } from "./DatabaseWorkspace";
+import { RuntimeEvidence } from "./RuntimeEvidence";
 
 const definitions = {
   infrastructure: {
@@ -60,7 +61,49 @@ const definitions = {
   },
 } as const;
 type ScreenName = keyof typeof definitions;
+type PlatformCollection = {
+  controller: AbortController;
+  query: Query | undefined;
+};
 export function Screen({ name }: { name: ScreenName }) {
+  const client = useQueryClient();
+  const runtime = useQuery({
+    queryKey: ["runtime"],
+    queryFn: ({ signal }) => get("/api/v1/runtime", signal),
+    enabled: name !== "failures",
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+  });
+  const platformRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    platformRequest.current?.abort();
+    platformRequest.current = null;
+  }, [name]);
+  const platform = useMutation({
+    mutationKey: ["runtime-platform", name],
+    mutationFn: async ({ query, controller }: PlatformCollection) => {
+      try {
+        if (!query || client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) !== query) controller.abort();
+        controller.signal.throwIfAborted();
+        const data = await request<ResponseFor<"/api/v1/runtime">>("/api/v1/runtime?refresh=platform", { signal: controller.signal });
+        // Clearing a session replaces its query object even if a late fetch
+        // ignores cancellation. It must never recreate or overwrite that cache.
+        if (!controller.signal.aborted && query && client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) === query) {
+          client.setQueryData(["runtime"], data);
+        }
+        return data;
+      } finally {
+        if (platformRequest.current === controller) platformRequest.current = null;
+      }
+    },
+  });
+  function collectPlatform() {
+    // Capture the owner action before an offline mutation can pause dispatch.
+    const controller = new AbortController();
+    platformRequest.current?.abort();
+    platformRequest.current = controller;
+    platform.mutate({ controller, query: client.getQueryCache().find({ queryKey: ["runtime"], exact: true }) });
+  }
   const [params, setParams] = useSearchParams();
   const filter = params.get("q") ?? "";
   const path = `/api/v1/${name}` as const;
@@ -155,7 +198,16 @@ export function Screen({ name }: { name: ScreenName }) {
           >
             <div className="screen-content">
               {name === "infrastructure" ? (
-                <Infrastructure observation={response} filter={filter} />
+                <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+              ) : null}
+              {name === "infrastructure" ? (
+                runtime.data?.platform === "cloud-run" ? (
+                  <details className="legacy-evidence">
+                    <summary>Kubernetes history · not applicable to the selected runtime</summary>
+                    <Notice>These retained Kubernetes observations do not describe Cloud Run health or capacity.</Notice>
+                    <Infrastructure observation={response} filter={filter} />
+                  </details>
+                ) : <Infrastructure observation={response} filter={filter} />
               ) : name === "indexers" ? (
                 <Pipeline observation={response} loading={query.isPending} />
               ) : name === "database" ? (
@@ -165,6 +217,14 @@ export function Screen({ name }: { name: ScreenName }) {
               ) : (
                 <Sources data={query.data} filter={filter} />
               )}
+              {name === "indexers" ? (
+                <details className="legacy-evidence">
+                  <summary>Worker, provider, archive & capacity evidence</summary>
+                  <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+                </details>
+              ) : name === "database" || name === "sources" ? (
+                <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
+              ) : null}
             </div>
             {showDetails ? <DetailPanel /> : null}
           </div>

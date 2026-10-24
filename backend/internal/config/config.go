@@ -42,6 +42,7 @@ type Public struct {
 	TradingAvailable bool     `json:"tradingAvailable"`
 }
 type Config struct {
+	Runtime                                      DatabaseRuntime
 	ProviderAdmission                            ProviderAdmission
 	UTxORPCURL, UTxORPCKey                       string
 	AdderBridgePath, UTxORPCKeyHeader            string
@@ -73,6 +74,11 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"), DatabaseCA: os.Getenv("DATABASE_SSL_CA_FILE"), DatabaseServerName: os.Getenv("DATABASE_SSL_SERVERNAME"),
 		KupoURL: os.Getenv("KUPO_URL"), KupoKey: os.Getenv("KUPO_API_KEY"), OgmiosURL: os.Getenv("OGMIOS_URL"), OgmiosKey: os.Getenv("OGMIOS_API_KEY"),
 		BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
+	var listenErr error
+	c.Listen, listenErr = loadListen(":8080")
+	if listenErr != nil {
+		return c, listenErr
+	}
 	if raw := strings.TrimSpace(os.Getenv("BLOCKFROST_FALLBACK_UNTIL")); raw != "" {
 		until, err := time.Parse(time.RFC3339, raw)
 		if err != nil || until.After(time.Now().Add(time.Hour)) {

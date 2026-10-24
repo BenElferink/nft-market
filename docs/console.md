@@ -1,6 +1,7 @@
 # Operator console
 
-The operator console is designed to run at `https://console.aggro.pro` on GKE. The standalone
+The read-only owner console runs at `https://console.aggro.pro`, with runtime
+support for the existing GKE stack and the Cloud Run/Cloud SQL profile. The standalone
 React/Vite application in `apps/console` is built into the `admin-console` image
 alongside the Go executable. Go serves those disk assets and the same-origin
 `/api` routes. It does not load the storefront, wallet transaction packages,
@@ -12,7 +13,9 @@ fails startup rather than serving a placeholder page.
 - `admin` serves the UI and authenticated API. Its `aggro_console_web` database
   role reads explicit safe operational projections and collected observations,
   and writes console authentication state. It has no Kubernetes service-account
-  token, provider credential, Google service identity or source-probing route.
+  token or chain-provider credential. In the managed profile, an owner can request
+  bounded native Google reads using a separately scoped read-only service identity.
+  The console has no operational mutation, signing, deployment or resize route.
 - `admin-collector` runs background collection. Its separate
   `aggro_console_collector` role reads the required operational projections and
   writes observation metadata. It cannot change marketplace, queue, indexer or
@@ -30,8 +33,9 @@ fails startup rather than serving a placeholder page.
   each nonterminal Pod container once; completed/failed Pods remain in inventory
   but do not inflate current usage or reservations. Missing active metrics remain
   unavailable. Only running CNPG instance Pods are PostgreSQL exporter targets;
-  pooler Pods remain visible in inventory. Cloud Monitoring is unsupported;
-  no Monitoring API identity or IAM binding is provisioned.
+  pooler Pods remain visible in inventory. These are GKE-only sources. They are
+  historical evidence when `RUNTIME_PLATFORM=cloud-run`; their old values cannot
+  establish managed-runtime health.
 - PostgreSQL owns authentication and observation state. Migration `014` adds
   console authentication; `015` adds safe observations, `016` adds persisted
   pipeline relationships, `017` adds sanitized PostgreSQL diagnostics, and `018`/`019` bound summary and hierarchy query costs; `020` adds structural unlinked-work reads, and `021` exposes stored policy asset aggregates. Managed roles exist before console rollout. Migrations install owner-only
@@ -41,7 +45,100 @@ fails startup rather than serving a placeholder page.
   Collection uses fixed source queries and bounded sanitized observations;
   the browser cannot choose provider URLs, SQL, namespaces or Kubernetes paths.
 
-The `console` namespace has restricted Pod security and default-deny ingress and
+## Managed-runtime evidence
+
+`RUNTIME_PLATFORM=cloud-run` selects the managed profile. The Pipeline remains
+the first workspace. Infrastructure adds Cloud Run resource generations,
+revisions, configured limits and native instance samples; Database adds Cloud
+SQL configuration, backup-run evidence, recovery-window evidence and archive
+observations. Sources shows each source and its clocks. Retained Kubernetes,
+PVC and CNPG observations are explicitly historical and appear in a collapsed
+Infrastructure section. No old Kubernetes state is promoted to Cloud Run health.
+
+Authenticated `GET /api/v1/runtime` reads fixed safe SQL projections. It returns
+schema version 1, the selected platform and per-source status, reason,
+`sampledAt`, `checkedAt` and data. Missing or stale evidence remains unknown;
+an observed zero remains zero. Freshness limits are 45 seconds for worker
+snapshots, ten minutes for capacity decisions and five minutes for native
+platform samples. An available source is evidence availability, not a claim
+that every observed workload, archive batch or controller decision is healthy.
+
+The SQL response contains the latest five worker observations, shared provider
+admission counters, the first 101 pending archive records as a bounded count,
+the latest twenty archive batches, and the latest twenty safe capacity decisions.
+The worker view exposes readiness, CPU, Go memory, pool usage, live lease
+booleans and archive health without owner identities, fence tokens or raw
+metrics. Archive failures use a fixed error code; no object locator, manifest,
+raw provider error or original payload is returned. Counts and recent batches
+do not prove complete archive coverage or object availability. Provider calls,
+messages and stream events remain separate cumulative counters; their billing
+coefficients and billing periods remain unknown. Capacity decisions show
+refusals, evidence gaps, ages, USD forecasts, alert thresholds and the fixed
+worker 1–2 bounds and configured SQL storage growth guardrail of 500 GiB. Cloud
+SQL can override automatic growth settings and that limit for
+[critical maintenance](https://docs.cloud.google.com/sql/docs/postgres/instance-settings#storage-capacity).
+The setting is not a guaranteed storage or billing ceiling. These observations
+grant no resize or arming authority.
+
+The continuous worker also runs `RunSQLCollector` under a separate
+`CONSOLE_COLLECTOR_DATABASE_URL` credential with the collector role and pool size
+one. With at most two workers and two overlapping revisions, that consumes at
+most four collector connections. The request console uses pool size two, for
+at most eight connections with two instances and two overlapping revisions.
+The collector retains pipeline, SQL database/activity and history observations
+without HTTP viewers, Kubernetes access or cloud API calls. It does not keep a
+request service warm. The existing GKE `admin-collector` remains supported.
+
+Native reads occur only when the authenticated owner presses **Collect platform
+evidence**, which requests `GET /api/v1/runtime?refresh=platform`. Ordinary visible
+SQL refreshes do not look up cloud credentials or call native APIs. Native
+collection is limited to one attempt per minute per console process, four
+concurrent reads, two seconds per request and a four-second total diagnostic
+request deadline. Responses are capped at 2 MiB. The result is cached in memory;
+process restart or scale-to-zero loses it and the source is unavailable until
+requested again. No scheduler, paid telemetry, public HTTP warming or automatic
+cloud writes are involved.
+
+Configure only fixed resource identities:
+
+| Variable | Meaning |
+| --- | --- |
+| `CONSOLE_CLOUD_PROJECT` | Exact Google project ID |
+| `CONSOLE_CLOUD_REGION` | Exact regional resource location |
+| `CONSOLE_CLOUD_RUN_SERVICES` | Comma-separated list of at most four service names |
+| `CONSOLE_CLOUD_RUN_WORKER_POOL` | Optional worker-pool name |
+| `CLOUD_SQL_INSTANCE_CONNECTION_NAME` | Exact `project:region:instance`, matching the above project and region |
+
+The native client issues only fixed GETs for configured Cloud Run resources,
+SQL instance configuration, the first five backup runs, the native recovery
+window and at most 100 built-in metric series. Traffic and revision identities
+are projected without container environment, URLs, IP addresses, certificates,
+raw errors or credential values. Generation mismatch or reconciliation never
+becomes ready. Instance metrics distinguish active/idle series and revisions;
+absent, stale or out-of-target series never become zero or a total. Metric
+source clocks retain the actual sample time, including while cached; resource
+types and revision labels follow Google's [monitored resource definitions](https://docs.cloud.google.com/monitoring/api/resources).
+SQL disk
+usage comes from native metric samples separately from configured disk size.
+Backup configuration, successful backup runs and a reported recovery window
+are not a completed restore proof; `restoreVerified` remains unknown.
+
+Google's [worker-pool GET](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.workerPools/get)
+requires the `cloud-platform` OAuth scope; SQL's
+[instance GET](https://docs.cloud.google.com/sql/docs/postgres/admin-api/rest/v1beta4/instances/get)
+also requires a supported broader API scope. The identity must separately have
+only the reviewed resource-read and built-in Monitoring-read IAM permissions
+from the Cloud Run deployment profile. OAuth scope selection does not apply
+IAM grants. Permission errors remain unavailable. Source implementation and
+local fixtures do not establish target IAM, metric availability, deployment or
+recovery verification.
+
+Migration `037` exposes only named views and fixed read-only routines in
+`console_observe`, preserving restricted schema access and existing owner-only
+grant reconciliation. It grants neither raw operational-table access nor
+arbitrary SQL/function execution to either console role.
+
+For the existing GKE profile, the `console` namespace has restricted Pod security and default-deny ingress and
 egress. Both workloads request and limit 250m CPU/512Mi each. Web egress permits
 DNS and the private pooler. Collector adds the Kubernetes API on 443, discovered
 CNPG PostgreSQL Pods on 9187 and operator-supplied public IPv4 Ogmios CIDRs on

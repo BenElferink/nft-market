@@ -14,10 +14,15 @@ type Settings struct {
 	Development                            bool
 	TrustedProxies                         []netip.Prefix
 	Frontend                               netip.Addr
+	RuntimePlatform                        string
 }
 
 func LoadSettings() (Settings, error) {
 	s := Settings{Origin: os.Getenv("CONSOLE_ORIGIN"), PasswordHash: os.Getenv("CONSOLE_PASSWORD_HASH"), AssetDir: os.Getenv("CONSOLE_ASSET_DIR"), Listen: os.Getenv("LISTEN"), Development: os.Getenv("CONSOLE_DEV_LOOPBACK") == "true"}
+	s.RuntimePlatform = os.Getenv("RUNTIME_PLATFORM")
+	if s.RuntimePlatform != "" && s.RuntimePlatform != "legacy" && s.RuntimePlatform != "cloud-run" {
+		return s, errors.New("invalid console runtime platform")
+	}
 	if s.Origin == "" {
 		s.Origin = "https://console.aggro.pro"
 	}

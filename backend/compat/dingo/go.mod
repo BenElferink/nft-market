@@ -1,6 +1,6 @@
 module github.com/benelferink/nft-market/compat/dingo
 
-go 1.27.2
+go 1.27.3
 
 require (
 	github.com/blinklabs-io/dingo v0.87.1

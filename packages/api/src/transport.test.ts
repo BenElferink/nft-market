@@ -37,17 +37,41 @@ describe("public API transport", () => {
     expect([...search.searchParams]).toEqual([["q", "name & extra=evil + space"]]);
   });
 
-  it("uses uncached reads by default and preserves an explicit server revalidation policy", async () => {
+  it("uses the anonymous HTTP policy without a persistent framework cache", async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json([]));
     await createAPIClient("https://api.example", { fetcher }).listings();
-    const live = fetcher.mock.calls[0][1];
-    expect(live?.cache).toBe("no-store");
-    expect(live).not.toHaveProperty("next");
-    await createAPIClient("https://api.example", { fetcher, next: { revalidate: 30 } }).collections();
-    const cached = fetcher.mock.calls[1][1];
-    expect(cached).toMatchObject({ next: { revalidate: 30 } });
-    expect(cached).not.toHaveProperty("cache");
-    expect(new Headers(cached?.headers).get("accept")).toBe("application/json");
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ cache: "default", credentials: "omit" });
+    await createAPIClient("https://api.example", { fetcher, next: { revalidate: 30 }, cache: "force-cache" }).collections();
+    expect(fetcher.mock.calls[1][1]).toMatchObject({ cache: "default", credentials: "omit" });
+    expect(fetcher.mock.calls[1][1]).not.toHaveProperty("next");
+    await createAPIClient("https://api.example", { fetcher }).listings({ cache: "no-store" });
+    expect(fetcher.mock.calls[2][1]).toMatchObject({ cache: "no-store" });
+  });
+
+  it("forces config, ownership, wallet and transaction reads fresh even with cache overrides", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json({}));
+    const client = createAPIClient("https://api.example", { fetcher, next: { revalidate: 60 }, cache: "force-cache" });
+    await client.publicConfig();
+    await client.holdings({ path: { chain: "cardano" } });
+    await client.collection({ path: { chain: "cardano", policy: "a".repeat(56) }, query: { ownership: "live" } });
+    await client.protocol();
+    for (const [, request] of fetcher.mock.calls) {
+      expect(request?.cache).toBe("no-store");
+      expect(request).not.toHaveProperty("next");
+    }
+  });
+
+  it("never shares cookie or Authorization representations of allowlisted paths", async () => {
+    const { createTransport } = await import("./transport.ts");
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => json({}));
+    const request = createTransport("https://api.example", { fetcher, next: { revalidate: 30 }, cache: "force-cache" });
+    await request("GET", "/home", { headers: { Cookie: "session=private" } });
+    await request("GET", "/home", { headers: { Authorization: "Bearer private" } });
+    for (const [, input] of fetcher.mock.calls) {
+      expect(input?.cache).toBe("no-store");
+      expect(input).not.toHaveProperty("next");
+      expect(input).not.toHaveProperty("credentials");
+    }
   });
 
   it("keeps large integer strings intact in request and response JSON", async () => {
