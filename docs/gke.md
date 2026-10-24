@@ -44,7 +44,7 @@ no indexer, database, fee or trading-activation rollout.
 
 ## Prerequisites and order
 
-Install Go 1.27.2, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.
+Install Go 1.27.3, Docker Desktop/Buildx, gcloud, its `gke-gcloud-auth-plugin`, kubectl, Helm and Python 3. Authenticate gcloud to the billed project. If the SDK's system Python is incompatible, select a supported Python with `CLOUDSDK_PYTHON`; the Makefile does not silently alter your SDK. All tools must be available on `PATH`.
 
 ```bash
 make doctor

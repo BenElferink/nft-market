@@ -7,22 +7,11 @@ import { collectionNeedsMintImage } from "@aggro/types";
 
 const base = process.env.NEXT_PUBLIC_API_URL ?? "https://api.aggro.pro";
 const live = createAPIClient(base, { deadlineMs: 12_000 });
-// Coalesce public shell reads for warm SSR instances. Hard expiry propagates
-// outages; Next's stale-on-error revalidation would retain an old feed forever.
-function feed<T>(load: () => Promise<T>) {
-  let pending: Promise<T> | undefined, expires = 0;
-  return () => {
-    if (!pending || Date.now() >= expires) {
-      expires = Infinity;
-      const current = load(); pending = current;
-      void current.then(() => { if (pending === current) expires = Date.now() + 5000; }, () => { if (pending === current) pending = undefined; });
-    }
-    return pending;
-  };
-}
-const feedAPI = { home: feed(() => live.home()), activity: feed(() => live.activity()), listings: feed(() => live.listings()), offers: feed(() => live.offers()) };
-const collectionAPI = createAPIClient(base, { deadlineMs: 12_000, next: { revalidate: 30 } });
-const mintAPI = createAPIClient(base, { deadlineMs: 5000, next: { revalidate: 120 } });
+// The Go origin/CDN coalesce anonymous reads with hard 5s/60s expiry. React
+// cache below shares a render; no extra persistent cache can extend that age.
+const feedAPI = live;
+const collectionAPI = live;
+const mintAPI = createAPIClient(base, { deadlineMs: 5000 });
 export const EMPTY_CATALOG: Catalog = { listings: [], offers: [], collections: [], sales: [] };
 
 /** `connection` prevents API reads during builds. React cache shares reads with

@@ -240,12 +240,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Owner-only bounded SQL evidence. Native cloud evidence is collected only with refresh=platform and at most once per minute; this route has no operational mutation authority. */
+        get: operations["getRuntimeDiagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        SourceStatus: "ok" | "partial" | "stale" | "unavailable" | "unsupported";
+        SourceStatus: "ok" | "partial" | "stale" | "unavailable" | "unsupported" | "historical" | "not-applicable";
         Source: {
             section: string;
             source: string;
@@ -736,6 +753,29 @@ export interface components {
             status?: string;
             reason?: string;
             trackActivities?: boolean;
+        };
+        RuntimeSource: {
+            source: string;
+            status: components["schemas"]["SourceStatus"];
+            reason: string;
+            /** Format: date-time */
+            sampledAt: string | null;
+            /** Format: date-time */
+            checkedAt: string;
+            data: {
+                [key: string]: unknown;
+            } | null;
+        };
+        RuntimeDiagnostics: {
+            /** @constant */
+            schemaVersion: 1;
+            /** @enum {string} */
+            platform: "legacy" | "cloud-run";
+            /** @constant */
+            readOnly: true;
+            sources: {
+                [key: string]: components["schemas"]["RuntimeSource"];
+            };
         };
     };
     responses: never;
@@ -1813,6 +1853,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["APIError"];
                 };
+            };
+        };
+    };
+    getRuntimeDiagnostics: {
+        parameters: {
+            query?: {
+                refresh?: "platform";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded runtime evidence with explicit source clocks and gaps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeDiagnostics"];
+                };
+            };
+            /** @description Owner session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Origin rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

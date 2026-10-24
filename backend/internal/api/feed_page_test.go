@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,6 +154,33 @@ func TestFeedPagesHTTPContractAndScopeBinding(t *testing.T) {
 		}
 		if _, err := projectResponse("GET /"+kind+"/page", body); err != nil {
 			t.Fatalf("response projection: %v", err)
+		}
+		// Shared browse bytes and a forced-private fresh read retain the same
+		// exact amounts, ordering and cursor semantics.
+		firstWire := append([]byte(nil), w.Body.Bytes()...)
+		for _, cookie := range []string{"", "owner-session=private"} {
+			repeated := httptest.NewRecorder()
+			request := httptest.NewRequest("GET", "https://api.aggro.pro/"+kind+"/page?limit=1&asOf=2000", nil)
+			if cookie != "" {
+				request.Header.Set("Cookie", cookie)
+			}
+			h.ServeHTTP(repeated, request)
+			if repeated.Code != 200 || !bytes.Equal(firstWire, repeated.Body.Bytes()) {
+				t.Fatalf("%s cache changed exact page: %s", kind, repeated.Body.String())
+			}
+			if cookie != "" && repeated.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("credentialed feed shared")
+			}
+		}
+		nextTarget := "https://api.aggro.pro/" + kind + "/page?cursor=" + *body.NextCursor
+		sharedNext := httptest.NewRecorder()
+		h.ServeHTTP(sharedNext, httptest.NewRequest("GET", nextTarget, nil))
+		privateRequest := httptest.NewRequest("GET", nextTarget, nil)
+		privateRequest.Header.Set("Cookie", "owner-session=private")
+		privateNext := httptest.NewRecorder()
+		h.ServeHTTP(privateNext, privateRequest)
+		if sharedNext.Code != 200 || privateNext.Code != 200 || !bytes.Equal(sharedNext.Body.Bytes(), privateNext.Body.Bytes()) || strings.Contains(sharedNext.Body.String(), `"hasMore":true`) {
+			t.Fatalf("%s next cursor differed with cache: %s / %s", kind, sharedNext.Body.String(), privateNext.Body.String())
 		}
 		for _, suffix := range []string{"&venue=jpg-v2", "&from=1", "&asOf=2001"} {
 			w = httptest.NewRecorder()

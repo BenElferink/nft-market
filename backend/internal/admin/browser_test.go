@@ -89,9 +89,26 @@ func TestConsoleBrowserQA(t *testing.T) {
 	if e := ValidateAssets(assets); e != nil {
 		t.Fatal("build console assets before browser test", e)
 	}
-	service := NewServer(db, Settings{Origin: "http://" + address, PasswordHash: passwordFixture(t), Development: true}, assets)
+	service := NewServer(db, Settings{Origin: "http://" + address, PasswordHash: passwordFixture(t), Development: true, RuntimePlatform: os.Getenv("CONSOLE_BROWSER_RUNTIME")}, assets)
+	if service.Settings.RuntimePlatform == "cloud-run" {
+		seedManagedRuntimeBrowserFixture(t, service)
+	}
 	handler := service.Handler()
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Isolate the additional managed browser cases from earlier successful
+		// logins consuming the real eight-attempt test-fixture budget.
+		if r.URL.Path == "/__test/reset-login-budget" && service.Settings.RuntimePlatform == "cloud-run" {
+			if r.Method != "POST" {
+				w.WriteHeader(405)
+				return
+			}
+			if _, err := db.Pool.Exec(r.Context(), `DELETE FROM console_auth.attempts`); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		if r.URL.Path == "/__test/expire" {
 			if r.Method != "POST" {
 				w.WriteHeader(405)
@@ -115,4 +132,28 @@ func TestConsoleBrowserQA(t *testing.T) {
 	if e = server.Serve(listener); e != http.ErrServerClosed {
 		t.Fatal(e)
 	}
+}
+
+func seedManagedRuntimeBrowserFixture(t *testing.T, service *Server) {
+	t.Helper()
+	if _, err := service.DB.Pool.Exec(context.Background(), `
+ INSERT INTO worker_processes(process_id,network,observed_at,metrics) VALUES('browser-private-owner','mainnet',clock_timestamp()-interval '2 minutes','{"schemaVersion":1,"ready":true,"chainReady":true,"marketReady":true,"cpuPercent":0,"goMemoryBytes":1024,"sqlConnections":1,"sqlMaxConnections":4,"archive":{"enabled":true,"healthy":false,"failures":1}}');
+ INSERT INTO evidence_archive_batches(network,state,failure_code)VALUES('mainnet','failed','browser-private-error');
+ INSERT INTO capacity_decisions(decision_id,target_hash,network,observed_at,decision)VALUES(repeat('e',64),repeat('f',64),'mainnet',clock_timestamp(),'{"action":"refuse","reason":"cost_stale","status":"refused","current":{"workers":2,"tier":"launch"},"desired":{"workers":2,"tier":"launch"},"armed":false,"dryRun":true,"evidenceGaps":["cost_stale"]}')`); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	stale := at.Add(-6 * time.Minute)
+	service.runtimeCache.at = at // A manual click reuses this bounded local fixture.
+	service.runtimeCache.sources = map[string]RuntimeSource{
+		"cloudRun":      observedRuntime("local-native-browser-fixture", map[string]any{"resources": []any{map[string]any{"name": "api", "kind": "service", "state": "ready", "generation": "2", "observedGeneration": "2", "reconciling": false, "minInstances": 0, "maxInstances": 2, "latestReadyRevision": "api-00002-fixture"}, map[string]any{"name": "worker", "kind": "worker pool", "state": "reconciling", "generation": "3", "observedGeneration": "2", "manualInstances": 2}}}, at),
+		"cloudSQL":      observedRuntime("local-native-browser-fixture", map[string]any{"instance": "primary", "state": "RUNNABLE", "tier": "db-custom-1-3840", "diskSizeGiB": "100", "storageAutoResizeLimitGiB": "500", "usedBytes": nil, "restoreVerified": nil}, stale),
+		"cloudBackups":  runtimeSource("local-native-browser-fixture", "Native backup read permission is unavailable"),
+		"cloudRecovery": runtimeSource("local-native-browser-fixture", "A verified recovery window is unavailable"),
+		"cloudMetrics":  observedRuntime("local-native-browser-fixture", map[string]any{"coverage": "Bounded active and idle samples; missing samples remain unknown", "items": []any{map[string]any{"resource": "api", "revision": "api-00002-fixture", "metric": "instances", "state": "idle", "value": 0, "observedAt": at}}}, at),
+	}
+	run := service.runtimeCache.sources["cloudRun"]
+	run.Status = "partial"
+	run.Reason = "A configured worker-pool generation is still reconciling"
+	service.runtimeCache.sources["cloudRun"] = run
 }

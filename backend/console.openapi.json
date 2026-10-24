@@ -1184,6 +1184,42 @@
           }
         }
       }
+    },
+    "/api/v1/runtime": {
+      "get": {
+        "operationId": "getRuntimeDiagnostics",
+        "description": "Owner-only bounded SQL evidence. Native cloud evidence is collected only with refresh=platform and at most once per minute; this route has no operational mutation authority.",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "platform"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded runtime evidence with explicit source clocks and gaps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeDiagnostics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Owner session required"
+          },
+          "403": {
+            "description": "Origin rejected"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1202,7 +1238,9 @@
           "partial",
           "stale",
           "unavailable",
-          "unsupported"
+          "unsupported",
+          "historical",
+          "not-applicable"
         ]
       },
       "Source": {
@@ -4228,6 +4266,78 @@
         },
         "required": [],
         "additionalProperties": false
+      },
+      "RuntimeSource": {
+        "type": "object",
+        "required": [
+          "source",
+          "status",
+          "reason",
+          "sampledAt",
+          "checkedAt",
+          "data"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SourceStatus"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sampledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "RuntimeDiagnostics": {
+        "type": "object",
+        "required": [
+          "schemaVersion",
+          "platform",
+          "readOnly",
+          "sources"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "cloud-run"
+            ]
+          },
+          "readOnly": {
+            "type": "boolean",
+            "const": true
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RuntimeSource"
+            }
+          }
+        }
       }
     }
   }

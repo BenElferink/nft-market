@@ -28,12 +28,16 @@ type Server struct {
 	PipelineNode     func(context.Context, string) (PipelineNode, error)
 	Assets           fs.FS
 	flight           chan struct{}
+	runtimeCache     runtimeCache
 }
 
 func NewServer(db *store.DB, settings Settings, assets fs.FS) *Server {
 	return &Server{DB: db, Settings: settings, Assets: assets, Auth: SQLSessions{db}, Now: time.Now, Coverage: func(ctx context.Context) (map[string]HistoryCoverage, error) { return ReadHistoryCoverage(ctx, db) }, flight: make(chan struct{}, 8), PipelineChildren: func(ctx context.Context, parent, cursor, state string, limit int) (PipelinePage, error) {
 		return ReadPipelineChildren(ctx, db, parent, cursor, state, limit)
-	}, PipelineNode: func(ctx context.Context, id string) (PipelineNode, error) { return ReadPipelineDetail(ctx, db, id) }, Observe: func(ctx context.Context, k string) (Observation, error) { return ReadObservation(ctx, db, k) }, History: func(ctx context.Context, r, e string) (HistoryResponse, error) { return ReadHistory(ctx, db, r, e) }, Detail: func(ctx context.Context, k, c, e string, l int) (DetailPage, error) {
+	}, PipelineNode: func(ctx context.Context, id string) (PipelineNode, error) { return ReadPipelineDetail(ctx, db, id) }, Observe: func(ctx context.Context, k string) (Observation, error) {
+		o, err := ReadObservation(ctx, db, k)
+		return legacyRuntimeObservation(o, k, settings.RuntimePlatform), err
+	}, History: func(ctx context.Context, r, e string) (HistoryResponse, error) { return ReadHistory(ctx, db, r, e) }, Detail: func(ctx context.Context, k, c, e string, l int) (DetailPage, error) {
 		return ReadDetail(ctx, db, k, c, e, l)
 	}}
 }
@@ -66,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/session", s.logout)
 	mux.HandleFunc("GET /api/v1/overview", s.authed(s.overview))
 	mux.HandleFunc("GET /api/v1/sources", s.authed(s.sources))
+	mux.HandleFunc("GET /api/v1/runtime", s.authed(s.runtime))
 	for _, name := range []string{"infrastructure", "indexers", "database", "exporter", "backups"} {
 		section := name
 		mux.HandleFunc("GET /api/v1/"+section, s.authed(func(w http.ResponseWriter, r *http.Request) {

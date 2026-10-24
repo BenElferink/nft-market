@@ -14,13 +14,26 @@ import (
 // RunCollector samples bounded read-only sources. It does not open API, auth,
 // signing, provider fallback, migration, or business-write capabilities.
 func RunCollector(ctx context.Context, db *store.DB) error {
+	return runCollector(ctx, db, false)
+}
+
+// RunSQLCollector runs beside the continuous worker using its separately capped
+// collector-role pool. It never polls request services or a cloud/Kubernetes API.
+func RunSQLCollector(ctx context.Context, db *store.DB) error {
+	return runCollector(ctx, db, true)
+}
+
+func runCollector(ctx context.Context, db *store.DB, sqlOnly bool) error {
 	if db == nil || db.Pool == nil {
 		return fmt.Errorf("collector database is required")
 	}
 	var lock sync.Mutex
 	var targets []exporterTarget
 	var targetsAt time.Time
-	kube, _ := newKubeClient()
+	var kube *kubeClient
+	if !sqlOnly {
+		kube, _ = newKubeClient()
+	}
 	var workers sync.WaitGroup
 	repeat := func(interval time.Duration, fn func(context.Context)) {
 		workers.Add(1)
@@ -43,7 +56,11 @@ func RunCollector(ctx context.Context, db *store.DB) error {
 			}
 		}()
 	}
-	for _, section := range []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"} {
+	sections := []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"}
+	if sqlOnly {
+		sections = []string{"pipeline", "database", "databaseActivity"}
+	}
+	for _, section := range sections {
 		section := section
 		repeat(time.Duration(sectionIntervals[section])*time.Second, func(sampleCtx context.Context) {
 			var data any
@@ -52,7 +69,7 @@ func RunCollector(ctx context.Context, db *store.DB) error {
 			case "pipeline":
 				value, s, r, e := collectPipeline(sampleCtx, db)
 				status, reason = s, r
-				source = "postgresql+ogmios"
+				source = "postgresql"
 				if e == nil {
 					data = value
 				}

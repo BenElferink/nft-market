@@ -393,7 +393,31 @@ main#main {
   color: #f0998c;
 }
 .status-unsupported,
+.status-historical,
+.status-notapplicable,
 .status-unknown {
+  color: var(--muted);
+}
+.runtime-evidence {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.runtime-source-clock {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.legacy-evidence {
+  min-width: 0;
+  margin-block: 20px;
+}
+.legacy-evidence > summary {
+  cursor: pointer;
+  padding: 12px 0;
   color: var(--muted);
 }
 .metrics {

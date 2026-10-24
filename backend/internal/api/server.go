@@ -8,9 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -31,6 +29,7 @@ import (
 )
 
 type Server struct {
+	readCache   publicReadCache
 	admission   admission
 	rateMu      sync.Mutex
 	rateValue   float64
@@ -141,29 +140,12 @@ func (s *Server) wrap(fn operation, limit int) http.HandlerFunc {
 				return
 			}
 		}
-		result, err := fn(r)
-		if err != nil {
-			status, message := 503, "Service temporarily unavailable."
-			var p publicError
-			var capacity provider.AdmissionError
-			if errors.As(err, &capacity) {
-				status, message = 429, "Chain provider is busy; retry after the indicated delay."
-				w.Header().Set("Retry-After", strconv.Itoa(capacity.RetryAfterSeconds()))
-			} else if errors.As(err, &p) {
-				status, message = p.Status, p.Message
-			} else {
-				slog.Error("API operation failed", "path", r.URL.Path, "error", err)
-			}
-			respond(w, status, store.Document{"error": message})
+		if ttl := anonymousReadTTL(r); ttl > 0 {
+			s.serveCachedRead(w, r, ttl, fn)
 			return
 		}
-		projected, err := projectResponse(r.Pattern, result)
-		if err != nil {
-			slog.Error("API response contract failed", "path", r.URL.Path, "error", err)
-			respond(w, 503, store.Document{"error": "Service data is temporarily unavailable."})
-			return
-		}
-		respond(w, 200, projected)
+		s.readCache.bypasses.Add(1)
+		writeOperationResponse(w, s.operationResponse(r, fn))
 	}
 }
 func (s *Server) middleware(next http.Handler) http.Handler {

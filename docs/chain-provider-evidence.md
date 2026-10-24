@@ -21,9 +21,9 @@ import, `replace`, vendoring or a local patch to make a failing graph compile.
 
 | Profile | Go declaration / tested runtime | Adder | gOuroboros | Plutigo | UTxO RPC SDK / codegen |
 | --- | --- | --- | --- | --- | --- |
-| `backend/go.mod` | 1.27.2 / 1.27.2 | absent | 0.210.0 | 0.8.0 | absent / 0.19.2 |
-| `backend/compat/adder/go.mod` | 1.27.2 / 1.27.2 | 0.45.0 | 0.204.1 | 0.6.1 | 0.1.0 / 0.19.2 |
-| `backend/compat/dingo/go.mod` (local only) | 1.27.2 / 1.27.2 | absent | 0.213.11 | 0.9.10 | absent / 0.19.2 |
+| `backend/go.mod` | 1.27.3 / 1.27.3 | absent | 0.210.0 | 0.8.0 | absent / 0.19.2 |
+| `backend/compat/adder/go.mod` | 1.27.3 / 1.27.3 | 0.45.0 | 0.204.1 | 0.6.1 | 0.1.0 / 0.19.2 |
+| `backend/compat/dingo/go.mod` (local only) | 1.27.3 / 1.27.3 | absent | 0.213.11 | 0.9.10 | absent / 0.19.2 |
 
 The Adder compatibility module pins the released graph and contains the
 `cmd/aggro-adder` process bridge. The backend launches that configured executable
@@ -40,7 +40,7 @@ in the [local qualification](dingo-local.md).
 Upstream [Adder's manifest](https://github.com/blinklabs-io/adder/blob/be2e6f75307b50ef31af06ac1ba548056ca0c3d9/go.mod)
 requires Go 1.26.0; its gOuroboros/Plutigo/SDK profiles require Go 1.25.7 and
 codegen requires 1.25.0. Backend gOuroboros 0.210.0 requires Go 1.26.5 and
-Plutigo 0.8.0. Our 1.27.2 runtime satisfies both separate profiles.
+Plutigo 0.8.0. Our 1.27.3 runtime satisfies both separate profiles.
 
 A direct Adder 0.45.0 import with backend gOuroboros 0.210.0/Plutigo 0.8.0
 **fails compilation** in `event/governance.go:700`: `epoch` is `uint64` where
@@ -224,7 +224,7 @@ No public API schema change is needed here.
 
 ## Local compatibility checks
 
-Use the repository's Go 1.27.2 runtime and a fresh **loopback-only** PostgreSQL 16
+Use the repository's Go 1.27.3 runtime and a fresh **loopback-only** PostgreSQL 16
 `aggro_go_ci` database. Integration fixtures reset their isolated schema. Do not
 point them at development or production data.
 
@@ -241,6 +241,20 @@ sh scripts/check-go-compat.sh dingo
 The first command needs `TEST_DATABASE_URL` for SQL cases. Private browser
 handshake tests are invoked by the corresponding `packages/tx` integration tests;
 standalone Go runs skip those wrappers. Explicit live-provider tests remain opt-in.
+For browser-to-Go integration checks, warm the test compiler cache using the
+private fixture's bounded process settings before starting parallel suites:
+
+```sh
+GOMAXPROCS=2 go -C backend test -p=2 -run '^$' ./internal/transactions
+pnpm test:integration
+```
+
+Use the same pinned Go executable and module/build caches for both commands.
+This separates cold compilation from validation without extending the fixture's
+compilation or execution deadlines. Private fixture errors identify the failed
+phase and preserve the child error and Go output; a startup failure is not a
+transaction-validation result.
+
 Both nested compatibility modules are excluded from `go -C backend test ./...`;
 run their separate commands explicitly. No command above dispatches hosted CI.
 Local fixtures do not prove deployed

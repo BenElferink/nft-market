@@ -7,7 +7,7 @@ NEXT_PUBLIC_NETWORK=mainnet
 NEXT_PUBLIC_API_URL=https://api.aggro.pro
 ```
 
-SSR/SEO use the canonical origin versioned in `apps/web/src/lib/site.ts`. Backend fetches execute at request time, with deadlines and explicit collection caching. Builds succeed with the API unavailable; runtime outages display unavailable states rather than a fabricated catalog. Static stock artwork is served from `apps/web/public/art`.
+SSR/SEO use the canonical origin versioned in `apps/web/src/lib/site.ts`. Backend fetches execute at request time, with deadlines and the [single hard-expiry anonymous HTTP cache policy](public-read-cache.md). Builds succeed with the API unavailable; runtime outages display unavailable states rather than a fabricated catalog. Static stock artwork is served from `apps/web/public/art`.
 
 [NFT media delivery](media-delivery.md) uses direct browser requests, native lazy
 loading and eager detail artwork. Image errors show local stock artwork. No
@@ -49,6 +49,8 @@ manifests remain null, so trading stays unavailable. Preview verification does
 not initialize a release or activate the backend. Keep deployment protection in
 place. An operator must explicitly review the production deployment gate and
 release order before changing the `main` rule or deploying/promoting production.
+
+For the separately gated managed target, see [Cloud Run definitions and offline preflight](cloud-run.md).
 
 ## Release order
 

@@ -25,16 +25,11 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("request-time storefront catalog reads", () => {
-  it("coalesces public shell reads but propagates failures after hard expiry", async () => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  it("leaves hard expiry to HTTP caches and propagates unavailable reads", async () => {
     io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
-    await Promise.all([loaders.loadShellCatalog(), loaders.loadShellCatalog()]);
-    await loaders.loadShellCatalog();
-    expect(io.fetcher).toHaveBeenCalledOnce();
-    clock.mockReturnValue(6001);
+    expect(await loaders.loadShellCatalog()).toEqual(loaders.EMPTY_CATALOG);
     io.fetcher.mockRejectedValueOnce(new Error("API down"));
     expect((await loaders.loadShellCatalog()).loadError).toBeTruthy();
-    // A failed read is not cached as either stale data or successful emptiness.
     io.fetcher.mockResolvedValueOnce(json(loaders.EMPTY_CATALOG));
     expect(await loaders.loadShellCatalog()).not.toHaveProperty("loadError");
     expect(io.fetcher).toHaveBeenCalledTimes(3);
@@ -50,7 +45,7 @@ describe("request-time storefront catalog reads", () => {
     await expect(result).resolves.toEqual(loaders.EMPTY_CATALOG);
     expect(io.fetcher).toHaveBeenCalledOnce();
     expect(String(io.fetcher.mock.calls[0][0])).toBe("https://api.qa.example/home");
-    expect(io.fetcher.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
+    expect(io.fetcher.mock.calls[0][1]).toMatchObject({ cache: "default", credentials: "omit" });
   });
 
   it("distinguishes an API outage from an empty home market", async () => {
@@ -73,19 +68,19 @@ describe("request-time storefront catalog reads", () => {
     expect(missing.catalog).not.toHaveProperty("loadError");
   });
 
-  it("keeps collection pagination cached while holdings and transaction-related asset reads stay live", async () => {
+  it("uses bounded anonymous HTTP caching for browse reads while wallet reads stay live", async () => {
     io.fetcher.mockImplementation(async () => json([]));
     await loaders.loadCollections(101, { afterPolicyId: "b".repeat(56) });
     const [raw, cached] = io.fetcher.mock.calls[0];
     const url = new URL(String(raw));
     expect(url.searchParams.get("limit")).toBe("101");
     expect(url.searchParams.get("after")).toBe("b".repeat(56));
-    expect(cached).toMatchObject({ next: { revalidate: 30 } });
-    expect(cached).not.toHaveProperty("cache");
+    expect(cached).toMatchObject({ cache: "default", credentials: "omit" });
+    expect(cached).not.toHaveProperty("next");
     await loaders.loadWalletListings("stake1wallet");
     expect(io.fetcher.mock.calls[1][1]).toMatchObject({ cache: "no-store" });
     await loaders.loadAssetActivity("c".repeat(58));
-    expect(io.fetcher.mock.calls[2][1]).toMatchObject({ cache: "no-store" });
+    expect(io.fetcher.mock.calls[2][1]).toMatchObject({ cache: "default", credentials: "omit" });
   });
 
   it("does not replace collection or wallet failures with successful empty results", async () => {
@@ -135,6 +130,6 @@ describe("request-time storefront catalog reads", () => {
     expect(Object.keys(images)).toHaveLength(12);
     expect(images[policies[0]]).toBe(`https://images.example/${policies[0]}.png`);
     expect(images).not.toHaveProperty("owner-art");
-    expect(io.fetcher.mock.calls.every(([, request]) => (request as RequestInit & { next?: { revalidate?: number } }).next?.revalidate === 120)).toBe(true);
+    expect(io.fetcher.mock.calls.every(([, request]) => request?.cache === "default" && request.credentials === "omit" && !("next" in request))).toBe(true);
   });
 });

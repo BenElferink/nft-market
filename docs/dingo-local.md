@@ -21,7 +21,7 @@ to zero with visitor traffic.
 | --- | --- |
 | Dingo | `v0.87.1`, released 2026-10-22, commit `8d3796436788d4d05f11abc3a27ad51bf4a15895` |
 | Go module checksum | `h1:72w7WCo1EaZzJV3HS512kfqjPSewtWCKGviekgPtDVw=` |
-| Upstream Go declaration/toolchain | `1.26.8` / `1.26.10`; local checks use `1.27.2` |
+| Upstream Go declaration/toolchain | `1.26.8` / `1.26.10`; local checks use `1.27.3` |
 | Dingo graph | gOuroboros `0.213.11`, Plutigo `0.9.10`, UTxO RPC codegen `0.19.2` |
 | Released executable build | Go `1.26.10`, `dingo_extra_plugins`, expected revision with `vcs.modified=true`; release digest verification is not a clean-source reproducible-build proof |
 | Released executable tested | macOS ARM64; exact archive and executable SHA-256 in [`pin.json`](../deploy/local/dingo/pin.json) |
@@ -60,7 +60,7 @@ python3 deploy/local/dingo/qualify.py \
   --receipt /tmp/aggro-dingo-receipt.json
 
 # Run the separate pinned Go module and selected upstream tests explicitly.
-# Use Go 1.27.2 and a disposable module/build cache if the normal cache is read-only.
+# Use Go 1.27.3 and a disposable module/build cache if the normal cache is read-only.
 DINGO_LOCAL_RECEIPT=/tmp/aggro-dingo-receipt.json \
   sh deploy/local/dingo/test.sh
 # DINGO_GO=/absolute/path/to/go may select the installed toolchain.

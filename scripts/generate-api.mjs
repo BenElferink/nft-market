@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import openapiTS, { astToString } from "openapi-typescript";
@@ -30,6 +31,23 @@ for (const [route, methods] of Object.entries(document.paths)) for (const [metho
 }
 generated += " };\n}\n";
 await fs.writeFile(path.join(root, "packages/api/src/client.ts"), generated);
+// The origin, generated browser transport and gateway use one audited route
+// allowlist. Unknown routes and live ownership requests always remain no-store.
+const cachePolicyBytes = await fs.readFile(path.join(root, "backend/internal/api/cache-policy.json"));
+const cachePolicy = JSON.parse(cachePolicyBytes.toString("utf8"));
+if (cachePolicy.schemaVersion !== 1 || !Array.isArray(cachePolicy.routes)) throw new Error("Invalid cache policy schema.");
+const cacheTTLs = {};
+for (const route of cachePolicy.routes) {
+  const key = `${route.method} ${route.path}`;
+  if (route.method !== "GET" || !document.paths[route.path]?.get || key in cacheTTLs ||
+      !(route.category === "market" && route.ttlSeconds === 5 || route.category === "metadata" && route.ttlSeconds === 60)) {
+    throw new Error(`Invalid cache policy route: ${key}`);
+  }
+  cacheTTLs[key] = route.ttlSeconds;
+}
+await fs.writeFile(path.join(root, "packages/api/src/cache-policy.ts"),
+  '// Generated from backend/internal/api/cache-policy.json. Run pnpm api:generate; do not edit.\n' +
+  `export const publicReadCachePolicySHA256 = "${createHash("sha256").update(cachePolicyBytes).digest("hex")}";\nexport const publicReadCacheTTLs: Readonly<Record<string, number>> = Object.freeze(${JSON.stringify(cacheTTLs, null, 2)});\n`);
 // Go startup pins the same reviewed releases as the browser. This generated
 // input is checked alongside API codegen; installing a manifest needs new images.
 const releases = {};

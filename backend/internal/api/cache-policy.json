@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/home",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/listings/page",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/sales/page",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/listings",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/offers",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/collections",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/collections/{chain}/{policy}",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/collections/{chain}/{policy}/desk",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/collections/{chain}/{policy}/mint-image",
+      "ttlSeconds": 60,
+      "category": "metadata"
+    },
+    {
+      "method": "GET",
+      "path": "/assets/{chain}/{unit}",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/activity",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/activity/page",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/search",
+      "ttlSeconds": 5,
+      "category": "market"
+    },
+    {
+      "method": "GET",
+      "path": "/sitemap/ranges",
+      "ttlSeconds": 60,
+      "category": "metadata"
+    },
+    {
+      "method": "GET",
+      "path": "/sitemap/page",
+      "ttlSeconds": 60,
+      "category": "metadata"
+    }
+  ]
+}

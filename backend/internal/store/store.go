@@ -3,28 +3,32 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/benelferink/nft-market/backend/internal/config"
+	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type DB struct{ Pool *pgxpool.Pool }
+type DB struct {
+	verifyCapacity func(context.Context) (DatabaseCapacityEvidence, error)
+	Pool           *pgxpool.Pool
+	closeOnce      sync.Once
+	connector      databaseConnector
+	capacity       atomic.Pointer[DatabaseCapacityEvidence]
+}
 type Querier interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	Query(context.Context, string, ...any) (pgx.Rows, error)
@@ -32,55 +36,6 @@ type Querier interface {
 }
 type Document = map[string]any
 
-func Open(ctx context.Context, c config.Config) (*DB, error) {
-	if c.DatabaseURL == "" {
-		return nil, errors.New("DATABASE_URL is required by the backend")
-	}
-	u, e := url.Parse(c.DatabaseURL)
-	if e != nil {
-		return nil, errors.New("invalid database URL")
-	}
-	pc, e := pgxpool.ParseConfig(c.DatabaseURL)
-	if e != nil {
-		return nil, errors.New("invalid database configuration")
-	}
-	for key := range u.Query() {
-		if strings.HasPrefix(strings.ToLower(key), "ssl") || key == "host" || key == "hostaddr" || key == "options" {
-			return nil, errors.New("database URL may not override TLS identity or session policy")
-		}
-	}
-	if !config.Loopback(pc.ConnConfig.Host) {
-		if c.DatabaseCA == "" || c.DatabaseServerName == "" {
-			return nil, errors.New("database CA file and DNS identity are required")
-		}
-		ca, e := os.ReadFile(c.DatabaseCA)
-		if e != nil {
-			return nil, e
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(ca) {
-			return nil, errors.New("invalid database CA")
-		}
-		pc.ConnConfig.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: c.DatabaseServerName}
-		pc.ConnConfig.Fallbacks = nil
-	}
-	pc.MaxConns, e = c.DatabasePoolLimit()
-	if e != nil {
-		return nil, e
-	}
-	pc.MaxConnLifetime = 30 * time.Minute
-	pc.ConnConfig.ConnectTimeout = 10 * time.Second
-	pool, e := pgxpool.NewWithConfig(ctx, pc)
-	if e != nil {
-		return nil, e
-	}
-	if e = pool.Ping(ctx); e != nil {
-		pool.Close()
-		return nil, e
-	}
-	return &DB{pool}, nil
-}
-func (db *DB) Close() { db.Pool.Close() }
 func (db *DB) WithTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	tx, e := db.Pool.Begin(ctx)
 	if e != nil {
@@ -142,9 +97,9 @@ func Number(d Document, k string) int64 {
 	return 0
 }
 
-const migrationLock = 1095191378
+const migrationLock = maintenance.AdvisoryKey
 
-func (db *DB) Migrate(ctx context.Context) ([]string, error) {
+func (db *DB) Migrate(ctx context.Context) (applied []string, returnErr error) {
 	conn, e := db.Pool.Acquire(ctx)
 	if e != nil {
 		return nil, e
@@ -152,13 +107,14 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 	defer conn.Release()
 	deadline := time.NewTimer(10 * time.Minute)
 	defer deadline.Stop()
+	var guard *maintenance.Guard
 	for {
-		var locked bool
-		if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", migrationLock).Scan(&locked); e != nil {
-			return nil, e
-		}
-		if locked {
+		guard, e = maintenance.LockConn(ctx, conn)
+		if e == nil {
 			break
+		}
+		if !errors.Is(e, maintenance.ErrBusy) {
+			return nil, e
 		}
 		select {
 		case <-ctx.Done():
@@ -168,7 +124,35 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLock)
+	defer guard.Close()
+	owner, e := maintenance.NewOwner("migration")
+	if e != nil {
+		return nil, e
+	}
+	var fence maintenance.Fence
+	claim := func(q maintenance.Querier) error {
+		if fence.Kind != "" {
+			return nil
+		}
+		var exists bool
+		if err := q.QueryRow(ctx, `SELECT to_regclass('public.platform_change_fence') IS NOT NULL`).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		} // Before036 the required controller schema is absent.
+		var err error
+		fence, err = maintenance.Claim(ctx, q, "migration", owner)
+		return err
+	}
+	if e = claim(conn); e != nil {
+		return nil, e
+	}
+	defer func() {
+		if returnErr != nil && fence.Kind != "" {
+			returnErr = fmt.Errorf("migration may retain maintenance owner %s token %d; inspect before retry: %w", fence.Owner, fence.Token, returnErr)
+		}
+	}()
 	// A Go baseline must not silently adopt the old TypeScript migration IDs.
 	var existing bool
 	if e = conn.QueryRow(ctx, "SELECT to_regclass('public.schema_migrations') IS NOT NULL").Scan(&existing); e != nil {
@@ -191,7 +175,7 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 	if e != nil {
 		return nil, e
 	}
-	applied := []string{}
+	applied = []string{}
 	for _, f := range entries {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".sql") {
 			continue
@@ -219,7 +203,12 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 			return nil, e
 		}
 		if _, e = tx.Exec(ctx, string(data)); e == nil {
-			_, e = tx.Exec(ctx, "INSERT INTO schema_migrations(id,checksum) VALUES($1,$2)", id, checksum)
+			// Atomic with036's first fence creation, without changing its bytes:
+			// no committed controller-ready schema exposes an unowned bootstrap.
+			e = claim(tx)
+			if e == nil {
+				_, e = tx.Exec(ctx, "INSERT INTO schema_migrations(id,checksum) VALUES($1,$2)", id, checksum)
+			}
 		}
 		if e != nil {
 			tx.Rollback(ctx)
@@ -259,6 +248,11 @@ func (db *DB) Migrate(ctx context.Context) ([]string, error) {
 			}
 		}
 		if _, e = conn.Exec(ctx, string(data)); e != nil {
+			return nil, e
+		}
+	}
+	if fence.Kind != "" {
+		if e = guard.ReleaseMaintenance(ctx, fence); e != nil {
 			return nil, e
 		}
 	}

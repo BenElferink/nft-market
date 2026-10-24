@@ -1,6 +1,10 @@
+import { publicReadCacheTTLs } from "./cache-policy.ts";
+
 export type RequestOptions = {
   signal?: AbortSignal;
   cache?: RequestCache;
+  /** Retained for source compatibility; HTTP freshness owns caching. Next's
+   * persistent stale-on-error cache is deliberately not enabled by this client. */
   next?: { revalidate?: number; tags?: string[] };
   deadlineMs?: number;
 };
@@ -20,6 +24,7 @@ export function createTransport(base: string, options: RequestOptions & { fetche
     throw new Error("Public API URL must be an HTTPS origin (or local HTTP for development).");
   }
   return async function request<T>(method: string, path: string, input: TransportInput = {}): Promise<T> {
+    const sharedRoute = method === "GET" && publicReadCacheTTLs[`${method} ${path}`] !== undefined;
     for (const [key, value] of Object.entries(input.path ?? {})) path = path.replace(`{${key}}`, encodeURIComponent(String(value)));
     if (path.includes("{") || !path.startsWith("/")) throw new Error("Missing API path parameter.");
     const url = new URL(path, origin);
@@ -41,9 +46,15 @@ export function createTransport(base: string, options: RequestOptions & { fetche
     const timer = setTimeout(() => controller.abort(new DOMException("Public API request timed out.", "TimeoutError")), input.deadlineMs ?? options.deadlineMs ?? 12_000);
     const signal = controller.signal;
     try {
-      const next = input.next ?? options.next;
+      const anonymous = sharedRoute && !headers.has("cookie") && !headers.has("authorization") &&
+        !url.searchParams.has("ownership") && body === undefined;
+      const requestedCache = input.cache ?? options.cache;
+      // Let shared HTTP caches obey the origin's hard expiry. Persistent Next
+      // revalidation can serve stale on failure; force-cache can retain critical
+      // wallet/config reads, so neither is forwarded through this boundary.
+      const cache = anonymous ? (requestedCache === "no-store" || requestedCache === "reload" || requestedCache === "no-cache" ? requestedCache : "default") : "no-store";
       const response = await (options.fetcher ?? fetch)(url, {
-        method, headers, body, signal, ...(next ? { next } : { cache: input.cache ?? options.cache ?? "no-store" }),
+        method, headers, body, signal, cache, ...(anonymous ? { credentials: "omit" } : {}),
       } as RequestInit);
       const reader = response.body?.getReader();
       if (!reader) throw new APIError(response.status, "Public API returned an empty response.");

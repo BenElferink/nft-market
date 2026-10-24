@@ -13,9 +13,11 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/feeauthorizer"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
 	"github.com/benelferink/nft-market/backend/internal/loyalty"
+	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/media"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
+	"github.com/benelferink/nft-market/backend/internal/serverruntime"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/registry"
 	"io"
@@ -38,7 +40,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: backend admin|admin-collector|console-password-hash|console-grants|api|fee-authorizer|worker|chain-indexer|market-indexer|migrate|datum-accept-unavailable MANIFEST.json [--apply]|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
+		return errors.New("usage: backend admin|admin-collector|console-password-hash|console-grants|api|fee-authorizer|worker|chain-indexer|market-indexer|migrate|maintenance-status|maintenance-recover KIND OWNER TOKEN RECEIPT_SHA256|datum-accept-unavailable MANIFEST.json [--apply]|queue-kick [chain|market]|verify-release|chain-check|replay-check SLOT|loyalty-activate PROGRAM_ID SLOT HASH|loyalty-rewind PROGRAM_ID SLOT HASH")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -47,15 +49,11 @@ func run() error {
 	case "admin", "admin-collector", "console-password-hash", "console-grants":
 		return admin.Run(ctx, command)
 	}
-	c, err := config.Load()
+	c, err := config.LoadForWorkload(command)
 	if err != nil {
 		return err
 	}
 	if command == "worker" {
-		c.DatabaseMaxConnections, err = config.WorkerDatabasePoolLimit()
-		if err != nil {
-			return err
-		}
 		runtime.GOMAXPROCS(1)
 		if debug.SetMemoryLimit(-1) > 1536<<20 {
 			debug.SetMemoryLimit(1536 << 20)
@@ -73,7 +71,9 @@ func run() error {
 		fmt.Println(c.Public.Release.ID)
 		return nil
 	}
-	db, err := store.Open(ctx, c)
+	startupCtx, finishStartup := context.WithTimeout(ctx, c.Runtime.StartupTimeout)
+	defer finishStartup()
+	db, err := store.Open(startupCtx, c)
 	if err != nil {
 		return err
 	}
@@ -83,6 +83,35 @@ func run() error {
 			db.Close()
 		}
 	}()
+	if command == "maintenance-status" {
+		if len(os.Args) != 2 {
+			return errors.New("maintenance-status accepts no arguments")
+		}
+		fence, err := maintenance.ReadFence(ctx, db.Pool)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(fence)
+	}
+	if command == "maintenance-recover" {
+		if len(os.Args) != 6 {
+			return errors.New("maintenance-recover requires KIND OWNER TOKEN RECEIPT_SHA256")
+		}
+		token, err := strconv.ParseInt(os.Args[4], 10, 64)
+		if err != nil || token < 1 {
+			return errors.New("invalid maintenance recovery token")
+		}
+		guard, err := maintenance.Lock(ctx, db.Pool)
+		if err != nil {
+			return err
+		}
+		defer guard.Close()
+		fence := maintenance.Fence{Kind: os.Args[2], Owner: os.Args[3], Token: token}
+		if err = guard.Recover(ctx, fence, os.Args[5]); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(store.Document{"recovered": true, "kind": fence.Kind, "owner": fence.Owner, "token": fence.Token})
+	}
 	if command == "migrate" {
 		applied, err := db.Migrate(ctx)
 		if err != nil {
@@ -121,6 +150,13 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		manifest, err := indexer.ParseAcceptedDatumManifest(raw)
+		if err != nil {
+			return err
+		}
+		if manifest.Network != c.Public.Network {
+			return errors.New("accepted manifest network mismatch")
+		}
 		p := provider.New(c)
 		p.Workload = command
 		p.ConfigureAdmission(db)
@@ -133,7 +169,16 @@ func run() error {
 		defer p.FlushUsage()
 		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		result, err := engine.AcceptUnavailableDatums(checkCtx, raw, len(os.Args) == 4)
+		var result map[string]any
+		if len(os.Args) == 4 {
+			err = maintenance.Run(checkCtx, db.Pool, "repair", command, func(operation context.Context) error {
+				var e error
+				result, e = engine.AcceptUnavailableDatums(operation, raw, true)
+				return e
+			})
+		} else {
+			result, err = engine.AcceptUnavailableDatums(checkCtx, raw, false)
+		}
 		if err != nil {
 			return err
 		}
@@ -148,7 +193,7 @@ func run() error {
 	if archiveReader != nil {
 		engine.Evidence = archiveReader
 	}
-	if command != "worker" && command != "chain-indexer" && command != "market-indexer" {
+	if command != "worker" && command != "chain-indexer" && command != "market-indexer" && command != "api" && command != "fee-authorizer" {
 		defer engine.Close()
 	}
 	if err = json.Unmarshal(registry.Venues, &engine.Venues); err != nil {
@@ -186,7 +231,29 @@ func run() error {
 			market.Evidence = archiveReader
 			engine.ArchiveMaintenance = archiveReader.RunArchiveOnce
 		}
-		err = indexer.RunContinuous(ctx, engine, market)
+		if c.Runtime.Platform == config.RuntimeCloudRun {
+			observerConfig := c
+			observerConfig.DatabaseURL = os.Getenv("CONSOLE_COLLECTOR_DATABASE_URL")
+			if observerConfig.DatabaseURL == "" {
+				return errors.New("continuous Cloud Run worker requires its separate console collector database identity")
+			}
+			if err = observerConfig.ConfigureRuntime("collector", 1); err != nil {
+				return err
+			}
+			observerDB, openErr := store.Open(startupCtx, observerConfig)
+			if openErr != nil {
+				return openErr
+			}
+			defer func() {
+				if closeDatabase {
+					observerDB.Close()
+				}
+			}()
+			finishStartup()
+			err = runWorkerWithObserver(ctx, engine, market, observerDB)
+		} else {
+			err = indexer.RunContinuous(ctx, engine, market)
+		}
 		if errors.Is(err, indexer.ErrWorkerDrainTimeout) {
 			// A wedged engine still owns its resources. Let main's fatal exit
 			// terminate it; waiting in Pool.Close would erase the drain bound.
@@ -194,9 +261,17 @@ func run() error {
 		}
 		return err
 	case "loyalty-activate", "loyalty-rewind":
+		if _, err := parseLoyaltyArguments(os.Args[2:]); err != nil {
+			return err
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
-		result, err := activateLoyalty(checkCtx, db, engine, os.Args[2:], command == "loyalty-rewind")
+		var result store.Document
+		err = maintenance.Run(checkCtx, db.Pool, "repair", command, func(operation context.Context) error {
+			var e error
+			result, e = activateLoyalty(operation, db, engine, os.Args[2:], command == "loyalty-rewind")
+			return e
+		})
 		if err != nil {
 			return err
 		}
@@ -234,29 +309,27 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if c.Public.Release == nil || c.Public.Release.ServiceFeeVersion != "holder-v1" || settings.CallerEmail == "" || settings.TLSCert == "" || settings.TLSKey == "" {
-			return errors.New("private authorizer requires reviewed holder release, caller identity and TLS certificate")
+		if err = settings.ValidateServer(c.Runtime.Platform); err != nil {
+			return err
 		}
-		signer, err := feeauthorizer.NewKMSSigner(ctx, settings.KMSVersion, c.Public.Release.FeeAuthorizationKeyHash)
+		if c.Public.Release == nil || c.Public.Release.ServiceFeeVersion != "holder-v1" {
+			return errors.New("private authorizer requires its reviewed immutable holder release")
+		}
+		signer, disposeSigner, err := serverruntime.Initialize(startupCtx, c.Runtime.StartupTimeout, func(lifetime context.Context) (*feeauthorizer.KMSSigner, error) {
+			return feeauthorizer.NewKMSSigner(lifetime, settings.KMSVersion, c.Public.Release.FeeAuthorizationKeyHash)
+		})
+		defer disposeSigner()
 		if err != nil {
 			return err
 		}
 		loyaltyService := &loyalty.Service{DB: db, Ledger: p, FeeAuthorizationKeyHash: c.Public.Release.FeeAuthorizationKeyHash}
-		service := &feeauthorizer.Server{DB: db, Provider: p, Config: c, Engine: engine, Loyalty: loyaltyService, Signer: signer, Audience: settings.Audience, CallerEmail: settings.CallerEmail}
+		service := &feeauthorizer.Server{DB: db, Provider: p, Config: c, Engine: engine, Loyalty: loyaltyService, Signer: signer, Audience: settings.Audience, CallerEmail: settings.CallerEmail, Transport: settings.Transport}
 		server := &http.Server{Addr: settings.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-		done := make(chan error, 1)
-		go func() { done <- server.ListenAndServeTLS(settings.TLSCert, settings.TLSKey) }()
-		select {
-		case err = <-done:
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-			defer cancel()
-			return server.Shutdown(shutdown)
-		}
+
+		finishStartup()
+		closeDatabase = false
+		return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: c.Runtime.DrainTimeout, TLSCert: settings.TLSCert, TLSKey: settings.TLSKey, Cleanup: func(cleanup context.Context) error { engine.Close(); return db.CloseContext(cleanup) }})
+
 	case "api":
 		service := &api.Server{DB: db, Provider: p, Config: c, Media: media.Service{DB: db, Origin: c.Public.APIOrigin}, Engine: engine}
 		settings, err := feeauthorizer.LoadSettings()
@@ -264,36 +337,34 @@ func run() error {
 			return err
 		}
 		if settings.URL != "" {
-			service.Authorizer, err = feeauthorizer.NewClient(ctx, settings.URL, settings.Audience, settings.CAFile)
+			authorizer, disposeAuthorizer, openErr := serverruntime.Initialize(startupCtx, c.Runtime.StartupTimeout, func(lifetime context.Context) (*feeauthorizer.Client, error) {
+				return feeauthorizer.NewConfiguredClient(lifetime, settings)
+			})
+			defer disposeAuthorizer()
+			service.Authorizer, err = authorizer, openErr
+			if authorizer != nil {
+				defer authorizer.Close()
+			}
 			if err != nil {
 				return err
 			}
 		}
 		if c.MediaBucket != "" {
-			client, err := storage.NewClient(ctx)
+			client, disposeStorage, err := serverruntime.Initialize(startupCtx, c.Runtime.StartupTimeout, func(lifetime context.Context) (*storage.Client, error) { return storage.NewClient(lifetime) })
+			defer disposeStorage()
 			if err != nil {
 				return errors.New("GCS identity is unavailable")
 			}
 			defer client.Close()
 			service.Media.Objects = media.GCS{Bucket: client.Bucket(c.MediaBucket)}
 		}
-		// Outlive the Gateway's 600s backend keepalive. Pod preStop allows
-		// endpoint removal/draining before SIGTERM; shutdown finishes in-flight
-		// 25s operations before the Pod's 100s termination deadline.
+		// Retain the legacy Gateway keepalive while the common lifecycle applies
+		// the platform's bounded drain without changing application handlers.
 		server := &http.Server{Addr: c.Listen, Handler: service.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 620 * time.Second, MaxHeaderBytes: 32768}
-		done := make(chan error, 1)
-		go func() { done <- server.ListenAndServe() }()
-		select {
-		case err = <-done:
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-			defer cancel()
-			return server.Shutdown(shutdown)
-		}
+		finishStartup()
+		closeDatabase = false
+		return serverruntime.Run(ctx, server, serverruntime.Options{DrainTimeout: c.Runtime.DrainTimeout, Cleanup: func(cleanup context.Context) error { engine.Close(); return db.CloseContext(cleanup) }})
+
 	default:
 		return errors.New("unknown backend command")
 	}

@@ -212,7 +212,7 @@ No cloud objects or production payloads are changed by local fixture tests.
 
 ## Local verification
 
-Use the pinned Go 1.27.2 toolchain and an isolated loopback PostgreSQL 16
+Use the pinned Go 1.27.3 toolchain and an isolated loopback PostgreSQL 16
 `aggro_go_ci` database. Integration fixtures reset its schemas.
 
 ```sh
