@@ -60,6 +60,7 @@ FROM --platform=$BUILDPLATFORM node:24.22.0-bookworm-slim AS console-assets
 WORKDIR /src
 RUN corepack enable && corepack prepare pnpm@10.17.1 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches/ patches/
 COPY apps/console/package.json apps/console/package.json
 RUN pnpm install --frozen-lockfile --filter @aggro/console... --ignore-scripts
 COPY apps/console/ apps/console/
