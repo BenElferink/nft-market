@@ -109,6 +109,39 @@ go -C backend test -race ./internal/rehearsal ./cmd/migration-rehearsal
 python3 -m unittest discover -s scripts -p 'test_*migration*.py'
 ```
 
+### Existing schema023 regression
+
+The logical restore fixture above begins with data seeded through029. The
+separate opt-in `TestLegacy023ProductionUpgrade` covers an older database that
+already contains data before024–029. Supply one **fresh disposable PG16 server**
+with the same literal-loopback bootstrap URL contract as the rehearsal:
+`postgresql://aggro_rehearsal_admin@127.0.0.1:EPHEMERAL_PORT/postgres?sslmode=disable`.
+The existing URL and bootstrap guards reject credentials, remote routing,
+production port55690, existing application databases/roles and nonempty schemas.
+Keep the local container bounded and remove only its recorded exact ID after
+the test; the test does not create or remove its server.
+
+```sh
+AGGRO_LEGACY023_LOCAL_URL="$FRESH_LOCAL_REHEARSAL_URL" \
+  go -C backend test -race -count=1 -v ./internal/rehearsal \
+  -run '^TestLegacy023ProductionUpgrade$'
+```
+
+Without that variable the test explicitly skips; an ordinary package pass does
+not establish that the upgrade executed. On the fresh server, it initializes
+the exact22 transactional migrations through023, seeds seven synthetic legacy
+groups, then runs the actual production additive runner. It compares original
+datum/transaction/output bytes, large economic values, signed-resync receipts
+and unfinished claims. Added historical columns must remain SQL NULL rather
+than known empty or zero, with output ordinals unknown and spending default
+false. Rolled-back changed-byte and empty/zero controls exercise the comparisons.
+The test also verifies migration replay is a no-op and **each** expected
+concurrent index exists, is valid and is ready.
+
+This is local compatibility evidence, separate from the through029 dump/restore
+and actual target recovery. It does not establish production-sized migration
+duration, scratch/headroom, canonical replay or target privileges.
+
 ## Named-target review plan
 
 `plan-migration-recovery.py` creates a review-only plan from the exact rendered
@@ -226,3 +259,8 @@ signed/unknown candidates, claims and canonical checkpoints before a reviewed
 rollback. A DNS/image switch or blind schema downgrade cannot reverse data
 cutover. Keep the source frozen and its backups through the approved stable
 seven-day rollback window; retirement has its own inventory and approval.
+
+Use the [offline cutover packet](platform-cutover.md) to bind the observed
+source/target, all writer families and transfer/rollback evidence without
+granting execution authority. The [GKE retirement packet](gke-retirement.md)
+keeps later ownership, retention, stable-window and billing gates separate.
