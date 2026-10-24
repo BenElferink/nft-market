@@ -283,6 +283,11 @@ inventory and one shared publisher/deployer/pruner lock. Keep cleanup dry-run
 and coordinate the old cleaner's suspension/handoff. Existing registry/image,
 backup and source rollback obligations survive cluster retirement.
 
+Prepare the [single-writer cutover packet](platform-cutover.md) and
+[GKE retirement packet](gke-retirement.md) for exact identity, writer, transfer,
+rollback, dependency and billing review. Both remain offline review artifacts;
+their supplied receipt hashes do not establish live readiness or permission.
+
 ## Image and local verification
 
 `continuous-worker` copies `/backend` plus the separately built
