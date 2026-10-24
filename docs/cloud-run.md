@@ -99,9 +99,19 @@ create-role, replication and bypass-RLS flags for every fixed login role; missin
 or duplicated role observations remain gaps. Cloud SQL built-in-auth user creation
 can automatically grant `cloudsqlsuperuser`. Use restricted custom SQL roles, and
 run the provisioning transaction as a separately authorized administrator after
-credential setup: it revokes that direct default membership and refuses any
-remaining unreviewed membership. Verify the complete recursive membership closure
-for each workload role; preflight requires `membershipClosureComplete=true` and
+credential setup. PostgreSQL 16 requires CREATEROLE plus an existing ADMIN option
+on each preexisting workload role. New role creators receive ADMIN authority with
+INHERIT and SET disabled by default; this does not authorize SET ROLE for migration
+or database ownership work. The artifact adds no memberships or administrator
+fallback. It refuses any existing direct superuser, create-DB, create-role,
+replication or bypass-RLS attribute, applies only permitted ALTER options, and
+asserts every required attribute and connection cap before commit. It revokes a
+direct `cloudsqlsuperuser` membership only when that membership exists and the
+administrator already has the required ADMIN authority, then refuses any remaining
+unreviewed membership. Otherwise the entire transaction aborts for explicit
+operator reconciliation. Local PostgreSQL checks do not qualify Cloud SQL's
+actual administrator authority or grant provenance. Verify the complete recursive
+membership closure for each workload role; preflight requires `membershipClosureComplete=true` and
 an empty `memberOf` list. Runtime identities never execute GRANT/ALTER/REVOKE.
 A direct NO* flag or NOINHERIT alone cannot prevent SET ROLE escalation.
 
@@ -279,6 +289,8 @@ and executable; `private-fee-authorizer` retains a separate target.
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudrun/tools -p 'test_*.py'
 # Optional SQL behavior QA: uses only cached postgres:16.13, no network/host ports.
 AGGRO_CLOUDRUN_LOCAL_SQL_QA=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudrun/tools -p 'test_sql_provisioning.py'
+# Optional native SQL QA: local PG16 binaries; fresh private loopback clusters only.
+AGGRO_CLOUDRUN_PG16_BIN=/absolute/path/to/pg16/bin PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/cloudrun/tools -p 'test_sql_role_provisioning_pg16.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/gke/tools -p 'test_*.py'
 docker build --platform linux/amd64 --target continuous-worker -t aggro-worker:local -f backend/Dockerfile .
 docker build --platform linux/amd64 --target capacity-controller -t aggro-controller:local -f backend/Dockerfile .
