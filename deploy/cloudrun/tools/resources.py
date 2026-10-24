@@ -268,9 +268,13 @@ def render(c, cache_policy, now=None, cache_policy_sha256=None, *, recovery=Fals
     for row in sql_roles:
         role = row['role']  # Fixed identifiers only; no caller-supplied SQL identifier.
         statements.append("DO $role$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='" + role + "') THEN CREATE ROLE " + role + " LOGIN; END IF; END $role$;")
-        statements.append('ALTER ROLE ' + role + ' LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT ' + str(row['connectionLimit']) + ';')
-        # Built-in-auth users created by Cloud SQL may inherit this elevated group.
-        statements.append("DO $role$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname='cloudsqlsuperuser') THEN REVOKE cloudsqlsuperuser FROM " + role + "; END IF; END $role$;")
+        # PG16 protects even the negative SUPERUSER/REPLICATION/BYPASSRLS
+        # options. Refuse elevated existing roles instead of silently downgrading.
+        statements.append("DO $role$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname='" + role + "' AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) THEN RAISE EXCEPTION 'Elevated workload role attributes; reconcile before provisioning'; END IF; END $role$;")
+        statements.append('ALTER ROLE ' + role + ' LOGIN NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT ' + str(row['connectionLimit']) + ';')
+        # A nonmember REVOKE still requires ADMIN authority on PG16. Never add it.
+        statements.append("DO $role$ BEGIN IF EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles child ON child.oid=m.member WHERE parent.rolname='cloudsqlsuperuser' AND child.rolname='" + role + "') THEN IF NOT pg_has_role(current_user, 'cloudsqlsuperuser', 'MEMBER WITH ADMIN OPTION') THEN RAISE EXCEPTION 'cloudsqlsuperuser removal requires existing ADMIN authority'; END IF; REVOKE cloudsqlsuperuser FROM " + role + "; END IF; END $role$;")
+        statements.append("DO $role$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='" + role + "' AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls AND NOT rolinherit AND rolconnlimit=" + str(row['connectionLimit']) + ") THEN RAISE EXCEPTION 'Workload role attribute readback mismatch; reconcile before startup'; END IF; END $role$;")
         # Do not silently remove any other pre-existing group/object grant.
         statements.append("DO $role$ BEGIN IF EXISTS (SELECT FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname='" + role + "') THEN RAISE EXCEPTION 'Unreviewed workload role membership; reconcile before startup'; END IF; END $role$;")
     statements.append('COMMIT;')

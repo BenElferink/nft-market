@@ -40,7 +40,7 @@ class SqlProvisioningTests(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, 'disposable PostgreSQL startup deadline')
                 time.sleep(0.5)
             seeded = sql('CREATE ROLE cloudsqlsuperuser NOLOGIN CREATEROLE CREATEDB;\n'
-                         'CREATE ROLE aggro_api LOGIN CREATEROLE CREATEDB;\n'
+                         'CREATE ROLE aggro_api LOGIN;\n'
                          'GRANT cloudsqlsuperuser TO aggro_api;\n')
             self.assertEqual(seeded.returncode, 0, seeded.stderr)
             provisioning = plan()['sqlRoleProvisioning']['sql']
