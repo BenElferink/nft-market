@@ -188,6 +188,9 @@ The regional private archive has uniform bucket access, public access prevention
 and object versioning, with no age-based deletion rules. Writers eventually get
 only create/get, verified readers get get, and no runtime deletion permission is
 planned. Generation-bound create/read verification remains in the application.
+Set `archive.prefix` without a trailing slash (at most 199 ASCII bytes). The
+planner adds the runtime separator to both the worker environment and scoped
+archive grant, so both use the same canonical prefix of at most 200 bytes.
 Archive write/eviction grants and activation stay gated; generations must outlive
 every referencing SQL row and retained backup.
 

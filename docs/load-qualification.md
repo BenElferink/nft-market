@@ -1,0 +1,145 @@
+# Local load smoke and target profile evidence
+
+The NFT-197 harness exercises the actual Go API handler, its origin cache and
+scoped PostgreSQL roles on a fresh disposable database. It produces a bounded
+local smoke receipt and a machine-readable profile evidence map. A successful
+local run establishes fixture execution and invariants on the recorded host;
+it does not qualify a Cloud Run/Cloud SQL profile, a full historical index,
+ledger inclusion, cold starts, recovery or monthly cost.
+
+## Run locally
+
+Use the repository's pinned Go toolchain, Python 3, Docker Desktop and an already
+cached `postgres:16.13` image. From the repository root:
+
+```sh
+REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
+  --out /private/tmp/aggro-load-review
+```
+
+The output directory must not exist. The launcher rejects Docker host/context
+overrides and remote endpoints; every operation pins the verified local Unix
+socket. It builds offline using existing module caches with readonly modules.
+Set `GOMODCACHE` and `GOCACHE` when using a prepared cache. It creates one
+immutable-image container on an ephemeral literal-loopback port, with one CPU,
+512 MiB memory, a 384 MiB tmpfs and 128 PIDs. Port 55690 is reserved and refused.
+There is no persistent volume or externally supplied HTTP target.
+
+The launcher has a 300-second lifetime plus 55 seconds for cleanup. Its Go
+subprocess has a 90-second bound; Go retains five seconds of that for writing
+failure receipts. SIGINT/SIGTERM run cleanup. SIGKILL/host loss require exact
+receipt reconciliation. Creation is journaled before Docker runs, including the
+name, run labels and cidfile. Cleanup compares the exact CID/name and both
+labels, then verifies absence; mismatched identity or uncertain absence fails
+closed. Never remove containers by prefix or interfere with another fixture.
+
+The Go command accepts only the launcher's credential-free loopback bootstrap
+URL and refuses pre-existing custom roles, application databases or objects
+before mutation. It reuses the guarded migration-rehearsal bootstrap and creates
+NOSUPERUSER/NOCREATEROLE/NOCREATEDB runtime roles. Actual API reads use
+`aggro_api` with pool two; queue work uses `aggro_indexer` with pool one; schema
+setup uses the separate `aggro_migrator` pool one. It never loads application
+provider URLs, authorizer credentials or production configuration.
+
+## Work and limits
+
+The fixture reuses the exact through029 economic/signed-intent/NULL semantics
+fixture, then applies the production additive migration runner. It adds 64
+named listings spanning Aggro, JPG v2/v3 and CNFT.io historical venue labels.
+These are synthetic indexed rows, not newly enabled venue actions. Integer
+prices above JavaScript's exact range remain strings. Every HTTP response must
+contain the exact requested row identities, original venue and wallet owner with
+exact prices; empty, wrong-but-valid and rounded responses fail the smoke.
+
+| Phase | Requests | Purpose |
+| --- | ---: | --- |
+| First origin request | 1 | Local first-request timing; no Cloud Run cold-start claim |
+| Popular warmup | 4 | Four known keys, reported separately |
+| Popular cacheable | 64 | Reuse four listing keys; only this phase has the 95% hit target |
+| Unique cacheable | 32 | Distinct real matching searches and cache misses |
+| Private cache bypass | 16 | Public browse with synthetic Authorization/Cookie headers; requires no-store |
+| Wallet specific | 8 | Actual wallet-listings SQL for two synthetic owners; requires no-store |
+| Venue mix | 16 | Separate venue filters, including the existing JPG alias behavior |
+
+The default plans 141 requests. Hard limits are 160 HTTP attempts, concurrency
+two, 3 seconds per request, 30 seconds for all HTTP phases, 85 seconds for Go
+setup/execution, no outgoing request body, a 4 KiB path bound, 8 KiB response
+headers and 256 KiB per response. Redirects, proxies, alternate destinations and
+automatic decompression are disabled. Responses, addresses, headers, SQL URLs
+and subprocess error text are not retained in reports.
+
+Eight synthetic projection jobs run through the real queue enqueue, claim and
+transactional commit functions alongside the requests. Pending duplicate keys
+are rejected. Completion state and unchanged economic, signed-intent, cursor
+and unknown-field invariants are checked afterward. The original claim/window/
+completion digest excludes only this dedicated harness queue. Rolled-back local
+negative probes verify that changing each original claim, window and completion
+receipt is detected before running traffic. This exercises local queue
+SQL contention; it does not process chain blocks, acknowledge source evidence
+or measure the freshness of the production indexer.
+
+Per-phase receipts include planned/attempted counts, HTTP status/error counts,
+bytes, distinct keys, latency and aggregate cache deltas. Cached-only p95 is
+present only if every successful request in that phase was an observed cache
+hit; uncached-only p95 similarly requires all misses or all bypasses. Otherwise
+those fields remain null. Warmup and private/unique traffic cannot inflate the
+popular hit denominator. SQL pool acquisition counters are local client-pool
+observations, not PostgreSQL wait attribution. Local SLO observations can fail
+while execution/invariants succeed; inspect both before drawing conclusions.
+Credential-bearing browse is a cache-bypass check, not an authenticated owner
+session, privacy audit or transaction workflow.
+
+## Read the evidence map
+
+Private artifacts are `run.json`, `commands.log`, creation/cid receipts, the
+built command, `smoke.json` and `profile-evidence.json`. Files are exclusive and
+remain for review. The outer receipt records image/runtime/build identity,
+container limits, duration and exact cleanup results. The smoke records source
+revision/dirty state, OS/architecture/CPU settings, actual SQL version and data
+row counts/digest. Run-specific timestamps and IDs may change the data digest;
+workload definitions and fixture source remain reproducible.
+
+`profile-evidence.json` has kind `local-profile-evidence-map`, binds the smoke
+receipt SHA-256, and lists all six worker1–2/SQL launch–medium–large combinations
+from the capacity contract. Every profile remains unqualified with automatic
+selection false, target identity/time null and no controller publication.
+Monthly cost components are null, preserving unknown versus known-zero.
+This artifact is not a `capacity.Publication` or a qualification receipt and has
+no publisher or activation command.
+
+To create only the offline plan, build the command and use an existing private
+directory with `load-smoke -mode plan -out DIR`. This performs no SQL/HTTP work.
+The plan records 1,000 simultaneous browsing sessions, 200 anonymous requests/s
+for one hour, 500 popular requests/s for five minutes, two transaction workflows/s
+for five minutes, 10k daily users and 1,000 modeled daily submissions. All those
+workloads have `executed:false`; there is no switch to execute target load.
+Browser sessions, in-flight requests, application submission capacity and ledger
+inclusion remain separate quantities.
+
+Real provider quotas/eligibility/metering, SQL waits/CPU, chain queue freshness,
+cold starts/scale-to-zero with a continuous worker, revision overlap/reconnection,
+actual target connection/disk headroom, preparation/submission, SKU/storage/
+backup/WAL/archive churn and native seven-day PITR/RPO/RTO remain explicit null
+metrics. Single-zone outage limits remain unresolved by a Mac smoke. Reuse the
+accepted NFT-192 logical recovery evidence instead of rerunning an unchanged
+restore to imply new target proof.
+
+NFT-196 combined QA/security, NFT-192 target recovery/privileges/headroom and
+NFT-197 exact-target performance/cost acceptance must pass before a reviewed
+controller qualification is published through its existing operator workflow.
+Every target load/profile/restore exercise still needs exact target, budget,
+TTL and cleanup approval. This harness cannot raise caps or arm profiles.
+See [Capacity controller](capacity-controller.md), [Public read cache](public-read-cache.md)
+and [Migration and evidence recovery](migration-recovery.md).
+
+## Focused verification
+
+```sh
+go -C backend test -race -count=1 ./internal/loadqualification ./cmd/load-smoke
+python3 -m unittest discover -s scripts -p 'test_rehearse_load.py'
+```
+
+The unit HTTP servers are control fixtures for limits, deadlines, body validation
+and no-redirect/proxy behavior. Only the disposable SQL/API run supplies the
+local workload timing. No cloud, provider, signing, hosted CI or recurring
+performance schedule is created by these commands.

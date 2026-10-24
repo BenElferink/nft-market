@@ -256,7 +256,7 @@ def validate(c, now=None, *, recovery=False):
     keys(a, ('bucket', 'prefix', 'versioning', 'publicAccessPrevention', 'uniformBucketLevelAccess', 'ageDeletion'), 'archive')
     require(isinstance(a['bucket'], str) and re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', a['bucket']) is not None, 'archive.bucket: explicit proposed bucket name required')
     require(a['bucket'] not in {'ben-gcloud-nft-market-pg-backups', 'ben-gcloud-nft-market-media', 'ben-gcloud-cloudbuild'}, 'archive: do not repurpose shared/source buckets')
-    require(isinstance(a['prefix'], str) and re.fullmatch(r'[a-z0-9-]+(?:/[a-z0-9-]+)*', a['prefix']) is not None, 'archive.prefix: bounded object prefix required')
+    require(isinstance(a['prefix'], str) and len(a['prefix']) <= 199 and re.fullmatch(r'[a-z0-9-]+(?:/[a-z0-9-]+)*', a['prefix']) is not None, 'archive.prefix: bounded object prefix required (maximum 199 bytes before the trailing slash)')
     require(a['versioning'] is True and a['publicAccessPrevention'] == 'enforced' and a['uniformBucketLevelAccess'] is True and a['ageDeletion'] is False, 'archive: private versioned objects and no age deletion required')
     keys(c['secrets'], SECRET_ENVS, 'secrets')
     for workload, references in c['secrets'].items():

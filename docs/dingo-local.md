@@ -147,20 +147,101 @@ required capability or the original bytes required by Aggro.
 
 ## Dependency audit limits
 
-The exact macOS release binary reports
-[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) in a
-`govulncheck v1.9.0 -mode=binary` symbol inventory. The affected OpenPGP package
-has no fixed version. This is not a clean binary audit or a demonstrated API
-exploit. Pinned upstream
-[documents the same advisory as unreachable in its source scan](https://github.com/blinklabs-io/dingo/blob/8d3796436788d4d05f11abc3a27ad51bf4a15895/.github/workflows/go-test.yml#L230).
-Binary inventory and source call-graph reachability establish different facts;
-retain both results and the exact build tags/toolchain when reviewing adoption.
-The local runner uses only disposable Badger/SQLite storage and passes no
-Dingo KMS/SOPS environment. No advisory suppression or backend dependency change
-is installed. Any later production proposal must resolve its actual selected
-build/features and dependency exposure explicitly. Current qualification/audit
-receipts belong to NFT-185 in Linear; the unresolved binary/source audit
-discrepancy is tracked in [NFT-207](https://linear.app/yulegent/issue/NFT-207/resolve-dingo-release-binary-openpgp-audit-discrepancy).
+The exact macOS release binary continues to report
+[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) against
+`golang.org/x/crypto v0.58.0`. The deprecated OpenPGP packages are unmaintained,
+unsafe by design and have no fixed version. The advisory remains unsuppressed;
+this is **not a clean binary audit** or a demonstrated devnet/API exploit.
+
+The discrepancy is a scanner precision limit. The stripped release (`-s -w`)
+provides 193 modules but **no package/symbol inventory** to `govulncheck`.
+[Pinned scanner fallback](https://github.com/golang/vuln/blob/v1.9.0/internal/vulncheck/binary.go#L107)
+then assumes advisory packages/symbols for affected modules; its wildcard frames
+are synthetic placeholders, not recovered executable functions. Binary package
+presence and call reachability therefore remain **unknown**, rather than absent
+or proved reachable. A fresh bounded binary scan emits 15 records for this
+advisory. JSON mode exits **0 despite those findings**; offline text conversion
+of the same JSON exits **3**. Neither exit0 nor a wildcard is a clean/reachable
+binary result.
+
+The release was built with **Go1.26.10, darwin/arm64, CGO0,
+`dingo_extra_plugins`, PGO**, the pinned revision and `vcs.modified=true`.
+Aggro's Go1.27.3 upgrade does not rebuild this executable. The pinned source
+archive matches all 3413 regular files and its in-tree testdata symlink. Under
+Go1.27.3 with the release target/tags, an offline import inventory has 1467
+packages, no deprecated `golang.org/x/crypto/openpgp` packages, and 17 maintained
+ProtonMail OpenPGP packages via SOPS. The core inventory has 796 packages and no
+SOPS/OpenPGP fork. These are source import inventories, **not a source call-graph
+scan or Go1.26.10 reproducible binary rebuild**. Dirty/PGO release metadata keeps
+the source-to-executable proof gap open. The earlier ten-minute source scanner
+timeout remains no result, never a pass. Pinned upstream's
+[unreachable-advisory comment](https://github.com/blinklabs-io/dingo/blob/8d3796436788d4d05f11abc3a27ad51bf4a15895/.github/workflows/go-test.yml#L230)
+uses its own source workflow (scanner v1.8.0), not this v1.9.0 binary receipt.
+
+The local disposition permits only the qualified disposable Badger/SQLite
+profile, loopback with no peers, and no real secrets or KMS/SOPS configuration.
+SOPS cloud paths belong to optional extra plugins and require explicit KMS
+environment; the local runner passes neither. This bounded disposition leaves
+binary reachability `needs_review` and production deferred. It installs no
+advisory suppression or backend/Adder/Dingo module change. Any later production
+proposal must resolve its selected executable, features and secret-handling
+exposure explicitly. Qualification history remains in NFT-185; discrepancy
+resolution and exact receipts belong to
+[NFT-207](https://linear.app/yulegent/issue/NFT-207/resolve-dingo-release-binary-openpgp-audit-discrepancy).
+
+### Reproduce the static audit receipt
+
+[`audit.py`](../deploy/local/dingo/audit.py) reads artifacts and metadata; it never
+starts Dingo, SOPS, KMS or a provider. Supply the exact release archive/binary and
+matching source archive/tree plus cached dependencies. Missing inputs fail
+instead of downloading modules or starting a source compilation. The selected
+Go1.27.3 SDK and locally source-built scanner are separate from the release's
+Go1.26.10 build. [`audit-pin.json`](../deploy/local/dingo/audit-pin.json) freezes the
+source archive SHA-256, scanner module checksum, inspected fallback source, and
+reviewed macOS ARM64 scanner executable SHA-256. The local scanner's Go metadata
+says `(devel)` and JSON reports `v0.0.0`; its verified source is v1.9.0, not an
+official prebuilt scanner release.
+
+To prepare that scanner from the cached v1.9.0 module, use the exact Go1.27.3 SDK
+and a **new private scratch directory**. This bounded build compiles the scanner,
+not Dingo; it fails offline if dependencies are missing. Replace the input paths:
+
+```sh
+python3 - /absolute/go1.27.3/bin/go /absolute/module-cache \
+  /absolute/build-cache /absolute/new-private-scratch <<'PYBUILD'
+import os, pathlib, subprocess, sys
+sdk, modules, cache, scratch = map(pathlib.Path, sys.argv[1:])
+scratch.mkdir(mode=0o700)  # Refuse an existing directory.
+env = {'PATH': os.defpath, 'HOME': str(scratch), 'TMPDIR': str(scratch),
+       'GOENV': 'off', 'GOWORK': 'off', 'GOTOOLCHAIN': 'local',
+       'GOPROXY': 'off', 'GOSUMDB': 'off', 'GOMAXPROCS': '2',
+       'GOMODCACHE': str(modules), 'GOCACHE': str(cache),
+       'GOOS': 'darwin', 'GOARCH': 'arm64', 'CGO_ENABLED': '0'}
+subprocess.run([str(sdk), 'build', '-mod=readonly', '-trimpath',
+                '-o', str(scratch / 'govulncheck'), './cmd/govulncheck'],
+               cwd=modules / 'golang.org/x/vuln@v1.9.0', env=env,
+               check=True, timeout=120)
+PYBUILD
+
+python3 deploy/local/dingo/audit.py \
+  --binary /absolute/dingo --archive /absolute/dingo-release.tar.gz \
+  --source /absolute/pinned-source --source-archive /absolute/source.tar.gz \
+  --go /absolute/go1.27.3/bin/go \
+  --govulncheck /absolute/new-private-scratch/govulncheck \
+  --modules /absolute/module-cache --cache /absolute/build-cache \
+  --receipt /absolute/new-audit-receipt.json --scan-binary
+
+python3 -B -m unittest discover -s deploy/local/dingo -p 'test_*.py'
+```
+
+The two offline import commands and optional binary scan each have a 60-second
+bound; extraction has 30 seconds and offline conversion 10. `--scan-binary`
+explicitly permits only the official public vulnerability-database refresh.
+Without it, the receipt records `performed=false`, not a scanner pass. A recorded
+disposition deliberately exits **3** with `binaryAuditClean=false`,
+`productionReady=false` and null binary package/reachability fields. Exit1 means
+incomplete evidence; a new advisory, changed artifact, available symbol inventory
+or changed source imports requires a new review. The receipt must be new.
 
 ## Economics and production decision
 

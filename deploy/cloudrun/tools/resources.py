@@ -57,7 +57,7 @@ def env(c, workload):
         values.update(WORKER_DATABASE_MAX_CONNECTIONS='4', HISTORY_SOURCE='ogmios',
                       ADDER_BRIDGE_PATH='/aggro-adder',
                       EVIDENCE_ARCHIVE_ENABLED='false', EVIDENCE_ARCHIVE_EVICTION_ENABLED='false',
-                      EVIDENCE_ARCHIVE_BUCKET=c['archive']['bucket'], EVIDENCE_ARCHIVE_PREFIX=c['archive']['prefix'])
+                      EVIDENCE_ARCHIVE_BUCKET=c['archive']['bucket'], EVIDENCE_ARCHIVE_PREFIX=c['archive']['prefix'] + '/')
     if workload == 'controller':
         # No scheduler definition or resize IAM is installed by the default plan.
         values.update(CAPACITY_TARGET_JSON=canonical(c['controllerTarget']), CAPACITY_EXECUTION_ENABLED='false', CAPACITY_AUDIENCE=c['target']['controllerUri'],

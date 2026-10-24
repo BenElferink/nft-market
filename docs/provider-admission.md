@@ -53,6 +53,14 @@ does not enable paid fallback, change a tier or infer that an unknown datum is
 empty. A notice, authentication failure or unavailable database cannot silently
 route work to a paid source.
 
+Datum lookup preserves shared admission failures at both fallback boundaries. A
+Kupo rejection, or a Koios rejection when its URL shares a configured Kupo/UTxO
+RPC physical port, stops lookup before another provider call or Blockfrost budget
+reservation. Capacity returns bounded HTTP 429 guidance; missing or failing
+admission storage returns HTTP 503. These errors are not cached. Ordinary
+not-found responses can still fall back to Koios and separately enabled, budgeted
+Blockfrost; returned datum bytes must still match the requested hash.
+
 | Backend setting | Default | Allowed range |
 | --- | --- | --- |
 | `PROVIDER_PLAN` | `free` | `free` only |

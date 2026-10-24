@@ -168,6 +168,33 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(p['providerPolicy']['ogmiosConcurrentConnections'], 1)
         self.assertEqual(p['cachePolicySha256'], POLICY_SHA)
 
+    def test_worker_archive_prefix_matches_runtime_and_iam_scope(self):
+        # The archive runtime's Policy requires a canonical trailing slash and
+        # caps the complete prefix at 200 bytes, including that separator.
+        for prefix in ('selective/mainnet', 'isolated-evidence', 'a/b/c', 'x' * 199):
+            with self.subTest(prefix=prefix):
+                c = configuration()
+                c['archive']['prefix'] = prefix
+                p = plan(c)
+                worker = next(r['body'] for r in p['resources'] if r['key'] == 'worker')
+                env = {row['name']: row['value'] for row in worker['template']['containers'][0]['env'] if 'value' in row}
+                self.assertEqual(env['EVIDENCE_ARCHIVE_PREFIX'], prefix + '/')
+                self.assertEqual(env['EVIDENCE_ARCHIVE_PREFIX'], p['gated']['archive']['prefix'])
+                self.assertLessEqual(len(env['EVIDENCE_ARCHIVE_PREFIX']), 200)
+                self.assertEqual(env['EVIDENCE_ARCHIVE_BUCKET'], c['archive']['bucket'])
+                self.assertEqual(env['EVIDENCE_ARCHIVE_ENABLED'], 'false')
+                self.assertEqual(env['EVIDENCE_ARCHIVE_EVICTION_ENABLED'], 'false')
+                self.assertFalse(p['gated']['archive']['installed'])
+
+    def test_unsafe_or_runtime_oversized_archive_prefix_is_rejected(self):
+        for prefix in ('../outside', '/selective/mainnet', 'selective//mainnet',
+                       'selective/mainnet/', 'selective/mainnet?unsafe', 'a\\b', '', 'x' * 200):
+            with self.subTest(prefix=prefix):
+                c = configuration()
+                c['archive']['prefix'] = prefix
+                with self.assertRaises(SafetyError):
+                    plan(c)
+
     def test_native_service_and_https_redirect_schema_constraints(self):
         p = plan()
         services = [r for r in p['resources'] if r['kind'] == 'CloudRunService']
