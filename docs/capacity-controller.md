@@ -2,8 +2,9 @@
 
 The separate `backend/cmd/capacity-controller` service evaluates one pinned Cloud
 Run worker pool and Cloud SQL instance. It is a private request service with min
-zero. The infrastructure definition supplies one initially disabled five-minute
-Scheduler job; it must not coexist with another SQL/worker scaling controller.
+zero. The planned invocation cadence is five minutes. The offline infrastructure
+plan does not supply a Scheduler job; creating and enabling one requires separate
+operator authorization. It must not coexist with another SQL/worker scaling controller.
 
 Source implementation does not authorize deploying, scheduling or arming it.
 The command defaults to `CAPACITY_EXECUTION_ENABLED=false`; SQL controls also

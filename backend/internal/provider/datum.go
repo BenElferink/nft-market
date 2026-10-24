@@ -35,6 +35,9 @@ func (c *Client) resolveDatum(ctx context.Context, hash string) (string, error) 
 	if c.Config.KupoURL != "" {
 		var raw json.RawMessage
 		err := c.Request(ctx, "GET", HTTPURL(c.Config.KupoURL)+"/datums/"+hash, c.Config.KupoKey, nil, &raw, 200000)
+		if isAdmissionFailure(err) {
+			return "", err
+		}
 		if err == nil && strings.TrimSpace(string(raw)) != "null" {
 			var kupo struct {
 				Datum string `json:"datum"`
@@ -58,6 +61,9 @@ func (c *Client) resolveDatum(ctx context.Context, hash string) (string, error) 
 			Bytes string `json:"bytes"`
 		}
 		err := c.Request(ctx, "POST", strings.TrimRight(c.Config.KoiosURL, "/")+"/datum_info", "", map[string]any{"_datum_hashes": []string{hash}}, &rows, 200000)
+		if isAdmissionFailure(err) {
+			return "", err
+		}
 		if err == nil {
 			if rows == nil {
 				err = errors.New("invalid Koios datum response")
