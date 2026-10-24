@@ -195,6 +195,23 @@ class ResourceTests(unittest.TestCase):
                 with self.assertRaises(SafetyError):
                     plan(c)
 
+    def test_service_creates_omit_name_and_bind_exact_service_id(self):
+        c = configuration()
+        for workload in ('api', 'console', 'authorizer', 'controller'):
+            with self.subTest(workload=workload):
+                row = resources.run_resource(c, workload)
+                self.assertEqual(row['kind'], 'CloudRunService')
+                self.assertEqual(row['method'], 'POST')
+                self.assertEqual(row['url'],
+                                 f'{resources.RUN}/projects/{config.PROJECT}/locations/{config.REGION}/services?serviceId={config.service_name(c, workload)}')
+                # Native CreateServiceRequest rejects even the matching name.
+                self.assertNotIn('name', row['body'])
+        worker = resources.run_resource(c, 'worker')
+        self.assertEqual(worker['kind'], 'CloudRunWorkerPool')
+        self.assertEqual(worker['body']['name'], resources.run_name(c, 'worker'))
+        self.assertEqual(worker['url'],
+                         f'{resources.RUN}/projects/{config.PROJECT}/locations/{config.REGION}/workerPools?workerPoolId={config.service_name(c, "worker")}')
+
     def test_native_service_and_https_redirect_schema_constraints(self):
         p = plan()
         services = [r for r in p['resources'] if r['kind'] == 'CloudRunService']

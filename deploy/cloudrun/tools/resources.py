@@ -91,11 +91,14 @@ def run_resource(c, workload):
     template = dict(serviceAccount=identity(c, workload), containers=[container],
                     vpcAccess={'egress': 'PRIVATE_RANGES_ONLY', 'networkInterfaces': [
                         {'network': network_name(c), 'subnetwork': subnet_name(c)}]})
-    body = dict(name=run_name(c, workload), labels=labels(c), template=template)
+    body = dict(labels=labels(c), template=template)
     if workload == 'worker':
+        body['name'] = run_name(c, workload)
         body['scaling'] = {'manualInstanceCount': profile['instances']}
         kind, resource = 'CloudRunWorkerPool', 'workerPools'
     else:
+        # Service creation takes its ID from serviceId; the native API rejects
+        # even a matching resource name in CreateServiceRequest.service.name.
         container.update(ports=[{'containerPort': 8080}],
                          startupProbe={'httpGet': {'path': '/health/live', 'port': 8080},
                                        'periodSeconds': 5, 'failureThreshold': 40, 'timeoutSeconds': 2})

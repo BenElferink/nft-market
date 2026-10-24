@@ -9,7 +9,8 @@
       "codex/p-nft-13-m05": false,
       "codex/nft-243-console-image": false,
       "codex/nft-245-console-publish": false,
-      "codex/nft-246-scoped-role-provisioning": false
+      "codex/nft-246-scoped-role-provisioning": false,
+      "codex/nft-257-run-create-name": false
     }
   }
 }
