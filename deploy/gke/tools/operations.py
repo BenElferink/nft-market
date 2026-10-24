@@ -709,7 +709,7 @@ def console_image_reference(a):
 def console_source_checksums(root=None):
     root=ROOT if root is None else root
     result=backend_source_checksums(root)
-    for relative in ['apps/console','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json']:
+    for relative in ['apps/console','patches','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json']:
         source=root/relative
         if not source.exists(): raise ValueError('Console build input missing: '+relative)
         if source.is_symlink(): raise ValueError('Console build input cannot be a symlink')
@@ -739,7 +739,7 @@ def console_publish(a, push):
     logs=build_log_dir('console-'+a.version)
     with tempfile.TemporaryDirectory(prefix='aggro-console-build-') as temporary:
         context=Path(temporary)
-        for relative in ['backend','apps/console']:
+        for relative in ['backend','apps/console','patches']:
             shutil.copytree(ROOT/relative,context/relative,ignore=shutil.ignore_patterns('node_modules','dist','.git','.env*','*.pem','*.key'))
         for relative in ['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','tsconfig.base.json','.dockerignore']:
             if (ROOT/relative).exists(): shutil.copy2(ROOT/relative,context/relative)
