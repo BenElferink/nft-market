@@ -115,10 +115,49 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 		return result
 	}
 	before := snapshot()
+	inventory, err := Inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expectedUpgrade []string
+	var expectedLedger [][2]string
+	var latest string
+	for _, migration := range inventory {
+		if migration.Phase != "transactional" {
+			continue
+		}
+		id := strings.TrimSuffix(migration.ID, ".sql")
+		n, err := strconv.Atoi(id[:3])
+		if err != nil {
+			t.Fatalf("invalid embedded migration identity %q: %v", id, err)
+		}
+		expectedLedger = append(expectedLedger, [2]string{id, migration.SHA256})
+		if n > 23 {
+			expectedUpgrade = append(expectedUpgrade, id)
+		}
+		latest = id[:3]
+	}
 	db := &store.DB{Pool: p}
 	applied, err := db.Migrate(ctx)
-	if err != nil || len(applied) != 14 {
-		t.Fatalf("production runner upgrade: count=%d error=%v", len(applied), err)
+	if err != nil || !reflect.DeepEqual(applied, expectedUpgrade) {
+		t.Fatalf("production runner upgrade: applied=%v expected=%v error=%v", applied, expectedUpgrade, err)
+	}
+	rows, err := p.Query(ctx, `SELECT id,checksum FROM schema_migrations ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actualLedger [][2]string
+	for rows.Next() {
+		var item [2]string
+		if err := rows.Scan(&item[0], &item[1]); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		actualLedger = append(actualLedger, item)
+	}
+	rows.Close()
+	if rows.Err() != nil || !reflect.DeepEqual(actualLedger, expectedLedger) {
+		t.Fatalf("actual migration identities/checksums differ from embedded inventory: error=%v", rows.Err())
 	}
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("schema023 original bytes/economic/signed/claim data changed")
@@ -178,10 +217,6 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 	if err := p.QueryRow(ctx, `SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('public','console_auth','console_observe') AND (NOT i.indisvalid OR NOT i.indisready)`).Scan(&invalid); err != nil || invalid != 0 {
 		t.Fatal("upgrade left invalid/unready indexes", err)
 	}
-	inventory, err := Inventory()
-	if err != nil {
-		t.Fatal(err)
-	}
 	concurrent := 0
 	for _, migration := range inventory {
 		if migration.Phase != "concurrent-after-transactional" {
@@ -196,5 +231,5 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 	if concurrent == 0 {
 		t.Fatal("concurrent-index inventory is empty")
 	}
-	t.Logf("schema023->039: 22 immutable baseline migrations, 14 production upgrades, 7 preserved legacy groups, 2 rolled-back negative controls; %d expected concurrent indexes ready", concurrent)
+	t.Logf("schema023->%s: 22 immutable baseline migrations, %d exact production upgrades, %d ledger identities/checksums, 7 preserved legacy groups, 2 rolled-back negative controls; %d expected concurrent indexes ready", latest, len(expectedUpgrade), len(actualLedger), concurrent)
 }

@@ -165,6 +165,14 @@ func checkSemantics(ctx context.Context, p *pgxpool.Pool) error {
 	}
 	return nil
 }
+
+// This dormant local observer makes the new ownership/fence and each durable
+// deadline part of the exact dump/restore table comparison. No collector runs.
+func seedSQLObserver(ctx context.Context, p *pgxpool.Pool) error {
+	_, err := p.Exec(ctx, `INSERT INTO console_observe.sql_observer(singleton,owner,fence,lease_until,pipeline_due,database_due,activity_due,history_due,cleanup_due) VALUES(true,$1,41,'2026-01-01T00:00:01Z','2026-01-01T00:00:02Z','2026-01-01T00:00:03Z','2026-01-01T00:00:04Z','2026-01-01T00:00:05Z','2026-01-01T00:00:06Z')`, strings.Repeat("f", 64))
+	return err
+}
+
 func legacyDigests(ctx context.Context, p *pgxpool.Pool) (map[string]Digest, error) {
 	r := map[string]Digest{}
 	for n, q := range invariantQueries {

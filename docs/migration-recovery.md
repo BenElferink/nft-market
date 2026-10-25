@@ -50,6 +50,7 @@ transactional/concurrent phase and expected concurrent index name:
 | 037 | Safe console runtime views and functions |
 | 038 | Fixed maintenance ownership/read/recovery capabilities for scoped operator and migrator roles |
 | 039 | Fixed operator business/provider/archive capabilities and schema-qualified hot-datum mirror |
+| 040 | Shared SQL observer ownership/fencing and durable task deadlines, with collector-only metadata writes |
 
 No migration035 is allocated here. Applied bytes are never edited or replayed.
 The rehearsal inventory follows actual embedded files rather than assuming a
@@ -65,6 +66,16 @@ signed authorization bytes, signed resync, unfinished claims/windows, cursors,
 accepted-unavailable state, worker fences, and SQL NULL distinct from known
 empty/zero historical evidence. These are labeled local data, not fabricated
 mainnet proof or a whole-chain archive.
+
+A dormant local SQL observer row carries an exact owner, fence, lease and five
+separate task deadlines through the full dump/restore table fingerprints. Scoped
+role probes require the collector's SELECT/INSERT/UPDATE metadata access and deny
+DELETE; API, authorizer, indexer and console-web roles cannot read that row, and
+the web role cannot update it. No collector process runs in this fixture. The
+schema023 upgrade regression derives the exact applied identities and complete
+ledger checksums from embedded transactional files, including040, rather than
+accepting a fixed historical upgrade count. Its seven legacy data groups and
+rolled-back byte/unknown controls remain separate from the newer metadata.
 
 Four exact original payloads span three immutable local packs: two datums plus
 transaction-body/witness components with parent identity, repeated source

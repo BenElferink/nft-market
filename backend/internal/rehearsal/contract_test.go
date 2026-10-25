@@ -43,7 +43,7 @@ func TestInventoryIncludesEveryActualPhaseAndConcurrentName(t *testing.T) {
 			t.Fatal(m)
 		}
 	}
-	for _, id := range []string{"029_historical_transaction_fee.sql", "030_provider_admission.sql", "031_evidence_archive.sql", "032_evidence_retention.sql", "033_worker_lease.sql", "034_pipeline_stream.sql", "036_capacity_controller.sql", "037_console_runtime.sql"} {
+	for _, id := range []string{"029_historical_transaction_fee.sql", "030_provider_admission.sql", "031_evidence_archive.sql", "032_evidence_retention.sql", "033_worker_lease.sql", "034_pipeline_stream.sql", "036_capacity_controller.sql", "037_console_runtime.sql", "038_operator_maintenance.sql", "039_operator_capabilities.sql", "040_console_periodic.sql"} {
 		if !seen[id] {
 			t.Fatal("source phase omitted", id)
 		}
@@ -92,8 +92,8 @@ func TestPrivateObjectsPersistImmutableGenerationAndBoundedRanges(t *testing.T) 
 }
 func TestArtifactsAndRestoreComparisonFailClosed(t *testing.T) {
 	d := Digest{1, "known"}
-	base := Snapshot{map[string]Digest{"orders": d}, map[string]Digest{"viewDefinitions": d, "columnACL": d, "databaseACL": d}, map[string]Digest{"unknown": d}}
-	for _, changed := range []Snapshot{{map[string]Digest{}, base.Catalog, base.Invariants}, {base.Tables, map[string]Digest{"viewDefinitions": d}, base.Invariants}, {base.Tables, base.Catalog, map[string]Digest{"unknown": {1, "changed"}}}} {
+	base := Snapshot{map[string]Digest{"orders": d, "console_observe.sql_observer": d}, map[string]Digest{"viewDefinitions": d, "columnACL": d, "databaseACL": d}, map[string]Digest{"unknown": d}}
+	for _, changed := range []Snapshot{{map[string]Digest{}, base.Catalog, base.Invariants}, {map[string]Digest{"orders": d, "console_observe.sql_observer": {1, "changed"}}, base.Catalog, base.Invariants}, {base.Tables, map[string]Digest{"viewDefinitions": d}, base.Invariants}, {base.Tables, base.Catalog, map[string]Digest{"unknown": {1, "changed"}}}} {
 		if Equal(base, changed) == nil {
 			t.Fatal("restore drift accepted")
 		}
