@@ -1668,6 +1668,93 @@
                 "type": "null"
               }
             ]
+          },
+          "uid": {
+            "type": "string",
+            "description": "Observed native owner identity; absent or empty in legacy evidence means unknown."
+          },
+          "desiredReplicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "observedReplicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "readyReplicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "updatedReplicas": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "observedGeneration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Native controller field only; omitted or null is unknown, including legacy snapshots."
+          },
+          "generationCurrent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the observed generation matches the identified owner generation; not a workload readiness verdict."
           }
         },
         "required": [
@@ -1815,6 +1902,29 @@
           "eventsOmitted": {
             "type": "integer",
             "minimum": 0
+          },
+          "poolers": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PoolerOwner"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bounded native Pooler owners; absent/null means unavailable or legacy evidence, not zero ready poolers."
+          },
+          "poolersStatus": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "partial",
+              "unavailable"
+            ],
+            "description": "Coverage across all configured namespaces for the Pooler owner read."
           }
         },
         "required": [
@@ -4338,6 +4448,55 @@
             }
           }
         }
+      },
+      "PoolerOwner": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "cluster": {
+            "type": "string"
+          },
+          "generation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "desiredInstances": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "uid",
+          "cluster",
+          "generation",
+          "desiredInstances"
+        ],
+        "additionalProperties": false,
+        "description": "Native CNPG Pooler configuration. No observed readiness or resource totals are inferred from names."
       }
     }
   }

@@ -31,6 +31,8 @@ type kubeClient struct {
 }
 type kubeObject struct {
 	Metadata struct {
+		UID             string            `json:"uid"`
+		Generation      *int64            `json:"generation"`
 		Name            string            `json:"name"`
 		Namespace       string            `json:"namespace"`
 		Labels          map[string]string `json:"labels"`
@@ -41,6 +43,8 @@ type kubeObject struct {
 		} `json:"ownerReferences"`
 	} `json:"metadata"`
 	Spec struct {
+		Replicas   *int32 `json:"replicas"`
+		Instances  *int32 `json:"instances"`
 		Schedule   string `json:"schedule"`
 		Suspend    bool   `json:"suspend"`
 		NodeName   string `json:"nodeName"`
@@ -61,12 +65,20 @@ type kubeObject struct {
 		} `json:"cluster"`
 	} `json:"spec"`
 	Status struct {
-		Phase       string            `json:"phase"`
-		Reason      string            `json:"reason"`
-		PodIP       string            `json:"podIP"`
-		Capacity    map[string]string `json:"capacity"`
-		Allocatable map[string]string `json:"allocatable"`
-		Conditions  []struct {
+		ObservedGeneration     *int64            `json:"observedGeneration"`
+		Replicas               *int32            `json:"replicas"`
+		ReadyReplicas          *int32            `json:"readyReplicas"`
+		UpdatedReplicas        *int32            `json:"updatedReplicas"`
+		DesiredNumberScheduled *int32            `json:"desiredNumberScheduled"`
+		CurrentNumberScheduled *int32            `json:"currentNumberScheduled"`
+		NumberReady            *int32            `json:"numberReady"`
+		UpdatedNumberScheduled *int32            `json:"updatedNumberScheduled"`
+		Phase                  string            `json:"phase"`
+		Reason                 string            `json:"reason"`
+		PodIP                  string            `json:"podIP"`
+		Capacity               map[string]string `json:"capacity"`
+		Allocatable            map[string]string `json:"allocatable"`
+		Conditions             []struct {
 			Type   string `json:"type"`
 			Status string `json:"status"`
 			Reason string `json:"reason"`
@@ -177,7 +189,7 @@ func (c *kubeClient) endpoint(resource string) (string, error) {
 		return "/apis/batch/v1/namespaces/" + ns + "/jobs", nil
 	case "metrics":
 		return "/apis/metrics.k8s.io/v1beta1/namespaces/" + ns + "/pods", nil
-	case "backups", "scheduledbackups", "clusters":
+	case "backups", "scheduledbackups", "clusters", "poolers":
 		return "/apis/postgresql.cnpg.io/v1/namespaces/" + ns + "/" + resource, nil
 	}
 	return "", errors.New("unsupported Kubernetes resource")
@@ -348,6 +360,39 @@ func addWorkloadResources(w *Workload, containers []Container) {
 	w.MemoryRequestBytes = add(w.MemoryRequestBytes, mr)
 	w.MemoryLimitBytes = add(w.MemoryLimitBytes, ml)
 }
+func nonnegativeReplicas(value *int32) *int32 {
+	if value == nil || *value < 0 {
+		return nil
+	}
+	return value
+}
+func nonnegativeGeneration(value *int64) *int64 {
+	if value == nil || *value < 0 {
+		return nil
+	}
+	return value
+}
+func controllerReplicaEvidence(w *Workload, controller kubeObject) {
+	w.UID = controller.Metadata.UID
+	w.Generation = nonnegativeGeneration(controller.Metadata.Generation)
+	w.ObservedGeneration = nonnegativeGeneration(controller.Status.ObservedGeneration)
+	if w.UID != "" && w.Generation != nil && *w.Generation > 0 && w.ObservedGeneration != nil {
+		current := *w.Generation == *w.ObservedGeneration
+		w.GenerationCurrent = &current
+	}
+	switch w.Kind {
+	case "Deployment", "StatefulSet":
+		w.DesiredReplicas = nonnegativeReplicas(controller.Spec.Replicas)
+		w.ObservedReplicas = nonnegativeReplicas(controller.Status.Replicas)
+		w.ReadyReplicas = nonnegativeReplicas(controller.Status.ReadyReplicas)
+		w.UpdatedReplicas = nonnegativeReplicas(controller.Status.UpdatedReplicas)
+	case "DaemonSet":
+		w.DesiredReplicas = nonnegativeReplicas(controller.Status.DesiredNumberScheduled)
+		w.ObservedReplicas = nonnegativeReplicas(controller.Status.CurrentNumberScheduled)
+		w.ReadyReplicas = nonnegativeReplicas(controller.Status.NumberReady)
+		w.UpdatedReplicas = nonnegativeReplicas(controller.Status.UpdatedNumberScheduled)
+	}
+}
 func collectKubernetesNamespace(ctx context.Context, c *kubeClient) (KubernetesData, []exporterTarget, string, string, error) {
 	out := KubernetesData{Workloads: []Workload{}, Pods: []Pod{}, Nodes: []map[string]any{}, NodesStatus: "unsupported: namespaced collection does not grant cluster node access", PVCs: []PVC{}, Events: []Event{}}
 	pods, err := c.list(ctx, "pods")
@@ -438,6 +483,17 @@ func collectKubernetesNamespace(ctx context.Context, c *kubeClient) (KubernetesD
 		}
 	}
 	controllerErrors := []string{}
+	out.PoolersStatus = "unavailable"
+	poolers, poolerErr := c.list(ctx, "poolers")
+	if poolerErr != nil {
+		controllerErrors = append(controllerErrors, "Pooler owner inventory unavailable")
+	} else {
+		out.PoolersStatus = "ok"
+		out.Poolers = []PoolerOwner{}
+		for _, pooler := range poolers {
+			out.Poolers = append(out.Poolers, PoolerOwner{Namespace: c.namespace, Name: pooler.Metadata.Name, UID: pooler.Metadata.UID, Cluster: pooler.Spec.Cluster.Name, Generation: nonnegativeGeneration(pooler.Metadata.Generation), DesiredInstances: nonnegativeReplicas(pooler.Spec.Instances)})
+		}
+	}
 	for _, resource := range []struct{ name, kind string }{{"deployments", "Deployment"}, {"statefulsets", "StatefulSet"}, {"daemonsets", "DaemonSet"}, {"jobs", "Job"}} {
 		controllers, e := c.list(ctx, resource.name)
 		if e != nil {
@@ -449,6 +505,7 @@ func collectKubernetesNamespace(ctx context.Context, c *kubeClient) (KubernetesD
 			if grouped[key] == nil {
 				grouped[key] = &Workload{Kind: resource.kind, Name: controller.Metadata.Name, Namespace: c.namespace}
 			}
+			controllerReplicaEvidence(grouped[key], controller)
 		}
 	}
 	keys := []string{}
@@ -540,6 +597,8 @@ func collectKubernetes(ctx context.Context, c *kubeClient) (KubernetesData, []ex
 	targets := []exporterTarget{}
 	reasons := []string{}
 	success := 0
+	poolerSuccess := 0
+	out.Poolers = []PoolerOwner{}
 	for _, namespace := range c.namespaces {
 		scoped := *c
 		scoped.namespace = namespace
@@ -553,14 +612,26 @@ func collectKubernetes(ctx context.Context, c *kubeClient) (KubernetesData, []ex
 			reasons = append(reasons, namespace+": "+reason)
 		}
 		out.Workloads = append(out.Workloads, part.Workloads...)
+		out.Poolers = append(out.Poolers, part.Poolers...)
+		if part.PoolersStatus == "ok" {
+			poolerSuccess++
+		}
 		out.Pods = append(out.Pods, part.Pods...)
 		out.PVCs = append(out.PVCs, part.PVCs...)
 		out.Events = append(out.Events, part.Events...)
 		out.EventsOmitted += part.EventsOmitted
 		targets = append(targets, t...)
-		if len(out.Pods) > 2000 || len(out.PVCs) > 2000 || len(out.Workloads) > 2000 {
+		if len(out.Pods) > 2000 || len(out.PVCs) > 2000 || len(out.Workloads) > 2000 || len(out.Poolers) > 2000 {
 			return out, nil, "unavailable", "Kubernetes total cardinality exceeds bound", errors.New("Kubernetes total cardinality exceeds bound")
 		}
+	}
+	out.PoolersStatus = "partial"
+	if poolerSuccess == len(c.namespaces) {
+		out.PoolersStatus = "ok"
+	}
+	if poolerSuccess == 0 {
+		out.PoolersStatus = "unavailable"
+		out.Poolers = nil
 	}
 	if success == 0 {
 		return out, nil, "unavailable", "No configured Kubernetes namespace could be observed", errors.New("namespaces unavailable")

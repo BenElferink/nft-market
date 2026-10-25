@@ -168,9 +168,13 @@ requires the `cloud-platform` OAuth scope; SQL's
 also requires a supported broader API scope. The identity must separately have
 only the reviewed resource-read and built-in Monitoring-read IAM permissions
 from the Cloud Run deployment profile. OAuth scope selection does not apply
-IAM grants. Permission errors remain unavailable. Source implementation and
-local fixtures do not establish target IAM, metric availability, deployment or
-recovery verification.
+IAM grants. Native failures remain unavailable. An explicit Google `BILLING_DISABLED`
+error is shown as billing disabled for that source; an unclassified HTTP403
+is access denied with its cause unknown. An exact HTTP404 reports that the
+configured resource was not found. Fixed messages never include raw provider
+errors, account metadata or credentials, and diagnostics do not retry or
+repair billing/IAM. Source implementation and local fixtures do not establish
+target IAM, metric availability, deployment or recovery verification.
 
 Migration `037` exposes only named views and fixed read-only routines in
 `console_observe`, preserving restricted schema access and existing owner-only
@@ -189,6 +193,29 @@ link-local, protocol-assignment, documentation, benchmark, deprecated relay,
 multicast or reserved IPv4 space, including supernets containing those ranges.
 Wholly public unicast provider networks remain supported; use the narrowest
 reviewed destinations. Only web receives a ClusterIP Service and Gateway route.
+
+## Replica and recovery evidence
+
+Infrastructure separates native controller desired, observed, ready and updated
+replica counts from observed Pod totals. It shows owner UID, generation and
+observed generation. The generation comparison only reports whether an
+identified controller has observed its current generation; it does not prove
+readiness. Missing fields in older observations remain unknown, while an
+explicit native zero stays zero.
+
+CNPG Pooler owners have a separate table for `desiredInstances`, cluster
+reference and inventory coverage, using the existing collector `get`/`list`
+rights. This is configured intent. The console does not infer readiness from a
+Pooler name or count its resources again in Pod totals.
+
+Recovery compares fresh, valid UTC native endpoints against seven days using
+their exact fractional precision. Missing, stale, invalid, reversed or future
+observations leave the duration comparison unknown. The reported endpoint span
+does not prove continuous recovery coverage, a verified restore, application
+recovery or cutover readiness. Console observation history is separate from
+Cloud SQL recovery evidence. Sources describes the selected runtime; it does
+not combine source and target into a migration status or add operational
+controls.
 
 ## Authentication and configuration
 

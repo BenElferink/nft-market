@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import { Badge, DataContent, DataTable, Notice, Panel } from "./components";
 import { age, format, label, record, rows, time } from "./format";
 import type { ResponseFor } from "./api";
 
 type Runtime = ResponseFor<"/api/v1/runtime">;
+type RuntimeSource = Runtime["sources"][string];
 type View = "infrastructure" | "database" | "indexers" | "sources";
 const titles: Record<string, string> = {
   workers: "Continuous workers",
@@ -22,7 +24,46 @@ const views: Record<View, string[]> = {
   indexers: ["workers", "provider", "archive", "capacity"],
   sources: Object.keys(titles),
 };
-function SourceData({ name, value }: { name: string; value: unknown }) {
+// Native endpoints carry nanoseconds. Preserve them at the seven-day boundary
+// instead of rounding a just-short interval up through Date's milliseconds.
+function nativeTimestamp(value: unknown): { nanoseconds: bigint; milliseconds: number } | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+  if (!match) return null;
+  const canonical = `${match[1]}.000Z`;
+  const milliseconds = Date.parse(canonical);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0 || new Date(milliseconds).toISOString() !== canonical) return null;
+  const nanoseconds = BigInt(milliseconds) * 1_000_000n + BigInt((match[2] ?? "").padEnd(9, "0"));
+  return { nanoseconds, milliseconds: Number(nanoseconds / 1_000_000n) };
+}
+function RecoveryWindow({ source }: { source: RuntimeSource }) {
+  const data = record(source.data);
+  const earliest = nativeTimestamp(data.earliestRecoveryAt);
+  const latest = nativeTimestamp(data.latestRecoveryAt);
+  const sampled = nativeTimestamp(source.sampledAt);
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const now = BigInt(clock) * 1_000_000n;
+  const stale = source.status === "stale" || (sampled !== null && now - sampled.nanoseconds > 300_000_000_000n);
+  const valid = earliest !== null && latest !== null && sampled !== null &&
+    earliest.nanoseconds <= latest.nanoseconds && latest.nanoseconds <= now && sampled.nanoseconds <= now && latest.nanoseconds <= sampled.nanoseconds;
+  const usable = valid && !stale && source.status === "ok";
+  const span = usable ? latest.nanoseconds - earliest.nanoseconds : null;
+  const seconds = span === null ? null : Number(span / 1_000_000_000n);
+  const duration = seconds === null ? null : `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h ${Math.floor(seconds / 60) % 60}m ${seconds % 60}s`;
+  const comparison = span === null ? null : span >= 604_800_000_000_000n ? "At least 7 days of reported duration" : "Below 7 days of reported duration";
+  return <>
+    {stale ? <Notice>Recovery evidence is stale. The current duration comparison remains unknown.</Notice> : !usable ? <Notice>Recovery endpoints or observation evidence are missing, invalid or unavailable. The reported duration remains unknown.</Notice> : null}
+    <DataContent data={{ earliestRecoveryAt: data.earliestRecoveryAt ?? null, latestRecoveryAt: data.latestRecoveryAt ?? null, reportedDuration: duration, durationComparison: comparison, restoreVerified: null }} />
+    <p className="note">This compares reported endpoints with a seven-day duration. It does not prove continuous recoverability, a completed restore, application recovery or cutover qualification. Restore verification remains unknown.</p>
+  </>;
+}
+function SourceData({ name, source }: { name: string; source: RuntimeSource }) {
+  const value = source.data;
+  if (name === "cloudRecovery") return <RecoveryWindow source={source} />;
   const data = record(value);
   if (name === "workers") {
     const workers = rows(data.items).map((row) => {
@@ -58,7 +99,7 @@ function SourceData({ name, value }: { name: string; value: unknown }) {
       <DataTable
         name="Configured Cloud Run resources"
         data={resources}
-        columns={["name", "kind", "state", "reconciling", "generation", "observedGeneration", "latestReadyRevision", "latestCreatedRevision", "minInstances", "maxInstances", "manualInstances", "traffic"]}
+        columns={["name", "kind", "state", "reconciling", "generation", "observedGeneration", "latestReadyRevision", "latestCreatedRevision", "minInstances", "maxInstances", "manualInstances", "traffic", "reason"]}
       />
     );
   }
@@ -143,7 +184,7 @@ export function RuntimeEvidence({ data, view, collect, collecting = false, error
         </div>
         {source.reason ? <p className="note">{source.reason}</p> : null}
         {source.status === "stale" ? <Notice>Historical values below have not been verified as current.</Notice> : null}
-        {source.data === null ? <p className="empty">This source has no current evidence. Values remain unknown.</p> : <SourceData name={name} value={source.data} />}
+        {source.data === null ? <p className="empty">This source has no current evidence. Values remain unknown.</p> : <SourceData name={name} source={source} />}
       </Panel>;
     })}
     </div>

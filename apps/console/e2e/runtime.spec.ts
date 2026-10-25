@@ -35,6 +35,13 @@ for (const width of [320, 768, 1440]) {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Workloads & owners", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Workloads & owners", exact: true })).toContainText(/historical/i);
+    const replicas = page.getByRole("table", { name: "public workloads" });
+    await expect(replicas.getByRole("columnheader", { name: "Desired Replicas" })).toBeVisible();
+    await expect(replicas.getByRole("cell", { name: "0", exact: true })).toHaveCount(5);
+    await expect(replicas.getByRole("cell", { name: "No", exact: true })).toBeAttached();
+    const poolers = page.getByRole("table", { name: "CNPG pooler owner configuration" });
+    await expect(poolers.getByRole("columnheader", { name: "Desired Instances" })).toBeAttached();
+    await expect(poolers).toContainText("pooler-browser-fixture");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     const artifactDir = process.env.CONSOLE_REVIEW_ARTIFACT_DIR;
@@ -42,6 +49,9 @@ for (const width of [320, 768, 1440]) {
     await page.getByRole("link", { name: "Database", exact: true }).click();
     await expect(page.getByRole("region", { name: "Cloud SQL configuration" })).toContainText(/stale/i);
     await expect(page.getByRole("region", { name: "Cloud SQL backup evidence" })).toContainText(/unavailable/i);
+    const recovery = page.getByRole("region", { name: "Recovery window" });
+    await expect(recovery).toContainText("At least 7 days of reported duration");
+    await expect(recovery).toContainText("Restore verification remains unknown");
     await expect(page.getByRole("region", { name: "Evidence archive" })).toContainText("archive_operation_failed");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (artifactDir && width !== 768) await page.screenshot({ path: path.join(artifactDir, `runtime-database-${width}.png`), fullPage: true });

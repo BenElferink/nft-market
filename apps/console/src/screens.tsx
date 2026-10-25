@@ -215,7 +215,7 @@ export function Screen({ name }: { name: ScreenName }) {
               ) : name === "failures" ? (
                 <Failures observation={response} filter={filter} />
               ) : (
-                <Sources data={query.data} filter={filter} />
+                <Sources data={query.data} filter={filter} platform={runtime.data?.platform} />
               )}
               {name === "indexers" ? (
                 <details className="legacy-evidence">
@@ -282,12 +282,25 @@ function Coverage({ value }: { value: unknown }) {
     </small>
   );
 }
+function scaleCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
 function Workloads({ data, filter }: { data: RecordData; filter: string }) {
   if (!Array.isArray(data.workloads))
     return (
       <p className="empty">Workload inventory is unavailable in this sample.</p>
     );
-  const workloads = rows(data.workloads);
+  const workloads: RecordData[] = rows(data.workloads).map((row) => ({
+    ...row,
+    uid: typeof row.uid === "string" && row.uid ? row.uid : null,
+    desiredReplicas: scaleCount(row.desiredReplicas),
+    observedReplicas: scaleCount(row.observedReplicas),
+    readyReplicas: scaleCount(row.readyReplicas),
+    updatedReplicas: scaleCount(row.updatedReplicas),
+    generation: scaleCount(row.generation),
+    observedGeneration: scaleCount(row.observedGeneration),
+    generationCurrent: typeof row.generationCurrent === "boolean" ? row.generationCurrent : null,
+  }));
   const namespaces = [
     ...new Set(
       workloads.map((row) => String(row.namespace ?? "Unknown namespace")),
@@ -308,6 +321,14 @@ function Workloads({ data, filter }: { data: RecordData; filter: string }) {
             columns={[
               "name",
               "kind",
+              "desiredReplicas",
+              "observedReplicas",
+              "readyReplicas",
+              "updatedReplicas",
+              "generation",
+              "observedGeneration",
+              "generationCurrent",
+              "uid",
               "pods",
               "ready",
               "cpuCores",
@@ -382,7 +403,13 @@ function Infrastructure({
       <Observation value={observation} title="Workloads & owners">
         {(data) => (
           <>
+            <p className="note">Desired counts are owner configuration. Observed, ready and updated replicas come from controller status; matching generations alone do not prove readiness. Pod totals below are separate observations. Missing or legacy fields remain unknown.</p>
             <Workloads data={data} filter={filter} />
+            <section className="data-section" aria-label="CNPG pooler owner evidence">
+              <h3>CNPG pooler owners <Badge status={data.poolersStatus} /></h3>
+              <p className="note">Desired instances are configuration, not verified Pooler readiness. Generated Deployment observations remain separate; names alone do not establish their relationship. Pooler owner rows do not add resource totals.</p>
+              <DataTable name="CNPG pooler owner configuration" data={Array.isArray(data.poolers) ? rows(data.poolers).map((row) => ({ ...row, uid: typeof row.uid === "string" && row.uid ? row.uid : null, generation: scaleCount(row.generation), desiredInstances: scaleCount(row.desiredInstances) })) : null} filter={filter} columns={["name", "namespace", "cluster", "desiredInstances", "generation", "uid"]} />
+            </section>
             <div className="data-section">
               <h3>Containers / usage & restarts</h3>
               <DataTable
@@ -563,7 +590,7 @@ function Failures({
     </>
   );
 }
-function Sources({ data, filter }: { data: unknown; filter: string }) {
+function Sources({ data, filter, platform }: { data: unknown; filter: string; platform?: "legacy" | "cloud-run" }) {
   const root = record(data);
   const payload = root.data;
   const entries = Array.isArray(record(payload).sources)
@@ -686,9 +713,7 @@ function Sources({ data, filter }: { data: unknown; filter: string }) {
         <div className="code-boundary">
           Browser → private API → stored snapshots
           <br />
-          Collector → local Kubernetes / PostgreSQL / Ogmios
-          <br />
-          Collector → bounded local history
+          {platform === "cloud-run" ? <>Continuous worker → PostgreSQL snapshots / bounded local history<br />Owner collection → fixed native Cloud Run / Cloud SQL evidence</> : platform === "legacy" ? <>Collector → local Kubernetes / PostgreSQL<br />Provider admission → stored SQL evidence<br />Collector → bounded local history</> : <>Selected runtime collection boundary is unknown</>}
         </div>
         <p className="note">
           Every observation includes its source, collection state, last sample,
