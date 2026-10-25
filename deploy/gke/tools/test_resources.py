@@ -73,6 +73,37 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(pooler["serviceTemplate"]["spec"]["type"], "ClusterIP")
         self.assertEqual(pooler["instances"], 2)
 
+    def test_replica_defaults_match_explicit_two(self):
+        explicit=arguments(api_replicas=2,pooler_instances=2)
+        self.assertEqual(resources.infrastructure(self.a),resources.infrastructure(explicit))
+        for scope in ['all','api','indexers']:
+            self.assertEqual(resources.applications(self.a,scope),resources.applications(explicit,scope))
+        api=next(v for v in resources.applications(self.a) if v['kind']=='Deployment' and v['metadata']['name']=='api')
+        self.assertEqual(api['spec']['replicas'],2)
+
+    def test_replica_options_change_only_the_selected_owner_field(self):
+        for api,pooler in [(1,2),(2,1),(1,1),(2,2)]:
+            with self.subTest(api=api,pooler=pooler):
+                a=arguments(api_replicas=api,pooler_instances=pooler)
+                expected_infra=copy.deepcopy(self.infra)
+                next(v for v in expected_infra if v['kind']=='Pooler')['spec']['instances']=pooler
+                self.assertEqual(resources.infrastructure(a),expected_infra)
+                for scope in ['all','api','indexers']:
+                    expected=copy.deepcopy(resources.applications(self.a,scope))
+                    for item in expected:
+                        if item['kind']=='Deployment' and item['metadata']['name']=='api':
+                            item['spec']['replicas']=api
+                    self.assertEqual(resources.applications(a,scope),expected)
+
+    def test_renderers_refuse_invalid_replica_values(self):
+        for name in ['api_replicas','pooler_instances']:
+            for value in [0,3,-1,True,False,None,1.0,'1','',[],{}]:
+                with self.subTest(name=name,value=value):
+                    a=arguments(**{name:value})
+                    for render in [resources.infrastructure,resources.applications]:
+                        with self.assertRaisesRegex(ValueError,name.upper()):
+                            render(a)
+
     def test_tls_ca_mounts_and_plain_database_connections_rejected(self):
         pg = self.find("Cluster", "aggro-pg")["spec"]
         self.assertEqual(pg["postgresql"]["pg_hba"], ["hostnossl all all 0.0.0.0/0 reject", "hostnossl all all ::/0 reject"])

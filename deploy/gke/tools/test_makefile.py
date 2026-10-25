@@ -45,6 +45,27 @@ class MakefileTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index('--restore-timeout-seconds')+1],'3600' if timeout is None else timeout)
                 self.assertEqual(argv[argv.index('--backup-timeout-seconds')+1],'7200')
 
+    def test_replica_variables_forward_defaults_and_independent_choices(self):
+        for target in ['render','deploy-api','deploy-infra','replay-finish']:
+            for overrides,expected in [([],('2','2')),(['API_REPLICAS=1'],('1','2')),
+                                       (['POOLER_INSTANCES=1'],('2','1')),
+                                       (['API_REPLICAS=1','POOLER_INSTANCES=1'],('1','1'))]:
+                with self.subTest(target=target,overrides=overrides):
+                    result=subprocess.run(['make','--no-print-directory','--dry-run',target,*overrides],cwd=ROOT,text=True,capture_output=True,check=True)
+                    argv=shlex.split(result.stdout.strip())
+                    self.assertEqual((argv[argv.index('--api-replicas')+1],argv[argv.index('--pooler-instances')+1]),expected)
+
+    def test_invalid_replica_variables_remain_literal_and_are_refused(self):
+        for variable,option in [('API_REPLICAS','--api-replicas'),('POOLER_INSTANCES','--pooler-instances')]:
+            value="1'; printf injected; #"
+            result=subprocess.run(['make','--no-print-directory','--dry-run','infra-plan',variable+'='+value],cwd=ROOT,text=True,capture_output=True,check=True)
+            argv=shlex.split(result.stdout.strip())
+            self.assertEqual(argv[argv.index(option)+1],value)
+            result=subprocess.run(['make','--no-print-directory','infra-plan',variable+'='+value],cwd=ROOT,text=True,capture_output=True)
+            self.assertNotEqual(result.returncode,0)
+            self.assertNotIn('injected',result.stdout)
+            self.assertIn(option,result.stderr)
+
     def test_build_timeout_value_is_literal_argv(self):
         value="1'; printf injected; #"
         result=subprocess.run(['make','--no-print-directory','--dry-run','image-build','BUILD_TIMEOUT_SECONDS='+value],cwd=ROOT,text=True,capture_output=True,check=True)

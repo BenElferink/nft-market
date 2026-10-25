@@ -895,6 +895,8 @@ def main():
     parser.add_argument('--build-timeout-seconds',type=int,default=1800)
     parser.add_argument('--backup-timeout-seconds',type=int,default=7200)
     parser.add_argument('--restore-timeout-seconds',type=int,default=3600)
+    parser.add_argument('--api-replicas',type=int,choices=(1,2),default=2)
+    parser.add_argument('--pooler-instances',type=int,choices=(1,2),default=2)
     for name,default in {'console-host':'console.aggro.pro','console-namespaces':resources.CONSOLE_DEFAULT_NAMESPACES,'console-ogmios-cidrs':'','project':'ben-gcloud','region':'us-central1','cluster':'aggro','registry':'us-central1-docker.pkg.dev/ben-gcloud/nft-market','version':'','platform':'linux/arm64','platforms':'linux/amd64,linux/arm64','env-file':'deploy/gke/.env.local','api-host':'api.aggro.pro','storefront-host':'aggro.pro','media-bucket':'ben-gcloud-nft-market-media','backup-bucket':'ben-gcloud-nft-market-pg-backups','db-size':'200Gi','context':'gke_ben-gcloud_us-central1_aggro','release-path':'','gateway-ip':'','control-plane-cidr':'172.16.0.0/28'}.items(): parser.add_argument('--'+name,default=default)
     a=parser.parse_args();a.image='';a.contract_release=None
     # Reject an invalid recovery budget before any command can mutate resources.
@@ -934,6 +936,8 @@ REGISTRY_MUTATIONS=frozenset({'image-push','release','console-image-push','conso
 
 
 def execute(a):
+    # Direct Python callers get the same validation before any cloud operation.
+    resources.replica_counts(a)
     c=a.command
     if c.startswith('console-') or c=='deploy-console':
         return console_execute(a)
