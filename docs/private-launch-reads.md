@@ -382,16 +382,29 @@ imports the exact driver, verifies TLS roots/hostname/certificate checks and the
 key-log guard, exercises a plain noncredential read-only file descriptor, checks
 cgroup limits and runs the driver's nonexecuting help. It makes no HTTP request
 and never reads a token. The work deadline is 75 seconds, followed by a separate
-15-second exact-container cleanup window.
+15-second exact-container cleanup window. Each Docker exchange has one total
+deadline covering connect, write, response status/headers and body; a watchdog
+shuts down its retained Unix socket at expiry. HTTP response ownership cannot
+remove that transport from deadline control. Watchdogs are canceled and joined
+before each exchange returns, including on failure; an unverified watchdog stop
+refuses success after transport cleanup.
 
 The new mode0700 evidence directory retains exclusive mode0600 source hashes,
 build intent/log, local image ID/configuration, capability output and cleanup
-result. An uncertain creation is reconciled by exact name, image and labels;
-deletion uses only the verified exact container ID and requires a 404 readback.
+result. An acknowledged creation is reconciled by its exact container ID;
+image, labels and intended name must still match before deletion. An uncertain
+creation is initially looked up by exact intended name. A name404 after an
+unacknowledged create is only a point-in-time observation: creation can still
+finish later, so `absenceVerified` stays false and `reconciliationRequired` true.
+The intent's exact name, image and labels remain available for external
+reconciliation. A verified owned200 confirms completion and permits deletion of
+that exact ID with a subsequent exact-ID404 readback. A confirmed creation's
+exact-ID404 can also establish absence. A renamed/mismatched identity refuses
+deletion and preserves uncertainty.
 Interrupted/failed evidence is retained. No automatic retry, unrelated deletion
-or image prune occurs. The resulting local image is retained as the prepared
-artifact; an uncertain build leaves its disposition unknown and its exact tag
-in the attempt receipt.
+or image prune occurs, and no reconciliation watcher is started. The resulting
+local image is retained as the prepared artifact; an uncertain build leaves its
+disposition unknown and its exact tag in the attempt receipt.
 
 A local image ID is not a published manifest, and these local resource limits
 prove no target capacity or admission. Publication, immutable platform binding,

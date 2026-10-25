@@ -7,10 +7,13 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, unquote
 
 
@@ -28,7 +31,10 @@ CID = 'b' * 64
 class FakeDocker:
     def __init__(self, mode=None, on_build=None):
         self.mode = mode; self.on_build = on_build; self.calls = []; self.body = None
-        self.labels = None; self.name = None; self.deleted = False
+        self.labels = None; self.name = None; self.deleted = False; self.pending_create = False
+
+    def complete_pending_create(self):
+        assert self.pending_create; self.pending_create = False
 
     def request(self, method, path, body=None, timeout=10, raw=False):
         self.calls.append((method, path, timeout))
@@ -55,12 +61,16 @@ class FakeDocker:
             return 200, b'{"stream":"fixture built"}\n'
         if path.startswith('/v1.44/containers/create?'):
             self.name = path.split('name=', 1)[1]; self.body = body
+            if self.mode == 'deferred-create':
+                self.pending_create = True; raise TimeoutError('fixture create still pending')
             if self.mode == 'uncertain-create': raise TimeoutError('fixture only')
             return 201, {'Id': CID}
         if path.endswith('/json'):
+            if self.pending_create or self.mode == 'confirmed-missing': return 404, {'message': 'fixture absent at lookup'}
+            if self.mode == 'renamed' and path == '/v1.44/containers/' + self.name + '/json': return 404, {'message': 'fixture name absent'}
             if self.deleted: return 404, {'message': 'fixture absent'}
             labels = {**self.labels, 'unrelated': 'fixture'} if self.mode == 'wrong-owner' else self.labels
-            return 200, {'Id': CID, 'Name': '/' + self.name, 'Image': IMAGE,
+            return 200, {'Id': CID, 'Name': '/fixture-renamed' if self.mode == 'renamed' else '/' + self.name, 'Image': IMAGE,
                          'Config': {**self.body, 'Labels': labels}, 'HostConfig': deepcopy(smoke.RESOURCES)}
         if path.endswith('/start'): return 204, b''
         if '/wait?' in path:
@@ -116,7 +126,54 @@ class PackagingTests(unittest.TestCase):
                 api = FakeDocker(mode); report = self.run_fixture(temporary, api)
                 self.assertFalse(report['passed']); self.assertTrue(api.deleted)
                 self.assertTrue(report['cleanup']['absenceVerified'])
+                self.assertTrue(report['cleanup']['createCompletionConfirmed'])
+                self.assertFalse(report['cleanup']['reconciliationRequired'])
                 self.assertEqual(sum('/containers/create?' in path for _, path, _ in api.calls), 1)
+
+    def test_unacknowledged_deferred_create_name404_keeps_cleanup_unknown(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            api = FakeDocker('deferred-create'); report = self.run_fixture(temporary, api)
+            cleanup = report['cleanup']
+            self.assertFalse(report['passed']); self.assertFalse(cleanup['absenceVerified'])
+            self.assertFalse(cleanup['createCompletionConfirmed']); self.assertTrue(cleanup['reconciliationRequired'])
+            self.assertEqual(cleanup['failureCategory'], 'create-completion-unknown-after-name-404')
+            self.assertEqual(cleanup['initialLookup']['reference'], api.name)
+            self.assertEqual(cleanup['initialLookup']['kind'], 'name')
+            self.assertEqual(cleanup['initialLookup']['httpStatus'], 404)
+            self.assertTrue(cleanup['initialLookup']['observedAt'].endswith('Z'))
+            intent = json.loads((Path(temporary) / 'evidence' / cleanup['intentFile']).read_bytes())
+            self.assertEqual((intent['name'], intent['imageId'], intent['labels']), (api.name, IMAGE, api.labels))
+            self.assertFalse(api.deleted)
+            self.assertEqual(sum('/containers/create?' in path for _, path, _ in api.calls), 1)
+            self.assertEqual(sum('/containers/' in path and path.endswith('/json') for _, path, _ in api.calls), 1)
+            # A later completion is external to the stopped helper, not a retry.
+            api.complete_pending_create()
+            self.assertEqual(api.request('GET', '/v1.44/containers/' + api.name + '/json')[0], 200)
+            self.assertFalse(cleanup['absenceVerified'])
+
+    def test_confirmed_create_exact_id404_can_establish_absence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            api = FakeDocker('confirmed-missing'); report = self.run_fixture(temporary, api)
+            cleanup = report['cleanup']
+            self.assertFalse(report['passed']); self.assertTrue(cleanup['absenceVerified'])
+            self.assertTrue(cleanup['createCompletionConfirmed']); self.assertFalse(cleanup['reconciliationRequired'])
+            self.assertEqual(cleanup['initialLookup']['reference'], CID)
+            self.assertEqual(cleanup['initialLookup']['kind'], 'id')
+            self.assertEqual(cleanup['initialLookup']['httpStatus'], 404)
+            self.assertFalse(api.deleted)
+            self.assertFalse(any('/containers/' + api.name + '/json' in path for _, path, _ in api.calls))
+
+    def test_confirmed_id_with_renamed_container_refuses_name404_shortcut(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            api = FakeDocker('renamed'); report = self.run_fixture(temporary, api)
+            cleanup = report['cleanup']
+            self.assertFalse(report['passed']); self.assertFalse(cleanup['absenceVerified'])
+            self.assertTrue(cleanup['createCompletionConfirmed']); self.assertTrue(cleanup['reconciliationRequired'])
+            self.assertEqual(cleanup['initialLookup']['reference'], CID)
+            self.assertEqual(cleanup['initialLookup']['httpStatus'], 200)
+            self.assertEqual(cleanup['failureCategory'], 'owned-container-identity-mismatch')
+            self.assertFalse(api.deleted)
+            self.assertFalse(any('/containers/' + api.name + '/json' in path for _, path, _ in api.calls))
 
     def test_changed_identity_is_never_deleted(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -159,13 +216,136 @@ class PackagingTests(unittest.TestCase):
 
     def test_response_deadline_is_total_not_reset_by_stream_chunks(self):
         api = object.__new__(smoke.Docker); api.endpoint = '/fixture/docker.sock'
-        with patch.object(smoke, 'UnixHTTP') as connection, patch.object(smoke.time, 'monotonic', side_effect=[0, 0, 2]):
+        clock = [0]
+        with patch.object(smoke, 'UnixHTTP') as connection, patch.object(smoke.time, 'monotonic', side_effect=lambda: clock[0]):
             response = connection.return_value.getresponse.return_value
-            response.read1.return_value = b'fixture chunk'
-            with self.assertRaisesRegex(smoke.Refused, 'docker-response-deadline'):
+            def chunk(*_): clock[0] = 2; return b'fixture chunk'
+            response.read1.side_effect = chunk
+            with self.assertRaisesRegex(smoke.Refused, 'docker-exchange-deadline'):
                 api.request('GET', '/fixture', timeout=1, raw=True)
             self.assertEqual(response.read1.call_count, 1)
             connection.return_value.close.assert_called_once()
+
+    def test_setup_exhaustion_never_enters_response_headers(self):
+        api = object.__new__(smoke.Docker); api.endpoint = '/fixture/docker.sock'; clock = [0]
+        with patch.object(smoke, 'UnixHTTP') as connection, patch.object(smoke.time, 'monotonic', side_effect=lambda: clock[0]):
+            connection.return_value.request.side_effect = lambda *_: clock.__setitem__(0, 2)
+            with self.assertRaisesRegex(smoke.Refused, 'docker-exchange-deadline'):
+                api.request('GET', '/fixture', timeout=1, raw=True)
+            connection.return_value.getresponse.assert_not_called()
+            connection.return_value.expire.assert_called_once()
+
+    def test_expiry_before_connect_cannot_publish_a_later_transport(self):
+        connection = smoke.UnixHTTP('/fixture/docker.sock', 1); channel = Mock()
+        connection.expire()
+        with self.assertRaisesRegex(smoke.Refused, 'docker-exchange-deadline'):
+            connection.retain_transport(channel)
+        channel.close.assert_called_once(); self.assertIsNone(connection.sock)
+        self.assertIsNone(connection._transport)
+
+    def test_success_and_error_cancel_and_join_watchdog(self):
+        real_timer = threading.Timer
+        for fails in (False, True):
+            timers = []
+            def timer(*args):
+                value = real_timer(*args); timers.append(value); return value
+            api = object.__new__(smoke.Docker); api.endpoint = '/fixture/docker.sock'
+            with patch.object(smoke, 'UnixHTTP') as connection, patch.object(smoke.threading, 'Timer', side_effect=timer):
+                response = connection.return_value.getresponse.return_value
+                response.status = 200; response.read1.side_effect = [b'{}', b'']
+                if fails:
+                    connection.return_value.request.side_effect = OSError('fixture transport failure')
+                    with self.assertRaises(OSError): api.request('GET', '/fixture', timeout=5)
+                else:
+                    self.assertEqual(api.request('GET', '/fixture', timeout=5), (200, {}))
+                    response.close.assert_called_once()
+                self.assertEqual(len(timers), 1); self.assertTrue(timers[0].finished.is_set())
+                self.assertFalse(timers[0].is_alive())
+                connection.return_value.close.assert_called_once()
+                connection.return_value.release_transport.assert_called_once()
+
+    def test_unverified_watchdog_stop_refuses_success_after_transport_cleanup(self):
+        api = object.__new__(smoke.Docker); api.endpoint = '/fixture/docker.sock'
+        with patch.object(smoke, 'UnixHTTP') as connection, patch.object(smoke.threading, 'Timer') as timer:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200; response.read1.side_effect = [b'{}', b'']
+            timer.return_value.is_alive.return_value = True
+            with self.assertRaisesRegex(smoke.Refused, 'docker-watchdog-stop-unverified'):
+                api.request('GET', '/fixture', timeout=1)
+            timer.return_value.cancel.assert_called_once()
+            timer.return_value.join.assert_called_once_with(timeout=1)
+            connection.return_value.close.assert_called_once()
+            connection.return_value.release_transport.assert_called_once()
+
+    def socket_exchange(self, mode):
+        # Only an in-process AF_UNIX socketpair; no daemon, listener or provider.
+        client, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        stop = threading.Event(); detached = []; expired_transports = []; failures = []
+        real_connection = smoke.UnixHTTP
+
+        class PairHTTP(real_connection):
+            def connect(self):
+                self.retain_transport(client); client.settimeout(self.timeout)
+
+            def getresponse(self):
+                response = super().getresponse(); detached.append(self.sock is None); return response
+
+            def expire(self):
+                expired_transports.append((self.sock is None, None if self._transport is None else self._transport.fileno()))
+                super().expire()
+
+        def serve():
+            try:
+                peer.settimeout(1)
+                if mode == 'blocked-write': stop.wait(1); return
+                request = bytearray()
+                while b'\r\n\r\n' not in request:
+                    part = peer.recv(4096)
+                    if not part: return
+                    request.extend(part)
+                    if len(request) > 8192: raise AssertionError('fixture request over limit')
+                if mode == 'blocked-status': stop.wait(1); return
+                prefix = {'slow-status': b'HTTP/1.1 200 ', 'slow-headers': b'HTTP/1.1 200 OK\r\nX-Slow: ',
+                          'detached-body': b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 100000\r\n\r\n'}[mode]
+                peer.sendall(prefix)
+                while not stop.wait(0.01): peer.sendall(b'a')
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Expected when the deadline shuts down the peer.
+            except Exception as error:
+                failures.append(type(error).__name__)
+            finally:
+                peer.close()
+
+        server = threading.Thread(target=serve, daemon=True); server.start()
+        api = object.__new__(smoke.Docker); api.endpoint = '/fixture/docker.sock'
+        began = time.monotonic()
+        try:
+            with patch.object(smoke, 'UnixHTTP', PairHTTP):
+                with self.assertRaisesRegex(smoke.Refused, 'docker-exchange-deadline'):
+                    api.request('POST' if mode == 'blocked-write' else 'GET', '/fixture',
+                                body=b'a' * 262144 if mode == 'blocked-write' else None, timeout=0.12, raw=True)
+            elapsed = time.monotonic() - began
+        finally:
+            stop.set(); client.close(); server.join(timeout=1)
+        self.assertFalse(server.is_alive()); self.assertEqual(failures, [])
+        self.assertGreaterEqual(elapsed, 0.08); self.assertLess(elapsed, 0.6)
+        self.assertTrue(expired_transports)
+        print(json.dumps({'fixture': mode, 'budgetSeconds': 0.12, 'elapsedSeconds': round(elapsed, 6),
+                          'serverThreadStopped': not server.is_alive(), 'retainedTransportShutdown': True}), flush=True)
+        return detached, expired_transports
+
+    def test_real_slow_status_and_headers_are_interrupted_within_one_budget(self):
+        for mode in ('blocked-status', 'slow-status', 'slow-headers'):
+            with self.subTest(mode=mode): self.socket_exchange(mode)
+
+    def test_watchdog_retains_transport_after_httpconnection_clears_sock(self):
+        detached, expired = self.socket_exchange('detached-body')
+        self.assertEqual(detached, [True])
+        self.assertTrue(any(missing_sock and descriptor is not None and descriptor >= 0 for missing_sock, descriptor in expired))
+
+    def test_real_blocked_write_is_interrupted_within_exchange_budget(self):
+        self.socket_exchange('blocked-write')
 
 
 class CapabilityTests(unittest.TestCase):

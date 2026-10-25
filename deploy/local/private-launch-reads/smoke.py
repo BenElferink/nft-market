@@ -12,6 +12,7 @@ import signal
 import socket
 import stat
 import tarfile
+import threading
 import time
 from urllib.parse import quote, urlencode
 import uuid
@@ -95,10 +96,37 @@ def context_archive(files, base_id):
 class UnixHTTP(http.client.HTTPConnection):
     def __init__(self, path, timeout):
         super().__init__('localhost', timeout=timeout); self.path = path
+        self._transport_lock = threading.Lock()
+        self._transport = None; self._expired = False
+
+    def retain_transport(self, channel):
+        with self._transport_lock:
+            expired = self._expired
+            if not expired: self._transport = self.sock = channel
+        if expired:
+            channel.close(); raise Refused('docker-exchange-deadline')
 
     def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout); self.sock.connect(self.path)
+        channel = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.retain_transport(channel)
+        channel.settimeout(self.timeout); channel.connect(self.path)
+
+    def expire(self):
+        with self._transport_lock:
+            self._expired = True; channel = self._transport
+        # HTTPConnection may clear .sock for Connection: close while the
+        # response still owns a file reference. Shutdown that retained socket
+        # to interrupt connect/write/status/header/body I/O, not just the next read.
+        if channel is not None:
+            try: channel.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            try: channel.close()
+            except OSError: pass
+
+    def release_transport(self):
+        with self._transport_lock:
+            channel = self._transport; self._transport = None
+        if channel is not None: channel.close()
 
 
 class Docker:
@@ -110,23 +138,48 @@ class Docker:
     def request(self, method, path, body=None, timeout=10, raw=False):
         connection = UnixHTTP(self.endpoint, timeout)
         until = time.monotonic() + timeout
+        expired = threading.Event(); response = None
+
+        def expire():
+            expired.set(); connection.expire()
+
+        def check_deadline():
+            if expired.is_set() or time.monotonic() >= until:
+                expire(); raise Refused('docker-exchange-deadline')
+
         headers = {}
         if body is not None:
             if type(body) is not bytes: body = canonical(body); headers['Content-Type'] = 'application/json'
             else: headers['Content-Type'] = 'application/x-tar'
+        watchdog = threading.Timer(max(0, until - time.monotonic()), expire)
+        watchdog.daemon = True; watchdog.start()
         try:
+            check_deadline()
             connection.request(method, path, body, headers)
+            check_deadline()
             channel = connection.sock
             response = connection.getresponse(); content = bytearray()
+            check_deadline()
             while True:
-                remaining = until - time.monotonic(); need(remaining > 0, 'docker-response-deadline')
-                channel.settimeout(remaining)
+                check_deadline()
+                channel.settimeout(max(0.001, until - time.monotonic()))
                 part = response.read1(min(65536, MAX_REPLY + 1 - len(content)))
                 if not part: break
                 content.extend(part); need(len(content) <= MAX_REPLY, 'docker-response-over-limit')
             content = bytes(content)
-            return response.status, content if raw or not content else json.loads(content)
-        finally: connection.close()
+            result = content if raw or not content else json.loads(content)
+            check_deadline()
+            return response.status, result
+        except (OSError, http.client.HTTPException):
+            check_deadline()
+            raise
+        finally:
+            watchdog.cancel(); watchdog.join(timeout=1)
+            try:
+                if response is not None: response.close()
+            finally:
+                connection.close(); connection.release_transport()
+            need(not watchdog.is_alive(), 'docker-watchdog-stop-unverified')
 
 
 def checked_image(image, labels=None):
@@ -176,7 +229,8 @@ def smoke(out, endpoint, root=ROOT, docker_factory=Docker):
     save(out, 'attempt.json', {'kind': 'NFT291LocalRuntimeAttempt', 'runId': run_id, 'containerName': name,
          'localImageTag': tag, 'sourceFiles': snapshot, 'sourceSnapshotSha256': labels[LABEL + 'source'],
          'dockerEndpoint': str(endpoint), 'nativeOrRegistryExecutionAuthorized': False})
-    api = None; image_id = None; create_intent = False; cleanup = {'required': False, 'absenceVerified': False}
+    api = None; image_id = None; create_intent = False; confirmed_cid = None
+    cleanup = {'required': False, 'absenceVerified': False, 'createCompletionConfirmed': False, 'reconciliationRequired': False}
     report = {'kind': 'NFT291LocalRuntimeSmoke', 'passed': False, 'runId': run_id,
               'qualificationPassed': False, 'targetAdmissionVerified': False, 'publishedManifest': None,
               'providerOrCloudRequests': False, 'tokensRead': False, 'localImageRetained': False}
@@ -222,10 +276,12 @@ def smoke(out, endpoint, root=ROOT, docker_factory=Docker):
                 'Entrypoint': ['/usr/local/bin/python3', '-I', '-B', '-u', '/app/capabilities.py'], 'Cmd': [],
                 'NetworkDisabled': True, 'HostConfig': RESOURCES, 'Tty': False, 'OpenStdin': False}
         save(out, 'container-create-intent.json', {'name': name, 'imageId': image_id, 'labels': labels, 'resources': RESOURCES})
-        create_intent = True; cleanup['required'] = True
+        create_intent = True
+        cleanup.update(required=True, reconciliationRequired=True, intentFile='container-create-intent.json')
         status, created = call('POST', '/v1.44/containers/create?name=' + name, body)
         need(status == 201 and type(created.get('Id')) is str and re.fullmatch(r'[a-f0-9]{64}', created['Id']), 'local-container-create-uncertain')
-        cid = created['Id']; report['containerId'] = cid
+        cid = confirmed_cid = created['Id']; report['containerId'] = cid
+        cleanup.update(createCompletionConfirmed=True, containerId=cid)
         status, observed = call('GET', '/v1.44/containers/' + cid + '/json')
         need(status == 200, 'local-container-inspection-failed'); container_identity(observed, name, image_id, labels)
         need(all(observed['HostConfig'].get(key) == value for key, value in RESOURCES.items()) and
@@ -255,14 +311,24 @@ def smoke(out, endpoint, root=ROOT, docker_factory=Docker):
                 def cleanup_call(method, path):
                     remaining = cleanup_until - time.monotonic(); need(remaining > 0, 'cleanup-deadline')
                     return api.request(method, path, timeout=min(5, remaining))
-                status, observed = cleanup_call('GET', '/v1.44/containers/' + name + '/json')
+                lookup = confirmed_cid or name
+                status, observed = cleanup_call('GET', '/v1.44/containers/' + lookup + '/json')
+                cleanup['initialLookup'] = {'kind': 'id' if confirmed_cid else 'name', 'reference': lookup,
+                    'httpStatus': status, 'observedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+                if status == 404:
+                    # A timed-out create can complete after a name lookup. Keep
+                    # that point-in-time observation without claiming cleanup.
+                    need(cleanup['createCompletionConfirmed'], 'create-completion-unknown-after-name-404')
                 if status != 404:
                     need(status == 200, 'owned-container-cleanup-unknown')
                     cid = container_identity(observed, name, image_id, labels)
+                    need(confirmed_cid is None or cid == confirmed_cid, 'owned-container-identity-mismatch')
+                    cleanup.update(createCompletionConfirmed=True, containerId=cid)
                     status, _ = cleanup_call('DELETE', '/v1.44/containers/' + cid + '?force=1&v=0')
                     need(status in (204, 404), 'owned-container-delete-failed')
                     status, _ = cleanup_call('GET', '/v1.44/containers/' + cid + '/json')
-                need(status == 404, 'owned-container-absence-unverified'); cleanup['absenceVerified'] = True
+                need(status == 404, 'owned-container-absence-unverified')
+                cleanup.update(absenceVerified=True, reconciliationRequired=False)
             except BaseException as error:
                 cleanup['failureCategory'] = str(error) if isinstance(error, Refused) else type(error).__name__
                 report['passed'] = False
