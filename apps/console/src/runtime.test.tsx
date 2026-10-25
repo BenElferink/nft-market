@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ResponseFor } from "./api";
 import { RuntimeEvidence } from "./RuntimeEvidence";
 
 type Runtime = ResponseFor<"/api/v1/runtime">;
+afterEach(() => vi.restoreAllMocks());
 function fixture(): Runtime {
   const source = (data: Record<string, unknown> | null, status: Runtime["sources"][string]["status"] = "ok") => ({ source: "local-fixture", status, sampledAt: status === "unavailable" ? null : new Date().toISOString(), checkedAt: new Date().toISOString(), reason: status === "unavailable" ? "Read permission is unavailable" : "", data });
   return {
@@ -64,4 +65,60 @@ describe("managed runtime evidence", () => {
     expect(screen.getByRole("button", { name: "Collecting native evidence…" })).toBeDisabled();
     expect(within(screen.getByRole("region", { name: "Managed runtime evidence" })).getByRole("status")).toHaveTextContent("Reading bounded native sources");
   });
+});
+
+
+describe("reported native recovery duration", () => {
+  const at = "2030-01-08T12:00:00Z";
+  function recovery(earliest: unknown, latest: unknown, status: Runtime["sources"][string]["status"] = "ok", sampledAt: string | null = at) {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(at));
+    const data = fixture();
+    data.sources.cloudRecovery = { source: "native-recovery-fixture", status, sampledAt, checkedAt: at, reason: "", data: { earliestRecoveryAt: earliest, latestRecoveryAt: latest, restoreVerified: true } };
+    render(<MemoryRouter><RuntimeEvidence data={data} view="database" collect={vi.fn()} /></MemoryRouter>);
+    return screen.getByRole("region", { name: "Recovery window" });
+  }
+  it.each([
+    ["2030-01-01T11:59:00Z", "2030-01-08T11:59:00Z", "At least 7 days", "7d 0h 0m 0s"],
+    ["2030-01-01T11:59:00.000000001Z", "2030-01-08T11:59:00Z", "Below 7 days", "6d 23h 59m 59s"],
+    ["2030-01-08T11:59:00Z", "2030-01-08T11:59:00Z", "Below 7 days", "0d 0h 0m 0s"],
+  ])("compares reported endpoints without rounding up or asserting restore: %s", (earliest, latest, comparison, duration) => {
+    const panel = recovery(earliest, latest);
+    expect(panel).toHaveTextContent(comparison);
+    expect(panel).toHaveTextContent(duration);
+    expect(panel).toHaveTextContent("Restore verification remains unknown");
+    expect(within(panel).queryByText("Yes", { exact: true })).not.toBeInTheDocument();
+  });
+  it.each([
+    [null, "2030-01-08T11:59:00Z", at],
+    ["not-a-date", "2030-01-08T11:59:00Z", at],
+    ["2029-02-30T00:00:00Z", "2029-03-01T00:00:00Z", at],
+    ["2030-01-08T11:59:00Z", "2030-01-01T11:59:00Z", at],
+    ["2030-01-01T11:59:00Z", "2030-01-08T12:00:01Z", at],
+    ["2030-01-01T11:59:00Z", "2030-01-08T11:59:00Z", null],
+    ["2030-01-01T11:59:00Z", "2030-01-08T11:59:00Z", "2030-01-08T12:00:01Z"],
+  ])("keeps invalid, missing or future observations unknown: %s", (earliest, latest, sampledAt) => {
+    const panel = recovery(earliest, latest, "ok", sampledAt);
+    expect(panel).toHaveTextContent("reported duration remains unknown");
+    expect(panel).not.toHaveTextContent("At least 7 days of reported duration");
+    expect(panel).not.toHaveTextContent("Below 7 days of reported duration");
+  });
+  it("does not qualify stale or partial evidence even with a seven-day interval", () => {
+    const panel = recovery("2030-01-01T11:50:00Z", "2030-01-08T11:50:00Z", "ok", "2030-01-08T11:54:59Z");
+    expect(panel).toHaveTextContent("Recovery evidence is stale");
+    expect(panel).not.toHaveTextContent("At least 7 days of reported duration");
+  });
+  it("keeps incomplete source evidence unknown", () => {
+    const panel = recovery("2030-01-01T11:59:00Z", "2030-01-08T11:59:00Z", "partial");
+    expect(panel).toHaveTextContent("reported duration remains unknown");
+  });
+});
+
+
+it("shows a safe reason for an unavailable Run resource alongside observed resources", () => {
+  const data = fixture();
+  data.sources.cloudRun = { ...data.sources.cloudRun, status: "partial", data: { resources: [{ name: "api", kind: "service", state: "ready" }, { name: "worker", kind: "worker pool", state: "unavailable", reason: "Native platform billing is disabled" }] } };
+  render(<MemoryRouter><RuntimeEvidence data={data} view="infrastructure" collect={vi.fn()} /></MemoryRouter>);
+  const table = screen.getByRole("table", { name: "Configured Cloud Run resources" });
+  expect(table).toHaveTextContent("Native platform billing is disabled");
+  expect(table).toHaveTextContent("ready");
 });

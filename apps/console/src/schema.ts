@@ -341,6 +341,22 @@ export interface components {
             cpuLimitCores: number | null;
             memoryRequestBytes: number | null;
             memoryLimitBytes: number | null;
+            /** @description Observed native owner identity; absent or empty in legacy evidence means unknown. */
+            uid?: string;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            desiredReplicas?: number | null;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            observedReplicas?: number | null;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            readyReplicas?: number | null;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            updatedReplicas?: number | null;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            generation?: number | null;
+            /** @description Native controller field only; omitted or null is unknown, including legacy snapshots. */
+            observedGeneration?: number | null;
+            /** @description Whether the observed generation matches the identified owner generation; not a workload readiness verdict. */
+            generationCurrent?: boolean | null;
         };
         PVC: {
             namespace: string;
@@ -369,6 +385,13 @@ export interface components {
             pvcs: components["schemas"]["PVC"][];
             events: components["schemas"]["Event"][];
             eventsOmitted: number;
+            /** @description Bounded native Pooler owners; absent/null means unavailable or legacy evidence, not zero ready poolers. */
+            poolers?: components["schemas"]["PoolerOwner"][] | null;
+            /**
+             * @description Coverage across all configured namespaces for the Pooler owner read.
+             * @enum {string}
+             */
+            poolersStatus?: "ok" | "partial" | "unavailable";
         };
         InfrastructureObservation: {
             source: string;
@@ -776,6 +799,15 @@ export interface components {
             sources: {
                 [key: string]: components["schemas"]["RuntimeSource"];
             };
+        };
+        /** @description Native CNPG Pooler configuration. No observed readiness or resource totals are inferred from names. */
+        PoolerOwner: {
+            namespace: string;
+            name: string;
+            uid: string;
+            cluster: string;
+            generation: number | null;
+            desiredInstances: number | null;
         };
     };
     responses: never;

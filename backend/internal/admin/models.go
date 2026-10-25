@@ -60,6 +60,14 @@ type Pod struct {
 	Containers []Container `json:"containers"`
 }
 type Workload struct {
+	UID                string   `json:"uid"`
+	DesiredReplicas    *int32   `json:"desiredReplicas"`
+	ObservedReplicas   *int32   `json:"observedReplicas"`
+	ReadyReplicas      *int32   `json:"readyReplicas"`
+	UpdatedReplicas    *int32   `json:"updatedReplicas"`
+	Generation         *int64   `json:"generation"`
+	ObservedGeneration *int64   `json:"observedGeneration"`
+	GenerationCurrent  *bool    `json:"generationCurrent"`
 	Namespace          string   `json:"namespace"`
 	CPURequestCores    *float64 `json:"cpuRequestCores"`
 	CPULimitCores      *float64 `json:"cpuLimitCores"`
@@ -89,7 +97,20 @@ type Event struct {
 	Count         int        `json:"count"`
 	LastTimestamp *time.Time `json:"lastTimestamp"`
 }
+
+// PoolerOwner contains configuration only. Generated workload readiness and
+// resource totals are not inferred from a Pooler name or copied into this row.
+type PoolerOwner struct {
+	Namespace        string `json:"namespace"`
+	Name             string `json:"name"`
+	UID              string `json:"uid"`
+	Cluster          string `json:"cluster"`
+	Generation       *int64 `json:"generation"`
+	DesiredInstances *int32 `json:"desiredInstances"`
+}
 type KubernetesData struct {
+	Poolers       []PoolerOwner    `json:"poolers"`
+	PoolersStatus string           `json:"poolersStatus,omitempty"`
 	Workloads     []Workload       `json:"workloads"`
 	Pods          []Pod            `json:"pods"`
 	Nodes         []map[string]any `json:"nodes"`

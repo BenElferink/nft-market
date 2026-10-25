@@ -25,6 +25,11 @@ func TestConsoleBrowserQA(t *testing.T) {
 	cpu, memory, req, limit := .61, float64(812<<20), .75, 1.0
 	kube := KubernetesData{Workloads: []Workload{{Namespace: "cardano", Kind: "Deployment", Name: "chain-indexer", Pods: 1, Ready: 1, CPUCores: &cpu, MemoryBytes: &memory, CPURequestCores: &req, CPULimitCores: &limit}, {Namespace: "postgres", Kind: "Cluster", Name: "aggro-pg", Pods: 1, Ready: 1}}, Pods: []Pod{{Name: "chain-indexer-qa", Namespace: "cardano", OwnerKind: "Deployment", OwnerName: "chain-indexer", Phase: "Running", Ready: true, Containers: []Container{{Name: "backend", Image: "registry/chain@sha256:fixture", Ready: true, CPUCores: &cpu, MemoryBytes: &memory, CPURequestCores: &req, SampledAt: &at}}}}, Nodes: []map[string]any{}, NodesStatus: "unavailable", PVCs: []PVC{}, Events: []Event{}}
 
+	one, zero, generation, previous := int32(1), int32(0), int64(3), int64(2)
+	pending := false
+	kube.Workloads = append(kube.Workloads, Workload{Namespace: "public", Kind: "Deployment", Name: "api", UID: "api-browser-fixture", DesiredReplicas: &one, ObservedReplicas: &zero, ReadyReplicas: &zero, UpdatedReplicas: &zero, Generation: &generation, ObservedGeneration: &previous, GenerationCurrent: &pending})
+	kube.PoolersStatus = "ok"
+	kube.Poolers = []PoolerOwner{{Namespace: "postgres", Name: "aggro-pooler", UID: "pooler-browser-fixture", Cluster: "aggro-pg", Generation: &generation, DesiredInstances: &one}}
 	t.Setenv("OGMIOS_URL", "")
 	seedPipelineFixture(t, db)
 	pipeline, _, _, e := collectPipeline(ctx, db)
@@ -149,7 +154,7 @@ func seedManagedRuntimeBrowserFixture(t *testing.T, service *Server) {
 		"cloudRun":      observedRuntime("local-native-browser-fixture", map[string]any{"resources": []any{map[string]any{"name": "api", "kind": "service", "state": "ready", "generation": "2", "observedGeneration": "2", "reconciling": false, "minInstances": 0, "maxInstances": 2, "latestReadyRevision": "api-00002-fixture"}, map[string]any{"name": "worker", "kind": "worker pool", "state": "reconciling", "generation": "3", "observedGeneration": "2", "manualInstances": 2}}}, at),
 		"cloudSQL":      observedRuntime("local-native-browser-fixture", map[string]any{"instance": "primary", "state": "RUNNABLE", "tier": "db-custom-1-3840", "diskSizeGiB": "100", "storageAutoResizeLimitGiB": "500", "usedBytes": nil, "restoreVerified": nil}, stale),
 		"cloudBackups":  runtimeSource("local-native-browser-fixture", "Native backup read permission is unavailable"),
-		"cloudRecovery": runtimeSource("local-native-browser-fixture", "A verified recovery window is unavailable"),
+		"cloudRecovery": observedRuntime("local-native-browser-fixture", map[string]any{"earliestRecoveryAt": at.Add(-7*24*time.Hour - time.Minute), "latestRecoveryAt": at.Add(-time.Minute), "restoreVerified": nil}, at),
 		"cloudMetrics":  observedRuntime("local-native-browser-fixture", map[string]any{"coverage": "Bounded active and idle samples; missing samples remain unknown", "items": []any{map[string]any{"resource": "api", "revision": "api-00002-fixture", "metric": "instances", "state": "idle", "value": 0, "observedAt": at}}}, at),
 	}
 	run := service.runtimeCache.sources["cloudRun"]
