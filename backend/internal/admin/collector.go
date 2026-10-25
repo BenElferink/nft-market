@@ -56,9 +56,14 @@ func runCollector(ctx context.Context, db *store.DB, sqlOnly bool) error {
 			}
 		}()
 	}
-	sections := []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		runSQLObserver(ctx, db)
+	}()
+	sections := []string{"kubernetes", "exporter", "backups"}
 	if sqlOnly {
-		sections = []string{"pipeline", "database", "databaseActivity"}
+		sections = nil
 	}
 	for _, section := range sections {
 		section := section
@@ -66,38 +71,6 @@ func runCollector(ctx context.Context, db *store.DB, sqlOnly bool) error {
 			var data any
 			status, reason, source := "ok", "", section
 			switch section {
-			case "pipeline":
-				value, s, r, e := collectPipeline(sampleCtx, db)
-				status, reason = s, r
-				source = "postgresql"
-				if e == nil {
-					data = value
-				}
-			case "database":
-				value, e := collectDatabase(sampleCtx, db)
-				if capabilities, ok := value["capabilities"].(map[string]any); ok && capabilities["status"] != "ok" {
-					status, reason = "partial", "Some database diagnostics are unavailable"
-					if capabilities["status"] == "unsupported" {
-						reason = "Privileged database diagnostics are not configured"
-					}
-				}
-				source = "postgresql"
-				if e != nil {
-					status, reason = "unavailable", "Database statistics could not be observed"
-				} else {
-					data = value
-				}
-			case "databaseActivity":
-				value, e := collectDatabaseActivity(sampleCtx, db)
-				if capability, ok := value["capability"].(map[string]any); ok && capability["status"] != "available" {
-					status, reason = "partial", "Database activity tracking is incomplete"
-				}
-				source = "postgresql-activity"
-				if e != nil {
-					status, reason = "unavailable", "Database activity could not be observed"
-				} else {
-					data = value
-				}
 			case "kubernetes":
 				source = "kubernetes"
 				if kube == nil {
@@ -152,22 +125,15 @@ func runCollector(ctx context.Context, db *store.DB, sqlOnly bool) error {
 			}
 		})
 	}
-	repeat(time.Minute, func(c context.Context) {
-		if err := aggregateHistory(c, db); err != nil {
-			slog.Warn("console collector history write failed")
-		}
-	})
-	repeat(time.Hour, func(c context.Context) {
-		if _, err := db.Pool.Exec(c, `DELETE FROM console_observe.history WHERE sampled_at<now()-interval '7 days' OR sampled_at>now()+interval '5 minutes';DELETE FROM console_observe.history h USING(SELECT section,sampled_at,row_number()OVER(PARTITION BY section ORDER BY sampled_at DESC) AS position FROM console_observe.history)bounded WHERE h.section=bounded.section AND h.sampled_at=bounded.sampled_at AND bounded.position>10080`); err != nil {
-			slog.Warn("console collector history cleanup failed")
-		}
-	})
 	<-ctx.Done()
 	workers.Wait()
 	return ctx.Err()
 }
 func aggregateHistory(ctx context.Context, db *store.DB) error {
-	rows, err := db.Pool.Query(ctx, `SELECT section,data,sampled_at FROM console_observe.snapshots WHERE status IN ('ok','partial') AND last_success_at IS NOT NULL AND sampled_at>now()-interval '2 minutes' AND sampled_at>=last_success_at AND sampled_at-last_success_at<interval '1 second' AND sampled_at<=now()+interval '1 minute'`)
+	return aggregateHistoryTo(ctx, db.Pool)
+}
+func aggregateHistoryTo(ctx context.Context, sql store.Querier) error {
+	rows, err := sql.Query(ctx, `SELECT section,data,sampled_at FROM console_observe.snapshots WHERE status IN ('ok','partial') AND last_success_at IS NOT NULL AND sampled_at>now()-interval '2 minutes' AND sampled_at>=last_success_at AND sampled_at-last_success_at<interval '1 second' AND sampled_at<=now()+interval '1 minute'`)
 	if err != nil {
 		return err
 	}
@@ -200,7 +166,7 @@ func aggregateHistory(ctx context.Context, db *store.DB) error {
 		if err != nil {
 			return err
 		}
-		_, err = db.Pool.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data) VALUES($1,date_trunc('minute',$3::timestamptz),$2) ON CONFLICT(section,sampled_at) DO UPDATE SET data=EXCLUDED.data`, sample.section, raw, sample.at)
+		_, err = sql.Exec(ctx, `INSERT INTO console_observe.history(section,sampled_at,data) VALUES($1,date_trunc('minute',$3::timestamptz),$2) ON CONFLICT(section,sampled_at) DO UPDATE SET data=EXCLUDED.data`, sample.section, raw, sample.at)
 		if err != nil {
 			return err
 		}

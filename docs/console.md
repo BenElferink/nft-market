@@ -89,6 +89,45 @@ The collector retains pipeline, SQL database/activity and history observations
 without HTTP viewers, Kubernetes access or cloud API calls. It does not keep a
 request service warm. The existing GKE `admin-collector` remains supported.
 
+Migration `040_console_periodic.sql` coordinates the SQL observer across upgraded
+collectors sharing one database, including the managed and GKE profiles. A single
+console-metadata lease owns pipeline, database/activity sampling, minute history
+aggregation and history cleanup. Each task has a durable next deadline, so
+takeover or restart does not replay missed intervals or repeat a completed
+sample immediately. Source failures retain the existing last-good sample clock;
+coordination failures publish nothing and retry while indexing continues. A failed
+individual task leaves its deadline unchanged and does not suppress other due
+samples or cleanup.
+
+The lease uses the database wall clock, a monotonic fence and a 30-second
+lifetime. Contenders retry after five seconds; database acquisition/lock latency
+and the next task's execution add to the time before replacement evidence is
+published. Tasks execute sequentially, renewing between tasks, with a 12-second
+source-read deadline and a separate three-second write deadline. Publication,
+history aggregation and cleanup lock/recheck the current owner/fence/expiry and
+commit their next deadline in the same transaction. Late or cancelled work rolls
+back. No session lock, extra lease connection or connection held between
+operations is required; each worker retains its separate collector pool of one.
+The web role cannot access lease metadata, and the collector gains no business
+or authentication-table rights.
+
+History cleanup deletes at most 500 rows in one pass across expired, future and
+per-section excess samples. Existing time and section/time indexes select
+candidates and fixed 10,080-point cutoffs; cleanup does not rank the whole table.
+A full batch becomes due after five seconds, allowing interrupted backlogs to
+resume between ordinary samples; a drained batch returns to the hourly cadence.
+The seven-day retention, five-minute future tolerance and 10,080 points per
+section remain unchanged. Individual worker process snapshots are collected
+separately and are not deduplicated by this lease.
+
+For rollout, apply the migration through the existing explicit migration
+procedure, then drain/replace every old collector before claiming coordinated
+collection. Older binaries still write without the new fence. A missing or
+unavailable coordination table holds the new SQL observer in retry rather than
+falling back to duplicate work or terminating ingestion. No live migration,
+collector rollout, native backup schedule or registry-pruner change is implied
+by the source implementation.
+
 Native reads occur only when the authenticated owner presses **Collect platform
 evidence**, which requests `GET /api/v1/runtime?refresh=platform`. Ordinary visible
 SQL refreshes do not look up cloud credentials or call native APIs. Native

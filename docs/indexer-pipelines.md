@@ -26,6 +26,51 @@ capacity metrics are specified in the linked continuous-worker reference.
 
 The stable boundary remains `Ogmios tip - 2160` slots; durable market/catalog windows also stop at a freshly authenticated Kupo checkpoint. Each response must prove coverage through its requested end. Policy windows narrow only on bounded-response overflow, to the existing 16000-slot floor. Market windows distinguish response/row overflow from outages, subdivide dense history down to a one-slot span, and park irreducible coverage with an explicit retryable failure and 30-minute cooldown. Neither advances merely because an upstream call failed. The base policy span is 1000000 slots; market spans are capped at 8000000. Four policy shards retain the existing concurrency/backpressure pattern. Unresolved entity failures keep affected collections incomplete without pausing unrelated chain discovery. A discovery pull that ends at its block/unit/time budget enqueues its successor atomically; it stops self-chaining at the stable tip. Global market windows similarly hand off fair address scheduling immediately, with delayed wakeups at the tip. Periodic kicks retain the home-rollup cadence; continuations skip that expensive rollup.
 
+## Queue maintenance and local measurement
+
+Each queue worker checks recovery and detail retention on startup and between
+job iterations, at most once per worker every 30 seconds. A running job can delay
+its next maintenance check; this is not a separate timer or a global owner.
+Standalone worker multiplicity and managed instance/revision overlap can repeat
+same-queue scans. Recovery, job claims, archive maintenance and source ownership
+remain separate operations. The recovery cooldown, job visibility/renewal and
+retention batch limits below are unchanged.
+
+Repeated maintenance calls are not necessarily redundant: concurrent retention
+passes use row locks and per-row markers to drain distinct eligible detail.
+One pass keeps the bounds of 500 jobs, 500 resolved failures and eight closed
+windows; serializing all workers behind one global cadence of 30 seconds would
+also change backlog drain capacity. A scheduling change needs evidence about both no-op scans and useful
+work, plus interruption, ownership and recovery behavior.
+
+The opt-in `TestQueueMaintenanceMeasurement` fixture runs the real SQL methods
+against a newly provisioned disposable loopback PostgreSQL database. It resets
+that database's application schemas through the shared integration-test helper;
+never point it at an existing developer or production database. The helper
+requires database `aggro_go_ci`, an unmodified loopback URL and an exclusive
+integration lock. Supply only the reviewed disposable fixture URL:
+
+```sh
+TEST_DATABASE_URL="$REVIEWED_DISPOSABLE_QUEUE_DB_URL" QUEUE_MAINTENANCE_MEASURE=1 GOTOOLCHAIN=local GOPROXY=off go -C backend test ./internal/queue -run '^TestQueueMaintenanceMeasurement$' -count=1 -timeout=3m -v
+```
+
+Without the explicit measurement flag the fixture skips. The measurement pool
+is limited to 16 connections, with separate integration-helper connections. It
+uses 1/4/16 concurrent participants, five compressed no-op rounds
+and one eligible-backlog round per participant count. Fixtures cover empty
+queues, 20,000 already pruned jobs, 2,000 protected resync-kind jobs and a backlog of
+1,200 jobs, 1,200 resolved failures and 24 closed windows with durable receipts. A
+row-blocked recovery is interrupted and then resumed to check atomic failure
+handling. No provider, indexer stream, production queue or cloud resource is used.
+
+Output separates client statement counts, affected rows, wall latency and
+summed overlapping client statement durations. These timings include local
+client/connection/planning effects and are not database CPU, native capacity or
+billed savings. The compressed rounds do not establish real-time recovery or
+production throughput. The fixture checks identity fingerprints and receipt
+counts before and after each case. Run the ordinary queue recovery/retention
+tests when evaluating a change.
+
 ## Catalog chain discovery
 
 `chain-start` selects shard work and queues `chain-discover`. A fresh `block_cursors` row starts at height -1. Mainnet verifies the last Allegra checkpoint and starts native-asset discovery at Mary; existing pre-Mary cursors can skip only the empty native-asset prefix. Later mainnet cursors resume normally, while preview/preprod intersect origin. Discovery walks contiguous blocks rather than jumping to tip. Forward blocks must match height/slot ordering. An unexpected rollback fails for operator review instead of silently rewriting collected history.
