@@ -10,7 +10,10 @@ ledger inclusion, cold starts, recovery or monthly cost.
 For the later exact-target launch experiment, prepare the separate
 [launch qualification proposal](launch-qualification.md). It retains missing
 data, headroom, provider, funding and acceptance measurements as gaps; the local
-smoke below does not authorize or qualify that experiment.
+smoke below does not authorize or qualify that experiment. The separate
+[private-target read runner](private-launch-reads.md) implements bounded HTTP
+collection after its own reviewed target, funding and lifetime gates; it does
+not turn this local smoke into target qualification.
 
 ## Run locally
 

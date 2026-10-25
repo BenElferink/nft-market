@@ -128,11 +128,12 @@ when traffic duration is unknown, and cold samples reserve at least1request.
 Total time reserves at least9seconds
 for the worker's8-second common drain deadline and1-second cleanup, beyond
 traffic/idle phases. Startup and native owned-resource cleanup may need more
-time; the eventual bounded driver must account for them separately. Unknown
+time; the reviewed execution packet and external lifecycle operators must
+account for them separately. Unknown
 phase lengths use only their minimum when checking impossibility, without
 filling the input's unknown fields. Redirects/proxies are forbidden; requests have no body,
-responses are bounded at256KiB, and the eventual driver must bind the native
-private URI/identity without accepting arbitrary external targets.
+responses are bounded at256KiB. Bind the native private URI/identity before
+traffic without accepting arbitrary external targets.
 
 The eventual workload must validate actual response identities/owners/string
 prices and separate popular warm/cacheable, unique and private/no-store cases.
@@ -140,8 +141,20 @@ Only the popular-cacheable phase supplies the95% hit denominator; never pool
 it with warmup/private traffic. Cold-start distribution requires native target
 observations. Worker evidence requires real canonical/provider/queue freshness,
 not eight synthetic jobs. No actual signing or submission is proposed. The
-existing loopback-only local harness cannot execute this target plan; a bounded
-private-target driver still needs separate implementation/review/authorization.
+existing loopback-only local harness cannot execute this target plan. The
+separate [private-target read runner](private-launch-reads.md) collects bounded
+HTTP evidence only after its exact target, funding and lifetime gates; neither
+that runner nor this proposal supplies independent native/cache/cost proof.
+
+At low rates, distinguish representative sustained browsing from a short warm
+cache characterization. A single hot key requested once per second still
+reloads under the five-second market TTL; a long phase cannot simply assume
+95% hits. Specify the popular denominator, duration, sample count, cadence and
+key skew before choosing execution. A tiny sample inside one TTL can demonstrate
+cache operation and conditional latency without establishing sustained hit-rate
+acceptance. Preserve measured low-rate fractions and leave separate proof open;
+do not lengthen freshness or raise traffic to manufacture a pass.
+
 Read-only target SLOs preserve cached p95≤300ms, uncached p95≤1000ms, popular-only
 hits≥95% and zero response-identity/invariant errors. Cold samples stay a separate
 distribution. Transaction preparation/submission performance remains explicitly
