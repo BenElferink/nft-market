@@ -400,6 +400,15 @@ Choose a new version for every publish; tags cannot be overwritten. Each Make bu
 
 ### Strict scheduled registry retention
 
+During Cloud Run/Cloud SQL transition, preserve the exact registry cleaner's
+suspended guard. The GKE-only inventory and Lease described below do not cover
+Run revisions, executions, worker pools or frozen migration/rollback images.
+Do not use the activation command during overlap. First prepare the
+[registry preservation review](registry-preservation.md) and obtain the separately
+reviewed complete inventory/coordination handoff or ongoing-disabled disposition.
+These historical GKE installation instructions do not grant reactivation authority.
+
+
 The dedicated `registry-retention` worker keeps **three tagged release roots per
 package** in the `ben-gcloud/us-central1/nft-market` repository after each
 successful cleanup run. New pushes can temporarily accumulate additional

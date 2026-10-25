@@ -25,6 +25,24 @@ and `readiness.status: not-established`. A supplied evidence hash is labelled
 qualification. This tool does not establish that a purported evidence file
 exists, belongs to the target, is current or satisfies its gate.
 
+## Qualification, cutover and rollback timing
+
+The retained SQL qualification window accumulates native recovery history while
+GKE remains authoritative. Keep the existing indexers and other source writers
+running during that wait; it is not a week-long production migration or a
+frozen-source snapshot. Stopping only the two indexers also does not quiesce API,
+collector, authorizer, scheduled or manual SQL writes.
+
+At the separately approved final cutover, drain and stop every source writer and
+its restart authority, capture the final canonical checkpoints and uncertain
+outcomes, then perform the reviewed final transfer and reconciliation. Start the
+single target writer lineage only after those checks pass. The source database
+stays frozen/read-only throughout the seven-day rollback window after actual
+cutover; do not resume old indexers while target writers run. Any rollback after
+target writes needs reconciliation and explicit authority. Native SQL coverage
+and these seven stable post-cutover days are separate gates; elapsed time in one
+window does not satisfy the other or authorize retirement.
+
 ## Input contract
 
 Use one secret-free JSON object with exactly these top-level fields. Unsupported
