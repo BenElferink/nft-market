@@ -188,8 +188,15 @@ scheduled attempts may record status0 if dispatch never reached HTTP. Status,
 errors including401/403/429, bytes and latency are retained only as safe aggregate
 counts. Latencies cover all attempted outcomes, not only successful requests.
 
-Each phase's deadline includes its in-flight drain. Sum of phase budgets fits
-trafficSeconds; the absolute window additionally reserves cleanup time. A late
+Each phase's deadline includes its in-flight drain. Before execution, the first
+phase reserves at least `(requests - 1) / rate + perRequestSeconds`; every later
+phase reserves at least `requests / rate + perRequestSeconds`. The extra interval
+covers inherited global pacing even when the preceding phase drains immediately.
+Unused earlier `maxSeconds` does not transfer to a later phase, and a long total
+window cannot repair an insufficient individual phase budget. These are scheduling
+refusal bounds; they do not guarantee completion under network delay, process
+scheduling or token/deadline limits. Sum of phase budgets fits trafficSeconds;
+the absolute window additionally reserves cleanup time. A late
 start shortens available time rather than extending expiry. Wall and monotonic
 checks apply before dispatch and throughout collection; the watchdog shuts down
 and closes registered TCP/TLS sockets at attempt/experiment/token deadlines or

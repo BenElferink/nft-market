@@ -13,7 +13,8 @@
       "codex/nft-257-run-create-name": false,
       "codex/p-nft-13-cutover-prep": false,
       "codex/p-nft-13-qualification-prep": false,
-      "codex/nft-273-private-launch-reads": false
+      "codex/nft-273-private-launch-reads": false,
+      "codex/nft-279-phase-pacing": false
     }
   }
 }
