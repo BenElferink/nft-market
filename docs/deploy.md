@@ -33,8 +33,10 @@ and patch updates within the selected major; local and CI tools may receive
 these updates before Vercel, so verify the executed version satisfies the range.
 
 Keep the repository-root pnpm lockfile, pinned package manager and access to
-workspace source outside `apps/web`; no custom install command is needed. After
-a runtime change, verify a fresh preview's exact source commit, executed Node
+workspace source outside `apps/web`. The source-only delivery policy wraps the
+normal frozen pnpm install and storefront build with admission checks; preserve
+those guards when changing project commands. After a runtime change, verify a
+fresh preview's exact source commit, executed Node
 version in build logs (the storefront build prints `node --version`), and deployed
 function runtime metadata.
 Changing the project setting affects new deployments; preview verification does
@@ -49,6 +51,13 @@ only for explicitly approved PR branches, using a branch-specific
 or activate the backend. Keep deployment protection in place. An operator must
 explicitly review the production deployment gate and
 release order before changing the `main` rule or deploying/promoting production.
+
+For backend or standalone console source delivery, the
+[source-only Vercel policy](ci.md#source-only-vercel-delivery) can start a native
+ignored-build evaluation on an explicitly declared branch. Independent guards
+prevent that mode from installing or building an application. Keep the normal
+preview workflow for changes to storefront inputs; an ignored-build status is not
+a preview or production deployment verification.
 
 For the separately gated managed target, see [Cloud Run definitions and offline preflight](cloud-run.md).
 

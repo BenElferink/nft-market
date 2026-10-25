@@ -16,8 +16,13 @@
       "codex/nft-273-private-launch-reads": false,
       "codex/nft-279-phase-pacing": false,
       "codex/nft-280-gke-replica-controls": false,
-      "codex/nft-282-283-console-evidence": false,
-      "codex/nft-281-ambient-reels": true
+      "codex/nft-281-ambient-reels": true,
+      "codex/nft-286-source-delivery": true,
+      "codex/nft-282-283-console-evidence": true,
+      "codex/nft-284-285-periodic-work": true
     }
-  }
+  },
+  "ignoreCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs",
+  "installCommand": "node --test ../../scripts/vercel-source-only.test.mjs && node ../../scripts/vercel-source-only.mjs allow-build && pnpm install --frozen-lockfile",
+  "buildCommand": "node ../../scripts/vercel-source-only.mjs allow-build && pnpm run build"
 }
