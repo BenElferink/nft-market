@@ -2,12 +2,21 @@
 export type Glyph = { x: number; y: number; size: number; kind: number; alpha: number };
 export type Wave = { x: number; y: number; born: number };
 export type Response = { x: number; y: number; strength: number };
+export type FragmentTransition = { index: number; from: string; to: string; born: number; seed: number };
+export type GlyphAtlas = { canvas: HTMLCanvasElement; advance: number };
 export const WAVE_LIFETIME = 1900;
 export const MAX_WAVES = 4;
 export const GLYPH_TILE = 160;
 export const GLYPH_HEIGHT = 32;
 export const ATLAS_COLUMNS = 8;
 export const TOKEN_COUNT = 64;
+export const REEL_DURATION = 680;
+export const REEL_STAGGER = 24;
+// The longest invented fragment has a two-character prefix and seven hex digits.
+export const FRAGMENT_TRANSITION_LIFETIME = REEL_DURATION + REEL_STAGGER * 8;
+export const REEL_CHARACTERS = "0123456789abcdefx";
+export const CHARACTER_TILE = 20;
+export const CHARACTER_ATLAS_Y = GLYPH_HEIGHT * Math.ceil(TOKEN_COUNT / ATLAS_COLUMNS);
 
 export function seeded(index: number, salt = 0) {
   const value = Math.sin(index * 127.1 + salt * 311.7) * 43758.5453;
@@ -41,14 +50,33 @@ export function createGlyphs(width: number, height: number): Glyph[] {
   }
   return glyphs;
 }
-export function mutateFragments(glyphs: Glyph[], tick: number) {
+export function mutateFragments(glyphs: Glyph[], tick: number, now: number): FragmentTransition[] {
+  const transitions: FragmentTransition[] = [];
   const count = Math.min(6, Math.max(1, Math.ceil(glyphs.length * 0.025)));
-  if (!glyphs.length) return;
+  if (!glyphs.length) return transitions;
   const start = Math.floor(seeded(tick, 9) * glyphs.length);
   for (let i = 0; i < count; i++) {
-    const glyph = glyphs[(start + i * 17) % glyphs.length];
+    const index = (start + i * 17) % glyphs.length;
+    // Small layouts can wrap the stride onto the same fragment.
+    if (transitions.some(transition => transition.index === index)) continue;
+    const glyph = glyphs[index];
+    const from = hashFragment(glyph.kind);
     glyph.kind = (glyph.kind + 1 + Math.floor(seeded(tick + i, 10) * (TOKEN_COUNT - 1))) % TOKEN_COUNT;
+    transitions.push({ index, from, to: hashFragment(glyph.kind), born: now, seed: tick + index });
   }
+  return transitions;
+}
+/** Continuous, decelerating character reels; only their intermediate symbols are scrambled. */
+export function reelFrame(transition: FragmentTransition, column: number, now: number) {
+  const progress = Math.min(1, Math.max(0, (now - transition.born - column * REEL_STAGGER) / REEL_DURATION));
+  const turns = 5 + Math.floor(seeded(transition.seed + column, 13) * 4);
+  const travel = (1 - (1 - progress) ** 3) * turns;
+  const step = Math.floor(travel);
+  const symbol = (row: number) => row === 0 ? transition.from[column] ?? " "
+    : row >= turns ? transition.to[column] ?? " "
+      : REEL_CHARACTERS[Math.floor(seeded(transition.seed * 31 + column * 17 + row, 14) * 16)];
+  return { current: symbol(step), next: symbol(step + 1), offset: travel - step,
+    direction: (transition.seed + column) % 2 === 0 ? 1 : -1 };
 }
 export function addWave(waves: Wave[], wave: Wave) {
   return [...waves.slice(-(MAX_WAVES - 1)), wave];
@@ -81,11 +109,11 @@ export function dampResponse(current: Response, target: Response, delta: number)
   return { x: current.x + (target.x - current.x) * mix, y: current.y + (target.y - current.y) * mix,
     strength: current.strength + (target.strength - current.strength) * mix };
 }
-/** Text rasterization is cached; the interaction loop only blits fixed atlas cells. */
-export function createGlyphAtlas(ink: string) {
+/** Full fragments and individual reel characters share one cached text atlas. */
+export function createGlyphAtlas(ink: string): GlyphAtlas | null {
   const atlas = document.createElement("canvas");
   atlas.width = GLYPH_TILE * ATLAS_COLUMNS;
-  atlas.height = GLYPH_HEIGHT * Math.ceil(TOKEN_COUNT / ATLAS_COLUMNS);
+  atlas.height = CHARACTER_ATLAS_Y + GLYPH_HEIGHT;
   const context = atlas.getContext("2d");
   if (!context) return null;
   context.fillStyle = ink;
@@ -95,5 +123,9 @@ export function createGlyphAtlas(ink: string) {
     context.fillText(hashFragment(index), index % ATLAS_COLUMNS * GLYPH_TILE + 2,
       Math.floor(index / ATLAS_COLUMNS) * GLYPH_HEIGHT + GLYPH_HEIGHT / 2);
   }
-  return atlas;
+  for (let index = 0; index < REEL_CHARACTERS.length; index++) {
+    context.fillText(REEL_CHARACTERS[index], index * CHARACTER_TILE + 2,
+      CHARACTER_ATLAS_Y + GLYPH_HEIGHT / 2);
+  }
+  return { canvas: atlas, advance: context.measureText("0").width };
 }

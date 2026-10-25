@@ -196,10 +196,15 @@ content. These invented fragments are decoration, not wallet, transaction or
 chain data. A cached text atlas avoids per-frame text rasterization. Pointer
 movement smoothly displaces and brightens nearby fragments; clicks and taps
 launch damped, subtly elliptical fronts with stable angular harmonics. The field
-changes up to six fragments every 1.1–1.7 seconds at rest with one redraw, without
-an idle animation-frame loop. Interaction frames stop after settling.
+changes up to six fragments every 1.1–1.7 seconds. Each change deciphers through
+staggered character reels that turn upward and downward with a slight lateral
+arc, decelerating into the next fragment within 872ms. Growing and shrinking
+fragments roll blank character positions in and out. Fragment and character
+sprites share the cached atlas; frames stop between transitions and after
+interactions settle, without a continuous idle animation-frame loop.
 
-Rendering is bounded to 640 fragments, four waves, a 1280×256 atlas, three million
+Rendering is bounded to 640 fragments, six text transitions, four waves, a
+1280×288 atlas, three million
 canvas pixels and DPR 1.5. Hidden pages, disabled interactive Appearance and
 reduced motion cancel both mutation timers and animation frames. Visible disabled
 and reduced-motion states retain static ambience. Theme and resize changes

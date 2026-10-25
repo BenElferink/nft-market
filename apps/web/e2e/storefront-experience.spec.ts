@@ -641,6 +641,40 @@ test("ambient canvas is event driven and respects appearance, visibility and mot
   await page.reload();
   await expect(canvas).toHaveAttribute("data-motion", "static");
 });
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [320, 768, 1440]) {
+    test(`${theme} ${width}px: ambient text reels animate, settle and respect reduced motion`, async ({ page }) => {
+      await prepare(page, "guest", theme, width);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await open(page, "/");
+      const canvas = page.getByTestId("ambient-canvas");
+      await expect(canvas).toHaveAttribute("data-motion", "interactive");
+      const revision = Number(await canvas.getAttribute("data-revision"));
+      await expect.poll(async () => Number(await canvas.getAttribute("data-revision"))).toBeGreaterThan(revision);
+      await expect(canvas).toHaveAttribute("data-reels", /^[1-6]$/);
+      await expect(canvas).toHaveAttribute("data-active", "true");
+      const first = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+      await page.waitForTimeout(100);
+      const second = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+      expect(second).not.toBe(first);
+      await page.screenshot({ path: test.info().outputPath("ambient-reels.png") });
+      await expect(canvas).toHaveAttribute("data-reels", "0");
+      await expect(canvas).toHaveAttribute("data-active", "false");
+      await fits(page);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(canvas).toHaveAttribute("data-reels", "0");
+      await expect(canvas).toHaveAttribute("data-motion", "static");
+      const still = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+      const stoppedRevision = await canvas.getAttribute("data-revision");
+      await page.waitForTimeout(1800);
+      expect(await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL())).toBe(still);
+      await expect(canvas).toHaveAttribute("data-revision", stoppedRevision!);
+      expect(errors).toEqual([]);
+    });
+  }
+}
 test("mobile search autofocus and wallet keyboard menu retain focus and fit the screen", async ({
   page,
 }) => {
