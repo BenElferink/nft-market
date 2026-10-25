@@ -15,7 +15,8 @@
       "codex/p-nft-13-qualification-prep": false,
       "codex/nft-273-private-launch-reads": false,
       "codex/nft-279-phase-pacing": false,
-      "codex/nft-280-gke-replica-controls": false
+      "codex/nft-280-gke-replica-controls": false,
+      "codex/nft-281-ambient-reels": true
     }
   }
 }

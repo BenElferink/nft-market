@@ -641,6 +641,52 @@ test("ambient canvas is event driven and respects appearance, visibility and mot
   await page.reload();
   await expect(canvas).toHaveAttribute("data-motion", "static");
 });
+for (const theme of ["light", "dark"] as const) {
+  for (const width of [320, 768, 1440]) {
+    test(`${theme} ${width}px: ambient text reels animate, settle and respect reduced motion`, async ({ page }) => {
+      await prepare(page, "guest", theme, width);
+      await page.clock.install();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await open(page, "/");
+      const canvas = page.getByTestId("ambient-canvas");
+      await expect(canvas).toHaveAttribute("data-motion", "interactive");
+      await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 100);
+      let visiblyAnimated = false;
+      // Sample early reel frames without wall-clock races. A sparse batch can
+      // select fragments outside the clipped viewport, so allow another batch.
+      for (let batch = 0; batch < 4 && !visiblyAnimated; batch++) {
+        const revision = Number(await canvas.getAttribute("data-revision"));
+        for (let step = 0; step < 18 && Number(await canvas.getAttribute("data-revision")) === revision; step++) {
+          await page.clock.runFor(100);
+        }
+        expect(Number(await canvas.getAttribute("data-revision"))).toBeGreaterThan(revision);
+        await page.clock.runFor(32);
+        await expect(canvas).toHaveAttribute("data-reels", /^[1-6]$/);
+        await expect(canvas).toHaveAttribute("data-active", "true");
+        const first = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+        await page.clock.runFor(100);
+        visiblyAnimated = first !== await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+      }
+      expect(visiblyAnimated, "reel frames should visibly change the canvas").toBe(true);
+      await page.screenshot({ path: test.info().outputPath("ambient-reels.png") });
+      await page.clock.runFor(800);
+      await expect(canvas).toHaveAttribute("data-reels", "0");
+      await expect(canvas).toHaveAttribute("data-active", "false");
+      await fits(page);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await expect(canvas).toHaveAttribute("data-reels", "0");
+      await expect(canvas).toHaveAttribute("data-motion", "static");
+      const still = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
+      const stoppedRevision = await canvas.getAttribute("data-revision");
+      await page.clock.runFor(1800);
+      expect(await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL()) === still).toBe(true);
+      await expect(canvas).toHaveAttribute("data-revision", stoppedRevision!);
+      expect(errors).toEqual([]);
+    });
+  }
+}
 test("mobile search autofocus and wallet keyboard menu retain focus and fit the screen", async ({
   page,
 }) => {
