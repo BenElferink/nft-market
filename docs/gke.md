@@ -60,6 +60,48 @@ make deploy-infra ENV_FILE=deploy/gke/.env.local
 
 `deploy-infra` installs the pinned dependencies, applies backend Secrets, initializes PostgreSQL and distributes its public CA certificate. Application images and indexing do not start at this stage. Provisioning prints the exact API A record and certificate authorization CNAME; configure these at the authoritative DNS provider. TLS readiness requires propagated DNS and an active managed certificate.
 
+## API and pooler replica configuration
+
+`API_REPLICAS` and `POOLER_INSTANCES` each accept only `1` or `2`, defaulting to
+`2` independently. Make forwards them as `--api-replicas` and
+`--pooler-instances` to the direct Python CLI; invalid values fail before cloud
+commands or the registry lock. These configure the public API Deployment's
+`spec.replicas` and CNPG Pooler's `spec.instances`. They do not resize PostgreSQL,
+change indexer/console replicas, lower resource requests, or alter API routing,
+PodDisruptionBudget, images or credentials.
+
+For offline review with an existing local immutable release record:
+
+```bash
+make render VERSION=v0.1.0 API_REPLICAS=1 POOLER_INSTANCES=2
+# Equivalent direct CLI configuration:
+python3 deploy/gke/tools/operations.py render --version v0.1.0 --api-replicas 1 --pooler-instances 2
+```
+
+Rendering grants no execution authority and establishes no capacity or savings.
+The choices are invocation configuration, not Secret-file settings or fields in
+the immutable release record. Keep approved values in the operator's persistent
+Make environment or invocation configuration, and pass equivalent options to
+every direct CLI invocation that renders or reapplies these owners. Omitting
+an override restores the default `2`. In particular, API deploy/rollback and
+replay completion reapply the API count; infrastructure application reapplies
+the pooler count. `deploy-api` does not apply the Pooler, and `deploy-infra` does
+not apply the API Deployment. Neither is a shortcut for a replica-only change:
+those existing operations also perform their normal unrelated rollout work.
+
+A proposed reduction needs fresh matching cluster/resource UIDs and current
+readiness, traffic/SQL connection capacity, autoscaler ownership and all restart
+or reconciliation authorities. Review loss of redundancy and the unchanged
+API `minAvailable: 1` disruption budget, capture the previous counts, and verify
+that rollback can re-admit Pods. Billing suspension can block both the initial
+change and restoring replicas; a source option alone does not make rollback
+operationally available. Stage one separately reviewed owner change at a time
+with UID/resourceVersion preconditions and post-change health/capacity checks.
+A pooler change targets `postgres/Pooler/aggro-pooler`, not its generated
+Deployment, which CNPG can reconcile back. Preserve source writers, database,
+backups and the suspended registry cleaner. Replica preparation neither proves
+hosting cutover nor shortens its separate recovery/retirement gates.
+
 ## Operator resources and measured sizing
 
 Operator install and upgrade default to `deploy/gke/operator-resources/production.json`

@@ -16,7 +16,16 @@ def namespaces():
     return [obj('Namespace', n, metadata={'name':n,'labels':{'pod-security.kubernetes.io/enforce':'restricted'}}) for n in ['public','cardano','postgres']]
 
 
+def replica_counts(a):
+    counts={name:getattr(a,name,2) for name in ['api_replicas','pooler_instances']}
+    for name,value in counts.items():
+        if type(value) is not int or value not in (1,2):
+            raise ValueError(name.upper()+' must be an integer 1 or 2')
+    return counts
+
+
 def infrastructure(a):
+    counts=replica_counts(a)
     project=a.project
     resources=namespaces()
     resources += [obj('ServiceAccount','api','public',annotations={'iam.gke.io/gcp-service-account':f'aggro-media@{project}.iam.gserviceaccount.com'})]
@@ -38,7 +47,7 @@ def infrastructure(a):
         'serviceAccountTemplate':{'metadata':{'annotations':{'iam.gke.io/gcp-service-account':f'aggro-pg-backup@{project}.iam.gserviceaccount.com'}}},
         'plugins':[{'name':'barman-cloud.cloudnative-pg.io','isWALArchiver':True,'parameters':{'barmanObjectName':'aggro-backups'}}]})]
     resources += [obj('Pooler','aggro-pooler','postgres',api='postgresql.cnpg.io/v1',spec={
-        'cluster':{'name':'aggro-pg'},'instances':2,'type':'rw',
+        'cluster':{'name':'aggro-pg'},'instances':counts['pooler_instances'],'type':'rw',
         'pgbouncer':{'poolMode':'transaction','parameters':{'max_client_conn':'300','default_pool_size':'20','max_prepared_statements':'200','server_reset_query':'SET statement_timeout TO 20000','server_reset_query_always':'1'}},
         'template':{'spec':{'containers':[{'name':'pgbouncer','resources':{'requests':{'cpu':'250m','memory':'512Mi'},'limits':{'cpu':'250m','memory':'512Mi'}}}]}},
         'serviceTemplate':{'spec':{'type':'ClusterIP'}}})]
@@ -123,10 +132,11 @@ def holder_release(a):
 
 
 def applications(a, scope='all'):
+    counts=replica_counts(a)
     out=[]
     for command,ns in ([('api','public'),('chain-indexer','cardano'),('market-indexer','cardano')]+([('fee-authorizer','cardano')] if holder_release(a) else [])):
         if scope=='api' and command not in ['api','fee-authorizer'] or scope=='indexers' and command in ['api','fee-authorizer']: continue
-        out.append(obj('Deployment',command,ns,api='apps/v1',spec={'replicas':2 if command=='api' else 1,'selector':{'matchLabels':{'app':command}},'strategy':{'type':'RollingUpdate','rollingUpdate':{'maxUnavailable':0,'maxSurge':1}},'template':{'metadata':{'labels':{'app':command},'annotations':{'aggro.pro/config-revision':hashlib.sha256(json.dumps({k:getattr(a,k) for k in ['api_host','storefront_host','media_bucket','contract_release']},sort_keys=True).encode()).hexdigest()}},'spec':pod(a,command,ns)}}))
+        out.append(obj('Deployment',command,ns,api='apps/v1',spec={'replicas':counts['api_replicas'] if command=='api' else 1,'selector':{'matchLabels':{'app':command}},'strategy':{'type':'RollingUpdate','rollingUpdate':{'maxUnavailable':0,'maxSurge':1}},'template':{'metadata':{'labels':{'app':command},'annotations':{'aggro.pro/config-revision':hashlib.sha256(json.dumps({k:getattr(a,k) for k in ['api_host','storefront_host','media_bucket','contract_release']},sort_keys=True).encode()).hexdigest()}},'spec':pod(a,command,ns)}}))
     if scope!='indexers' and holder_release(a):
         out.append(obj('Service','fee-authorizer','cardano',spec={'type':'ClusterIP','selector':{'app':'fee-authorizer'},'ports':[{'port':8443,'targetPort':8443}]}))
     if scope!='indexers':

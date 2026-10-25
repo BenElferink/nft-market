@@ -37,6 +37,48 @@ class OperatorTests(unittest.TestCase):
         with patch.object(operations.sys, "argv", ["operations.py", command, "--version", "v0.1.0", *args]), contextlib.redirect_stdout(io.StringIO()):
             return operations.main()
 
+    def test_replica_cli_defaults_and_independent_choices_reach_existing_commands(self):
+        for command in ['render','deploy-api','deploy-infra','replay-finish']:
+            for options,expected in [([], (2,2)),(['--api-replicas','1'],(1,2)),
+                                     (['--pooler-instances','1'],(2,1)),
+                                     (['--api-replicas','1','--pooler-instances','1'],(1,1))]:
+                with self.subTest(command=command,options=options),patch.object(operations,'execute') as execute:
+                    self.invoke(command,*options)
+                a=execute.call_args.args[0]
+                self.assertEqual((a.api_replicas,a.pooler_instances),expected)
+
+    def test_invalid_replica_cli_values_stop_before_cloud_or_registry_lock(self):
+        for option in ['--api-replicas','--pooler-instances']:
+            for value in ['0','3','-1','1.0','true','',"1'; printf injected; #"]:
+                with self.subTest(option=option,value=value),patch.object(operations,'execute') as execute,patch.object(operations,'read_env') as read,contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as failure:
+                        self.invoke('deploy',option,value)
+                    self.assertEqual(failure.exception.code,2)
+                    execute.assert_not_called()
+                    read.assert_not_called()
+        self.registry_lock.assert_not_called()
+
+    def test_direct_execution_refuses_invalid_counts_before_cloud(self):
+        for command in ['deploy-infra','deploy-api','deploy','replay-finish']:
+            for name in ['api_replicas','pooler_instances']:
+                with self.subTest(command=command,name=name),patch.object(operations,'verify_context') as verify,patch.object(operations,'read_env') as read,patch.object(operations,'run') as run:
+                    a=arguments(command=command,**{name:0})
+                    with self.assertRaisesRegex(ValueError,name.upper()):
+                        operations.execute(a)
+                    verify.assert_not_called()
+                    read.assert_not_called()
+                    run.assert_not_called()
+
+    def test_offline_render_uses_replica_options_without_cloud_or_secrets(self):
+        for api,pooler in [(1,2),(2,1),(1,1),(2,2)]:
+            with self.subTest(api=api,pooler=pooler),patch.object(operations,'image_reference'),patch.object(operations,'run') as run,patch.object(operations,'read_env') as read,patch.object(operations.sys,'argv',['operations.py','render','--api-replicas',str(api),'--pooler-instances',str(pooler)]),contextlib.redirect_stdout(io.StringIO()) as output:
+                operations.main()
+                objects=json.loads(output.getvalue())['items']
+                self.assertEqual(next(v for v in objects if v['kind']=='Pooler')['spec']['instances'],pooler)
+                self.assertEqual(next(v for v in objects if v['kind']=='Deployment' and v['metadata']['name']=='api')['spec']['replicas'],api)
+                run.assert_not_called()
+                read.assert_not_called()
+
     def test_private_failure_withholds_stdout_stderr_and_arguments(self):
         secret = "password-very-secret-never-display"
         with patch.object(operations.subprocess, "run", return_value=result(secret, 1, secret)) as process, contextlib.redirect_stderr(io.StringIO()) as error_output:
