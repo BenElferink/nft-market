@@ -43,11 +43,11 @@ not rebuild or verify the currently serving production deployment.
 ## Git deployment gate
 
 `apps/web/vercel.json` disables automatic deployments from `main`. Merging a PR
-therefore does not authorize or publish a production storefront. The explicitly
-approved venue PR branch is enabled for its preview check; its embedded release
-manifests remain null, so trading stays unavailable. Preview verification does
-not initialize a release or activate the backend. Keep deployment protection in
-place. An operator must explicitly review the production deployment gate and
+therefore does not authorize or publish a production storefront. Enable previews
+only for explicitly approved PR branches, using a branch-specific
+`git.deploymentEnabled` rule. Preview verification does not initialize a release
+or activate the backend. Keep deployment protection in place. An operator must
+explicitly review the production deployment gate and
 release order before changing the `main` rule or deploying/promoting production.
 
 For the separately gated managed target, see [Cloud Run definitions and offline preflight](cloud-run.md).
