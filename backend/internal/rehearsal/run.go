@@ -135,6 +135,9 @@ func Prepare(ctx context.Context, source, target, objectsDir string, binding []b
 	if e = seedArchive(ctx, db, objects); e != nil {
 		return r, e
 	}
+	if e = seedSQLObserver(ctx, p); e != nil {
+		return r, e
+	}
 	if e = checkSchema(ctx, p); e != nil {
 		return r, e
 	}
@@ -149,7 +152,7 @@ func Prepare(ctx context.Context, source, target, objectsDir string, binding []b
 	}
 	sum := sha256.Sum256(binding)
 	r.DiagnosticBindingSHA256 = hex.EncodeToString(sum[:])
-	r.Checks = []string{"fresh separate PG16 servers and explicit NOSUPERUSER/NOCREATEROLE/NOCREATEDB roles", "immutable through029 fixture followed by production additive Migrate and concurrent-index phases", "legacy economic/pending/signed/claim/NULL semantics unchanged by upgrade", "actual restricted-role positive and negative SQL probes", "local NOLOGIN diagnostic-owner binding; no runtime statistics-role membership", "scoped-role caps 76 plus local internal reserve10 <=70% of actual max_connections; actual>=reviewed local minimum125"}
+	r.Checks = []string{"fresh separate PG16 servers and explicit NOSUPERUSER/NOCREATEROLE/NOCREATEDB roles", "immutable through029 fixture followed by production additive Migrate and concurrent-index phases", "legacy economic/pending/signed/claim/NULL semantics unchanged by upgrade", "actual restricted-role positive and negative SQL probes including migration040 observer metadata", "dormant SQL observer owner/fence/lease and five distinct task deadlines included in table digests", "local NOLOGIN diagnostic-owner binding; no runtime statistics-role membership", "scoped-role caps 76 plus local internal reserve10 <=70% of actual max_connections; actual>=reviewed local minimum125"}
 	return r, nil
 }
 func Verify(ctx context.Context, source, target, objectsDir string, binding []byte, expected Report) (Report, error) {
@@ -365,11 +368,11 @@ func checkSchema(ctx context.Context, p *pgxpool.Pool) error {
 }
 func roleChecks(ctx context.Context, raw string) error {
 	probes := map[string]struct{ allow, deny []string }{
-		"aggro_api":               {[]string{`SELECT id FROM listings LIMIT 1`}, []string{`SELECT wallet_cbor FROM fee_authorizations`, `UPDATE loyalty_credits SET actor=actor`, `UPDATE schema_migrations SET checksum=checksum`, `SELECT hot_payload FROM evidence_archive_records`}},
-		"aggro_authorizer":        {[]string{`SELECT signed_cbor FROM fee_authorizations LIMIT 1`, `SELECT id FROM loyalty_quotes LIMIT 1`}, []string{`UPDATE listings SET seller=seller`, `SELECT hot_payload FROM evidence_archive_records`}},
-		"aggro_indexer":           {[]string{`SELECT hash FROM evidence_archive_records LIMIT 1`, `SELECT suspend_loyalty_program('preview')`}, []string{`SELECT wallet_cbor FROM fee_authorizations`, `UPDATE schema_migrations SET checksum=checksum`}},
-		"aggro_console_web":       {[]string{`SELECT * FROM console_observe.pipeline_stage_summary LIMIT 1`}, []string{`SELECT * FROM fee_authorizations`, `SELECT * FROM evidence_archive_records`, `SELECT console_observe.database_activity()`}},
-		"aggro_console_collector": {[]string{`SELECT console_observe.database_activity()`, `SELECT console_observe.database_diagnostics()`}, []string{`SELECT * FROM fee_authorizations`, `SELECT * FROM evidence_archive_records`}},
+		"aggro_api":               {[]string{`SELECT id FROM listings LIMIT 1`}, []string{`SELECT wallet_cbor FROM fee_authorizations`, `UPDATE loyalty_credits SET actor=actor`, `UPDATE schema_migrations SET checksum=checksum`, `SELECT hot_payload FROM evidence_archive_records`, `SELECT * FROM console_observe.sql_observer`}},
+		"aggro_authorizer":        {[]string{`SELECT signed_cbor FROM fee_authorizations LIMIT 1`, `SELECT id FROM loyalty_quotes LIMIT 1`}, []string{`UPDATE listings SET seller=seller`, `SELECT hot_payload FROM evidence_archive_records`, `SELECT * FROM console_observe.sql_observer`}},
+		"aggro_indexer":           {[]string{`SELECT hash FROM evidence_archive_records LIMIT 1`, `SELECT suspend_loyalty_program('preview')`}, []string{`SELECT wallet_cbor FROM fee_authorizations`, `UPDATE schema_migrations SET checksum=checksum`, `SELECT * FROM console_observe.sql_observer`}},
+		"aggro_console_web":       {[]string{`SELECT * FROM console_observe.pipeline_stage_summary LIMIT 1`}, []string{`SELECT * FROM fee_authorizations`, `SELECT * FROM evidence_archive_records`, `SELECT console_observe.database_activity()`, `SELECT * FROM console_observe.sql_observer`, `UPDATE console_observe.sql_observer SET fence=fence WHERE false`}},
+		"aggro_console_collector": {[]string{`SELECT console_observe.database_activity()`, `SELECT console_observe.database_diagnostics()`, `SELECT * FROM console_observe.sql_observer`, `UPDATE console_observe.sql_observer SET fence=fence WHERE false`, `INSERT INTO console_observe.sql_observer SELECT * FROM console_observe.sql_observer WHERE false`}, []string{`SELECT * FROM fee_authorizations`, `SELECT * FROM evidence_archive_records`, `DELETE FROM console_observe.sql_observer WHERE false`}},
 	}
 	for role, probe := range probes {
 		p, e := connect(ctx, raw, role, Database)
