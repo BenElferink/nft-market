@@ -347,6 +347,76 @@ wallet ownership, signing or trading authority. No provider traffic is generated
 by this route allowlist. Controller publication, live cutover, retirement and
 registry reactivation remain separately gated.
 
+## Dedicated local runner image
+
+`deploy/local/private-launch-reads/Dockerfile` packages the reviewed Python driver
+with a fixed local capability check. Its default command is `--help`; the image
+has no token producer, cloud authentication helper or Job generator. The earlier
+curl-only probe image is not a Python runtime substitute.
+
+The opt-in local smoke uses only the explicit Docker Unix socket and the existing
+pinned Python base already present in that daemon's cache. It neither reads Docker
+credentials/configuration nor invokes registry, cloud or provider APIs. Before
+building, fixed local metadata reads check the daemon's supported API range and
+the exact repository digest independently of a mutable tag. The helper sends an
+allowlisted three-file tar, resolves `FROM` to that verified cached local image
+ID, requests the legacy local builder with pulls disabled and network mode `none`,
+and has no `RUN`, package installation or automatic builder/pull fallback. A cache
+miss or unavailable builder fails with preserved evidence.
+
+```sh
+# Without --run this only prints help and does not contact Docker.
+python3 -B deploy/local/private-launch-reads/smoke.py
+
+# Requires a new evidence directory and the locally cached pinned base.
+python3 -B deploy/local/private-launch-reads/smoke.py --run \
+  --out /private/tmp/new-private-read-runtime-smoke \
+  --socket "$HOME/.docker/run/docker.sock"
+```
+
+One credential-free capability container uses UID/GID65532, a read-only root,
+network `none`, no added capabilities, no-new-privileges, a 16MiB temporary tmpfs,
+250m CPU, 256MiB memory and 32 PIDs. Before starting it, the helper checks exact
+image/container labels, identities and resource readback. Inside it, the check
+imports the exact driver, verifies TLS roots/hostname/certificate checks and the
+key-log guard, exercises a plain noncredential read-only file descriptor, checks
+cgroup limits and runs the driver's nonexecuting help. It makes no HTTP request
+and never reads a token. The work deadline is 75 seconds, followed by a separate
+15-second exact-container cleanup window. Each Docker exchange has one total
+deadline covering connect, write, response status/headers and body; a watchdog
+shuts down its retained Unix socket at expiry. HTTP response ownership cannot
+remove that transport from deadline control. Watchdogs are canceled and joined
+before each exchange returns, including on failure; an unverified watchdog stop
+refuses success after transport cleanup.
+
+The new mode0700 evidence directory retains exclusive mode0600 source hashes,
+build intent/log, local image ID/configuration, capability output and cleanup
+result. An acknowledged creation is reconciled by its exact container ID;
+image, labels and intended name must still match before deletion. An uncertain
+creation is initially looked up by exact intended name. A name404 after an
+unacknowledged create is only a point-in-time observation: creation can still
+finish later, so `absenceVerified` stays false and `reconciliationRequired` true.
+The intent's exact name, image and labels remain available for external
+reconciliation. A verified owned200 confirms completion and permits deletion of
+that exact ID with a subsequent exact-ID404 readback. A confirmed creation's
+exact-ID404 can also establish absence. A renamed/mismatched identity refuses
+deletion and preserves uncertainty.
+Interrupted/failed evidence is retained. No automatic retry, unrelated deletion
+or image prune occurs, and no reconciliation watcher is started. The resulting
+local image is retained as the prepared artifact; an uncertain build leaves its
+disposition unknown and its exact tag in the attempt receipt.
+
+A local image ID is not a published manifest, and these local resource limits
+prove no target capacity or admission. Publication, immutable platform binding,
+private route/IAM, native admission, token lifecycle, selectors, funding and exact
+execution approval remain external prerequisites. Every local receipt keeps
+`qualificationPassed: false` and `publishedManifest: null`; no old stage allowance
+is reused. Focused packaging/failure tests need no daemon:
+
+```sh
+python3 -B -m unittest discover -s deploy/local/private-launch-reads -p 'test_*.py' -v
+```
+
 ## Focused local verification
 
 ```sh
