@@ -20,7 +20,7 @@ are strings, and cost-component values are integer USD millionths or `null`.
 No credential, environment payload, arbitrary command, provider URL or prose
 field is accepted. The program has no network, subprocess, approval, execution
 or clock-override mode; it opens only the explicit input, its own source for a
-fingerprint, and the new output.
+fingerprint, the fixed repository cache policy and private-read driver source, and the new output.
 
 ## Compact input contract
 
@@ -39,7 +39,7 @@ test data, not receipts to submit. Replace them with exact safe metadata or
 | `workerObserved` | `observedAt`, `evidenceSha256`, `uid`, `readyRevision`, initially all `null`. A nonnull UID/revision must be a complete matching pair. |
 | `proposal` | Nullable `apiMaxInstances` (1–8) and `apiConcurrency` (1–20). These are proposed limits, separate from the observed cold service. |
 | `dataPlan` | `method: full-logical-restore-then-migrate`, `receivingDatabase: aggro`, `coldTargetDisposition`, `physical` (below). |
-| `workload` | Nullable `totalSeconds`, `trafficSeconds`, `maxRequests`, `maxConcurrency`, `distinctKeys`, `coldStartSamples`, `idleObservationSeconds`, `interruptions`, `requestsPerSecond`, `selectorEvidenceSha256`. |
+| `workload` | Nullable `totalSeconds`, `trafficSeconds`, `maxRequests`, `maxConcurrency`, `distinctKeys`, `coldStartSamples`, `idleObservationSeconds`, `interruptions`, `requestsPerSecond`, `selectorEvidenceSha256`; optional `characterization` selection below. |
 | `provider` | `mode: unchanged-reviewed-source`, nullable `maximumExtraRequests`, `maximumExtraSessions`, `identityEvidenceSha256`, `meterEvidenceSha256`. |
 | `funding` | Nullable `maximumExperimentUsd`, `costEvidenceAt`, `expiresAt`, `cleanupOwner`; complete `experimentComponentsUsdMicros` and `monthlyGrossComponentsUsdMicros` maps with nullable values. |
 | `evidence` | Every gate below mapped to SHA-256 or `null`. |
@@ -155,6 +155,58 @@ cache operation and conditional latency without establishing sustained hit-rate
 acceptance. Preserve measured low-rate fractions and leave separate proof open;
 do not lengthen freshness or raise traffic to manufacture a pass.
 
+### Selected low-rate characterization
+
+The optional `workload.characterization` selects the reviewed low-rate experiment.
+Missing or `null` legacy selection remains unknown and adds a pre-execution gap.
+The schemaVersion stays1; other input keys remain exact. This selection is a
+workload definition, with no native IDs, approval, real selector paths or expected
+rows invented to make an execution packet pass.
+
+The object has exactly `purpose: sustained-low-rate-characterization`,
+`cachePolicySha256` (actual reviewed source hash or `null` while preparing),
+`marketTtlSeconds:5`, `perRequestSeconds:15` and `phases`. The planner checks the
+hash/TTL against the repository's `/listings/page` cache policy. This proves only
+source-file identity; equivalence to a deployed image remains unverified.
+Each phase has exactly `kind`, `requests`, `maxSeconds`, `distinctKeys` and
+`keyGroup`:
+
+| kind | requests | maxSeconds | distinctKeys | keyGroup |
+| --- | ---: | ---: | ---: | --- |
+| warmup | 1 | 15 | 1 | shared-feed |
+| popular | 700 | 715 | 1 | shared-feed |
+| unique | 32 | 47 | 32 | unique-feeds |
+| private-authorization | 25 | 40 | 1 | shared-feed |
+| private-cookie | 25 | 40 | 1 | shared-feed |
+| wallet | 25 | 40 | 1 | wallet |
+
+These ordered allocations are exact:808HTTP attempts,897seconds of phase caps,
+1RPS and concurrency1. Four phases reuse one actual feed semantic key; unique
+uses32 disjoint keys once each and wallet uses one distinct key:34total.
+Five separately collected native cold samples reserve813total attempts, within
+the existing1000-request ceiling. Unknown parent limits stay unknown; known
+insufficient request, time or semantic-key budgets are refused. Global pacing
+is inherited between phases, so later phases reserve their first interval plus
+the15second request timeout. A phase cap is not measured elapsed time.
+
+`workloadReview` reports this arithmetic, the exact source policy, and a700-attempt
+popular measurement denominator. It records that665hits would be needed for the
+unchanged95% target and that first-to-last popular dispatch spans at least699s.
+Actual hits, elapsed times and cached-only p95 remain null before execution.
+All popular attempts remain in its denominator; warmup, unique, private and wallet
+traffic are excluded. Coalesced and rejected requests are separate outcomes,
+never quietly reclassified as hits. The popular all-attempt p95 may mix hits and
+misses; aggregate counters alone cannot recover a cached-only percentile.
+
+The private-read packet must copy the selected object exactly and bind its phase
+counts, caps and semantic keys to it. The assessment can establish complete
+reviewed **characterization**, including an honest80–83% or other measured hit
+fraction. It leaves `sustainedPopularAcceptanceEstablished:false` and the existing
+HTTP acceptance flag false for this selection, including a synthetic100% result.
+A short warm sample, a complete characterization or an offline TTL model cannot
+close the unchanged sustained95% acceptance gate. NFT275 owns this definition;
+NFT197 retains actual representative data, runtime and acceptance proof.
+
 Read-only target SLOs preserve cached p95≤300ms, uncached p95≤1000ms, popular-only
 hits≥95% and zero response-identity/invariant errors. Cold samples stay a separate
 distribution. Transaction preparation/submission performance remains explicitly
@@ -181,6 +233,28 @@ ceiling; unknown components cannot make that proposal fit. Known monthly compone
 450USD add an acceptance blocker under the existing growth-refusal policy.
 Neither amount is a billing cap or authorization. Cold-stage funding and the
 retained SQL base estimate do not fund this experiment or establish its total.
+
+### Cost inputs and execution resource requirements
+
+`costInputWorksheet` maps every cost component to its required quantity, liability
+horizon and the billing/qualification owner role. Supplied amounts retain
+`supplied-unverified` status; missing quantities/evidence stay unknown. A public
+unit price alone cannot determine dump/staging transfer, backup retention,
+provider sessions, logs, registry storage or existing-stack overlap. Collector
+compute is part of the worker; `collectorRegistry` additionally covers runner/copy
+Job vCPU/GiB-time through native cleanup and retained registry inputs. Experiment
+liabilities and gross H730 costs stay separate. A qualification experiment does
+not start the seven stable days after a separately approved cutover. The known
+subtotal never becomes a complete forecast, selected ceiling or approval.
+
+`executionRequirements` fingerprints the actual private-read driver and names a
+future reviewed Python3.9+ image with ssl/fcntl, trusted TLS roots, private TLS/SNI
+and the approved IAM identity. Image digest, resource limits and their evidence
+remain null until selected/reviewed; the earlier curl-only probe image does not
+satisfy these requirements. Require zero automatic retries, absolute stop and
+cleanup deadlines, exact owned UIDs and no credential values in receipts. This
+is no Job manifest, image publication or execution packet. The consumed retained
+stage Job/clone allowance cannot fund or authorize it.
 
 An optional proposed expiry is future and at most31days away, with room for
 the proposed total duration. The output's24h review expiry is preparation

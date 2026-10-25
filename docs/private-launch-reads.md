@@ -95,17 +95,20 @@ survival is not experimentally established. The operator's Job/process deadline
 and cleanup remain necessary for host/process loss or local runtime failure.
 
 The output includes per-phase start/end receipts and `result.json`. Exit0 means
-valid offline input, or internally consistent supplied reviewed counter evidence;
-it is never profile qualification. Execute returns2 after complete traffic
-because cache/native qualification remains unresolved. Exit2 also represents
-unknown/failed counter assessment; exit1 means refused input or incomplete
-execution. Parse/validation/transport diagnostics contain no raw input values.
+valid offline input; it is never profile qualification. Execute returns2 after
+complete traffic because cache/native qualification remains unresolved. Counter
+assessment also returns2: it can establish complete characterization, but neither
+the selected low-rate workload nor legacy undescribed traffic establishes
+sustained acceptance. Inspect `characterizationComplete` separately from the
+acceptance gaps. Exit1 means refused input or incomplete execution.
+Parse/validation/transport diagnostics contain no raw input values.
 
 ## Exact version1 packet
 
-Top-level fields are exactly `schemaVersion` (integer1), `runId` (canonical UUID),
+Required top-level fields are exactly `schemaVersion` (integer1), `runId` (canonical UUID),
 `driverSHA256`, `proposalSHA256`, `releaseRevision` (Git40), `api`, `sql`, `route`,
-`approvals`, `window`, `limits`, `selectors`, `phases`.
+`approvals`, `window`, `limits`, `selectors`, `phases`. The only optional field is
+`characterization`, described below. Unknown fields remain refused.
 
 | Object | Exact fields |
 | --- | --- |
@@ -188,6 +191,67 @@ scheduled attempts may record status0 if dispatch never reached HTTP. Status,
 errors including401/403/429, bytes and latency are retained only as safe aggregate
 counts. Latencies cover all attempted outcomes, not only successful requests.
 
+### Selected low-rate characterization
+
+An optional `characterization` object must equal the parent proposal's selected
+`input.workload.characterization` under canonical JSON byte comparison. It has
+exactly `purpose: sustained-low-rate-characterization`, `cachePolicySha256`,
+`marketTtlSeconds: 5`, `perRequestSeconds: 15`, and `phases`. The policy hash must
+be a nonnull lowercase SHA256 for a runner packet; a planner's unknown policy is
+not executable evidence. A supplied hash is still independently unverified.
+Both packet and parent must select 1 RPS and workload concurrency 1, and packet
+request deadlines remain 15 seconds. Every selected phase has exactly
+`{kind, requests, maxSeconds, distinctKeys, keyGroup}`:
+
+| Kind | Requests | Maximum seconds | Distinct keys | Key group |
+| --- | ---: | ---: | ---: | --- |
+| `warmup` | 1 | 15 | 1 | `shared-feed` |
+| `popular` | 700 | 715 | 1 | `shared-feed` |
+| `unique` | 32 | 47 | 32 | `unique-feeds` |
+| `private-authorization` | 25 | 40 | 1 | `shared-feed` |
+| `private-cookie` | 25 | 40 | 1 | `shared-feed` |
+| `wallet` | 25 | 40 | 1 | `wallet` |
+
+The execution packet's six phases must match these request/time bounds exactly.
+Warmup, popular and both private phases reuse the same selector; 32 meaningful
+unique feed keys and one wallet key are disjoint from it. Exactly 34 selectors
+represent 34 semantic keys; duplicate aliases cannot change key skew. The total
+is 808 requests with 897 seconds of phase budgets, within the parent's 900-second
+traffic and 1,000-request ceilings. Five separately collected cold samples would
+bring requests to 813; this driver does not collect native cold-start samples.
+All existing parent budgets, lifetime, funding and approval checks still apply.
+
+Selected traffic summaries must also admit the recorded attempted counts under
+the pacing limit. Each phase requires elapsed time of at least
+`max(0, attempted - 1) / rate`. The whole result and the first-phase-start to
+last-phase-end interval must each satisfy that same lower bound for total
+attempts. At 1 RPS, 700 popular attempts require at least 699 seconds and 808
+total attempts require at least 807 seconds. Cleanup time cannot hide missing
+cross-phase dispatch intervals. Comparisons use integer microseconds and the
+exact decimal rate; a popular duration of 699 seconds fits, while 698.999999
+seconds is contradictory. Zero/one attempts require no pacing interval;
+interrupted phases use actual attempts rather than the full planned sample.
+Impossible selected timing is refused as inconsistent evidence, without
+changing or retrying the preserved original attempt. Legacy summaries retain
+their older format checks and unknown-workload status.
+
+Recorded phase-budget, aggregate traffic-budget or absolute cleanup-boundary
+overruns remain visible as characterization gaps. Raw interrupted/overrun
+receipts are retained for reconciliation; they cannot establish a bounded
+characterization. The result's final completion timestamp may include cleanup
+after the last phase, so that cleanup tail is not counted as traffic duration.
+The aggregate upper bound starts at `result.startedAt` and ends at the last
+phase's end: an initial setup/receipt delay consumes this same traffic budget.
+These summary checks can reject contradictions; they do not independently prove
+individual dispatch times, native provenance or target execution.
+
+Absent/null characterization on both sides remains compatible legacy input,
+with an explicit unknown-workload assessment gap. Selecting it on only one side
+or changing its allocation, policy binding, rate or key reuse is refused. Frozen
+older packets/results keep their original source and raw hashes; the revised
+driver requires a newly reviewed matching driver/parent/packet identity. Do not
+rewrite an existing attempt or relabel older evidence as the selected workload.
+
 Each phase's deadline includes its in-flight drain. Before execution, the first
 phase reserves at least `(requests - 1) / rate + perRequestSeconds`; every later
 phase reserves at least `requests / rate + perRequestSeconds`. The extra interval
@@ -238,21 +302,43 @@ reviewed provenance SHA256s. All counters are nonnegative integers; before/after
 bracket the phase, match the exact revision/process, never decrease, and cannot
 reuse or overlap a preceding accepted sample window. All deltas must account for
 exactly the phase's attempted requests. Private phases must be entirely bypasses.
+Fully valid200 traffic cannot include a rejected-cache delta: that backend path
+returns429, so contradictory attribution remains unknown/incomplete.
 Missing, inconsistent or unreviewed coverage keeps attribution null and fails
 HTTP criteria. Coalesced reads are not cache hits.
 
-Only popular hits divided by popular attempts produce a hit fraction. Aggregate
-counters cannot identify individual cached request timings in a mixed phase:
-cached-only p95 is established only for an all-hit phase, uncached-only p95 only
-for an all-miss/bypass phase. Otherwise those latency fields stay null. An
-internally consistent supplied counter assessment is explicitly not verified
+Each assessed phase retains `attempted`, `valid` and
+`allAttemptP95Microseconds` from the bounded traffic result. With complete reviewed
+attribution it additionally emits `reviewedCounterDeltas`; the popular phase has
+`popularHitNumerator`, `popularAttemptedDenominator`, `popularValidRequests` and
+`cacheHitMillionths`. Only reviewed popular hits divided by popular attempts
+produce that fraction. For the selected plan the denominator is 700, and the
+unchanged 95% target would require 665 hits. Warmup and the other phases cannot
+inflate it. Unknown attribution leaves counter totals, numerator, denominator
+and cache-specific latency fields null rather than assuming zero or a hit.
+
+Aggregate counters cannot identify individual cached request timings in a mixed
+phase: cached-only p95 is established only for an all-hit phase, uncached-only
+p95 only for an all-miss/bypass phase. Otherwise those latency fields stay null;
+the all-attempt p95 remains separately labeled. The selected unique distribution
+has 32 samples; each private/wallet distribution has 25, and they are not pooled.
+An internally consistent supplied counter assessment is explicitly not verified
 native provenance and never profile qualification.
 
 The retained five-second TTL and a sustained single-hot-key1RPS/15minute plan
 can yield roughly80–83% hits, not95% (NFT-275). A tiny fully warm within-TTL
 characterization can hit100%, but cannot qualify representative sustained
-browsing. No TTL, load or threshold change is included here. HTTP/counter criteria
-for one supplied phase never prove that the selected workload represents users.
+browsing. `characterizationComplete` requires the selected exact workload,
+complete validated traffic and all reviewed phase counters;
+`characterizationGaps` reports missing characterization evidence. An observed
+80–83% popular hit fraction can be a complete characterization while its separate
+acceptance gaps remain open. Even 100% does not establish representativeness or
+the distinct sustained acceptance: both `sustainedPopularAcceptanceEstablished`
+and `httpCriteriaEstablishedBySuppliedReviewedEvidence` remain false for this
+selection and for legacy traffic. Legacy traffic additionally has an unknown
+workload-definition gap. No TTL, load, funding or acceptance-threshold change is
+included here; cached p95≤300ms, uncached p95≤1000ms and popular hits≥95% remain
+separate target acceptance requirements.
 
 Native cold starts/scale-zero, SQL delay/headroom, continuous worker/provider
 freshness, cost, interruption/reconnection and recovery remain independent

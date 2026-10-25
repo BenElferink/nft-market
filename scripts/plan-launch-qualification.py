@@ -36,7 +36,7 @@ GATES = {
     'interruptionApproval': ('pre-execution', 'NFT-197', 'Explicit exact-resource interruption/revision-overlap scope and stop/reconcile policy; no production recovery or signing actions.'),
     'cleanupAndPruning': ('pre-execution', 'NFT-197', 'Exact owned-resource UID cleanup plan and preserved credential/receipt lifecycle; keep registry pruning suspended and preserve shared resources.'),
     'representativeData': ('acceptance', 'NFT-197', 'Source distribution/footprint and exact restored data, original bytes, NULL/known-empty, economic/signed-intent/claim invariants; filler size and two markers are insufficient.'),
-    'postMigrationCatalog': ('acceptance', 'NFT-197', 'Actual restored023-to039 schema/index/owner/ACL fingerprints, not a DDL-file hash relabelled as a catalog observation.'),
+    'postMigrationCatalog': ('acceptance', 'NFT-197', 'Actual source-to-approved-target schema/index/owner/ACL fingerprints, including040 when selected, not a DDL-file hash relabelled as a catalog observation.'),
     'physicalHeadroom': ('acceptance', 'NFT-192', 'At least30% actual physical free headroom after representative migration plus incremental WAL/index/restore scratch and system usage; no assumed resize.'),
     'apiLoad': ('acceptance', 'NFT-197', 'Exact bounded private-target workload, validated response identities and prices, popular-only cache denominator, p95/errors and SQL-attributed delay.'),
     'workerFreshness': ('acceptance', 'NFT-197', 'Actual one-worker UID/revision, same-provider/canonical identity, real queue/chain freshness and reconnect behavior; eight synthetic jobs do not prove ingestion.'),
@@ -46,6 +46,37 @@ GATES = {
     'recovery': ('acceptance', 'NFT-192', 'Actual native seven-day recoverability and application/evidence RPO<=300s/RTO<=14400s; reuse valid existing proof without another clone or forced backup.'),
 }
 SHA = re.compile(r'[0-9a-f]{64}')
+
+CHARACTERIZATION_PHASES = (
+    ('warmup', 1, 15, 1, 'shared-feed'),
+    ('popular', 700, 715, 1, 'shared-feed'),
+    ('unique', 32, 47, 32, 'unique-feeds'),
+    ('private-authorization', 25, 40, 1, 'shared-feed'),
+    ('private-cookie', 25, 40, 1, 'shared-feed'),
+    ('wallet', 25, 40, 1, 'wallet'),
+)
+# Quantities and their liability horizons are required independently of prices.
+COST_INPUTS = {
+    'sqlCompute': ('SQL tier-hours; distinguish already retained baseline', 'experiment and retained monthly baseline'),
+    'sqlStorage': ('provisioned SSD GiB-hours and actual capacity', 'retained storage after experiment'),
+    'backupRetained': ('retained backup GiB-hours and retention', 'all retained backup liabilities'),
+    'walPitr': ('edition-specific native PITR policy and any separately billed WAL', 'native recovery retention'),
+    'archiveStorage': ('live object bytes by storage class and location', 'selected retention and minimum storage duration'),
+    'archiveVersions': ('noncurrent versions and soft-delete byte-days', 'retention after object deletion'),
+    'archiveOperations': ('class A/B operation counts and retrieval', 'experiment and retained monthly activity'),
+    'worker': ('vCPU/GiB seconds including revision overlap and drain', 'experiment and H730 continuous worker'),
+    'api': ('billable vCPU/GiB seconds and requests across revisions', 'experiment and measured monthly duty cycle'),
+    'console': ('selected console runtime, duty cycle and resources', 'experiment and monthly runtime'),
+    'authorizer': ('selected disarmed or separately approved runtime scope', 'experiment and monthly runtime'),
+    'gateway': ('selected network/gateway path and billable quantities', 'experiment and monthly network'),
+    'egress': ('dump, staging, responses and provider transfer by route', 'transfer and post-run staging retention'),
+    'provider': ('aggregate existing plus experiment sessions/requests and eligibility', 'experiment and provider billing period'),
+    'controllerScheduler': ('explicit selected zero or independently approved schedule', 'experiment and monthly scope'),
+    'collectorRegistry': ('runner/copy Job vCPU/GiB-time through native cleanup plus image/layer storage/operations; collector compute is included in worker', 'preserved images after experiment'),
+    'observability': ('log bytes, metrics, exports and retention', 'experiment and retained telemetry'),
+    'dnsSecrets': ('versions, access operations and selected DNS records', 'credential/record retention and cleanup'),
+    'stackOverlap': ('source and target attributable resource-hours', 'experiment overlap; seven-day source rollback only after separately approved cutover and seven stable days afterward'),
+}
 
 
 class PlanError(ValueError):
@@ -108,6 +139,79 @@ def read(path):
         return value, hashlib.sha256(raw).hexdigest()
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
         raise PlanError('unable to read bounded JSON input') from None
+
+
+
+def review_characterization(workload, gap):
+    """Select the existing low-rate workload without creating an execution packet."""
+    selection = workload.get('characterization')
+    summary = {
+        'purpose': None, 'definitionStatus': 'unselected',
+        'sustainedPopularAcceptanceEstablished': False,
+        'httpAttempts': None, 'maximumPhaseSeconds': None,
+        'distinctSemanticKeys': None, 'requestsIncludingSeparateColdSamples': None,
+        'popularMeasurement': None,
+    }
+    gap('workload.sustainedPopularAcceptance', 'acceptance',
+        'Sustained popular95% acceptance remains unestablished; low-rate characterization and a tiny warm sample cannot supply it.')
+    if selection is None:
+        gap('workload.characterization', 'pre-execution',
+            'Select a reviewed workload definition; legacy or null selection is unknown, not sustained acceptance.')
+        return summary
+    keys(selection, ('purpose', 'cachePolicySha256', 'marketTtlSeconds', 'perRequestSeconds', 'phases'), 'workload.characterization')
+    need(selection['purpose'] == 'sustained-low-rate-characterization', 'unsupported workload purpose')
+    integer(selection['marketTtlSeconds'], 5, 5, 'characterization market TTL')
+    integer(selection['perRequestSeconds'], 15, 15, 'characterization request timeout')
+    phases = selection['phases']
+    need(type(phases) is list and len(phases) == len(CHARACTERIZATION_PHASES), 'characterization phase count differs')
+    for phase, expected in zip(phases, CHARACTERIZATION_PHASES):
+        keys(phase, ('kind', 'requests', 'maxSeconds', 'distinctKeys', 'keyGroup'), 'characterization phase')
+        for field in ('requests', 'maxSeconds', 'distinctKeys'):
+            integer(phase[field], 1, 1_000_000, 'characterization phase bound')
+        need(tuple(phase[field] for field in ('kind', 'requests', 'maxSeconds', 'distinctKeys', 'keyGroup')) == expected,
+             'characterization allocation differs from the reviewed low-rate definition')
+    # This is the repository's source policy, never a claim about a deployed image.
+    policy_path = Path(__file__).resolve().parents[1] / 'backend/internal/api/cache-policy.json'
+    policy_raw = policy_path.read_bytes()
+    policy = json.loads(policy_raw, object_pairs_hook=pairs)
+    routes = [row for row in policy['routes'] if row['method'] == 'GET' and row['path'] == '/listings/page']
+    need(len(routes) == 1 and type(routes[0]['ttlSeconds']) is int and routes[0]['ttlSeconds'] == 5,
+         'reviewed source market TTL differs; update the workload through review')
+    source_policy_sha = hashlib.sha256(policy_raw).hexdigest()
+    if selection['cachePolicySha256'] is None:
+        gap('workload.characterization.cachePolicySha256', 'pre-execution', 'Bind the exact reviewed source cache policy; deployed equivalence remains separately unverified.')
+    else:
+        digest(selection['cachePolicySha256'], 'characterization cache policy')
+        need(selection['cachePolicySha256'] == source_policy_sha, 'characterization source cache policy hash differs')
+    if workload['requestsPerSecond'] is not None:
+        need(amount(workload['requestsPerSecond']) == Decimal(1), 'low-rate characterization requires1RPS')
+    need(workload['maxConcurrency'] is None or workload['maxConcurrency'] == 1, 'low-rate characterization requires concurrency1')
+    attempts, seconds, semantic_keys = 808, 897, 34
+    need(workload['trafficSeconds'] is None or seconds <= workload['trafficSeconds'], 'characterization phases exceed traffic budget')
+    need(workload['distinctKeys'] is None or semantic_keys <= workload['distinctKeys'], 'characterization exceeds semantic key budget')
+    cold = workload['coldStartSamples']
+    need(workload['maxRequests'] is None or attempts + (1 if cold is None else cold) <= workload['maxRequests'],
+         'characterization and separate cold samples exceed request budget')
+    # Later phases reserve the inherited global pacing interval, plus timeout.
+    for index, phase in enumerate(phases):
+        intervals = phase['requests'] - (1 if index == 0 else 0)
+        need(intervals + selection['perRequestSeconds'] <= phase['maxSeconds'], 'characterization phase pacing is impossible')
+    summary.update({
+        'purpose': selection['purpose'], 'definitionStatus': 'selected-review-only',
+        'cachePolicySha256': source_policy_sha, 'cachePolicyScope': 'repository-source-only; deployed-runtime-unverified',
+        'marketTtlSeconds': 5, 'httpAttempts': attempts, 'maximumPhaseSeconds': seconds,
+        'distinctSemanticKeys': semantic_keys,
+        'requestsIncludingSeparateColdSamples': None if cold is None else attempts + cold,
+        'popularMeasurement': {
+            'plannedAttempts': 700, 'minimumHitsForUnchanged95PercentTarget': 665,
+            'minimumFirstToLastDispatchSeconds': 699, 'maximumPhaseSeconds': 715,
+            'denominator': 'all popular attempted requests; warmup, unique, private and wallet excluded',
+            'actualHits': None, 'actualAttempts': None, 'actualHitMillionths': None,
+            'actualCachedOnlyP95Microseconds': None,
+            'latencyScope': 'mixed hit/miss p95 cannot establish cached-only p95',
+        },
+    })
+    return summary
 
 
 def build(value, input_sha, now):
@@ -221,7 +325,8 @@ def build(value, input_sha, now):
     limits = {'totalSeconds': (1, 14400), 'trafficSeconds': (1, 3600), 'maxRequests': (1, 1_000_000),
               'maxConcurrency': (1, 160), 'distinctKeys': (1, 10000), 'coldStartSamples': (1, 100),
               'idleObservationSeconds': (1, 3600), 'interruptions': (1, 1)}
-    keys(workload, (*limits, 'requestsPerSecond', 'selectorEvidenceSha256'), 'workload')
+    workload_fields = (*limits, 'requestsPerSecond', 'selectorEvidenceSha256')
+    keys(workload, (*workload_fields, 'characterization') if 'characterization' in workload else workload_fields, 'workload')
     for field, (lo, hi) in limits.items():
         optional(workload[field], lambda x, a=lo, b=hi: integer(x, a, b, 'workload bound'), 'workload.' + field)
     rate = None
@@ -231,8 +336,9 @@ def build(value, input_sha, now):
     else:
         gap('workload.requestsPerSecond', 'pre-execution', 'Select a low-traffic peak envelope; daily viewers do not determine a burst rate.')
     reference(workload['selectorEvidenceSha256'], 'workload.selectorEvidenceSha256')
-    planned_requests = 1
-    if rate is not None:
+    workload_review = review_characterization(workload, gap)
+    planned_requests = workload_review['httpAttempts'] or 1
+    if workload_review['httpAttempts'] is None and rate is not None:
         minimum_traffic_seconds = 1 if workload['trafficSeconds'] is None else workload['trafficSeconds']
         planned_requests = int((rate * minimum_traffic_seconds).to_integral_value(rounding=ROUND_CEILING))
     planned_requests += 1 if workload['coldStartSamples'] is None else workload['coldStartSamples']
@@ -326,6 +432,26 @@ def build(value, input_sha, now):
                               'reportedPeakBudgetBytes': peak, 'reportedFreeBudgetBytes': free,
                               'incrementalBudgetRule': 'Base is actual whole-filesystem use; additional WAL/index/scratch are conservative increments beyond that base, not total existing indexes or compressed dump size.'},
         'costArithmetic': totals, 'maximumIsApproved': False, 'billingCapEnforced': False,
+        'workloadReview': workload_review,
+        'costInputWorksheet': [
+            {'component': name, 'quantityRequired': COST_INPUTS[name][0], 'liabilityHorizon': COST_INPUTS[name][1],
+             'ownerRole': 'billing-and-qualification-owner',
+             'experimentUsdMicros': funding['experimentComponentsUsdMicros'][name],
+             'monthlyGrossUsdMicros': funding['monthlyGrossComponentsUsdMicros'][name],
+             'experimentStatus': 'missing-quantity-or-evidence' if funding['experimentComponentsUsdMicros'][name] is None else 'supplied-unverified',
+             'monthlyStatus': 'missing-quantity-or-evidence' if funding['monthlyGrossComponentsUsdMicros'][name] is None else 'supplied-unverified'}
+            for name in COSTS
+        ],
+        'executionRequirements': {
+            'driverSha256': hashlib.sha256(Path(__file__).with_name('run-private-launch-reads.py').read_bytes()).hexdigest(),
+            'runnerImage': None, 'imageEvidenceSha256': None, 'resourceLimitsEvidenceSha256': None,
+            'requiredCapabilities': ['Python3.9+ with ssl/fcntl and trusted TLS roots', 'exact reviewed driver', 'private TLS/SNI and approved IAM identity'],
+            'runnerResources': {'cpuMilli': None, 'memoryMiB': None},
+            'maximumAutomaticRetries': 0, 'absoluteStopAndCleanupRequired': True,
+            'exactOwnedUidsRequired': True, 'credentialValuesMayEnterReceipts': False,
+            'existingRetainedStageJobAllowanceApplicable': False,
+            'status': 'requirements-only-not-a-Job-or-execution-packet',
+        },
         'httpSafetyRequirements': {'requestBodyBytes': 0, 'maximumResponseBytes': 262144, 'redirects': False, 'proxies': False,
                                    'onlyNativeBoundPrivateTarget': True, 'popularCacheDenominator': 'popular-cacheable-only',
                                    'targetDriverImplementedByThisPlanner': False},
