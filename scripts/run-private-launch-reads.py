@@ -33,6 +33,15 @@ REGISTRY = 'us-central1-docker.pkg.dev/ben-gcloud/nft-market/'
 GSA = 'aggro-run-probe@ben-gcloud.iam.gserviceaccount.com'
 VIPS = {'199.36.153.' + str(n) for n in range(8, 12)}
 KINDS = ('warmup', 'popular', 'unique', 'private-authorization', 'private-cookie', 'wallet')
+CHARACTERIZATION_PURPOSE = 'sustained-low-rate-characterization'
+CHARACTERIZATION_PHASES = (
+    ('warmup', 1, 15, 1, 'shared-feed'),
+    ('popular', 700, 715, 1, 'shared-feed'),
+    ('unique', 32, 47, 32, 'unique-feeds'),
+    ('private-authorization', 25, 40, 1, 'shared-feed'),
+    ('private-cookie', 25, 40, 1, 'shared-feed'),
+    ('wallet', 25, 40, 1, 'wallet'),
+)
 COUNTERS = ('hits', 'misses', 'coalesced', 'bypasses', 'rejected')
 APPROVALS = ('execution', 'funding', 'cleanup', 'sourceData', 'catalog', 'headroom', 'rolesNetwork', 'iamCacheTransport', 'selectors')
 MAX_INPUT = 8 * 1024 * 1024
@@ -81,6 +90,10 @@ def stamp(value):
 
 def utc(value):
     return value.isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
+
+def elapsed_microseconds(start, end):
+    return (end - start) // timedelta(microseconds=1)
 
 
 def canonical(value):
@@ -187,7 +200,8 @@ def expected_row(row):
 
 
 def validate(packet, now, proposal, executing=False):
-    keys(packet, ('schemaVersion', 'runId', 'driverSHA256', 'proposalSHA256', 'releaseRevision', 'api', 'sql', 'route', 'approvals', 'window', 'limits', 'selectors', 'phases'))
+    fields = {'schemaVersion', 'runId', 'driverSHA256', 'proposalSHA256', 'releaseRevision', 'api', 'sql', 'route', 'approvals', 'window', 'limits', 'selectors', 'phases'}
+    need(type(packet) is dict and fields <= set(packet) <= fields | {'characterization'}, 'unsupported-fields')
     need(type(packet['schemaVersion']) is int and packet['schemaVersion'] == 1, 'unsupported-version')
     native_uid(packet['runId']); digest(packet['driverSHA256']); digest(packet['proposalSHA256'])
     need(packet['driverSHA256'] == hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), 'driver-hash-mismatch')
@@ -281,6 +295,52 @@ def validate(packet, now, proposal, executing=False):
     return selected
 
 
+def characterization_definition(value, require_policy):
+    if value is None:
+        return None
+    keys(value, ('purpose', 'cachePolicySha256', 'marketTtlSeconds', 'perRequestSeconds', 'phases'))
+    need(value['purpose'] == CHARACTERIZATION_PURPOSE, 'unsupported-characterization-purpose')
+    if value['cachePolicySha256'] is not None:
+        digest(value['cachePolicySha256'])
+    else:
+        need(not require_policy, 'characterization-policy-unknown')
+    integer(value['marketTtlSeconds'], 5, 5); integer(value['perRequestSeconds'], 15, 15)
+    need(type(value['phases']) is list and len(value['phases']) == len(CHARACTERIZATION_PHASES), 'characterization-phase-mismatch')
+    for supplied, (kind, requests, seconds, distinct, group) in zip(value['phases'], CHARACTERIZATION_PHASES):
+        keys(supplied, ('kind', 'requests', 'maxSeconds', 'distinctKeys', 'keyGroup'))
+        expected = {'kind': kind, 'requests': requests, 'maxSeconds': seconds, 'distinctKeys': distinct, 'keyGroup': group}
+        need(canonical(supplied) == canonical(expected), 'characterization-phase-mismatch')
+    return value
+
+
+def validate_characterization_packet(packet):
+    selected = characterization_definition(packet.get('characterization'), require_policy=True)
+    if selected is None:
+        return None
+    limits = packet['limits']
+    need(rate(limits['requestsPerSecond']) == 1 and type(limits['concurrency']) is int and limits['concurrency'] == 1 and
+         type(limits['perRequestSeconds']) is int and limits['perRequestSeconds'] == 15, 'characterization-envelope-mismatch')
+    need(type(packet['phases']) is list and len(packet['phases']) == len(CHARACTERIZATION_PHASES), 'characterization-phase-mismatch')
+    semantic = {selector['id']: checked_path(selector['path']) for selector in packet['selectors']}
+    # One selector per semantic key prevents aliases from adding hidden key skew.
+    need(len(semantic) == len(set(semantic.values())) == 34, 'characterization-key-count-mismatch')
+    groups = {}
+    for phase, (kind, requests, seconds, distinct, group) in zip(packet['phases'], CHARACTERIZATION_PHASES):
+        keys(phase, ('kind', 'requests', 'maxSeconds', 'selectors'))
+        need(canonical({key: phase[key] for key in ('kind', 'requests', 'maxSeconds')}) ==
+             canonical({'kind': kind, 'requests': requests, 'maxSeconds': seconds}), 'characterization-phase-mismatch')
+        ids = phase['selectors']
+        need(type(ids) is list and len(ids) == distinct and len(set(ids)) == distinct and all(key in semantic for key in ids), 'characterization-key-count-mismatch')
+        group_keys = {semantic[key] for key in ids}
+        need(all((path == '/wallet/cardano/listings') == (group == 'wallet') for path, _ in group_keys), 'characterization-key-group-mismatch')
+        if group in groups:
+            need(groups[group] == group_keys, 'characterization-key-reuse-mismatch')
+        else:
+            need(not any(group_keys & known for known in groups.values()), 'characterization-key-group-overlap')
+            groups[group] = group_keys
+    return selected
+
+
 def validate_parent(packet, proposal):
     need(type(proposal) is dict and proposal.get('schemaVersion') == 1 and proposal.get('kind') == 'AggroLaunchQualificationProposal' and proposal.get('execution') == 'not-authorized' and proposal.get('profileQualified') is False, 'invalid-parent-proposal')
     source = proposal['input']; limits = packet['limits']; workload = source['workload']
@@ -298,6 +358,11 @@ def validate_parent(packet, proposal):
     need(Decimal(packet['approvals']['maximumExperimentUsd']) <= Decimal(source['funding']['maximumExperimentUsd']) <= 450, 'execution-exceeds-proposal-funding')
     distinct = len({checked_path(selector['path']) for selector in packet['selectors']})
     integer(workload['distinctKeys'], 1, 10000); need(distinct <= workload['distinctKeys'], 'execution-exceeds-proposal-key-count')
+    selected = validate_characterization_packet(packet)
+    parent_selection = characterization_definition(workload.get('characterization'), require_policy=False)
+    need(canonical(selected) == canonical(parent_selection), 'proposal-characterization-mismatch')
+    if selected is not None:
+        need(rate(workload['requestsPerSecond']) == 1 and type(workload['maxConcurrency']) is int and workload['maxConcurrency'] == 1, 'proposal-characterization-envelope-mismatch')
 
 
 def validate_body(raw, selector):
@@ -603,6 +668,8 @@ def validate_result(packet, packet_sha, result):
         need(result[field] is False, 'invalid-result-provenance')
     start, end = stamp(result['startedAt']), stamp(result['completedAt'])
     need(stamp(packet['window']['startsAt']) <= start <= end <= stamp(packet['window']['expiresAt']), 'invalid-result-window')
+    selected = validate_characterization_packet(packet)
+    selected_rate = rate(packet['limits']['requestsPerSecond']) if selected is not None else None
     need(type(result['phases']) is list and 0 <= len(result['phases']) <= len(KINDS), 'invalid-result-phases')
     need([row.get('kind') for row in result['phases']] == list(KINDS[:len(result['phases'])]), 'invalid-result-order')
     total, previous = 0, start
@@ -610,7 +677,11 @@ def validate_result(packet, packet_sha, result):
         keys(phase, ('kind', 'startedAt', 'endedAt', 'planned', 'attempted', 'valid', 'statusCounts', 'errors', 'responseBytes', 'distinctSelectors', 'p50Microseconds', 'p95Microseconds', 'cachedOnlyP95Microseconds', 'uncachedOnlyP95Microseconds', 'popularCacheHitMillionths'))
         need(phase['planned'] == planned['requests'] and type(phase['planned']) is int and phase['distinctSelectors'] == len(planned['selectors']), 'invalid-result-plan')
         integer(phase['attempted'], 0, planned['requests']); integer(phase['valid'], 0, phase['attempted']); integer(phase['responseBytes'], 0, phase['attempted'] * (packet['limits']['maxResponseBytes'] + 1))
-        need(previous <= stamp(phase['startedAt']) <= stamp(phase['endedAt']) <= end, 'invalid-phase-window'); previous = stamp(phase['endedAt'])
+        phase_start, phase_end = stamp(phase['startedAt']), stamp(phase['endedAt'])
+        need(previous <= phase_start <= phase_end <= end, 'invalid-phase-window'); previous = phase_end
+        if selected_rate is not None:
+            need(Decimal(elapsed_microseconds(phase_start, phase_end)) * selected_rate >=
+                 max(0, phase['attempted'] - 1) * 1000000, 'selected-phase-duration-impossible')
         need(type(phase['statusCounts']) is dict and type(phase['errors']) is dict, 'invalid-result-counts')
         for key, count in phase['statusCounts'].items():
             match(key, r'(?:0|[1-5][0-9]{2})'); integer(count, 0, phase['attempted'])
@@ -625,6 +696,13 @@ def validate_result(packet, packet_sha, result):
         need(all(phase[field] is None for field in ('cachedOnlyP95Microseconds', 'uncachedOnlyP95Microseconds', 'popularCacheHitMillionths')), 'unreviewed-result-cache-claim')
         total += phase['attempted']
     integer(result['attempted'], 0, packet['limits']['maxRequests']); need(result['attempted'] == total, 'invalid-total-attempts')
+    if selected_rate is not None:
+        minimum_intervals_micros = max(0, total - 1) * 1000000
+        need(Decimal(elapsed_microseconds(start, end)) * selected_rate >= minimum_intervals_micros, 'selected-total-duration-impossible')
+        if result['phases']:
+            traffic_start, traffic_end = stamp(result['phases'][0]['startedAt']), stamp(result['phases'][-1]['endedAt'])
+            need(Decimal(elapsed_microseconds(traffic_start, traffic_end)) * selected_rate >=
+                 minimum_intervals_micros, 'selected-traffic-duration-impossible')
     complete = len(result['phases']) == len(KINDS) and all(row['valid'] == row['planned'] for row in result['phases'])
     need(type(result['trafficComplete']) is bool and result['trafficComplete'] == complete and ((result['failureCategory'] is None) == complete), 'invalid-traffic-completion')
 
@@ -637,13 +715,21 @@ def assess_cache(packet, packet_sha, result, evidence, result_sha):
     validate_result(packet, packet_sha, result)
     need(evidence['packetSHA256'] == packet_sha and result.get('packetSHA256') == packet_sha and result.get('runId') == packet['runId'] and result.get('driverSHA256') == packet['driverSHA256'], 'cache-run-binding-mismatch')
     need(type(evidence['phases']) is list and len(evidence['phases']) <= len(KINDS), 'invalid-counter-phases')
+    selected = validate_characterization_packet(packet)
     supplied = {}; gaps = []; assessed = []
+    if selected is None:
+        gaps.append('workload definition unknown; legacy traffic cannot establish sustained acceptance')
     for row in evidence['phases']:
         keys(row, ('kind', 'startedAt', 'endedAt', 'allInstancesCovered', 'noOtherTraffic', 'boundaryReviewSHA256', 'instances'))
         need(row['kind'] in KINDS and row['kind'] not in supplied, 'duplicate-or-invalid-counter-phase'); supplied[row['kind']] = row
     actual = result['phases']; previous_samples = {}
     for phase in actual:
-        kind = phase['kind']; output = {'kind': kind, 'cacheHitMillionths': None, 'cachedOnlyP95Microseconds': None, 'uncachedOnlyP95Microseconds': None, 'status': 'unknown'}
+        kind = phase['kind']; output = {
+            'kind': kind, 'attempted': phase['attempted'], 'valid': phase['valid'],
+            'allAttemptP95Microseconds': phase['p95Microseconds'], 'reviewedCounterDeltas': None,
+            'popularHitNumerator': None, 'popularAttemptedDenominator': None, 'popularValidRequests': None,
+            'cacheHitMillionths': None, 'cachedOnlyP95Microseconds': None, 'uncachedOnlyP95Microseconds': None,
+            'status': 'unknown'}
         observation = supplied.get(kind)
         try:
             need(observation is not None and phase['attempted'] == phase['planned'] == phase['valid'] and phase['attempted'] > 0, 'phase-incomplete-or-counters-unknown')
@@ -667,9 +753,16 @@ def assess_cache(packet, packet_sha, result, evidence, result_sha):
                     delta = after[counter] - before[counter]; need(delta >= 0, 'counter-decreased'); total[counter] += delta
                 next_samples[instance['instanceID']] = after
             need(sum(total.values()) == phase['attempted'], 'counter-denominator-mismatch')
+            # A rejected cache read returns429; it cannot belong to an all-valid200 phase.
+            need(total['rejected'] == 0, 'counter-status-contradiction')
             if kind in ('private-authorization', 'private-cookie', 'wallet'):
                 need(total['bypasses'] == phase['attempted'], 'private-bypass-not-established')
-            if kind == 'popular': output['cacheHitMillionths'] = total['hits'] * 1000000 // phase['attempted']
+            output['reviewedCounterDeltas'] = total
+            if kind == 'popular':
+                output['popularHitNumerator'] = total['hits']
+                output['popularAttemptedDenominator'] = phase['attempted']
+                output['popularValidRequests'] = phase['valid']
+                output['cacheHitMillionths'] = total['hits'] * 1000000 // phase['attempted']
             if total['hits'] == phase['attempted']: output['cachedOnlyP95Microseconds'] = phase['p95Microseconds']
             if total['misses'] + total['bypasses'] == phase['attempted']: output['uncachedOnlyP95Microseconds'] = phase['p95Microseconds']
             output['status'] = 'reviewed-counter-bound'; previous_samples.update(next_samples)
@@ -678,13 +771,34 @@ def assess_cache(packet, packet_sha, result, evidence, result_sha):
         assessed.append(output)
     need({row.get('kind') for row in actual} <= set(KINDS), 'invalid-result-phases')
     if {row['kind'] for row in actual} != set(KINDS) or result.get('trafficComplete') is not True: gaps.append('traffic incomplete')
+    if selected is not None:
+        # Preserve raw overrun/interruption receipts; they cannot establish a
+        # characterization within the selected traffic/phase/cleanup bounds.
+        for phase, planned in zip(actual, packet['phases']):
+            if elapsed_microseconds(stamp(phase['startedAt']), stamp(phase['endedAt'])) > planned['maxSeconds'] * 1000000:
+                gaps.append(phase['kind'] + ': recorded duration exceeds selected phase budget')
+        if actual:
+            traffic_start, traffic_end = stamp(actual[0]['startedAt']), stamp(actual[-1]['endedAt'])
+            if elapsed_microseconds(traffic_start, traffic_end) > packet['limits']['trafficSeconds'] * 1000000:
+                gaps.append('recorded traffic exceeds selected aggregate time budget')
+            if elapsed_microseconds(stamp(result['startedAt']), traffic_end) > packet['limits']['trafficSeconds'] * 1000000:
+                gaps.append('recorded traffic from result start exceeds selected aggregate time budget')
+            if traffic_end > stamp(packet['window']['expiresAt']) - timedelta(seconds=packet['limits']['cleanupReserveSeconds']):
+                gaps.append('recorded traffic exceeds absolute cleanup boundary')
+    characterization_gaps = list(gaps)
+    characterization_complete = selected is not None and not characterization_gaps
+    if selected is not None:
+        gaps.append('selected low-rate characterization does not establish sustained popular acceptance')
     popular = next((row for row in assessed if row['kind'] == 'popular'), {})
     if popular.get('cacheHitMillionths') is None or popular['cacheHitMillionths'] < 950000: gaps.append('popular cache hit target unestablished or failed')
     if popular.get('cachedOnlyP95Microseconds') is None or popular['cachedOnlyP95Microseconds'] > 300000: gaps.append('cached-only p95 unestablished or failed')
     unique = next((row for row in assessed if row['kind'] == 'unique'), {})
     if unique.get('uncachedOnlyP95Microseconds') is None or unique['uncachedOnlyP95Microseconds'] > 1000000: gaps.append('uncached-only p95 unestablished or failed')
     return {'schemaVersion': 1, 'kind': 'PrivateLaunchReadCounterAssessment', 'packetSHA256': packet_sha, 'runSHA256': evidence['runSHA256'], 'reviewSHA256': evidence['reviewSHA256'],
-            'phases': assessed, 'gaps': gaps, 'httpCriteriaEstablishedBySuppliedReviewedEvidence': not gaps,
+            'workloadPurpose': None if selected is None else selected['purpose'],
+            'characterizationComplete': characterization_complete, 'characterizationGaps': characterization_gaps,
+            'phases': assessed, 'gaps': gaps, 'sustainedPopularAcceptanceEstablished': False,
+            'httpCriteriaEstablishedBySuppliedReviewedEvidence': False,
             'nativeProvenanceVerifiedByDriver': False, 'qualificationPassed': False, 'controllerPublication': None, 'cutoverAuthorized': False}
 
 

@@ -60,6 +60,25 @@ def fixture(now=NOW):
     }
 
 
+def selected_workload():
+    value = fixture()
+    value['proposal'].update(apiMaxInstances=1, apiConcurrency=1)
+    value['workload'].update(totalSeconds=14400, trafficSeconds=900, maxRequests=1000,
+                             maxConcurrency=1, distinctKeys=64, coldStartSamples=5,
+                             idleObservationSeconds=1800, interruptions=1, requestsPerSecond='1')
+    policy = SCRIPT.resolve().parents[1] / 'backend/internal/api/cache-policy.json'
+    value['workload']['characterization'] = {
+        'purpose': 'sustained-low-rate-characterization',
+        'cachePolicySha256': hashlib.sha256(policy.read_bytes()).hexdigest(),
+        'marketTtlSeconds': 5, 'perRequestSeconds': 15,
+        'phases': [dict(zip(('kind', 'requests', 'maxSeconds', 'distinctKeys', 'keyGroup'), row)) for row in (
+            ('warmup', 1, 15, 1, 'shared-feed'), ('popular', 700, 715, 1, 'shared-feed'),
+            ('unique', 32, 47, 32, 'unique-feeds'), ('private-authorization', 25, 40, 1, 'shared-feed'),
+            ('private-cookie', 25, 40, 1, 'shared-feed'), ('wallet', 25, 40, 1, 'wallet'))],
+    }
+    return value
+
+
 class ProposalTests(unittest.TestCase):
     def build(self, value=None):
         return plan.build(fixture() if value is None else value, SHA, NOW)
@@ -80,6 +99,135 @@ class ProposalTests(unittest.TestCase):
         self.assertTrue(all(x is None for x in result['acceptanceMetrics'].values()))
         self.assertEqual(result['profile']['workers'], 1)
         self.assertEqual(result['profile']['sqlTier'], 'db-custom-1-3840')
+
+    def test_selected_characterization_binds_exact_work_without_qualifying_it(self):
+        value = selected_workload()
+        original = copy.deepcopy(value)
+        result = self.build(value)
+        review = result['workloadReview']
+        self.assertEqual(review['purpose'], 'sustained-low-rate-characterization')
+        self.assertEqual(review['definitionStatus'], 'selected-review-only')
+        self.assertEqual((review['httpAttempts'], review['maximumPhaseSeconds'], review['distinctSemanticKeys']), (808, 897, 34))
+        self.assertEqual(review['requestsIncludingSeparateColdSamples'], 813)
+        popular = review['popularMeasurement']
+        self.assertEqual(popular['plannedAttempts'], 700)
+        self.assertEqual(popular['minimumHitsForUnchanged95PercentTarget'], 665)
+        self.assertEqual(popular['minimumFirstToLastDispatchSeconds'], 699)
+        self.assertEqual(popular['maximumPhaseSeconds'], 715)
+        for field in ('actualHits', 'actualAttempts', 'actualHitMillionths', 'actualCachedOnlyP95Microseconds'):
+            self.assertIsNone(popular[field])
+        self.assertFalse(review['sustainedPopularAcceptanceEstablished'])
+        self.assertIn('workload.sustainedPopularAcceptance', {row['code'] for row in result['gaps']})
+        self.assertEqual(result['acceptanceTargets']['popularCacheHitMillionths'], 950000)
+        self.assertFalse(result['profileQualified'])
+        self.assertEqual(value, original)
+        self.assertEqual(result['input'], original)
+
+    def test_legacy_and_null_selections_remain_unknown(self):
+        for explicit_null in (False, True):
+            value = fixture()
+            if explicit_null:
+                value['workload']['characterization'] = None
+            result = self.build(value)
+            self.assertIsNone(result['workloadReview']['purpose'])
+            self.assertIn('workload.characterization', {row['code'] for row in result['gaps']})
+            self.assertIsNone(result['workloadReview']['httpAttempts'])
+            self.assertFalse(result['workloadReview']['sustainedPopularAcceptanceEstablished'])
+
+    def test_changed_characterization_cannot_hide_under_same_purpose(self):
+        changes = (
+            lambda c: c.update(purpose='sustained-popular-acceptance'),
+            lambda c: c.update(marketTtlSeconds=6),
+            lambda c: c.update(perRequestSeconds=14),
+            lambda c: c['phases'][0].update(requests=True),
+            lambda c: c['phases'][1].update(requests=699),
+            lambda c: c['phases'][1].update(maxSeconds=714),
+            lambda c: c['phases'][2].update(distinctKeys=31),
+            lambda c: c['phases'][3].update(keyGroup='other-feed'),
+            lambda c: c.update(phases=c['phases'][::-1]),
+            lambda c: c.update(extra='unsupported'),
+        )
+        for change in changes:
+            value = selected_workload()
+            change(value['workload']['characterization'])
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.build(value)
+
+    def test_characterization_respects_parent_budget_and_global_pacing(self):
+        for change in ({'requestsPerSecond': '2'}, {'maxConcurrency': 2}, {'maxRequests': 812},
+                       {'trafficSeconds': 896}, {'distinctKeys': 33}):
+            value = selected_workload(); value['workload'].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.build(value)
+        value = selected_workload(); value['workload']['maxRequests'] = 813
+        self.assertEqual(self.build(value)['workloadReview']['requestsIncludingSeparateColdSamples'], 813)
+
+    def test_unknown_bounds_are_not_filled_from_the_selection(self):
+        value = selected_workload()
+        for field in ('coldStartSamples', 'maxRequests', 'distinctKeys', 'trafficSeconds', 'maxConcurrency', 'requestsPerSecond'):
+            value['workload'][field] = None
+        result = self.build(value)
+        self.assertIsNone(result['workloadReview']['requestsIncludingSeparateColdSamples'])
+        self.assertIsNone(result['input']['workload']['requestsPerSecond'])
+        self.assertIsNone(result['input']['workload']['distinctKeys'])
+        self.assertFalse(result['profileQualified'])
+
+    def test_cache_binding_is_source_only_and_unknown_is_not_a_match(self):
+        value = selected_workload()
+        review = self.build(value)['workloadReview']
+        self.assertIn('deployed-runtime-unverified', review['cachePolicyScope'])
+        value['workload']['characterization']['cachePolicySha256'] = None
+        result = self.build(value)
+        self.assertIn('workload.characterization.cachePolicySha256', {row['code'] for row in result['gaps']})
+        self.assertIsNone(result['input']['workload']['characterization']['cachePolicySha256'])
+        value['workload']['characterization']['cachePolicySha256'] = 'f' * 64
+        with self.assertRaises(ValueError):
+            self.build(value)
+
+    def test_cost_worksheet_keeps_unknowns_and_retention_liabilities(self):
+        result = self.build()
+        rows = {row['component']: row for row in result['costInputWorksheet']}
+        self.assertEqual(set(rows), set(plan.COSTS))
+        self.assertTrue(all(row['experimentUsdMicros'] is None and row['monthlyGrossUsdMicros'] is None for row in rows.values()))
+        self.assertIn('retained backup', rows['backupRetained']['liabilityHorizon'])
+        self.assertIn('source rollback', rows['stackOverlap']['liabilityHorizon'])
+        self.assertIn('after experiment', rows['collectorRegistry']['liabilityHorizon'])
+        self.assertIsNone(result['costArithmetic']['experimentComponentsUsdMicros']['totalUsdMicros'])
+        self.assertFalse(result['maximumIsApproved'])
+
+    def test_runner_requirements_cannot_reuse_consumed_stage_authority(self):
+        result = self.build()
+        execution = result['executionRequirements']
+        self.assertEqual(execution['maximumAutomaticRetries'], 0)
+        self.assertIsNone(execution['runnerImage'])
+        self.assertIsNone(execution['resourceLimitsEvidenceSha256'])
+        self.assertEqual(execution['runnerResources'], {'cpuMilli': None, 'memoryMiB': None})
+        self.assertFalse(execution['existingRetainedStageJobAllowanceApplicable'])
+        driver = SCRIPT.with_name('run-private-launch-reads.py')
+        self.assertEqual(execution['driverSha256'], hashlib.sha256(driver.read_bytes()).hexdigest())
+        self.assertEqual(result['execution'], 'not-authorized')
+
+    def test_real_planner_output_binds_to_private_runner_contract(self):
+        # Synthetic native/selector fixtures stay tests; no execution is performed.
+        spec = importlib.util.spec_from_file_location('read_contract_fixtures', SCRIPT.with_name('test_run_private_launch_reads.py'))
+        fixtures = importlib.util.module_from_spec(spec); spec.loader.exec_module(fixtures)
+        packet, _ = fixtures.characterization_fixture()
+        value = fixture(now=fixtures.NOW)
+        value['proposal'].update(apiMaxInstances=1, apiConcurrency=1)
+        value['workload'] = selected_workload()['workload']
+        value['release'].update(revision=packet['releaseRevision'], apiImage=packet['api']['image'])
+        value['workload']['selectorEvidenceSha256'] = packet['approvals']['selectors']
+        value['funding'].update(maximumExperimentUsd='2', expiresAt=stamp(fixtures.NOW + timedelta(hours=5)))
+        proposal = plan.build(value, SHA, fixtures.NOW)
+        packet['characterization'] = copy.deepcopy(value['workload']['characterization'])
+        packet['proposalSHA256'] = hashlib.sha256(fixtures.driver.canonical(proposal)).hexdigest()
+        selected = fixtures.driver.validate(packet, fixtures.NOW, proposal)
+        self.assertEqual(len(selected), 34)
+        self.assertFalse(proposal['profileQualified'])
+        self.assertTrue(all(gate['evidenceSha256'] is None for gate in proposal['gates']))
+        packet['phases'][1]['requests'] -= 1
+        with self.assertRaises(ValueError):
+            fixtures.driver.validate(packet, fixtures.NOW, proposal)
 
     def test_planning_residual_is_not_actual_free_headroom_or_dump_size(self):
         result = self.build()

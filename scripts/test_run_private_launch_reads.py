@@ -71,6 +71,60 @@ def fixture(now=NOW):
     return packet, proposal
 
 
+def characterization_fixture():
+    packet, proposal = fixture()
+    popular, unique, wallet = packet['selectors']
+    unique_selectors = []
+    for index in range(32):
+        selector = deepcopy(unique)
+        selector.update(id='unique-key-' + str(index), path='/listings/page?limit=1&asOf=1234&q=independent-unique-' + str(index))
+        unique_selectors.append(selector)
+    packet['selectors'] = [popular, *unique_selectors, wallet]
+    rows = [('warmup', 1, 15, 1, 'shared-feed'), ('popular', 700, 715, 1, 'shared-feed'),
+            ('unique', 32, 47, 32, 'unique-feeds'), ('private-authorization', 25, 40, 1, 'shared-feed'),
+            ('private-cookie', 25, 40, 1, 'shared-feed'), ('wallet', 25, 40, 1, 'wallet')]
+    definition = {'purpose': 'sustained-low-rate-characterization', 'cachePolicySha256': SHA,
+                  'marketTtlSeconds': 5, 'perRequestSeconds': 15,
+                  'phases': [{'kind': kind, 'requests': count, 'maxSeconds': seconds, 'distinctKeys': distinct, 'keyGroup': group}
+                             for kind, count, seconds, distinct, group in rows]}
+    packet['characterization'] = definition
+    packet['phases'] = [{'kind': kind, 'requests': count, 'maxSeconds': seconds,
+                         'selectors': [wallet['id']] if kind == 'wallet' else [item['id'] for item in unique_selectors] if kind == 'unique' else [popular['id']]}
+                        for kind, count, seconds, _, _ in rows]
+    packet['limits'].update(maxRequests=1000, concurrency=1, requestsPerSecond='1', perRequestSeconds=15, trafficSeconds=900)
+    packet['window']['expiresAt'] = driver.utc(NOW + timedelta(seconds=3590))
+    packet['api']['concurrency'] = 1
+    proposal['input']['proposal']['apiConcurrency'] = 1
+    proposal['input']['workload'].update(maxConcurrency=1, trafficSeconds=900, totalSeconds=3600,
+                                         requestsPerSecond='1', distinctKeys=64, characterization=deepcopy(definition))
+    proposal['input']['funding']['expiresAt'] = packet['window']['expiresAt']
+    packet['proposalSHA256'] = hashlib.sha256(driver.canonical(proposal)).hexdigest()
+    return packet, proposal
+
+
+def characterization_result(packet):
+    # Synthetic metadata only: no 15-minute traffic, transport or native evidence.
+    phases = []; at = NOW
+    for phase in packet['phases']:
+        end = at + timedelta(seconds=phase['maxSeconds'])
+        phases.append({'kind': phase['kind'], 'startedAt': driver.utc(at), 'endedAt': driver.utc(end),
+                       'planned': phase['requests'], 'attempted': phase['requests'], 'valid': phase['requests'],
+                       'statusCounts': {'200': phase['requests']}, 'errors': {}, 'responseBytes': phase['requests'] * 100,
+                       'distinctSelectors': len(phase['selectors']), 'p50Microseconds': 100000,
+                       'p95Microseconds': 500000 if phase['kind'] == 'popular' else 200000,
+                       'cachedOnlyP95Microseconds': None, 'uncachedOnlyP95Microseconds': None,
+                       'popularCacheHitMillionths': None})
+        at = end
+    return {'schemaVersion': 1, 'kind': 'PrivateLaunchReadTraffic', 'runId': packet['runId'], 'packetSHA256': SHA,
+            'driverSHA256': packet['driverSHA256'], 'targetFingerprint': driver.fingerprint(
+                {'api': packet['api'], 'sql': packet['sql'], 'route': packet['route'], 'releaseRevision': packet['releaseRevision']}),
+            'startedAt': driver.utc(NOW), 'completedAt': driver.utc(at), 'phases': phases,
+            'attempted': sum(phase['requests'] for phase in packet['phases']), 'trafficComplete': True, 'failureCategory': None,
+            'cacheAttribution': 'unknown', 'qualificationPassed': False, 'nativeIdentityOrApprovalVerifiedByDriver': False,
+            'tokenSignatureVerifiedByDriver': False, 'providerCallsOrSQLMutation': False, 'controllerPublication': None,
+            'cutoverAuthorized': False}
+
+
 def body(selector):
     rows = deepcopy(selector['expected']['rows'])
     for item in rows:
@@ -100,12 +154,16 @@ def execute(directory, packet=None, factory=GoodTransport):
     return runner, runner.run(), packet
 
 
-def counters(result, packet):
+def counters(result, packet, popular_hits=None):
     phases = []; total = {key: 0 for key in driver.COUNTERS}
     for phase in result['phases']:
         before = {'observedAt': phase['startedAt'], 'resetID': SHA, **total}
         kind = phase['kind']; total = total.copy()
-        total['hits' if kind == 'popular' else 'bypasses' if kind in ('wallet', 'private-cookie', 'private-authorization') else 'misses'] += phase['attempted']
+        if kind == 'popular':
+            hits = phase['attempted'] if popular_hits is None else popular_hits
+            total['hits'] += hits; total['misses'] += phase['attempted'] - hits
+        else:
+            total['bypasses' if kind in ('wallet', 'private-cookie', 'private-authorization') else 'misses'] += phase['attempted']
         after = {'observedAt': phase['endedAt'], 'resetID': SHA, **total}
         phases.append({'kind': kind, 'startedAt': phase['startedAt'], 'endedAt': phase['endedAt'], 'allInstancesCovered': True, 'noOtherTraffic': True,
                        'boundaryReviewSHA256': SHA, 'instances': [{'revision': packet['api']['revision'], 'revisionUID': packet['api']['revisionUID'], 'instanceID': 'synthetic-instance', 'before': before, 'after': after}]})
@@ -243,6 +301,59 @@ class ContractTests(unittest.TestCase):
         self.refuse(lambda p, _: p['selectors'][0]['expected']['rows'][0].update(recoveryOnly=True))
 
 
+class CharacterizationContractTests(unittest.TestCase):
+    def refuse(self, mutation):
+        packet, proposal = characterization_fixture(); mutation(packet, proposal)
+        with self.assertRaises(driver.Refused): driver.validate(packet, NOW, proposal)
+
+    def test_selected_definition_binds_exact_phases_and_34_semantic_keys(self):
+        packet, proposal = characterization_fixture()
+        self.assertEqual(len(driver.validate(packet, NOW, proposal)), 34)
+        self.assertEqual(sum(phase['requests'] for phase in packet['phases']), 808)
+        self.assertEqual(sum(phase['maxSeconds'] for phase in packet['phases']), 897)
+
+    def test_selection_must_match_parent_and_cannot_be_silently_dropped(self):
+        mutations = [lambda p, q: p.pop('characterization'),
+                     lambda p, q: q['input']['workload'].pop('characterization'),
+                     lambda p, q: p['characterization'].update(cachePolicySha256='b' * 64),
+                     lambda p, q: q['input']['workload'].update(characterization=None)]
+        for mutation in mutations: self.refuse(mutation)
+
+    def test_selected_policy_and_exact_definition_types_are_required(self):
+        for value in (None, 'A' * 64, 'not-a-policy-hash'):
+            self.refuse(lambda p, q: (p['characterization'].update(cachePolicySha256=value),
+                                      q['input']['workload']['characterization'].update(cachePolicySha256=value)))
+        for mutation in [lambda p, q: p['characterization'].update(purpose='sustained-acceptance'),
+                         lambda p, q: p['characterization'].update(marketTtlSeconds=True),
+                         lambda p, q: p['characterization']['phases'][0].update(distinctKeys=True),
+                         lambda p, q: p['characterization'].update(extra='unsupported')]:
+            self.refuse(mutation)
+
+    def test_selected_envelope_and_phase_allocation_cannot_drift(self):
+        mutations = [lambda p, q: p['limits'].update(requestsPerSecond='2'),
+                     lambda p, q: p['limits'].update(concurrency=2),
+                     lambda p, q: p['limits'].update(perRequestSeconds=14),
+                     lambda p, q: p['phases'][1].update(requests=699),
+                     lambda p, q: p['phases'][1].update(maxSeconds=716),
+                     lambda p, q: q['input']['workload'].update(maxConcurrency=2)]
+        for mutation in mutations: self.refuse(mutation)
+
+    def test_private_groups_reuse_the_exact_shared_semantic_key(self):
+        self.refuse(lambda p, q: p['phases'][4].update(selectors=['unique-key-0']))
+        def alias(p, q):
+            selector = deepcopy(p['selectors'][0]); selector['id'] = 'shared-alias'
+            p['selectors'].append(selector); p['phases'][4]['selectors'] = ['shared-alias']
+        self.refuse(alias)
+
+    def test_absent_and_null_selection_remain_legacy_compatible(self):
+        for explicit_null in (False, True):
+            packet, proposal = fixture()
+            if explicit_null:
+                packet['characterization'] = None
+                proposal['input']['workload']['characterization'] = None
+            self.assertEqual(len(driver.validate(packet, NOW, proposal)), 3)
+
+
 class ExecutionTests(unittest.TestCase):
     def test_all_phases_accounted_and_cache_never_inferred(self):
         with tempfile.TemporaryDirectory(prefix='nft273-test-') as directory:
@@ -375,11 +486,24 @@ class CacheTests(unittest.TestCase):
 
     def test_counter_assessment_separate_honest_and_never_qualifies(self):
         result = self.assess()
-        self.assertEqual(result['gaps'], []); self.assertTrue(result['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
+        self.assertTrue(any('workload definition unknown' in gap for gap in result['gaps']))
+        self.assertFalse(result['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
+        self.assertFalse(result['characterizationComplete']); self.assertFalse(result['sustainedPopularAcceptanceEstablished'])
         self.assertFalse(result['qualificationPassed']); self.assertFalse(result['nativeProvenanceVerifiedByDriver'])
         popular = result['phases'][1]
         self.assertEqual(popular['cacheHitMillionths'], 1000000)
+        self.assertEqual(popular['popularAttemptedDenominator'], 1)
         self.assertIsNotNone(popular['cachedOnlyP95Microseconds'])
+
+    def test_legacy_collapsed_summary_remains_compatible_and_unknown(self):
+        at = self.result['startedAt']
+        self.result['completedAt'] = at
+        for phase in self.result['phases']:
+            phase['startedAt'] = phase['endedAt'] = at
+        result = self.assess(counters(self.result, self.packet))
+        self.assertFalse(result['characterizationComplete'])
+        self.assertFalse(result['sustainedPopularAcceptanceEstablished'])
+        self.assertTrue(any('workload definition unknown' in gap for gap in result['characterizationGaps']))
 
     def test_missing_phase_or_boundary_remains_unknown(self):
         for mutate in [lambda e: e.update(phases=[]), lambda e: e['phases'][1].update(noOtherTraffic=False),
@@ -414,6 +538,211 @@ class CacheTests(unittest.TestCase):
                        lambda r: r['phases'].append(deepcopy(r['phases'][1])), lambda r: r['phases'][1].update(valid=True)]:
             result = deepcopy(self.result); mutate(result)
             with self.assertRaises(driver.Refused): self.assess(result=result)
+
+
+class CharacterizationCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.packet, self.proposal = characterization_fixture()
+        driver.validate(self.packet, NOW, self.proposal)
+        self.result = characterization_result(self.packet)
+
+    def assess(self, hits=560, evidence=None):
+        supplied = counters(self.result, self.packet, popular_hits=hits) if evidence is None else evidence
+        return driver.assess_cache(self.packet, SHA, self.result, supplied, SHA)
+
+    def retime(self, durations, phase_gap=timedelta(0), cleanup_tail=timedelta(0)):
+        at = NOW
+        self.assertEqual(len(durations), len(self.result['phases']))
+        for index, (phase, duration) in enumerate(zip(self.result['phases'], durations)):
+            if index: at += phase_gap
+            phase['startedAt'] = driver.utc(at); at += duration; phase['endedAt'] = driver.utc(at)
+            if not duration:
+                phase['p50Microseconds'] = phase['p95Microseconds'] = 0 if phase['attempted'] else None
+        self.result['startedAt'] = driver.utc(NOW)
+        self.result['completedAt'] = driver.utc(at + cleanup_tail)
+
+    def test_complete_80_to_83_percent_is_characterization_not_acceptance(self):
+        for hits in (560, 583):
+            result = self.assess(hits)
+            self.assertTrue(result['characterizationComplete']); self.assertEqual(result['characterizationGaps'], [])
+            self.assertFalse(result['sustainedPopularAcceptanceEstablished'])
+            self.assertFalse(result['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
+            self.assertFalse(result['qualificationPassed']); self.assertFalse(result['nativeProvenanceVerifiedByDriver'])
+            popular = result['phases'][1]
+            self.assertEqual(popular['popularHitNumerator'], hits)
+            self.assertEqual(popular['popularAttemptedDenominator'], 700)
+            self.assertEqual(popular['popularValidRequests'], 700)
+            self.assertEqual(popular['cacheHitMillionths'], hits * 1000000 // 700)
+            self.assertEqual(popular['reviewedCounterDeltas'], {'hits': hits, 'misses': 700 - hits, 'coalesced': 0, 'bypasses': 0, 'rejected': 0})
+            self.assertEqual(popular['allAttemptP95Microseconds'], 500000)
+            self.assertIsNone(popular['cachedOnlyP95Microseconds'])
+            self.assertEqual(result['phases'][2]['uncachedOnlyP95Microseconds'], 200000)
+            self.assertTrue(any('popular cache hit target' in gap for gap in result['gaps']))
+
+    def test_even_all_hit_characterization_keeps_sustained_acceptance_open(self):
+        result = self.assess(700)
+        self.assertTrue(result['characterizationComplete'])
+        self.assertEqual(result['phases'][1]['cacheHitMillionths'], 1000000)
+        self.assertEqual(result['phases'][1]['cachedOnlyP95Microseconds'], 500000)
+        self.assertFalse(result['sustainedPopularAcceptanceEstablished'])
+        self.assertFalse(result['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
+
+    def test_missing_counters_preserve_unknown_metrics_and_incomplete_characterization(self):
+        evidence = counters(self.result, self.packet, popular_hits=560)
+        evidence['phases'] = [phase for phase in evidence['phases'] if phase['kind'] != 'popular']
+        result = self.assess(evidence=evidence)
+        self.assertFalse(result['characterizationComplete'])
+        popular = result['phases'][1]
+        self.assertEqual(popular['attempted'], 700); self.assertEqual(popular['valid'], 700)
+        self.assertEqual(popular['allAttemptP95Microseconds'], 500000)
+        for field in ('reviewedCounterDeltas', 'popularHitNumerator', 'popularAttemptedDenominator',
+                      'popularValidRequests', 'cacheHitMillionths', 'cachedOnlyP95Microseconds'):
+            self.assertIsNone(popular[field])
+        self.assertTrue(result['characterizationGaps'])
+
+    def test_tiny_selected_phase_is_refused_instead_of_relabelled(self):
+        self.packet['phases'][1]['requests'] = 1
+        self.result = characterization_result(self.packet)
+        with self.assertRaises(driver.Refused): self.assess(1)
+
+    def test_rejected_counter_cannot_describe_an_all_valid200_phase(self):
+        evidence = counters(self.result, self.packet, popular_hits=560)
+        # Replace the warmup miss with a rejection while preserving every later
+        # cumulative counter boundary and each phase's total denominator.
+        for phase in evidence['phases']:
+            for side in ('before', 'after'):
+                sample = phase['instances'][0][side]
+                if sample['misses']:
+                    sample['misses'] -= 1; sample['rejected'] += 1
+        result = self.assess(evidence=evidence)
+        self.assertFalse(result['characterizationComplete'])
+        self.assertTrue(result['characterizationGaps'])
+        self.assertEqual(result['phases'][0]['status'], 'unknown')
+        self.assertIsNone(result['phases'][0]['reviewedCounterDeltas'])
+
+    def test_collapsed_selected_traffic_cannot_complete_characterization(self):
+        self.retime([timedelta(0)] * 6)
+        with self.assertRaisesRegex(driver.Refused, 'selected-phase-duration-impossible'):
+            self.assess()
+
+    def test_selected_popular_duration_uses_exact_microsecond_boundary(self):
+        durations = [timedelta(seconds=phase['maxSeconds']) for phase in self.packet['phases']]
+        durations[1] = timedelta(seconds=699)
+        self.retime(durations)
+        self.assertTrue(self.assess()['characterizationComplete'])
+        durations[1] -= timedelta(microseconds=1)
+        self.retime(durations)
+        with self.assertRaisesRegex(driver.Refused, 'selected-phase-duration-impossible'):
+            self.assess()
+
+    def test_selected_aggregate_pacing_cannot_reset_or_use_cleanup_padding(self):
+        durations = [timedelta(seconds=phase['requests'] - 1) for phase in self.packet['phases']]
+        self.retime(durations)
+        with self.assertRaisesRegex(driver.Refused, 'selected-total-duration-impossible'):
+            self.assess()
+        self.retime(durations, cleanup_tail=timedelta(seconds=5))
+        with self.assertRaisesRegex(driver.Refused, 'selected-traffic-duration-impossible'):
+            self.assess()
+
+    def test_selected_aggregate_exact_boundary_with_phase_gaps_can_fit(self):
+        durations = [timedelta(seconds=phase['requests'] - 1) for phase in self.packet['phases']]
+        self.retime(durations, phase_gap=timedelta(seconds=1))
+        self.assertEqual(driver.stamp(self.result['completedAt']) - NOW, timedelta(seconds=807))
+        self.assertTrue(self.assess()['characterizationComplete'])
+
+    def test_zero_and_one_partial_attempts_preserve_zero_duration_raw_receipts(self):
+        for attempts in (0, 1):
+            self.result = characterization_result(self.packet)
+            self.result['phases'] = self.result['phases'][:1]
+            phase = self.result['phases'][0]
+            phase.update(attempted=attempts, valid=attempts, statusCounts={'200': attempts} if attempts else {},
+                         responseBytes=attempts * 100)
+            self.result.update(attempted=attempts, trafficComplete=False, failureCategory='interrupted')
+            self.retime([timedelta(0)])
+            driver.validate_result(self.packet, SHA, self.result)
+            self.assertFalse(self.assess()['characterizationComplete'])
+
+    def test_partial_duration_uses_attempted_instead_of_planned_count(self):
+        self.result['phases'] = self.result['phases'][:2]
+        self.result['phases'][1].update(attempted=3, valid=2, statusCounts={'200': 2, '0': 1},
+                                        errors={'interrupted': 1}, responseBytes=200)
+        self.result.update(attempted=4, trafficComplete=False, failureCategory='interrupted')
+        self.retime([timedelta(0), timedelta(seconds=2)], phase_gap=timedelta(seconds=1))
+        driver.validate_result(self.packet, SHA, self.result)
+        self.assertFalse(self.assess(2)['characterizationComplete'])
+        self.retime([timedelta(0), timedelta(seconds=2, microseconds=-1)], phase_gap=timedelta(seconds=1))
+        with self.assertRaisesRegex(driver.Refused, 'selected-phase-duration-impossible'):
+            driver.validate_result(self.packet, SHA, self.result)
+
+    def test_phase_budget_overrun_is_a_gap_without_discarding_raw_result(self):
+        durations = [timedelta(seconds=phase['maxSeconds']) for phase in self.packet['phases']]
+        durations[1] += timedelta(seconds=1)
+        self.retime(durations)
+        driver.validate_result(self.packet, SHA, self.result)
+        assessed = self.assess()
+        self.assertFalse(assessed['characterizationComplete'])
+        self.assertTrue(any('phase budget' in gap for gap in assessed['characterizationGaps']))
+
+    def test_aggregate_budget_overrun_is_a_characterization_gap(self):
+        durations = [timedelta(seconds=phase['maxSeconds']) for phase in self.packet['phases']]
+        self.retime(durations, phase_gap=timedelta(seconds=1))
+        driver.validate_result(self.packet, SHA, self.result)
+        assessed = self.assess()
+        self.assertFalse(assessed['characterizationComplete'])
+        self.assertTrue(any('aggregate time budget' in gap for gap in assessed['characterizationGaps']))
+
+    def test_initial_delay_consumes_the_aggregate_budget_but_cleanup_tail_does_not(self):
+        for prefix, cleanup, complete in (
+            (timedelta(seconds=1000), timedelta(0), False),
+            (timedelta(seconds=3), timedelta(0), True),
+            (timedelta(seconds=3, microseconds=1), timedelta(0), False),
+            (timedelta(seconds=3), timedelta(seconds=5), True),
+        ):
+            self.result = characterization_result(self.packet)
+            for phase in self.result['phases']:
+                for field in ('startedAt', 'endedAt'):
+                    phase[field] = driver.utc(driver.stamp(phase[field]) + prefix)
+            self.result['completedAt'] = driver.utc(driver.stamp(self.result['phases'][-1]['endedAt']) + cleanup)
+            driver.validate_result(self.packet, SHA, self.result)
+            assessed = self.assess()
+            self.assertEqual(assessed['characterizationComplete'], complete)
+            self.assertEqual(any('from result start' in gap for gap in assessed['characterizationGaps']), not complete)
+            self.assertFalse(assessed['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
+            self.assertFalse(assessed['qualificationPassed'])
+
+    def test_cleanup_boundary_and_result_cleanup_tail_are_distinct(self):
+        durations = [timedelta(seconds=phase['maxSeconds']) for phase in self.packet['phases']]
+        self.retime(durations, cleanup_tail=timedelta(seconds=5))
+        self.assertTrue(self.assess()['characterizationComplete'])
+        self.packet['window']['expiresAt'] = driver.utc(NOW + timedelta(seconds=899))
+        self.result['completedAt'] = self.result['phases'][-1]['endedAt']
+        driver.validate(self.packet, NOW, self.proposal)
+        assessed = self.assess()
+        self.assertFalse(assessed['characterizationComplete'])
+        self.assertTrue(any('absolute cleanup boundary' in gap for gap in assessed['characterizationGaps']))
+
+    def test_selected_offline_assessment_binds_raw_files_without_traffic(self):
+        with tempfile.TemporaryDirectory(prefix='nft275-test-') as directory:
+            root = Path(directory)
+            packet_path = root / 'packet.json'; packet_path.write_bytes(driver.canonical(self.packet))
+            packet_sha = hashlib.sha256(packet_path.read_bytes()).hexdigest()
+            self.result['packetSHA256'] = packet_sha
+            run_path = root / 'result.json'; run_path.write_bytes(driver.canonical(self.result))
+            run_sha = hashlib.sha256(run_path.read_bytes()).hexdigest()
+            evidence = counters(self.result, self.packet, popular_hits=560)
+            evidence.update(packetSHA256=packet_sha, runSHA256=run_sha)
+            counter_path = root / 'counters.json'; counter_path.write_bytes(driver.canonical(evidence))
+            counter_sha = hashlib.sha256(counter_path.read_bytes()).hexdigest()
+            parent_path = root / 'proposal.json'; parent_path.write_bytes(driver.canonical(self.proposal))
+            args = ['--packet', str(packet_path), '--packet-sha256', packet_sha, '--proposal', str(parent_path),
+                    '--out', str(root / 'assessment'), '--assess-cache', str(counter_path), '--counters-sha256', counter_sha,
+                    '--result', str(run_path), '--result-sha256', run_sha]
+            with patch.object(driver, 'token_from_fd', side_effect=AssertionError('credential read forbidden')), patch.object(driver.socket, 'socket', side_effect=AssertionError('network forbidden')):
+                self.assertEqual(driver.main(args), 2)
+            assessment = json.loads((root / 'assessment/assessment.json').read_bytes())
+            self.assertTrue(assessment['characterizationComplete'])
+            self.assertEqual(assessment['phases'][1]['cacheHitMillionths'], 800000)
+            self.assertFalse(assessment['httpCriteriaEstablishedBySuppliedReviewedEvidence'])
 
 
 class CredentialTransportCLITests(unittest.TestCase):
@@ -662,8 +991,10 @@ class CredentialTransportCLITests(unittest.TestCase):
             parent_path = root / 'proposal.json'; parent_path.write_bytes(driver.canonical(proposal))
             args = ['--packet', str(packet_path), '--packet-sha256', packet_sha, '--proposal', str(parent_path), '--out', str(root / 'assessment'), '--assess-cache', str(counter_path), '--counters-sha256', counter_sha, '--result', str(run_path), '--result-sha256', run_sha]
             with patch.object(driver, 'token_from_fd', side_effect=AssertionError('credential read forbidden')), patch.object(driver.socket, 'socket', side_effect=AssertionError('network forbidden')):
-                self.assertEqual(driver.main(args), 0)
-            self.assertFalse(json.loads((root / 'assessment/assessment.json').read_bytes())['qualificationPassed'])
+                self.assertEqual(driver.main(args), 2)
+            assessment = json.loads((root / 'assessment/assessment.json').read_bytes())
+            self.assertFalse(assessment['qualificationPassed']); self.assertFalse(assessment['characterizationComplete'])
+            self.assertFalse(assessment['sustainedPopularAcceptanceEstablished'])
 
     def test_packet_hash_refused_before_credential_or_transport(self):
         with tempfile.TemporaryDirectory(prefix='nft273-test-') as directory:
