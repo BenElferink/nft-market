@@ -107,21 +107,47 @@ func cloudJSON(ctx context.Context, client *http.Client, endpoint string, out an
 		return errors.New("Native platform request failed or timed out")
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		if response.StatusCode == 403 {
-			return errors.New("Read permission for this native source is unavailable")
-		}
-		return errors.New("Native platform source returned an unavailable response")
-	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
 	if err != nil || len(raw) > 2<<20 {
 		return errors.New("Native platform response exceeds the read bound")
+	}
+	if response.StatusCode != http.StatusOK {
+		return cloudResponseError(response.StatusCode, raw)
 	}
 	if err = json.Unmarshal(raw, out); err != nil {
 		return errors.New("Native platform response is not supported")
 	}
 	return nil
 }
+
+// cloudResponseError projects only fixed causes from the bounded native error
+// envelope. Provider messages, metadata and arbitrary reason text stay private.
+func cloudResponseError(status int, raw []byte) error {
+	if status == http.StatusForbidden {
+		var envelope struct {
+			Error struct {
+				Details []struct {
+					Type   string `json:"@type"`
+					Reason string `json:"reason"`
+					Domain string `json:"domain"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(raw, &envelope) == nil {
+			for _, detail := range envelope.Error.Details {
+				if detail.Type == "type.googleapis.com/google.rpc.ErrorInfo" && detail.Domain == "googleapis.com" && detail.Reason == "BILLING_DISABLED" {
+					return errors.New("Billing is disabled for this native source")
+				}
+			}
+		}
+		return errors.New("Native source access was denied; its cause is unavailable")
+	}
+	if status == http.StatusNotFound {
+		return errors.New("The configured native resource was not found")
+	}
+	return errors.New("Native platform source returned an unavailable response")
+}
+
 func safeRevision(raw string) string {
 	parts := strings.Split(raw, "/")
 	name := parts[len(parts)-1]
@@ -179,6 +205,8 @@ func collectCloudDiagnostics(ctx context.Context, client *http.Client, c cloudDi
 			resources := []map[string]any{}
 			state := "ok"
 			reason := ""
+			failedReads := 0
+			failureReason := ""
 			names := append([]string{}, c.Services...)
 			if c.WorkerPool != "" {
 				names = append(names, c.WorkerPool)
@@ -190,10 +218,21 @@ func collectCloudDiagnostics(ctx context.Context, client *http.Client, c cloudDi
 				}
 				expected := "projects/" + c.Project + "/locations/" + c.Region + "/" + path + "/" + name
 				var resource cloudRunResource
-				if err := cloudJSON(ctx, client, "https://run.googleapis.com/v2/"+expected, &resource); err != nil || resource.Name != expected {
+				err := cloudJSON(ctx, client, "https://run.googleapis.com/v2/"+expected, &resource)
+				if err != nil || resource.Name != expected {
+					cause := "Native resource identity did not match the configured resource"
+					if err != nil {
+						cause = err.Error()
+					}
+					failedReads++
+					if failureReason == "" {
+						failureReason = cause
+					} else if failureReason != cause {
+						failureReason = "Configured Cloud Run resources returned different unavailable causes"
+					}
 					state = "partial"
 					reason = "One or more configured Cloud Run resources could not be observed"
-					resources = append(resources, map[string]any{"name": name, "kind": kind, "state": "unavailable", "instances": nil})
+					resources = append(resources, map[string]any{"name": name, "kind": kind, "state": "unavailable", "reason": cause, "instances": nil})
 					continue
 				}
 				ready := "unknown"
@@ -228,6 +267,11 @@ func collectCloudDiagnostics(ctx context.Context, client *http.Client, c cloudDi
 			s := observedRuntime("cloud-run-v2", map[string]any{"resources": resources}, time.Now().UTC())
 			s.Status = state
 			s.Reason = reason
+			if failedReads == len(names) {
+				s.Status = "unavailable"
+				s.SampledAt = nil
+				s.Reason = failureReason
+			}
 			put("cloudRun", s)
 		})
 	}
@@ -333,6 +377,8 @@ func collectCloudMetrics(ctx context.Context, client *http.Client, c cloudDiagno
 	var oldestSample time.Time
 	status := "ok"
 	reason := ""
+	failedReads := 0
+	failureReason := ""
 	filters := []string{}
 	if len(c.Services) > 0 || c.WorkerPool != "" {
 		filters = append(filters, `metric.type="run.googleapis.com/container/instance_count" AND resource.labels.location="`+c.Region+`"`)
@@ -368,6 +414,12 @@ func collectCloudMetrics(ctx context.Context, client *http.Client, c cloudDiagno
 		}
 		if err := cloudJSON(ctx, client, "https://monitoring.googleapis.com/v3/projects/"+c.Project+"/timeSeries?"+q.Encode(), &result); err != nil {
 			status = "partial"
+			failedReads++
+			if failureReason == "" {
+				failureReason = err.Error()
+			} else if failureReason != err.Error() {
+				failureReason = "Multiple native metric reads are unavailable"
+			}
 			reason = "Some native metric evidence is unavailable"
 			continue
 		}
@@ -441,6 +493,9 @@ func collectCloudMetrics(ctx context.Context, client *http.Client, c cloudDiagno
 		s.SampledAt = nil
 		s.Status = "unavailable"
 		s.Reason = "No fresh native metric sample is available"
+		if failedReads > 0 && failedReads == len(filters) {
+			s.Reason = failureReason
+		}
 	}
 	return s
 }
