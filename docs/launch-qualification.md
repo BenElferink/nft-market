@@ -1,0 +1,210 @@
+# One launch-profile qualification proposal
+
+`scripts/plan-launch-qualification.py` prepares an NFT-197 approval proposal for
+one launch SQL tier and one continuous worker. It complements the
+[local load smoke](load-qualification.md), [Cloud Run runtime](cloud-run-runtime.md)
+and [recovery contract](migration-recovery.md). It performs no experiment and
+cannot produce a controller `Publication`, qualify a profile or approve cutover.
+
+```sh
+python3 -B scripts/plan-launch-qualification.py \
+  --input /private/tmp/launch-input.json \
+  --out /private/tmp/launch-proposal.json
+```
+
+Output is an exclusive mode0600 file; an existing file or symlink is refused.
+Input is at most1MiB, with exact keys, no duplicate keys, JSON floats or nonfinite
+numbers. UTC timestamps use `YYYY-MM-DDTHH:MM:SS[.ffffff]Z`. References are
+lowercase64-character SHA-256 values or `null`, never URLs. Monetary decimals
+are strings, and cost-component values are integer USD millionths or `null`.
+No credential, environment payload, arbitrary command, provider URL or prose
+field is accepted. The program has no network, subprocess, approval, execution
+or clock-override mode; it opens only the explicit input, its own source for a
+fingerprint, and the new output.
+
+## Compact input contract
+
+The complete synthetic shape is `fixture()` in
+`scripts/test_plan_launch_qualification.py`. Its hashes and observations are
+test data, not receipts to submit. Replace them with exact safe metadata or
+`null`; never advance an observation time just because a proposal was prepared.
+
+| Top-level key | Fields |
+| --- | --- |
+| `schemaVersion` | Integer1. |
+| `release` | `revision` (40-character Git SHA), `apiImage`, `workerImage`. Images are immutable `public-api` / `continuous-worker` digests in `us-central1-docker.pkg.dev/ben-gcloud/nft-market`, or `null` with a gap. |
+| `source` | `observedAt`, `evidenceSha256`, `primaryUID`, `databaseOID`, `sourceDatabaseBytes`, `dumpBytes`, `migrationSetSha256`, `schemaSha256`, `indexSetSha256`. Each may be `null`. |
+| `sql` | Exact `resource`, `connectionName`, `createTime`; nullable `observedAt`, `evidenceSha256`, `databaseOID`, `observedMaxConnections`, `migrationSetSha256`, `schemaSha256`, `indexSetSha256`. |
+| `apiObserved` | `observedAt`, `evidenceSha256`, `serviceUID`, `readyRevision`; retained cold-stage integer `minInstances:0`, `maxInstances:1`, `concurrency:1`, `poolSize:2`. |
+| `workerObserved` | `observedAt`, `evidenceSha256`, `uid`, `readyRevision`, initially all `null`. A nonnull UID/revision must be a complete matching pair. |
+| `proposal` | Nullable `apiMaxInstances` (1–8) and `apiConcurrency` (1–20). These are proposed limits, separate from the observed cold service. |
+| `dataPlan` | `method: full-logical-restore-then-migrate`, `receivingDatabase: aggro`, `coldTargetDisposition`, `physical` (below). |
+| `workload` | Nullable `totalSeconds`, `trafficSeconds`, `maxRequests`, `maxConcurrency`, `distinctKeys`, `coldStartSamples`, `idleObservationSeconds`, `interruptions`, `requestsPerSecond`, `selectorEvidenceSha256`. |
+| `provider` | `mode: unchanged-reviewed-source`, nullable `maximumExtraRequests`, `maximumExtraSessions`, `identityEvidenceSha256`, `meterEvidenceSha256`. |
+| `funding` | Nullable `maximumExperimentUsd`, `costEvidenceAt`, `expiresAt`, `cleanupOwner`; complete `experimentComponentsUsdMicros` and `monthlyGrossComponentsUsdMicros` maps with nullable values. |
+| `evidence` | Every gate below mapped to SHA-256 or `null`. |
+
+This version binds retained SQL `projects/ben-gcloud/instances/aggro-run-sql`,
+connection `ben-gcloud:us-central1:aggro-run-sql`, createTime
+`2026-10-24T16:24:16.039Z`. A known SQL connection limit must be150; the source's
+200 cannot be copied to it. Retained API UID is
+`7413b6b9-6a9f-47f3-bc23-0fac5da75849`, with revisions under
+`projects/ben-gcloud/locations/us-central1/services/aggro-run-api`.
+The proposed worker resource is
+`projects/ben-gcloud/locations/us-central1/workerPools/aggro-run-worker`; that
+name and a published image prove neither creation nor ingestion. Unknown
+observations remain unknown. Historical observations older than24h remain
+unchanged and add a refresh gap; future observations are refused.
+
+## Fixed profile and data boundary
+
+The single proposal uses `db-custom-1-3840` (1CPU/3840MiB), declared100GiB,
+one manually selected worker (1CPU/2048MiB), worker pool4 and separate collector
+pool1. The worker continues while the API scales to zero. API is1CPU/512MiB,
+min0/pool2, with the proposed max/concurrency above. Revision overlap remains2;
+worker drain/common deadline/cleanup are7/8/1seconds. There is no second-worker
+or larger-SQL proposal, no six-profile growth qualification and no controller
+or Scheduler activation.
+
+All eight existing role caps remain unchanged: API32, authorizer8, indexer16,
+console8, collector4, controller4, migrator2, operator2. Their76 slots plus
+reserve10 total86; the70% rule requires a minimum123 connections and allows105
+at an observed150. This is connection-budget arithmetic only. Fresh actual
+roles, recursive memberships, target OID and connector/private routing still
+need independent evidence. Disarmed roles remain in the budget.
+
+`sourceDatabaseBytes` is observed `pg_database_size`, including existing indexes;
+it is not logical dump size, compressed size or expected target physical use.
+For the retained55,890,451,479-byte source observation, the declared100GiB
+planning envelope is:
+
+```text
+100 * 1024^3 * 70% = 75,161,927,680 bytes
+75,161,927,680 - 55,890,451,479 = 19,271,476,201 bytes (~17.948GiB)
+```
+
+That residual is an upper-bound planning allowance for additional migration,
+system, WAL/index and restore scratch; it is **not observed free headroom** or a
+promise of the restored size. No resize is assumed or proposed. Catalog hashes
+require catalog evidence; do not relabel DDL hashes or invent the target OID.
+
+`coldTargetDisposition` is `undecided` or
+`replace-exact-cold-database-after-separate-approval`. The cold039 database and
+its two markers do not represent the live023 dataset and are not implicitly
+disposable. Source safety plus separate data/disposition/funding approval must
+precede any mutation. Preserve the SQL instance, deletion protection, backups
+and earlier proof. Verify the exact receiving database empty before a full
+logical restore; no data-only merge, trigger bypass or silent new database.
+Restore/migrate and verify original bytes, NULL versus known-empty, economic and
+signed-intent state, claims, owners/ACLs and representative cardinality/skew.
+
+`dataPlan.physical` has nullable `capacityBytes`, `baseUsedBytes`,
+`additionalWalPeakBytes`, `additionalIndexPeakBytes`,
+`additionalRestoreScratchPeakBytes`, `observedAt`, `evidenceSha256`.
+Base means actual whole-filesystem use on the representative target; increments
+are conservative peak additions **beyond** that base. Do not count all existing
+indexes twice or substitute source database/dump bytes. Actual capacity cannot
+exceed the declared100GiB profile in this proposal. Known base greater than
+capacity is contradictory. A complete reported budget over70% adds a failing
+headroom gap. Known partial usage also has a `knownPeakLowerBoundBytes` subtotal:
+when that alone exceeds70% of known capacity, unknown increments cannot conceal
+the failure. Full peak/free totals stay `null` until every quantity is known;
+no known usage leaves the lower bound `null`, not zero. Unknown capacity cannot
+establish a free percentage. Passing arithmetic never becomes verified capacity.
+
+## Bounded workload, costs and interruption
+
+All workload limits may remain `null` during preparation. Before execution,
+select an explicit low-traffic peak envelope and selector/response-validator
+receipt; daily viewers do not determine peak concurrency. Parser ceilings are
+4h total experiment,1h traffic/idle observation,1,000,000 HTTP attempts,160
+concurrent requests,10,000 keys,100 cold samples and one interruption. These
+are refusal bounds, not performance targets or permission to generate that
+load. Proposed HTTP concurrency cannot exceed API max×concurrency. Request
+budget must cover the rounded-up sustained rate×duration plus cold samples;
+even partly specified limits must admit a possible complete workload within
+the hard request/concurrency ceilings. A known rate uses the minimum1second
+when traffic duration is unknown, and cold samples reserve at least1request.
+Total time reserves at least9seconds
+for the worker's8-second common drain deadline and1-second cleanup, beyond
+traffic/idle phases. Startup and native owned-resource cleanup may need more
+time; the eventual bounded driver must account for them separately. Unknown
+phase lengths use only their minimum when checking impossibility, without
+filling the input's unknown fields. Redirects/proxies are forbidden; requests have no body,
+responses are bounded at256KiB, and the eventual driver must bind the native
+private URI/identity without accepting arbitrary external targets.
+
+The eventual workload must validate actual response identities/owners/string
+prices and separate popular warm/cacheable, unique and private/no-store cases.
+Only the popular-cacheable phase supplies the95% hit denominator; never pool
+it with warmup/private traffic. Cold-start distribution requires native target
+observations. Worker evidence requires real canonical/provider/queue freshness,
+not eight synthetic jobs. No actual signing or submission is proposed. The
+existing loopback-only local harness cannot execute this target plan; a bounded
+private-target driver still needs separate implementation/review/authorization.
+Read-only target SLOs preserve cached p95≤300ms, uncached p95≤1000ms, popular-only
+hits≥95% and zero response-identity/invariant errors. Cold samples stay a separate
+distribution. Transaction preparation/submission performance remains explicitly
+unmeasured and outside this read-only experiment; its separate acceptance and
+signing/trading authority are not waived.
+
+Provider bounds include the existing source and proposed experiment together.
+Known-zero extra requests/sessions cannot prove ingestion freshness. Leave
+identity, eligibility, meter coefficients and quota attribution unknown without
+real receipts. Do not require optional Adder/Dingo or enroll a paid provider.
+
+Both cost maps require exactly the existing capacity components:
+`sqlCompute`, `sqlStorage`, `backupRetained`, `walPitr`, `archiveStorage`,
+`archiveVersions`, `archiveOperations`, `worker`, `api`, `console`, `authorizer`,
+`gateway`, `egress`, `provider`, `controllerScheduler`, `collectorRegistry`,
+`observability`, `dnsSecrets`, `stackOverlap`. Experimental incremental cost and
+gross H730 monthly scope are separate. Explicit zero is known-zero; missing
+values are `null`, and any unknown leaves the total unknown. No known values
+means even the known subtotal is `null`. Cost evidence older than48h adds a
+refresh gap. A proposed experiment ceiling is positive and at most450USD;
+known experiment costs above it are refused. Known partial experiment costs
+above the hard450USD ceiling are refused even with an undecided selected
+ceiling; unknown components cannot make that proposal fit. Known monthly components above
+450USD add an acceptance blocker under the existing growth-refusal policy.
+Neither amount is a billing cap or authorization. Cold-stage funding and the
+retained SQL base estimate do not fund this experiment or establish its total.
+
+An optional proposed expiry is future and at most31days away, with room for
+the proposed total duration. The output's24h review expiry is preparation
+lifetime, not a test/cutover date. Actual approval must name absolute stop and
+cleanup deadlines, owner, exact owned UIDs, credential lifecycle, cost scope and
+interruption handling. Stop new work at expiry; retain ambiguous receipts and
+reconcile before retry. Never prefix-delete source/shared SQL/backups, start a
+clone or reactivate registry pruning.
+
+## Proposal versus acceptance
+
+Pre-execution gate names are `releaseIdentity`, `sourceSafety`,
+`dataAndDispositionApproval`, `emptyDestination`, `targetPrivateRoles`,
+`providerBudget`, `fundingAndExecutionApproval`, `interruptionApproval`,
+`cleanupAndPruning`. These describe boundaries **before load starts**, not
+evidence that must already exist to prepare or approve a proposal: exact
+approval precedes mutation, then empty-destination proof precedes restore, then
+fresh identity/role/physical checks precede load.
+
+Later acceptance gates are `representativeData`, `postMigrationCatalog`,
+`physicalHeadroom`, `apiLoad`, `workerFreshness`, `coldStartAndScaleZero`,
+`interruptionReconciliation`, `meteredCosts`, `recovery`. Native seven-day and
+application/evidence RPO≤300s/RTO≤4h acceptance are distinct from a ready SQL
+clone or synthetic marker proof. Reuse valid existing recovery evidence; this
+proposal never requests another clone/forced backup. Seven-day recovery is not
+an impossible prerequisite for merely preparing a proposal.
+
+Every output remains `execution: not-authorized`, `preparation: review-only`,
+`profileQualified: false`, `targetEvidenceVerified: false`,
+`automaticSelectionAllowed: false`, `controllerPublication: null` and both
+`cutoverAuthorized` / `registryReactivationAuthorized: false`. Supplied hashes
+are `supplied-unverified`; unmeasured acceptance metrics stay `null`. Actual
+experiment execution, evidence acceptance, controller publication, production
+transfer/cutover and later retirement each retain their separate authority.
+
+Focused offline checks:
+
+```sh
+python3 -B -m unittest discover -s scripts -p 'test_plan_launch_qualification.py' -v
+```

@@ -279,8 +279,11 @@ No cleanup or rollback request is executed by this tool.
 The current registry cleaner depends on Kubernetes inventory and its shared
 Lease. Moving only its CronJob image to Run is unsafe. Before target images can
 be pruned or GKE retired, qualify complete Run/GKE-overlap revision/job/rollback
-inventory and one shared publisher/deployer/pruner lock. Keep cleanup dry-run
-and coordinate the old cleaner's suspension/handoff. Existing registry/image,
+inventory and one shared publisher/deployer/pruner lock. Keep the old cleaner suspended throughout overlap; a dry-run report alone is
+not a safe handoff. Prepare the secret-free [registry preservation packet](registry-preservation.md)
+covering every supplied GKE/Run/revision/job/worker and frozen recovery reference.
+Complete inventory plus a separately reviewed ongoing-disabled disposition or
+shared coordination outside retired GKE is still required. Existing registry/image,
 backup and source rollback obligations survive cluster retirement.
 
 Prepare the [single-writer cutover packet](platform-cutover.md) and

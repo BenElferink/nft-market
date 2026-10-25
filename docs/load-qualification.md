@@ -7,6 +7,11 @@ local run establishes fixture execution and invariants on the recorded host;
 it does not qualify a Cloud Run/Cloud SQL profile, a full historical index,
 ledger inclusion, cold starts, recovery or monthly cost.
 
+For the later exact-target launch experiment, prepare the separate
+[launch qualification proposal](launch-qualification.md). It retains missing
+data, headroom, provider, funding and acceptance measurements as gaps; the local
+smoke below does not authorize or qualify that experiment.
+
 ## Run locally
 
 Use the repository's pinned Go toolchain, Python 3, Docker Desktop and an already

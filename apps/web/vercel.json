@@ -11,7 +11,8 @@
       "codex/nft-245-console-publish": false,
       "codex/nft-246-scoped-role-provisioning": false,
       "codex/nft-257-run-create-name": false,
-      "codex/p-nft-13-cutover-prep": false
+      "codex/p-nft-13-cutover-prep": false,
+      "codex/p-nft-13-qualification-prep": false
     }
   }
 }
