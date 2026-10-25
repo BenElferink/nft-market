@@ -31,6 +31,58 @@ renames count. The selector's focused tests run before selection.
 Required check names are preserved. Do not remove post-merge verification or
 rename a required check without verifying the repository's branch policy.
 
+## Source-only Vercel delivery
+
+The native `Vercel` status remains required. A backend or standalone console
+change may use the declared source-only branch policy in
+`scripts/vercel-source-only.mjs`. Its ignored-build command first runs the
+focused Node policy tests, then verifies a frozen fingerprint of the complete
+storefront inputs before requesting cancellation. The install fallback repeats
+those tests before admission and dependency installation, so failed policy tests
+cannot fall through into an application build.
+The fingerprint covers cumulative changes, shared packages, root configuration,
+registry/cache contracts and unknown paths; it does not rely on the previous
+commit or shallow checkout history. Exclusions are `apps/console/**`, its
+`backend/console.openapi.json` contract, `docs/**`, `deploy/**`, backend Go files,
+flat `backend/migrations/*.sql` files and the policy helper/test themselves.
+Normalization removes only the exact reviewed command overrides and declared
+source-only branch entries; other Vercel configuration remains protected.
+
+Each declared branch must have an explicit enabled Git deployment rule. That
+permits Vercel to evaluate the ignored-build command and report its genuine
+result. It is not preview approval: separate install and build guards reject
+source-only branches even if cancellation fails or relevant inputs changed.
+Missing Git context, a dirty checkout, a foreign repository, a changed `main`
+gate or altered guard commands fail closed. Other valid branches retain the
+normal frozen pnpm install and storefront build. Automatic `main` deployment
+remains disabled.
+
+Manual Vercel builds must also carry valid Git metadata for the exact clean
+checkout and an enabled branch. Missing metadata or a configured false branch
+is refused by the install/build guard. Keep local `pnpm` verification separate;
+changing a production gate or adding a different trusted build context requires
+its own reviewed operator change.
+
+Before publishing a source-only branch, review its full diff, add its exact name
+to the helper and Git deployment rules, and run:
+
+```sh
+node --test scripts/vercel-source-only.test.mjs
+node scripts/vercel-source-only.mjs --fingerprint
+```
+
+Changing the frozen fingerprint requires review of the newly included storefront
+inputs and genuine preview verification through the approved preview workflow.
+Do not update it merely to clear a failed source-only check. A branch with
+storefront changes must use that preview workflow instead.
+
+Read back the current-head native Vercel status and required-check source before
+merging. An ignored-build success means the declared storefront inputs are
+unchanged; it does not prove backend/console tests or application deployment.
+Those checks and review remain required for their affected scope. A canceled
+Vercel record can retain a generated URL and terminal timestamps without a READY
+application; verify its actual state and publication metadata separately.
+
 ## Database-backed transaction integration
 
 The browser transaction job has its own PostgreSQL 16 service and supplies
