@@ -16,7 +16,11 @@
       "codex/nft-273-private-launch-reads": false,
       "codex/nft-279-phase-pacing": false,
       "codex/nft-280-gke-replica-controls": false,
-      "codex/nft-281-ambient-reels": true
+      "codex/nft-281-ambient-reels": true,
+      "codex/nft-286-native-skip-probe": true
     }
-  }
+  },
+  "ignoreCommand": "node -e \"process.exit(0)\"",
+  "installCommand": "node -e \"process.stderr.write('NFT-286 capability probe forbids installation\\n');process.exit(1)\"",
+  "buildCommand": "node -e \"process.stderr.write('NFT-286 capability probe forbids builds\\n');process.exit(1)\""
 }
