@@ -140,8 +140,19 @@ Only the popular-cacheable phase supplies the95% hit denominator; never pool
 it with warmup/private traffic. Cold-start distribution requires native target
 observations. Worker evidence requires real canonical/provider/queue freshness,
 not eight synthetic jobs. No actual signing or submission is proposed. The
-existing loopback-only local harness cannot execute this target plan; a bounded
-private-target driver still needs separate implementation/review/authorization.
+existing loopback-only local harness cannot execute this target plan. The
+separate [private-target read runner](private-launch-reads.md) collects bounded
+HTTP evidence only after its exact target, funding and lifetime gates; neither
+that runner nor this proposal supplies independent native/cache/cost proof.
+At low rates, distinguish representative sustained browsing from a short warm
+cache characterization. A single hot key requested once per second still
+reloads under the five-second market TTL; a long phase cannot simply assume
+95% hits. Specify the popular denominator, duration, sample count, cadence and
+key skew before choosing execution. A tiny sample inside one TTL can demonstrate
+cache operation and conditional latency without establishing sustained hit-rate
+acceptance. Preserve measured low-rate fractions and leave separate proof open;
+do not lengthen freshness or raise traffic to manufacture a pass.
+
 Read-only target SLOs preserve cached p95≤300ms, uncached p95≤1000ms, popular-only
 hits≥95% and zero response-identity/invariant errors. Cold samples stay a separate
 distribution. Transaction preparation/submission performance remains explicitly

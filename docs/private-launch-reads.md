@@ -1,0 +1,258 @@
+# Bounded private launch HTTP reads
+
+`scripts/run-private-launch-reads.py` is the NFT-273 target-specific HTTP driver.
+Its default mode only validates local files and creates a private review receipt.
+It never creates Jobs, tokens, cloud resources or SQL connections. The
+[launch proposal](launch-qualification.md) and [local smoke](load-qualification.md)
+retain their separate contracts. Source merge and local tests authorize no target
+execution. Every mode keeps `qualificationPassed: false`, controller publication
+null and cutover unauthorized.
+
+## Approval and external operators
+
+A later separately approved execution packet must bind this exact driver hash,
+the raw reviewed proposal hash, immutable release, the retained native API/SQL
+identities, independently selected response expectations, a future execution
+Job's exact identity, funding, private route, request limits and cleanup scope.
+An arbitrary nonnull SHA256 is not approval, identity verification or evidence
+that a prerequisite passed. The driver checks bindings and refusal bounds; all
+native observations and approval/provenance receipts remain supplied/unverified.
+The old cold-stage Job allowance is consumed. Nothing here extends that allowance
+or creates replacement execution infrastructure.
+
+Use the existing receipt-bound operators to establish fresh API/revision/SQL
+identity, scoped roles and max_connections, native private routing, internal
+Run ingress, IAM checks/invoker scope, default-deny namespace egress, admitted
+runner resources, one-Job/Pod ownership, token production and exact UID cleanup.
+The runner has no alternative target, metadata/auth URL, proxy, DNS, tunnel,
+provisioning, interruption, worker-control or recovery option. No original
+source/shared SQL/backups, registry policy or signing boundary changes here.
+
+Before traffic, independently approve and verify representative data/catalog,
+original bytes and NULL/known-empty, economic/signed-intent/claim invariants,
+physical headroom, the selected proposal/profile and exact funding/lifetime.
+The producer of `api.image` binds the approved immutable release image to the
+native observed revision, including a reviewed index/platform-child relationship
+when applicable. An image publication alone proves no runtime adoption.
+
+## Three modes
+
+A dry review (no token read, HTTP, authentication or native lookup):
+
+```sh
+python3 -B scripts/run-private-launch-reads.py \
+  --packet /private/path/execution-packet.json --packet-sha256 "$PACKET_SHA256" \
+  --proposal /private/path/reviewed-proposal.json --out /private/path/new-review
+```
+
+The directory must not exist. All input files are bounded regular nonsymlink
+files, read consistently and checked against their exact raw byte SHA256. Input
+parsing rejects duplicate JSON fields, fractional/nonfinite JSON numbers and
+unsupported execution-packet fields. Output is a new mode0700 directory of
+exclusive mode0600 JSON files. The synthetic shape is `fixture()` in
+`scripts/test_run_private_launch_reads.py`; none of its observations, selectors,
+UIDs, receipt hashes or credentials are native evidence to submit.
+
+After separate actual approval, `--execute --token-fd N` is the only execution
+mode. `N` is an inherited read-only regular-file descriptor owned by the current
+UID, mode0600 or stricter, containing at most16KiB of one exact JWT. Pipes,
+sockets, writable descriptors, CR/LF and malformed tokens are refused before
+reading as a credential. There is no JWT argument/environment option and no
+metadata/auth request. The external operator must produce the credential in the
+approved memory-backed private lifecycle, preserve the exact audience/principal,
+remove its own credential files and reconcile Job/Pod/credential cleanup. The
+runner closes its inherited descriptor after reading, keeps the bearer only in
+memory, clears its reference on completion, and never writes headers, claims,
+body/error text, paths, query strings or tokens to receipts. Python does not
+promise secure memory zeroization.
+
+JWT audience must equal the fixed native URI; issuer/principal/boolean email
+verification and integer issue/expiry/not-before claims are checked. These
+checks do **not** verify its signature or authenticate the principal. Only the
+target verifies IAM. No token refresh or automatic retry exists; expiry stops
+new dispatch and shuts down active sockets. A wall-clock check and a monotonic
+expiry bound both apply, so a backward wall-clock adjustment cannot extend the
+initial token lifetime. A new token/run needs the external stop/reconciliation
+and approval workflow.
+
+Execution first synchronizes exclusive `attempt.json` and its directory before
+reading the token or dispatching. An existing output cannot be reused. An
+uncertain/failed/interrupted attempt is retained; never retry by deleting it,
+renaming the run or treating a missing result as proof of no requests. Local
+file/directory fsync orders synchronization before dispatch; hardware power-loss
+survival is not experimentally established. The operator's Job/process deadline
+and cleanup remain necessary for host/process loss or local runtime failure.
+
+The output includes per-phase start/end receipts and `result.json`. Exit0 means
+valid offline input, or internally consistent supplied reviewed counter evidence;
+it is never profile qualification. Execute returns2 after complete traffic
+because cache/native qualification remains unresolved. Exit2 also represents
+unknown/failed counter assessment; exit1 means refused input or incomplete
+execution. Parse/validation/transport diagnostics contain no raw input values.
+
+## Exact version1 packet
+
+Top-level fields are exactly `schemaVersion` (integer1), `runId` (canonical UUID),
+`driverSHA256`, `proposalSHA256`, `releaseRevision` (Git40), `api`, `sql`, `route`,
+`approvals`, `window`, `limits`, `selectors`, `phases`.
+
+| Object | Exact fields |
+| --- | --- |
+| `api` | `resource`, `uid`, `createTime`, `revision`, `revisionUID`, `uri`, `image`, `minInstances`, `maxInstances`, `concurrency`, `poolSize`, `observedAt`, `evidenceSHA256` |
+| `sql` | `resource`, `connectionName`, `createTime`, `databaseOID`, `maxConnections`, `observedAt`, `evidenceSHA256` |
+| `route` | `vip`, `namespaceUID`, `jobUID`, `podUID`, `serviceAccountUID`, `serviceAccountEmail`, `observedAt`, `evidenceSHA256` |
+| `approvals` | SHA256 refs `execution`, `funding`, `cleanup`, `sourceData`, `catalog`, `headroom`, `rolesNetwork`, `iamCacheTransport`, `selectors`; string `maximumExperimentUsd` |
+| `window` | Absolute UTC `startsAt`, `expiresAt`; lifetime at most4h |
+| `limits` | Integer `maxRequests`1–1,000,000, `concurrency`1–160, string `requestsPerSecond` greater than0 and at most1000, integer `perRequestSeconds`1–15, `maxResponseBytes`1–262144, `trafficSeconds`1–3600, `cleanupReserveSeconds`9–3600 |
+
+The fixed API is `projects/ben-gcloud/locations/us-central1/services/aggro-run-api`,
+UID `7413b6b9-6a9f-47f3-bc23-0fac5da75849`, exact URI
+`https://aggro-run-api-5xpkb3ia5q-uc.a.run.app`; revision names belong to that
+service. Images are immutable `public-api` digests in the existing Aggro
+repository. SQL is `projects/ben-gcloud/instances/aggro-run-sql`, connection
+`ben-gcloud:us-central1:aggro-run-sql`, createTime
+`2026-10-24T16:24:16.039Z`, max_connections150, with a supplied actual database
+OID. API min0/pool2 remain fixed. Selected max/concurrency must match the parent
+proposal. Native observation metadata must be at most15minutes old at dispatch
+validation; it is not fetched or verified here. UTC uses `Z` and up to six
+fractional digits. The route VIP is one literal address199.36.153.8–11, with the
+existing `aggro-run-probe@ben-gcloud.iam.gserviceaccount.com` principal.
+
+The actual raw parent proposal must be `AggroLaunchQualificationProposal`.
+Release/target/selector receipt bindings must match. Selected request, concurrency,
+rate, key count, traffic duration, total lifetime and funding must be known;
+execution limits cannot exceed them, API max×concurrency or450USD. Parent expiry
+bounds the execution window. A proposal with unknown required selections cannot
+supply defaults or eligibility. Separate exact execution approval remains
+required even when all comparisons pass. Neither the proposal nor this driver
+enforces a cloud billing cap.
+
+## Selectors and workload
+
+Each selector is exactly `{id, path, evidenceSHA256, expected}`. Only fixed GET
+routes `/listings/page` and `/wallet/cardano/listings` are supported: both are
+SQL-only at the reviewed source. No provider/chain/config/holdings/owner endpoint,
+POST, request body or automatic discovery is permitted.
+
+Feed query keys are `limit`, `asOf` (both required), and optionally `chain`,
+`venue`, `q`, `from`, `to`, `cursor`, with one value each and bounded reviewed
+values. Chain is Cardano; limit is1–100. Wallet queries allow exactly one bounded
+`address`, with no inferred seller equality: same-stake/key enterprise rows can
+legitimately have a different seller. The server remains responsible for address
+validation. No arbitrary nonce fields, query-order/escape/case/whitespace aliases or
+default/JPG-venue aliases can create
+"unique" workload. The entire request path is at most4KiB.
+
+`expected` has exactly `rows`, `asOf`, `hasMore`, `nextCursor`. Rows must be
+nonempty independently expected ordered rows, at most100 per feed or500 per
+wallet. Feed envelope fields must match exactly with correct JSON types; wallet
+envelope expectations are all `null`. Each expected row requires `id`, `chain`,
+`venue`, `seller`, `priceLovelace`, `asset`, `utxo`, `collectionPolicyId`.
+`asset` includes exact `unit`, `policyId`, `assetName`, `quantity` strings;
+`utxo` includes exact `txHash` and integer `index`. Chain must be Cardano in the
+feed; `null` explicitly means absent from the wallet row, not a wildcard.
+Collection/unit/policy/name identities must agree. Price is a positive integer
+string and quantity a positive integer string. Only simple ADA listings are
+supported: any `nativePrice`, `priceAssets` or `marketOrder` field in an actual
+row is refused, including a null value; `auction`, `cnftClose` and `projectionId`
+are also unsupported. Optional `priceScope: asset` and `recoveryOnly: false`
+are accepted only when explicitly present in the expected row and matched
+exactly; absent and present states cannot drift. Order pricing or recovery-only
+rows are refused. Do not use this subset to qualify native
+consideration/bundles. Original row venues remain exact even for JPG filter
+aliases. Unknown rows, numeric/rounded prices, changed source/asset/owner,
+empty200, duplicates or drift fail; `asOf` is not an immutable SQL snapshot.
+
+Exactly six ordered phases each have `{kind, requests, maxSeconds, selectors}`:
+`warmup`, `popular`, `unique`, `private-authorization`, `private-cookie`, `wallet`.
+Warmup, private and wallet traffic are separate from the popular denominator.
+Popular selectors must be warmed; unique selectors must have distinct meaningful
+semantic keys outside the warmed/popular set, used exactly once. Every supplied
+selector must be used. All attempts, including warmup, failures and interrupted
+attempts, consume the aggregate budget. Request dispatch is paced globally;
+phases and delayed requests cannot reset the rate or cause catch-up bursts.
+Concurrency is bounded, no unbounded future queue is created, and no failure is
+retried. A first error stops new traffic and closes active sockets; already
+scheduled attempts may record status0 if dispatch never reached HTTP. Status,
+errors including401/403/429, bytes and latency are retained only as safe aggregate
+counts. Latencies cover all attempted outcomes, not only successful requests.
+
+Each phase's deadline includes its in-flight drain. Sum of phase budgets fits
+trafficSeconds; the absolute window additionally reserves cleanup time. A late
+start shortens available time rather than extending expiry. Wall and monotonic
+checks apply before dispatch and throughout collection; the watchdog shuts down
+and closes registered TCP/TLS sockets at attempt/experiment/token deadlines or
+SIGINT/SIGTERM, including slow headers/body trickles. There is no automatic
+retry, redirect, proxy, TLS bypass, compression, DNS or HTTP fallback. TLS keeps
+the exact native hostname/SNI and certificate verification while connecting only
+to the approved private VIP. Headers are capped at8KiB, bodies at the selected
+limit (one additional byte may be read only to detect oversize). Error bodies,
+redirect locations and arbitrary headers are never retained.
+
+## IAM, cache attribution and limits of acceptance
+
+All requests use `X-Serverless-Authorization` for IAM. Popular/unique/warmup leave
+application Authorization/Cookie absent; private phases add fixed synthetic
+Authorization/Cookie presence and require `Cache-Control: no-store`; wallet is
+also no-store. This does not weaken any cache bypass rule. Header support alone
+proves neither native transport nor privacy/cache behavior: actual
+`iamCacheTransport` qualification must establish those on the exact target before
+this workload is approved. The driver cannot manufacture that proof.
+
+`result.json` leaves every cached/uncached-only latency and popular hit rate null.
+Cache-Control, Age, ETag, latency and authenticated200 cannot establish a hit.
+Existing process-cumulative cache logs are emitted at most once per minute;
+unbound minute logs cannot establish phase boundaries, all-instance coverage,
+resets or absence of other requests.
+
+The separate offline assessment uses the same frozen packet/source and raw
+proposal, `--assess-cache COUNTERS --counters-sha256 SHA`, and
+`--result RESULT --result-sha256 SHA`, plus a new `--out` directory. It accepts
+historical execution metadata using the recorded run start, without making new
+requests or requiring a new token. The counter document is exactly
+`{runSHA256, packetSHA256, reviewSHA256, phases}`. Each phase is exactly
+`{kind, startedAt, endedAt, allInstancesCovered, noOtherTraffic,
+boundaryReviewSHA256, instances}`. Windows must match the run; coverage and
+exclusivity require explicit independently reviewed evidence. Each instance has
+`{revision, revisionUID, instanceID, before, after}`. Each sample has
+`{observedAt, resetID, hits, misses, coalesced, bypasses, rejected}`. Reset IDs are
+reviewed provenance SHA256s. All counters are nonnegative integers; before/after
+bracket the phase, match the exact revision/process, never decrease, and cannot
+reuse or overlap a preceding accepted sample window. All deltas must account for
+exactly the phase's attempted requests. Private phases must be entirely bypasses.
+Missing, inconsistent or unreviewed coverage keeps attribution null and fails
+HTTP criteria. Coalesced reads are not cache hits.
+
+Only popular hits divided by popular attempts produce a hit fraction. Aggregate
+counters cannot identify individual cached request timings in a mixed phase:
+cached-only p95 is established only for an all-hit phase, uncached-only p95 only
+for an all-miss/bypass phase. Otherwise those latency fields stay null. An
+internally consistent supplied counter assessment is explicitly not verified
+native provenance and never profile qualification.
+
+The retained five-second TTL and a sustained single-hot-key1RPS/15minute plan
+can yield roughly80–83% hits, not95% (NFT-275). A tiny fully warm within-TTL
+characterization can hit100%, but cannot qualify representative sustained
+browsing. No TTL, load or threshold change is included here. HTTP/counter criteria
+for one supplied phase never prove that the selected workload represents users.
+
+Native cold starts/scale-zero, SQL delay/headroom, continuous worker/provider
+freshness, cost, interruption/reconnection and recovery remain independent
+acceptance. Read-only browsing supplies no transaction preparation/submission,
+wallet ownership, signing or trading authority. No provider traffic is generated
+by this route allowlist. Controller publication, live cutover, retirement and
+registry reactivation remain separately gated.
+
+## Focused local verification
+
+```sh
+python3 -B -m unittest discover -s scripts -p test_run_private_launch_reads.py -v
+```
+
+Tests use synthetic packets/expectations/JWT bytes, injected transports and local
+AF_UNIX socket pairs. They exercise protocol/deadline controls without real
+HTTP/TLS target access, identity minting, cloud, SQL or provider calls. Fake
+claims/counters are not native evidence. The real execution runtime must include
+Python3.9+ with TLS roots; the earlier curl-only probe image is not assumed to
+contain Python. Publishing/admitting an exact runner runtime remains an external
+release/funding prerequisite, not an implicit infrastructure change here.
