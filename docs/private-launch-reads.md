@@ -75,6 +75,17 @@ expiry bound both apply, so a backward wall-clock adjustment cannot extend the
 initial token lifetime. A new token/run needs the external stop/reconciliation
 and approval workflow.
 
+TLS key logging is forbidden. Any `SSLKEYLOGFILE` setting, including an empty
+value, is refused before execute-mode input/output, credential access or TLS
+context creation. The credential reader and transport independently repeat
+the guard; the connection checks it before the default TLS factory, verifies
+that `keylog_filename` is disabled when the runtime supports it, and rechecks
+the context before creating a socket. Certificate verification and hostname
+checking must remain enabled. The runner does not silently clear settings or
+claim to remove files created by another process. Local fake-context tests
+cover supported logging states; they prove no live TLS/key-log behavior of a
+future runtime.
+
 Execution first synchronizes exclusive `attempt.json` and its directory before
 reading the token or dispatching. An existing output cannot be reused. An
 uncertain/failed/interrupted attempt is retained; never retry by deleting it,

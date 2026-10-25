@@ -324,7 +324,22 @@ class Clock:
     def mono(self): return time.monotonic()
 
 
+def reject_tls_keylogging():
+    # The default TLS factory may open a key-log file as soon as it sees this
+    # setting. Refuse presence, including an empty value, before calling it.
+    need('SSLKEYLOGFILE' not in os.environ, 'tls-keylogging-forbidden')
+
+
+def verify_tls_context(context):
+    reject_tls_keylogging()
+    # Some SSL runtimes do not implement key logging. If supported, only its
+    # disabled state is acceptable; no silent clearing of a configured log.
+    need(getattr(context, 'keylog_filename', None) is None, 'tls-keylogging-forbidden')
+    need(context.check_hostname is True and context.verify_mode == ssl.CERT_REQUIRED, 'tls-peer-verification-required')
+
+
 def token_from_fd(fd, uri, now):
+    reject_tls_keylogging()
     integer(fd, 3, 1048575)
     info = os.fstat(fd)
     need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0 and 0 < info.st_size <= MAX_TOKEN, 'unsafe-credential-fd')
@@ -366,10 +381,13 @@ class BoundedResponse(http.client.HTTPResponse):
 class PinnedConnection(http.client.HTTPSConnection):
     response_class = BoundedResponse
     def __init__(self, hostname, vip, timeout, active):
-        context = ssl.create_default_context(); context.minimum_version = ssl.TLSVersion.TLSv1_2
+        reject_tls_keylogging()
+        context = ssl.create_default_context(); verify_tls_context(context)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         super().__init__(hostname, 443, timeout=timeout, context=context)
         self.vip, self.active = vip, active
     def connect(self):
+        verify_tls_context(self._context)
         raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock = raw; self.active(raw)
         raw.settimeout(self.timeout); raw.connect((self.vip, 443))
@@ -391,6 +409,7 @@ class PrivateTransport:
         def active(sock):
             sockets.append(sock); runner.register(sock, until)
         try:
+            reject_tls_keylogging()
             connection = PinnedConnection(urlsplit(runner.packet['api']['uri']).hostname, runner.packet['route']['vip'], runner.remaining(until), active)
             headers = {'Accept': 'application/json', 'Accept-Encoding': 'identity', 'X-Serverless-Authorization': 'Bearer ' + runner.token}
             if kind == 'private-authorization': headers['Authorization'] = 'Bearer nft273-cache-bypass-only'
@@ -680,6 +699,7 @@ def main(argv=None):
     parser.add_argument('--token-fd', type=int); parser.add_argument('--result', type=Path); parser.add_argument('--result-sha256'); parser.add_argument('--counters-sha256')
     try:
         args = parser.parse_args(argv)
+        if args.execute: reject_tls_keylogging()
         need(args.out.name not in ('', '.', '..') and not args.out.exists() and not args.out.is_symlink(), 'new-output-directory-required')
         packet = read_regular(args.packet, args.packet_sha256)
         historical_result = read_regular(args.result, args.result_sha256) if args.assess_cache and args.result and args.result_sha256 else None

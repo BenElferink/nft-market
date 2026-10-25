@@ -434,7 +434,8 @@ class CredentialTransportCLITests(unittest.TestCase):
             def connect(self, destination): events.append(('connect', destination))
             def do_handshake(self): events.append(('handshake',))
         raw, wrapped = Sock(), Sock()
-        context = ssl.create_default_context()
+        with patch.dict(os.environ, {}, clear=True):
+            context = ssl.create_default_context()
         self.assertTrue(context.check_hostname); self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         class Context:
             minimum_version = None
@@ -448,6 +449,57 @@ class CredentialTransportCLITests(unittest.TestCase):
         self.assertIn(('connect', ('199.36.153.8', 443)), events)
         self.assertIn(('wrap', {'server_hostname': 'aggro-run-api-5xpkb3ia5q-uc.a.run.app', 'do_handshake_on_connect': False}), events)
         self.assertLess(events.index(('register', wrapped)), events.index(('handshake',)))
+
+    def test_execute_keylog_setting_refused_before_input_output_or_credentials(self):
+        for value in ('', '/synthetic/SENSITIVE-KEYLOG-DESTINATION'):
+            with self.subTest(value=bool(value)), tempfile.TemporaryDirectory(prefix='nft273-test-') as directory:
+                root = Path(directory)
+                args = ['--execute', '--packet', 'unused', '--packet-sha256', SHA, '--proposal', 'unused', '--out', str(root / 'out'), '--token-fd', '3']
+                error = io.StringIO()
+                with patch.dict(os.environ, {'SSLKEYLOGFILE': value}), patch.object(driver, 'read_regular', side_effect=AssertionError('input read forbidden')) as read, patch.object(driver, 'token_from_fd', side_effect=AssertionError('credential read forbidden')) as token, patch.object(driver.ssl, 'create_default_context', side_effect=AssertionError('TLS factory forbidden')) as factory, contextlib.redirect_stderr(error):
+                    self.assertEqual(driver.main(args), 1)
+                read.assert_not_called(); token.assert_not_called(); factory.assert_not_called()
+                self.assertFalse((root / 'out').exists()); self.assertNotIn('SENSITIVE', error.getvalue())
+
+    def test_direct_credential_reader_keylog_setting_refused_before_fd_access(self):
+        with patch.dict(os.environ, {'SSLKEYLOGFILE': ''}), patch.object(driver.os, 'fstat', side_effect=AssertionError('FD access forbidden')) as info:
+            with self.assertRaises(driver.Refused): driver.token_from_fd(3, driver.API_URI, NOW)
+        info.assert_not_called()
+
+    def test_tls_factory_keylog_guard_and_context_verification_fail_closed(self):
+        for value in ('', '/synthetic/SENSITIVE-KEYLOG-DESTINATION'):
+            with patch.dict(os.environ, {'SSLKEYLOGFILE': value}), patch.object(driver.ssl, 'create_default_context', side_effect=AssertionError('factory must not run')) as factory:
+                with self.assertRaises(driver.Refused): driver.PinnedConnection('synthetic', '199.36.153.8', 1, lambda _: None)
+            factory.assert_not_called()
+        class Context:
+            minimum_version = None
+            verify_mode = ssl.CERT_REQUIRED
+            check_hostname = True
+            post_handshake_auth = False
+            keylog_filename = None
+        for field, value in [('keylog_filename', '/synthetic/SENSITIVE-KEYLOG-DESTINATION'), ('check_hostname', False), ('verify_mode', ssl.CERT_NONE)]:
+            context = Context(); setattr(context, field, value)
+            with self.subTest(field=field), patch.dict(os.environ, {}, clear=True), patch.object(driver.ssl, 'create_default_context', return_value=context), patch.object(driver.socket, 'socket', side_effect=AssertionError('network forbidden')) as network:
+                with self.assertRaises(driver.Refused): driver.PinnedConnection('synthetic', '199.36.153.8', 1, lambda _: None)
+            network.assert_not_called()
+        with patch.dict(os.environ, {}, clear=True), patch.object(driver.ssl, 'create_default_context', return_value=Context()):
+            connection = driver.PinnedConnection('synthetic', '199.36.153.8', 1, lambda _: None)
+            self.assertIsNone(connection._context.keylog_filename)
+            self.assertTrue(connection._context.check_hostname)
+            self.assertEqual(connection._context.verify_mode, ssl.CERT_REQUIRED)
+            connection._context.keylog_filename = '/synthetic/SENSITIVE-KEYLOG-DESTINATION'
+            with patch.object(driver.socket, 'socket', side_effect=AssertionError('network forbidden')) as network:
+                with self.assertRaises(driver.Refused): connection.connect()
+            network.assert_not_called()
+
+    def test_transport_rechecks_keylog_environment_before_connection(self):
+        packet, proposal = fixture(datetime.now(timezone.utc))
+        with tempfile.TemporaryDirectory(prefix='nft273-test-') as directory:
+            selected = driver.validate(packet, datetime.now(timezone.utc), proposal)
+            runner = driver.Runner(packet, SHA, selected, 'synthetic-token', time.time() + 60, Path(directory))
+            with patch.dict(os.environ, {'SSLKEYLOGFILE': '/synthetic/SENSITIVE-KEYLOG-DESTINATION'}), patch.object(driver, 'PinnedConnection', side_effect=AssertionError('connection forbidden')) as connection:
+                with self.assertRaises(driver.Refused): runner.transport.get(packet['selectors'][0]['path'], 'popular', runner.until)
+            connection.assert_not_called()
 
     def test_header_budget_refuses_large_or_trickled_header_bytes(self):
         reader = driver.HeaderReader(io.BytesIO(b'a' * (driver.MAX_HEADERS + 1) + b'\n'))
