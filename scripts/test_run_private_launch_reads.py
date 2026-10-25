@@ -153,6 +153,52 @@ class ContractTests(unittest.TestCase):
         p, q = fixture(); p['window']['startsAt'] = '2026-10-25T10:00:01Z'
         with self.assertRaises(driver.Refused): driver.validate(p, NOW, q, executing=True)
 
+    def test_low_rate_cannot_reset_pacing_at_every_phase(self):
+        packet, proposal = fixture()
+        packet['limits'].update(requestsPerSecond='0.1', trafficSeconds=6)
+        for phase in packet['phases']:
+            phase['maxSeconds'] = 1
+        with self.assertRaisesRegex(driver.Refused, 'phase-budget-impossible'):
+            driver.validate(packet, NOW, proposal)
+
+    def test_unused_earlier_phase_budget_cannot_fund_a_short_later_phase(self):
+        packet, proposal = fixture()
+        packet['limits'].update(requestsPerSecond='0.1', trafficSeconds=60)
+        for phase in packet['phases']:
+            phase['maxSeconds'] = 11
+        packet['phases'][0]['maxSeconds'] = 40
+        packet['phases'][-1]['maxSeconds'] = 1
+        # The full window exceeds the global 51-second dispatch/drain minimum;
+        # the final phase still cannot wait out its inherited 10-second interval.
+        packet['limits']['trafficSeconds'] = 100
+        proposal['input']['workload']['trafficSeconds'] = 100
+        with self.assertRaisesRegex(driver.Refused, 'phase-budget-impossible'):
+            driver.validate(packet, NOW, proposal)
+
+    def test_repeated_later_phase_reserves_the_inherited_interval(self):
+        packet, proposal = fixture()
+        packet['limits'].update(requestsPerSecond='0.1', trafficSeconds=60)
+        for phase in packet['phases']:
+            phase['maxSeconds'] = 11
+        packet['phases'][0]['maxSeconds'] = 1
+        packet['phases'][1].update(requests=2, maxSeconds=11)
+        with self.assertRaisesRegex(driver.Refused, 'phase-budget-impossible'):
+            driver.validate(packet, NOW, proposal)
+
+    def test_first_phase_can_dispatch_immediately_and_later_bounds_can_fit(self):
+        packet, proposal = fixture()
+        packet['limits'].update(requestsPerSecond='0.1', trafficSeconds=60)
+        for phase in packet['phases']:
+            phase['maxSeconds'] = 11
+        packet['phases'][0]['maxSeconds'] = 1
+        selected = driver.validate(packet, NOW, proposal)
+        self.assertEqual(set(selected), {item['id'] for item in packet['selectors']})
+        # Additional requests in a later phase need their own paced intervals.
+        packet['phases'][1].update(requests=2, maxSeconds=21)
+        packet['limits']['trafficSeconds'] = 70
+        proposal['input']['workload']['trafficSeconds'] = 70
+        driver.validate(packet, NOW, proposal)
+
     def test_route_allowlist_excludes_providers_and_mutations(self):
         for path in ['https://example.invalid/listings/page', '//example.invalid/listings/page', '/chain/context', '/transactions/prepare', '/config', '/wallet/cardano/holdings', '/listings/page?limit=1&asOf=1234&nonce=1', '/listings/page?limit=1&asOf=1234&limit=2', '/listings/page?limit=1&asOf=1234&q=%0a', '/listings/page?limit=1&asOf=1234&q=%XX', '/wallet/cardano/listings?address=addr1qqqqqqqqqqqqqqqqqqqq&paymentAddresses=x']:
             with self.subTest(path=path):

@@ -256,7 +256,7 @@ def validate(packet, now, proposal, executing=False):
     need(type(phases) is list and len(phases) == len(KINDS), 'all-distinct-phases-required')
     need([phase.get('kind') for phase in phases if type(phase) is dict] == list(KINDS), 'phase-order-required')
     total, seconds, used = 0, 0, set()
-    for phase in phases:
+    for phase_index, phase in enumerate(phases):
         keys(phase, ('kind', 'requests', 'maxSeconds', 'selectors'))
         integer(phase['requests'], 1, 1000000); integer(phase['maxSeconds'], 1, 3600)
         ids = phase['selectors']
@@ -268,7 +268,10 @@ def validate(packet, now, proposal, executing=False):
             need((semantic[key][0] == '/wallet/cardano/listings') == (phase['kind'] == 'wallet'), 'wrong-phase-route')
         if phase['kind'] == 'popular':
             need(set(ids) <= set(phases[0]['selectors']), 'popular-keys-not-warmed')
-        need(Decimal(phase['requests'] - 1) / rps + limits['perRequestSeconds'] <= phase['maxSeconds'], 'phase-budget-impossible')
+        # Global pacing survives each phase's drain; unused earlier time is not
+        # transferred. Only the first phase can assume an immediate dispatch.
+        intervals = phase['requests'] - (1 if phase_index == 0 else 0)
+        need(Decimal(intervals) / rps + limits['perRequestSeconds'] <= phase['maxSeconds'], 'phase-budget-impossible')
         total += phase['requests']; seconds += phase['maxSeconds']; used.update(ids)
     warm_keys = {semantic[key] for phase in phases if phase['kind'] in ('warmup', 'popular') for key in phase['selectors']}
     unique_keys = {semantic[key] for phase in phases if phase['kind'] == 'unique' for key in phase['selectors']}
