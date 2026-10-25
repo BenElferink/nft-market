@@ -180,6 +180,9 @@ func ReadDetail(ctx context.Context, db *store.DB, kind, cursor, entity string, 
 	return out, nil
 }
 func saveObservation(ctx context.Context, db *store.DB, section, source, status, reason string, data any) error {
+	return saveObservationTo(ctx, db.Pool, section, source, status, reason, data)
+}
+func saveObservationTo(ctx context.Context, sql store.Querier, section, source, status, reason string, data any) error {
 	raw := []byte(`null`)
 	var err error
 	if data != nil {
@@ -191,7 +194,7 @@ func saveObservation(ctx context.Context, db *store.DB, section, source, status,
 	if len(raw) > 2<<20 {
 		return errors.New("observation payload exceeds bound")
 	}
-	_, err = db.Pool.Exec(ctx, `WITH sample AS MATERIALIZED(SELECT clock_timestamp() AS at) INSERT INTO console_observe.snapshots(section,source,status,sampled_at,last_success_at,interval_seconds,reason,data) SELECT $1,$2,$3,at,CASE WHEN $7 THEN at END,$4,$5,$6 FROM sample ON CONFLICT(section) DO UPDATE SET source=EXCLUDED.source,status=CASE WHEN EXCLUDED.status='unavailable' AND snapshots.last_success_at IS NOT NULL THEN 'partial' ELSE EXCLUDED.status END,sampled_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.sampled_at END,last_success_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.last_success_at END,interval_seconds=EXCLUDED.interval_seconds,reason=EXCLUDED.reason,data=CASE WHEN $7 THEN EXCLUDED.data ELSE snapshots.data END`, section, source, status, sectionIntervals[section], reason, raw, data != nil)
+	_, err = sql.Exec(ctx, `WITH sample AS MATERIALIZED(SELECT clock_timestamp() AS at) INSERT INTO console_observe.snapshots(section,source,status,sampled_at,last_success_at,interval_seconds,reason,data) SELECT $1,$2,$3,at,CASE WHEN $7 THEN at END,$4,$5,$6 FROM sample ON CONFLICT(section) DO UPDATE SET source=EXCLUDED.source,status=CASE WHEN EXCLUDED.status='unavailable' AND snapshots.last_success_at IS NOT NULL THEN 'partial' ELSE EXCLUDED.status END,sampled_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.sampled_at END,last_success_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.last_success_at END,interval_seconds=EXCLUDED.interval_seconds,reason=EXCLUDED.reason,data=CASE WHEN $7 THEN EXCLUDED.data ELSE snapshots.data END`, section, source, status, sectionIntervals[section], reason, raw, data != nil)
 	return err
 }
 
