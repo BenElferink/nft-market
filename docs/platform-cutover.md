@@ -240,3 +240,115 @@ Focused offline verification:
 ```sh
 python3 -B -m unittest discover -s scripts -p 'test_plan_platform_cutover.py' -v
 ```
+
+## Disposable local single-writer rehearsal
+
+`scripts/rehearse-cutover.py` exercises the SQL handoff contract on two fresh,
+locally cached PostgreSQL16.13 containers. It is separate from the production
+binary and uses `backend/cmd/cutover-rehearsal`. Its default invocation displays
+help without creating resources. To opt in, supply a new private evidence path:
+
+```sh
+python3 scripts/rehearse-cutover.py --run \
+  --out /private/tmp/local-cutover-review
+```
+
+The launcher uses the explicit local Unix Docker socket at
+`~/.docker/run/docker.sock` (override with `--docker-socket`). It never discovers a
+Docker context, pulls an image, reads registry credentials, uses a Docker volume,
+accepts a cloud target or creates a backup/restore clone. It uses an empty private
+Docker configuration and disables PostgreSQL password/service discovery. Both
+servers use new loopback ports (never55690), tmpfs data, one CPU,512MiB and128PIDs
+per server. Readiness requires `pg_isready -h 127.0.0.1`; initialization socket
+readiness is insufficient. The reviewed Go1.27.3 runtime must already exist at
+`/private/tmp/aggro-go-1.27.3/go/bin/go`; dependency downloads are disabled.
+
+The phases are deliberately distinct:
+
+1. **Prepare and drain.** Reuse the immutable schema/recovery fixtures through040,
+   including pending candidates, submitted signed CBOR, retained claims, exact
+   large economic values, original archive bytes and NULL versus known-empty
+   data. Open real SQL sessions for all eight role families. API, indexer,
+   authorizer, console-auth and collector sessions execute actual writes; the
+   other families hold sessions without inventing additional privileges. Set
+   all eight source and target identities NOLOGIN, prove existing source
+   transactions still block checkpointing, then resolve acknowledged commits,
+   an explicitly terminated authorizer transaction and rollbacks. Refuse the
+   checkpoint until every source client has drained. Verify native login denial
+   for every role on both servers. The maintenance fence alone does not do this.
+2. **Final frozen checkpoint.** Record source/target PostgreSQL system IDs and
+   database OIDs, the final canonical cursor, immutable migration inventory and
+   supported fixture table/catalog/ACL/sequence/invariant digests. System IDs must differ;
+   equal database OIDs across independent clusters are valid. Every later SQL
+   phase requires this private receipt's exact SHA-256 and rechecks the native
+   pair before mutation. A deliberately wrong target identity must be refused
+   before role mutation. Verify the target has no application namespace objects:
+   inspect relations, functions and dependencies on the fixture namespaces, and
+   reject nondefault schemas. Real committed enum and domain controls must each
+   pass the former table/function-only check, fail the namespace-object guard,
+   then be removed with native emptiness reverified before the checkpoint or any
+   transfer. This catches namespace-owned types and other objects that would
+   survive a table-only restore check.
+3. **Interrupted-transfer negative.** Create one local final-transfer custom dump
+   from the frozen source, then deliberately truncate only its payload tail.
+   Verify its complete TOC remains readable and require native verbose restore
+   evidence of table creation and table-data processing before terminal failure.
+   Journal target-write uncertainty **before** dispatch. Use a single transaction
+   and exit-on-error; reconcile the exact target back to empty after that
+   terminal failure. Keep both states present and refuse source restart even
+   when the failed transaction left the destination empty.
+4. **Separately planned full transfer.** Only after that terminal failure and
+   exact empty-target reconciliation, journal the second scenario's own intent
+   and restore the complete final dump. This is a preplanned fixture scenario,
+   never an automatic retry of an uncertain/nonempty restore. Explicit local
+   admin/SET ROLE support permits transfer while application logins stay
+   suspended; restore preserves the migrator's ownership and performs the
+   reviewed diagnostic-owner binding. Compare the supported fixture snapshot
+   against the source while **every target role remains paused**. Read all four
+   original archive CBOR payloads through the restored locators and immutable
+   local object generations; missing, corrupt and wrong-generation reads must
+   fail. These are read-only checks, without backup registration or eviction.
+5. **One target lineage and rollback refusal.** Admit only the target indexer,
+   advance a dedicated new fixture claim, then dispatch a second transaction's
+   COMMIT without consuming its acknowledgement and close that client transport.
+   Record the acknowledgement as unknown and independently observe the eventual
+   native attempt count. Suspend the target role again. Verify every original
+   row and source checkpoint remains unchanged; only the dedicated new target
+   claim's two documented fields may differ. Preserve both databases through the
+   refusal checks. Every source restart remains denied after restore/data writes
+   or uncertainty; there is no source-resume command or automatic rollback.
+
+The two new marker IDs are `local-cutover-drained-receipt` and
+`00000000-0000-4000-8000-000000000294`. They do not replace or weaken assertions
+about the original signed receipt, pending/submitted intent, claim41, credit,
+NULL/known-empty, economic or archive fixtures. The original tables are compared
+before and after drain with only these exact new marker rows excluded. After
+transfer, normalization covers only the new claim's token17→18 and its
+intentionally uncertain attempt1→1or2; every other field remains exact.
+
+This proves bounded **local SQL session and fixture behavior**. Captured catalog
+queries cover the objects used by this fixture, not every possible PostgreSQL
+object, extension or system-catalog change. The namespace-object empty-target
+guard is broader than the fixture snapshot comparison; it must pass afresh
+immediately before each restore. A matching fixture digest alone never proves
+an arbitrary destination empty. Restart paths
+(`request`, `continuous`, `schedule`, `ci`, `manual`) are modeled by the role's
+native login barrier, not by actual Kubernetes/Cloud Run/CI processes. It does
+not establish a complete deployed writer inventory, drain actual HTTP services,
+stop a real scheduler or bind production credentials. Console operational reads
+remain read-only; the console role's existing `console_auth` DML is exercised
+separately. No production grants or migrations are added. The privileged local
+fixture admin remains available only for capture, transfer and inspection; this
+is an explicit local control channel, not evidence of a production write fence.
+
+Evidence files are private, exclusive and retained with the final transfer dump,
+local archive objects and command log. Work is bounded to20minutes; cleanup has
+an independent70second ceiling. Cleanup verifies exact container IDs, names,
+image and ownership labels before deletion and records exact-ID absence. A lost
+create acknowledgement plus name404 remains unknown and requires reconciliation.
+Disposal of these two exact local fixtures occurs only after both states have
+been preserved through the refusal checks; it grants no production rollback or
+retirement authority. Receipts always retain `productionCutoverQualified: false`,
+`targetPITRQualified: false` and `sourceRestartAllowed: false`. Native Cloud SQL
+coverage, production recovery/replay, deployment, target capacity, approval,
+provider/load/cutover and GKE retirement gates remain open.
