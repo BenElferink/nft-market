@@ -127,11 +127,58 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(result['readiness']['liveEvidenceVerified'])
 
     def test_malformed_or_mutable_release_images_are_refused(self):
-        for image in (None, 'api:latest', IMAGE + ':tag', IMAGE.replace('/api@', '/../api@'), IMAGE.replace('ben-gcloud', 'another-project')):
+        for image in ('sha256:' + SHA, 'api:latest', IMAGE + ':tag', IMAGE.replace('/api@', '/../api@'), IMAGE.replace('ben-gcloud', 'another-project')):
             with self.subTest(image=image):
                 self.refuse(lambda v: v['release']['images'].update(api=image))
         self.refuse(lambda v: v['release'].update(revision='main'))
         self.refuse(lambda v: v['release'].update(schemaSha256='x' * 64))
+
+    def test_unpublished_api_and_console_are_gaps_not_local_image_pins(self):
+        value = fixture()
+        value['release']['images'].update(api=None, console=None)
+        result = self.build(value)
+        codes = {gap['code'] for gap in result['missingEvidence']}
+        self.assertTrue({'release.images.api', 'release.images.console'} <= codes)
+        self.assertIsNone(result['inventory']['release']['images']['api'])
+        self.assertIsNone(result['inventory']['release']['images']['console'])
+        self.assertEqual(result['execution'], 'not-authorized')
+        self.assertFalse(result['readiness']['launchQualified'])
+        for component in ('api', 'console'):
+            for image in ('sha256:' + SHA, 'local/prepared:amd64', IMAGE.replace('ben-gcloud', 'other')):
+                with self.subTest(component=component, image=image):
+                    value['release']['images'][component] = image
+                    with self.assertRaises(ValueError): self.build(value)
+                    value['release']['images'][component] = None
+
+    def test_historical_native_times_remain_stale_under_a_fresh_inventory(self):
+        value = fixture()
+        value['source']['observedAt'] = stamp(NOW - timedelta(hours=25))
+        value['target'].update(observedAt=stamp(NOW - timedelta(hours=26)), createTime=stamp(NOW - timedelta(days=2)))
+        original = copy.deepcopy(value)
+        result = self.build(value)
+        self.assertEqual(value, original)
+        self.assertEqual(result['inventory'], original)
+        codes = {gap['code'] for gap in result['missingEvidence']}
+        self.assertTrue({'source.observedAt.stale', 'target.observedAt.stale'} <= codes)
+        for side in ('source', 'target'):
+            review = result['nativeObservationReview'][side]
+            self.assertEqual(review['observedAt'], original[side]['observedAt'])
+            self.assertEqual(review['status'], 'stale-supplied-unverified')
+            self.assertFalse(review['ageWithin24Hours'])
+            self.assertFalse(review['nativeIdentityVerified'])
+        self.assertFalse(result['readiness']['liveEvidenceVerified'])
+        self.assertFalse(result['readiness']['approvalVerified'])
+
+    def test_native_age_boundary_does_not_verify_identity(self):
+        value = fixture()
+        value['source']['observedAt'] = stamp(NOW - timedelta(hours=24))
+        value['target'].update(observedAt=stamp(NOW - timedelta(hours=24, microseconds=1)), createTime=stamp(NOW - timedelta(days=2)))
+        result = self.build(value)
+        self.assertTrue(result['nativeObservationReview']['source']['ageWithin24Hours'])
+        self.assertEqual(result['nativeObservationReview']['source']['status'], 'supplied-unverified')
+        self.assertFalse(result['nativeObservationReview']['target']['ageWithin24Hours'])
+        self.assertFalse(result['nativeObservationReview']['source']['nativeIdentityVerified'])
+        self.assertNotIn('source.observedAt.stale', {gap['code'] for gap in result['missingEvidence']})
 
     def test_separate_published_indexers_do_not_qualify_a_combined_worker(self):
         value = fixture()
@@ -249,7 +296,7 @@ class PlanTests(unittest.TestCase):
                      lambda v: v.update(observedAt=stamp(NOW + timedelta(seconds=1))),
                      lambda v: v.update(observedAt='2026-01-01T12:00:00'),
                      lambda v: v['target'].update(createTime=stamp(NOW + timedelta(seconds=1))),
-                     lambda v: v['source'].update(observedAt=stamp(NOW - timedelta(hours=25))),
+                     lambda v: v['source'].update(observedAt=stamp(NOW + timedelta(seconds=1))),
                      lambda v: v['target'].update(observedAt=stamp(NOW + timedelta(seconds=1))),
                      lambda v: v['budget'].update(costEvidenceAt=stamp(NOW - timedelta(hours=49))),
                      lambda v: v['budget'].update(reviewExpiresAt=stamp(NOW)),

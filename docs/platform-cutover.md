@@ -25,6 +25,26 @@ and `readiness.status: not-established`. A supplied evidence hash is labelled
 qualification. This tool does not establish that a purported evidence file
 exists, belongs to the target, is current or satisfies its gate.
 
+## Supplementary local preparation evidence
+
+Keep a secret-free companion manifest for local artifact/rehearsal bindings,
+complete writer/restart coverage gaps, image-retention obligations and abort
+states. Bind each file by exact bytes/SHA-256, its original source revision and
+actual recorded timestamps. A source tool revision may differ from the prepared
+application image inputs; record both, and claim equivalence only for explicitly
+compared payloads or source files. Never relabel local rehearsal database
+identities, catalog hashes, migration receipts or canonical checkpoints as
+production observations. Local images keep `publishedManifest: null` and belong
+in this supporting manifest rather than the registry-image fields.
+
+This companion is review material, with no commands to dispatch, writer controls,
+cleanup authorization or permission to reactivate suspended pruning. Unknown
+live inventory stays unknown. A historical image/UID or a suspended CronJob
+observation is a retention/reconciliation obligation, not proof of current
+absence, quiescence, publication or safe deletion. Keep GKE, Cloud Run revisions,
+Jobs, recovery and rollback image pins until complete live inventory and the
+shared publisher/deployer/pruner lock have been separately verified.
+
 ## Qualification, cutover and rollback timing
 
 The retained SQL qualification window accumulates native recovery history while
@@ -56,7 +76,7 @@ payloads belong in this inventory or its references.
 | Field | Required contents |
 | --- | --- |
 | `schemaVersion` | Integer1. |
-| `observedAt` | Inventory observation time, no later than now and at most24h old. Refresh observations rather than merely editing this timestamp. |
+| `observedAt` | Inventory collation time, no later than now and at most24h old. This never refreshes the separate native observation timestamps. |
 | `release` | `revision`, desired `schemaSha256`, `migrationSetSha256`, `indexSetSha256`, and `images`. The fingerprint recipes must be the same in source, target and desired-release evidence. |
 | `source` | `observedAt`, `clusterResource`, canonical CNPG `primaryUID`, `database: aggro`, `databaseOID`, the three observed schema/migration/index hashes, `evidenceSha256`, and `checkpoint`. |
 | `target` | `observedAt`, exact `resource: projects/ben-gcloud/instances/NAME`, actual `createTime`, matching `connectionName: ben-gcloud:us-central1:NAME`, `database: aggro`, `databaseOID`, the same three observed hashes, `evidenceSha256`, and `dataState`. |
@@ -68,9 +88,12 @@ payloads belong in this inventory or its references.
 
 `release.images` has exactly `api`, `worker`, `console`, `authorizer` and
 `controller`, with an optional pair of `chainIndexer` and `marketIndexer` keys
-when the separate legacy images also need binding. API and console require immutable
-`us-central1-docker.pkg.dev/ben-gcloud/nft-market/NAME@sha256:DIGEST` references.
-An unselected, separately gated authorizer or controller may be `null`.
+when the separate legacy images also need binding. Every nonnull image requires an
+immutable `us-central1-docker.pkg.dev/ben-gcloud/nft-market/NAME@sha256:DIGEST`
+reference. An unpublished API or console may be `null` for preparation, producing
+an explicit release-publication gap. Local Engine IDs and config digests never
+substitute for a published reference. An unselected, separately gated authorizer
+or controller may be `null`.
 An unselected worker or legacy indexer may also be `null`, producing a specific
 image/manifest gap. Published chain/market images do not establish that a
 combined target worker/process has been selected or qualified.
@@ -82,8 +105,14 @@ specific missing-evidence gap. A mismatch against desired release fingerprints
 also remains an explicit reconciliation gap; an older source schema is not
 silently treated as the final migrated schema. `target.dataState` is one of
 `unknown`, `empty`, `qualification-fixture`, `production`.
-Each database observation must itself be at most24h old and no later than the
-overall inventory observation; a fresh wrapper timestamp cannot refresh it.
+Each database observation must be no later than the overall inventory collation.
+Historical observations are retained byte-for-byte and produce explicit stale
+native-evidence gaps when older than24h. `nativeObservationReview` keeps each
+supplied timestamp, whether its age is within24h, and a `supplied-unverified` or
+`stale-supplied-unverified` status; `nativeIdentityVerified` always stays false.
+A fresh wrapper timestamp cannot refresh native facts. Fresh actual identities
+are still required at cutover; a historical packet cannot establish that a
+workload is currently running, a database is empty or a writer is stopped.
 Desired `release.schemaSha256` and `release.indexSetSha256` may also be `null`
 when no consistent catalog fingerprint is available. The desired migration-set
 hash remains required. Never relabel a source-file/DDL hash as observed catalog
