@@ -19,7 +19,7 @@ class LauncherTests(unittest.TestCase):
   temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup);base=Path(temporary.name)
   sock=socket.socket(socket.AF_UNIX);sock.bind(str(base/'docker.sock'));self.addCleanup(sock.close)
   endpoint=endpoint or 'unix://'+str(base/'docker.sock')
-  out=base/'evidence';objects={};removed=[];runs=[]
+  out=base/'evidence';objects={};removed=[];runs=[];ready_counts={};ready_ids=set();clock=[0.0]
   def completed(args,code=0,stdout=b'',stderr=b''):
    return subprocess.CompletedProcess(args,code,stdout,stderr)
   def fake(args,**kw):
@@ -40,6 +40,14 @@ class LauncherTests(unittest.TestCase):
     return completed(args,stdout=cid.encode())
    if a and a[0]=='port':return completed(args,stdout=b'127.0.0.1:55192\n')
    if a and a[0]=='exec':
+    if 'pg_isready' in a:
+     self.assertEqual(a,['exec',a[1],'pg_isready','-h','127.0.0.1','-U','aggro_rehearsal_admin','-d','postgres'])
+     self.assertIn(a[1],objects);self.assertGreater(kw['timeout'],0);self.assertLessEqual(kw['timeout'],10)
+     ready_counts[a[1]]=ready_counts.get(a[1],0)+1
+     if failure=='readiness-probe-timeout':raise subprocess.TimeoutExpired(args,kw['timeout'])
+     if failure=='readiness-permanent' or (failure=='target-readiness-permanent' and a[1]=='c'*64):return completed(args,2)
+     if failure=='readiness-transient' and ready_counts[a[1]]<3:return completed(args,2 if ready_counts[a[1]]==1 else 1)
+     ready_ids.add(a[1]);return completed(args)
     if '--version' in a:return completed(args,stdout=(a[-2]+' (PostgreSQL) 16.13').encode())
     if 'pg_dump' in a:kw['stdout'].write(b'PGDMP-local-fixture')
     if 'pg_restore' in a and failure=='restore':return completed(args,2,stderr=b'fixture restore failed')
@@ -52,9 +60,11 @@ class LauncherTests(unittest.TestCase):
     return completed(args,stdout=json.dumps(obj).encode())
    if a and a[0]=='rm':
     removed.append(a[-1]);objects.pop(a[-1],None);return completed(args)
+   if '-mode' in a and a[a.index('-mode')+1]=='prepare':self.assertEqual(ready_ids,{'b'*64,'c'*64})
    return completed(args)
   values={'REHEARSAL_GO':'/local/pinned-go'};values.update(env or {})
-  with patch.dict(os.environ,values,clear=True),patch.object(subprocess,'run',side_effect=fake),patch('sys.argv',['rehearsal','--out',str(out)]):
+  def advance(seconds):clock[0]+=seconds
+  with patch.dict(os.environ,values,clear=True),patch.object(subprocess,'run',side_effect=fake),patch.object(launcher.time,'monotonic',side_effect=lambda:clock[0]),patch.object(launcher.time,'sleep',side_effect=advance),patch('sys.argv',['rehearsal','--out',str(out)]):
    code=launcher.main()
   return code,json.loads((out/'run.json').read_text()),removed,runs
  def test_remote_daemon_is_rejected_before_container_creation(self):
@@ -77,6 +87,35 @@ class LauncherTests(unittest.TestCase):
  def test_sigterm_enters_cleanup_and_records_failure(self):
   code,r,removed,_=self.run_case('signal')
   self.assertEqual(code,1);self.assertIn('signal',r['error']);self.assertEqual(removed,['b'*64])
+ def test_transient_tcp_not_ready_waits_before_prepare(self):
+  code,r,removed,runs=self.run_case('readiness-transient')
+  self.assertEqual(code,0);self.assertTrue(r['passed']);self.assertEqual(removed,['c'*64,'b'*64])
+  probes=[a for a in runs if 'pg_isready' in a]
+  self.assertEqual(len(probes),6)
+  self.assertEqual([a[4] for a in probes],['b'*64]*3+['c'*64]*3)
+  prepare=next(i for i,a in enumerate(runs) if '-mode' in a and a[a.index('-mode')+1]=='prepare')
+  self.assertTrue(all(i<prepare for i,a in enumerate(runs) if 'pg_isready' in a))
+  self.assertFalse(r['targetPITRQualified']);self.assertEqual(r['cloudResourcesCreated'],0)
+ def test_permanent_tcp_not_ready_stops_at_deadline_and_cleans(self):
+  code,r,removed,runs=self.run_case('readiness-permanent')
+  self.assertEqual(code,1);self.assertEqual(r['failurePhase'],'start-source')
+  self.assertIn('readiness timeout',r['error']);self.assertEqual(removed,['b'*64])
+  self.assertTrue(r['cleanup'][0]['removed'])
+  self.assertGreaterEqual(r['elapsedSeconds'],59);self.assertLessEqual(r['elapsedSeconds'],60)
+  self.assertFalse(any('-mode' in a for a in runs))
+  self.assertEqual(sum(a[3:4]==['run'] for a in runs),1)
+ def test_target_tcp_deadline_cleans_both_exact_containers(self):
+  code,r,removed,runs=self.run_case('target-readiness-permanent')
+  self.assertEqual(code,1);self.assertEqual(r['failurePhase'],'start-target')
+  self.assertIn('readiness timeout',r['error']);self.assertEqual(removed,['c'*64,'b'*64])
+  self.assertTrue(all(x['removed'] for x in r['cleanup']))
+  self.assertFalse(any('-mode' in a for a in runs))
+ def test_tcp_probe_subprocess_timeout_cleans_without_prepare(self):
+  code,r,removed,runs=self.run_case('readiness-probe-timeout')
+  self.assertEqual(code,1);self.assertEqual(r['failurePhase'],'start-source')
+  self.assertEqual(removed,['b'*64]);self.assertTrue(r['cleanup'][0]['removed'])
+  self.assertFalse(any('-mode' in a for a in runs))
+  self.assertEqual(sum('pg_isready' in a for a in runs),1)
  def test_success_requires_verified_cleanup(self):
   code,r,removed,_=self.run_case()
   self.assertEqual(code,0);self.assertTrue(r['passed']);self.assertEqual(removed,['c'*64,'b'*64])

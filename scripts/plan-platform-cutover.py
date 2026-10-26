@@ -140,8 +140,9 @@ def build(inventory, inventory_sha, now):
             (image_keys, image_keys | {'chainIndexer', 'marketIndexer'}), 'release.images: unsupported or incomplete image map')
     for component, image in release['images'].items():
         if image is None:
-            require(component not in ('api', 'console'), 'api and console release images must be pinned')
-            if component not in ('authorizer', 'controller'):
+            if component in ('api', 'console'):
+                gap('release.images.' + component, 'NFT-198', 'The desired release has no published immutable image pin. A local image/config ID is preparation evidence only.')
+            elif component not in ('authorizer', 'controller'):
                 gap('release.images.' + component, 'NFT-198', 'This target worker/indexer image and its exact process/manifest have not been selected and qualified.')
         else:
             image_digest(image)
@@ -161,8 +162,16 @@ def build(inventory, inventory_sha, now):
     created = stamp(target['createTime'])
     require(created <= stamp(target['observedAt']), 'target creation cannot follow its observation')
     require(target['dataState'] in ('unknown', 'empty', 'qualification-fixture', 'production'), 'target dataState is invalid')
+    native_observations = {}
     for side, database in (('source', source), ('target', target)):
-        require(now - timedelta(hours=24) <= stamp(database['observedAt']) <= observed, 'database observation is stale or follows inventory')
+        database_observed = stamp(database['observedAt'])
+        require(database_observed <= observed, 'database observation follows inventory')
+        within_age_bound = now - timedelta(hours=24) <= database_observed
+        native_observations[side] = {'observedAt': database['observedAt'], 'ageWithin24Hours': within_age_bound,
+                                     'status': 'supplied-unverified' if within_age_bound else 'stale-supplied-unverified',
+                                     'nativeIdentityVerified': False}
+        if not within_age_bound:
+            gap(side + '.observedAt.stale', 'NFT-198', 'Historical native observation is preserved for review only; obtain fresh exact readback before any cutover gate.')
         require(database['database'] == 'aggro', 'only the named aggro database is in scope')
         if database['databaseOID'] is None:
             gap(side + '.databaseOID', 'NFT-198', 'Fresh exact database OID is missing.')
@@ -303,7 +312,8 @@ def build(inventory, inventory_sha, now):
                       'approvalVerified': False, 'launchQualified': False},
         'generatedAt': now.isoformat().replace('+00:00', 'Z'), 'inventorySha256': inventory_sha,
         'generatorSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        'inventory': copy.deepcopy(inventory), 'gates': gates, 'gatePhases': phases, 'missingEvidence': gaps,
+        'inventory': copy.deepcopy(inventory), 'nativeObservationReview': native_observations,
+        'gates': gates, 'gatePhases': phases, 'missingEvidence': gaps,
         'costReview': {'knownOverlapSubtotalUsd': str(subtotal) if any(v is not None for v in budget['overlapCostsUsd'].values()) else None,
                        'forecastTotalUsd': str(subtotal) if all(v is not None for v in budget['overlapCostsUsd'].values()) else None,
                        'maximumIsApproved': False,

@@ -129,7 +129,7 @@ def main() -> int:
                 remaining = int(min(deadline, ready_deadline) - time.monotonic())
                 if remaining <= 0:
                     raise RuntimeError('disposable PG16 readiness timeout')
-                probe = subprocess.run(['docker', '--host', endpoint, 'exec', cid, 'pg_isready', '-U', 'aggro_rehearsal_admin', '-d', 'postgres'],
+                probe = subprocess.run(['docker', '--host', endpoint, 'exec', cid, 'pg_isready', '-h', '127.0.0.1', '-U', 'aggro_rehearsal_admin', '-d', 'postgres'],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=min(10, remaining), env=docker_env)
                 if probe.returncode == 0:
                     break

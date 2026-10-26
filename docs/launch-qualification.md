@@ -264,6 +264,61 @@ interruption handling. Stop new work at expiry; retain ambiguous receipts and
 reconcile before retry. Never prefix-delete source/shared SQL/backups, start a
 clone or reactivate registry pruning.
 
+## Preparing with local artifacts
+
+A proposal can reference an application revision whose images have only local
+static/capability evidence. Keep `release.apiImage`, `release.workerImage` and
+`executionRequirements.runnerImage` null until their published immutable
+identities are actually selected and reviewed. Attach a secret-free companion
+manifest binding local Engine IDs, config digests, platform, exact payload and
+inspection receipts by bytes/SHA-256. Those identifiers cannot substitute for
+registry manifests or native adoption. Bind the original application revision
+separately from the current preparation tools. If sources differ, identify the
+compared runtime inputs and excluded local tools; source equivalence does not
+prove byte-identical rebuilds, publication or target admission.
+
+The companion can select proposed runner resources from local capability
+measurements, without claiming they are admitted target limits. Preserve local
+CPU/memory/PID/tmpfs limits as local evidence. Record the proposed target CPU,
+memory and ephemeral-storage requests separately, with native admission,
+private route, credential lifecycle and enforcement evidence still unknown.
+Autopilot admission may change billable requests or reject the workload;
+reconcile actual admitted quantities before funding or dispatch. The old
+retained-stage Job/clone allowance never applies to these future operations.
+
+Make the entire lifecycle fit the proposal's maximum four hours, starting at the
+first resource mutation or uncertain creation, through exact native cleanup.
+Reserve separate bounded intervals for admission/startup, the one full logical
+transfer/restore, schema/data/headroom checks, HTTP traffic, idle/cold samples,
+worker/interruption evidence and cleanup. The selected HTTP phases alone reserve
+897 seconds; the 900-second traffic budget and local capability-smoke deadline
+are not a complete resource lifetime. Five cold samples also need time beyond
+the selected idle observation. Choose absolute start/stop/cleanup times only in
+the later approved execution packet. A phase overrun consumes the common
+lifetime; it does not extend another phase or authorize retry.
+
+A direct private logical stream can be a proposed transfer choice. It still
+requires fresh source identity, authorized data/disposition, an exact empty
+receiving database, bounded copy resources/runtime, byte-count/hash custody and
+successful restore/migration verification. Never turn the stream's lack of an
+object-staging choice into zero backup, SQL growth, network or retention cost.
+If the transfer cannot fit its bound, stop and reconcile the original operation;
+review a new plan rather than automatically restaging or recreating it. Keep
+source writers authoritative during qualification. Actual final writer drain
+and restart-authority fencing belong to the separate
+[cutover instructions](platform-cutover.md).
+
+A proposed funding ceiling is a refusal bound chosen for review. Preserve the
+original price observation time and nineteen-component worksheet, including
+all unknown quantities and post-run liabilities. Conditional CPU/memory
+subtotals do not complete a component that also includes unknown registry,
+backup or retention costs. Keep both full forecasts null while any component
+is unknown; do not infer that the ceiling fits. Bound companion review expiry
+by both the packet lifetime and the dated price evidence's validity. The next
+funding decision needs complete quantities/horizons, a reconciled total,
+absolute deadlines, exact targets and cleanup ownership. The existing retained
+SQL budget supplies none of that authority.
+
 ## Proposal versus acceptance
 
 Pre-execution gate names are `releaseIdentity`, `sourceSafety`,
