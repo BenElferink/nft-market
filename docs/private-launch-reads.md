@@ -355,14 +355,30 @@ has no token producer, cloud authentication helper or Job generator. The earlier
 curl-only probe image is not a Python runtime substitute.
 
 The opt-in local smoke uses only the explicit Docker Unix socket and the existing
-pinned Python base already present in that daemon's cache. It neither reads Docker
-credentials/configuration nor invokes registry, cloud or provider APIs. Before
-building, fixed local metadata reads check the daemon's supported API range and
+pinned Python base already present in that daemon's cache. It reads no Docker
+credentials/configuration and sends fixed requests through that local socket;
+cloud and provider operations are unsupported. In its cached-build mode,
+fixed local metadata reads check the daemon's supported API range and
 the exact repository digest independently of a mutable tag. The helper sends an
-allowlisted three-file tar, resolves `FROM` to that verified cached local image
-ID, requests the legacy local builder with pulls disabled and network mode `none`,
+allowlisted three-file tar, resolves `FROM` to a verified legacy cache resolver
+key, requests the legacy local builder with `pull=0` and network mode `none`,
 and has no `RUN`, package installation or automatic builder/pull fallback. A cache
 miss or unavailable builder fails with preserved evidence.
+
+The returned image `Id` may identify a platform child manifest that the legacy
+builder cannot resolve locally. Before dispatch, the exact pinned base's native
+history must supply a canonical legacy cache key, and inspecting that key must
+match the selected image ID, OS/architecture, decoded configuration, RootFS and
+pinned RepoDigest. With an explicit platform, an additional unplatformed native
+lookup must resolve the same OS/architecture, configuration, RootFS and pin;
+platform-aware selection alone can hide the legacy resolver's host default.
+Missing history, an unresolved key or any drift refuses before build. A backend
+without a suitable cached legacy key cannot use this build path; the helper does
+not switch builders. The receipt distinguishes the selected image ID from the legacy resolver
+key; its decoded-configuration SHA256 is not an OCI config-blob digest.
+`pull=0` and network mode `none` alone do not establish absence of daemon registry
+requests. Preserve native build failures and the successful cached build stream;
+the helper does not observe network-level registry traffic or retry a fallback.
 
 ```sh
 # Without --run this only prints help and does not contact Docker.
@@ -371,7 +387,43 @@ python3 -B deploy/local/private-launch-reads/smoke.py
 # Requires a new evidence directory and the locally cached pinned base.
 python3 -B deploy/local/private-launch-reads/smoke.py --run \
   --out /private/tmp/new-private-read-runtime-smoke \
-  --socket "$HOME/.docker/run/docker.sock"
+  --socket "$HOME/.docker/run/docker.sock" --platform linux/amd64
+```
+
+Optional `--platform linux/amd64` or `linux/arm64` requires that exact cached
+base and built-image architecture, passes the platform to both build and create,
+and refuses a mismatch before starting a container. It requires Engine API1.49
+for the [platform-specific image inspect](https://docs.docker.com/reference/api/engine/version-history/#v149-api-changes),
+using its JSON-encoded OCI platform parameter; build/create use the platform
+string. The supported API range is checked before cache lookup. Without this
+option the existing local platform selection remains available. The helper
+never pulls a missing variant; necessary public-base preparation is a separate
+authorized operation. Evidence for one architecture does not establish another.
+
+When the daemon cannot safely resolve that cached legacy key, a separately
+authorized BuildKit operation may prepare the same three-file image explicitly.
+Bind that operation's exact source, recipe, file modes, platform, public base and
+build-tool identities independently. Driver and capability files must be readable
+by UID65532; private source archives with mode0400 cannot be copied unchanged as
+runtime permissions. The smoke helper never selects BuildKit as a fallback.
+
+Its optional `--prepared-image` accepts only one canonical local
+`sha256:<64 lowercase hex>` ID together with an explicit `--platform`. This path
+does not build or pull. It checks the pinned cached base, exact requested image
+ID, source-snapshot labels, user, entrypoint, default help command, working
+directory, base environment and base filesystem-layer prefix, with no image
+healthcheck or declared volume. Before starting the same capability container,
+it reads the exact driver and capability files back from that stopped container.
+Each archive must contain just the expected root-owned, world-readable regular
+file with exactly the reviewed bytes. Missing, changed, unreadable or unexpected
+payloads refuse start and enter the existing exact-container cleanup path.
+
+```sh
+# PREPARED_IMAGE_ID is the independently prepared exact local image ID.
+python3 -B deploy/local/private-launch-reads/smoke.py --run \
+  --out /private/tmp/new-prepared-private-read-runtime-smoke \
+  --socket "$HOME/.docker/run/docker.sock" --platform linux/amd64 \
+  --prepared-image "$PREPARED_IMAGE_ID"
 ```
 
 One credential-free capability container uses UID/GID65532, a read-only root,
@@ -390,8 +442,8 @@ before each exchange returns, including on failure; an unverified watchdog stop
 refuses success after transport cleanup.
 
 The new mode0700 evidence directory retains exclusive mode0600 source hashes,
-build intent/log, local image ID/configuration, capability output and cleanup
-result. An acknowledged creation is reconciled by its exact container ID;
+build intent/log or prepared-image and prestart payload readback, local image
+ID/configuration, capability output and cleanup result. An acknowledged creation is reconciled by its exact container ID;
 image, labels and intended name must still match before deletion. An uncertain
 creation is initially looked up by exact intended name. A name404 after an
 unacknowledged create is only a point-in-time observation: creation can still
@@ -405,6 +457,12 @@ Interrupted/failed evidence is retained. No automatic retry, unrelated deletion
 or image prune occurs, and no reconciliation watcher is started. The resulting
 local image is retained as the prepared artifact; an uncertain build leaves its
 disposition unknown and its exact tag in the attempt receipt.
+Receipts distinguish `prepared-local-image` from `cached-local-build`. Prepared
+image retention remains unknown until its native lookup; an exact200 records
+observed retention even if a later eligibility check refuses. Prepared receipts
+have no new local tag: their `localImageTag`/`tag` is null because this path
+creates no image or tag. The exact supplied image ID remains the reference for
+local ownership; capability-container cleanup never removes that image.
 
 A local image ID is not a published manifest, and these local resource limits
 prove no target capacity or admission. Publication, immutable platform binding,
