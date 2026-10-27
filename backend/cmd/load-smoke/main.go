@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,34 +16,57 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "plan", "plan (offline) or bounded local smoke")
-	out := flag.String("out", "", "existing private output directory")
-	flag.Parse()
-	if flag.NArg() != 0 || *out == "" || (*mode != "plan" && *mode != "smoke") {
-		fmt.Fprintln(os.Stderr, "load-smoke requires -mode plan|smoke -out PRIVATE_DIR")
-		os.Exit(2)
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	os.Exit(run(ctx, os.Args[1:], os.Getenv("LOAD_SMOKE_DATABASE_URL"), os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, database string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("load-smoke", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	mode := flags.String("mode", "plan", "plan (offline) or bounded local execution")
+	out := flags.String("out", "", "existing private output directory")
+	fixtureName := flags.String("fixture", "smoke", "fixed fixture: smoke, volume or skewed")
+	invalid := func() int {
+		fmt.Fprintln(stderr, "load-smoke requires -mode plan|smoke -fixture smoke|volume|skewed -out PRIVATE_DIR")
+		return 2
 	}
-	var err error
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *out == "" || (*mode != "plan" && *mode != "smoke") {
+		return invalid()
+	}
+	fixture, err := loadqualification.ParseFixture(*fixtureName)
+	if err != nil {
+		return invalid()
+	}
 	if *mode == "plan" {
-		_, err = loadqualification.WriteJSON(*out, "profile-evidence.json", loadqualification.ProfileMap(nil, false))
+		var evidence loadqualification.EvidenceMap
+		evidence, err = loadqualification.ProfileMapForFixture(nil, false, fixture)
+		if err == nil {
+			_, err = loadqualification.WriteJSON(*out, "profile-evidence.json", evidence)
+		}
 	} else {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		defer cancel()
-		report := loadqualification.Run(ctx, os.Getenv("LOAD_SMOKE_DATABASE_URL"))
+		report := loadqualification.RunFixture(ctx, database, fixture)
 		var b []byte
 		b, err = loadqualification.WriteJSON(*out, "smoke.json", report)
 		if err == nil {
 			sum := sha256.Sum256(b)
 			digest := hex.EncodeToString(sum[:])
-			_, err = loadqualification.WriteJSON(*out, "profile-evidence.json", loadqualification.ProfileMap(&digest, len(report.Phases) > 0))
+			var evidence loadqualification.EvidenceMap
+			evidence, err = loadqualification.ProfileMapForFixture(&digest, len(report.Phases) > 0, fixture)
+			if err == nil {
+				_, err = loadqualification.WriteJSON(*out, "profile-evidence.json", evidence)
+			}
 		}
 		if err == nil && !report.LocalExecutionPassed {
 			err = fmt.Errorf("local smoke failed")
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "load qualification failed; inspect private bounded receipts")
-		os.Exit(1)
+		fmt.Fprintln(stderr, "load qualification failed; inspect private bounded receipts")
+		return 1
 	}
-	json.NewEncoder(os.Stdout).Encode(map[string]any{"kind": "local-load-qualification", "mode": *mode, "targetProfilesQualified": false})
+	if json.NewEncoder(stdout).Encode(map[string]any{"kind": "local-load-qualification", "mode": *mode, "fixtureName": fixture, "targetProfilesQualified": false}) != nil {
+		return 1
+	}
+	return 0
 }

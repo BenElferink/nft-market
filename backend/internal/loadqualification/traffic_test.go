@@ -2,6 +2,7 @@ package loadqualification
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +14,12 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/api"
 )
 
-const validPage = `{"items":[{"id":"load-001","priceLovelace":"9007199254740993","venue":"jpg-v2","seller":"local-owner"}]}`
+var testPolicy = fmt.Sprintf("%056x", 101)
+var validRow = `{"id":"load-001","chain":"cardano","name":"LoadAsset001","image":"","collectionPolicyId":"` + testPolicy + `","priceLovelace":"9007199254740993","venue":"jpg-v2","seller":"local-owner","asset":{"unit":"` + testPolicy + `0001","policyId":"` + testPolicy + `","assetName":"0001","quantity":"1"},"utxo":{"txHash":"` + strings.Repeat("7", 64) + `","index":1}}`
+var validPage = `{"items":[` + validRow + `]}`
 
 func testRequest(path string) request {
-	return request{path: path, expected: []fixtureIdentity{{"load-001", "jpg-v2", "local-owner"}}}
+	return request{path: path, expected: []fixtureIdentity{{ID: "load-001", Venue: "jpg-v2", Seller: "local-owner", Policy: testPolicy, Unit: testPolicy + "0001", AssetName: "0001", Quantity: "1", Name: "LoadAsset001", Price: "9007199254740993", OutputIndex: 1}}}
 }
 func testTraffic(server *httptest.Server) *traffic {
 	return &traffic{client: localHTTPClient(strings.TrimPrefix(server.URL, "http://")), base: server.URL}
@@ -44,7 +47,7 @@ func TestCredentialAndWalletReadsRequireNoStore(t *testing.T) {
 				w.Header().Set("Cache-Control", "no-store")
 			}
 			if r.URL.Path == "/wallet" {
-				fmt.Fprint(w, `[{"id":"load-001","priceLovelace":"9007199254740993","venue":"jpg-v2","seller":"local-owner"}]`)
+				fmt.Fprint(w, `[`+validRow+`]`)
 			} else {
 				fmt.Fprint(w, validPage)
 			}
@@ -110,6 +113,39 @@ func TestRequestsAndConcurrencyStayBounded(t *testing.T) {
 		t.Fatal("unattributed latency called cached/uncached")
 	}
 }
+
+func TestLargeBudgetStillStopsAt320WithTwoRequests(t *testing.T) {
+	var calls, active, peak atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		n := active.Add(1)
+		for {
+			previous := peak.Load()
+			if previous >= n || peak.CompareAndSwap(previous, n) {
+				break
+			}
+		}
+		defer active.Add(-1)
+		time.Sleep(time.Millisecond)
+		fmt.Fprint(w, validPage)
+	}))
+	defer s.Close()
+	tr := testTraffic(s)
+	tr.maximum = LargeRequests
+	requests := make([]request, LargeRequests+5)
+	for i := range requests {
+		requests[i] = testRequest("/listings/page")
+	}
+	phase := tr.phase(context.Background(), &api.Server{}, "large-over-budget", requests)
+	if calls.Load() != 320 || peak.Load() > 2 || phase.Errors != 5 || tr.used.Load() != 320 {
+		t.Fatal("larger mode exceeded selected hard budget")
+	}
+	tr = testTraffic(s)
+	tr.maximum = LargeRequests + 1
+	if tr.one(context.Background(), testRequest("/listings/page")).valid || tr.used.Load() != 0 || calls.Load() != 320 {
+		t.Fatal("arbitrary request limit reached network")
+	}
+}
 func TestDeadlineStopsDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -144,6 +180,51 @@ func TestWrongButValidFixtureCannotSatisfyAnotherQuery(t *testing.T) {
 		tr := testTraffic(s)
 		if tr.one(context.Background(), testRequest("/listings/page")).valid {
 			t.Fatal("wrong query/venue/wallet row accepted")
+		}
+		s.Close()
+	}
+}
+
+func TestFullAssetAndEconomicsCannotBeReplacedByAnotherFixture(t *testing.T) {
+	for _, field := range []string{"chain", "name", "image", "collectionPolicyId", "asset", "utxo"} {
+		t.Run("missing-"+field, func(t *testing.T) {
+			var row map[string]any
+			json.Unmarshal([]byte(validRow), &row)
+			delete(row, field)
+			raw, _ := json.Marshal(map[string]any{"items": []any{row}})
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(raw) }))
+			defer s.Close()
+			if testTraffic(s).one(context.Background(), testRequest("/listings/page")).valid {
+				t.Fatal("missing identity/economic field accepted")
+			}
+		})
+	}
+	for _, field := range []string{"unit", "policyId", "assetName", "quantity"} {
+		t.Run("wrong-asset-"+field, func(t *testing.T) {
+			var row map[string]any
+			json.Unmarshal([]byte(validRow), &row)
+			row["asset"].(map[string]any)[field] = "2"
+			raw, _ := json.Marshal(map[string]any{"items": []any{row}})
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(raw) }))
+			defer s.Close()
+			if testTraffic(s).one(context.Background(), testRequest("/listings/page")).valid {
+				t.Fatal("changed asset field accepted")
+			}
+		})
+	}
+}
+
+func TestSparseEmptyIsExplicitAndMissingPageRemainsUnknown(t *testing.T) {
+	for _, body := range []string{`{"items":[]}`, `{"items":null}`, `{}`, `null`} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
+		tr := testTraffic(s)
+		v := request{path: "/listings/page", expected: []fixtureIdentity{}}
+		if got := tr.one(context.Background(), v).valid; got != (body == `{"items":[]}`) {
+			t.Fatal("empty selector promoted absent page into known empty")
+		}
+		v.expected = nil
+		if tr.one(context.Background(), v).valid {
+			t.Fatal("unconfigured expectation accepted")
 		}
 		s.Close()
 	}

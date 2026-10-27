@@ -28,6 +28,7 @@ IMAGE = 'postgres:16.13'
 TTL_SECONDS = 300
 SMOKE_SECONDS = 90
 CLEANUP_SECONDS = 55
+FIXTURES = ('smoke', 'volume', 'skewed')
 KIND_LABEL = 'aggro.pro/local-rehearsal'
 RUN_LABEL = 'aggro.pro/rehearsal-run'
 ISSUE = 'NFT-197'
@@ -67,19 +68,121 @@ def local_environment() -> dict[str, str]:
     return {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR') if key in os.environ}
 
 
+def fixture_limits(fixture: str) -> dict:
+    if fixture not in FIXTURES:
+        raise RehearsalFailure('unknown fixed local fixture')
+    large = fixture != 'smoke'
+    return {'totalSeconds': 175 if large else 85, 'httpSeconds': 60 if large else 30,
+            'requests': 320 if large else 160, 'concurrency': 2, 'requestBodyBytes': 4096,
+            'responseBodyBytes': 256 * 1024, 'perRequestMs': 3000, 'queueJobs': 8}
 
-def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str) -> None:
+
+def phase_counts(fixture: str) -> dict:
+    fixture_limits(fixture)
+    phases = {'first-origin-request': 1, 'popular-warmup': 4, 'popular-cacheable': 64,
+              'unique-cacheable': 32, 'private-cache-bypass': 16, 'wallet-specific': 8, 'venue-mix': 16}
+    if fixture != 'smoke':
+        phases.update({'deep-cursor': 32, 'sparse-tail': 32, 'policy-selectors': 32})
+    return phases
+
+
+def container_bounds(obj: dict, image: str) -> dict:
+    failure = 'actual local container image, isolation or resource bounds differ'
+    host = obj.get('HostConfig') or {}
+    if (obj.get('Image') != image or host.get('Privileged') is not False
+            or host.get('NetworkMode') not in ('default', 'bridge')
+            or host.get('Memory') != 512 * 1024 * 1024
+            or host.get('MemorySwap') != 512 * 1024 * 1024
+            or host.get('NanoCpus') != 1000000000 or host.get('PidsLimit') != 128
+            or host.get('Tmpfs') != {'/var/lib/postgresql/data': 'rw,size=384m'}
+            or host.get('RestartPolicy', {}).get('Name') != 'no' or host.get('AutoRemove') is not True
+            or any(host.get(key) for key in ('PublishAllPorts', 'Devices', 'DeviceRequests', 'CapAdd',
+                                           'Binds', 'Mounts', 'VolumesFrom', 'Links', 'PidMode'))
+            or host.get('IpcMode') not in (None, '', 'private')
+            or host.get('SecurityOpt') not in (None, [])):
+        raise RehearsalFailure(failure)
+    for mount in obj.get('Mounts') or []:
+        if mount.get('Type') != 'tmpfs' or mount.get('Destination') != '/var/lib/postgresql/data':
+            raise RehearsalFailure(failure)
+    ports = (obj.get('NetworkSettings') or {}).get('Ports')
+    if not isinstance(ports, dict) or set(ports) != {'5432/tcp'}:
+        raise RehearsalFailure(failure)
+    binding = ports['5432/tcp']
+    if (not isinstance(binding, list) or len(binding) != 1 or not isinstance(binding[0], dict)
+            or binding[0].get('HostIp') != '127.0.0.1'
+            or not isinstance(binding[0].get('HostPort'), str)
+            or re.fullmatch(r'[0-9]{4,5}', binding[0]['HostPort']) is None):
+        raise RehearsalFailure(failure)
+    port = int(binding[0]['HostPort'])
+    if not 1024 <= port <= 65535 or port == 55690:
+        raise RehearsalFailure(failure)
+    return {'imageID': obj['Image'], 'networkMode': host['NetworkMode'], 'port': port,
+            'hostConfig': {key: host.get(key) for key in ('Memory', 'MemorySwap', 'NanoCpus',
+                           'PidsLimit', 'Tmpfs', 'Privileged', 'RestartPolicy', 'AutoRemove')}}
+
+
+def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str, fixture: str = 'smoke') -> None:
     failure = 'local smoke receipts do not preserve execution and qualification boundaries'
     if (type(smoke.get('schemaVersion')) is not int or smoke.get('schemaVersion') != 1
             or smoke.get('kind') != 'local-sql-api-load-smoke'
             or smoke.get('localExecutionPassed') is not True
             or smoke.get('targetProfilesQualified') is not False
+            or smoke.get('fixtureName') != fixture
             or type(evidence.get('schemaVersion')) is not int or evidence.get('schemaVersion') != 1
             or evidence.get('kind') != 'local-profile-evidence-map'
             or evidence.get('localSmokeExecuted') is not True
+            or evidence.get('localFixtureName') != fixture
             or evidence.get('localSmokeReceiptSha256') != smoke_sha256
             or re.fullmatch(ID_PATTERN, smoke_sha256) is None
             or evidence.get('controllerPublication', False) is not None):
+        raise RehearsalFailure(failure)
+    limits = fixture_limits(fixture)
+    if (smoke.get('limits') != limits
+            or any(type(smoke['limits'].get(key)) is not int for key in limits)):
+        raise RehearsalFailure(failure)
+    # The selected fixed fixture must not silently downgrade to the small smoke.
+    expected_phases = phase_counts(fixture)
+    phases = smoke.get('phases')
+    if not isinstance(phases, list) or len(phases) != len(expected_phases):
+        raise RehearsalFailure(failure)
+    observed_phases = set()
+    for phase in phases:
+        if not isinstance(phase, dict):
+            raise RehearsalFailure(failure)
+        name = phase.get('name')
+        if (not isinstance(name, str) or name not in expected_phases or name in observed_phases
+                or type(phase.get('plannedRequests')) is not int
+                or type(phase.get('attemptedRequests')) is not int
+                or phase['plannedRequests'] != expected_phases[name]
+                or phase['attemptedRequests'] != expected_phases[name]
+                or type(phase.get('transportOrValidationErrors')) is not int
+                or phase['transportOrValidationErrors'] != 0
+                or phase.get('statusCounts') != {'200': expected_phases[name]}
+                or type(phase['statusCounts']['200']) is not int):
+            raise RehearsalFailure(failure)
+        observed_phases.add(name)
+    large = fixture != 'smoke'
+    expected_data = {'plannedSyntheticListings': 4096 if large else 64,
+                     'plannedPolicies': 64 if large else 4, 'plannedWallets': 64 if large else 2,
+                     'observedSyntheticListings': 4096 if large else 64,
+                     'observedPolicies': 64 if large else 4, 'observedWallets': 64 if large else 2,
+                     'maxWalletListings': 64 if large else 32,
+                     'dominantPolicyRows': 3686 if fixture == 'skewed' else 64 if large else 16}
+    data = smoke.get('dataset')
+    if (not isinstance(data, dict)
+            or any(type(data.get(key)) is not int or data[key] != value for key, value in expected_data.items())):
+        raise RehearsalFailure(failure)
+    venues = data.get('observedVenues')
+    if (not isinstance(venues, dict) or set(venues) != {'aggro', 'jpg-v2', 'jpg-v3', 'cnftio'}
+            or any(type(value) is not int or value <= 0 for value in venues.values())
+            or sum(venues.values()) != expected_data['observedSyntheticListings']
+            or (fixture == 'skewed' and venues['aggro'] != 3686)):
+        raise RehearsalFailure(failure)
+    if (smoke.get('originalClaimGuardsTested') is not True
+            or smoke.get('economicInvariantsUnchanged') is not True
+            or not isinstance(smoke.get('queue'), dict)
+            or any(type(smoke['queue'].get(key)) is not int or smoke['queue'][key] != 8
+                   for key in ('enqueued', 'pendingDuplicatesRejected', 'completed'))):
         raise RehearsalFailure(failure)
     profiles = evidence.get('profiles')
     if not isinstance(profiles, list) or len(profiles) != 6:
@@ -102,14 +205,20 @@ def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str) -> None:
         raise RehearsalFailure(failure)
     plan = evidence.get('plan')
     workloads = plan.get('futureWorkloads') if isinstance(plan, dict) else None
-    if (not isinstance(workloads, list) or not workloads
+    if (not isinstance(plan, dict) or plan.get('targetExecutionAuthorized') is not False
+            or plan.get('localSmokeLimits') != limits
+            or any(type(plan['localSmokeLimits'].get(key)) is not int for key in limits)
+            or not isinstance(workloads, list) or not workloads
             or any(not isinstance(item, dict) or item.get('executed') is not False for item in workloads)):
         raise RehearsalFailure(failure)
 
 
-def execute(out: Path) -> int:
+def execute(out: Path, fixture: str = 'smoke') -> int:
+    fixture_limits(fixture)
+    lifetime = TTL_SECONDS if fixture == 'smoke' else 390
+    execution_limit = SMOKE_SECONDS if fixture == 'smoke' else 180
     started = time.monotonic()
-    deadline = started + TTL_SECONDS
+    deadline = started + lifetime
     run_id = uuid.uuid4().hex
     endpoint = None
     attempt = None
@@ -120,7 +229,7 @@ def execute(out: Path) -> int:
     report = {
         'schemaVersion': 1, 'kind': 'local-load-smoke',
         'startedAt': datetime.now(timezone.utc).isoformat(),
-        'ttlSeconds': TTL_SECONDS, 'executionLimitSeconds': SMOKE_SECONDS,
+        'fixtureName': fixture, 'ttlSeconds': lifetime, 'executionLimitSeconds': execution_limit,
         'cleanupLimitSeconds': CLEANUP_SECONDS, 'localOnly': True,
         'cloudResourcesCreated': 0, 'targetPITRQualified': False,
         'profilesQualified': False, 'output': str(out), 'imageRef': IMAGE,
@@ -249,10 +358,14 @@ def execute(out: Path) -> int:
         attempt['confirmedID'] = cid
         obj = json.loads(docker(['inspect', '--format', '{{json .}}', cid], 'verify-created-container').stdout)
         container_identity(obj, cid)
+        readback = container_bounds(obj, image)
+        write_json(out / 'container-bounds.json', {'id': cid, 'runId': run_id, **readback})
+        report['containerBoundsVerified'] = True
         report['containers'].append({'id': cid, 'name': attempt['name'], 'role': 'smoke'})
         port = docker(['port', cid, '5432/tcp'], 'local-port').stdout.decode().strip()
         match = re.fullmatch(r'127\.0\.0\.1:([0-9]+)', port)
-        if not match or not 1024 <= int(match[1]) <= 65535 or int(match[1]) == 55690:
+        if (not match or not 1024 <= int(match[1]) <= 65535 or int(match[1]) == 55690
+                or int(match[1]) != readback['port']):
             raise RehearsalFailure('unexpected or reserved local port binding')
         report['containers'][0]['port'] = int(match[1])
         ready_deadline = min(deadline, time.monotonic() + 60)
@@ -277,8 +390,8 @@ def execute(out: Path) -> int:
         smoke_env = local_environment()
         smoke_env['LOAD_SMOKE_DATABASE_URL'] = (
             f'postgresql://aggro_rehearsal_admin@127.0.0.1:{match[1]}/postgres?sslmode=disable')
-        invoke([str(binary), '-mode', 'smoke', '-out', str(out)], 'fixed-local-smoke',
-               timeout=SMOKE_SECONDS, env=smoke_env, quiet=True)
+        invoke([str(binary), '-mode', 'smoke', '-fixture', fixture, '-out', str(out)], 'fixed-local-smoke',
+               timeout=execution_limit, env=smoke_env, quiet=True)
         report['artifacts'] = {}
         receipts = {}
         for name in ('smoke.json', 'profile-evidence.json'):
@@ -297,7 +410,7 @@ def execute(out: Path) -> int:
             receipts[name] = receipt
             report['artifacts'][name] = {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
         validate_receipts(receipts['smoke.json'], receipts['profile-evidence.json'],
-                          report['artifacts']['smoke.json']['sha256'])
+                          report['artifacts']['smoke.json']['sha256'], fixture)
         if time.monotonic() >= deadline:
             raise RehearsalFailure('local smoke lifetime exceeded')
         report['passed'] = True
@@ -371,8 +484,12 @@ def execute(out: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    class SafeParser(argparse.ArgumentParser):
+        def error(self, _message):
+            self.exit(2, 'Invalid fixed local workload arguments.\n')
+    parser = SafeParser(description=__doc__)
     parser.add_argument('--out', type=Path, help='new private evidence directory; defaults under OS temporary directory')
+    parser.add_argument('--fixture', choices=FIXTURES, default='smoke', help='fixed bounded synthetic dataset')
     args = parser.parse_args()
     prior_umask = os.umask(0o077)
     try:
@@ -384,7 +501,7 @@ def main() -> int:
             print(json.dumps({'passed': False, 'error': 'new private output directory required'}))
             return 1
         try:
-            return execute(out)
+            return execute(out, args.fixture)
         except OSError:
             print(json.dumps({'passed': False, 'error': 'private local evidence receipt could not be written'}))
             return 1
