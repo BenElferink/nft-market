@@ -272,6 +272,7 @@ func recoveryRoleChecks(ctx context.Context, p *pgxpool.Pool) error {
 			{`SELECT provider_ogmios_session_outcome('mainnet','ogmios','` + port + `',repeat('2',32),43,'transport')`, mutator, boolAddress(true)},
 			{`SELECT allowed FROM provider_session_admit('release','mainnet','ogmios','` + port + `',repeat('2',32),0::smallint,43::bigint,12000,1000,2000)`, mutator, boolAddress(false)},
 			{`SELECT * FROM provider_session_recovery_metrics()`, metrics, nil},
+			{`SELECT console_observe.runtime_provider_recovery()`, role == "aggro_console_collector", nil},
 			{`SELECT * FROM provider_session_recovery_episodes`, false, nil},
 			{`UPDATE provider_session_recovery_episodes SET attempts=0`, false, nil},
 			{`DELETE FROM provider_session_recovery_attempts`, false, nil},

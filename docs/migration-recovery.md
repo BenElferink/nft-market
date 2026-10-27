@@ -52,6 +52,7 @@ transactional/concurrent phase and expected concurrent index name:
 | 039 | Fixed operator business/provider/archive capabilities and schema-qualified hot-datum mirror |
 | 040 | Shared SQL observer ownership/fencing and durable task deadlines, with collector-only metadata writes |
 | 041 | Durable automatic Ogmios recovery episodes/attempts, token-guarded outcomes and mixed-revision compatibility guards |
+| 042 | Collector-only bounded recovery projection, preserved late-role grants and concurrent recovery/deferred-job indexes |
 
 No migration035 is allocated here. Applied bytes are never edited or replayed.
 The rehearsal inventory follows actual embedded files rather than assuming a

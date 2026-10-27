@@ -25,6 +25,7 @@
       "codex/nft-304-305-evidence-cost": false,
       "codex/nft-203-auto-recovery": false,
       "codex/nft-313-recovery-transfer": false,
+      "codex/nft-312-recovery-console": false,
       "codex/nft-281-ambient-reels": true,
       "codex/nft-286-source-delivery": true,
       "codex/nft-282-283-console-evidence": true,

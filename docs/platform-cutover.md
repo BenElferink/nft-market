@@ -294,11 +294,13 @@ readiness is insufficient. The reviewed Go1.27.3 runtime must already exist at
 
 The phases are deliberately distinct:
 
-1. **Prepare and drain.** Reuse the immutable schema/recovery fixtures through041,
+1. **Prepare and drain.** Reuse the immutable schema/recovery fixtures through042,
    including pending candidates, submitted signed CBOR, retained claims, exact
    large economic values, original archive bytes and NULL versus known-empty
    data, plus automatic provider-recovery history, exact retry deadlines and an
-   unfinished provider-deferred job. Open real SQL sessions for all eight role families. API, indexer,
+   unfinished provider-deferred job. Preserve the collector-only recovery helper
+   and its concurrent indexes, and verify its restored allow/deny role boundary.
+   Open real SQL sessions for all eight role families. API, indexer,
    authorizer, console-auth and collector sessions execute actual writes; the
    other families hold sessions without inventing additional privileges. Set
    all eight source and target identities NOLOGIN, prove existing source
@@ -306,6 +308,10 @@ The phases are deliberately distinct:
    an explicitly terminated authorizer transaction and rollbacks. Refuse the
    checkpoint until every source client has drained. Verify native login denial
    for every role on both servers. The maintenance fence alone does not do this.
+   After closing the owned fixture actors, allow at most five seconds for native
+   backend absence to become observable. Close/termination dispatch alone never
+   satisfies the barrier; remaining clients, read errors or cancellation refuse
+   the checkpoint. The held-transaction negative control remains immediate.
 2. **Final frozen checkpoint.** Record source/target PostgreSQL system IDs and
    database OIDs, the final canonical cursor, immutable migration inventory and
    supported fixture table/catalog/ACL/sequence/invariant digests. System IDs must differ;

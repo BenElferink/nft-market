@@ -170,6 +170,33 @@ func noClients(ctx context.Context, p *pgxpool.Pool) error {
 	return nil
 }
 
+// Close/pg_terminate_backend acknowledges local dispatch, not synchronous server
+// exit. Only the owned fixture's post-close phase waits; every checkpoint still
+// requires the original all-client absence predicate to succeed.
+func awaitClientDrain(ctx context.Context, check func(context.Context) error) error {
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if err := wait.Err(); err != nil {
+			return errors.Join(ErrCutoverWriters, err)
+		}
+		err := check(wait)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, ErrCutoverWriters) {
+			return err
+		}
+		select {
+		case <-wait.Done():
+			return errors.Join(err, wait.Err())
+		case <-tick.C:
+		}
+	}
+}
+
 // Namespace dependencies include non-relation objects such as enums, domains,
 // operators, collations and text-search objects. A table/function-only inventory
 // misses those objects. This is an empty-fixture namespace guard, not a universal
@@ -433,10 +460,10 @@ func PrepareCutover(ctx context.Context, source, target, objects string, binding
 		}
 		c.Actors = append(c.Actors, a.record)
 	}
-	if e = noClients(ctx, s); e != nil {
+	if e = awaitClientDrain(ctx, func(check context.Context) error { return noClients(check, s) }); e != nil {
 		return c, e
 	}
-	if e = noClients(ctx, t); e != nil {
+	if e = awaitClientDrain(ctx, func(check context.Context) error { return noClients(check, t) }); e != nil {
 		return c, e
 	}
 	if e = deniedRestarts(ctx, source); e != nil {

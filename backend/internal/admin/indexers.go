@@ -81,6 +81,7 @@ func collectPipeline(ctx context.Context, db *store.DB) (map[string]any, string,
 		data["providerAdmission"] = metrics
 		data["providerAdmissionStatus"] = "ok"
 	}
+	data["providerRecovery"] = collectProviderRecovery(ctx, db)
 	return data, "partial", "Database observed; live tip requires a fresh admitted worker observation", nil
 }
 

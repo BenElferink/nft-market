@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Badge, DataContent, DataTable, Notice, Panel } from "./components";
 import { age, format, label, record, rows, time } from "./format";
 import type { ResponseFor } from "./api";
+import { ProviderRecovery } from "./ProviderRecovery";
 
 type Runtime = ResponseFor<"/api/v1/runtime">;
 type RuntimeSource = Runtime["sources"][string];
@@ -9,6 +10,7 @@ type View = "infrastructure" | "database" | "indexers" | "sources";
 const titles: Record<string, string> = {
   workers: "Continuous workers",
   provider: "Provider admission",
+  providerRecovery: "Automatic Ogmios recovery",
   archive: "Evidence archive",
   capacity: "Capacity decisions & limits",
   cloudRun: "Cloud Run revisions",
@@ -21,7 +23,7 @@ const titles: Record<string, string> = {
 const views: Record<View, string[]> = {
   infrastructure: ["cloudRun", "cloudMetrics", "workers", "capacity"],
   database: ["cloudSQL", "cloudBackups", "cloudRecovery", "archive"],
-  indexers: ["workers", "provider", "archive", "capacity"],
+  indexers: ["workers", "provider", "providerRecovery", "archive", "capacity"],
   sources: Object.keys(titles),
 };
 // Native endpoints carry nanoseconds. Preserve them at the seven-day boundary
@@ -64,6 +66,7 @@ function RecoveryWindow({ source }: { source: RuntimeSource }) {
 function SourceData({ name, source }: { name: string; source: RuntimeSource }) {
   const value = source.data;
   if (name === "cloudRecovery") return <RecoveryWindow source={source} />;
+  if (name === "providerRecovery") return <ProviderRecovery value={value} />;
   const data = record(value);
   if (name === "workers") {
     const workers = rows(data.items).map((row) => {
@@ -175,7 +178,9 @@ export function RuntimeEvidence({ data, view, collect, collecting = false, error
     </Panel>
     {names.map((name) => {
       const source = data.sources[name];
-      if (!source) return null;
+      if (!source) return name === "providerRecovery" ? <Panel key={name} title={titles[name]} extra={<Badge status="unknown" />}>
+        <p className="empty">Recovery evidence has not been collected by this runtime. Values remain unknown.</p>
+      </Panel> : null;
       return <Panel key={name} title={titles[name] ?? label(name)} extra={<Badge status={source.status} />}>
         <div className="runtime-source-clock">
           <span>{source.source}</span>

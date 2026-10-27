@@ -80,6 +80,42 @@ SQL can override automatic growth settings and that limit for
 The setting is not a guaranteed storage or billing ceiling. These observations
 grant no resize or arming authority.
 
+### Automatic provider recovery
+
+Sources and Pipeline's worker/provider evidence disclosure show **Automatic
+Ogmios recovery** from the existing fifteen-second pipeline collector sample.
+Migration `042_console_provider_recovery.sql` adds a fixed, collector-only SQL
+helper. The web role reads the cached pipeline observation; neither page views
+nor platform refresh requests execute this helper or open provider sessions.
+The optional helper read has its own read-only transaction and three-second
+deadline. A missing migration, denied permission or failed query leaves recovery
+unavailable without discarding a valid pipeline sample. The existing observer
+lease, task cadence, history retention and write reserve are unchanged.
+
+The summary covers at most 100 retained Ogmios episodes, active first, with up
+to 20 episode details and five recent attempts per episode. Counts are sampled,
+not global totals. Truncation includes omitted details and attempts; IDs and
+attempt totals remain decimal strings. Escalated counts can overlap connecting
+or retrying counts because an escalation flag survives subsequent attempts.
+Fixed failure categories, resolution, retry deadlines and the first 100
+unfinished jobs with a recorded provider deferral are visible without owners,
+tokens, port IDs, endpoints, credentials, raw errors, job payloads or signed data. Both indexes on
+existing tables use the normal concurrent migration phase. The job sample
+includes currently locked jobs so a locked backlog cannot cause an unbounded
+eligibility scan. A recorded deferral does not establish that a job is still
+waiting; its deadline is the earliest stored retry within the bounded sample.
+
+The collector's sample/check clocks survive API reads. Samples older than two
+minutes are stale; a failed latest pipeline observation keeps prior recovery
+data explicitly historical. Missing, malformed and denied observations have no
+sample or data and cannot become healthy zero counts. An observed empty history
+is distinct from unavailable evidence and does not establish provider health.
+Escalated episodes continue bounded automatic retries. This read-only view has
+no release, reset or retry controls. Logical resolution does not prove physical
+session closure, provider accounting retirement, Free eligibility or billing.
+See [automatic recovery](provider-recovery.md) for runtime behavior and the
+separate native qualification boundary.
+
 The continuous worker also runs `RunSQLCollector` under a separate
 `CONSOLE_COLLECTOR_DATABASE_URL` credential with the collector role and pool size
 one. With at most two workers and two overlapping revisions, that consumes at
