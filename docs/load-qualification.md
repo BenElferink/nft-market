@@ -15,6 +15,11 @@ smoke below does not authorize or qualify that experiment. The separate
 collection after its own reviewed target, funding and lifetime gates; it does
 not turn this local smoke into target qualification.
 
+For the actual cached API, continuous-worker and console image entrypoints,
+use the separate [local release runtime rehearsal](local-release-runtime.md).
+It covers application startup and bounded failure/reconnect behavior in an
+isolated loopback namespace; this load smoke builds its own local Go handler.
+
 ## Run locally
 
 Use the repository's pinned Go toolchain, Python 3, Docker Desktop and an already
