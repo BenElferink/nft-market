@@ -6,6 +6,12 @@ one launch SQL tier and one continuous worker. It complements the
 and [recovery contract](migration-recovery.md). It performs no experiment and
 cannot produce a controller `Publication`, qualify a profile or approve cutover.
 
+The [qualification evidence collector](qualification-evidence.md) prepares bounded
+metadata observations, and the [backup-cost reconciler](backup-cost-reconciliation.md)
+separates observed incremental backup-size maxima from explicit cost forecasts.
+Both support offline review. Their outputs do not automatically satisfy this
+proposal's evidence gates or authorize native collection, funding or execution.
+
 ```sh
 python3 -B scripts/plan-launch-qualification.py \
   --input /private/tmp/launch-input.json \
