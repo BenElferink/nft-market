@@ -294,10 +294,11 @@ readiness is insufficient. The reviewed Go1.27.3 runtime must already exist at
 
 The phases are deliberately distinct:
 
-1. **Prepare and drain.** Reuse the immutable schema/recovery fixtures through040,
+1. **Prepare and drain.** Reuse the immutable schema/recovery fixtures through041,
    including pending candidates, submitted signed CBOR, retained claims, exact
    large economic values, original archive bytes and NULL versus known-empty
-   data. Open real SQL sessions for all eight role families. API, indexer,
+   data, plus automatic provider-recovery history, exact retry deadlines and an
+   unfinished provider-deferred job. Open real SQL sessions for all eight role families. API, indexer,
    authorizer, console-auth and collector sessions execute actual writes; the
    other families hold sessions without inventing additional privileges. Set
    all eight source and target identities NOLOGIN, prove existing source
@@ -338,12 +339,18 @@ The phases are deliberately distinct:
    local object generations; missing, corrupt and wrong-generation reads must
    fail. These are read-only checks, without backup registration or eviction.
 5. **One target lineage and rollback refusal.** Admit only the target indexer,
-   advance a dedicated new fixture claim, then dispatch a second transaction's
+   verify automatic Ogmios continuation against a literal-loopback peer without
+   resetting persisted retry deadlines, and record its explicit successor state.
+   Recheck the original checkpoint, signed intent and deferred-job data-error
+   budget. Logical replacement does not prove remote physical session closure.
+   Advance a dedicated new fixture claim, then dispatch a second transaction's
    COMMIT without consuming its acknowledgement and close that client transport.
    Record the acknowledgement as unknown and independently observe the eventual
-   native attempt count. Suspend the target role again. Verify every original
-   row and source checkpoint remains unchanged; only the dedicated new target
-   claim's two documented fields may differ. Preserve both databases through the
+   native attempt count. Suspend the target role again. Verify the frozen source
+   remains unchanged and compare the target against its explicit post-recovery
+   snapshot; only the dedicated new target claim's two documented fields may
+   differ from that snapshot. Recovery tables remain in the comparison. Preserve
+   original chain, economic and signed-intent invariants and both databases through the
    refusal checks. Every source restart remains denied after restore/data writes
    or uncertainty; there is no source-resume command or automatic rollback.
 

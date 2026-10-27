@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Digest struct {
@@ -24,8 +24,8 @@ type Snapshot struct {
 }
 
 // Only local representative fixture data is scanned. No unbounded target scanner.
-func fingerprint(ctx context.Context, p *pgxpool.Pool, sql string) (Digest, error) {
-	rows, err := p.Query(ctx, sql)
+func fingerprint(ctx context.Context, p store.Querier, sql string, args ...any) (Digest, error) {
+	rows, err := p.Query(ctx, sql, args...)
 	if err != nil {
 		return Digest{}, err
 	}
@@ -71,7 +71,7 @@ var catalogs = map[string]string{
 	"defaultACL":       `SELECT jsonb_build_array(pg_get_userbyid(d.defaclrole),COALESCE(n.nspname,''),d.defaclobjtype,CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END,pg_get_userbyid(a.grantor),a.privilege_type,a.is_grantable)::text FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace CROSS JOIN LATERAL aclexplode(d.defaclacl) a ORDER BY 1`,
 }
 
-func Capture(ctx context.Context, p *pgxpool.Pool) (Snapshot, error) {
+func Capture(ctx context.Context, p store.Querier) (Snapshot, error) {
 	s := Snapshot{map[string]Digest{}, map[string]Digest{}, map[string]Digest{}}
 	rows, err := p.Query(ctx, `SELECT schemaname,tablename FROM pg_tables WHERE schemaname IN('public','console_auth','console_observe') ORDER BY schemaname,tablename`)
 	if err != nil {
@@ -109,6 +109,13 @@ func Capture(ctx context.Context, p *pgxpool.Pool) (Snapshot, error) {
 		d, e := fingerprint(ctx, p, q)
 		if e != nil {
 			return s, fmt.Errorf("invariant %s: %w", name, e)
+		}
+		s.Invariants[name] = d
+	}
+	for name, q := range recoveryInvariantQueries {
+		d, e := fingerprint(ctx, p, q)
+		if e != nil {
+			return s, fmt.Errorf("recovery invariant %s: %w", name, e)
 		}
 		s.Invariants[name] = d
 	}

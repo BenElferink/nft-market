@@ -78,6 +78,27 @@ ledger checksums from embedded transactional files, including041, rather than
 accepting a fixed historical upgrade count. Its seven legacy data groups and
 rolled-back byte/unknown controls remain separate from the newer metadata.
 
+The post-upgrade fixture also contains automatic Ogmios recovery episodes in
+retrying, escalated and resolved states, their candidate-attempt history and a
+provider-deferred unfinished queue job. Full table, sequence and semantic
+comparisons preserve predecessor/candidate identities, fencing tokens, failure
+outcomes, retry deadlines and the job's payload, idempotency key and data-error
+attempt budget. Rolled-back mutation controls must reject missing recovery
+history, reset backoff and stale ownership; runtime roles retain fixed routine
+access without direct recovery-table or privileged termination access.
+Attempt chronology must respect the production retry progression. The throttled
+fixture retains at least thirty seconds of cooldown after its recorded failure;
+the resolved fixture retains its prior failure's retry deadline after ready.
+
+Only after exact restored-state comparison does a literal-loopback Ogmios peer
+exercise automatic continuation on the target. Its captured local identity and
+natural retry deadlines remain part of the fixture; the check does not clear
+unresolved episodes or reset their backoff. Keep the original snapshot separate
+from the explicitly measured successor state, and verify the original chain
+checkpoint and uncertain signed intent remain unchanged. This is logical local
+recovery evidence; it does not prove an old remote socket closed or qualify an
+actual provider account's session enforcement.
+
 Four exact original payloads span three immutable local packs: two datums plus
 transaction-body/witness components with parent identity, repeated source
 observations, a dependency edge and a replay pin. Two datum copies are cold

@@ -22,20 +22,22 @@ import (
 )
 
 type Report struct {
-	SchemaVersion           int               `json:"schemaVersion"`
-	Kind                    string            `json:"kind"`
-	VerifiedAt              time.Time         `json:"verifiedAt"`
-	Migrations              []Migration       `json:"sourceMigrations"`
-	AppliedUpgrade          []string          `json:"appliedUpgrade"`
-	Legacy                  map[string]Digest `json:"legacyBeforeUpgrade"`
-	Snapshot                Snapshot          `json:"snapshot"`
-	DiagnosticBindingSHA256 string            `json:"diagnosticBindingSha256"`
-	SourceVersion           string            `json:"sourcePostgreSQLVersion"`
-	TargetVersion           string            `json:"restoredPostgreSQLVersion,omitempty"`
-	ArchiveRecords          int               `json:"verifiedArchiveRanges"`
-	ColdRecords             int               `json:"coldPayloadRows"`
-	Checks                  []string          `json:"checks"`
-	Gaps                    []string          `json:"gatesStillOpen"`
+	SchemaVersion            int                   `json:"schemaVersion"`
+	Kind                     string                `json:"kind"`
+	VerifiedAt               time.Time             `json:"verifiedAt"`
+	Migrations               []Migration           `json:"sourceMigrations"`
+	AppliedUpgrade           []string              `json:"appliedUpgrade"`
+	Legacy                   map[string]Digest     `json:"legacyBeforeUpgrade"`
+	Snapshot                 Snapshot              `json:"snapshot"`
+	DiagnosticBindingSHA256  string                `json:"diagnosticBindingSha256"`
+	SourceVersion            string                `json:"sourcePostgreSQLVersion"`
+	TargetVersion            string                `json:"restoredPostgreSQLVersion,omitempty"`
+	ArchiveRecords           int                   `json:"verifiedArchiveRanges"`
+	ColdRecords              int                   `json:"coldPayloadRows"`
+	Checks                   []string              `json:"checks"`
+	Gaps                     []string              `json:"gatesStillOpen"`
+	RecoveryContinuation     *RecoveryContinuation `json:"providerRecoveryContinuation,omitempty"`
+	RecoveryMutationControls []string              `json:"recoveryMutationControls,omitempty"`
 }
 
 var targetGaps = []string{
@@ -138,10 +140,28 @@ func Prepare(ctx context.Context, source, target, objectsDir string, binding []b
 	if e = seedSQLObserver(ctx, p); e != nil {
 		return r, e
 	}
+	if e = seedProviderRecovery(ctx, p); e != nil {
+		return r, e
+	}
+	if e = checkProviderRecovery(ctx, p); e != nil {
+		return r, e
+	}
+	if r.RecoveryMutationControls, e = recoveryMutationControls(ctx, p); e != nil {
+		return r, e
+	}
 	if e = checkSchema(ctx, p); e != nil {
 		return r, e
 	}
 	if e = roleChecks(ctx, source); e != nil {
+		return r, e
+	}
+	admin, e := connect(ctx, source, Admin, Database)
+	if e != nil {
+		return r, e
+	}
+	e = recoveryRoleChecks(ctx, admin)
+	admin.Close()
+	if e != nil {
 		return r, e
 	}
 	if r.Snapshot, e = Capture(ctx, p); e != nil {
@@ -152,7 +172,7 @@ func Prepare(ctx context.Context, source, target, objectsDir string, binding []b
 	}
 	sum := sha256.Sum256(binding)
 	r.DiagnosticBindingSHA256 = hex.EncodeToString(sum[:])
-	r.Checks = []string{"fresh separate PG16 servers and explicit NOSUPERUSER/NOCREATEROLE/NOCREATEDB roles", "immutable through029 fixture followed by production additive Migrate and concurrent-index phases", "legacy economic/pending/signed/claim/NULL semantics unchanged by upgrade", "actual restricted-role positive and negative SQL probes including migration040 observer metadata", "dormant SQL observer owner/fence/lease and five distinct task deadlines included in table digests", "local NOLOGIN diagnostic-owner binding; no runtime statistics-role membership", "scoped-role caps 76 plus local internal reserve10 <=70% of actual max_connections; actual>=reviewed local minimum125"}
+	r.Checks = []string{"fresh separate PG16 servers and explicit NOSUPERUSER/NOCREATEROLE/NOCREATEDB roles", "immutable through029 fixture followed by production additive Migrate and concurrent-index phases", "legacy economic/pending/signed/claim/NULL semantics unchanged by upgrade", "actual restricted-role positive and negative SQL probes including migration040 observer metadata and migration041 fixed routines/helpers", "dormant SQL observer owner/fence/lease and five distinct task deadlines included in table digests", "migration041 retrying/escalated/resolved episodes, fourteen ordered attempts, exact failure/429/resolved-backoff deadlines/FKs/sequence gaps and real provider-deferred unfinished job seeded", "rolled-back recovery/history/backoff/queue/FK/unique/fidelity mutation controls preserve original snapshot and sequence state", "local NOLOGIN diagnostic-owner binding; no runtime statistics-role membership", "scoped-role caps 76 plus local internal reserve10 <=70% of actual max_connections; actual>=reviewed local minimum125"}
 	return r, nil
 }
 func Verify(ctx context.Context, source, target, objectsDir string, binding []byte, expected Report) (Report, error) {
@@ -215,8 +235,24 @@ func Verify(ctx context.Context, source, target, objectsDir string, binding []by
 	if e = checkSemantics(ctx, dst); e != nil {
 		return r, e
 	}
+	if e = checkProviderRecovery(ctx, dst); e != nil {
+		return r, e
+	}
 	if e = roleChecks(ctx, target); e != nil {
 		return r, e
+	}
+	admin, e := connect(ctx, target, Admin, Database)
+	if e != nil {
+		return r, e
+	}
+	defer admin.Close()
+	if e = recoveryRoleChecks(ctx, admin); e != nil {
+		return r, e
+	}
+	if controls, err := recoveryMutationControls(ctx, dst); err != nil {
+		return r, err
+	} else if len(controls) != len(expected.RecoveryMutationControls) {
+		return r, errors.New("restored recovery mutation-control coverage differs")
 	}
 	objects, e := OpenObjects(objectsDir)
 	if e != nil {
@@ -312,8 +348,24 @@ func Verify(ctx context.Context, source, target, objectsDir string, binding []by
 	if e = sequenceNextChecks(ctx, dst); e != nil {
 		return r, e
 	}
+	runtime, e := connect(ctx, target, "aggro_indexer", Database)
+	if e != nil {
+		return r, e
+	}
+	r.RecoveryContinuation, e = continueProviderRecovery(ctx, admin, runtime)
+	runtime.Close()
+	if e != nil {
+		return r, e
+	}
+	finalSource, e := Capture(ctx, src)
+	if e != nil {
+		return r, e
+	}
+	if e = Equal(before, finalSource); e != nil {
+		return r, fmt.Errorf("source changed during restored continuation: %w", e)
+	}
 	r.Snapshot = before
-	r.Checks = append(r.Checks, "real full pg_dump custom archive / single-transaction pg_restore as aggro_migrator with ACLs retained", "all table counts and canonical row digests, schema/index/function/ACL/default/role/trigger/sequence state equal", "original cold CBOR, old immutable generation/range/hash/provenance and repeat observations survive restore", "missing/corrupt/wrong-generation objects fail closed", "production migration replay applies zero changes; restored sequences generate unused next identities")
+	r.Checks = append(r.Checks, "real full pg_dump custom archive / single-transaction pg_restore as aggro_migrator with ACLs retained", "all table counts and canonical row digests, schema/index/function/ACL/default/role/trigger/sequence state equal before any continuation", "original cold CBOR, old immutable generation/range/hash/provenance and repeat observations survive restore", "missing/corrupt/wrong-generation objects fail closed", "production migration replay applies zero changes; restored sequences generate unused next identities", "same transferred loopback provider origin admits exactly one network-proved logical successor without resetting retry/cooldown/job deadlines; original source remains unchanged", "one synthetic original-byte submission observed without acknowledgement or retry; old provider/job tokens refused; only explicit measured successor rows/columns/sequence increments normalized")
 	return r, nil
 }
 
