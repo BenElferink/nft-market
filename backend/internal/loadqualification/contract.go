@@ -134,6 +134,9 @@ type Report struct {
 	FailureCode                 string                `json:"failureCode,omitempty"`
 	Build                       Build                 `json:"build"`
 	Limits                      Limits                `json:"limits"`
+	FixtureName                 Fixture               `json:"fixtureName"`
+	Dataset                     DatasetEvidence       `json:"dataset"`
+	LocalSQL                    LocalSQLEvidence      `json:"localSqlEvidence"`
 	PostgreSQLVersion           string                `json:"postgresqlVersion,omitempty"`
 	SQLMaxConnections           int                   `json:"localSqlMaxConnections"`
 	FixtureSHA256               string                `json:"fixtureSha256,omitempty"`
@@ -174,6 +177,7 @@ type EvidenceMap struct {
 	GeneratedAt             time.Time         `json:"generatedAt"`
 	Build                   Build             `json:"build"`
 	Plan                    Plan              `json:"plan"`
+	LocalFixtureName        Fixture           `json:"localFixtureName"`
 	Profiles                []ProfileEvidence `json:"profiles"`
 	LocalSmokeReceiptSHA256 *string           `json:"localSmokeReceiptSha256"`
 	LocalSmokeExecuted      bool              `json:"localSmokeExecuted"`
@@ -183,7 +187,22 @@ type EvidenceMap struct {
 }
 
 func ProfileMap(receipt *string, executed bool) EvidenceMap {
-	m := EvidenceMap{1, "local-profile-evidence-map", time.Now().UTC(), BuildInfo(), Planned(), nil, receipt, executed, map[string]string{"NFT-196": "requires separate combined QA/security acceptance", "NFT-192": "local logical recovery accepted; target PITR/privileges/headroom still required", "NFT-197": "requires authorized exact-target load/cost/profile proof"}, map[string]*int64{}, nil}
+	m, _ := ProfileMapForFixture(receipt, executed, SmokeFixture)
+	return m
+}
+
+// ProfileMapForFixture binds only local evidence. Every target profile remains
+// unqualified, regardless of the chosen synthetic dataset or local result.
+func ProfileMapForFixture(receipt *string, executed bool, fixture Fixture) (EvidenceMap, error) {
+	limits, err := LimitsForFixture(fixture)
+	if err != nil {
+		return EvidenceMap{}, err
+	}
+	plan := Planned()
+	plan.Limits = limits
+	m := EvidenceMap{SchemaVersion: 1, Kind: "local-profile-evidence-map", GeneratedAt: time.Now().UTC(), Build: BuildInfo(), Plan: plan, LocalFixtureName: fixture,
+		LocalSmokeReceiptSHA256: receipt, LocalSmokeExecuted: executed,
+		TargetGates: map[string]string{"NFT-196": "requires separate combined QA/security acceptance", "NFT-192": "local logical recovery accepted; target PITR/privileges/headroom still required", "NFT-197": "requires authorized exact-target load/cost/profile proof"}, CostComponents: map[string]*int64{}}
 	for _, tier := range []capacity.Tier{capacity.Launch, capacity.Medium, capacity.Large} {
 		for workers := 1; workers <= 2; workers++ {
 			m.Profiles = append(m.Profiles, ProfileEvidence{capacity.Profile{Workers: workers, Tier: tier}, false, "unqualified", nil, nil, append([]string(nil), missing...)})
@@ -192,7 +211,7 @@ func ProfileMap(receipt *string, executed bool) EvidenceMap {
 	for _, k := range capacity.CostComponents {
 		m.CostComponents[k] = nil
 	}
-	return m
+	return m, nil
 }
 func percentile(values []float64, quantile float64) *float64 {
 	if len(values) == 0 {

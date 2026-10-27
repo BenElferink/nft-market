@@ -24,7 +24,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type fixtureIdentity struct{ ID, Venue, Seller string }
+type fixtureIdentity struct {
+	ID, Venue, Seller, Policy, Unit, AssetName, Quantity, Name, Price string
+	OutputIndex                                                       uint32
+}
 type request struct {
 	path       string
 	credential int
@@ -34,30 +37,33 @@ type request struct {
 
 var fixtureVenues = []string{"aggro", "jpg-v2", "jpg-v3", "cnftio"}
 
-func identity(i int, wallets []string) fixtureIdentity {
-	return fixtureIdentity{fmt.Sprintf("load-%03d", i), fixtureVenues[i%4], wallets[i%2]}
-}
 func feed(q string) string { return "/listings/page?limit=4&asOf=2000&q=" + url.QueryEscape(q) }
-func phases(wallets []string) []struct {
+
+type phaseSpec struct {
 	name     string
 	requests []request
-} {
-	out := []struct {
-		name     string
-		requests []request
-	}{}
+}
+
+func phases(wallets []string) []phaseSpec {
+	spec, _ := specification(SmokeFixture)
+	out, _ := fixturePhases(spec, wallets)
+	return out
+}
+
+func fixturePhases(spec fixtureSpec, wallets []string) ([]phaseSpec, error) {
+	if len(wallets) != spec.wallets {
+		return nil, errors.New("local wallet fixture differs")
+	}
+	out := []phaseSpec{}
 	add := func(name string, n int, fn func(int) request) {
-		v := struct {
-			name     string
-			requests []request
-		}{name, nil}
+		v := phaseSpec{name, nil}
 		for i := 0; i < n; i++ {
 			v.requests = append(v.requests, fn(i))
 		}
 		out = append(out, v)
 	}
 	search := func(i int) request {
-		return request{path: feed(fmt.Sprintf("LoadAsset%03d", i)), expected: []fixtureIdentity{identity(i, wallets)}}
+		return request{path: feed("LoadAsset" + spec.number(i)), expected: []fixtureIdentity{spec.identity(i, wallets)}}
 	}
 	add("first-origin-request", 1, func(int) request { return search(0) })
 	add("popular-warmup", 4, func(i int) request { return search(i) })
@@ -65,24 +71,65 @@ func phases(wallets []string) []struct {
 	add("unique-cacheable", 32, func(i int) request { return search(i + 16) })
 	add("private-cache-bypass", 16, func(i int) request { v := search(i%4 + 4); v.credential = i%2 + 1; return v })
 	add("wallet-specific", 8, func(i int) request {
-		v := request{path: "/wallet/cardano/listings?address=" + url.QueryEscape(wallets[i%2]), wallet: true}
-		for j := i % 2; j < 64; j += 2 {
-			v.expected = append(v.expected, identity(j, wallets))
+		wallet := i % spec.wallets
+		if spec.name != SmokeFixture {
+			wallet = (i * 9) % spec.wallets
+		}
+		v := request{path: "/wallet/cardano/listings?address=" + url.QueryEscape(wallets[wallet]), wallet: true}
+		for j := wallet; j < spec.rows; j += spec.wallets {
+			v.expected = append(v.expected, spec.identity(j, wallets))
 		}
 		return v
 	})
 	add("venue-mix", 16, func(i int) request {
 		venue := fixtureVenues[i%4]
 		v := request{path: "/listings/page?limit=4&asOf=2000&venue=" + venue}
-		for j := 0; j < 64 && len(v.expected) < 4; j++ {
-			actual := fixtureVenues[j%4]
+		for j := 0; j < spec.rows && len(v.expected) < 4; j++ {
+			actual := spec.venue(j)
 			if actual == venue || ((venue == "jpg-v2" || venue == "jpg-v3") && (actual == "jpg-v2" || actual == "jpg-v3")) {
-				v.expected = append(v.expected, identity(j, wallets))
+				v.expected = append(v.expected, spec.identity(j, wallets))
 			}
 		}
 		return v
 	})
-	return out
+	if spec.name == SmokeFixture {
+		return out, nil
+	}
+	for i := 0; i < 32; i++ {
+		position := spec.rows/2 + i*48
+		if i == 31 {
+			position = spec.rows - 5
+		}
+		cursor, err := spec.deepCursor(position)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			out = append(out, phaseSpec{name: "deep-cursor"})
+		}
+		v := request{path: "/listings/page?limit=4&from=1000&asOf=2000&cursor=" + url.QueryEscape(cursor)}
+		for j := position + 1; j <= position+4; j++ {
+			v.expected = append(v.expected, spec.identity(j, wallets))
+		}
+		out[len(out)-1].requests = append(out[len(out)-1].requests, v)
+	}
+	add("sparse-tail", 32, func(i int) request {
+		if i%2 == 0 {
+			return search(spec.rows - 1 - i/2)
+		}
+		return request{path: feed("NoLoadFixture" + spec.number(i)), expected: []fixtureIdentity{}}
+	})
+	add("policy-selectors", 32, func(i int) request {
+		policy := 100 + i
+		v := request{path: feed(fmt.Sprintf("%056x", policy)), expected: []fixtureIdentity{}}
+		for j := 0; j < spec.rows && len(v.expected) < 4; j++ {
+			if spec.policyNumber(j) == policy {
+				v.expected = append(v.expected, spec.identity(j, wallets))
+			}
+		}
+		return v
+	})
+	return out, nil
 }
 
 // A new literal-loopback listener is the only HTTP destination. Environment
@@ -103,9 +150,10 @@ func localHTTPClient(address string) *http.Client {
 }
 
 type traffic struct {
-	client *http.Client
-	base   string
-	used   atomic.Int32
+	client  *http.Client
+	base    string
+	used    atomic.Int32
+	maximum int32
 }
 type result struct {
 	status int
@@ -115,9 +163,16 @@ type result struct {
 }
 
 func (t *traffic) take() bool {
+	limit := t.maximum
+	if limit == 0 {
+		limit = MaxRequests
+	}
+	if limit != MaxRequests && limit != LargeRequests {
+		return false
+	}
 	for {
 		n := t.used.Load()
-		if n >= MaxRequests {
+		if n >= limit {
 			return false
 		}
 		if t.used.CompareAndSwap(n, n+1) {
@@ -166,19 +221,33 @@ func (t *traffic) one(ctx context.Context, v request) (out result) {
 		err = json.Unmarshal(body, &page)
 		items = page.Items
 	}
-	if err != nil || len(v.expected) == 0 || len(items) != len(v.expected) {
+	if err != nil || items == nil || v.expected == nil || len(items) != len(v.expected) {
 		return out
 	}
 	// Each exact query has independently known ordered rows, venue and wallet.
 	for i, raw := range items {
 		var item struct {
-			ID     string `json:"id"`
-			Price  string `json:"priceLovelace"`
-			Venue  string `json:"venue"`
-			Seller string `json:"seller"`
+			ID     string  `json:"id"`
+			Price  string  `json:"priceLovelace"`
+			Venue  string  `json:"venue"`
+			Seller string  `json:"seller"`
+			Chain  string  `json:"chain"`
+			Policy string  `json:"collectionPolicyId"`
+			Name   string  `json:"name"`
+			Image  *string `json:"image"`
+			Asset  struct {
+				Unit     string `json:"unit"`
+				Policy   string `json:"policyId"`
+				Name     string `json:"assetName"`
+				Quantity string `json:"quantity"`
+			} `json:"asset"`
+			Output struct {
+				Hash  string  `json:"txHash"`
+				Index *uint32 `json:"index"`
+			} `json:"utxo"`
 		}
 		want := v.expected[i]
-		if json.Unmarshal(raw, &item) != nil || item.ID != want.ID || item.Price != "9007199254740993" || item.Venue != want.Venue || item.Seller != want.Seller {
+		if json.Unmarshal(raw, &item) != nil || item.ID != want.ID || item.Price != want.Price || item.Venue != want.Venue || item.Seller != want.Seller || item.Chain != "cardano" || item.Policy != want.Policy || item.Name != want.Name || item.Image == nil || *item.Image != "" || item.Asset.Unit != want.Unit || item.Asset.Policy != want.Policy || item.Asset.Name != want.AssetName || item.Asset.Quantity != want.Quantity || item.Output.Hash != strings.Repeat("7", 64) || item.Output.Index == nil || *item.Output.Index != want.OutputIndex {
 			return out
 		}
 	}
@@ -294,11 +363,22 @@ func queueWork(ctx context.Context, q queue.Queue) (int, error) {
 }
 
 func Run(parent context.Context, raw string) (r Report) {
-	r = Report{SchemaVersion: 1, Kind: "local-sql-api-load-smoke", StartedAt: time.Now().UTC(), Build: BuildInfo(), Limits: HardLimits(), FixtureScope: "synthetic local representative rows; not production/full-index size, Cloud Run or Cloud SQL hardware", MissingMetrics: MissingMetrics(), LocalSLO: map[string]string{}}
+	return RunFixture(parent, raw, SmokeFixture)
+}
+
+func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
+	r = Report{SchemaVersion: 1, Kind: "local-sql-api-load-smoke", StartedAt: time.Now().UTC(), Build: BuildInfo(), Limits: HardLimits(), FixtureScope: "fixed synthetic local dataset; not production/full-index size, Cloud Run or Cloud SQL hardware", MissingMetrics: MissingMetrics(), LocalSLO: map[string]string{}, LocalSQL: sqlScope()}
 	defer func() { r.CompletedAt = time.Now().UTC() }()
-	ctx, cancel := context.WithTimeout(parent, TotalTimeout)
-	defer cancel()
 	fail := func(code string) Report { r.FailureCode = code; return r }
+	spec, err := specification(name)
+	if err != nil {
+		return fail("unknown_fixture")
+	}
+	r.FixtureName = name
+	r.Dataset = datasetPlan(spec)
+	r.Limits, _ = LimitsForFixture(name)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(r.Limits.TotalSeconds)*time.Second)
+	defer cancel()
 	if _, err := rehearsal.LocalURL(raw); err != nil {
 		return fail("unsafe_database_url")
 	}
@@ -316,9 +396,17 @@ func Run(parent context.Context, raw string) (r Report) {
 	if _, err = (&store.DB{Pool: owner}).Migrate(ctx); err != nil {
 		return fail("additive_migrations_failed")
 	}
-	wallets, err := seedLoadRows(ctx, owner)
+	wallets, err := seedFixtureRows(ctx, owner, spec)
 	if err != nil {
 		return fail("browse_fixture_failed")
+	}
+	workload, err := fixturePhases(spec, wallets)
+	if err != nil {
+		return fail("fixed_workload_failed")
+	}
+	r.Dataset, r.LocalSQL, err = collectLocalEvidence(ctx, owner, spec, wallets)
+	if err != nil {
+		return fail("local_sql_evidence_failed")
 	}
 	if err = owner.QueryRow(ctx, `SELECT version(),current_setting('max_connections')::integer`).Scan(&r.PostgreSQLVersion, &r.SQLMaxConnections); err != nil {
 		return fail("local_sql_inventory_failed")
@@ -383,8 +471,8 @@ func Run(parent context.Context, raw string) (r Report) {
 	defer func() { server.Close(); <-serverDone }()
 	client := localHTTPClient(listener.Addr().String())
 	defer client.CloseIdleConnections()
-	t := &traffic{client: client, base: "http://" + listener.Addr().String()}
-	httpCtx, stopHTTP := context.WithTimeout(ctx, HTTPTimeout)
+	t := &traffic{client: client, base: "http://" + listener.Addr().String(), maximum: int32(r.Limits.Requests)}
+	httpCtx, stopHTTP := context.WithTimeout(ctx, time.Duration(r.Limits.HTTPSeconds)*time.Second)
 	defer stopHTTP()
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
@@ -396,7 +484,7 @@ func Run(parent context.Context, raw string) (r Report) {
 	go func() { n, e := queueWork(workerCtx, q); done <- work{n, e} }()
 	stat := apiPool.Stat()
 	valid := true
-	for _, p := range phases(wallets) {
+	for _, p := range workload {
 		v := t.phase(httpCtx, s, p.name, p.requests)
 		r.Phases = append(r.Phases, v)
 		if v.Errors != 0 || v.Attempted != v.Planned {

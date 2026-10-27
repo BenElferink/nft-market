@@ -28,6 +28,12 @@ cached `postgres:16.13` image. From the repository root:
 ```sh
 REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
   --out /private/tmp/aggro-load-review
+
+REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
+  --fixture volume --out /private/tmp/aggro-volume-review
+
+REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
+  --fixture skewed --out /private/tmp/aggro-skewed-review
 ```
 
 The output directory must not exist. The launcher rejects Docker host/context
@@ -37,10 +43,13 @@ Set `GOMODCACHE` and `GOCACHE` when using a prepared cache. It creates one
 immutable-image container on an ephemeral literal-loopback port, with one CPU,
 512 MiB memory, a 384 MiB tmpfs and 128 PIDs. Port 55690 is reserved and refused.
 There is no persistent volume or externally supplied HTTP target.
+The actual immutable image, memory/swap, CPU/PID, tmpfs, isolation and published
+loopback port are verified on Docker readback before workload execution.
 
-The launcher has a 300-second lifetime plus 55 seconds for cleanup. Its Go
-subprocess has a 90-second bound; Go retains five seconds of that for writing
-failure receipts. SIGINT/SIGTERM run cleanup. SIGKILL/host loss require exact
+The default launcher has a 300-second lifetime and a 90-second Go command bound;
+the two larger fixtures use 390 and 180 seconds respectively. Each has a
+separate 55-second cleanup allowance, and Go retains five seconds of its command
+bound for writing failure receipts. SIGINT/SIGTERM run cleanup. SIGKILL/host loss require exact
 receipt reconciliation. Creation is journaled before Docker runs, including the
 name, run labels and cidfile. Cleanup compares the exact CID/name and both
 labels, then verifies absence; mismatched identity or uncertain absence fails
@@ -57,12 +66,29 @@ provider URLs, authorizer credentials or production configuration.
 ## Work and limits
 
 The fixture reuses the exact through029 economic/signed-intent/NULL semantics
-fixture, then applies the production additive migration runner. It adds 64
-named listings spanning Aggro, JPG v2/v3 and CNFT.io historical venue labels.
+fixture, then applies the production additive migration runner. The default adds
+64 named listings spanning Aggro, JPG v2/v3 and CNFT.io historical venue labels.
 These are synthetic indexed rows, not newly enabled venue actions. Integer
 prices above JavaScript's exact range remain strings. Every HTTP response must
 contain the exact requested row identities, original venue and wallet owner with
-exact prices; empty, wrong-but-valid and rounded responses fail the smoke.
+exact prices; missing expected rows, wrong-but-valid rows and rounded values fail
+the smoke. The sparse-tail phase also verifies explicitly empty selectors.
+
+Only the fixed `smoke`, `volume` and `skewed` fixture names are accepted; there
+are no caller-selected row counts, queries, durations or concurrency settings.
+
+| Fixture | Synthetic listings | Policies | Wallets | Planned requests | Attempt cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `smoke` (default) | 64 | 4 | 2 | 141 | 160 |
+| `volume` | 4096 | 64 | 64 | 237 | 320 |
+| `skewed` | 4096 | 64 | 64 | 237 | 320 |
+
+The volume fixture spreads rows uniformly across the policies and four venue
+labels. The skewed fixture puts 3686 rows (about 90%) in one policy and Aggro,
+with the remainder across the other 63 policies and three historical venue
+labels. Wallets stay evenly distributed at 64 rows each to keep wallet responses
+within the existing byte cap. These are deterministic listing distributions,
+not a fully indexed marketplace or a production traffic model.
 
 | Phase | Requests | Purpose |
 | --- | ---: | --- |
@@ -71,8 +97,11 @@ exact prices; empty, wrong-but-valid and rounded responses fail the smoke.
 | Popular cacheable | 64 | Reuse four listing keys; only this phase has the 95% hit target |
 | Unique cacheable | 32 | Distinct real matching searches and cache misses |
 | Private cache bypass | 16 | Public browse with synthetic Authorization/Cookie headers; requires no-store |
-| Wallet specific | 8 | Actual wallet-listings SQL for two synthetic owners; requires no-store |
+| Wallet specific | 8 | Actual wallet-listings SQL for selected synthetic owners; requires no-store |
 | Venue mix | 16 | Separate venue filters, including the existing JPG alias behavior |
+| Deep cursor (larger fixtures) | 32 | Canonical seek pages far into the listing cohort |
+| Sparse tail (larger fixtures) | 32 | Exact tail selectors and explicitly empty results |
+| Policy selectors (larger fixtures) | 32 | Exact policy queries across uniform or hot-policy data |
 
 The default plans 141 requests. Hard limits are 160 HTTP attempts, concurrency
 two, 3 seconds per request, 30 seconds for all HTTP phases, 85 seconds for Go
@@ -80,6 +109,11 @@ setup/execution, no outgoing request body, a 4 KiB path bound, 8 KiB response
 headers and 256 KiB per response. Redirects, proxies, alternate destinations and
 automatic decompression are disabled. Responses, addresses, headers, SQL URLs
 and subprocess error text are not retained in reports.
+The larger fixtures use the same concurrency, per-request/byte and eight-job
+bounds, with at most 320 attempts, 60 seconds for HTTP phases and 175 seconds
+for Go setup/execution. Their extra phases cannot be replaced by the small
+smoke: both receipts bind the selected fixture, exact work counts, actual
+dataset dimensions and selected bounds.
 
 Eight synthetic projection jobs run through the real queue enqueue, claim and
 transactional commit functions alongside the requests. Pending duplicate keys
@@ -102,12 +136,21 @@ while execution/invariants succeed; inspect both before drawing conclusions.
 Credential-bearing browse is a cache-bypass check, not an authenticated owner
 session, privacy audit or transaction workflow.
 
+Dataset evidence reports observed synthetic listing/policy/wallet/venue counts,
+largest wallet and dominant-policy size; missing observations remain null.
+Local SQL evidence records bounded relation/index sizes and representative fixed
+`EXPLAIN (FORMAT JSON)` estimates after collecting statistics on the owned
+fixture tables. The projected plan summaries are not traced API-handler SQL,
+actual execution timings or SQL wait attribution. `EXPLAIN ANALYZE` is not run,
+and a sequential scan is not automatically a failure. These observations cannot
+select a Cloud SQL tier or prove production index capacity.
+
 ## Read the evidence map
 
 Private artifacts are `run.json`, `commands.log`, creation/cid receipts, the
 built command, `smoke.json` and `profile-evidence.json`. Files are exclusive and
 remain for review. The outer receipt records image/runtime/build identity,
-container limits, duration and exact cleanup results. The smoke records source
+actual container bounds in `container-bounds.json`, duration and exact cleanup results. The smoke records source
 revision/dirty state, OS/architecture/CPU settings, actual SQL version and data
 row counts/digest. Run-specific timestamps and IDs may change the data digest;
 workload definitions and fixture source remain reproducible.
@@ -119,9 +162,13 @@ selection false, target identity/time null and no controller publication.
 Monthly cost components are null, preserving unknown versus known-zero.
 This artifact is not a `capacity.Publication` or a qualification receipt and has
 no publisher or activation command.
+The smoke's `fixtureName` and evidence map's `localFixtureName` must agree;
+the map's local limits describe that selected fixture. Larger local fixtures
+leave all six native profiles and every future target workload disarmed.
 
 To create only the offline plan, build the command and use an existing private
 directory with `load-smoke -mode plan -out DIR`. This performs no SQL/HTTP work.
+The optional `-fixture smoke|volume|skewed` selects only the local fixture plan.
 The plan records 1,000 simultaneous browsing sessions, 200 anonymous requests/s
 for one hour, 500 popular requests/s for five minutes, two transaction workflows/s
 for five minutes, 10k daily users and 1,000 modeled daily submissions. All those

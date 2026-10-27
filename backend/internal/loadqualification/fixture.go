@@ -6,12 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
-	"strings"
 
-	"github.com/benelferink/nft-market/backend/internal/cardano"
 	"github.com/benelferink/nft-market/backend/internal/rehearsal"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
@@ -53,23 +50,23 @@ func localPool(ctx context.Context, raw, role string, max int32) (*pgxpool.Pool,
 	}
 	return p, nil
 }
-func seedLoadRows(ctx context.Context, p *pgxpool.Pool) ([]string, error) {
-	wallet, err := cardano.FromKeys(strings.Repeat("11", 28), strings.Repeat("22", 28), "mainnet")
+func seedFixtureRows(ctx context.Context, p *pgxpool.Pool, spec fixtureSpec) ([]string, error) {
+	wallets, err := spec.walletsForFixture()
 	if err != nil {
 		return nil, err
 	}
-	other, err := cardano.FromKeys(strings.Repeat("33", 28), strings.Repeat("44", 28), "mainnet")
+	tx, err := p.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	wallets := []string{wallet, other}
-	for i := 0; i < 64; i++ {
-		policy := fmt.Sprintf("%056x", i%4+100)
-		unit := policy + fmt.Sprintf("%04x", i)
-		b := store.Document{"id": fmt.Sprintf("load-%03d", i), "chain": "cardano", "venue": fixtureVenues[i%4], "name": fmt.Sprintf("LoadAsset%03d", i), "image": "", "collectionPolicyId": policy, "seller": wallets[i%2], "priceLovelace": "9007199254740993", "asset": store.Document{"unit": unit, "policyId": policy, "assetName": fmt.Sprintf("%04x", i), "quantity": "1"}, "utxo": store.Document{"txHash": strings.Repeat("7", 64), "index": i}, "listedAtMs": int64(1000)}
-		if err = store.UpsertListing(ctx, p, b, "local-load-fixture"); err != nil {
+	defer tx.Rollback(ctx)
+	for i := 0; i < spec.rows; i++ {
+		if err = store.UpsertListing(ctx, tx, spec.listing(i, wallets), "local-load-fixture"); err != nil {
 			return nil, err
 		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
 	}
 	return wallets, nil
 }

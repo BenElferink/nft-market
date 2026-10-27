@@ -1,5 +1,5 @@
 """Focused launcher lifecycle tests. Every subprocess is mocked; no Docker runs."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 import importlib.util
 import hashlib
 import io
@@ -20,9 +20,45 @@ spec.loader.exec_module(launcher)
 
 
 class LauncherTests(unittest.TestCase):
+    def receipts(self, fixture):
+        large = fixture != 'smoke'
+        limits = {'totalSeconds': 175 if large else 85, 'httpSeconds': 60 if large else 30,
+                  'requests': 320 if large else 160, 'concurrency': 2, 'requestBodyBytes': 4096,
+                  'responseBodyBytes': 262144, 'perRequestMs': 3000, 'queueJobs': 8}
+        counts = {'first-origin-request': 1, 'popular-warmup': 4, 'popular-cacheable': 64,
+                  'unique-cacheable': 32, 'private-cache-bypass': 16, 'wallet-specific': 8, 'venue-mix': 16}
+        if large:
+            counts.update({'deep-cursor': 32, 'sparse-tail': 32, 'policy-selectors': 32})
+        smoke = {'schemaVersion': 1, 'kind': 'local-sql-api-load-smoke', 'fixtureName': fixture,
+                 'localExecutionPassed': True, 'targetProfilesQualified': False, 'limits': limits,
+                 'originalClaimGuardsTested': True, 'economicInvariantsUnchanged': True,
+                 'queue': {'enqueued': 8, 'pendingDuplicatesRejected': 8, 'completed': 8},
+                 'phases': [{'name': name, 'plannedRequests': n, 'attemptedRequests': n,
+                             'transportOrValidationErrors': 0, 'statusCounts': {'200': n}} for name, n in counts.items()],
+                 'dataset': {'plannedSyntheticListings': 4096 if large else 64,
+                             'plannedPolicies': 64 if large else 4, 'plannedWallets': 64 if large else 2,
+                             'observedSyntheticListings': 4096 if large else 64,
+                             'observedPolicies': 64 if large else 4, 'observedWallets': 64 if large else 2,
+                             'maxWalletListings': 64 if large else 32,
+                             'dominantPolicyRows': 3686 if fixture == 'skewed' else 64 if large else 16,
+                             'observedVenues': ({'aggro': 3686, 'jpg-v2': 137, 'jpg-v3': 137, 'cnftio': 136}
+                                                if fixture == 'skewed' else
+                                                {v: 1024 if large else 16 for v in ('aggro', 'jpg-v2', 'jpg-v3', 'cnftio')})}}
+        evidence = {'schemaVersion': 1, 'kind': 'local-profile-evidence-map', 'localFixtureName': fixture,
+                    'localSmokeExecuted': True, 'controllerPublication': None,
+                    'profiles': [{'profile': {'workers': workers, 'tier': tier},
+                                  'automaticSelectionAllowed': False, 'status': 'unqualified',
+                                  'qualifiedAt': None, 'targetFingerprint': None}
+                                 for workers in (1, 2)
+                                 for tier in ('db-custom-1-3840', 'db-custom-2-8192', 'db-custom-4-16384')],
+                    'plan': {'targetExecutionAuthorized': False, 'localSmokeLimits': dict(limits),
+                             'futureWorkloads': [{'id': 'future-plan', 'executed': False}]}}
+        return smoke, evidence
+
     def run_case(self, failure=None, *, endpoint=None, env=None, port='127.0.0.1:55197',
                  postgres='postgres (PostgreSQL) 16.13', existing_out=False, use_path_go=False,
-                 tcp_startup=False):
+                 tcp_startup=False, fixture=None):
+        selected = fixture or 'smoke'
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         base = Path(temporary.name).resolve()
@@ -52,7 +88,7 @@ class LauncherTests(unittest.TestCase):
                         return completed(args, 1, stderr=b'private build configuration: SENTINEL_SECRET')
                     Path(args[args.index('-o') + 1]).write_bytes(b'local-binary-fixture')
                     return completed(args)
-                self.assertEqual(args[1:], ['-mode', 'smoke', '-out', str(out)])
+                self.assertEqual(args[1:], ['-mode', 'smoke', '-fixture', selected, '-out', str(out)])
                 state['smoke'] = True
                 if tcp_startup and not state['tcp_ready']:
                     return completed(args, 1, stderr=b'bootstrap TCP listener is not ready')
@@ -63,21 +99,11 @@ class LauncherTests(unittest.TestCase):
                 if failure == 'smoke':
                     return completed(args, 2, stdout=b'private response body: SENTINEL_SECRET',
                                      stderr=b'postgresql://secret@cloud/private SENTINEL_SECRET')
-                smoke = {'schemaVersion': 1, 'kind': 'local-sql-api-load-smoke',
-                         'localExecutionPassed': True, 'targetProfilesQualified': False}
+                smoke, evidence = self.receipts(selected)
                 if failure == 'unsafe-smoke':
                     smoke['targetProfilesQualified'] = True
                 smoke_bytes = (json.dumps(smoke) + '\n').encode()
-                evidence = {'schemaVersion': 1, 'kind': 'local-profile-evidence-map',
-                            'localSmokeExecuted': True,
-                            'localSmokeReceiptSha256': hashlib.sha256(smoke_bytes).hexdigest(),
-                            'controllerPublication': None,
-                            'profiles': [{'profile': {'workers': workers, 'tier': tier},
-                                          'automaticSelectionAllowed': False, 'status': 'unqualified',
-                                          'qualifiedAt': None, 'targetFingerprint': None}
-                                         for workers in (1, 2)
-                                         for tier in ('db-custom-1-3840', 'db-custom-2-8192', 'db-custom-4-16384')],
-                            'plan': {'futureWorkloads': [{'id': 'future-plan', 'executed': False}]}}
+                evidence['localSmokeReceiptSha256'] = hashlib.sha256(smoke_bytes).hexdigest()
                 if failure == 'unsafe-profile':
                     evidence['profiles'][0]['automaticSelectionAllowed'] = True
                 if failure == 'unsafe-publication':
@@ -119,7 +145,31 @@ class LauncherTests(unittest.TestCase):
                         key, value = a[index + 1].split('=', 1)
                         labels[key] = value
                 if failure != 'lost-absent':
-                    state['objects'][cid] = {'Id': cid, 'Name': '/' + journal['name'], 'Config': {'Labels': labels}}
+                    state['objects'][cid] = {'Id': cid, 'Name': '/' + journal['name'], 'Image': 'sha256:' + 'a' * 64,
+                        'Config': {'Labels': labels}, 'Mounts': [],
+                        'HostConfig': {'NetworkMode': 'default', 'Privileged': False,
+                            'Memory': 536870912, 'MemorySwap': 536870912, 'NanoCpus': 1000000000,
+                            'PidsLimit': 128, 'Tmpfs': {'/var/lib/postgresql/data': 'rw,size=384m'},
+                            'RestartPolicy': {'Name': 'no'}, 'AutoRemove': True},
+                        'NetworkSettings': {'Ports': {'5432/tcp': [{'HostIp': '127.0.0.1', 'HostPort': port.rsplit(':', 1)[-1]}]}}}
+                    if failure == 'resource-unbounded':
+                        state['objects'][cid]['HostConfig']['Memory'] = 0
+                    if failure == 'wrong-image':
+                        state['objects'][cid]['Image'] = 'sha256:' + 'c' * 64
+                    drift = {'swap-unbounded': ('MemorySwap', -1), 'cpu-unbounded': ('NanoCpus', 0),
+                             'pids-unbounded': ('PidsLimit', 0), 'privileged': ('Privileged', True),
+                             'host-network': ('NetworkMode', 'host'), 'host-mount': ('Binds', ['/:/host:rw']),
+                             'added-capability': ('CapAdd', ['SYS_ADMIN']), 'wrong-tmpfs': ('Tmpfs', {}),
+                             'restart': ('RestartPolicy', {'Name': 'always'})}
+                    if failure in drift:
+                        key, value = drift[failure]
+                        state['objects'][cid]['HostConfig'][key] = value
+                    if failure == 'extra-volume':
+                        state['objects'][cid]['Mounts'] = [{'Type': 'volume', 'Destination': '/extra'}]
+                    if failure == 'public-binding':
+                        state['objects'][cid]['NetworkSettings']['Ports']['5432/tcp'][0]['HostIp'] = '0.0.0.0'
+                    if failure == 'binding-mismatch':
+                        state['objects'][cid]['NetworkSettings']['Ports']['5432/tcp'][0]['HostPort'] = '55222'
                 if failure not in ('lost-name', 'lost-absent'):
                     Path(a[a.index('--cidfile') + 1]).write_text('c' * 64 if failure == 'cid-mismatch' else cid)
                 if failure in ('lost-cid', 'lost-name', 'lost-absent'):
@@ -176,11 +226,75 @@ class LauncherTests(unittest.TestCase):
                 patch.object(launcher.shutil, 'which', return_value='/local/path-go'), \
                 patch.object(launcher.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(launcher.time, 'sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
-                patch('sys.argv', ['rehearse-load', '--out', str(out)]), redirect_stdout(output):
+                patch('sys.argv', ['rehearse-load', '--out', str(out)] + ([] if fixture is None else ['--fixture', fixture])), redirect_stdout(output):
             code = launcher.main()
         state['stdout'] = output.getvalue()
         report = json.loads((out / 'run.json').read_text()) if (out / 'run.json').exists() else None
         return code, report, state
+
+    def test_large_named_fixtures_bind_work_and_bounds_without_arming_profiles(self):
+        for fixture in ('volume', 'skewed'):
+            with self.subTest(fixture=fixture):
+                code, report, state = self.run_case(fixture=fixture)
+                self.assertEqual(code, 0)
+                self.assertEqual(report['fixtureName'], fixture)
+                self.assertEqual(report['ttlSeconds'], 390)
+                self.assertEqual(report['executionLimitSeconds'], 180)
+                self.assertTrue(report['cleanup'][0]['removed'])
+                calls = [kwargs for args, kwargs in state['calls'] if args[0] != 'docker' and '-mode' in args]
+                self.assertEqual(calls[0]['timeout'], 180)
+
+    def test_selected_fixture_rejects_missing_or_contradictory_work_and_cardinality(self):
+        import copy
+        for fixture in ('smoke', 'volume', 'skewed'):
+            smoke, evidence = self.receipts(fixture)
+            def check(s, e):
+                digest = hashlib.sha256(json.dumps(s).encode()).hexdigest()
+                e['localSmokeReceiptSha256'] = digest
+                launcher.validate_receipts(s, e, digest, fixture)
+            check(smoke, evidence)
+            for change in ('name', 'map-name', 'rows', 'nullable-observed', 'wallet-bound', 'skew', 'limit',
+                           'bool-limit', 'missing-phase', 'duplicate-phase', 'short-attempts', 'bool-status',
+                           'queue', 'claims', 'plan-limit', 'target-authorized'):
+                s, e = copy.deepcopy(smoke), copy.deepcopy(evidence)
+                if change == 'name':s['fixtureName'] = 'other'
+                elif change == 'map-name':e['localFixtureName'] = 'other'
+                elif change == 'rows':s['dataset']['observedSyntheticListings'] -= 1
+                elif change == 'nullable-observed':s['dataset']['observedPolicies'] = None
+                elif change == 'wallet-bound':s['dataset']['maxWalletListings'] += 1
+                elif change == 'skew':s['dataset']['observedVenues']['aggro'] += 1
+                elif change == 'limit':s['limits']['requests'] += 1
+                elif change == 'bool-limit':s['limits']['concurrency'] = True
+                elif change == 'missing-phase':s['phases'].pop()
+                elif change == 'duplicate-phase':s['phases'][-1] = s['phases'][0]
+                elif change == 'short-attempts':s['phases'][-1]['attemptedRequests'] -= 1
+                elif change == 'bool-status':s['phases'][0]['statusCounts']['200'] = True
+                elif change == 'queue':s['queue']['completed'] = 7
+                elif change == 'claims':s['originalClaimGuardsTested'] = False
+                elif change == 'plan-limit':e['plan']['localSmokeLimits']['requests'] += 1
+                elif change == 'target-authorized':e['plan']['targetExecutionAuthorized'] = True
+                with self.subTest(fixture=fixture, change=change), self.assertRaises(launcher.RehearsalFailure):
+                    check(s, e)
+
+    def test_invalid_fixture_arguments_do_not_echo_private_values_or_start_anything(self):
+        for args in (['--fixture', 'postgresql://SENTINEL_SECRET@remote/db'], ['--unknown=SENTINEL_SECRET']):
+            out, err = io.StringIO(), io.StringIO()
+            with patch('sys.argv', ['rehearse-load', *args]), patch.object(subprocess, 'run') as run, \
+                    redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as exit:
+                launcher.main()
+            self.assertEqual(exit.exception.code, 2)
+            self.assertNotIn('SENTINEL_SECRET', out.getvalue() + err.getvalue())
+            run.assert_not_called()
+
+    def test_actual_resource_or_image_drift_fails_before_workload_and_cleans_owned_container(self):
+        for failure in ('resource-unbounded', 'wrong-image', 'swap-unbounded', 'cpu-unbounded', 'pids-unbounded',
+                        'privileged', 'host-network', 'host-mount', 'added-capability', 'wrong-tmpfs',
+                        'restart', 'extra-volume', 'public-binding', 'binding-mismatch'):
+            with self.subTest(failure=failure):
+                code, report, state = self.run_case(failure)
+                self.assertEqual(code, 1)
+                self.assertFalse(state['smoke'])
+                self.assertTrue(report['cleanup'][0]['removed'])
 
     def test_success_uses_one_pinned_bounded_container_and_verified_cleanup(self):
         code, report, state = self.run_case()
