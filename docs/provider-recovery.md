@@ -53,6 +53,19 @@ The collector can read these fixed metrics without opening a provider session.
 `physicalClosureProved=false` and `billingKnown=false` mean those claims have not
 been established. They do not establish a physical outage or zero cost.
 
+After migration042, the owner console's Sources and Pipeline evidence views
+expose a sanitized collector-cached recovery summary, episode states, recent
+fixed outcomes and retry deadlines. An observed empty sample, stale history and
+unavailable evidence remain separate. Escalation continues automatic retries;
+the console cannot release sessions, reset backoff or retry a job manually.
+The collector alone executes the bounded helper; the web role reads stored
+observations and has no direct recovery-table or helper permission. See
+[console recovery evidence](console.md#automatic-provider-recovery) for sample
+limits, clocks and rollout requirements. Apply the additive042 migration and
+its concurrent indexes through the normal migration procedure before deploying
+the new collector. Before that, the optional recovery pane remains unavailable
+while existing pipeline observations continue.
+
 ## Local crash and reconnect fixtures
 
 `backend/internal/provider/physical_recovery_test.go` uses disposable loopback

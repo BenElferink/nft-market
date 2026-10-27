@@ -91,6 +91,7 @@ for (const width of [320, 768, 1440])
               fullPage: true,
             });
         }
+        await expect(page.getByRole("tab", { name: "Overview", exact: true })).toBeFocused();
         await page.getByRole("tab", { name: "Activity" }).focus();
         await page.keyboard.press("ArrowRight");
         await expect(page.getByRole("tab", { name: "Storage" })).toBeFocused();

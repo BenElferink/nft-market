@@ -219,7 +219,7 @@ export function Screen({ name }: { name: ScreenName }) {
               )}
               {name === "indexers" ? (
                 <details className="legacy-evidence">
-                  <summary>Worker, provider, archive & capacity evidence</summary>
+                  <summary>Worker, provider, recovery, archive & capacity evidence</summary>
                   <RuntimeEvidence data={runtime.data} view={name} collect={collectPlatform} collecting={platform.isPending} error={runtime.error?.message ?? platform.error?.message} />
                 </details>
               ) : name === "database" || name === "sources" ? (

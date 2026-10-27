@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/benelferink/nft-market/backend/internal/store"
 )
 
 // This fixture exists only in the Go test binary, guarded by an explicit flag
@@ -32,6 +34,7 @@ func TestConsoleBrowserQA(t *testing.T) {
 	kube.Poolers = []PoolerOwner{{Namespace: "postgres", Name: "aggro-pooler", UID: "pooler-browser-fixture", Cluster: "aggro-pg", Generation: &generation, DesiredInstances: &one}}
 	t.Setenv("OGMIOS_URL", "")
 	seedPipelineFixture(t, db)
+	seedBrowserProviderRecovery(t, db)
 	pipeline, _, _, e := collectPipeline(ctx, db)
 	if e != nil {
 		t.Fatal(e)
@@ -100,6 +103,15 @@ func TestConsoleBrowserQA(t *testing.T) {
 	}
 	handler := service.Handler()
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__test/recovery-state" && service.Settings.RuntimePlatform == "cloud-run" {
+			if r.Method != "POST" {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			setBrowserRecoveryState(t, service, r.URL.Query().Get("state"))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		// Isolate the additional managed browser cases from earlier successful
 		// logins consuming the real eight-attempt test-fixture budget.
 		if r.URL.Path == "/__test/reset-login-budget" && service.Settings.RuntimePlatform == "cloud-run" {
@@ -136,6 +148,81 @@ func TestConsoleBrowserQA(t *testing.T) {
 	t.Log("Console browser QA fixture ready", address)
 	if e = server.Serve(listener); e != http.ErrServerClosed {
 		t.Fatal(e)
+	}
+}
+
+func seedBrowserProviderRecovery(t *testing.T, db *store.DB) {
+	t.Helper()
+	if _, err := db.Pool.Exec(context.Background(), `
+ INSERT INTO provider_admission_ports(network,provider,port_id)
+ VALUES('mainnet','ogmios',repeat('c',63)||'1'),('preprod','ogmios',repeat('c',63)||'2'),('preview','ogmios',repeat('c',63)||'3');
+ WITH episodes AS (
+ INSERT INTO provider_session_recovery_episodes(network,provider,port_id,predecessor_owner,predecessor_token,state,attempts,candidate_owner,candidate_token,next_retry_at,created_at,updated_at,escalated_at,resolved_at)
+ SELECT network,'ogmios',repeat('c',63)||n,repeat('a',32),1,state,attempts,repeat('b',32),attempts,
+ statement_timestamp()+interval '5 minutes',statement_timestamp()-interval '30 minutes',statement_timestamp(),
+ CASE WHEN state='escalated' THEN statement_timestamp() END,CASE WHEN state='resolved' THEN statement_timestamp() END
+ FROM (VALUES('mainnet','1','escalated',9),('preprod','2','resolved',1),('preview','3','retrying',2))v(network,n,state,attempts)
+ RETURNING id,state,attempts
+ ) INSERT INTO provider_session_recovery_attempts(episode_id,token,owner,started_at,finished_at,outcomes)
+ SELECT id,attempts,repeat('b',32),statement_timestamp()-interval '3 seconds',statement_timestamp()-interval '1 second',
+ CASE state WHEN 'resolved' THEN ARRAY['ready'] WHEN 'escalated' THEN ARRAY['throttled'] ELSE ARRAY['transport'] END FROM episodes;
+ INSERT INTO indexer_jobs(queue,payload,last_error,run_at,attempts,max_attempts)
+ VALUES('browser-private-recovery-queue','{"credential":"browser-private-recovery-payload"}',
+ 'provider temporarily unavailable; retry scheduled',clock_timestamp()+interval '1 minute',3,8);`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// These state switches exist only in the explicitly requested Go test binary.
+// The observed case traverses the actual SQL helper -> cache -> authenticated API.
+func setBrowserRecoveryState(t *testing.T, service *Server, state string) {
+	t.Helper()
+	ctx := context.Background()
+	parent, err := ReadObservation(ctx, service.DB, "pipeline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pipeline map[string]any
+	if err := json.Unmarshal(parent.Data, &pipeline); err != nil {
+		t.Fatal(err)
+	}
+	switch state {
+	case "observed":
+		pipeline["providerRecovery"] = collectProviderRecovery(ctx, service.DB)
+	case "empty", "resolved":
+		pipeline["providerRecovery"] = recoveryFixture(t, state)
+	case "stale":
+		observation := recoveryFixture(t, "escalated")
+		shift := func(value *time.Time) *time.Time {
+			if value == nil {
+				return nil
+			}
+			at := value.Add(-3 * time.Minute)
+			return &at
+		}
+		observation.CheckedAt = observation.CheckedAt.Add(-3 * time.Minute)
+		observation.SampledAt = shift(observation.SampledAt)
+		for i := range observation.Data.Episodes {
+			e := &observation.Data.Episodes[i]
+			e.CreatedAt, e.UpdatedAt = e.CreatedAt.Add(-3*time.Minute), e.UpdatedAt.Add(-3*time.Minute)
+			e.NextRetryAt, e.EscalatedAt, e.ResolvedAt = shift(e.NextRetryAt), shift(e.EscalatedAt), shift(e.ResolvedAt)
+			for j := range e.RecentAttempts {
+				a := &e.RecentAttempts[j]
+				a.StartedAt, a.FinishedAt = a.StartedAt.Add(-3*time.Minute), shift(a.FinishedAt)
+			}
+		}
+		pipeline["providerRecovery"] = observation
+	case "unavailable":
+		pipeline["providerRecovery"] = providerRecoveryObservation{SchemaVersion: 1, Source: recoverySource, Status: "unavailable", ReasonCode: "permission-denied", CheckedAt: time.Now().UTC()}
+	case "malformed":
+		pipeline["providerRecovery"] = map[string]any{"schemaVersion": 999, "secret": "browser-private-malformed-cache"}
+	case "old":
+		delete(pipeline, "providerRecovery")
+	default:
+		t.Fatalf("unknown browser recovery state %q", state)
+	}
+	if err := saveObservation(ctx, service.DB, "pipeline", "local-browser-fixture", "ok", "", pipeline); err != nil {
+		t.Fatal(err)
 	}
 }
 

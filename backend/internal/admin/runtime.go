@@ -80,12 +80,13 @@ func runtimeRows(ctx context.Context, db *store.DB, query string) ([]json.RawMes
 
 func readRuntimeSQL(ctx context.Context, db *store.DB) map[string]RuntimeSource {
 	out := map[string]RuntimeSource{}
-	for key, source := range map[string]string{"workers": "postgresql-worker-snapshots", "provider": "postgresql-shared-admission", "archive": "postgresql-archive-outbox", "capacity": "postgresql-capacity-decisions"} {
+	for key, source := range map[string]string{"workers": "postgresql-worker-snapshots", "provider": "postgresql-shared-admission", "providerRecovery": recoverySource, "archive": "postgresql-archive-outbox", "capacity": "postgresql-capacity-decisions"} {
 		out[key] = runtimeSource(source, "Bounded SQL observation is unavailable")
 	}
 	if db == nil || db.Pool == nil {
 		return out
 	}
+	out["providerRecovery"] = readProviderRecoveryRuntime(ctx, db)
 	var workers []struct {
 		Network    string    `json:"network"`
 		ObservedAt time.Time `json:"observedAt"`
