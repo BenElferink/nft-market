@@ -43,7 +43,7 @@ func TestInventoryIncludesEveryActualPhaseAndConcurrentName(t *testing.T) {
 			t.Fatal(m)
 		}
 	}
-	for _, id := range []string{"029_historical_transaction_fee.sql", "030_provider_admission.sql", "031_evidence_archive.sql", "032_evidence_retention.sql", "033_worker_lease.sql", "034_pipeline_stream.sql", "036_capacity_controller.sql", "037_console_runtime.sql", "038_operator_maintenance.sql", "039_operator_capabilities.sql", "040_console_periodic.sql"} {
+	for _, id := range []string{"029_historical_transaction_fee.sql", "030_provider_admission.sql", "031_evidence_archive.sql", "032_evidence_retention.sql", "033_worker_lease.sql", "034_pipeline_stream.sql", "036_capacity_controller.sql", "037_console_runtime.sql", "038_operator_maintenance.sql", "039_operator_capabilities.sql", "040_console_periodic.sql", "041_provider_session_recovery.sql"} {
 		if !seen[id] {
 			t.Fatal("source phase omitted", id)
 		}

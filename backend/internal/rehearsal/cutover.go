@@ -54,35 +54,38 @@ type CutoverEmptyControl struct {
 }
 
 type CutoverCheckpoint struct {
-	SchemaVersion           int                   `json:"schemaVersion"`
-	Kind                    string                `json:"kind"`
-	CapturedAt              time.Time             `json:"capturedAt"`
-	Source                  CutoverIdentity       `json:"source"`
-	Target                  CutoverIdentity       `json:"target"`
-	SourceSnapshot          Snapshot              `json:"sourceSnapshot"`
-	Migrations              []Migration           `json:"sourceMigrations"`
-	CanonicalCheckpoint     Digest                `json:"canonicalCheckpoint"`
-	DiagnosticBindingSHA256 string                `json:"diagnosticBindingSha256"`
-	Actors                  []CutoverActor        `json:"actors"`
-	EmptyTargetControls     []CutoverEmptyControl `json:"emptyTargetControls"`
-	Checks                  []string              `json:"checks"`
-	Limitations             []string              `json:"limitations"`
+	SchemaVersion            int                   `json:"schemaVersion"`
+	Kind                     string                `json:"kind"`
+	CapturedAt               time.Time             `json:"capturedAt"`
+	Source                   CutoverIdentity       `json:"source"`
+	Target                   CutoverIdentity       `json:"target"`
+	SourceSnapshot           Snapshot              `json:"sourceSnapshot"`
+	Migrations               []Migration           `json:"sourceMigrations"`
+	CanonicalCheckpoint      Digest                `json:"canonicalCheckpoint"`
+	DiagnosticBindingSHA256  string                `json:"diagnosticBindingSha256"`
+	Actors                   []CutoverActor        `json:"actors"`
+	EmptyTargetControls      []CutoverEmptyControl `json:"emptyTargetControls"`
+	Checks                   []string              `json:"checks"`
+	Limitations              []string              `json:"limitations"`
+	RecoveryMutationControls []string              `json:"recoveryMutationControls"`
 }
 type CutoverResult struct {
-	Kind                       string    `json:"kind"`
-	Scenario                   string    `json:"scenario"`
-	CheckpointSHA256           string    `json:"checkpointSha256"`
-	At                         time.Time `json:"at"`
-	SourceRestartAllowed       bool      `json:"sourceRestartAllowed"`
-	RollbackDisposition        string    `json:"rollbackDisposition"`
-	TargetWriteState           string    `json:"targetWriteState"`
-	Checks                     []string  `json:"checks"`
-	TargetSnapshot             *Snapshot `json:"targetSnapshot,omitempty"`
-	TargetLineage              string    `json:"targetLineage,omitempty"`
-	CommitAcknowledged         *bool     `json:"commitAcknowledged,omitempty"`
-	ObservedTargetAttempts     int       `json:"observedTargetAttempts,omitempty"`
-	VerifiedArchiveRecords     int       `json:"verifiedArchiveRecords,omitempty"`
-	ProductionCutoverQualified bool      `json:"productionCutoverQualified"`
+	Kind                       string                `json:"kind"`
+	Scenario                   string                `json:"scenario"`
+	CheckpointSHA256           string                `json:"checkpointSha256"`
+	At                         time.Time             `json:"at"`
+	SourceRestartAllowed       bool                  `json:"sourceRestartAllowed"`
+	RollbackDisposition        string                `json:"rollbackDisposition"`
+	TargetWriteState           string                `json:"targetWriteState"`
+	Checks                     []string              `json:"checks"`
+	TargetSnapshot             *Snapshot             `json:"targetSnapshot,omitempty"`
+	TargetLineage              string                `json:"targetLineage,omitempty"`
+	CommitAcknowledged         *bool                 `json:"commitAcknowledged,omitempty"`
+	ObservedTargetAttempts     int                   `json:"observedTargetAttempts,omitempty"`
+	VerifiedArchiveRecords     int                   `json:"verifiedArchiveRecords,omitempty"`
+	ProductionCutoverQualified bool                  `json:"productionCutoverQualified"`
+	RecoveryContinuation       *RecoveryContinuation `json:"providerRecoveryContinuation,omitempty"`
+	BeforeUncertainCommit      *Snapshot             `json:"targetAfterRecoveryBeforeUncertainCommit,omitempty"`
 }
 
 func cutoverRoles() []string {
@@ -457,10 +460,11 @@ func PrepareCutover(ctx context.Context, source, target, objects string, binding
 		return c, e
 	}
 	c.Migrations = preparation.Migrations
+	c.RecoveryMutationControls = preparation.RecoveryMutationControls
 	c.DiagnosticBindingSHA256 = preparation.DiagnosticBindingSHA256
 	c.CapturedAt = time.Now().UTC()
-	c.Checks = append(c.Checks, "all eight new login/restart attempts denied natively on source and target", "no surviving application sessions; original rows/bytes/economics/NULL/claims unchanged", "schema040 and final canonical cursor captured only after drain; target empty")
-	c.Limitations = []string{"Disposable local SQL sessions simulate restart paths; no live resource inventory, application HTTP/server or scheduler stop is proven.", "The privileged local fixture admin/SET ROLE channel remains available solely for capture, transfer and checks; it is not a production grant or writer barrier.", "Catalog comparison covers the supported fixture queries; it is not a complete arbitrary PostgreSQL object inventory.", "No cloud, provider, billing, PITR, seven-day recovery coverage, production cutover, rollback or retirement qualification."}
+	c.Checks = append(c.Checks, "all eight new login/restart attempts denied natively on source and target", "no surviving application sessions; original rows/bytes/economics/NULL/claims unchanged", "schema041 recovery/history/deferred-job state and final canonical cursor captured only after drain; target empty")
+	c.Limitations = []string{"Disposable local SQL sessions simulate restart paths; no live resource inventory, production application or scheduler stop is proven.", "The privileged local fixture admin/SET ROLE channel remains available solely for capture, transfer and checks; it is not a production grant or writer barrier.", "Catalog comparison covers the supported fixture queries; it is not a complete arbitrary PostgreSQL object inventory.", "The synthetic loopback peer cannot prove externally hosted provider closure/accounting, cloud billing, PITR, seven-day recovery coverage, production cutover, rollback or retirement qualification."}
 	return c, nil
 }
 
@@ -599,12 +603,24 @@ func CheckCutover(ctx context.Context, source, target string, c CutoverCheckpoin
 	if e = checkSemantics(ctx, t); e != nil {
 		return r, e
 	}
+	if e = checkProviderRecovery(ctx, t); e != nil {
+		return r, e
+	}
+	if e = recoveryRoleChecks(ctx, t); e != nil {
+		return r, e
+	}
+	if controls, err := recoveryMutationControls(ctx, t); err != nil {
+		return r, err
+	} else if len(controls) != len(c.RecoveryMutationControls) {
+		return r, errors.New("cutover restored recovery mutation controls differ")
+	}
 	r.VerifiedArchiveRecords, e = verifyCutoverArchive(ctx, t, objectsDir)
 	if e != nil {
 		return r, e
 	}
-	r.Checks = append(r.Checks, "supported fixture tables, captured catalog/ACLs/sequences/invariants/schema040 equal while all target roles remain paused", "all four original archive CBOR payloads verified from restored locators; missing/corrupt/wrong-generation reads refused")
-	// An explicitly admitted target lineage only touches the newly introduced job.
+	r.Checks = append(r.Checks, "supported fixture tables, captured catalog/ACLs/sequences/invariants/schema041 recovery state equal while all target roles remain paused", "all four original archive CBOR payloads verified from restored locators; missing/corrupt/wrong-generation reads refused")
+	// One explicitly admitted target backend performs the narrowly checked
+	// recovery continuation, then the dedicated uncertain-COMMIT job control.
 	if _, e = t.Exec(ctx, `ALTER ROLE aggro_indexer LOGIN`); e != nil {
 		return r, e
 	}
@@ -614,11 +630,38 @@ func CheckCutover(ctx context.Context, source, target string, c CutoverCheckpoin
 		t.Exec(cc, `ALTER ROLE aggro_indexer NOLOGIN`)
 	}()
 	lineage := "nft294-target-" + hash[:16]
-	writer, e := actorConn(ctx, target, "aggro_indexer", lineage)
+	runtime, e := connect(ctx, target, "aggro_indexer", Database)
 	if e != nil {
 		return r, e
 	}
+	defer runtime.Close()
+	if _, e = runtime.Exec(ctx, `SELECT set_config('application_name',$1,false)`, lineage); e != nil {
+		return r, e
+	}
+	r.RecoveryContinuation, e = continueProviderRecovery(ctx, t, runtime)
+	if e != nil {
+		return r, e
+	}
+	// NOLOGIN blocks additional clients while this already-admitted backend is
+	// deliberately retained for the original uncertain transaction control.
+	if _, e = t.Exec(ctx, `ALTER ROLE aggro_indexer NOLOGIN`); e != nil {
+		return r, e
+	}
+	postRecovery, e := Capture(ctx, t)
+	if e != nil {
+		return r, e
+	}
+	r.BeforeUncertainCommit = &postRecovery
+	pooled, e := runtime.Acquire(ctx)
+	if e != nil {
+		return r, e
+	}
+	defer pooled.Release()
+	writer := pooled.Conn()
 	defer writer.Close(ctx)
+	if writer.PgConn().PID() != r.RecoveryContinuation.SQLBackendPID {
+		return r, errors.New("cutover recovery and uncertain transaction did not use one native backend")
+	}
 	tag, e := writer.Exec(ctx, `UPDATE indexer_jobs SET claim_token=18 WHERE id=$1 AND claim_token=17 AND attempts=1`, cutoverJob)
 	if e != nil {
 		return r, e
@@ -665,8 +708,9 @@ func CheckCutover(ctx context.Context, source, target string, c CutoverCheckpoin
 	if token != 18 || (attempts != 1 && attempts != 2) {
 		return r, errors.New("target outcome outside deliberately uncertain transaction")
 	}
-	// Compare all tables to the frozen source after normalizing only the new job's
-	// two deliberately changed columns. No original row or original claim is excluded.
+	// Compare all tables to the separately captured post-recovery baseline after
+	// normalizing only the dedicated uncertain job's two changed columns. Original
+	// recovery history/deadlines and the continued job are included without masking.
 	actual, e := Capture(ctx, t)
 	if e != nil {
 		return r, e
@@ -689,7 +733,7 @@ func CheckCutover(ctx context.Context, source, target string, c CutoverCheckpoin
 	if e != nil {
 		return r, e
 	}
-	if e = Equal(c.SourceSnapshot, normalized); e != nil {
+	if e = Equal(postRecovery, normalized); e != nil {
 		return r, e
 	}
 	finalSource, e := Capture(ctx, s)
@@ -717,7 +761,7 @@ func CheckCutover(ctx context.Context, source, target string, c CutoverCheckpoin
 	r.TargetLineage = lineage
 	r.TargetWriteState = "writes-since-handoff"
 	r.TargetSnapshot = &actual
-	r.Checks = append(r.Checks, "exactly one distinct target SQL lineage advanced only dedicated fixture claim", "commit acknowledgement intentionally unobserved; native post-close attempt count recorded", "all original bytes/claims/credits/NULL/economics and source checkpoint preserved", "both databases preserved while rollback/source restart refused after restore/data writes and uncertainty")
+	r.Checks = append(r.Checks, "exactly one native target indexer backend continued the transferred recovery/deferred job, then advanced the dedicated uncertain-COMMIT fixture claim", "recovery continuation has separate full before/after snapshots and narrow measured row/column/sequence delta validation; no predecessor/backoff/deadline reset", "commit acknowledgement intentionally unobserved; native post-close attempt count recorded", "all original bytes/claims/credits/NULL/economics and source checkpoint preserved", "both databases preserved while rollback/source restart refused after restore/data writes and uncertainty")
 	return r, nil
 }
 
