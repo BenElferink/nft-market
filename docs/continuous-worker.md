@@ -27,6 +27,13 @@ recovery depends on HTTP traffic. Expected provider turn expiry returns
 interrupted work immediately without recording a data failure or consuming a
 retry. The source reconnects from the committed checkpoint.
 
+Typed provider admission/recovery failures defer the same unfinished job with a
+fixed durable error and future run time. Its claim token advances and its
+bad-data retry attempt is returned; deterministic job failures retain the normal
+bounded failure policy. Migration041 enables automatic Ogmios logical session
+recovery with persisted backoff and same-socket network proof. See
+[provider recovery](provider-recovery.md) for its separate live admission gate.
+
 When private evidence archiving is explicitly enabled, both engines receive the
 same verified reader and one additional supervised maintenance loop delivers the
 durable outbox. Its work is bounded to 30 seconds, with a five-second normal

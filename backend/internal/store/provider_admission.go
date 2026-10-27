@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -21,9 +22,13 @@ type ProviderSessionRequest struct {
 }
 type ProviderSessionDecision struct {
 	AdmissionDecision
-	Token     int64
-	UsableFor time.Duration
+	Token      int64
+	UsableFor  time.Duration
+	Recovering bool
 }
+
+var ErrProviderSessionOutcomeStale = errors.New("provider session outcome lost ownership")
+var ErrProviderSessionOutcomeInvalid = errors.New("invalid provider session outcome")
 
 func (db *DB) ReserveProviderRequest(ctx context.Context, p AdmissionPort, class int16, limit int) (AdmissionDecision, error) {
 	var d AdmissionDecision
@@ -35,10 +40,42 @@ func (db *DB) ReserveProviderRequest(ctx context.Context, p AdmissionPort, class
 func (db *DB) ProviderSession(ctx context.Context, action string, r ProviderSessionRequest) (ProviderSessionDecision, error) {
 	var d ProviderSessionDecision
 	var usable, retry int
-	err := db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms FROM provider_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()).Scan(&d.Allowed, &d.Token, &usable, &retry)
+	args := []any{action, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Class, r.Token, r.Wait.Milliseconds(), r.Hold.Milliseconds(), r.Grace.Milliseconds()}
+	var err error
+	if r.Port.Provider == "ogmios" {
+		err = db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms,recovery FROM provider_ogmios_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry, &d.Recovering)
+	} else {
+		err = db.Pool.QueryRow(ctx, `SELECT allowed,token,usable_ms,retry_after_ms FROM provider_session_admit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, args...).Scan(&d.Allowed, &d.Token, &usable, &retry)
+	}
 	d.UsableFor = time.Duration(usable) * time.Millisecond
 	d.RetryAfter = time.Duration(retry) * time.Millisecond
 	return d, err
+}
+
+// ProviderSessionOutcome records a fixed, token-fenced lifecycle observation.
+// Ready means the caller proved the same candidate's network identity; it never
+// claims that a predecessor's remote peer or accounting has terminated.
+func (db *DB) ProviderSessionOutcome(ctx context.Context, r ProviderSessionRequest, kind string) error {
+	if r.Port.Provider != "ogmios" {
+		return ErrProviderSessionOutcomeInvalid
+	}
+	switch kind {
+	case "ready", "throttled", "transport", "auth", "protocol", "release_failed", "close_failed":
+	default:
+		return ErrProviderSessionOutcomeInvalid
+	}
+	var allowed bool
+	if err := db.Pool.QueryRow(ctx, `SELECT provider_ogmios_session_outcome($1,$2,$3,$4,$5,$6)`, r.Port.Network, r.Port.Provider, r.Port.ID, r.Owner, r.Token, kind).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrProviderSessionOutcomeStale
+	}
+	return nil
+}
+
+func (db *DB) ProviderSessionRecoveryMetrics(ctx context.Context) ([]Document, error) {
+	return db.Documents(ctx, `SELECT row_to_json(m) FROM (SELECT network,provider,open_episodes AS "openEpisodes",connecting,retrying,escalated,resolved,attempts,"physical_closure_proved" AS "physicalClosureProved",billing_known AS "billingKnown" FROM provider_session_recovery_metrics()) m`)
 }
 func (db *DB) RecordProviderMetric(ctx context.Context, p AdmissionPort, kind string, count int) error {
 	_, err := db.Pool.Exec(ctx, `SELECT provider_admission_record($1,$2,$3,$4,$5)`, p.Network, p.Provider, p.ID, kind, count)

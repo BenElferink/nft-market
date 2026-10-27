@@ -51,6 +51,7 @@ transactional/concurrent phase and expected concurrent index name:
 | 038 | Fixed maintenance ownership/read/recovery capabilities for scoped operator and migrator roles |
 | 039 | Fixed operator business/provider/archive capabilities and schema-qualified hot-datum mirror |
 | 040 | Shared SQL observer ownership/fencing and durable task deadlines, with collector-only metadata writes |
+| 041 | Durable automatic Ogmios recovery episodes/attempts, token-guarded outcomes and mixed-revision compatibility guards |
 
 No migration035 is allocated here. Applied bytes are never edited or replayed.
 The rehearsal inventory follows actual embedded files rather than assuming a
@@ -73,7 +74,7 @@ role probes require the collector's SELECT/INSERT/UPDATE metadata access and den
 DELETE; API, authorizer, indexer and console-web roles cannot read that row, and
 the web role cannot update it. No collector process runs in this fixture. The
 schema023 upgrade regression derives the exact applied identities and complete
-ledger checksums from embedded transactional files, including040, rather than
+ledger checksums from embedded transactional files, including041, rather than
 accepting a fixed historical upgrade count. Its seven legacy data groups and
 rolled-back byte/unknown controls remain separate from the newer metadata.
 

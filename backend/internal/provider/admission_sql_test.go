@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -97,12 +96,17 @@ func websocketPeer(active, maxActive, calls *atomic.Int32) http.HandlerFunc {
 			}
 			calls.Add(1)
 			var request struct {
-				ID int `json:"id"`
+				ID     int    `json:"id"`
+				Method string `json:"method"`
 			}
 			if json.Unmarshal(b, &request) != nil {
 				return
 			}
-			if e = socket.Write(r.Context(), websocket.MessageText, store.JSON(map[string]any{"id": request.ID, "result": map[string]any{"slot": 123}})); e != nil {
+			result := map[string]any{"slot": 123}
+			if request.Method == "queryNetwork/genesisConfiguration" {
+				result = map[string]any{"networkMagic": 764824073}
+			}
+			if e = socket.Write(r.Context(), websocket.MessageText, store.JSON(map[string]any{"id": request.ID, "result": result})); e != nil {
 				return
 			}
 		}
@@ -222,22 +226,22 @@ func TestProviderAdmissionCrashHelper(t *testing.T) {
 	fmt.Println("NFT183_CONNECTED")
 	select {}
 }
-func TestCrashedProcessRequiresOwnerConfirmedPhysicalTermination(t *testing.T) {
+func TestCrashedProcessRecoversWithFencedReplacement(t *testing.T) {
 	db := providerSQLFixture(t)
 	var active, peak, calls atomic.Int32
 	server := httptest.NewServer(websocketPeer(&active, &peak, &calls))
 	defer server.Close()
 	child := exec.Command(os.Args[0], "-test.run=^TestProviderAdmissionCrashHelper$")
 	child.Env = append(os.Environ(), "NFT183_CRASH_CHILD=yes", "NFT183_FIXTURE_ENDPOINT="+server.URL)
-	stdout, e := child.StdoutPipe()
-	if e != nil {
-		t.Fatal(e)
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
 	child.Stderr = child.Stdout
-	if e = child.Start(); e != nil {
-		t.Fatal(e)
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
 	}
-	defer func() { child.Process.Kill(); child.Wait() }()
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
 	ready := make(chan bool, 1)
 	go func() {
 		scan := bufio.NewScanner(stdout)
@@ -252,72 +256,41 @@ func TestCrashedProcessRequiresOwnerConfirmedPhysicalTermination(t *testing.T) {
 	select {
 	case ok := <-ready:
 		if !ok {
-			t.Fatal("child did not open a physical session")
+			t.Fatal("child did not connect")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("child start deadline")
 	}
-	// Freeze the process with its real upstream socket still open. SQL expiry
-	// must fence it without granting a second physical session.
-	if e = child.Process.Signal(syscall.SIGSTOP); e != nil {
-		t.Fatal(e)
+	original := readPhysicalLease(t, db)
+	if err = child.Process.Kill(); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = db.Pool.Exec(context.Background(), `UPDATE provider_admission_ports SET usable_until=clock_timestamp()-interval '1 second',expires_at=clock_timestamp()-interval '1 millisecond' WHERE provider='ogmios'`); e != nil {
-		t.Fatal(e)
-	}
-	frozenReplica := admittedClient(db, server.URL, 250*time.Millisecond)
-	frozenReplica.Config.ProviderAdmission.QueueWait = 100 * time.Millisecond
-	if s, e := frozenReplica.Connect(WithAdmissionClass(context.Background(), AdmissionTransaction)); e == nil {
-		s.Close()
-		t.Fatal("frozen peer was overlapped after SQL expiry")
-	}
-	if active.Load() != 1 || peak.Load() != 1 {
-		t.Fatal("frozen process lost or multiplied its physical peer", active.Load(), peak.Load())
-	}
-	if e = child.Process.Kill(); e != nil {
-		t.Fatal(e)
-	}
-	child.Wait()
+	_ = child.Wait()
 	deadline := time.Now().Add(time.Second)
 	for active.Load() != 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	if active.Load() != 0 {
-		t.Fatal("OS crash did not close the physical peer")
+		t.Fatal("OS crash did not close peer")
 	}
-	// Advance only the isolated fixture's DB deadline; no live clock/config changes.
-	if _, e = db.Pool.Exec(context.Background(), `UPDATE provider_admission_ports SET usable_until=clock_timestamp()-interval '1 second',expires_at=clock_timestamp()-interval '1 millisecond' WHERE provider='ogmios'`); e != nil {
-		t.Fatal(e)
+	// Only this disposable SQL contract fixture's deadline is advanced. The
+	// separate physical qualification cases exercise natural elapsed deadlines.
+	if _, err = db.Pool.Exec(context.Background(), `UPDATE provider_admission_ports SET usable_until=clock_timestamp()-interval '1 second',expires_at=clock_timestamp()-interval '1 millisecond' WHERE provider='ogmios'`); err != nil {
+		t.Fatal(err)
 	}
-	replica := admittedClient(db, server.URL, 250*time.Millisecond)
-	replica.Config.ProviderAdmission.QueueWait = 100 * time.Millisecond
-	if s, e := replica.Connect(WithAdmissionClass(context.Background(), AdmissionTransaction)); e == nil {
-		s.Close()
-		t.Fatal("expired unacknowledged crash lease was automatically reused")
+	replica := admittedClient(db, server.URL, 2*time.Second)
+	session, err := replica.Connect(context.Background())
+	if err != nil {
+		t.Fatal("crash did not recover automatically", err)
 	}
-	var p store.AdmissionPort
-	var owner string
-	var token int64
-	if e = db.Pool.QueryRow(context.Background(), `SELECT network,provider,port_id,lease_owner,lease_token FROM provider_admission_ports WHERE provider='ogmios'`).Scan(&p.Network, &p.Provider, &p.ID, &owner, &token); e != nil {
-		t.Fatal(e)
+	defer session.Close()
+	current := readPhysicalLease(t, db)
+	if current.Token <= original.Token || current.Owner == original.Owner || peak.Load() != 1 {
+		t.Fatal("replacement lost fence or local peer boundary", current, peak.Load())
 	}
-	// Both observations above are required evidence; expiry alone was insufficient.
-	ok, e := db.ConfirmProviderSessionTerminated(context.Background(), p, owner, token, strings.Repeat("b", 64))
-	if e != nil || !ok {
-		t.Fatal("confirmed local recovery failed", ok, e)
-	}
-	replica.Config.ProviderAdmission.QueueWait = 3 * time.Second
-	s, e := replica.Connect(WithAdmissionClass(context.Background(), AdmissionTransaction))
-	if e != nil {
-		t.Fatal(e)
-	}
-	s.Close()
-	if peak.Load() != 1 {
-		t.Fatal("crash recovery overlapped physical peers", peak.Load())
-	}
-	var receipts int
-	if e = db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM provider_session_recoveries WHERE confirmation_sha256=$1`, strings.Repeat("b", 64)).Scan(&receipts); e != nil || receipts != 1 {
-		t.Fatal("recovery lost confirmation receipt", receipts, e)
+	var manual int
+	if err = db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM provider_session_recoveries`).Scan(&manual); err != nil || manual != 0 {
+		t.Fatal("automatic path used manual owner confirmation", manual, err)
 	}
 }
 
@@ -329,7 +302,7 @@ func (db failedReleaseAdmission) ProviderSession(ctx context.Context, action str
 	}
 	return db.DB.ProviderSession(ctx, action, r)
 }
-func TestFailedReleaseKeepsOwnershipAndRequiresConfirmedRecovery(t *testing.T) {
+func TestFailedReleaseAutomaticallyRecoversAfterBackoff(t *testing.T) {
 	db := providerSQLFixture(t)
 	var active, peak, calls atomic.Int32
 	server := httptest.NewServer(websocketPeer(&active, &peak, &calls))
@@ -348,14 +321,14 @@ func TestFailedReleaseKeepsOwnershipAndRequiresConfirmedRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	replica := admittedClient(db, server.URL, 250*time.Millisecond)
-	replica.Config.ProviderAdmission.QueueWait = 100 * time.Millisecond
-	if next, e := replica.Connect(context.Background()); e == nil {
-		next.Close()
-		t.Fatal("lost SQL release was treated as a free slot")
+	next, e := replica.Connect(context.Background())
+	if e != nil {
+		t.Fatal("lost SQL release did not recover after persisted backoff", e)
 	}
-	metrics, e := db.ProviderAdmissionMetrics(context.Background())
-	if e != nil || len(metrics) != 1 || store.Number(metrics[0], "blockedExpiredSessions") != 1 {
-		t.Fatal("blocked expired lease not visible", metrics, e)
+	defer next.Close()
+	metrics, e := db.ProviderSessionRecoveryMetrics(context.Background())
+	if e != nil || len(metrics) != 1 || store.Number(metrics[0], "openEpisodes") != 0 || store.Number(metrics[0], "resolved") != 1 {
+		t.Fatal("recovered release failure not visible", metrics, e)
 	}
 }
 func TestUnconfirmedTransportCloseDoesNotReleaseSQLLease(t *testing.T) {

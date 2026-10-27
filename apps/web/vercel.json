@@ -23,6 +23,7 @@
       "codex/nft-295-amd64-artifacts": false,
       "codex/nft-300-launch-packet": false,
       "codex/nft-304-305-evidence-cost": false,
+      "codex/nft-203-auto-recovery": false,
       "codex/nft-281-ambient-reels": true,
       "codex/nft-286-source-delivery": true,
       "codex/nft-282-283-console-evidence": true,

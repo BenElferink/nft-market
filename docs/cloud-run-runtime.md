@@ -45,8 +45,10 @@ The Cloud Run combined worker keeps a 7-second engine drain inside one 8-second
 worker/SQL-observer deadline. That deadline starts when cancellation or a component
 exit is observed, even when neither component returns. A deadline produces the
 existing fatal drain sentinel; resource cleanup is skipped while goroutines still
-own SQL/provider resources. Process termination closes peers, while uncertain
-provider ownership remains fail closed under the [admission recovery
+own SQL/provider resources. Process termination closes local peers. Ogmios
+logical ownership subsequently recovers through the database-tracked admission
+path; that does not prove remote peer/accounting termination. Generic/UTxORPC
+ownership stays conservative under the [admission recovery
 contract](provider-admission.md). Existing `RunContinuous` callers retain 35 seconds.
 
 ## Separate database transport modes
