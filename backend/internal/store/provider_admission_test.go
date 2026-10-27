@@ -158,14 +158,15 @@ func TestProviderSessionsFenceExpiryCrashAndStaleRelease(t *testing.T) {
 	}
 	time.Sleep(200 * time.Millisecond)
 	d, e = replica.ProviderSession(ctx, "take", second)
-	if e != nil || d.Allowed {
-		t.Fatal("expired crashed holder was automatically reused without physical proof", d, e)
+	if e != nil || !d.Allowed || !d.Recovering {
+		t.Fatal("expired crashed holder did not enter fenced automatic recovery", d, e)
 	}
-	if ok, e := db.ConfirmProviderSessionTerminated(ctx, first.Port, first.Owner, first.Token, strings.Repeat("b", 64)); e != nil || !ok {
-		t.Fatal("owner-confirmed physical recovery failed", ok, e)
+	second.Token = d.Token
+	// This SQL contract fixture supplies a synthetic ready outcome. Physical
+	// and same-socket protocol observations are covered in provider tests.
+	if e = replica.ProviderSessionOutcome(ctx, second, "ready"); e != nil {
+		t.Fatal("logical recovery outcome was not persisted", e)
 	}
-	expireReleasedSessions(t, db)
-	second = takeSession(t, replica, second)
 	if second.Token <= first.Token {
 		t.Fatal("restart failed to advance fence", first.Token, second.Token)
 	}

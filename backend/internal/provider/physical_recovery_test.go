@@ -5,8 +5,6 @@ package provider
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +40,8 @@ var physicalCheckpoint = physicalPoint{Slot: 9876, Hash: strings.Repeat("ab", 32
 
 type physicalQualificationPeer struct {
 	active, peak, upgrades, rejected atomic.Int32
+	proofs                           atomic.Int32
+	occupied                         atomic.Bool // Explicit simulated upstream single-session enforcement.
 	accountingOccupied               atomic.Bool // Deliberately independent from physical EOF.
 	mu                               sync.Mutex
 	points                           []physicalPoint
@@ -50,12 +50,13 @@ type physicalQualificationPeer struct {
 
 func (p *physicalQualificationPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.upgrades.Add(1)
-	if p.accountingOccupied.Load() {
+	if p.accountingOccupied.Load() || !p.occupied.CompareAndSwap(false, true) {
 		p.rejected.Add(1)
 		w.WriteHeader(http.StatusTooManyRequests)
 		fmt.Fprint(w, `{"message":"Connection limit exceeded"}`)
 		return
 	}
+	defer p.occupied.Store(false)
 	socket, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -90,6 +91,9 @@ func (p *physicalQualificationPeer) ServeHTTP(w http.ResponseWriter, r *http.Req
 		}
 		var result any
 		switch request.Method {
+		case "queryNetwork/genesisConfiguration":
+			p.proofs.Add(1)
+			result = store.Document{"networkMagic": 764824073}
 		case "findIntersection":
 			if len(request.Params.Points) != 1 {
 				return
@@ -140,6 +144,21 @@ func physicalRoundTrip(ctx context.Context, session *Session) error {
 	return nil
 }
 
+type pausedPhysicalAdmission struct {
+	*store.DB
+	armed  atomic.Bool
+	once   sync.Once
+	resume chan struct{}
+}
+
+func (a *pausedPhysicalAdmission) RecordProviderMetric(ctx context.Context, port store.AdmissionPort, kind string, count int) error {
+	err := a.DB.RecordProviderMetric(ctx, port, kind, count)
+	if err == nil && kind == "message" && a.armed.Load() {
+		a.once.Do(func() { fmt.Println("NFT203_BEFORE_WRITE"); <-a.resume })
+	}
+	return err
+}
+
 // Invoked only by this test binary's parent. It opens a real SQL-admitted socket
 // and acknowledges both identity checks before the parent stops/kills it.
 func TestPhysicalQualificationProcessHelper(t *testing.T) {
@@ -159,6 +178,8 @@ func TestPhysicalQualificationProcessHelper(t *testing.T) {
 	}
 	defer db.Close()
 	client := admittedClient(db, endpoint, 2*time.Second)
+	paused := &pausedPhysicalAdmission{DB: db, resume: make(chan struct{})}
+	client.Admission = paused
 	session, err := client.Connect(WithAdmissionClass(context.Background(), AdmissionIngestion))
 	if err != nil {
 		t.Fatal(err)
@@ -171,6 +192,18 @@ func TestPhysicalQualificationProcessHelper(t *testing.T) {
 	commands := bufio.NewScanner(os.Stdin)
 	for commands.Scan() {
 		switch commands.Text() {
+		case "paused-call":
+			paused.armed.Store(true)
+			go func() {
+				_, err := session.Call(context.Background(), "evaluateTransaction", store.Document{"transaction": store.Document{"cbor": physicalFixtureCBOR}})
+				if !errors.Is(err, ErrAdmissionLeaseLost) {
+					t.Error("resumed holder emitted or lost its fence", err)
+					return
+				}
+				fmt.Println("NFT203_FENCED")
+			}()
+		case "resume-write":
+			close(paused.resume)
 		case "check":
 			_, err = session.Call(context.Background(), "evaluateTransaction", store.Document{"transaction": store.Document{"cbor": physicalFixtureCBOR}})
 			if !errors.Is(err, ErrAdmissionLeaseLost) {
@@ -375,10 +408,10 @@ func assertPhysicalContinuity(t *testing.T, db *store.DB, peer *physicalQualific
 	}
 }
 
-func TestPhysicalQualificationOSCrashNeedsObservedRecovery(t *testing.T) {
+func TestPhysicalQualificationOSCrashAutomaticallyRecovers(t *testing.T) {
 	db := providerSQLFixture(t)
 	before := seedPhysicalCheckpoint(t, db)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	peer := &physicalQualificationPeer{}
 	server := httptest.NewServer(peer)
@@ -396,108 +429,144 @@ func TestPhysicalQualificationOSCrashNeedsObservedRecovery(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	waitPhysicalCondition(t, ctx, "OS crash peer EOF", func() bool { return peer.active.Load() == 0 })
-	receipt := sha256.Sum256(store.JSON(store.Document{"pid": holder.cmd.Process.Pid, "owner": original.Owner, "token": original.Token, "peerClosed": true, "processExited": true, "observedAt": time.Now().UTC()}))
-	// Physical EOF before expiry still cannot bypass the SQL fence.
-	if recovered, err := db.ConfirmProviderSessionTerminated(ctx, original.Port, original.Owner, original.Token, hex.EncodeToString(receipt[:])); err != nil || recovered {
-		t.Fatal("unexpired owner recovered", recovered, err)
-	}
+	waitPhysicalCondition(t, ctx, "crashed peer EOF", func() bool { return peer.active.Load() == 0 })
 	waitNaturalPhysicalExpiry(t, ctx, db)
-	if current := readPhysicalLease(t, db); current.Owner != original.Owner || current.Token != original.Token {
-		t.Fatal("crash expiry replaced durable ownership")
+	type result struct {
+		session *Session
+		err     error
 	}
-	assertPhysicalBackpressure(t, db, server.URL, peer)
-	if recovered, err := db.ConfirmProviderSessionTerminated(ctx, original.Port, original.Owner, original.Token+1, hex.EncodeToString(receipt[:])); err != nil || recovered {
-		t.Fatal("wrong recovery token accepted", recovered, err)
+	results := make(chan result, 3)
+	for range 3 {
+		go func() {
+			client := admittedClient(db, server.URL, 2*time.Second)
+			client.Config.ProviderAdmission.QueueWait = 100 * time.Millisecond
+			session, err := client.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
+			results <- result{session, err}
+		}()
 	}
-	recovered, err := db.ConfirmProviderSessionTerminated(ctx, original.Port, original.Owner, original.Token, hex.EncodeToString(receipt[:]))
-	if err != nil || !recovered {
-		t.Fatal("observed local crash recovery failed", recovered, err)
+	var session *Session
+	for range 3 {
+		r := <-results
+		if r.err == nil {
+			if session != nil {
+				r.session.Close()
+				t.Fatal("multiple recovery candidates became usable")
+			}
+			session = r.session
+		} else {
+			var capacity AdmissionError
+			if !errors.As(r.err, &capacity) {
+				t.Fatal("untyped recovery backpressure", r.err)
+			}
+		}
 	}
-	client := admittedClient(db, server.URL, 2*time.Second)
-	session, err := client.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
-	if err != nil {
-		t.Fatal(err)
+	if session == nil {
+		t.Fatal("no crash recovery candidate connected")
 	}
 	defer session.Close()
 	current := readPhysicalLease(t, db)
 	if current.Token <= original.Token || current.Owner == original.Owner {
-		t.Fatal("recovery did not fence a new owner")
+		t.Fatal("crash did not advance owner fence")
 	}
-	if recovered, err = db.ConfirmProviderSessionTerminated(ctx, original.Port, original.Owner, original.Token, hex.EncodeToString(receipt[:])); err != nil || recovered {
-		t.Fatal("stale receipt recovered new owner", recovered, err)
-	}
-	if err = physicalRoundTrip(ctx, session); err != nil {
+	if err := physicalRoundTrip(ctx, session); err != nil {
 		t.Fatal(err)
 	}
 	assertPhysicalContinuity(t, db, peer, before, 2)
-	var receipts int
-	if err = db.Pool.QueryRow(ctx, `SELECT count(*) FROM provider_session_recoveries WHERE owner=$1 AND token=$2 AND confirmation_sha256=$3`, original.Owner, original.Token, hex.EncodeToString(receipt[:])).Scan(&receipts); err != nil || receipts != 1 {
-		t.Fatal("exact recovery receipt not recorded", receipts, err)
+	var episodes, manual int
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM provider_session_recovery_episodes WHERE predecessor_token=$1 AND predecessor_owner=$2 AND state='resolved' AND attempts=1),(SELECT count(*) FROM provider_session_recoveries)`, original.Token, original.Owner).Scan(&episodes, &manual); err != nil || episodes != 1 || manual != 0 {
+		t.Fatal("crash recovery lost durable outcome or required manual confirmation", episodes, manual, err)
 	}
-	t.Log("SIGKILL: OS peer EOF observed; natural SQL expiry retained owner; exact observed recovery resumed identical checkpoint and CBOR/hash; peak physical peers1")
+	if peer.proofs.Load() != 1 || peer.upgrades.Load() != 2 {
+		t.Fatal("recovery identity used an extra connection", peer.proofs.Load(), peer.upgrades.Load())
+	}
+	t.Log("SIGKILL + natural expiry: one of three replicas recovered automatically, same-socket network proof, persisted recovery, same checkpoint/body and zero manual confirmations")
 }
 
-func TestPhysicalQualificationFrozenHolderRetainsPeerAfterExpiry(t *testing.T) {
+func TestPhysicalQualificationFrozenHolderRecoversAfterSharedCooldown(t *testing.T) {
 	db := providerSQLFixture(t)
 	before := seedPhysicalCheckpoint(t, db)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	peer := &physicalQualificationPeer{}
 	server := httptest.NewServer(peer)
 	t.Cleanup(server.Close)
 	holder := startPhysicalHolder(t, ctx, server.URL)
 	original := readPhysicalLease(t, db)
+	if _, err := fmt.Fprintln(holder.input, "paused-call"); err != nil {
+		t.Fatal(err)
+	}
+	holder.await(t, ctx, "NFT203_BEFORE_WRITE")
 	if err := holder.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}
 	waitNaturalPhysicalExpiry(t, ctx, db)
 	if peer.active.Load() != 1 {
-		t.Fatal("frozen holder's physical peer closed with SQL expiry", peer.active.Load())
+		t.Fatal("SQL expiry proved physical close unexpectedly", peer.active.Load())
+	}
+	candidate := admittedClient(db, server.URL, 2*time.Second)
+	rejected, err := candidate.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
+	if rejected != nil {
+		rejected.Close()
+		t.Fatal("simulated upstream accepted overlap")
+	}
+	var status HTTPError
+	if !errors.As(err, &status) || status.Status != http.StatusTooManyRequests {
+		t.Fatal("occupied upstream did not preserve429", err)
 	}
 	assertPhysicalBackpressure(t, db, server.URL, peer)
-	if current := readPhysicalLease(t, db); current.Owner != original.Owner || current.Token != original.Token {
-		t.Fatal("frozen expiry replaced SQL ownership")
-	}
-	var recoveries int
-	if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM provider_session_recoveries`).Scan(&recoveries); err != nil || recoveries != 0 {
-		t.Fatal("frozen owner fabricated physical recovery", recoveries, err)
+	if peer.rejected.Load() != 1 || peer.peak.Load() != 1 {
+		t.Fatal("replacement amplified or overlapped", peer.rejected.Load(), peer.peak.Load())
 	}
 	if err := holder.cmd.Process.Signal(syscall.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Fprintln(holder.input, "check"); err != nil {
+	if _, err := fmt.Fprintln(holder.input, "resume-write"); err != nil {
 		t.Fatal(err)
 	}
 	holder.await(t, ctx, "NFT203_FENCED")
-	waitPhysicalCondition(t, ctx, "resumed watchdog physical close", func() bool { return peer.active.Load() == 0 })
-	select {
-	case <-holder.done:
-		t.Fatal("holder exited instead of remaining alive after fencing", holder.err)
-	default:
-	}
+	waitPhysicalCondition(t, ctx, "resumed old socket closed", func() bool { return peer.active.Load() == 0 })
 	if _, err := fmt.Fprintln(holder.input, "exit"); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-holder.done:
 		if holder.err != nil {
-			t.Fatal("resumed helper exit", holder.err)
+			t.Fatal(holder.err)
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	client := admittedClient(db, server.URL, 2*time.Second)
-	session, err := client.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
+	// Wait the actual persisted30s cooldown, not a fixture clock rewrite. A new
+	// Client must use that DB deadline instead of resetting a local retry loop.
+	var remaining float64
+	if err := db.Pool.QueryRow(ctx, `SELECT greatest(0,extract(epoch FROM greatest(p.cooldown_until,p.expires_at,e.next_retry_at)-clock_timestamp()))::double precision FROM provider_admission_ports p JOIN provider_session_recovery_episodes e USING(network,provider,port_id) WHERE e.resolved_at IS NULL`).Scan(&remaining); err != nil || remaining < 0 || remaining > 31 {
+		t.Fatal("invalid persisted cooldown", remaining, err)
+	}
+	timer := time.NewTimer(time.Duration(remaining*float64(time.Second)) + 30*time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	restarted := admittedClient(db, server.URL, 2*time.Second)
+	session, err := restarted.Connect(WithAdmissionClass(ctx, AdmissionIngestion))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal("client restart did not recover automatically", err)
 	}
 	defer session.Close()
 	if err = physicalRoundTrip(ctx, session); err != nil {
 		t.Fatal(err)
 	}
 	assertPhysicalContinuity(t, db, peer, before, 2)
-	t.Log("SIGSTOP: physical peer stayed open beyond natural SQL usable+grace expiry; replicas stayed fenced; SIGCONT old call was rejected before wire and watchdog closed/released; identical point/body resumed")
+	var episodes, manual int
+	if err = db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM provider_session_recovery_episodes WHERE predecessor_token=$1 AND predecessor_owner=$2 AND state='resolved' AND attempts=2),(SELECT count(*) FROM provider_session_recoveries)`, original.Token, original.Owner).Scan(&episodes, &manual); err != nil || episodes != 1 || manual != 0 {
+		t.Fatal("recovery lost persistent failure/backoff", episodes, manual, err)
+	}
+	if peer.proofs.Load() != 1 {
+		t.Fatal("recovered without one same-socket proof", peer.proofs.Load())
+	}
+	t.Log("SIGSTOP between lease validation and wire dispatch: upstream hard-cap rejected one replacement; SQL cooldown survived client restart; SIGCONT old call stayed fenced; automatic retry after actual30s resumed exact checkpoint/body")
 }
 
 func TestPhysicalQualificationAccountingDelayDoesNotAmplify429(t *testing.T) {

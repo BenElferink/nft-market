@@ -280,6 +280,14 @@ func (e *Engine) worker(ctx context.Context, name string) error {
 				}
 				continue
 			}
+			if delay, retryable := provider.AdmissionRetryDelay(err); retryable {
+				deferred := e.Queue.DeferProvider(failureCtx, j, delay)
+				stop()
+				if deferred != nil && !errors.Is(deferred, queue.ErrLostClaim) {
+					return fmt.Errorf("%s provider deferral: %w", name, deferred)
+				}
+				continue
+			}
 			var missing *missingDatum
 			var deferred *deferredDatum
 			if name == "market-indexer-item" && (errors.As(err, &missing) || errors.As(err, &deferred)) {

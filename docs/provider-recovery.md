@@ -1,118 +1,115 @@
-# Provider session termination and recovery qualification
+# Automatic Ogmios recovery and qualification
 
-An expired SQL lease and a closed local socket are different observations. A
-provider may also keep a connection in its own accounting after the peer has
-closed. The selected Free baseline permits one Ogmios connection; neither a
-zero active-SQL count nor a local timeout proves that upstream limit is clear.
+Ordinary Ogmios crash/reconnect recovery is automatic after additive migration041.
+It uses shared SQL state, a new fenced logical owner and persisted retry/backoff;
+operators do not clear a lock after each failed job. A usable replacement is
+returned only after network identity is proved on that same socket and a fresh
+owner/token `ready` outcome commits. Missing SQL/schema/permissions, an invalid
+identity or an uncommitted outcome never becomes a successful session.
 
-The runtime deliberately refuses to reclaim an **expired, unreleased owner**.
-Healthy turn expiry closes the transport and releases normally. An unexpected
-process crash, an unconfirmed relay shutdown or a lost SQL release can leave
-service unavailable until reviewed recovery. This is an explicit availability
-tradeoff, not an automatic failover guarantee. Paid transitions remain manual.
+This recovers logical ownership. An expired lease, a local socket close, a
+successful new connection and a provider's accounting retirement are different
+observations. No client-side SQL routine can prove a remote frozen/partitioned
+peer disappeared. The selected project baseline remains one physical Ogmios
+session across all consumers; production rollout must establish the provider's
+enforced admission/revocation boundary before relying on automatic recovery.
+No live provider contract, Free eligibility, RPO/RTO or capacity is established by
+these source/local fixtures.
 
-## What each observation establishes
+## Durable state and retry behavior
 
-| Observation | Establishes | Still unknown |
-| --- | --- | --- |
-| SQL usable deadline passed | Old calls must be fenced before dispatch | Whether any peer socket closed |
-| SQL owner remains after usable/grace expiry | New replicas must return bounded backpressure | Remote provider timeout/revocation and accounting |
-| Owning OS process exited and loopback peer observed EOF/reset | That exact local fixture connection terminated | A remote proxy/provider's state or accounting delay |
-| Frozen holder remains connected past SQL expiry | The local deadline watchdog cannot run while its whole process is stopped | When a remote peer would time it out |
-| Resumed holder rejects an old call and closes its peer | Local fencing/watchdog works after scheduling resumes | Behavior during a permanent host or network partition |
-| Peer is closed but a simulated provider rejects a new upgrade | Physical closure and admission accounting can disagree | Any actual provider's delay distribution |
-| One HTTP429 installs the shared cooldown | Replicas must not amplify reconnect attempts during that cooldown | When upstream capacity becomes eligible again |
+`provider_session_recovery_episodes` preserves the first abandoned owner/token,
+current candidate, attempts, next eligible database time and escalation/resolution.
+`provider_session_recovery_attempts` preserves each candidate's fixed outcome
+categories. There is at most one unresolved episode per port. A crash during
+recovery, duplicate failure callback or client restart cannot reset the episode
+or its delay. If an initial handshake fails but its outcome write is denied,
+the locally closed session retains its logical owner. Automatic expiry recovery
+later records the predecessor; failed persistence cannot enable an untracked
+empty-slot retry. New admission is atomic under the port row lock; stale outcomes and
+releases cannot change a successor. Compatibility wrappers also prevent older
+clients/manual confirmation from clearing an open automatic episode.
 
-The reconnect quarantine is two to five seconds in the configured source
-contract. An actual HTTP429 retains the shared30s cooldown. Those bounds do not
-constitute a provider-side idle-timeout or session-revocation guarantee. An
-unresolved holder never becomes free merely because either timer elapsed.
+The ordinary failure delay is one/two/four seconds, increasing to a five-minute
+cap. HTTP429 keeps at least the shared thirty-second cooldown. Eight attempts,
+authentication or protocol failure makes escalation visible; automatic attempts
+continue at most once per five minutes. Success requires the same candidate's
+Shelley network-magic proof and a current usable SQL fence, not HTTP101 or a
+cached verifier that would open another connection. All endpoint/key/error-body
+text stays outside these tables. Unresolved history is retained; resolved history
+is eligible for bounded batch32 pruning after thirty days.
 
-## Local qualification fixtures
+Typed admission/recovery failures defer the same unfinished queue job with a
+fixed durable error and a future run time, without consuming its bad-data retry
+budget. Claim tokens advance so stale callbacks cannot overwrite the deferred
+job. Payloads, idempotency keys, committed cursors and unfinished windows remain
+unchanged. Deterministic invalid work still follows the normal exhausted-failure
+policy. Possibly dispatched transactions remain pending under the original body
+hash; recovery never rebuilds/re-signs or blindly replays them.
 
-`backend/internal/provider/physical_recovery_test.go` uses an isolated PostgreSQL
-fixture and a real loopback WebSocket peer. Its helper is a separate OS process;
-Darwin/Linux signals affect only the child PID created by that test.
+Use `provider_session_recovery_metrics()` for redacted aggregate states/attempts
+and the existing `provider_admission_metrics()` for admission/cooldown pressure.
+The collector can read these fixed metrics without opening a provider session.
+`physicalClosureProved=false` and `billingKnown=false` mean those claims have not
+been established. They do not establish a physical outage or zero cost.
 
-* The crash fixture kills a running holder directly with SIGKILL, observes its
-  process exit and peer closure, then lets the SQL lease expire naturally. New
-  clients remain blocked until the schema owner confirms the exact observed
-  owner/token with a digest of the local termination observations. Wrong/stale
-  tokens cannot clear another owner; the recovery receipt is recorded atomically.
-* The independent frozen-holder fixture sends SIGSTOP through natural usable and
-  grace expiry. The peer stays connected and replicas never open another socket.
-  SIGCONT permits the local watchdog to close/release; an old call is rejected
-  before reaching the peer while the helper is still alive. No recovery receipt
-  is fabricated for the frozen process.
-* The accounting-delay fixture closes its peer normally, then deliberately keeps
-  **simulated** provider accounting occupied. A new upgrade receives one429;
-  subsequent replicas return SQL-backed backpressure without another upgrade.
-  It observes the unchanged shared30s cooldown and does not fast-forward it.
+## Local crash and reconnect fixtures
 
-Initial and recovered sessions use the same synthetic durable history
-slot/hash/watch/coverage and an unsigned transaction with a noncanonical CBOR
-body. The peer checks both the exact bytes and the hash from the production
-parser. Recovery must not rewrite the saved cursor, recanonicalize a transaction,
-rebuild wallet intent or automatically replay a possible submission. These
-fixtures establish transport/recovery invariants, not real-chain canonicality,
-ledger validity, wallet signing or production ingestion progress.
+`backend/internal/provider/physical_recovery_test.go` uses disposable loopback
+PostgreSQL16 and a real WebSocket peer. The peer explicitly simulates an enforced
+single-session limit; its behavior is not inferred from an actual provider.
 
-Run with the pinned Go runtime and a disposable loopback-only PostgreSQL16
-`aggro_go_ci` database. The existing fixture resets that database's test schemas:
+* A SIGKILLed holder loses its real local peer. After natural usable/grace expiry,
+  three replicas contend; exactly one reconnects, proves network identity on its
+  own socket and records automatic resolution without schema-owner confirmation.
+* A holder is paused after its final SQL message validation and before wire
+  dispatch, then SIGSTOPped across natural expiry. Its physical socket remains
+  open. The simulated provider rejects one replacement with429, and the database
+  blocks a replica burst during the actual thirty-second cooldown. After
+  SIGCONT, the stale call stays fenced; a restarted client recovers automatically
+  after the persisted deadline. Neither test rewrites the elapsed SQL clocks.
+* Separate accounting occupancy after local EOF still rejects a new upgrade.
+  Physical EOF and accounting retirement remain distinct, with one rejection
+  installing a shared cooldown.
+
+Each resumed lineage checks the exact retained synthetic slot/hash/watch/coverage
+and unchanged original noncanonical unsigned CBOR/body hash. No wallet/KMS signing
+or ledger submission occurs. The fixed protocol proof does not advance a saved
+chain cursor. Additional tests exercise failed release, concurrent reservations,
+candidate death, stale outcomes, missing migration, real SQL permission denial,
+wrong/missing/malformed network magic, queue deferral and ordinary final failures.
+
+Use the pinned repository Go runtime and an isolated loopback-only PostgreSQL16
+`aggro_go_ci` database. The test helpers reset only that dedicated test schema:
 
 ```sh
-go -C backend test -race -count=1 -timeout=90s \
-  -run '^TestPhysicalQualification' ./internal/provider
+go -C backend test -race -count=1 -timeout=150s \
+  -run '^(TestPhysicalQualification|TestAutomaticRecovery|TestCrashedProcessRecovers|TestFailedReleaseAutomatically)' ./internal/provider
+
+go -C backend test -race -count=1 ./internal/store ./internal/queue ./internal/indexer
 
 go -C backend test -race -count=1 \
-  -run '^(TestAdmissionBeforeDispatchPreservesIntentAndDoesNotBecomePending|TestAdmissionInfrastructureFailureAfterPossibleWriteRemainsPending)$' \
-  ./internal/transactions
+  -run '^(TestAdmissionBeforeDispatchPreservesIntentAndDoesNotBecomePending|TestAdmissionInfrastructureFailureAfterPossibleWriteRemainsPending)$' ./internal/transactions
 ```
 
-The latter tests preserve a reviewed body/hash/witness fixture under known
-pre-dispatch capacity refusal, and preserve the original pending body hash after
-possible write/response loss. They use local deterministic test keys and a fake
-ledger, not a wallet, KMS key or live submission. A transient capacity error must
-not be converted into a successful transaction or a request to rebuild/re-sign.
+## Live rollout and exceptional recovery
 
-## Named-target qualification before relying on recovery
+Before deploying automatic recovery, establish the exact network/provider/account
+and aggregate session limits, all source/qualification/target consumers, provider
+capacity enforcement or revocation semantics and rejection/accounting behavior.
+Require actual checkpoint continuity and freshness on the target. The one-session
+baseline alone supplies none of that evidence. Billing/control-plane denial does
+not prove a process or remote socket stopped. Do not start a target lineage while
+an old writer/restart barrier remains unconfirmed.
 
-Local tests cannot measure remote reverse proxies, idle timeout, explicit
-revocation, TCP partitions, session-accounting retirement or continuing Free
-eligibility. Leave these facts unknown until separately authorized evidence
-exists for the exact target and plan. A loopback EOF and a synthetic429 are not
-that evidence.
+Generic/UTxORPC and the Adder relay retain conservative release/confirmed-recovery
+semantics. The schema-owner physical-confirmation procedure remains privileged
+and refuses an open automatic Ogmios episode. It is an exceptional separately
+authorized operation with exact physical observations, not the ordinary automatic
+job-retry path. Runtime API/indexer/authorizer/operator/console roles cannot execute
+it or mutate the episode tables directly. See
+[provider admission](provider-admission.md#expired-owners-and-confirmed-recovery).
 
-Before an actual recovery is relied upon, the authorized operator must choose
-between retaining fail-closed manual recovery with its availability limitation,
-or qualifying a different provider/capacity arrangement. Do not silently raise
-connection limits, enroll in a paid tier, change credentials, probe a live port,
-or bypass the SQL fence to obtain that evidence.
-
-A target-specific qualification record should identify:
-
-1. The exact network, provider/plan, configured physical port identity, software
-   revision, process/relay owner and SQL token. Keep credentials out of evidence.
-2. Independently observed process/relay termination and physical peer closure,
-   with timestamps and the relevant proxy/provider boundary. A partition or a
-   paused host requires an authorized termination/revocation path; if its outcome
-   remains unknown, keep backpressure.
-3. Provider-side timeout/revocation semantics and any observed accounting delay,
-   including whether a rejected reconnect was connection-, request- or
-   quota-related. Preserve unknown/ambiguous reasons instead of inferring one
-   from a generic429.
-4. The operator's availability/capacity decision and reviewed recovery receipt.
-   A SHA-256 digest records an audit pointer; it is not proof of termination by
-   itself. Runtime API/indexer/authorizer/console/operator logins cannot confirm
-   an abandoned provider session as a schema owner.
-5. The exact resumed committed checkpoint and unchanged pending transaction
-   identities, bounded reconnect attempts and no physical overlap. Unknown
-   submission outcome remains pending under its original body hash.
-
-Use the existing owner-only procedure in
-[Provider admission: confirmed recovery](provider-admission.md#expired-owners-and-confirmed-recovery).
-It requires the exact expired owner/token and retains a reconnect quarantine.
-This runbook grants no authority to perform that recovery or any live probe.
-[NFT-203](https://linear.app/yulegent/issue/NFT-203) remains the target qualification
-and operator-decision boundary; target throughput and failure SLOs remain a
-separate qualification stage.
+This runbook authorizes no live probes, support outreach, paid capacity, key
+changes, deployment, restart, source shutdown, signing or cutover. Native provider
+qualification and the separate platform/migration gates remain open.

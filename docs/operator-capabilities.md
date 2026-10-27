@@ -31,7 +31,11 @@ indexer, authorizer and console roles receive none of these new operator grants.
 The provider capabilities are the existing validated request reserve, session
 take/check/release/cancel, metric record and bounded cooldown functions.
 `provider_session_confirm_terminated` remains a separate schema-owner recovery
-operation. Blockfrost budget DML is not needed by these commands and is not
+operation. Additive migration041 also grants the existing scoped operator the
+fixed Ogmios logical reservation/outcome routines and redacted recovery metrics;
+it grants no episode-table writes or physical-confirmation capability. Open
+automatic episodes refuse legacy take/release/manual-clear bypasses. Blockfrost
+budget DML is not needed by these commands and is not
 granted. Provider enrollment, paid tiers and runtime IAM remain separate gates.
 
 ## Fixed repair functions

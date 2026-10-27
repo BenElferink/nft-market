@@ -31,8 +31,9 @@ limits remain additional admission layers. Read-only `/assets/batch` and
 Ogmios JSON-RPC uses an admitted WebSocket even for unary queries. HTTP keepalive
 must not leave an uncounted Ogmios connection behind. A session has an eight-second
 usable deadline and a two-second reconnect quarantine. Every protocol call checks
-the current SQL owner/token and usable deadline. Transport cancellation and
-physical close precede SQL release. Sources commit a validated prefix and resume
+the current SQL owner/token and usable deadline. During orderly shutdown,
+transport cancellation and local physical close precede SQL release. Sources
+commit a validated prefix and resume
 from committed progress when their turn ends; expiry never acknowledges evidence.
 The source and transaction seams preserve the byte and unknown/known-empty
 contract in [chain-provider-evidence.md](chain-provider-evidence.md).
@@ -85,57 +86,72 @@ rotation and secure handling before a future paid transition.
 
 ## Expired owners and confirmed recovery
 
-SQL expiry proves that the old holder may no longer send; it cannot prove that a
-frozen process or partitioned host's remote physical socket closed. An **expired,
-unreleased owner stays occupied**. New replicas return bounded backpressure rather
-than opening a second connection. Healthy turn expiry closes the socket and
-releases automatically; abrupt process death, an unconfirmed child shutdown or a
-lost SQL release can require owner recovery. This deliberately limits availability
-instead of claiming uninterrupted automatic failover on a one-connection plan.
+SQL expiry invalidates the previous owner's logical turn. It cannot prove that a
+frozen process or partitioned host's remote socket or provider accounting closed.
+Migration `041_provider_session_recovery.sql` makes **Ogmios logical ownership
+recovery automatic** while preserving that distinction. Apply it before running
+the new source; missing or denied recovery routines fail before provider I/O.
 
-`AdmissionLease.OnExpireChecked` must be bound before upstream I/O and must return
-success only after the physical connection or relay process has terminated. A
-failed close retains SQL ownership. The Ogmios client binds completion of an
-in-flight dial before starting it. A relay must cancel its transport, wait for
-termination and then release; a successful SQL lease alone is never that proof.
+After the usable deadline and reconnect grace, the shared port row admits one
+replacement candidate with a new monotonic token. Fair queue order, bounded
+waiters and shared cooldown still apply. The predecessor stays in an immutable
+recovery episode; candidate crashes never reset its attempts or backoff. Each
+candidate must prove the configured Shelley network magic on its **own socket**,
+then pass a fresh SQL ownership check and commit a token-guarded `ready` outcome
+before application code receives the session. Cached identity or a second
+connection cannot satisfy this proof. Unknown/malformed/wrong network identity
+closes the candidate and records a protocol failure.
 
-Only the migration/schema owner can confirm an abandoned holder terminated.
-Runtime API, indexer, authorizer and console roles cannot clear ownership, rewrite
-counters or execute the confirmation routine. No recovery follows merely from a
-TTL, an empty queue, a local timeout or a missing process observation.
+Failures persist fixed categories (`throttled`, `transport`, `auth`, `protocol`,
+`release_failed`, `close_failed`, `abandoned`), per-candidate observations, attempt
+counts and the next eligible database time. Retry delays grow from one second to
+five minutes; a 429 imposes at least the shared thirty-second cooldown. At eight
+attempts, or on authentication/protocol failure, the episode is visibly escalated
+and continues at most once per five minutes. Repeated callbacks for one token
+cannot spend another attempt or shorten its backoff. A new process/client resumes
+that persisted schedule. No provider response body, endpoint or key is stored.
 
-For an authorized recovery:
+Runtime roles still cannot edit ownership/counters/tables or execute physical
+termination confirmation. Fixed validated routines reconcile the logical owner;
+stale check/release/outcome callbacks cannot affect its successor. During an open
+episode, the compatibility wrapper refuses old Ogmios take/release and manual
+confirmation paths, preventing an older worker from clearing its tombstone or
+bypassing backoff. Private conservative helpers are not granted to runtime roles.
 
-1. Read `provider_admission_metrics()` and inspect `blocked_expired_sessions`.
-   As the schema owner, identify the exact network, provider, opaque port ID,
-   lease owner, token and expiry in `provider_admission_ports`.
-2. Prove that exact holder's process has exited and its upstream physical peer
-   closed. For a partition or frozen holder, terminate/reconcile that peer through
-   an authorized operator path. If physical termination remains unknown, keep
-   backpressure and request an operator capacity decision.
-3. Save a redacted, reviewed termination receipt and compute its SHA-256. The
-   receipt must identify the observed holder/token, peer/process termination
-   evidence, time and operator; the digest is an audit pointer, not proof by itself.
-4. With the exact observed values and the reviewed digest, execute
-   `provider_session_confirm_terminated(network, provider, port_id, owner, token,
-   true, confirmation_sha256)`. It returns false if ownership changed or the lease
-   has not expired. A success records the caller and receipt digest atomically,
-   then retains a two-second reconnect quarantine.
-5. Confirm the new owner/token and resumed committed checkpoint. Retain the
-   receipt with operational evidence. Do not reset evidence or transaction intent.
+`AdmissionLease.OnExpireChecked` remains bound before upstream I/O; ordinary
+shutdown closes the transport before release. An unconfirmed local close or lost
+release is recorded for automatic Ogmios recovery. Generic/UTxORPC sessions and
+the Adder relay keep their conservative confirmed-termination boundary. The
+schema-owner-only `provider_session_confirm_terminated` helper remains available
+for separately authorized conservative recovery outside an open automatic
+episode, with exact expired owner/token and reviewed physical-termination receipt.
+A receipt digest alone never proves remote closure.
 
-The corresponding owner helper is
-`store.DB.ConfirmProviderSessionTerminated`. It is unavailable to runtime SQL roles.
-[NFT-203](https://linear.app/yulegent/issue/NFT-203) owns target physical-termination
-and recovery qualification. No live recovery, probe or enrollment is authorized by
-this reference.
+Durable queue work defers typed provider admission/recovery failures by recording
+a fixed `last_error` and future `run_at` on the same unfinished job. It advances
+the claim token, returns only that live claim's attempt, and preserves payload,
+idempotency key and checkpoint/window state. An expired/replaced claim cannot
+reschedule its successor. Ordinary turn yield is still an interruption; actual
+bad job data retains the normal bounded failure/dead-letter policy. None of these
+paths retries an uncertain transaction submission or changes its body/hash.
+
+Automatic logical recovery does **not** guarantee one remote physical socket
+while an old host is frozen or partitioned. Before live rollout, qualify the
+selected endpoint's enforced account-wide session admission or revocation,
+accounting delay, all consumers and actual freshness/capacity. Independent SQL
+stores cannot coordinate a shared upstream account. The local hard-cap peer
+fixtures are simulations, not evidence of that provider contract. See
+[provider-recovery.md](provider-recovery.md). No live probe, spending, paid
+fallback, deployment, source shutdown or cutover is authorized by this runbook.
 
 ## Metrics and permissions
 
 Migration `030_provider_admission.sql` adds port state, bounded waiter state,
-owner-confirmed recovery receipts and fixed SQL routines. Existing migrations
-through 029 remain unchanged. API/indexer/authorizer roles receive only routine
-execution; the collector receives only redacted metrics execution. An owner can
+owner-confirmed recovery receipts and fixed SQL routines. Additive migration041
+adds automatic Ogmios recovery episodes/attempts and guarded compatibility
+wrappers; the030 bytes remain unchanged. API/indexer/authorizer and the existing
+scoped operator receive only the fixed recovery routine executions they need;
+the collector receives only redacted recovery metrics execution. An owner can
 run `provider_admission_reconcile_grants()` after pre-existing runtime roles are
 created. `backend console-grants` includes this reconciliation.
 
@@ -150,6 +166,18 @@ periods have not been qualified. Zero displayed usage never implies free or
 unmetered events. Owner-console adaptation and controller decisions must preserve
 that evidence gap.
 
+`store.DB.ProviderSessionRecoveryMetrics` / `provider_session_recovery_metrics()`
+exposes aggregate open/connecting/retrying/escalated/resolved episodes and retained
+attempt counts without endpoint/owner identities. `physicalClosureProved` and
+`billingKnown` remain false. Unresolved episodes are preserved; resolved episodes
+and their attempts are retained for thirty days and pruned in batches of at most
+32 during admission calls. These are operational history counts, not lifetime
+usage or a bill. SQL/storage unavailability cannot be recorded in that same
+unavailable database; callers fail closed, and a later candidate reconciles the
+expired owner once SQL returns. If an unfinished session's failure-outcome write
+is denied, its locally closed transport does not authorize an empty-slot release:
+the logical owner is retained until automatic expiry recovery can record it.
+
 ## Local verification
 
 Use the repository Go runtime and an isolated loopback-only PostgreSQL 16 database
@@ -157,7 +185,7 @@ named `aggro_go_ci`. Integration fixtures reset their isolated schemas; never po
 `TEST_DATABASE_URL` at development or production data.
 
 ```sh
-go -C backend test -race -count=1 ./internal/provider ./internal/store ./internal/config ./internal/api ./internal/feeauthorizer ./internal/transactions
+go -C backend test -race -count=1 ./internal/provider ./internal/store ./internal/queue ./internal/indexer ./internal/config ./internal/api ./internal/feeauthorizer ./internal/transactions
 go -C backend vet ./...
 go -C backend build ./...
 ```

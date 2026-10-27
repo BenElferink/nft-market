@@ -181,6 +181,20 @@ func (q Queue) Abandon(ctx context.Context, j *Job) error {
 	return err
 }
 
+// DeferProvider records a dependency failure on the unfinished durable job.
+// Advancing the token fences this claim's callbacks; returning its attempt keeps
+// provider outages out of the separate deterministic-failure retry budget.
+func (q Queue) DeferProvider(ctx context.Context, j *Job, delay time.Duration) error {
+	if delay < time.Second || delay > 5*time.Minute {
+		return errors.New("invalid provider retry delay")
+	}
+	tag, err := q.DB.Pool.Exec(ctx, `UPDATE indexer_jobs SET locked_until=NULL,claim_token=claim_token+1,attempts=GREATEST(attempts-1,0),last_error='provider temporarily unavailable; retry scheduled',run_at=clock_timestamp()+make_interval(secs=>$3) WHERE id=$1::uuid AND claim_token=$2 AND finished_at IS NULL AND locked_until>clock_timestamp()`, j.ID, j.Token, delay.Seconds())
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrLostClaim
+	}
+	return err
+}
+
 // RecoverSourceClaims fences work left by the prior source owner immediately
 // after lease acquisition. Its old commit is already invalid; advancing the job
 // token also prevents its renew/fail path from delaying the replacement source.

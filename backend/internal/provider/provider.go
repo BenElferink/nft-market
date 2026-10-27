@@ -352,20 +352,61 @@ func (c *Client) Connect(ctx context.Context) (*Session, error) {
 		defer release()
 		if response != nil && response.StatusCode != http.StatusSwitchingProtocols {
 			if response.StatusCode == http.StatusTooManyRequests {
+				failure := lease.failed("throttled", fmt.Errorf("Ogmios connection failed: %w", ogmiosAdmissionFailure(response)))
 				c.handshakeMu.Lock()
 				c.handshakeAfter = time.Now().Add(30 * time.Second)
 				c.handshakeMu.Unlock()
-				if err := c.admissionCooldown(ctx, "ogmios", 30*time.Second); err != nil {
+				cooldownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				if err := c.admissionCooldown(cooldownCtx, "ogmios", 30*time.Second); err != nil {
 					return nil, err
 				}
-				return nil, fmt.Errorf("Ogmios connection failed: %w", ogmiosAdmissionFailure(response))
+				return nil, failure
 			}
-			return nil, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode})
+			kind := "transport"
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				kind = "auth"
+			}
+			return nil, lease.failed(kind, fmt.Errorf("Ogmios connection failed: %w", HTTPError{response.StatusCode}))
 		}
-		return nil, fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e))
+		return nil, lease.failed("transport", fmt.Errorf("Ogmios connection failed: %w", safeTransportError(ctx, e)))
 	}
 	s.SetReadLimit(8000000)
-	return &Session{Socket: s, client: c, release: release, lease: lease}, nil
+	session := &Session{Socket: s, client: c, release: release, lease: lease}
+	if lease != nil {
+		if err := lease.Check(ctx); err != nil {
+			session.Close()
+			return nil, err
+		}
+		if lease.recovering {
+			// Prove the selected network on this candidate's own socket. Calling
+			// Client.Verify/RPC here would request a second scarce connection.
+			var genesis struct {
+				NetworkMagic *uint32 `json:"networkMagic"`
+			}
+			err := session.CallInto(ctx, "queryNetwork/genesisConfiguration", map[string]any{"era": "shelley"}, &genesis)
+			if err == nil && (c.Config.Public.NetworkMagic == 0 || genesis.NetworkMagic == nil || *genesis.NetworkMagic != c.Config.Public.NetworkMagic) {
+				err = errors.New("provider recovery network identity mismatch")
+			}
+			if err != nil {
+				failure := lease.failed("protocol", err)
+				session.Close()
+				return nil, failure
+			}
+			if err = lease.Check(ctx); err == nil {
+				err = lease.outcome("ready")
+			}
+			if err != nil {
+				session.Close()
+				return nil, err
+			}
+		}
+		if err := lease.establishedSession(); err != nil {
+			session.Close()
+			return nil, err
+		}
+	}
+	return session, nil
 }
 
 func (c *Client) lockHandshake(ctx context.Context) (func(), error) {
@@ -435,6 +476,12 @@ func (s *Session) callInto(ctx context.Context, method string, params any, out a
 	s.id++
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		if s.lease != nil && !time.Now().Before(s.lease.Deadline()) {
+			return 0, ErrAdmissionLeaseLost
+		}
+		return 0, err
+	}
 	if e := s.Socket.Write(ctx, websocket.MessageText, store.JSON(store.Document{"jsonrpc": "2.0", "method": method, "params": params, "id": s.id})); e != nil {
 		if s.lease != nil && !time.Now().Before(s.lease.Deadline()) {
 			return 0, ErrAdmissionLeaseLost

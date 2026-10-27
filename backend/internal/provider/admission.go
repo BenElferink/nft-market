@@ -68,6 +68,26 @@ type AdmissionStore interface {
 	ProviderCooldown(context.Context, store.AdmissionPort, time.Duration) error
 }
 
+// Outcomes carry fixed categories and the current owner/token, never provider
+// endpoints, credentials or upstream error bodies.
+type sessionOutcomeStore interface {
+	ProviderSessionOutcome(context.Context, store.ProviderSessionRequest, string) error
+}
+
+// AdmissionRetryDelay identifies dependency failures that should defer durable
+// work without spending its poison-job retry budget. It does not authorize
+// replaying a transaction whose submission outcome is unknown.
+func AdmissionRetryDelay(err error) (time.Duration, bool) {
+	var capacity AdmissionError
+	if errors.As(err, &capacity) {
+		return max(time.Second, min(5*time.Minute, capacity.RetryAfter)), true
+	}
+	if errors.Is(err, ErrAdmissionUnavailable) || errors.Is(err, ErrAdmissionLeaseLost) {
+		return 30 * time.Second, true
+	}
+	return 0, false
+}
+
 func (c *Client) ConfigureAdmission(db *store.DB) {
 	if db == nil {
 		c.Admission = nil
@@ -192,23 +212,25 @@ func (c *Client) AcquireAdmission(ctx context.Context, name string) (func(), err
 }
 
 type AdmissionLease struct {
-	client         *Client
-	request        store.ProviderSessionRequest
-	deadline       time.Time
-	ctx            context.Context
-	cancel         context.CancelFunc
-	once           sync.Once
-	closeMu        sync.Mutex
-	closeTransport func() error
-	closed         bool
-	closeErr       error
+	client          *Client
+	request         store.ProviderSessionRequest
+	deadline        time.Time
+	ctx             context.Context
+	cancel          context.CancelFunc
+	once            sync.Once
+	closeMu         sync.Mutex
+	closeTransport  func() error
+	closed          bool
+	closeErr        error
+	recovering      bool
+	established     bool
+	failureRecorded bool
 }
 
-// AcquireProviderSession admits exactly one locally fenced session per port.
-// Free Ogmios has no overlap allowance: reconnect waits for physical close and
-// orderly release plus quarantine. An expired unreleased holder stays blocked;
-// owner-confirmed physical termination is required. A lease cannot prove an upstream
-// peer closed after a frozen process/network partition; see provider-admission.
+// AcquireProviderSession admits one locally fenced candidate per port. Ogmios
+// reconciles expired ownership through durable automatic recovery. This logical
+// fence is not proof of remote physical closure; live recovery still needs the
+// selected provider's enforced admission boundary to be qualified.
 func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*AdmissionLease, error) {
 	if c.Admission == nil {
 		if c.admissionRequired() {
@@ -271,7 +293,7 @@ func (c *Client) AcquireProviderSession(ctx context.Context, name string) (*Admi
 			// database's usable deadline even when client/database clocks differ.
 			leaseDeadline := started.Add(d.UsableFor)
 			leaseCtx, leaseCancel := context.WithDeadline(ctx, leaseDeadline)
-			lease := &AdmissionLease{client: c, request: r, deadline: leaseDeadline, ctx: leaseCtx, cancel: leaseCancel}
+			lease := &AdmissionLease{client: c, request: r, deadline: leaseDeadline, ctx: leaseCtx, cancel: leaseCancel, recovering: d.Recovering}
 			time.AfterFunc(max(0, time.Until(leaseDeadline)), func() { lease.Close() })
 			admitted = true
 			return lease, nil
@@ -304,8 +326,9 @@ func (l *AdmissionLease) OnExpire(closeTransport func()) {
 	l.OnExpireChecked(func() error { closeTransport(); return nil })
 }
 
-// OnExpireChecked retains ownership if physical termination cannot be proved.
-// A failed child Wait/transport shutdown must never free a scarce upstream slot.
+// OnExpireChecked retains ownership after an unconfirmed local close. Ogmios
+// later reconciles it through a new fenced candidate; generic/UTxORPC sessions
+// still require orderly release or confirmed termination.
 func (l *AdmissionLease) OnExpireChecked(closeTransport func() error) {
 	if l == nil {
 		return
@@ -362,6 +385,60 @@ func (l *AdmissionLease) RecordStreamEvent(ctx context.Context) error {
 }
 func (l *AdmissionLease) RecordMessage(ctx context.Context) error { return l.record(ctx, "message") }
 func (l *AdmissionLease) RecordCall(ctx context.Context) error    { return l.record(ctx, "call") }
+func (l *AdmissionLease) outcome(kind string) error {
+	if l == nil || l.request.Port.Provider != "ogmios" {
+		return nil
+	}
+	reporter, ok := l.client.Admission.(sessionOutcomeStore)
+	if !ok {
+		if l.recovering {
+			return ErrAdmissionUnavailable
+		}
+		return nil
+	}
+	if kind == "ready" {
+		l.closeMu.Lock()
+		defer l.closeMu.Unlock()
+		if l.closed || l.ctx.Err() != nil || !time.Now().Before(l.deadline) {
+			return ErrAdmissionLeaseLost
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := reporter.ProviderSessionOutcome(ctx, l.request, kind); err != nil {
+		return ErrAdmissionUnavailable
+	}
+	if kind == "ready" {
+		l.established = true
+	} else {
+		l.closeMu.Lock()
+		l.failureRecorded = true
+		l.closeMu.Unlock()
+	}
+	return nil
+}
+
+func (l *AdmissionLease) failed(kind string, cause error) error {
+	if l == nil {
+		return cause
+	}
+	_ = l.outcome(kind)
+	return errors.Join(ErrAdmissionUnavailable, cause)
+}
+
+func (l *AdmissionLease) establishedSession() error {
+	if l == nil {
+		return nil
+	}
+	l.closeMu.Lock()
+	defer l.closeMu.Unlock()
+	if l.closed || l.ctx.Err() != nil || !time.Now().Before(l.deadline) {
+		return ErrAdmissionLeaseLost
+	}
+	l.established = true
+	return nil
+}
+
 func (l *AdmissionLease) Close() error {
 	if l == nil {
 		return nil
@@ -375,6 +452,20 @@ func (l *AdmissionLease) Close() error {
 		if closeTransport != nil {
 			if e := closeTransport(); e != nil {
 				l.closeErr = ErrAdmissionUnavailable
+				_ = l.outcome("close_failed")
+				return
+			}
+		}
+		l.closeMu.Lock()
+		unfinished := !l.established && !l.failureRecorded
+		l.closeMu.Unlock()
+		if unfinished {
+			// Expiry can race a dial/proof failure. Persist the dependency failure
+			// before releasing, even when the dial caller cannot report it first.
+			if err := l.outcome("transport"); err != nil {
+				// A missing failure write cannot turn into an untracked retry.
+				// The next expired-owner candidate will reconcile this fence.
+				l.closeErr = ErrAdmissionUnavailable
 				return
 			}
 		}
@@ -383,6 +474,7 @@ func (l *AdmissionLease) Close() error {
 		_, e := l.client.Admission.ProviderSession(ctx, "release", l.request)
 		if e != nil {
 			l.closeErr = ErrAdmissionUnavailable
+			_ = l.outcome("release_failed")
 		}
 	})
 	return l.closeErr
