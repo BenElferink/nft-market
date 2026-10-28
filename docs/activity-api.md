@@ -101,9 +101,13 @@ the same cursor and time window.
 Listing eligibility and metadata enrichment match the existing listing feed:
 quantity one, excluding reference/fungible CIP-68 labels, with current available
 metadata over the retained listing. The paginated listings feed selects positive
-integral asks with a nonempty seller before pagination, excluding auction/non-ask
-records that its row UI cannot display. Seller and price come from authoritative
-columns; missing metadata does not hide an eligible ask.
+integral asks and supported native/basket asks with a nonempty seller before
+pagination, excluding recovery-only and auction/non-ask records that its row UI
+cannot display. Seller and price come from authoritative columns; missing
+metadata does not hide an eligible ask. Venue filters also constrain source
+listing IDs before card projection, since projections preserve the source venue.
+The final card filter, eligibility and ordering still apply before the page limit;
+JPG aliases and nonrepresentative member search retain their existing scope.
 
 Prices remain integer strings, and display dates come from the same authoritative
 timestamp columns used for ordering (undated listings omit their date). The
