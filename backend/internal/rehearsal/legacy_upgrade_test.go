@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/migrations"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // This opt-in regression consumes one fresh disposable PG16 server. The same
@@ -37,6 +40,19 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	assertMigrator := func() {
+		t.Helper()
+		var database, user, session string
+		var restricted bool
+		err := p.QueryRow(ctx, `SELECT current_database(),current_user,session_user,
+ r.rolcanlogin AND NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+ AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=r.oid)
+ FROM pg_roles r WHERE r.rolname=current_user`).Scan(&database, &user, &session, &restricted)
+		if err != nil || database != Database || user != "aggro_migrator" || session != user || !restricted {
+			t.Fatalf("upgrade must use the restricted migrator login without granted role memberships: database=%q user=%q session=%q restricted=%v error=%v", database, user, session, restricted, err)
+		}
+	}
+	assertMigrator()
 	files, err := migrations.Files.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -142,23 +158,29 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(applied, expectedUpgrade) {
 		t.Fatalf("production runner upgrade: applied=%v expected=%v error=%v", applied, expectedUpgrade, err)
 	}
-	rows, err := p.Query(ctx, `SELECT id,checksum FROM schema_migrations ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var actualLedger [][2]string
-	for rows.Next() {
-		var item [2]string
-		if err := rows.Scan(&item[0], &item[1]); err != nil {
-			rows.Close()
+	ledger := func() [][2]string {
+		t.Helper()
+		rows, err := p.Query(ctx, `SELECT id,checksum FROM schema_migrations ORDER BY id`)
+		if err != nil {
 			t.Fatal(err)
 		}
-		actualLedger = append(actualLedger, item)
+		defer rows.Close()
+		var actual [][2]string
+		for rows.Next() {
+			var item [2]string
+			if err := rows.Scan(&item[0], &item[1]); err != nil {
+				t.Fatal(err)
+			}
+			actual = append(actual, item)
+		}
+		if rows.Err() != nil || !reflect.DeepEqual(actual, expectedLedger) {
+			t.Fatalf("actual migration identities/checksums differ from embedded inventory: error=%v", rows.Err())
+		}
+		return actual
 	}
-	rows.Close()
-	if rows.Err() != nil || !reflect.DeepEqual(actualLedger, expectedLedger) {
-		t.Fatalf("actual migration identities/checksums differ from embedded inventory: error=%v", rows.Err())
-	}
+	actualLedger := ledger()
+	assertMigrator()
+	assertLegacy042RecoveryPermissions(t, ctx, raw, db)
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("schema023 original bytes/economic/signed/claim data changed")
 	}
@@ -171,10 +193,14 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 		}
 	}
 	assertUnknown(true)
-	var outputUnknown bool
-	if err := p.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(created_tx_index IS NULL AND spent_tx_index IS NULL) FROM chain_history_outputs`).Scan(&outputUnknown); err != nil || !outputUnknown {
-		t.Fatal("legacy output ordinals became known", err)
+	assertOutputUnknown := func() {
+		t.Helper()
+		var unknown bool
+		if err := p.QueryRow(ctx, `SELECT count(*)=1 AND bool_and(created_tx_index IS NULL AND spent_tx_index IS NULL) FROM chain_history_outputs`).Scan(&unknown); err != nil || !unknown {
+			t.Fatal("legacy output ordinals became known", err)
+		}
 	}
+	assertOutputUnknown()
 	// Negative controls run in rolled-back transactions: a valid changed byte
 	// representation and a known-empty/zero claim must invalidate the guards.
 	for _, control := range []struct{ query, guard string }{
@@ -213,6 +239,14 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 	if applied, err := db.Migrate(ctx); err != nil || len(applied) != 0 {
 		t.Fatalf("upgrade replay was not a no-op: applied=%v error=%v", applied, err)
 	}
+	ledger()
+	assertMigrator()
+	assertLegacy042RecoveryPermissions(t, ctx, raw, db)
+	assertUnknown(true)
+	assertOutputUnknown()
+	if !reflect.DeepEqual(before, snapshot()) {
+		t.Fatal("no-op replay changed original bytes/economic/signed/claim data")
+	}
 	var invalid int
 	if err := p.QueryRow(ctx, `SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('public','console_auth','console_observe') AND (NOT i.indisvalid OR NOT i.indisready)`).Scan(&invalid); err != nil || invalid != 0 {
 		t.Fatal("upgrade left invalid/unready indexes", err)
@@ -231,5 +265,82 @@ func TestLegacy023ProductionUpgrade(t *testing.T) {
 	if concurrent == 0 {
 		t.Fatal("concurrent-index inventory is empty")
 	}
-	t.Logf("schema023->%s: 22 immutable baseline migrations, %d exact production upgrades, %d ledger identities/checksums, 7 preserved legacy groups, 2 rolled-back negative controls; %d expected concurrent indexes ready", latest, len(expectedUpgrade), len(actualLedger), concurrent)
+	t.Logf("schema023->%s: restricted migrator; 22 immutable baseline migrations, %d exact production upgrades, %d ledger identities/checksums, 7 preserved legacy groups, 2 rolled-back negative controls; 042 collector-only bounded projection/role denials and original data/NULL/ledger rechecked after no-op replay; %d expected concurrent indexes ready", latest, len(expectedUpgrade), len(actualLedger), concurrent)
+}
+
+// Observe the042 boundary through real runtime logins, not SET ROLE from an
+// administrator. This deliberately leaves optional privileged diagnostics unbound.
+func assertLegacy042RecoveryPermissions(t *testing.T, ctx context.Context, raw string, owner *store.DB) {
+	t.Helper()
+	var functionOwner string
+	var securityDefiner, stable, publicDenied bool
+	var settings []string
+	err := owner.Pool.QueryRow(ctx, `SELECT pg_get_userbyid(p.proowner),p.prosecdef,p.provolatile='s',p.proconfig,
+ NOT EXISTS(SELECT FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
+ FROM pg_proc p WHERE p.oid='console_observe.runtime_provider_recovery()'::regprocedure`).Scan(&functionOwner, &securityDefiner, &stable, &settings, &publicDenied)
+	if err != nil || functionOwner != "aggro_migrator" || !securityDefiner || !stable || !publicDenied || !reflect.DeepEqual(settings, []string{"search_path=pg_catalog"}) {
+		t.Fatalf("042 helper owner/execution boundary differs: owner=%q definer=%v stable=%v publicDenied=%v settings=%v error=%v", functionOwner, securityDefiner, stable, publicDenied, settings, err)
+	}
+	runtime := []string{}
+	for role := range roleCaps {
+		if role != "aggro_migrator" {
+			runtime = append(runtime, role)
+		}
+	}
+	var allowed []string
+	var grantReconciliationDenied bool
+	err = owner.Pool.QueryRow(ctx, `SELECT ARRAY(SELECT rolname FROM pg_roles WHERE rolname=ANY($1::text[]) AND has_function_privilege(oid,'console_observe.runtime_provider_recovery()','EXECUTE') ORDER BY rolname),
+ NOT EXISTS(SELECT FROM pg_roles WHERE rolname=ANY($1::text[]) AND has_function_privilege(oid,'console_observe.reconcile_grants()','EXECUTE'))`, runtime).Scan(&allowed, &grantReconciliationDenied)
+	if err != nil || !reflect.DeepEqual(allowed, []string{"aggro_console_collector"}) || !grantReconciliationDenied {
+		t.Fatalf("042 runtime EXECUTE grants differ: allowed=%v reconciliationDenied=%v error=%v", allowed, grantReconciliationDenied, err)
+	}
+	for _, role := range []string{"aggro_console_collector", "aggro_console_web"} {
+		p, err := connect(ctx, raw, role, Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer p.Close()
+			var user, session string
+			var restricted bool
+			err = p.QueryRow(ctx, `SELECT current_user,session_user,
+ NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+ AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=r.oid)
+ FROM pg_roles r WHERE r.rolname=current_user`).Scan(&user, &session, &restricted)
+			if err != nil || user != role || session != role || !restricted {
+				t.Fatalf("042 runtime must use its restricted login: role=%s user=%s session=%s restricted=%v error=%v", role, user, session, restricted, err)
+			}
+			for _, query := range []string{
+				`SELECT * FROM public.provider_session_recovery_episodes LIMIT 0`,
+				`SELECT * FROM public.provider_session_recovery_attempts LIMIT 0`,
+				`SELECT * FROM public.indexer_jobs LIMIT 0`,
+				`UPDATE public.provider_session_recovery_episodes SET attempts=attempts WHERE false`,
+				`DELETE FROM public.provider_session_recovery_attempts WHERE false`,
+				`SELECT console_observe.reconcile_grants()`,
+			} {
+				_, err := p.Exec(ctx, query)
+				var native *pgconn.PgError
+				if !errors.As(err, &native) || native.Code != "42501" {
+					t.Fatalf("042 expected native permission denial: role=%s query=%s error=%v", role, query, err)
+				}
+			}
+			if role == "aggro_console_web" {
+				_, err := p.Exec(ctx, `SELECT console_observe.runtime_provider_recovery()`)
+				var native *pgconn.PgError
+				if !errors.As(err, &native) || native.Code != "42501" {
+					t.Fatalf("web helper denial not proved: %v", err)
+				}
+				return
+			}
+			var got, want any
+			var body []byte
+			if err := p.QueryRow(ctx, `SELECT console_observe.runtime_provider_recovery()`).Scan(&body); err != nil {
+				t.Fatal(err)
+			}
+			const empty = `{"schemaVersion":1,"empty":true,"scope":"latest-100-episodes","episodeLimit":100,"episodeDetailsLimit":20,"attemptLimit":5,"truncated":false,"summary":[],"episodes":[],"providerDeferredJobs":{"observed":0,"limit":100,"truncated":false,"nextRetryAt":null},"physicalClosureProved":false,"billingKnown":false}`
+			if json.Unmarshal(body, &got) != nil || json.Unmarshal([]byte(empty), &want) != nil || !reflect.DeepEqual(got, want) {
+				t.Fatal("042 bounded empty projection changed, omitted fields or promoted physical/billing evidence")
+			}
+		}()
+	}
 }
