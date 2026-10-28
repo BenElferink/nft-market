@@ -137,6 +137,8 @@ type Report struct {
 	FixtureName                 Fixture               `json:"fixtureName"`
 	Dataset                     DatasetEvidence       `json:"dataset"`
 	LocalSQL                    LocalSQLEvidence      `json:"localSqlEvidence"`
+	ActualAPISQLProfile         QueryProfileEvidence  `json:"actualApiSqlProfile"`
+	Mixed                       *MixedEvidence        `json:"mixed"`
 	PostgreSQLVersion           string                `json:"postgresqlVersion,omitempty"`
 	SQLMaxConnections           int                   `json:"localSqlMaxConnections"`
 	FixtureSHA256               string                `json:"fixtureSha256,omitempty"`

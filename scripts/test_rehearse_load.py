@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import socket
@@ -22,13 +23,19 @@ spec.loader.exec_module(launcher)
 class LauncherTests(unittest.TestCase):
     def receipts(self, fixture):
         large = fixture != 'smoke'
-        limits = {'totalSeconds': 175 if large else 85, 'httpSeconds': 60 if large else 30,
-                  'requests': 320 if large else 160, 'concurrency': 2, 'requestBodyBytes': 4096,
+        limits = {'totalSeconds': 205 if fixture == 'mixed' else 175 if large else 85,
+                  'httpSeconds': 90 if fixture == 'mixed' else 60 if large else 30,
+                  'requests': 512 if fixture == 'mixed' else 320 if large else 160,
+                  'concurrency': 2, 'requestBodyBytes': 4096,
                   'responseBodyBytes': 262144, 'perRequestMs': 3000, 'queueJobs': 8}
         counts = {'first-origin-request': 1, 'popular-warmup': 4, 'popular-cacheable': 64,
                   'unique-cacheable': 32, 'private-cache-bypass': 16, 'wallet-specific': 8, 'venue-mix': 16}
         if large:
             counts.update({'deep-cursor': 32, 'sparse-tail': 32, 'policy-selectors': 32})
+        if fixture == 'mixed':
+            counts.update({'collections-catalog': 24, 'assets-and-desks': 32,
+                           'sales-history': 32, 'activity-history': 32,
+                           'indexing-retry-freshness': 40})
         smoke = {'schemaVersion': 1, 'kind': 'local-sql-api-load-smoke', 'fixtureName': fixture,
                  'localExecutionPassed': True, 'targetProfilesQualified': False, 'limits': limits,
                  'originalClaimGuardsTested': True, 'economicInvariantsUnchanged': True,
@@ -44,6 +51,45 @@ class LauncherTests(unittest.TestCase):
                              'observedVenues': ({'aggro': 3686, 'jpg-v2': 137, 'jpg-v3': 137, 'cnftio': 136}
                                                 if fixture == 'skewed' else
                                                 {v: 1024 if large else 16 for v in ('aggro', 'jpg-v2', 'jpg-v3', 'cnftio')})}}
+        if fixture == 'mixed':
+            smoke['mixed'] = {
+                'dataset': {'collections': 64, 'assets': 4096, 'sales': 128, 'activity': 256},
+                'archive': {'records': 8, 'probes': 16, 'coldReads': 13, 'unavailableRejected': 1,
+                            'objectRanges': 14, 'corruptionRejected': True, 'repairedReadPassed': True,
+                            'networkMismatchRejected': True, 'originalBytesPreserved': True},
+                'indexing': {'jobs': 8, 'completed': 8, 'firstAttempt': 1, 'retryAttempt': 2,
+                             'retryFailures': 1, 'effectsObserved': 8, 'duplicateCallbacksFenced': 8,
+                             'freshRows': 8, 'notBeforeDeadline': True, 'failurePersisted': True,
+                             'initialReadPassed': True, 'freshReadPassed': True,
+                             'ownedRowsRestored': True, 'originalRowsUnchanged': True,
+                             'retryAt': '2026-10-28T04:00:30.000001Z',
+                             'claimedRetryAt': '2026-10-28T04:00:30.000001001Z'}}
+            labels = ['listings-page', 'wallet-listings', 'collections', 'collection',
+                      'collection-desk', 'asset', 'sales-page', 'activity-page']
+            routes, queries = [], []
+            for i, label in enumerate(labels):
+                n, free = (390, 300) if i == 0 else (1, 0)
+                routes.append({'route': label, 'handlerRequests': n, 'completedRequests': n,
+                               'requestsWithSql': n - free, 'sqlFreeRequests': free})
+            for i, label in enumerate(labels + ['pool-identity']):
+                n = 90 if i == 0 else 1
+                queries.append({'route': label, 'sqlSha256': format(i + 1, '064x'), 'count': n,
+                                'errors': 0, 'commandTagRowsAffectedKnownSubtotal': n,
+                                'missingCommandTags': 0, 'p50Ms': 1, 'p95Ms': 1,
+                                'maxMs': 1, 'totalMs': n})
+            smoke['actualApiSqlProfile'] = {
+                'scope': ('point-in-time local aggro_api pool trace accounting; SHA256 of exact SQL, no SQL text/arguments/errors; '
+                          'pgx Query/QueryRow/Exec lifecycle client elapsed through completion or row consumption, '
+                          'including network, excluding pool acquisition; not server execution time or SQL wait '
+                          'attribution; SQL-free requests are not cache-hit proof; internal pool-identity '
+                          'queries are separate from handler SQL; key/event/sample limits bound recorded evidence, '
+                          'not query execution'),
+                'instrumented': True, 'complete': True,
+                'limits': {'distinctKeys': 64, 'queryEvents': 4096, 'requests': 4096, 'sqlBytes': 65536},
+                'handlerRequests': 397, 'completedRequests': 397, 'requestsWithSql': 97,
+                'sqlFreeRequests': 300, 'inFlightRequests': 0, 'queryStarts': 98, 'queryEvents': 98,
+                'queryErrors': 0, 'inFlightQueries': 0, 'poolIdentityQueries': 1,
+                'routes': routes, 'queries': queries}
         evidence = {'schemaVersion': 1, 'kind': 'local-profile-evidence-map', 'localFixtureName': fixture,
                     'localSmokeExecuted': True, 'controllerPublication': None,
                     'profiles': [{'profile': {'workers': workers, 'tier': tier},
@@ -233,20 +279,20 @@ class LauncherTests(unittest.TestCase):
         return code, report, state
 
     def test_large_named_fixtures_bind_work_and_bounds_without_arming_profiles(self):
-        for fixture in ('volume', 'skewed'):
+        for fixture in ('volume', 'skewed', 'mixed'):
             with self.subTest(fixture=fixture):
                 code, report, state = self.run_case(fixture=fixture)
                 self.assertEqual(code, 0)
                 self.assertEqual(report['fixtureName'], fixture)
-                self.assertEqual(report['ttlSeconds'], 390)
-                self.assertEqual(report['executionLimitSeconds'], 180)
+                self.assertEqual(report['ttlSeconds'], 420 if fixture == 'mixed' else 390)
+                self.assertEqual(report['executionLimitSeconds'], 210 if fixture == 'mixed' else 180)
                 self.assertTrue(report['cleanup'][0]['removed'])
                 calls = [kwargs for args, kwargs in state['calls'] if args[0] != 'docker' and '-mode' in args]
-                self.assertEqual(calls[0]['timeout'], 180)
+                self.assertEqual(calls[0]['timeout'], 210 if fixture == 'mixed' else 180)
 
     def test_selected_fixture_rejects_missing_or_contradictory_work_and_cardinality(self):
         import copy
-        for fixture in ('smoke', 'volume', 'skewed'):
+        for fixture in ('smoke', 'volume', 'skewed', 'mixed'):
             smoke, evidence = self.receipts(fixture)
             def check(s, e):
                 digest = hashlib.sha256(json.dumps(s).encode()).hexdigest()
@@ -275,6 +321,122 @@ class LauncherTests(unittest.TestCase):
                 elif change == 'target-authorized':e['plan']['targetExecutionAuthorized'] = True
                 with self.subTest(fixture=fixture, change=change), self.assertRaises(launcher.RehearsalFailure):
                     check(s, e)
+
+    def test_mixed_profile_rejects_unmeasured_partial_or_leaking_query_evidence(self):
+        import copy
+        smoke, _ = self.receipts('mixed')
+        good = smoke['actualApiSqlProfile']
+        launcher.validate_api_sql_profile(good, 397)
+        mutations = {
+            'uninstrumented': lambda p: p.update(instrumented=False),
+            'incomplete': lambda p: p.update(complete=False),
+            'failure': lambda p: p.update(failureCode='overflow'),
+            'missing-count': lambda p: p.pop('queryStarts'),
+            'unpaired-start': lambda p: p.update(queryStarts=p['queryStarts'] + 1),
+            'query-in-flight': lambda p: p.update(inFlightQueries=1),
+            'request-in-flight': lambda p: p.update(inFlightRequests=1),
+            'error': lambda p: p.update(queryErrors=1),
+            'empty-identity': lambda p: p.update(poolIdentityQueries=0),
+            'bool-counter': lambda p: p.update(queryEvents=True),
+            'over-limit': lambda p: p['limits'].update(queryEvents=8192),
+            'unknown-field': lambda p: p.update(sql='SENTINEL_PRIVATE_SQL'),
+            'raw-route': lambda p: p['routes'][0].update(route='/wallet/SENTINEL_PRIVATE'),
+            'duplicate-route': lambda p: p['routes'].append(p['routes'][0]),
+            'route-counter': lambda p: p['routes'][0].update(completedRequests=0),
+            'no-route-sql': lambda p: p['queries'].pop(1),
+            'duplicate-query': lambda p: p['queries'].append(p['queries'][0]),
+            'missing-query': lambda p: p['queries'][0].pop('count'),
+            'unknown-query-field': lambda p: p['queries'][0].update(args=['SENTINEL_PRIVATE']),
+            'missing-tag': lambda p: p['queries'][0].update(missingCommandTags=1),
+            'unknown-row-count': lambda p: p['queries'][0].update(commandTagRowsAffectedKnownSubtotal=None),
+            'query-error': lambda p: p['queries'][0].update(errors=1),
+            'bad-hash': lambda p: p['queries'][0].update(sqlSha256='SENTINEL_PRIVATE'),
+            'wrong-identity-route': lambda p: p['queries'][-1].update(route='listings-page'),
+            'missing-duration': lambda p: p['queries'][0].update(p95Ms=None),
+            'negative-duration': lambda p: p['queries'][0].update(p95Ms=-1),
+            'nan-duration': lambda p: p['queries'][0].update(p95Ms=float('nan')),
+            'infinite-duration': lambda p: p['queries'][0].update(p95Ms=float('inf')),
+            'huge-duration': lambda p: p['queries'][0].update(totalMs=10 ** 1000),
+            'reversed-duration': lambda p: p['queries'][0].update(p50Ms=2),
+            'bool-duration': lambda p: p['queries'][0].update(p95Ms=True),
+        }
+        for name, mutate in mutations.items():
+            value = copy.deepcopy(good)
+            mutate(value)
+            with self.subTest(name=name), self.assertRaises(launcher.RehearsalFailure) as error:
+                launcher.validate_api_sql_profile(value, 397)
+            self.assertNotIn('SENTINEL_PRIVATE', str(error.exception))
+
+    def test_mixed_archive_retry_and_native_deadline_proof_cannot_be_omitted(self):
+        import copy
+        good, _ = self.receipts('mixed')
+        launcher.validate_mixed_evidence(good, 397)
+        mutations = {
+            'missing-mixed': lambda s: s.pop('mixed'),
+            'missing-profile': lambda s: s.pop('actualApiSqlProfile'),
+            'null-catalog': lambda s: s['mixed']['dataset'].update(collections=None),
+            'small-catalog': lambda s: s['mixed']['dataset'].update(assets=0),
+            'bool-history': lambda s: s['mixed']['dataset'].update(sales=True),
+            'missing-archive-range': lambda s: s['mixed']['archive'].pop('objectRanges'),
+            'missing-archive-probe': lambda s: s['mixed']['archive'].update(probes=15),
+            'corruption-unverified': lambda s: s['mixed']['archive'].update(corruptionRejected=False),
+            'network-unverified': lambda s: s['mixed']['archive'].update(networkMismatchRejected=False),
+            'unknown-archive': lambda s: s['mixed']['archive'].update(originalBytesPreserved=None),
+            'retry-not-persisted': lambda s: s['mixed']['indexing'].update(failurePersisted=False),
+            'retry-skipped': lambda s: s['mixed']['indexing'].update(retryAttempt=1),
+            'duplicate-effect': lambda s: s['mixed']['indexing'].update(effectsObserved=9),
+            'partial-freshness': lambda s: s['mixed']['indexing'].update(freshRows=7),
+            'changed-original': lambda s: s['mixed']['indexing'].update(originalRowsUnchanged=False),
+            'not-restored': lambda s: s['mixed']['indexing'].update(ownedRowsRestored=False),
+            'missing-deadline': lambda s: s['mixed']['indexing'].pop('retryAt'),
+            'invalid-deadline': lambda s: s['mixed']['indexing'].update(retryAt='SENTINEL_PRIVATE'),
+            'impossible-date': lambda s: s['mixed']['indexing'].update(retryAt='2026-99-28T04:00:30Z'),
+            'early-by-nanosecond': lambda s: s['mixed']['indexing'].update(claimedRetryAt='2026-10-28T04:00:30.000000999Z'),
+        }
+        for name, mutate in mutations.items():
+            value = copy.deepcopy(good)
+            mutate(value)
+            with self.subTest(name=name), self.assertRaises(launcher.RehearsalFailure) as error:
+                launcher.validate_mixed_evidence(value, 397)
+            self.assertNotIn('SENTINEL_PRIVATE', str(error.exception))
+
+    def test_mixed_profile_total_cannot_override_the_fixed_phase_inventory(self):
+        smoke, evidence = self.receipts('mixed')
+        self.assertEqual(sum(p['plannedRequests'] for p in smoke['phases']), 397)
+        profile = smoke['actualApiSqlProfile']
+        for key in ('handlerRequests', 'completedRequests', 'sqlFreeRequests'):
+            profile[key] += 100
+            profile['routes'][0][key] += 100
+        # Internally consistent tracing still cannot add unexecuted work to
+        # the independently fixed phase inventory.
+        launcher.validate_api_sql_profile(profile, 497)
+        digest = hashlib.sha256(json.dumps(smoke).encode()).hexdigest()
+        evidence['localSmokeReceiptSha256'] = digest
+        with self.assertRaises(launcher.RehearsalFailure):
+            launcher.validate_receipts(smoke, evidence, digest, 'mixed')
+
+    def test_final_producer_profile_scope_and_route_execution_accounting(self):
+        import copy
+        good, _ = self.receipts('mixed')
+        profile = good['actualApiSqlProfile']
+        source = Path(__file__).resolve().parents[1] / 'backend/internal/loadqualification/query_profile.go'
+        scope_literal = re.search(r'queryProfileScope\s*=\s*("[^\n]+")', source.read_text()).group(1)
+        actual = copy.deepcopy(profile)
+        actual['scope'] = json.loads(scope_literal)
+        with self.subTest(case='actual-producer-scope'):
+            launcher.validate_api_sql_profile(actual, 397)
+        short = copy.deepcopy(profile)
+        short['queries'][0].update(count=1, commandTagRowsAffectedKnownSubtotal=1, totalMs=1)
+        short.update(queryStarts=9, queryEvents=9)
+        zero = copy.deepcopy(profile)
+        zero['routes'][0].update(requestsWithSql=0, sqlFreeRequests=390)
+        zero.update(requestsWithSql=7, sqlFreeRequests=390)
+        overflow = copy.deepcopy(profile)
+        overflow['queries'][0]['commandTagRowsAffectedKnownSubtotal'] = 2 ** 63
+        for name, value in [('too-few-executions', short), ('zero-sql-route-with-queries', zero),
+                            ('native-int64-overflow', overflow)]:
+            with self.subTest(case=name), self.assertRaises(launcher.RehearsalFailure):
+                launcher.validate_api_sql_profile(value, 397)
 
     def test_invalid_fixture_arguments_do_not_echo_private_values_or_start_anything(self):
         for args in (['--fixture', 'postgresql://SENTINEL_SECRET@remote/db'], ['--unknown=SENTINEL_SECRET']):
