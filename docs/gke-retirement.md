@@ -123,6 +123,12 @@ afterInventorySHA256, residualsReconciled true and exact removed `{id, uid}`
 records. Unknown/protected removed identities or a newer inventory still showing
 the same UID remain gaps. Retain the historical before inventory for billing;
 its expiry deliberately prevents using it for fresh retirement review.
+The UID-bound cutover must precede the supplied continuous stable interval.
+Rollback closure must follow at least seven stable days and occur no later than
+retirement. The stability observation must cover retirement and cannot be in the
+future; its ending observation may be historical for this billing review.
+Missing stability proof or contradictory chronology remains a billing gap even
+when later comparable billing windows are complete.
 
 Both baseline and post windows need startUTC/endUTC, fullyIngestedDays,
 ingestedThroughUTC, evidenceSHA256, basis (`billed-export` or `invoice`), currency,

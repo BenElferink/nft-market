@@ -302,6 +302,47 @@ class RetirementTests(unittest.TestCase):
                     if not actual_cutover:
                         self.assertTrue(any('cutover receipt required' in gap for gap in gaps))
 
+    def test_nft335_billing_rejects_retirement_before_stability_and_rollback_closure(self):
+        billing_fixture(self.i, self.e)
+        # Use a genuinely older before-inventory, so UID-presence ordering
+        # cannot incidentally hide the independent cutover chronology defect.
+        self.i['observedAt'] = '2026-01-30T00:00:00Z'
+        for section in self.i['reads'].values():
+            section['observedAt'] = self.i['observedAt']
+        mutations = [
+            ('before-cutover', lambda e: e['billing']['retirement'].update(completedAt='2026-01-31T12:00:00Z')),
+            ('before-seven-days', lambda e: e['billing']['retirement'].update(completedAt='2026-02-05T12:00:00Z')),
+            ('before-rollback-close', lambda e: e['billing']['retirement'].update(completedAt='2026-02-08T12:00:00Z')),
+            ('missing-rollback', lambda e: e['cutover'].update(rollbackClosedAt=None)),
+            ('late-rollback', lambda e: e['cutover'].update(rollbackClosedAt='2026-02-11T00:00:00Z')),
+            ('short-stable-interval', lambda e: e['cutover'].update(stableSince='2026-02-04T00:00:00Z')),
+            ('stable-before-cutover', lambda e: e['cutover'].update(stableSince='2026-01-31T23:59:59Z')),
+            ('stable-observation-before-retirement', lambda e: e['cutover'].update(stableThrough='2026-02-10T11:59:59Z')),
+            ('future-stable-observation', lambda e: e['cutover'].update(stableThrough='2026-02-21T00:00:00Z')),
+            ('missing-stability-proof', lambda e: e['cutover'].update(stabilitySHA256=None)),
+        ]
+        for label, mutation in mutations:
+            evidence = copy.deepcopy(self.e)
+            mutation(evidence)
+            with self.subTest(case=label):
+                result = report(self.i, evidence)
+                self.assertIn('retirement requires seven stable post-cutover days and closed rollback window', result['billingGaps'])
+                self.assertNotEqual(result['billingReviewStatus'], 'supplied-evidence-consistent')
+                self.assertFalse(result['authorizesRetirement'] or result['automaticDeletion'] or result['realizedSavingsClaimed'])
+
+    def test_nft335_exact_stable_retirement_boundary_keeps_historical_billing_review(self):
+        billing_fixture(self.i, self.e)
+        self.i['observedAt'] = '2026-02-07T00:00:00Z'
+        for section in self.i['reads'].values():
+            section['observedAt'] = self.i['observedAt']
+        self.e['cutover'].update(rollbackClosedAt='2026-02-08T00:00:00Z', stableThrough='2026-02-08T00:00:00Z')
+        self.e['billing']['retirement']['completedAt'] = '2026-02-08T00:00:00Z'
+        result = report(self.i, self.e)
+        self.assertEqual(result['billingReviewStatus'], 'supplied-evidence-consistent')
+        self.assertEqual(result['billingGaps'], [])
+        self.assertTrue(result['retirementGaps'])
+        self.assertFalse(result['authorizesRetirement'] or result['automaticDeletion'] or result['realizedSavingsClaimed'])
+
     def test_billing_requires_post_retirement_days_and_exact_removed_identity_absence(self):
         billing_fixture(self.i, self.e)
         self.e['billing']['retirement']['completedAt'] = '2026-02-12T00:00:00Z'
