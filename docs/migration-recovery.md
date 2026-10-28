@@ -75,7 +75,7 @@ role probes require the collector's SELECT/INSERT/UPDATE metadata access and den
 DELETE; API, authorizer, indexer and console-web roles cannot read that row, and
 the web role cannot update it. No collector process runs in this fixture. The
 schema023 upgrade regression derives the exact applied identities and complete
-ledger checksums from embedded transactional files, including041, rather than
+ledger checksums from embedded transactional files, including042, rather than
 accepting a fixed historical upgrade count. Its seven legacy data groups and
 rolled-back byte/unknown controls remain separate from the newer metadata.
 
@@ -169,8 +169,18 @@ datum/transaction/output bytes, large economic values, signed-resync receipts
 and unfinished claims. Added historical columns must remain SQL NULL rather
 than known empty or zero, with output ordinals unknown and spending default
 false. Rolled-back changed-byte and empty/zero controls exercise the comparisons.
-The test also verifies migration replay is a no-op and **each** expected
-concurrent index exists, is valid and is ready.
+The actual migration session must be the restricted migrator login without
+superuser, role-creation, database-creation, replication, RLS-bypass or granted
+role memberships. After upgrade and after a no-op replay, the test checks the042
+recovery helper's owner, fixed search path, SECURITY DEFINER and collector-only
+runtime execution grant. Real collector/web logins must receive native42501
+denials for private recovery/job tables, recovery mutations and grant
+reconciliation; the web cannot execute the helper. The collector receives the
+exact bounded empty projection with physical-closure and billing flags false.
+Original data, NULL semantics and every ledger identity/checksum are rechecked
+after replay, and **each** expected concurrent index must exist, be valid and be
+ready. This does not bind optional privileged diagnostics or broaden runtime
+permissions.
 
 This is local compatibility evidence, separate from the through029 dump/restore
 and actual target recovery. It does not establish production-sized migration

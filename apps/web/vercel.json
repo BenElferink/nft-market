@@ -30,6 +30,7 @@
       "codex/nft-322-local-volume": false,
       "codex/nft-197-mixed-workload": false,
       "codex/nft-334-venue-query": false,
+      "codex/nft-337-legacy-upgrade": false,
       "codex/nft-281-ambient-reels": true,
       "codex/nft-286-source-delivery": true,
       "codex/nft-282-283-console-evidence": true,
