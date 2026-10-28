@@ -53,6 +53,28 @@ func TestRecoveryWaitHonorsNativeAbsoluteDeadlinesAndBound(t *testing.T) {
 	}
 }
 
+func TestRecoveryReadyClocksPreserveIndependentProducerOrder(t *testing.T) {
+	created := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	finished := created.Add(time.Second)
+	ready := finished.Add(time.Microsecond)
+	for _, clocks := range [][2]time.Time{{ready, ready}, {ready, ready.Add(time.Microsecond)}, {ready.Add(time.Microsecond), ready}, {finished, finished}} {
+		if !recoveryReadyClocksValid(created, finished, clocks[0], clocks[1]) {
+			t.Fatal("valid independent ready clocks were reordered or rejected", clocks)
+		}
+	}
+	for _, clocks := range [][4]time.Time{
+		{{}, finished, ready, ready}, {created, {}, ready, ready},
+		{created, finished, {}, ready}, {created, finished, ready, {}},
+		{created, created.Add(-time.Nanosecond), ready, ready},
+		{created, finished, finished.Add(-time.Nanosecond), ready},
+		{created, finished, ready, finished.Add(-time.Nanosecond)},
+	} {
+		if recoveryReadyClocksValid(clocks[0], clocks[1], clocks[2], clocks[3]) {
+			t.Fatal("missing or causally invalid recovery clock accepted", clocks)
+		}
+	}
+}
+
 func TestRecoverySnapshotRejectsLostHistoryDeadlinesSequenceAndDeferredJob(t *testing.T) {
 	one := Digest{1, strings.Repeat("a", 64)}
 	base := Snapshot{Tables: map[string]Digest{"public.provider_session_recovery_episodes": {3, one.SHA256}, "public.provider_session_recovery_attempts": {14, one.SHA256}, "public.provider_admission_ports": {4, one.SHA256}, "public.indexer_jobs": one}, Catalog: map[string]Digest{"sequence:provider_session_recovery_episodes_id_seq": one, "sequence:provider_admission_waiters_sequence_seq": one, "constraints": one, "functionACL": one}, Invariants: map[string]Digest{"providerRecovery": one, "providerDeferredJob": one}}
