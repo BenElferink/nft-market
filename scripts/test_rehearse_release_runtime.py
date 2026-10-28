@@ -19,8 +19,8 @@ spec.loader.exec_module(m)
 
 
 class RuntimeBoundaries(unittest.TestCase):
-    def artifact(self):
-        return {'kind': 'NFT314FinalLocalReleaseArtifacts', 'sourceRevision': 'a' * 40,
+    def artifact(self, kind='NFT314FinalLocalReleaseArtifacts'):
+        return {'kind': kind, 'sourceRevision': 'a' * 40,
                 'images': {name: {'localImageId': 'sha256:' + 'b' * 64,
                                   'localConfigDigest': 'sha256:' + 'c' * 64,
                                   'platform': 'linux/amd64', 'entrypoint': ['/backend'],
@@ -41,16 +41,17 @@ class RuntimeBoundaries(unittest.TestCase):
         with self.assertRaises(m.Refused):
             m.validate_artifacts(value)
 
-    def image(self):
+    def image(self, kind='NFT314FinalLocalReleaseArtifacts'):
+        prefix = m.ARTIFACT_PROVENANCE[kind]
         return {'Id': 'sha256:' + 'b' * 64, 'Os': 'linux', 'Architecture': 'amd64',
                 'Descriptor': {'annotations': {'config.digest': 'sha256:' + 'c' * 64}},
                 'Config': {'User': '65532:65532', 'Entrypoint': ['/backend'], 'Cmd': ['api'],
-                           'Labels': {'org.aggro.nft314.source-revision': 'a' * 40,
-                                      'org.aggro.nft314.target': 'public-api'}}}
+                           'Labels': {prefix + 'source-revision': 'a' * 40,
+                                      prefix + 'target': 'public-api'}}}
 
     def test_actual_engine_config_source_and_entrypoint_are_separate_identities(self):
         expected = self.artifact()['images']['public-api']
-        m.image_identity(self.image(), expected, 'public-api', 'a' * 40)
+        m.image_identity(self.image(), expected, 'public-api', 'a' * 40, self.artifact()['kind'])
         for change in ['engine', 'config', 'revision', 'entrypoint', 'volume']:
             wrong = self.image()
             if change == 'engine':
@@ -64,7 +65,42 @@ class RuntimeBoundaries(unittest.TestCase):
             else:
                 wrong['Config']['Volumes'] = {'/unexpected': {}}
             with self.subTest(change=change), self.assertRaises(m.Refused):
-                m.image_identity(wrong, expected, 'public-api', 'a' * 40)
+                m.image_identity(wrong, expected, 'public-api', 'a' * 40, self.artifact()['kind'])
+
+    def test_supported_artifact_kinds_require_their_exact_engine_provenance(self):
+        for kind, prefix in m.ARTIFACT_PROVENANCE.items():
+            value = self.artifact(kind)
+            expected = value['images']['public-api']
+            m.validate_artifacts(value)
+            m.image_identity(self.image(kind), expected, 'public-api', 'a' * 40, kind)
+            for other in m.ARTIFACT_PROVENANCE:
+                if other == kind:
+                    continue
+                with self.subTest(kind=kind, wrongLabels=other), self.assertRaises(m.Refused):
+                    m.image_identity(self.image(other), expected, 'public-api', 'a' * 40, kind)
+                mixed = self.image(kind)
+                mixed['Config']['Labels'].update(self.image(other)['Config']['Labels'])
+                with self.subTest(kind=kind, mixed=True), self.assertRaises(m.Refused):
+                    m.image_identity(mixed, expected, 'public-api', 'a' * 40, kind)
+            for change in ('engine', 'config', 'revision', 'target', 'entrypoint'):
+                wrong = self.image(kind)
+                if change == 'engine':
+                    wrong['Id'] = 'sha256:' + 'd' * 64
+                elif change == 'config':
+                    wrong['Descriptor']['annotations']['config.digest'] = 'sha256:' + 'd' * 64
+                elif change in ('revision', 'target'):
+                    wrong['Config']['Labels'][prefix + ('source-revision' if change == 'revision' else 'target')] = 'wrong'
+                else:
+                    wrong['Config']['Entrypoint'] = ['sh']
+                with self.subTest(kind=kind, change=change), self.assertRaises(m.Refused):
+                    m.image_identity(wrong, expected, 'public-api', 'a' * 40, kind)
+
+    def test_unknown_or_malformed_artifact_kinds_have_no_label_fallback(self):
+        for kind in (None, '', 'NFT999FinalLocalReleaseArtifacts', 'org.aggro.nft338.', [], {}):
+            with self.subTest(kind=kind), self.assertRaises(m.Refused):
+                m.validate_artifacts(self.artifact(kind))
+            with self.subTest(kind=kind, image=True), self.assertRaises(m.Refused):
+                m.image_identity(self.image(), self.artifact()['images']['public-api'], 'public-api', 'a' * 40, kind)
 
     def container(self):
         return {'Id': 'b' * 64, 'Name': '/owned', 'Image': 'sha256:' + 'c' * 64,

@@ -33,6 +33,10 @@ OUTPUT_LIMIT = 1024 * 1024
 CID = r'[0-9a-f]{64}'
 IMAGE = r'sha256:' + CID
 SERVICES = {'public-api': 'api', 'continuous-worker': 'worker', 'admin-console': 'admin'}
+ARTIFACT_PROVENANCE = {
+    'NFT314FinalLocalReleaseArtifacts': 'org.aggro.nft314.',
+    'NFT338FinalLocalReleaseArtifacts': 'org.aggro.nft338.',
+}
 
 
 class Refused(RuntimeError):
@@ -91,9 +95,16 @@ def base_env():
     return {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR') if key in os.environ}
 
 
+def artifact_label_prefix(kind):
+    require(isinstance(kind, str) and kind in ARTIFACT_PROVENANCE,
+            'unsupported release artifact provenance')
+    return ARTIFACT_PROVENANCE[kind]
+
+
 def validate_artifacts(value):
-    require(value.get('kind') == 'NFT314FinalLocalReleaseArtifacts'
-            and re.fullmatch(r'[0-9a-f]{40}', value.get('sourceRevision', ''))
+    require(isinstance(value, dict), 'release artifact scope differs')
+    artifact_label_prefix(value.get('kind'))
+    require(re.fullmatch(r'[0-9a-f]{40}', value.get('sourceRevision', ''))
             and set(value.get('images', {})) == set(SERVICES), 'release artifact scope differs')
     for name, command in SERVICES.items():
         item = value['images'][name]
@@ -106,7 +117,8 @@ def validate_artifacts(value):
                 'release artifact is not a verified local runtime image')
 
 
-def image_identity(obj, expected, target, revision):
+def image_identity(obj, expected, target, revision, artifact_kind):
+    prefix = artifact_label_prefix(artifact_kind)
     config = obj.get('Config') or {}
     labels = config.get('Labels') or {}
     descriptor = obj.get('Descriptor') or {}
@@ -114,8 +126,10 @@ def image_identity(obj, expected, target, revision):
             and obj.get('Architecture') == 'amd64'
             and config.get('User') == '65532:65532' and config.get('Entrypoint') == ['/backend']
             and config.get('Cmd') == [SERVICES[target]]
-            and labels.get('org.aggro.nft314.source-revision') == revision
-            and labels.get('org.aggro.nft314.target') == target
+            and labels.get(prefix + 'source-revision') == revision
+            and labels.get(prefix + 'target') == target
+            and not any(key.startswith(other) for other in ARTIFACT_PROVENANCE.values()
+                        if other != prefix for key in labels)
             and descriptor.get('annotations', {}).get('config.digest') == expected['localConfigDigest'],
             'actual local image differs from frozen release identity')
     require(not config.get('Volumes') and not config.get('OnBuild'), 'runtime image contains unexpected volume or build trigger')
@@ -431,10 +445,13 @@ class Rehearsal:
             self.env['DOCKER_CONFIG'] = str(docker_config)
             artifacts, binding = private_json(self.artifacts)
             validate_artifacts(artifacts)
-            self.report.update(artifacts=binding, applicationSourceRevision=artifacts['sourceRevision'], dockerEndpoint=endpoint)
+            self.report.update(artifacts=binding, applicationSourceRevision=artifacts['sourceRevision'],
+                               applicationArtifactKind=artifacts['kind'],
+                               applicationProvenanceLabelPrefix=artifact_label_prefix(artifacts['kind']),
+                               dockerEndpoint=endpoint)
             for name, item in artifacts['images'].items():
                 obj = parse(self.docker(['image', 'inspect', '--platform', 'linux/amd64', '--format', '{{json .}}', item['localImageId']], 'release-image-' + name).stdout)
-                image_identity(obj, item, name, artifacts['sourceRevision'])
+                image_identity(obj, item, name, artifacts['sourceRevision'], artifacts['kind'])
             pg = parse(self.docker(['image', 'inspect', '--format', '{{json .}}', 'postgres:16.13'], 'cached-postgres').stdout)
             pg_image = pg.get('Id', '')
             require(re.fullmatch(IMAGE, pg_image) and pg.get('Os') == 'linux' and pg.get('Architecture') in ('arm64', 'amd64'), 'cached PostgreSQL platform differs')

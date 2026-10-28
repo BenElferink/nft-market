@@ -10,15 +10,22 @@ accounting/session enforcement, native recovery, capacity or cost.
 
 Use Docker Desktop, the pinned Go toolchain with existing module caches, a
 cached PostgreSQL 16.13 image and a private final-local-artifact summary in the
-NFT-314 format. The summary records exact application Engine and configuration
+NFT-314 or NFT-338 format. Each supported artifact kind selects a fixed
+provenance-label prefix (`org.aggro.nft314.` or `org.aggro.nft338.`); image labels
+must match that kind, source revision and target. Unknown kinds, cross-format
+labels and mixed format labels are refused. The summary records exact application Engine and configuration
 digests, source revision and the original static inspections. No remote registry,
 mutable application tag, externally supplied database/provider or image pull is
 accepted. The helper builds offline for the cached PostgreSQL image's Linux
 architecture; the release images remain linux/amd64.
 
+Select the final reviewed artifact summary. Preserve failed candidates and their
+receipts separately; a static file-hash check alone does not establish that the
+non-root runtime can traverse asset directories.
+
 ```sh
 REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-release-runtime.py \
-  --artifacts /private/tmp/nft314-local-release-20261027/local-artifact-summary.json \
+  --artifacts /private/tmp/aggro-release-artifacts/local-artifact-summary.json \
   --out /private/tmp/aggro-release-runtime-review
 ```
 
