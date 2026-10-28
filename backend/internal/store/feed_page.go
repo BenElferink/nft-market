@@ -143,10 +143,17 @@ func (db *DB) MarketFeedPage(ctx context.Context, kind string, o FeedPageOptions
 	where := []string{"f.chain=$1", "f." + at + ">=$2", "f." + at + "<=$3"}
 	param := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
 	if c.Venue != "" {
-		if c.Venue == "jpg-v2" {
-			where = append(where, "f.body->>'venue' IN ('jpg-v2','jpg-v3')")
-		} else {
-			where = append(where, "f.body->>'venue'="+param(c.Venue))
+		// Both provider versions share the same public filter/cursor scope.
+		venue := " IN ('jpg-v2','jpg-v3')"
+		if c.Venue != "jpg-v2" {
+			venue = "=" + param(c.Venue)
+		}
+		where = append(where, "f.body->>'venue'"+venue)
+		if kind == "listings" {
+			// Card projections preserve the source venue. Constrain candidates
+			// before their lateral member projection; keep the final card filter
+			// and all eligibility checks, without limiting candidates early.
+			where = append(where, "f.id IN (SELECT id FROM listings WHERE chain=$1 AND body->>'venue'"+venue+")")
 		}
 	}
 	if c.Query != "" {
