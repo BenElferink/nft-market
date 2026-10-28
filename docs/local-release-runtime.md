@@ -19,9 +19,13 @@ mutable application tag, externally supplied database/provider or image pull is
 accepted. The helper builds offline for the cached PostgreSQL image's Linux
 architecture; the release images remain linux/amd64.
 
+Select the final reviewed artifact summary. Preserve failed candidates and their
+receipts separately; a static file-hash check alone does not establish that the
+non-root runtime can traverse asset directories.
+
 ```sh
 REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-release-runtime.py \
-  --artifacts /private/tmp/nft338-local-release-20261028/local-artifact-summary.json \
+  --artifacts /private/tmp/aggro-release-artifacts/local-artifact-summary.json \
   --out /private/tmp/aggro-release-runtime-review
 ```
 
