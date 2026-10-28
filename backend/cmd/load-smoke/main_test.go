@@ -11,7 +11,7 @@ import (
 )
 
 func TestOfflinePlanBindsOnlyFixedSelectedFixtures(t *testing.T) {
-	for _, fixture := range []string{"smoke", "volume", "skewed"} {
+	for _, fixture := range []string{"smoke", "volume", "skewed", "mixed"} {
 		t.Run(fixture, func(t *testing.T) {
 			out := t.TempDir()
 			os.Chmod(out, 0700)
@@ -37,6 +37,9 @@ func TestOfflinePlanBindsOnlyFixedSelectedFixtures(t *testing.T) {
 			wantRequests, wantTotal := 160, 85
 			if fixture != "smoke" {
 				wantRequests, wantTotal = 320, 175
+			}
+			if fixture == "mixed" {
+				wantRequests, wantTotal = 512, 205
 			}
 			if evidence.Plan.Limits.Requests != wantRequests || evidence.Plan.Limits.Total != wantTotal {
 				t.Fatal("selected plan published default limits")

@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -28,7 +30,7 @@ IMAGE = 'postgres:16.13'
 TTL_SECONDS = 300
 SMOKE_SECONDS = 90
 CLEANUP_SECONDS = 55
-FIXTURES = ('smoke', 'volume', 'skewed')
+FIXTURES = ('smoke', 'volume', 'skewed', 'mixed')
 KIND_LABEL = 'aggro.pro/local-rehearsal'
 RUN_LABEL = 'aggro.pro/rehearsal-run'
 ISSUE = 'NFT-197'
@@ -72,8 +74,10 @@ def fixture_limits(fixture: str) -> dict:
     if fixture not in FIXTURES:
         raise RehearsalFailure('unknown fixed local fixture')
     large = fixture != 'smoke'
-    return {'totalSeconds': 175 if large else 85, 'httpSeconds': 60 if large else 30,
-            'requests': 320 if large else 160, 'concurrency': 2, 'requestBodyBytes': 4096,
+    return {'totalSeconds': 205 if fixture == 'mixed' else 175 if large else 85,
+            'httpSeconds': 90 if fixture == 'mixed' else 60 if large else 30,
+            'requests': 512 if fixture == 'mixed' else 320 if large else 160,
+            'concurrency': 2, 'requestBodyBytes': 4096,
             'responseBodyBytes': 256 * 1024, 'perRequestMs': 3000, 'queueJobs': 8}
 
 
@@ -83,6 +87,10 @@ def phase_counts(fixture: str) -> dict:
               'unique-cacheable': 32, 'private-cache-bypass': 16, 'wallet-specific': 8, 'venue-mix': 16}
     if fixture != 'smoke':
         phases.update({'deep-cursor': 32, 'sparse-tail': 32, 'policy-selectors': 32})
+    if fixture == 'mixed':
+        phases.update({'collections-catalog': 24, 'assets-and-desks': 32,
+                       'sales-history': 32, 'activity-history': 32,
+                       'indexing-retry-freshness': 40})
     return phases
 
 
@@ -119,6 +127,141 @@ def container_bounds(obj: dict, image: str) -> dict:
     return {'imageID': obj['Image'], 'networkMode': host['NetworkMode'], 'port': port,
             'hostConfig': {key: host.get(key) for key in ('Memory', 'MemorySwap', 'NanoCpus',
                            'PidsLimit', 'Tmpfs', 'Privileged', 'RestartPolicy', 'AutoRemove')}}
+
+
+def validate_api_sql_profile(profile: dict, expected_requests: int) -> None:
+    failure = 'actual local API SQL profile is incomplete or contradictory'
+    def integer(value):
+        return type(value) is int and value >= 0
+    def duration(value):
+        return type(value) in (int, float) and 0 <= value <= 1000000000 and math.isfinite(value)
+    fields = {'scope', 'instrumented', 'complete', 'limits', 'handlerRequests',
+              'completedRequests', 'requestsWithSql', 'sqlFreeRequests', 'inFlightRequests',
+              'queryStarts', 'queryEvents', 'queryErrors', 'inFlightQueries',
+              'poolIdentityQueries', 'routes', 'queries'}
+    limits = {'distinctKeys': 64, 'queryEvents': 4096, 'requests': 4096, 'sqlBytes': 65536}
+    scope = ('point-in-time local aggro_api pool trace accounting; SHA256 of exact SQL, no SQL text/arguments/errors; '
+             'pgx Query/QueryRow/Exec lifecycle client elapsed through completion or row consumption, '
+             'including network, excluding pool acquisition; not server execution time or SQL wait '
+             'attribution; SQL-free requests are not cache-hit proof; internal pool-identity '
+             'queries are separate from handler SQL; key/event/sample limits bound recorded evidence, '
+             'not query execution')
+    if (not isinstance(profile, dict) or set(profile) not in (fields, fields | {'failureCode'})
+            or profile.get('instrumented') is not True or profile.get('complete') is not True
+            or profile.get('failureCode', '') != '' or profile.get('scope') != scope
+            or profile.get('limits') != limits
+            or any(type(profile['limits'].get(key)) is not int for key in limits)):
+        raise RehearsalFailure(failure)
+    counts = fields - {'scope', 'instrumented', 'complete', 'limits', 'routes', 'queries'}
+    if (any(not integer(profile[key]) for key in counts)
+            or profile['handlerRequests'] != expected_requests
+            or profile['completedRequests'] != expected_requests
+            or profile['inFlightRequests'] != 0 or profile['inFlightQueries'] != 0
+            or profile['queryErrors'] != 0 or profile['queryStarts'] != profile['queryEvents']
+            or not 0 < profile['queryEvents'] <= limits['queryEvents']
+            or not 0 < profile['poolIdentityQueries'] < profile['queryEvents']
+            or profile['requestsWithSql'] + profile['sqlFreeRequests'] != expected_requests
+            or profile['requestsWithSql'] == 0 or profile['sqlFreeRequests'] == 0):
+        raise RehearsalFailure(failure)
+    routes, queries = profile['routes'], profile['queries']
+    allowed = {'listings-page', 'wallet-listings', 'collections', 'collection',
+               'collection-desk', 'asset', 'sales-page', 'activity-page'}
+    route_fields = {'route', 'handlerRequests', 'completedRequests', 'requestsWithSql', 'sqlFreeRequests'}
+    if not isinstance(routes, list) or not routes or len(routes) > len(allowed):
+        raise RehearsalFailure(failure)
+    seen, totals, route_sql_requests = set(), {key: 0 for key in route_fields - {'route'}}, {}
+    for item in routes:
+        if (not isinstance(item, dict) or set(item) != route_fields
+                or not isinstance(item.get('route'), str) or item['route'] not in allowed
+                or item['route'] in seen
+                or any(not integer(item[key]) for key in totals)
+                or item['handlerRequests'] <= 0 or item['handlerRequests'] != item['completedRequests']
+                or item['requestsWithSql'] + item['sqlFreeRequests'] != item['completedRequests']):
+            raise RehearsalFailure(failure)
+        seen.add(item['route'])
+        route_sql_requests[item['route']] = item['requestsWithSql']
+        for key in totals:
+            totals[key] += item[key]
+    if any(totals[key] != profile[key] for key in totals):
+        raise RehearsalFailure(failure)
+    query_fields = {'route', 'sqlSha256', 'count', 'errors', 'commandTagRowsAffectedKnownSubtotal',
+                    'missingCommandTags', 'p50Ms', 'p95Ms', 'maxMs', 'totalMs'}
+    if not isinstance(queries, list) or not queries or len(queries) > limits['distinctKeys']:
+        raise RehearsalFailure(failure)
+    keys, sql_routes, events, identity_events = set(), set(), 0, 0
+    route_query_counts = {route: 0 for route in seen}
+    for item in queries:
+        if (not isinstance(item, dict) or set(item) != query_fields
+                or not isinstance(item.get('route'), str)
+                or item['route'] not in seen | {'pool-identity'}
+                or not isinstance(item.get('sqlSha256'), str)
+                or re.fullmatch(ID_PATTERN, item['sqlSha256']) is None
+                or any(not integer(item[key]) for key in
+                       ('count', 'errors', 'commandTagRowsAffectedKnownSubtotal', 'missingCommandTags'))
+                or not 0 < item['count'] <= limits['queryEvents']
+                or item['commandTagRowsAffectedKnownSubtotal'] > 9223372036854775807
+                or item['errors'] != 0 or item['missingCommandTags'] != 0
+                or any(not duration(item[key]) for key in ('p50Ms', 'p95Ms', 'maxMs', 'totalMs'))
+                or not item['p50Ms'] <= item['p95Ms'] <= item['maxMs'] <= item['totalMs']):
+            raise RehearsalFailure(failure)
+        key = (item['route'], item['sqlSha256'])
+        if key in keys:
+            raise RehearsalFailure(failure)
+        keys.add(key)
+        events += item['count']
+        if item['route'] == 'pool-identity':
+            identity_events += item['count']
+        else:
+            sql_routes.add(item['route'])
+            route_query_counts[item['route']] += item['count']
+    if (events != profile['queryEvents'] or identity_events != profile['poolIdentityQueries']
+            or events - identity_events < profile['requestsWithSql']
+            or sql_routes != {route for route, count in route_sql_requests.items() if count > 0}
+            or any(route_query_counts[route] < count for route, count in route_sql_requests.items())):
+        raise RehearsalFailure(failure)
+
+
+def validate_mixed_evidence(smoke: dict, expected_requests: int) -> None:
+    failure = 'mixed local dataset, archive or retry evidence is incomplete'
+    mixed = smoke.get('mixed')
+    if not isinstance(mixed, dict):
+        raise RehearsalFailure(failure)
+    expected = {'collections': 64, 'assets': 4096, 'sales': 128, 'activity': 256}
+    data = mixed.get('dataset')
+    if (not isinstance(data, dict)
+            or any(type(data.get(key)) is not int or data[key] != value for key, value in expected.items())):
+        raise RehearsalFailure(failure)
+    archive = mixed.get('archive')
+    if (not isinstance(archive, dict)
+            or any(type(archive.get(key)) is not int or archive[key] != value for key, value in
+                   {'records': 8, 'probes': 16, 'coldReads': 13, 'unavailableRejected': 1,
+                    'objectRanges': 14}.items())
+            or any(archive.get(key) is not True for key in
+                   ('corruptionRejected', 'repairedReadPassed', 'networkMismatchRejected',
+                    'originalBytesPreserved'))):
+        raise RehearsalFailure(failure)
+    indexing = mixed.get('indexing')
+    if (not isinstance(indexing, dict)
+            or any(type(indexing.get(key)) is not int or indexing[key] != value for key, value in
+                   {'jobs': 8, 'completed': 8, 'firstAttempt': 1, 'retryAttempt': 2,
+                    'retryFailures': 1, 'effectsObserved': 8, 'duplicateCallbacksFenced': 8,
+                    'freshRows': 8}.items())
+            or any(indexing.get(key) is not True for key in
+                   ('notBeforeDeadline', 'initialReadPassed', 'freshReadPassed',
+                    'failurePersisted', 'ownedRowsRestored', 'originalRowsUnchanged'))):
+        raise RehearsalFailure(failure)
+    def timestamp(value):
+        match = re.fullmatch(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z', value) if isinstance(value, str) else None
+        if not match:
+            raise RehearsalFailure(failure)
+        try:
+            seconds = int(datetime.strptime(match[1], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc).timestamp())
+        except (ValueError, OverflowError):
+            raise RehearsalFailure(failure) from None
+        return Decimal(seconds) + Decimal('0.' + (match[2] or '0'))
+    if timestamp(indexing.get('claimedRetryAt')) < timestamp(indexing.get('retryAt')):
+        raise RehearsalFailure(failure)
+    validate_api_sql_profile(smoke.get('actualApiSqlProfile'), expected_requests)
 
 
 def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str, fixture: str = 'smoke') -> None:
@@ -184,6 +327,8 @@ def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str, fixture: s
             or any(type(smoke['queue'].get(key)) is not int or smoke['queue'][key] != 8
                    for key in ('enqueued', 'pendingDuplicatesRejected', 'completed'))):
         raise RehearsalFailure(failure)
+    if fixture == 'mixed':
+        validate_mixed_evidence(smoke, sum(expected_phases.values()))
     profiles = evidence.get('profiles')
     if not isinstance(profiles, list) or len(profiles) != 6:
         raise RehearsalFailure(failure)
@@ -215,8 +360,8 @@ def validate_receipts(smoke: dict, evidence: dict, smoke_sha256: str, fixture: s
 
 def execute(out: Path, fixture: str = 'smoke') -> int:
     fixture_limits(fixture)
-    lifetime = TTL_SECONDS if fixture == 'smoke' else 390
-    execution_limit = SMOKE_SECONDS if fixture == 'smoke' else 180
+    lifetime = 420 if fixture == 'mixed' else TTL_SECONDS if fixture == 'smoke' else 390
+    execution_limit = 210 if fixture == 'mixed' else SMOKE_SECONDS if fixture == 'smoke' else 180
     started = time.monotonic()
     deadline = started + lifetime
     run_id = uuid.uuid4().hex

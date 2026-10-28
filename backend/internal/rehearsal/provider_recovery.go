@@ -604,18 +604,26 @@ func continueProviderRecovery(ctx context.Context, capture, runtime *pgxpool.Poo
 	return r, nil
 }
 
+// Applied041 evaluates the two episode clocks independently. Both must follow
+// the completed attempt, but neither is evidence of the other's ordering.
+func recoveryReadyClocksValid(created, finished, updated, resolved time.Time) bool {
+	return !created.IsZero() && !finished.IsZero() && !updated.IsZero() && !resolved.IsZero() &&
+		!finished.Before(created) && !updated.Before(finished) && !resolved.Before(finished)
+}
+
 func checkRecoveryDelta(ctx context.Context, q store.Querier, s recoveryBefore, r *RecoveryContinuation) error {
 	var ok bool
-	if err := q.QueryRow(ctx, `SELECT e.candidate_token,e.attempts,
+	var created, updated, resolved, finished time.Time
+	if err := q.QueryRow(ctx, `SELECT e.candidate_token,e.attempts,e.created_at,e.updated_at,e.resolved_at,a.finished_at,
  e.state='resolved' AND e.resolved_at IS NOT NULL AND e.candidate_owner ~ '^[a-f0-9]{32}$' AND e.candidate_owner<>$2
  AND e.candidate_token=$3+1 AND e.attempts=$4+1 AND e.next_retry_at=$5 AND e.predecessor_token=40 AND e.predecessor_owner=repeat('1',32)
- AND e.resolved_at>=a.finished_at AND e.updated_at>=e.resolved_at AND a.started_at<=a.finished_at AND a.started_at>=greatest($5,$6,$7)
+ AND a.started_at<=a.finished_at AND a.started_at>=greatest($5,$6,$7)
  AND a.owner=e.candidate_owner AND a.outcomes=ARRAY['ready'] AND cardinality(a.outcomes)=1
  AND p.lease_owner='' AND p.lease_token=e.candidate_token AND p.lease_class=0 AND p.last_class=0
  AND p.usable_until>=a.finished_at AND p.usable_until<=clock_timestamp() AND p.expires_at=p.usable_until+interval '2 seconds'
  AND p.cooldown_until=$6 AND p.sessions_admitted=($8::jsonb->>'sessions_admitted')::bigint+1
  AND p.protocol_calls=($8::jsonb->>'protocol_calls')::bigint+2 AND p.protocol_messages=($8::jsonb->>'protocol_messages')::bigint+3
- FROM provider_session_recovery_episodes e JOIN provider_admission_ports p USING(network,provider,port_id) JOIN provider_session_recovery_attempts a ON a.episode_id=e.id AND a.token=e.candidate_token WHERE e.id=$1`, s.EpisodeID, s.CandidateOwner, s.CandidateToken, s.Attempts, s.RetryAt, s.Cooldown, s.Expires, s.PortJSON).Scan(&r.SuccessorToken, &r.SuccessorAttempts, &ok); err != nil || !ok {
+ FROM provider_session_recovery_episodes e JOIN provider_admission_ports p USING(network,provider,port_id) JOIN provider_session_recovery_attempts a ON a.episode_id=e.id AND a.token=e.candidate_token WHERE e.id=$1`, s.EpisodeID, s.CandidateOwner, s.CandidateToken, s.Attempts, s.RetryAt, s.Cooldown, s.Expires, s.PortJSON).Scan(&r.SuccessorToken, &r.SuccessorAttempts, &created, &updated, &resolved, &finished, &ok); err != nil || !ok || !recoveryReadyClocksValid(created, finished, updated, resolved) {
 		return errors.New("restored recovery successor changed predecessor/backoff/history or exceeded one candidate")
 	}
 	if err := q.QueryRow(ctx, `SELECT claim_token=$2+1 AND attempts=$3 AND max_attempts=8 AND locked_until IS NULL AND finished_at IS NULL AND run_at=$4 AND last_error='provider temporarily unavailable; retry scheduled' AND payload=$5::jsonb->'payload' AND idempotency_key=$5::jsonb->>'idempotency_key' FROM indexer_jobs WHERE id=$1`, recoveryJob, s.JobToken, s.JobAttempts, s.RunAt, s.JobJSON).Scan(&ok); err != nil || !ok {

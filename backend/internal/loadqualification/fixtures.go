@@ -19,7 +19,9 @@ const (
 	SmokeFixture     Fixture = "smoke"
 	VolumeFixture    Fixture = "volume"
 	SkewedFixture    Fixture = "skewed"
+	MixedFixture     Fixture = "mixed"
 	LargeRequests            = 320
+	MixedRequests            = 512
 	largeTimeout             = 175 * time.Second
 	largeHTTPTimeout         = 60 * time.Second
 )
@@ -46,6 +48,8 @@ func specification(f Fixture) (fixtureSpec, error) {
 		return fixtureSpec{f, 4096, 64, 64, 64, 237}, nil
 	case SkewedFixture:
 		return fixtureSpec{f, 4096, 64, 64, 3686, 237}, nil
+	case MixedFixture:
+		return fixtureSpec{f, 4096, 64, 64, 64, 397}, nil
 	default:
 		return fixtureSpec{}, errors.New("unknown local fixture")
 	}
@@ -60,6 +64,9 @@ func LimitsForFixture(f Fixture) (Limits, error) {
 		l.TotalSeconds = int(largeTimeout / time.Second)
 		l.HTTPSeconds = int(largeHTTPTimeout / time.Second)
 		l.Requests = LargeRequests
+	}
+	if f == MixedFixture {
+		l.TotalSeconds, l.HTTPSeconds, l.Requests = 205, 90, MixedRequests
 	}
 	return l, nil
 }

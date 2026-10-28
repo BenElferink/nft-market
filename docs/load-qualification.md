@@ -34,6 +34,9 @@ REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
 
 REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
   --fixture skewed --out /private/tmp/aggro-skewed-review
+
+REHEARSAL_GO="$(command -v go)" python3 scripts/rehearse-load.py \
+  --fixture mixed --out /private/tmp/aggro-mixed-review
 ```
 
 The output directory must not exist. The launcher rejects Docker host/context
@@ -47,7 +50,8 @@ The actual immutable image, memory/swap, CPU/PID, tmpfs, isolation and published
 loopback port are verified on Docker readback before workload execution.
 
 The default launcher has a 300-second lifetime and a 90-second Go command bound;
-the two larger fixtures use 390 and 180 seconds respectively. Each has a
+the volume/skewed fixtures use 390 and 180 seconds respectively, and mixed uses
+420 and 210 seconds. Each has a
 separate 55-second cleanup allowance, and Go retains five seconds of its command
 bound for writing failure receipts. SIGINT/SIGTERM run cleanup. SIGKILL/host loss require exact
 receipt reconciliation. Creation is journaled before Docker runs, including the
@@ -74,7 +78,7 @@ contain the exact requested row identities, original venue and wallet owner with
 exact prices; missing expected rows, wrong-but-valid rows and rounded values fail
 the smoke. The sparse-tail phase also verifies explicitly empty selectors.
 
-Only the fixed `smoke`, `volume` and `skewed` fixture names are accepted; there
+Only the fixed `smoke`, `volume`, `skewed` and `mixed` fixture names are accepted; there
 are no caller-selected row counts, queries, durations or concurrency settings.
 
 | Fixture | Synthetic listings | Policies | Wallets | Planned requests | Attempt cap |
@@ -82,6 +86,7 @@ are no caller-selected row counts, queries, durations or concurrency settings.
 | `smoke` (default) | 64 | 4 | 2 | 141 | 160 |
 | `volume` | 4096 | 64 | 64 | 237 | 320 |
 | `skewed` | 4096 | 64 | 64 | 237 | 320 |
+| `mixed` | 4096 | 64 | 64 | 397 | 512 |
 
 The volume fixture spreads rows uniformly across the policies and four venue
 labels. The skewed fixture puts 3686 rows (about 90%) in one policy and Aggro,
@@ -102,6 +107,11 @@ not a fully indexed marketplace or a production traffic model.
 | Deep cursor (larger fixtures) | 32 | Canonical seek pages far into the listing cohort |
 | Sparse tail (larger fixtures) | 32 | Exact tail selectors and explicitly empty results |
 | Policy selectors (larger fixtures) | 32 | Exact policy queries across uniform or hot-policy data |
+| Collections catalog (mixed) | 24 | Populated catalog, individual collections and browse variants |
+| Assets and desks (mixed) | 32 | Exact asset identities and collection-desk results |
+| Sales history (mixed) | 32 | Actual returned cursor traversal over 128 owned sales |
+| Activity history (mixed) | 32 | Actual returned cursor traversal over 256 owned activity rows |
+| Indexing retry freshness (mixed) | 40 | Paced private reads spanning a real persisted queue retry |
 
 The default plans 141 requests. Hard limits are 160 HTTP attempts, concurrency
 two, 3 seconds per request, 30 seconds for all HTTP phases, 85 seconds for Go
@@ -109,11 +119,14 @@ setup/execution, no outgoing request body, a 4 KiB path bound, 8 KiB response
 headers and 256 KiB per response. Redirects, proxies, alternate destinations and
 automatic decompression are disabled. Responses, addresses, headers, SQL URLs
 and subprocess error text are not retained in reports.
-The larger fixtures use the same concurrency, per-request/byte and eight-job
+The volume/skewed fixtures use the same concurrency, per-request/byte and eight-job
 bounds, with at most 320 attempts, 60 seconds for HTTP phases and 175 seconds
 for Go setup/execution. Their extra phases cannot be replaced by the small
 smoke: both receipts bind the selected fixture, exact work counts, actual
 dataset dimensions and selected bounds.
+Mixed retains those concurrency, byte and eight-job bounds with a 512-attempt
+cap, 90 seconds for HTTP phases and 205 seconds for Go setup/execution. Its
+397-request phase inventory must agree with actual handler/profile counters.
 
 Eight synthetic projection jobs run through the real queue enqueue, claim and
 transactional commit functions alongside the requests. Pending duplicate keys
@@ -145,6 +158,50 @@ actual execution timings or SQL wait attribution. `EXPLAIN ANALYZE` is not run,
 and a sequential scan is not automatically a failure. These observations cannot
 select a Cloud SQL tier or prove production index capacity.
 
+## Mixed data and actual API SQL profiling
+
+The mixed fixture adds an owned cohort of 64 collections, 4096 assets, 128 sales
+and 256 activity rows to the listing fixture. It uses the real relational API
+routes and validates exact identities, ordered returned pages, decimal economics
+and cursor continuity. This synthetic cohort does not represent complete chain
+history or production data distribution.
+
+Eight synthetic projection jobs commit owned listing changes and exact event
+IDs while 40 private reads continue at one-second intervals. One job fails once
+through the real queue API, retains its database failure/deadline and waits the
+actual 30-second cooldown before claim attempt two. All eight final reads must
+see the updated rows; duplicate commit callbacks must be fenced. The fixture
+records observed effects, restores only the eight exact owned listing rows and
+removes only its eight exact effect events before comparing the original full
+economic/signed/NULL/claim invariants. It does not backdate the retry deadline or
+claim real chain ingestion/production freshness.
+
+Direct archive-reader checks use eight local immutable cold records (four
+datums and four transaction bodies) and 16 fixed probes. Original bytes, missing
+records, corrupted objects, repaired reads and wrong-network refusal are checked.
+These checks are separate from the HTTP workload: public chain endpoints use
+the provider client, so local archive probes do not establish deployed API
+archive wiring, hosted object storage or provider behavior.
+
+`actualApiSqlProfile` instruments only mixed's real `aggro_api` pool. It records
+fixed route labels, SQL SHA256 fingerprints, execution/error/command-tag counts
+and p50/p95/max/total pgx client lifecycle elapsed time. Durations include network
+and row consumption, exclude pool acquisition, and are not server execution time
+or SQL wait attribution. Internal connection-identity reads have a separate
+`pool-identity` label. SQL-free request counts are distinct from origin-cache
+hits; use cache counters to assess cache behavior.
+
+The profiler records at most 64 route/query keys, 4096 query events and 4096
+request records, and hashes SQL only within a 64KiB input bound. It retains no
+raw SQL, arguments, request paths, addresses, headers or errors. Missing lifecycle
+pairs, unknown routes, overflow, in-flight work or inconsistent counters refuse
+acceptance. These limits bound recorded evidence; workload/request/SQL deadlines
+bound execution. Completeness describes a point-in-time snapshot after the
+fixture has verified response completion and zero in-flight work. Other fixture
+modes remain uninstrumented. Representative EXPLAIN
+estimates in `localSqlEvidence` remain a separate observation, and every native
+profile/controller/cost/PITR/provider qualification gate remains unchanged.
+
 ## Read the evidence map
 
 Private artifacts are `run.json`, `commands.log`, creation/cid receipts, the
@@ -168,7 +225,7 @@ leave all six native profiles and every future target workload disarmed.
 
 To create only the offline plan, build the command and use an existing private
 directory with `load-smoke -mode plan -out DIR`. This performs no SQL/HTTP work.
-The optional `-fixture smoke|volume|skewed` selects only the local fixture plan.
+The optional `-fixture smoke|volume|skewed|mixed` selects only the local fixture plan.
 The plan records 1,000 simultaneous browsing sessions, 200 anonymous requests/s
 for one hour, 500 popular requests/s for five minutes, two transaction workflows/s
 for five minutes, 10k daily users and 1,000 modeled daily submissions. All those

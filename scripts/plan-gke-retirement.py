@@ -215,6 +215,17 @@ def billing_gaps(value, cluster_uid, rows, cutover, now, inventory_at):
     completed = stamp(retirement['completedAt']) if retirement.get('completedAt') else None
     if completed and completed > now:
         gaps.append('retirement timestamp is in the future')
+    stable_retirement = False
+    if completed and hashed(cutover.get('stabilitySHA256')) and all(
+            cutover.get(key) for key in ['completedAt', 'stableSince', 'stableThrough', 'rollbackClosedAt']):
+        actual, since, through, closed = (stamp(cutover[key]) for key in
+                                         ['completedAt', 'stableSince', 'stableThrough', 'rollbackClosedAt'])
+        # Historical billing can use an old ending observation, but the supplied
+        # continuous interval must cover retirement and precede today's clock.
+        stable_retirement = (actual <= since <= closed <= completed <= through <= now and
+                             closed - since >= timedelta(days=7))
+    if not stable_retirement:
+        gaps.append('retirement requires seven stable post-cutover days and closed rollback window')
     removed = retirement.get('removed') or []
     require(isinstance(removed, list), 'Removed identity list required')
     seen = set()

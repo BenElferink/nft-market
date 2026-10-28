@@ -28,6 +28,7 @@
       "codex/nft-312-recovery-console": false,
       "codex/nft-321-local-runtime": false,
       "codex/nft-322-local-volume": false,
+      "codex/nft-197-mixed-workload": false,
       "codex/nft-281-ambient-reels": true,
       "codex/nft-286-source-delivery": true,
       "codex/nft-282-283-console-evidence": true,

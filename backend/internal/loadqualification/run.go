@@ -22,6 +22,7 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/rehearsal"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type fixtureIdentity struct {
@@ -33,6 +34,7 @@ type request struct {
 	credential int
 	wallet     bool
 	expected   []fixtureIdentity
+	mixed      *mixedRequest
 }
 
 var fixtureVenues = []string{"aggro", "jpg-v2", "jpg-v3", "cnftio"}
@@ -156,10 +158,12 @@ type traffic struct {
 	maximum int32
 }
 type result struct {
-	status int
-	bytes  int64
-	ms     float64
-	valid  bool
+	status  int
+	bytes   int64
+	ms      float64
+	valid   bool
+	cursor  *string
+	updated bool
 }
 
 func (t *traffic) take() bool {
@@ -167,7 +171,7 @@ func (t *traffic) take() bool {
 	if limit == 0 {
 		limit = MaxRequests
 	}
-	if limit != MaxRequests && limit != LargeRequests {
+	if limit != MaxRequests && limit != LargeRequests && limit != MixedRequests {
 		return false
 	}
 	for {
@@ -211,6 +215,10 @@ func (t *traffic) one(ctx context.Context, v request) (out result) {
 	if (v.credential != 0 || v.wallet) && response.Header.Get("Cache-Control") != "no-store" {
 		return out
 	}
+	if v.mixed != nil {
+		out.valid, out.cursor, out.updated = validateMixedResponse(body, *v.mixed)
+		return out
+	}
 	var items []json.RawMessage
 	if v.wallet {
 		err = json.Unmarshal(body, &items)
@@ -226,33 +234,36 @@ func (t *traffic) one(ctx context.Context, v request) (out result) {
 	}
 	// Each exact query has independently known ordered rows, venue and wallet.
 	for i, raw := range items {
-		var item struct {
-			ID     string  `json:"id"`
-			Price  string  `json:"priceLovelace"`
-			Venue  string  `json:"venue"`
-			Seller string  `json:"seller"`
-			Chain  string  `json:"chain"`
-			Policy string  `json:"collectionPolicyId"`
-			Name   string  `json:"name"`
-			Image  *string `json:"image"`
-			Asset  struct {
-				Unit     string `json:"unit"`
-				Policy   string `json:"policyId"`
-				Name     string `json:"assetName"`
-				Quantity string `json:"quantity"`
-			} `json:"asset"`
-			Output struct {
-				Hash  string  `json:"txHash"`
-				Index *uint32 `json:"index"`
-			} `json:"utxo"`
-		}
-		want := v.expected[i]
-		if json.Unmarshal(raw, &item) != nil || item.ID != want.ID || item.Price != want.Price || item.Venue != want.Venue || item.Seller != want.Seller || item.Chain != "cardano" || item.Policy != want.Policy || item.Name != want.Name || item.Image == nil || *item.Image != "" || item.Asset.Unit != want.Unit || item.Asset.Policy != want.Policy || item.Asset.Name != want.AssetName || item.Asset.Quantity != want.Quantity || item.Output.Hash != strings.Repeat("7", 64) || item.Output.Index == nil || *item.Output.Index != want.OutputIndex {
+		if !listingMatches(raw, v.expected[i]) {
 			return out
 		}
 	}
 	out.valid = true
 	return out
+}
+
+func listingMatches(raw json.RawMessage, want fixtureIdentity) bool {
+	var item struct {
+		ID     string  `json:"id"`
+		Price  string  `json:"priceLovelace"`
+		Venue  string  `json:"venue"`
+		Seller string  `json:"seller"`
+		Chain  string  `json:"chain"`
+		Policy string  `json:"collectionPolicyId"`
+		Name   string  `json:"name"`
+		Image  *string `json:"image"`
+		Asset  struct {
+			Unit     string `json:"unit"`
+			Policy   string `json:"policyId"`
+			Name     string `json:"assetName"`
+			Quantity string `json:"quantity"`
+		} `json:"asset"`
+		Output struct {
+			Hash  string  `json:"txHash"`
+			Index *uint32 `json:"index"`
+		} `json:"utxo"`
+	}
+	return json.Unmarshal(raw, &item) == nil && item.ID == want.ID && item.Price == want.Price && item.Venue == want.Venue && item.Seller == want.Seller && item.Chain == "cardano" && item.Policy == want.Policy && item.Name == want.Name && item.Image != nil && *item.Image == "" && item.Asset.Unit == want.Unit && item.Asset.Policy == want.Policy && item.Asset.Name == want.AssetName && item.Asset.Quantity == want.Quantity && item.Output.Hash == strings.Repeat("7", 64) && item.Output.Index != nil && *item.Output.Index == want.OutputIndex
 }
 func cacheDelta(a, b api.PublicReadCacheStats) api.PublicReadCacheStats {
 	return api.PublicReadCacheStats{Hits: b.Hits - a.Hits, Misses: b.Misses - a.Misses, Coalesced: b.Coalesced - a.Coalesced, Bypasses: b.Bypasses - a.Bypasses, Rejected: b.Rejected - a.Rejected, Loads: b.Loads - a.Loads, LoadMilliseconds: b.LoadMilliseconds - a.LoadMilliseconds, Entries: b.Entries, Bytes: b.Bytes, InFlight: b.InFlight}
@@ -376,6 +387,10 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	}
 	r.FixtureName = name
 	r.Dataset = datasetPlan(spec)
+	if name == MixedFixture {
+		value := newMixedEvidence()
+		r.Mixed = &value
+	}
 	r.Limits, _ = LimitsForFixture(name)
 	ctx, cancel := context.WithTimeout(parent, time.Duration(r.Limits.TotalSeconds)*time.Second)
 	defer cancel()
@@ -399,6 +414,14 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	wallets, err := seedFixtureRows(ctx, owner, spec)
 	if err != nil {
 		return fail("browse_fixture_failed")
+	}
+	var mixed *mixedFixture
+	if name == MixedFixture {
+		mixed, err = seedMixedFixture(ctx, owner, spec, wallets)
+		if err != nil {
+			return fail("mixed_fixture_failed")
+		}
+		r.Mixed = &mixed.evidence
 	}
 	workload, err := fixturePhases(spec, wallets)
 	if err != nil {
@@ -431,11 +454,23 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	if err != nil {
 		return fail("fixture_digest_failed")
 	}
-	apiPool, err := localPool(ctx, raw, "aggro_api", 2)
+	var profiler *QueryProfiler
+	var apiPool *pgxpool.Pool
+	if mixed != nil {
+		profiler = NewQueryProfiler()
+		apiPool, err = localPoolWithTracer(ctx, raw, "aggro_api", 2, profiler)
+	} else {
+		apiPool, err = localPool(ctx, raw, "aggro_api", 2)
+	}
 	if err != nil {
 		return fail("api_pool_failed")
 	}
-	defer apiPool.Close()
+	defer func() {
+		apiPool.Close()
+		if profiler != nil {
+			r.ActualAPISQLProfile = profiler.Snapshot()
+		}
+	}()
 	jobPool, err := localPool(ctx, raw, "aggro_indexer", 1)
 	if err != nil {
 		return fail("queue_pool_failed")
@@ -445,12 +480,16 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	r.Queue.Scope = "eight local synthetic projection jobs; no chain ingestion, ledger acknowledgement or target queue-freshness claim"
 	for i := 0; i < QueueJobs; i++ {
 		key := fmt.Sprintf("local-load-%d", i)
-		ok, e := queue.Enqueue(ctx, jobPool, "local-load-qualification", store.Document{"localFixture": true}, key, 0)
+		payload := store.Document{"localFixture": true}
+		if mixed != nil {
+			payload["mixedIndex"] = i
+		}
+		ok, e := queue.Enqueue(ctx, jobPool, "local-load-qualification", payload, key, 0)
 		if e != nil || !ok {
 			return fail("queue_fixture_failed")
 		}
 		r.Queue.Enqueued++
-		ok, e = queue.Enqueue(ctx, jobPool, "local-load-qualification", store.Document{"localFixture": true}, key, 0)
+		ok, e = queue.Enqueue(ctx, jobPool, "local-load-qualification", payload, key, 0)
 		if e != nil || ok {
 			return fail("queue_deduplication_failed")
 		}
@@ -465,7 +504,11 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 	if err != nil {
 		return fail("local_listener_failed")
 	}
-	server := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 4 * time.Second, IdleTimeout: 3 * time.Second, MaxHeaderBytes: 8192}
+	var handler http.Handler = s.Handler()
+	if profiler != nil {
+		handler = profiler.Handler(handler)
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 4 * time.Second, IdleTimeout: 3 * time.Second, MaxHeaderBytes: 8192}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
 	defer func() { server.Close(); <-serverDone }()
@@ -481,7 +524,22 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 		err error
 	}
 	done := make(chan work, 1)
-	go func() { n, e := queueWork(workerCtx, q); done <- work{n, e} }()
+	startMixed := make(chan struct{})
+	go func() {
+		if mixed != nil {
+			select {
+			case <-startMixed:
+			case <-workerCtx.Done():
+				done <- work{0, workerCtx.Err()}
+				return
+			}
+			n, e := mixed.queueWork(workerCtx, q)
+			done <- work{n, e}
+			return
+		}
+		n, e := queueWork(workerCtx, q)
+		done <- work{n, e}
+	}()
 	stat := apiPool.Stat()
 	valid := true
 	for _, p := range workload {
@@ -494,6 +552,32 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 		if (p.name == "private-cache-bypass" || p.name == "wallet-specific") && v.Cache.Bypasses != uint64(v.Attempted) {
 			valid = false
 			break
+		}
+	}
+	if valid && mixed != nil {
+		if err = mixed.archive.probe(ctx, &mixed.evidence.Archive); err != nil {
+			valid = false
+		}
+		for _, p := range mixed.collectionPhases() {
+			if !valid {
+				break
+			}
+			v := t.phase(httpCtx, s, p.name, p.requests)
+			r.Phases = append(r.Phases, v)
+			valid = v.Errors == 0 && v.Attempted == v.Planned
+		}
+		for _, kind := range []string{"sales", "activity"} {
+			if !valid {
+				break
+			}
+			v := mixed.historyPhase(httpCtx, t, s, kind)
+			r.Phases = append(r.Phases, v)
+			valid = v.Errors == 0 && v.Attempted == v.Planned
+		}
+		if valid {
+			v := mixed.freshnessPhase(httpCtx, t, s, startMixed)
+			r.Phases = append(r.Phases, v)
+			valid = v.Errors == 0 && v.Attempted == v.Planned && mixed.evidence.Indexing.FreshReadPassed
 		}
 	}
 	if !valid {
@@ -511,8 +595,21 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 		return fail("queue_metrics_failed")
 	}
 	var completed int
-	if err = owner.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE queue='local-load-qualification' AND finished_at IS NOT NULL AND attempts=1 AND locked_until IS NULL`).Scan(&completed); err != nil || completed != QueueJobs {
+	attemptOne := QueueJobs
+	if mixed != nil {
+		attemptOne = QueueJobs - 1
+	}
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM indexer_jobs WHERE queue='local-load-qualification' AND finished_at IS NOT NULL AND attempts=1 AND locked_until IS NULL`).Scan(&completed); err != nil || completed != attemptOne {
 		return fail("queue_completion_invariant_failed")
+	}
+	if mixed != nil {
+		if !valid || mixed.restoreOwned(ctx) != nil {
+			return fail("mixed_workload_or_restore_failed")
+		}
+		trace := profiler.Snapshot()
+		if !trace.Complete || trace.HandlerRequests != 397 || trace.CompletedRequests != 397 || trace.InFlightQueries != 0 || trace.InFlightRequests != 0 || s.PublicReadCacheStats().InFlight != 0 {
+			return fail("mixed_api_sql_trace_incomplete")
+		}
 	}
 	after, err := rehearsal.Capture(ctx, owner)
 	if err != nil {
@@ -523,6 +620,12 @@ func RunFixture(parent context.Context, raw string, name Fixture) (r Report) {
 		return fail("original_claim_digest_failed")
 	}
 	r.EconomicInvariantsUnchanged = economicEqual(before, after)
+	if mixed != nil {
+		mixed.evidence.Indexing.OriginalRowsUnchanged = mixedSnapshotEqual(before, after)
+		if !mixed.evidence.Indexing.OriginalRowsUnchanged {
+			return fail("mixed_full_state_changed")
+		}
+	}
 	if !r.EconomicInvariantsUnchanged {
 		return fail("economic_state_changed")
 	}

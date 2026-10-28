@@ -26,9 +26,9 @@ func run(ctx context.Context, args []string, database string, stdout, stderr io.
 	flags.SetOutput(io.Discard)
 	mode := flags.String("mode", "plan", "plan (offline) or bounded local execution")
 	out := flags.String("out", "", "existing private output directory")
-	fixtureName := flags.String("fixture", "smoke", "fixed fixture: smoke, volume or skewed")
+	fixtureName := flags.String("fixture", "smoke", "fixed fixture: smoke, volume, skewed or mixed")
 	invalid := func() int {
-		fmt.Fprintln(stderr, "load-smoke requires -mode plan|smoke -fixture smoke|volume|skewed -out PRIVATE_DIR")
+		fmt.Fprintln(stderr, "load-smoke requires -mode plan|smoke -fixture smoke|volume|skewed|mixed -out PRIVATE_DIR")
 		return 2
 	}
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *out == "" || (*mode != "plan" && *mode != "smoke") {

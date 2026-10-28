@@ -16,6 +16,13 @@ import (
 )
 
 func localPool(ctx context.Context, raw, role string, max int32) (*pgxpool.Pool, error) {
+	return localPoolWithTracer(ctx, raw, role, max, nil)
+}
+
+func localPoolWithTracer(ctx context.Context, raw, role string, max int32, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+	if tracer != nil && role != "aggro_api" {
+		return nil, errors.New("only the local API role may be traced")
+	}
 	u, err := rehearsal.LocalURL(raw)
 	if err != nil {
 		return nil, errors.New("unsafe local SQL fixture URL")
@@ -28,6 +35,7 @@ func localPool(ctx context.Context, raw, role string, max int32) (*pgxpool.Pool,
 	}
 	c.MaxConns = max
 	c.MinConns = 0
+	c.ConnConfig.Tracer = tracer
 	c.ConnConfig.RuntimeParams = map[string]string{"application_name": "nft197-local-smoke", "statement_timeout": "5000", "search_path": "public,pg_catalog"}
 	c.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		host, _, e := net.SplitHostPort(conn.PgConn().Conn().RemoteAddr().String())
@@ -35,7 +43,7 @@ func localPool(ctx context.Context, raw, role string, max int32) (*pgxpool.Pool,
 			return errors.New("nonloopback SQL peer")
 		}
 		var db, user string
-		if e = conn.QueryRow(ctx, `SELECT current_database(),current_user`).Scan(&db, &user); e != nil || db != rehearsal.Database || user != role {
+		if e = conn.QueryRow(poolIdentityContext(ctx), `SELECT current_database(),current_user`).Scan(&db, &user); e != nil || db != rehearsal.Database || user != role {
 			return errors.New("local SQL identity differs")
 		}
 		return nil
