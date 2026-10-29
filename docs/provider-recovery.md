@@ -126,3 +126,121 @@ it or mutate the episode tables directly. See
 This runbook authorizes no live probes, support outreach, paid capacity, key
 changes, deployment, restart, source shutdown, signing or cutover. Native provider
 qualification and the separate platform/migration gates remain open.
+
+## Offline qualification preparation
+
+[`plan-provider-qualification.py`](../scripts/plan-provider-qualification.py)
+prepares a review packet and assesses supplied receipts for the selected mainnet
+Ogmios one-session baseline. It has no network, credential or execution mode and
+does not resolve references or read other evidence files. Preparing this packet
+does not depend on Google billing. The actual provider trial still requires
+separate exact-target authority, current account/consumer evidence and independent
+native review. Existing `chain-check`, Google metadata collection and loopback
+fixtures do not supply that trial's physical/admission/accounting evidence.
+
+```sh
+python3 -B scripts/plan-provider-qualification.py \
+  --input /absolute/private/provider-input.json \
+  --input-sha256 EXACT_RAW_INPUT_SHA256 \
+  --out /absolute/private/provider-review.json
+```
+
+The input is at most 256 KiB, strict UTF-8 JSON: duplicate keys, floats, nonfinite
+numbers and unknown fields are refused. Integers exclude booleans. UTC timestamps
+use `YYYY-MM-DDTHH:MM:SS[.1-to-9-digits]Z` and exact integer nanoseconds. The CLI uses
+the current UTC clock; there is no clock override. Paths must be absolute, without
+`..` or any symlink component. Inputs must be regular files. Output is exclusive,
+mode0600, at most512 KiB, and file/directory synchronized. Existing output is never
+overwritten; a failed write may leave a partial file requiring operator review.
+Diagnostics omit supplied paths, values and raw errors. Use a private parent
+directory. No endpoint, URL, credential, environment, command or arbitrary prose
+field is accepted.
+
+The top-level object has exactly `schemaVersion: 1`,
+`kind: ProviderQualificationPreparation`, `plan` and `receipts`. Every nullable
+field must still be present; `null` means unknown, not zero or absent evidence.
+The focused test's `fixture()` is a complete **synthetic** example, not a native
+receipt or selected execution plan.
+
+| Plan section | Exact fields and meaning |
+| --- | --- |
+| Review period | `preparedAt`, `reviewExpiresAt`; preparation cannot be future-dated, expired, or valid for more than24h. This is evidence-review lifetime, not execution approval. |
+| `target` | `provider: ogmios`, `network: cardano-mainnet`, `networkMagic: 764824073`, `accountRef`, `portRef`, nullable `admissionScopeRef`. |
+| `release` | Nullable immutable `sourceCommit` (40 lowercase hex), `runtimeInputSHA256`, `migration041SHA256` (64 lowercase hex). These are supplied bindings, not publication/deployment proof. |
+| `inventory` | Nullable `complete`, `observedAt`, `evidenceSHA256`; `consumers` has at most16 entries. Each has `ref`, `role` (`source`, `qualification`, `target`, `other`), `state` (`active`, `stopped`, `planned`, `unknown`), matching `accountRef`/`portRef`, nullable `admissionScopeRef`, `observedAt`, `evidenceSHA256`. Account for the source and exactly one proposed qualification consumer. A stopped consumer does not imply upstream retirement. Unknown consumers/scopes, incomplete inventory or independent SQL stores block preparation; the same account requires one shared admission scope. |
+| `contract` | Nullable `evidenceSHA256`, `observedAt`, `validThrough`, `freeEligible`, `maximumAccountSessions` (only1), `admissionEnforced`, `revocationAvailable`, `accountingRetirementBoundSeconds` (0–86400). Keep provider contract references separate from observations. Unknown or false entitlement/enforcement remains a blocker. A reference/hash does not authenticate terms or entitlement. |
+| `bounds` | Nullable `maximumAttempts` (1–16 across all phases/retries), `maximumConcurrentDials` (only1), `maximumTrialSeconds` (1–900 including cleanup), `cleanupSeconds` (1–120), `sessionHoldMilliseconds` (100–8000), `reconnectGraceMilliseconds` (2000–5000), `throttleCooldownSeconds` (30–300). These are proposed preparation ceilings, not authorization or measured recovery SLOs. One dial at a time does not prove one remote physical session. |
+| `phases` | Exactly ordered `identity`, `crash-recovery`, `frozen-holder`, `partitioned-holder`, `accounting-retirement`, each with nullable `maximumAttempts`, `maximumSeconds`. Attempt minima are1/2/3/3/3. Phase times exclude cleanup; their sum plus cleanup must fit the trial. Known partial bounds already count against the aggregate caps; unknowns never count as zero. Crash/frozen/partition phases must allow natural hold+grace; frozen/partition/accounting also reserve the proposed cooldown. These are minimum proposal windows, not a promise that an actual provider recovers within them. |
+| `cleanup` | Nullable `ownerRef`; fixed `scope: owned-local-processes-and-sockets-only`. No source/provider account mutation or deletion is implied. |
+| `authorization` | Nullable `approvalRef`, `evidenceSHA256`, `approvedAt`, `expiresAt`. Missing, expired or future-reported approval is a blocker. Even a complete supplied approval is unverified and cannot authorize itself. |
+
+Opaque references have fixed prefixes (`account`, `port`, `scope`, `consumer`,
+`operator`, `approval`, `receipt`, `holder`, `clock`) followed by `-` and32 lowercase
+hex digits. Use nonsensitive identifiers/digests; never put a key into a reference
+or digest field. Different host paths or independent SQL databases cannot be
+declared coordinated merely by sharing a provider/account name.
+
+### Imported observations
+
+`receipts` has nullable `complete` and an `observations` array of at most64 rows.
+Each row has exactly `ref`, `planSHA256`, `accountRef`, `portRef`,
+`admissionScopeRef`, `runtimeInputSHA256`, `migration041SHA256`, `phase`, `attempt`,
+`kind`, `holderRef`, `clockRef`, `startedAt`, `finishedAt`, `observedAt`,
+`evidenceSHA256`, `claimedOrigin` (`imported` or `native`), and `data`.
+`planSHA256` is SHA256 of the plan serialized with Python `json.dumps` options
+`sort_keys=True, separators=(',', ':'), allow_nan=False`, UTF-8, without newline.
+Identity/release/plan mismatches are refused. A receipt never changes its original
+clock/time when this review is generated.
+
+| Kind | Exact `data` fields; nullable facts remain unknown |
+| --- | --- |
+| `connection-attempt` | `result`: `accepted`, `capacity-rejected`, `rate-limited`, `auth-denied`, or `unavailable`. Every actual dial, including automatic retries, needs its own unique phase/attempt row. Other observations reference that attempt without recounting it. |
+| `logical-expiry` | Nullable boolean `expired`; this is a supplied logical observation. |
+| `local-eof` | Nullable boolean `eofObserved`; local EOF supplies no remote closure/accounting proof. |
+| `replacement-ready` | Nullable `sameSocketProof`, `networkMagic` (only764824073), `currentSQLFence`; HTTP101 or a cached/different socket cannot substitute. |
+| `provider-admission` | Nullable `enforcedAccountLimit` (only1), `capacityRejectionReported`; a claimed capacity rejection must reference a `capacity-rejected` attempt. Generic429 alone cannot supply it. |
+| `provider-revocation` | Nullable boolean `acknowledged`; keep the exact holder reference. |
+| `accounting-retirement` | Nullable boolean `retired`; SQL expiry, local close or successful replacement does not substitute. |
+| `cleanup` | Nullable booleans `processStopped`, `localSocketClosed` for the exact owned holder. This is local cleanup reporting, never provider retirement or physical erasure. |
+
+The assessor checks original same-clock brackets (`startedAt` ≤ `finishedAt` ≤
+`observedAt`), proposed attempt/time/cleanup caps, serial phases/dials and the
+shared cooldown. A linked observation is a post-dial bracket: when its clock is
+comparable, it must start at or after its own connection attempt finishes. Local
+cleanup must start after all observations/activities for that exact owned holder,
+including readiness, not merely after its dial. These checks still reject known
+same-clock inversions when another linked observation uses an independent clock.
+Unknown linked/cleanup ordering is an explicit gap and does not report complete
+owned cleanup. A `holderRef` identifies the exact owned holder/session incarnation.
+
+Cooldown applies to the complete phase/attempt-ordered connection stream, for
+both capacity rejection and rate limiting; starting a new phase cannot reset it.
+Every later comparable-clock dial must respect the original rejection's deadline,
+even if an intervening dial uses an independent clock. The assessor compares
+ordering only within one supplied `clockRef`; it never aligns independent clocks.
+Different clocks yield an unknown aggregate duration and explicit gaps; their
+intervals are never spliced into a synthetic global timer. The largest known
+same-clock span remains a lower bound. These are observation brackets, not an
+invitation to substitute provider/SQL timestamps for the observer's clock. Keep
+independent upstream clocks in their original evidence, referenced by hash.
+Missing attempts, stale/future observations, partial cleanup or unavailable
+facts remain acceptance gaps. Cleanup is checked for every observed owned holder;
+one successful cleanup cannot cover another holder or phase. A frozen-holder
+receipt cannot cover the separate partitioned-holder phase.
+
+The output includes the original plan/observations, raw input hash, canonical plan
+hash, `preparationGaps`, `preExecutionBlockers`, typed receipt counts and
+`acceptanceGaps`. `readyForReview` means only that the supplied preparation fields
+are complete/current; measured trial results are not required to prepare a
+proposal. Every packet retains external approval/native verification blockers.
+`source` is always `imported`; authenticity, verified approval, execution,
+physical/accounting proof, native/profile qualification, source mutation and
+cutover flags stay false—even if all receipts claim native origin and contain
+hashes. No field closes NFT203, changes recovery policy or extends the retained
+SQL stage/USD35/RETAIN/consumed-clone authority.
+
+Focused offline verification:
+
+```sh
+python3 -B -m unittest discover -s scripts -p test_plan_provider_qualification.py -v
+```

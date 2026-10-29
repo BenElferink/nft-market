@@ -113,6 +113,44 @@ class NormalizerTests(unittest.TestCase):
         self.assertIsNone(result['backupSnapshot']['observedAt'])
         self.assertIsNone(result['recovery']['reportedWindowNanoseconds'])
 
+    def test_missing_latest_recovery_can_return_and_disappear_without_carry_forward(self):
+        capture = fixture()
+        settings_at = '2026-10-29T05:59:00.000000001Z'
+        assessed_at = '2026-10-29T18:03:00.000000009Z'
+        earliest = '2026-10-27T00:00:00.000000001Z'
+        latest = '2026-10-29T12:00:00.000000003Z'
+        for value in [capture['sql']['instance'], *capture['sql']['backupPages'], *capture['sql']['backupDetails']]:
+            value['observedAt'] = settings_at
+        observations = (
+            ('2026-10-29T06:01:00.000000005Z', None, None, None),
+            ('2026-10-29T12:01:00.000000007Z', latest, '216000000000002', '60000000004'),
+            ('2026-10-29T18:01:00.000000008Z', None, None, None),
+        )
+        results = []
+        for observed_at, returned_latest, span, lag in observations:
+            with self.subTest(observed_at=observed_at):
+                capture['sql']['recovery'] = read({'earliestRecoveryTime': earliest,
+                    'latestRecoveryTime': returned_latest}, at=observed_at)
+                original = copy.deepcopy(capture)
+                result = normalize(capture, now=assessed_at)
+                results.append(result)
+                self.assertEqual(capture, original)
+                self.assertEqual(result['sql']['observedAt'], settings_at)
+                self.assertEqual(result['recovery'], {
+                    'observedAt': observed_at, 'earliestRecoveryTime': earliest,
+                    'latestRecoveryTime': returned_latest, 'reportedWindowNanoseconds': span,
+                    'latestLagNanoseconds': lag, 'sevenDayWindowReported': False,
+                    'productionRecoveryProven': False})
+                self.assertEqual('sql.recovery.latest.missing' in result['gaps'], returned_latest is None)
+                self.assertIn('sql.recovery.seven-day-window-unestablished', result['gaps'])
+                self.assertEqual(result['sql']['policy'], {'pitrDays': 7, 'retainedBackups': 8})
+                for field in ('importedAuthenticityVerified', 'nativeAttestation', 'profileQualified',
+                              'coverageQualified', 'cutoverAuthorized', 'mutations'):
+                    self.assertIs(result[field], False)
+        self.assertIsNone(results[0]['recovery']['latestRecoveryTime'])
+        self.assertEqual(results[1]['recovery']['latestRecoveryTime'], latest)
+        self.assertIsNone(results[2]['recovery']['latestRecoveryTime'])
+
     def test_unknown_policy_health_and_flags_do_not_inherit_defaults(self):
         capture = fixture()
         capture['sql']['instance']['body']['settings'] = {}

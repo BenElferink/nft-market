@@ -163,6 +163,66 @@ func TestRuntimeNativeProjectionKeepsUnknownAndOmitsCredentials(t *testing.T) {
 	}
 }
 
+func TestRuntimeNativeRecoveryMissingLatestTransitionsPreserveClocks(t *testing.T) {
+	const earliest = "2026-10-24T16:28:58.446000001Z"
+	latest := "2026-10-27T05:50:04.498851698Z"
+	c := cloudDiagnosticsSettings{Project: "fixture-project", Region: "us-central1", Instance: "primary"}
+	s := &Server{Settings: Settings{RuntimePlatform: "cloud-run"}}
+	var observations []RuntimeSource
+	for _, tc := range []struct {
+		name, status string
+		latest       *string
+	}{{"missing latest", "partial", nil}, {"returned latest", "ok", &latest}, {"missing again", "partial", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var recoveryReads atomic.Int32
+			client := &http.Client{Transport: runtimeTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method != http.MethodGet {
+					t.Error("native mutation", r.Method)
+				}
+				if strings.HasSuffix(r.URL.Path, "/getLatestRecoveryTime") {
+					recoveryReads.Add(1)
+					return runtimeResponse(map[string]any{"earliestRecoveryTime": earliest, "latestRecoveryTime": tc.latest}), nil
+				}
+				return runtimeResponse(map[string]any{}), nil
+			})}
+			before := time.Now().UTC()
+			sources := collectCloudDiagnostics(context.Background(), client, c)
+			after := time.Now().UTC()
+			source := sources["cloudRecovery"]
+			if recoveryReads.Load() != 1 || source.Status != tc.status || source.SampledAt == nil ||
+				source.SampledAt.Before(before) || source.SampledAt.After(after) || source.CheckedAt.Before(before) || source.CheckedAt.After(after) {
+				t.Fatalf("missing recovery observation or rebased source clock: %+v, reads=%d", source, recoveryReads.Load())
+			}
+			wantData, err := json.Marshal(map[string]any{"earliestRecoveryAt": earliest, "latestRecoveryAt": tc.latest, "restoreVerified": nil})
+			if err != nil || string(source.Data) != string(wantData) {
+				t.Fatalf("native endpoints lost nanoseconds, null or unknown restore: %s, %v", source.Data, err)
+			}
+			observations = append(observations, source)
+			s.runtimeCache.mu.Lock()
+			s.runtimeCache.sources = sources
+			s.runtimeCache.mu.Unlock()
+			w := httptest.NewRecorder()
+			s.runtime(w, httptest.NewRequest(http.MethodGet, "/api/v1/runtime", nil))
+			var response RuntimeDiagnostics
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil || !response.ReadOnly {
+				t.Fatalf("cached runtime observation unreadable: %d %s", w.Code, w.Body.String())
+			}
+			cached := response.Sources["cloudRecovery"]
+			if cached.SampledAt == nil || !cached.SampledAt.Equal(*source.SampledAt) || !cached.CheckedAt.Equal(source.CheckedAt) ||
+				cached.Status != tc.status || string(cached.Data) != string(wantData) {
+				t.Fatalf("cache rebased or carried forward recovery evidence: %+v", cached)
+			}
+		})
+	}
+	if len(observations) != 3 {
+		t.Fatal("not all recovery observations were captured")
+	}
+	if !strings.Contains(string(observations[0].Data), `"latestRecoveryAt":null`) ||
+		!strings.Contains(string(observations[1].Data), latest) || !strings.Contains(string(observations[2].Data), `"latestRecoveryAt":null`) {
+		t.Fatal("a subsequent collection changed an earlier observation")
+	}
+}
+
 func TestRuntimeNativeGenerationAndMetricFreshness(t *testing.T) {
 	for _, tc := range []struct {
 		name, generation, observed, state string
