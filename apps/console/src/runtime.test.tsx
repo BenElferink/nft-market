@@ -111,6 +111,54 @@ describe("reported native recovery duration", () => {
     const panel = recovery("2030-01-01T11:59:00Z", "2030-01-08T11:59:00Z", "partial");
     expect(panel).toHaveTextContent("reported duration remains unknown");
   });
+  it.each(["database", "sources"] as const)("updates a mounted %s recovery panel through missing, returned and missing latest timestamps", (view) => {
+    const now = "2030-01-08T12:02:00Z";
+    const earliest = "2030-01-01T12:00:00.000000001Z";
+    const latest = "2030-01-08T12:00:00Z";
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    function observation(status: Runtime["sources"][string]["status"], returnedLatest: string | null, sampledAt: string): Runtime {
+      const data = fixture();
+      data.sources.cloudRecovery = { source: "native-recovery-fixture", status, sampledAt, checkedAt: now, reason: "", data: { earliestRecoveryAt: earliest, latestRecoveryAt: returnedLatest, restoreVerified: null } };
+      return data;
+    }
+    const initial = observation("partial", null, "2030-01-08T12:00:00.000000005Z");
+    const returned = observation("ok", latest, "2030-01-08T12:01:00.000000007Z");
+    const missingAgain = observation("partial", null, "2030-01-08T12:01:30.000000009Z");
+    const content = (data: Runtime) => <MemoryRouter><RuntimeEvidence data={data} view={view} collect={vi.fn()} /></MemoryRouter>;
+    const mounted = render(content(initial));
+    const panel = screen.getByRole("region", { name: "Recovery window" });
+    const value = (label: string) => within(panel).getByText(label, { selector: "dt" }).nextElementSibling;
+    expect(value("Latest Recovery At")).toHaveTextContent("Unknown");
+    expect(value("Reported Duration")).toHaveTextContent("Unknown");
+    expect(value("Duration Comparison")).toHaveTextContent("Unknown");
+    expect(panel).toHaveTextContent("reported duration remains unknown");
+    expect(within(panel).getByText("Observed 2m ago")).toBeInTheDocument();
+    expect(value("Earliest Recovery At")?.querySelector("time")).toHaveAttribute("dateTime", "2030-01-01T12:00:00.000Z");
+
+    mounted.rerender(content(returned));
+    expect(screen.getByRole("region", { name: "Recovery window" })).toBe(panel);
+    expect(value("Latest Recovery At")?.querySelector("time")).toHaveAttribute("dateTime", "2030-01-08T12:00:00.000Z");
+    expect(value("Reported Duration")).toHaveTextContent("6d 23h 59m 59s");
+    expect(value("Duration Comparison")).toHaveTextContent("Below 7 days of reported duration");
+    expect(within(panel).getByText("Observed 1m ago")).toBeInTheDocument();
+    expect(panel).not.toHaveTextContent("At least 7 days of reported duration");
+    expect(panel).toHaveTextContent("does not prove continuous recoverability");
+    expect(value("Restore Verified")).toHaveTextContent("Unknown");
+
+    mounted.rerender(content(missingAgain));
+    expect(screen.getByRole("region", { name: "Recovery window" })).toBe(panel);
+    expect(value("Latest Recovery At")).toHaveTextContent("Unknown");
+    expect(value("Reported Duration")).toHaveTextContent("Unknown");
+    expect(value("Duration Comparison")).toHaveTextContent("Unknown");
+    expect(value("Restore Verified")).toHaveTextContent("Unknown");
+    expect(panel).toHaveTextContent("reported duration remains unknown");
+    expect(panel).not.toHaveTextContent("Below 7 days of reported duration");
+    expect(within(panel).getByText("Observed 30s ago")).toBeInTheDocument();
+    expect(within(panel).queryByText("Yes", { exact: true })).not.toBeInTheDocument();
+    expect(initial.sources.cloudRecovery.sampledAt).toBe("2030-01-08T12:00:00.000000005Z");
+    expect(returned.sources.cloudRecovery.data?.earliestRecoveryAt).toBe(earliest);
+    expect(missingAgain.sources.cloudRecovery.data?.latestRecoveryAt).toBeNull();
+  });
 });
 
 
