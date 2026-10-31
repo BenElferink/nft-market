@@ -63,10 +63,15 @@ func BootstrapFromFiles(ctx context.Context, conn *pgx.Conn) error {
 }
 
 func readPasswordFile(path string) (string, error) {
+	return readPasswordFileFromMount(path, "/etc/secrets", os.Getenv("RUNTIME_PLATFORM"))
+}
+
+// mount is an internal fixture seam, never runtime configuration.
+func readPasswordFileFromMount(path, mount, platform string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("password file must be absolute")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openPasswordFile(path, mount, platform)
 	if err != nil {
 		return "", errors.New("password file unavailable")
 	}
@@ -84,6 +89,28 @@ func readPasswordFile(path string) (string, error) {
 		return "", errors.New("invalid generated password")
 	}
 	return password, nil
+}
+
+// The fixed Render mount projects secrets through relative symlinks. Root.OpenFile
+// follows those links without allowing traversal outside the opened mount, even
+// when a link changes concurrently. Other paths retain final-symlink rejection.
+// mount is an internal test seam; production always supplies /etc/secrets.
+func openPasswordFile(path, mount, platform string) (*os.File, error) {
+	if platform == "render" && filepath.Dir(path) == mount {
+		for _, role := range []string{"api", "broker", "authorizer", "console", "backup"} {
+			name := "baseline-" + role + ".password"
+			if path != mount+"/"+name {
+				continue
+			}
+			root, err := os.OpenRoot(mount)
+			if err != nil {
+				return nil, err
+			}
+			defer root.Close()
+			return root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		}
+	}
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
 
 func verifyOwner(ctx context.Context, q Querier) error {

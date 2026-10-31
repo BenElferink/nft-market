@@ -15,6 +15,9 @@ class BlueprintTest(unittest.TestCase):
         self.assertEqual(result['previews']['generation'], 'off')
         services = result['services']
         self.assertEqual(len(services), 5)
+        self.assertEqual([s['dockerCommand'] for s in services], [
+            '/app/entrypoint ' + role for role in
+            ('api', 'broker', 'fee-authorizer', 'admin', 'backup')])
         for service in services:
             self.assertEqual(service['image']['url'], image)
             self.assertEqual(service['region'], 'ohio')
@@ -23,7 +26,7 @@ class BlueprintTest(unittest.TestCase):
             self.assertEqual(env['DATABASE_CONNECTION_MODE']['value'], 'render-private-tls')
             self.assertIs(env['DATABASE_URL']['sync'], False)
             self.assertNotIn('fromDatabase', env['DATABASE_URL'])
-            if service['dockerCommand'] != 'broker':
+            if service['dockerCommand'] != '/app/entrypoint broker':
                 self.assertNotIn('BROKER_MODE', env)
                 self.assertNotIn('OGMIOS_API_KEY', env)
                 self.assertNotIn('UTXORPC_API_KEY', env)

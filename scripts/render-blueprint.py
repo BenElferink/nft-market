@@ -31,7 +31,7 @@ def blueprint(image, credential, database_host):
                fixed('MARKET_IS_LIVE', 'false')]
         result = {'name': name, 'type': kind, 'runtime': 'image', 'region': 'ohio', 'plan': plan,
                   'image': {'url': image, 'creds': {'fromRegistryCreds': {'name': credential}}},
-                  'dockerCommand': role, 'envVars': env}
+                  'dockerCommand': '/app/entrypoint ' + role, 'envVars': env}
         if kind != 'cron':
             result.update(numInstances=1, maxShutdownDelaySeconds=45)
             env.extend([fixed('PORT', 10000), fixed('GOMEMLIMIT', '1536MiB' if role == 'broker' else '384MiB')])

@@ -35,7 +35,14 @@ key and opaque object version identity.
    `baseline.BootstrapFromFiles(ctx, conn)`: actual database ownership is required;
    it validates all five `BASELINE_{API,BROKER,AUTHORIZER,CONSOLE,BACKUP}_PASSWORD_FILE`
    variables, then provisions groups, applies the schema and provisions logins.
-   Files must be absolute, regular, not symlinks, and not group/other writable.
+   Files must be absolute, regular, and not group/other writable. Generic paths
+   reject final symlinks. Only with `RUNTIME_PLATFORM=render`, the five exact
+   `/etc/secrets/baseline-{api,broker,authorizer,console,backup}.password` paths
+   permit Render's relative projected-secret symlinks. Resolution is confined
+   to an opened `/etc/secrets` root; absolute links and links escaping the mount
+   are refused. The resolved file still receives the same size, permissions and
+   password-format checks. The immutable image reads root-owned group-1000
+   projected files as UID 65532, GID 1000.
    Extra role variables are refused. Passwords never belong in CLI arguments,
    logs or repository files. Partial bootstrap is safely retryable and does not
    activate any service.

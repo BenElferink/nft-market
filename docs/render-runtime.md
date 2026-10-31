@@ -101,8 +101,12 @@ retirement or undo previously committed projections.
    Validate it against [Render's schema](https://render.com/schema/render.yaml.json)
    or its Blueprint validator. JSON output is valid YAML. It defines two public
    web services, two private services and one daily cron; previews are off.
+   Set the Render Docker Command to `/app/entrypoint ROLE`, including for cron
+   jobs. The explicit executable works when Render overrides the image entrypoint;
+   a bare role name is not an executable.
 5. Bootstrap once from a dedicated temporary operator workload inside the
-   private network. Run image command `baseline` with the actual DB owner URL,
+   private network. Set the Render Docker Command to `/app/entrypoint baseline`
+   with the actual DB owner URL,
    exact TLS settings and the five `BASELINE_*_PASSWORD_FILE` secret files.
    It accepts no arguments, refuses populated/legacy databases and prints no
    credentials. Remove owner access and bootstrap password files from that
