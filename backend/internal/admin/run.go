@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
-	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/serverruntime"
 	"github.com/benelferink/nft-market/backend/internal/store"
 )
@@ -34,6 +33,12 @@ func Run(ctx context.Context, command string) error {
 	if e := c.ConfigureRuntime(command); e != nil {
 		return e
 	}
+	if command != "admin" {
+		return errors.New("unsupported console command")
+	}
+	if e := validateRenderConsoleEnvironment(); e != nil {
+		return e
+	}
 	db, e := store.Open(ctx, c)
 	if e != nil {
 		return errors.New("console database connection is unavailable")
@@ -44,28 +49,6 @@ func Run(ctx context.Context, command string) error {
 			db.Close()
 		}
 	}()
-	if command == "console-grants" {
-		e = maintenance.Run(ctx, db.Pool, "migration", command, func(operation context.Context) error {
-			_, err := db.Pool.Exec(operation, `SELECT console_auth.reconcile_grants(); SELECT console_observe.reconcile_grants(); SELECT provider_admission_reconcile_grants();`)
-			return err
-		})
-		if e != nil {
-			return fmt.Errorf("console privilege reconciliation failed: %w", e)
-		}
-		return nil
-	}
-	if command == "admin-collector" {
-		var e error
-		if c.Runtime.Platform == config.RuntimeCloudRun {
-			e = RunSQLCollector(ctx, db)
-		} else {
-			e = RunCollector(ctx, db)
-		}
-		if errors.Is(e, context.Canceled) {
-			return nil
-		}
-		return e
-	}
 	settings, e := LoadSettings()
 	if e != nil {
 		return e

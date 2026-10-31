@@ -261,14 +261,14 @@ func TestMixedJobPayloadScopeAndFixedRetryTiming(t *testing.T) {
 
 func TestMixedWholeStateCannotExcludeOriginalOrOwnedRestorationFailures(t *testing.T) {
 	makeSnapshot := func() rehearsal.Snapshot {
-		return rehearsal.Snapshot{Tables: map[string]rehearsal.Digest{"public.indexer_jobs": {Rows: 1, SHA256: "original-job"}, "public.listings": {Rows: 4097, SHA256: "books"}, "public.assets": {Rows: 4096, SHA256: "assets"}, "public.collections": {Rows: 64, SHA256: "collections"}, "public.evidence_archive_records": {Rows: 8, SHA256: "cold-bytes"}, "public.chain_history_transactions": {Rows: 2, SHA256: "original-null-and-empty"}}, Catalog: map[string]rehearsal.Digest{"grants": {Rows: 4, SHA256: "same"}}, Invariants: map[string]rehearsal.Digest{"claimsAndWindows": {Rows: 3, SHA256: "originals"}, "signedResyncAndCursors": {Rows: 2, SHA256: "signed"}}}
+		return rehearsal.Snapshot{Tables: map[string]rehearsal.Digest{"operations.indexer_jobs": {Rows: 1, SHA256: "original-job"}, "application.listings": {Rows: 4097, SHA256: "books"}, "catalogue.assets": {Rows: 4096, SHA256: "assets"}, "catalogue.collections": {Rows: 64, SHA256: "collections"}, "operations.evidence_archive_records": {Rows: 8, SHA256: "cold-bytes"}, "catalogue.chain_history_transactions": {Rows: 2, SHA256: "original-null-and-empty"}}, Catalog: map[string]rehearsal.Digest{"grants": {Rows: 4, SHA256: "same"}}, Invariants: map[string]rehearsal.Digest{"claimsAndWindows": {Rows: 3, SHA256: "originals"}, "signedResyncAndCursors": {Rows: 2, SHA256: "signed"}}}
 	}
 	before, after := makeSnapshot(), makeSnapshot()
-	after.Tables["public.indexer_jobs"] = rehearsal.Digest{Rows: 9, SHA256: "own8completed"}
+	after.Tables["operations.indexer_jobs"] = rehearsal.Digest{Rows: 9, SHA256: "own8completed"}
 	if !mixedSnapshotEqual(before, after) {
 		t.Fatal("exact state plus bounded owned queue rejected")
 	}
-	for _, table := range []string{"public.listings", "public.assets", "public.collections", "public.evidence_archive_records", "public.chain_history_transactions"} {
+	for _, table := range []string{"application.listings", "catalogue.assets", "catalogue.collections", "operations.evidence_archive_records", "catalogue.chain_history_transactions"} {
 		after = makeSnapshot()
 		after.Tables[table] = rehearsal.Digest{Rows: 0, SHA256: "changed"}
 		if mixedSnapshotEqual(before, after) {

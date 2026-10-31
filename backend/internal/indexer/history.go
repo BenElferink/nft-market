@@ -157,6 +157,17 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 		e.discardHistoryProof()
 		return p, errors.New("history watch set changed; isolated replay required")
 	}
+	if e.Provider.Remote != nil {
+		canonical, err := e.Provider.CanonicalPoint(ctx, p)
+		if err != nil {
+			return p, err
+		}
+		if !canonical {
+			suspensionErr := loyalty.Suspend(ctx, e.DB, e.Provider.Config.Public.Network)
+			return p, errors.Join(errors.New("history point is no longer on the verified chain; isolated replay required"), suspensionErr)
+		}
+		return p, nil
+	}
 	if e.historyProof.session == nil {
 		e.historyProof.session, err = e.Provider.Connect(ctx)
 		if err != nil {
@@ -179,55 +190,20 @@ func (e *Engine) historyPoint(ctx context.Context) (provider.Point, error) {
 
 // Called inside the same lease-fenced commit as the independent history cursor.
 // No output, mint, datum or queue item survives a crash without its chain point.
-func (e *Engine) persistHistoryBlock(ctx context.Context, tx pgx.Tx, b Block) error {
-	return e.persistHistoryBlockDeferred(ctx, tx, b, nil)
-}
-
-// Discovery defers only collection aggregation, preserving every block's ordered
-// ledger writes, asset projection and invalidation inside its fenced transaction.
-func (e *Engine) persistHistoryBlockDeferred(ctx context.Context, tx pgx.Tx, b Block, refreshPolicies map[string]bool) error {
+// reduceHistoryBlock applies an already decoded ordered block. Only retained
+// dependencies are resolved under the transaction locks; provider and codec work
+// has finished before the queue fence is acquired.
+func (e *Engine) reduceHistoryBlock(ctx context.Context, tx pgx.Tx, plan decodedHistoryBlock, refreshPolicies map[string]bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	successful, failed := []string{}, []string{}
-	for _, raw := range b.Transactions {
-		if store.String(raw, "spends") == "inputs" {
-			successful = append(successful, store.String(raw, "id"))
-		} else {
-			failed = append(failed, store.String(raw, "id"))
-		}
-	}
-	if err := loyalty.ObserveStable(ctx, tx, e.Provider.Config.Public.Network, b.Slot, b.Hash, successful, failed); err != nil {
+	b, transactions, refs := plan.block, plan.transactions, plan.references
+	if err := loyalty.ObserveStable(ctx, tx, e.Provider.Config.Public.Network, b.Slot, b.Hash, plan.successful, plan.failed); err != nil {
 		return err
 	}
 	watch := map[string]bool{}
 	for _, v := range e.Watch() {
 		watch[v.Address] = true
-	}
-	// Prefetch only this block's referenced retained outputs. Keep the map in
-	// ledger order below, adding new retained outputs and marking spends, so
-	// same-block dependencies need no additional database round-trips.
-	transactions := make([]historyTransaction, 0, len(b.Transactions))
-	refs := []string{}
-	seenRefs := map[string]bool{}
-	for _, raw := range b.Transactions {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		t, err := decodeHistoryTransaction(raw, b, e.Provider.Config.Public.Network)
-		if err != nil {
-			return err
-		}
-		transactions = append(transactions, t)
-		for _, inputs := range [][]cardano.Ref{t.Inputs, t.References} {
-			for _, ref := range inputs {
-				key := ref.String()
-				if !seenRefs[key] {
-					refs = append(refs, key)
-					seenRefs[key] = true
-				}
-			}
-		}
 	}
 	knownOutputs := map[string]provider.Match{}
 	if len(refs) > 0 {

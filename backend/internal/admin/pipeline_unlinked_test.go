@@ -37,12 +37,12 @@ func TestPipelineUnlinkedBucketsRemainBoundedAndEquivalent(t *testing.T) {
  SELECT 'chain-indexer-asset',jsonb_build_object('kind','sync-asset','policy',$1::text,'window','catalog-window') FROM generate_series(1,20000)g`, f.Policy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `ANALYZE indexer_jobs;ANALYZE work_windows;SELECT console_observe.reconcile_grants()`); err != nil {
+	if _, err := db.Pool.Exec(ctx, `ANALYZE indexer_jobs;ANALYZE work_windows;SELECT 1`); err != nil {
 		t.Fatal(err)
 	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	var rawRead, safeRead bool
-	if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('aggro_console_web','public.indexer_jobs','SELECT'),has_table_privilege('aggro_console_web','console_observe.pipeline_unlinked_candidates','SELECT')`).Scan(&rawRead, &safeRead); err != nil || rawRead || !safeRead {
+	if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('aggro_render_console','operations.indexer_jobs','SELECT'),has_table_privilege('aggro_render_console','console_observe.pipeline_unlinked_candidates','SELECT')`).Scan(&rawRead, &safeRead); err != nil || rawRead || !safeRead {
 		t.Fatalf("unlinked privilege boundary: raw=%t safe=%t %v", rawRead, safeRead, err)
 	}
 	parent := pipelineID(pipelineIdentity{Kind: "unlinked", Key: "market"})
@@ -123,7 +123,7 @@ func TestPipelineUnlinkedStateFiltersCoverEveryKind(t *testing.T) {
 	db := adminIntegrationDB(t)
 	f := seedPipelineFixture(t, db)
 	ctx := context.Background()
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	for _, state := range []string{"ready", "leased", "delayed", "exhausted", "complete", "retryable", "parked", "resolved"} {
 		var id string
 		if err := db.Pool.QueryRow(ctx, `INSERT INTO indexer_jobs(queue,payload,attempts,max_attempts,recovery_attempt,run_at,locked_until,finished_at)

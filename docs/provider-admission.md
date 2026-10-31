@@ -180,7 +180,7 @@ the logical owner is retained until automatic expiry recovery can record it.
 
 ## Local verification
 
-Use the repository Go runtime and an isolated loopback-only PostgreSQL 16 database
+Use the repository Go runtime and an isolated loopback-only PostgreSQL 18 database
 named `aggro_go_ci`. Integration fixtures reset their isolated schemas; never point
 `TEST_DATABASE_URL` at development or production data.
 

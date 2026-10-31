@@ -2,7 +2,7 @@
 
 `backend/internal/api/cache-policy.json` is the reviewed anonymous JSON GET allowlist.
 The Go binary embeds it; `pnpm api:generate` emits the browser transport policy;
-the offline Cloud Run gateway plan binds the SHA-256 of the exact same bytes.
+gateway implementations must consume those same exact policy bytes.
 Changing a route or lifetime requires regenerating the client and reviewing its
 handler dependencies, origin behavior and gateway configuration together.
 
@@ -20,7 +20,7 @@ gateway cache. The collection `ownership` query parameter bypasses caching even
 when empty. Wallet/ownership endpoints, fee quotes and authorization, preparation,
 validation, submission, chain queries, release/config, health, private console and
 all POST routes remain `no-store`. Read-only batch POST requests retain their
-separate admission class and are not assumed to be cacheable by Cloud CDN.
+separate admission class and are not cacheable by a shared gateway.
 
 The cache key binds the configured network, protocol/host, exact escaped path,
 complete raw query and Origin. Query order and duplicate values are preserved,
@@ -29,10 +29,11 @@ collapse. Response JSON is projected through the existing contract before
 storage; integer strings, native Values and pagination bytes retain their exact
 wire representation. CORS admission runs before any cache lookup.
 
-The gateway uses origin cache headers with all query parameters and Origin in
-its key, credential-header bypass, disabled negative caching and zero
-serve-while-stale. Its direct origins remain blocked by the ingress definitions.
-A rendered plan is not deployment or target verification evidence.
+Any deployed shared gateway must use origin cache headers with all query
+parameters and Origin in its key, credential-header bypass, disabled negative
+caching and zero serve-while-stale. The rebuilt Render ingress and edge-cache
+behavior require native qualification; no gateway deployment or direct-origin
+restriction is established by these local origin tests.
 
 Public `/media/{id}` and `/ipfs/...` delivery keeps its separately audited
 [media policy](media-delivery.md), including successful 300-second caching,
@@ -79,8 +80,9 @@ Accept-Encoding are represented in Vary. Non-200 responses have no cache ETag.
 bypasses, saturation rejections, loads/load time, entries, bytes and flights. An
 active instance writes at most one aggregate log per minute on a cached request;
 there is no background warmup timer, cache-key logging or custom telemetry
-service. Cloud CDN built-in request/hit/latency metrics cover the gateway tier.
-Neither local counters nor configured cache settings prove a production hit rate.
+service. Native ingress request/hit/latency evidence must separately establish
+gateway behavior. Neither local counters nor configured cache settings prove a
+production hit rate.
 
 ## Local verification
 

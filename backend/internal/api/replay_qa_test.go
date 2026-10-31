@@ -82,7 +82,7 @@ func TestFailedResyncDoesNotConsumeProofReceipt(t *testing.T) {
 	f.seedCollection()
 	request := replayRequest(t, f.resyncRequest())
 	ctx := context.Background()
-	if _, err := db.Pool.Exec(ctx, `CREATE FUNCTION qa_reject_replay_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private failure'; END $$; CREATE TRIGGER qa_reject_replay_job BEFORE INSERT ON indexer_jobs FOR EACH ROW EXECUTE FUNCTION qa_reject_replay_job()`); err != nil {
+	if _, err := db.Pool.Exec(ctx, `CREATE FUNCTION application.qa_reject_replay_job() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private failure'; END $$; CREATE TRIGGER qa_reject_replay_job BEFORE INSERT ON indexer_jobs FOR EACH ROW EXECUTE FUNCTION application.qa_reject_replay_job()`); err != nil {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()

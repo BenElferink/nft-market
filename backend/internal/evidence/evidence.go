@@ -131,8 +131,8 @@ type Reader interface {
 }
 
 // Locator addresses one independently compressed record in an immutable private
-// object generation. Offset/Length refer to compressed bytes; SHA256 covers the
-// original uncompressed CBOR. ManifestSHA256 binds the generation, schema,
+// object version ID. Offset/Length refer to compressed bytes; SHA256 covers the
+// original uncompressed CBOR. ManifestSHA256 binds the version ID, schema,
 // network, key and provenance. A locator is not a public or signed URL.
 // Archive I/O, immutable manifests and retention live in internal/archive and
 // internal/store; this package only defines the byte-identity contract.
@@ -142,7 +142,7 @@ type Locator struct {
 	SchemaVersion      uint32     `json:"schemaVersion"`
 	Bucket             string     `json:"bucket"`
 	Object             string     `json:"object"`
-	Generation         string     `json:"generation"`
+	VersionID          string     `json:"versionId"`
 	Offset             uint64     `json:"offset"`
 	Length             uint64     `json:"length"`
 	UncompressedLength uint64     `json:"uncompressedLength"`

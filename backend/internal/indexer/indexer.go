@@ -97,7 +97,7 @@ func (e *Engine) Kick(ctx context.Context, pipeline string) error {
 		return errors.New("pipeline must be chain or market")
 	}
 	if e.Provider != nil && e.Provider.Config.Runtime.Workload == "operator" {
-		_, err := e.DB.Pool.Exec(ctx, `SELECT public.operator_queue_kick($1)`, pipeline)
+		_, err := e.DB.Pool.Exec(ctx, `SELECT operations.operator_queue_kick($1)`, pipeline)
 		return err
 	}
 	name := "chain-indexer-discover"
@@ -724,6 +724,15 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		return err
 	}
 	blocks, atTip, stableThrough := pull.blocks, pull.atTip, pull.stableThrough
+	plans := make([]decodedHistoryBlock, len(blocks))
+	if e.historyEnabled() {
+		for i, block := range blocks {
+			plans[i], err = decodeHistoryBlock(ctx, block, e.Provider.Config.Public.Network)
+			if err != nil {
+				return err
+			}
+		}
+	}
 	// Both source paths have released their provider capacity before this fence.
 	err = e.Queue.Commit(ctx, j, func(tx pgx.Tx) error {
 		var current int64
@@ -747,9 +756,9 @@ func (e *Engine) discover(ctx context.Context, j *queue.Job) (resultErr error) {
 		if e.historyEnabled() && len(blocks) > 1 {
 			historyPolicies = map[string]bool{}
 		}
-		for _, b := range blocks {
+		for blockIndex, b := range blocks {
 			if e.historyEnabled() {
-				if err := e.persistHistoryBlockDeferred(ctx, tx, b, historyPolicies); err != nil {
+				if err := e.reduceHistoryBlock(ctx, tx, plans[blockIndex], historyPolicies); err != nil {
 					return err
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',$1,$2,$3,$4,$2,$5) ON CONFLICT(chain) DO UPDATE SET height=EXCLUDED.height,slot=EXCLUDED.slot,block_hash=EXCLUDED.block_hash,watch_hash=EXCLUDED.watch_hash,covered_slot=EXCLUDED.covered_slot,updated_at=EXCLUDED.updated_at`, b.Height, b.Slot, b.Hash, e.historyWatchHash(), time.Now().UnixMilli()); err != nil {

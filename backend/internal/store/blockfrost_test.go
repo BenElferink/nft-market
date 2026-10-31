@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"github.com/benelferink/nft-market/backend/internal/config"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,11 +9,8 @@ import (
 )
 
 func TestBlockfrostBudgetSerializesReplicasAndSurvivesRecreation(t *testing.T) {
-	db, raw := integrationDB(t)
+	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	var allowed atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 40; i++ {
@@ -34,7 +30,7 @@ func TestBlockfrostBudgetSerializesReplicasAndSurvivesRecreation(t *testing.T) {
 	if allowed.Load() != 10 {
 		t.Fatalf("minute limit %d", allowed.Load())
 	}
-	restarted, err := Open(ctx, config.Config{DatabaseURL: raw})
+	restarted, err := reopenIntegrationDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +67,6 @@ func TestBlockfrostBudgetSerializesReplicasAndSurvivesRecreation(t *testing.T) {
 func TestBlockfrostReservationUsesTimeAfterLockWait(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO blockfrost_budget VALUES('mainnet',(clock_timestamp() AT TIME ZONE 'UTC')::date,10,date_trunc('minute',clock_timestamp()),10)`); err != nil {
 		t.Fatal(err)
 	}

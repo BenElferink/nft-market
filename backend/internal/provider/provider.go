@@ -28,6 +28,8 @@ import (
 )
 
 type Client struct {
+	// Remote delegates only named broker operations; generic transports are denied.
+	Remote           Remote
 	Admission        AdmissionStore
 	Config           config.Config
 	BlockfrostBudget func(context.Context) (bool, error)
@@ -93,6 +95,14 @@ func (c *Client) Request(ctx context.Context, method, endpoint, key string, body
 }
 
 func (c *Client) request(ctx context.Context, method, endpoint, key string, body any, out any, max int64, headers *http.Header) error {
+	if c.Remote != nil && !remoteFiatRead(method, endpoint, key, body, max) {
+		return ErrRemoteOperation
+	}
+	if durableRPC(body) {
+		if err := c.Config.Activation.RequireLive(); err != nil {
+			return err
+		}
+	}
 	if ctx.Value(publicWorkKey{}) != nil {
 		if c.publicBudget.active.Add(1) > 8 {
 			c.publicBudget.active.Add(-1)
@@ -222,6 +232,14 @@ func durableRPC(body any) bool {
 }
 
 func (c *Client) RPC(ctx context.Context, method string, params any, out any) error {
+	if c.Remote != nil {
+		return ErrRemoteOperation
+	}
+	if method == "submitTransaction" {
+		if err := c.Config.Activation.RequireLive(); err != nil {
+			return err
+		}
+	}
 	if c.Admission != nil || c.admissionRequired() {
 		session, err := c.Connect(ctx)
 		if err != nil {
@@ -271,6 +289,9 @@ type Session struct {
 }
 
 func (c *Client) Connect(ctx context.Context) (*Session, error) {
+	if c.Remote != nil {
+		return nil, ErrRemoteOperation
+	}
 	release := func() {}
 	if ctx.Value(publicWorkKey{}) != nil {
 		if c.publicBudget.active.Add(1) > 8 {
@@ -455,6 +476,14 @@ func (s *Session) CallInto(ctx context.Context, method string, params any, out a
 	return err
 }
 func (s *Session) callInto(ctx context.Context, method string, params any, out any) (int, error) {
+	if method == "submitTransaction" {
+		if s.client == nil {
+			return 0, config.ErrMarketInactive
+		}
+		if err := s.client.Config.Activation.RequireLive(); err != nil {
+			return 0, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.client != nil {
@@ -574,6 +603,12 @@ func (m Match) UTxO() cardano.UTxO {
 	return u
 }
 func (c *Client) Matches(ctx context.Context, pattern string, query url.Values) ([]Match, error) {
+	if c.Remote != nil {
+		if len(query) != 0 || !strings.HasPrefix(pattern, "*@") || !cardano.Hash.MatchString(strings.TrimPrefix(pattern, "*@")) {
+			return nil, ErrRemoteOperation
+		}
+		return c.Remote.TransactionMatches(ctx, strings.TrimPrefix(pattern, "*@"))
+	}
 	return c.matches(ctx, pattern, query, nil)
 }
 
@@ -608,6 +643,9 @@ func (c *Client) matches(ctx context.Context, pattern string, query url.Values, 
 	return rows, nil
 }
 func (c *Client) Tip(ctx context.Context) (int64, error) {
+	if c.Remote != nil {
+		return c.Remote.Tip(ctx)
+	}
 	var tip store.Document
 	if e := c.RPC(ctx, "queryNetwork/tip", map[string]any{}, &tip); e != nil {
 		return 0, e
@@ -619,6 +657,9 @@ func (c *Client) Tip(ctx context.Context) (int64, error) {
 	return slot, nil
 }
 func (c *Client) Verify(ctx context.Context, proofAddresses []string) error {
+	if c.Remote != nil {
+		return c.Remote.Verify(ctx, proofAddresses)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Since(c.verifiedAt) < 5*time.Minute {
@@ -741,12 +782,18 @@ func (c *Client) connectIdentity(ctx context.Context) (*Session, error) {
 	}
 }
 func (c *Client) UTxOs(ctx context.Context, pattern string, unit string) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.UTxOs(ctx, pattern, unit)
+	}
 	return c.utxos(ctx, pattern, unit, true)
 }
 
 // RawUTxOs is for holdings/catalog inspection that needs values, not script or
 // datum preimages. It avoids one provider request per rich output.
 func (c *Client) RawUTxOs(ctx context.Context, pattern string, unit string) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.RawUTxOs(ctx, pattern, unit)
+	}
 	return c.utxos(ctx, pattern, unit, false)
 }
 func (c *Client) utxos(ctx context.Context, pattern, unit string, hydrate bool) ([]cardano.UTxO, error) {
@@ -783,6 +830,9 @@ func (c *Client) utxos(ctx context.Context, pattern, unit string, hydrate bool) 
 	return out, nil
 }
 func (c *Client) ByRef(ctx context.Context, refs []cardano.Ref) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.ByRef(ctx, refs)
+	}
 	if len(refs) > 200 {
 		return nil, errors.New("too many output references")
 	}
@@ -804,6 +854,9 @@ func (c *Client) ByRef(ctx context.Context, refs []cardano.Ref) ([]cardano.UTxO,
 	return out, nil
 }
 func (c *Client) ByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.ByUnit(ctx, unit)
+	}
 	if !cardano.Unit.MatchString(unit) {
 		return nil, errors.New("invalid native asset unit")
 	}
@@ -814,12 +867,18 @@ func (c *Client) ByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error
 // reference-script bytes. Callers that interpret a known script load its datum
 // explicitly; transaction construction continues to use hydrated ByUnit.
 func (c *Client) RawByUnit(ctx context.Context, unit string) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.RawByUnit(ctx, unit)
+	}
 	if !cardano.Unit.MatchString(unit) {
 		return nil, errors.New("invalid native asset unit")
 	}
 	return c.RawUTxOs(ctx, unit[:56]+"."+unit[56:], unit)
 }
 func (c *Client) Datum(ctx context.Context, hash string) (string, error) {
+	if c.Remote != nil {
+		return c.Remote.Datum(ctx, hash)
+	}
 	hash = strings.ToLower(hash)
 	value, err := c.lookupCache.get(ctx, "datum:"+hash, func() (any, int, error) { value, err := c.datum(ctx, hash); return value, len(value), err })
 	if err != nil {
@@ -841,6 +900,9 @@ func (c *Client) Blockfrost(ctx context.Context, path string, out any) error {
 	return c.Request(ctx, "GET", "https://cardano-"+c.Config.Public.Network+".blockfrost.io/api/v0"+path, c.Config.BlockfrostKey, nil, out, 8000000)
 }
 func (c *Client) Script(ctx context.Context, hash string) (*cardano.Script, error) {
+	if c.Remote != nil {
+		return c.Remote.Script(ctx, hash)
+	}
 	value, err := c.lookupCache.get(ctx, "script:"+hash, func() (any, int, error) {
 		value, err := c.script(ctx, hash)
 		if err != nil {
@@ -930,6 +992,9 @@ func floatField(d store.Document, k string) float64 {
 	return n
 }
 func (c *Client) Protocol(ctx context.Context) (Protocol, error) {
+	if c.Remote != nil {
+		return c.Remote.Protocol(ctx)
+	}
 	var primary store.Document
 	if e := c.RPC(ctx, "queryLedgerState/protocolParameters", map[string]any{}, &primary); e == nil {
 		if p, e := ProtocolFromOgmios(primary); e == nil {
@@ -1067,6 +1132,9 @@ type Evaluation struct {
 }
 
 func (c *Client) Evaluate(ctx context.Context, cbor string) ([]Evaluation, error) {
+	if c.Remote != nil {
+		return c.Remote.Evaluate(ctx, cbor)
+	}
 	if _, e := cardano.Bytes(cbor); e != nil {
 		return nil, e
 	}
@@ -1102,6 +1170,12 @@ func (c *Client) Evaluate(ctx context.Context, cbor string) ([]Evaluation, error
 	return out, nil
 }
 func (c *Client) Submit(ctx context.Context, cbor string) (string, error) {
+	if err := c.Config.Activation.RequireLive(); err != nil {
+		return "", err
+	}
+	if c.Remote != nil {
+		return c.Remote.Submit(ctx, cbor)
+	}
 	var result struct {
 		Transaction struct {
 			ID string `json:"id"`

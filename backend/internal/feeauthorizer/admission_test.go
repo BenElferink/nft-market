@@ -11,7 +11,6 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/transactions"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,8 +20,8 @@ import (
 func TestPrivateAdmissionRetryAfterRoundTripPreservesWalletIntent(t *testing.T) {
 	calls := 0
 	intent := `{"bodyHash":"same-reviewed-hash","witnesses":"same-wallet-witnesses"}`
-	s := Server{VerifyCaller: func(context.Context, string) error { return nil }}
-	server := httptest.NewServer(s.wrap(func(r *http.Request) (any, error) {
+	s := Server{}
+	client, _ := privateTLSClient(t, &s, s.wrap(func(r *http.Request) (any, error) {
 		calls++
 		body, _ := io.ReadAll(r.Body)
 		if string(body) != intent {
@@ -30,8 +29,6 @@ func TestPrivateAdmissionRetryAfterRoundTripPreservesWalletIntent(t *testing.T) 
 		}
 		return nil, transactionError(provider.AdmissionError{RetryAfter: 3 * time.Second})
 	}))
-	defer server.Close()
-	client := &Client{origin: server.URL, http: server.Client()}
 	_, err := client.Call(context.Background(), "/transactions/submit", json.RawMessage(intent))
 	var capacity provider.AdmissionError
 	if !errors.As(err, &capacity) || capacity.RetryAfterSeconds() != 3 || calls != 1 {
@@ -89,8 +86,8 @@ func TestActualProviderAdmissionSurvivesPrivateHTTPFallbackBoundary(t *testing.T
 					calls.Add(1)
 					return nil, errors.New("unexpected provider IO")
 				})
-				s := Server{VerifyCaller: func(context.Context, string) error { return nil }}
-				remote := httptest.NewServer(s.wrap(func(r *http.Request) (any, error) {
+				s := Server{}
+				c, _ := privateTLSClient(t, &s, s.wrap(func(r *http.Request) (any, error) {
 					var err error
 					if producer == "protocol" {
 						_, err = p.Protocol(r.Context())
@@ -102,8 +99,6 @@ func TestActualProviderAdmissionSurvivesPrivateHTTPFallbackBoundary(t *testing.T
 					}
 					return nil, transactionError(err)
 				}))
-				defer remote.Close()
-				c := &Client{origin: remote.URL, http: remote.Client()}
 				_, err := c.Call(context.Background(), "/transactions/validate", json.RawMessage(`{"bodyHash":"unchanged-reviewed-body"}`))
 				var denied provider.AdmissionError
 				if capacity {

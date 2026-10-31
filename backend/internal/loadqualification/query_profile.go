@@ -126,8 +126,8 @@ func (p *QueryProfiler) rejectLocked(code string) {
 	}
 }
 
-// poolIdentityContext is used only around the exact local AfterConnect identity
-// probe. In particular, a lazy connection's request context must not make that
+// poolIdentityContext is used only around the fixed local AfterConnect role admission
+// operations. In particular, a lazy connection's request context must not make that
 // internal SQL look like a relational API execution.
 func poolIdentityContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, profilePoolKey{}, true)

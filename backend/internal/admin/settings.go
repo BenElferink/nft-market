@@ -6,22 +6,35 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"strings"
+
+	"github.com/benelferink/nft-market/backend/internal/config"
 )
 
 type Settings struct {
 	Origin, PasswordHash, AssetDir, Listen string
 	Development                            bool
-	TrustedProxies                         []netip.Prefix
-	Frontend                               netip.Addr
 	RuntimePlatform                        string
+	Activation                             config.Activation
 }
 
 func LoadSettings() (Settings, error) {
 	s := Settings{Origin: os.Getenv("CONSOLE_ORIGIN"), PasswordHash: os.Getenv("CONSOLE_PASSWORD_HASH"), AssetDir: os.Getenv("CONSOLE_ASSET_DIR"), Listen: os.Getenv("LISTEN"), Development: os.Getenv("CONSOLE_DEV_LOOPBACK") == "true"}
 	s.RuntimePlatform = os.Getenv("RUNTIME_PLATFORM")
-	if s.RuntimePlatform != "" && s.RuntimePlatform != "legacy" && s.RuntimePlatform != "cloud-run" {
+	if s.RuntimePlatform != "" && s.RuntimePlatform != config.RuntimeRender {
 		return s, errors.New("invalid console runtime platform")
+	}
+	activation, err := config.LoadActivation()
+	if err != nil {
+		return s, err
+	}
+	s.Activation = activation
+	if s.RuntimePlatform == config.RuntimeRender {
+		if s.Development {
+			return s, errors.New("Render console cannot use development authentication mode")
+		}
+		if err = validateRenderConsoleEnvironment(); err != nil {
+			return s, err
+		}
 	}
 	if s.Origin == "" {
 		s.Origin = "https://console.aggro.pro"
@@ -47,22 +60,6 @@ func LoadSettings() (Settings, error) {
 	if _, err = parseHash(s.PasswordHash); err != nil {
 		return s, errors.New("CONSOLE_PASSWORD_HASH must be a valid bounded Argon2id hash")
 	}
-	for _, raw := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		prefix, e := netip.ParsePrefix(strings.TrimSpace(raw))
-		if e != nil {
-			return s, errors.New("invalid trusted console proxy range")
-		}
-		s.TrustedProxies = append(s.TrustedProxies, prefix)
-	}
-	if raw := os.Getenv("TRUSTED_FRONTEND_IP"); raw != "" {
-		s.Frontend, err = netip.ParseAddr(raw)
-		if err != nil {
-			return s, errors.New("invalid trusted console frontend")
-		}
-	}
 	return s, nil
 }
 func loopback(host string) bool {
@@ -71,4 +68,15 @@ func loopback(host string) bool {
 	}
 	ip, e := netip.ParseAddr(host)
 	return e == nil && ip.IsLoopback()
+}
+
+// Render diagnostics are SQL-only. Reject stale Google/native management config
+// instead of silently retaining a credential surface from an old deployment.
+func validateRenderConsoleEnvironment() error {
+	for _, key := range []string{"CONSOLE_CLOUD_PROJECT", "CONSOLE_CLOUD_REGION", "CONSOLE_CLOUD_RUN_SERVICES", "CONSOLE_CLOUD_RUN_WORKER_POOL", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUD_SQL_INSTANCE_CONNECTION_NAME", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT", "RENDER_API_KEY", "RENDER_API_TOKEN", "TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+		if os.Getenv(key) != "" {
+			return errors.New("Render console must not contain Google or platform management configuration")
+		}
+	}
+	return nil
 }

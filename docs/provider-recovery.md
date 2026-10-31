@@ -133,10 +133,9 @@ qualification and the separate platform/migration gates remain open.
 prepares a review packet and assesses supplied receipts for the selected mainnet
 Ogmios one-session baseline. It has no network, credential or execution mode and
 does not resolve references or read other evidence files. Preparing this packet
-does not depend on Google billing. The actual provider trial still requires
+does not require a paid provider account. The actual provider trial still requires
 separate exact-target authority, current account/consumer evidence and independent
-native review. Existing `chain-check`, Google metadata collection and loopback
-fixtures do not supply that trial's physical/admission/accounting evidence.
+native review. Existing `chain-check` and loopback fixtures do not supply that trial's physical/admission/accounting evidence.
 
 ```sh
 python3 -B scripts/plan-provider-qualification.py \

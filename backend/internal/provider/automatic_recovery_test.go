@@ -107,7 +107,7 @@ func (d deniedRecoveryOutcome) ProviderSessionOutcome(ctx context.Context, r sto
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `SET LOCAL ROLE aggro_api`); err != nil {
+	if _, err = tx.Exec(ctx, `SET LOCAL ROLE aggro_render_api`); err != nil {
 		return err
 	}
 	var ok bool
@@ -116,7 +116,7 @@ func (d deniedRecoveryOutcome) ProviderSessionOutcome(ctx context.Context, r sto
 
 func TestAutomaticRecoveryClosesCandidateWhenReadyPersistenceIsDenied(t *testing.T) {
 	db := providerSQLFixture(t)
-	if _, err := db.Pool.Exec(context.Background(), `DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='aggro_api') THEN CREATE ROLE aggro_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$; SELECT provider_admission_reconcile_grants(); REVOKE EXECUTE ON FUNCTION provider_ogmios_session_outcome(text,text,text,text,bigint,text) FROM aggro_api`); err != nil {
+	if _, err := db.Pool.Exec(context.Background(), `REVOKE EXECUTE ON FUNCTION provider_ogmios_session_outcome(text,text,text,text,bigint,text) FROM aggro_render_api`); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
@@ -167,7 +167,7 @@ func TestInitialHandshakeOutcomeDenialRetainsOwnerUntilAutomaticRecovery(t *test
 	for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			db := providerSQLFixture(t)
-			if _, err := db.Pool.Exec(context.Background(), `DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='aggro_api') THEN CREATE ROLE aggro_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$; SELECT provider_admission_reconcile_grants(); REVOKE EXECUTE ON FUNCTION provider_ogmios_session_outcome(text,text,text,text,bigint,text) FROM aggro_api`); err != nil {
+			if _, err := db.Pool.Exec(context.Background(), `REVOKE EXECUTE ON FUNCTION provider_ogmios_session_outcome(text,text,text,text,bigint,text) FROM aggro_render_api`); err != nil {
 				t.Fatal(err)
 			}
 			var unavailable atomic.Bool

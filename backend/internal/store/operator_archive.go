@@ -26,7 +26,7 @@ func (a operatorArchiveRepository) Lookup(ctx context.Context, key evidence.Key)
 		return stored, errors.New("operator archive lookup identity differs")
 	}
 	var metadata, origin, locator []byte
-	err := a.DB.Pool.QueryRow(ctx, `SELECT r.metadata,r.context,r.hot_payload,r.locator,m.body FROM public.evidence_archive_records r LEFT JOIN public.evidence_archive_manifests m ON m.sha256=r.manifest_sha256 WHERE r.network=$1 AND r.kind=$2 AND r.hash=$3`, key.Network, key.Kind, key.Hash).Scan(&metadata, &origin, &stored.Payload.CBOR, &locator, &stored.Manifest)
+	err := a.DB.Pool.QueryRow(ctx, `SELECT r.metadata,r.context,r.hot_payload,r.locator,m.body FROM operations.evidence_archive_records r LEFT JOIN operations.evidence_archive_manifests m ON m.sha256=r.manifest_sha256 WHERE r.network=$1 AND r.kind=$2 AND r.hash=$3`, key.Network, key.Kind, key.Hash).Scan(&metadata, &origin, &stored.Payload.CBOR, &locator, &stored.Manifest)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return stored, evidence.ErrUnavailable
 	}
@@ -79,7 +79,7 @@ func (a *EvidenceArchive) PinOperatorHistoricalDatums(ctx context.Context, hashe
 			return nil, errors.New("invalid operator archive datum dependency")
 		}
 		var id int64
-		err := a.DB.Pool.QueryRow(ctx, `SELECT id FROM public.evidence_archive_records WHERE network=$1 AND kind='datum' AND hash=$2 AND legacy_datum_hash=$2`, key.Network, key.Hash).Scan(&id)
+		err := a.DB.Pool.QueryRow(ctx, `SELECT id FROM operations.evidence_archive_records WHERE network=$1 AND kind='datum' AND hash=$2 AND legacy_datum_hash=$2`, key.Network, key.Hash).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -114,12 +114,12 @@ func (a *EvidenceArchive) PinOperatorHistoricalDatums(ctx context.Context, hashe
 		}
 		ids := make([]int64, 0, len(items))
 		for _, i := range items {
-			if _, err := tx.Exec(ctx, `SELECT public.operator_restore_datum($1,$2,$3)`, a.Policy.Network, i.id, i.raw); err != nil {
+			if _, err := tx.Exec(ctx, `SELECT operations.operator_restore_datum($1,$2,$3)`, a.Policy.Network, i.id, i.raw); err != nil {
 				return err
 			}
 			ids = append(ids, i.id)
 		}
-		_, err := tx.Exec(ctx, `SELECT public.operator_pin_reader($1,$2,$3::bigint[])`, a.Policy.Network, owner, ids)
+		_, err := tx.Exec(ctx, `SELECT operations.operator_pin_reader($1,$2,$3::bigint[])`, a.Policy.Network, owner, ids)
 		return err
 	})
 	if err != nil {
@@ -128,7 +128,7 @@ func (a *EvidenceArchive) PinOperatorHistoricalDatums(ctx context.Context, hashe
 	return func() {
 		release, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
-		if _, err := a.DB.Pool.Exec(release, `SELECT public.operator_release_reader($1)`, owner); err != nil {
+		if _, err := a.DB.Pool.Exec(release, `SELECT operations.operator_release_reader($1)`, owner); err != nil {
 			slog.Warn("operator archive reader pin release failed; evidence remains protected")
 		}
 	}, nil

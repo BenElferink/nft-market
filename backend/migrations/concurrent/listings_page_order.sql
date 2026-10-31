@@ -1,1 +1,0 @@
-CREATE INDEX CONCURRENTLY IF NOT EXISTS listings_page_order ON listings(chain,listed_at_ms DESC,id) WHERE seller<>'' AND price_num>0 AND price_num=trunc(price_num) AND price_num NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric);

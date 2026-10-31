@@ -1,6 +1,6 @@
 # Native Adder source
 
-`HISTORY_SOURCE=ogmios` remains the default. The optional `adder` source runs a
+The Render broker requires `HISTORY_SOURCE=adder`. The source runs a
 separate pinned executable so Adder 0.45.0 and its gOuroboros 0.204.1 graph cannot
 alter the backend's gOuroboros 0.210.0 / Plutigo 0.8.0 graph. Build the executable
 with the repository's Go 1.27.3 runtime:
@@ -99,7 +99,7 @@ retain their separate validated ledger path.
 
 ## Local checks
 
-Use a fresh loopback PostgreSQL 16 `aggro_go_ci` database for the SQL fixtures.
+Use a fresh loopback PostgreSQL 18 `aggro_go_ci` database for the SQL fixtures.
 Never point `TEST_DATABASE_URL` at development or production data.
 
 ```sh

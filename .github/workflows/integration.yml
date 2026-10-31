@@ -71,14 +71,16 @@ jobs:
     name: Browser tx builder → Go validator, release CLI → Aiken
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    # Services are isolated per job; quoted fixtures reset only this test database.
+    # Every database fixture installs the fresh PostgreSQL 18 baseline.
     services:
       postgres:
-        image: postgres:16.13
+        image: postgres:18.4
         env:
           POSTGRES_USER: aggro_ci
           POSTGRES_PASSWORD: ci-only
           POSTGRES_DB: aggro_go_ci
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+          POSTGRES_HOST_AUTH_METHOD: scram-sha-256
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U aggro_ci -d aggro_go_ci"
@@ -97,7 +99,7 @@ jobs:
       - uses: ./.github/actions/setup-pnpm
       # Each integration case shells out to `go test` with a 60 s budget; compile the
       # test binary once up front so a cold module/build cache cannot time it out.
-      - name: Warm Go test build
+      - name: Warm fresh-baseline transaction fixtures (PostgreSQL 18)
         run: go -C backend test -count=1 -run '^$' ./internal/transactions
       - name: Run all integration cases with PostgreSQL required
         run: |
@@ -112,11 +114,13 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16.13
+        image: postgres:18.4
         env:
           POSTGRES_USER: aggro_ci
           POSTGRES_PASSWORD: ci-only
           POSTGRES_DB: aggro_go_ci
+          POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+          POSTGRES_HOST_AUTH_METHOD: scram-sha-256
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U aggro_ci -d aggro_go_ci"
@@ -133,7 +137,7 @@ jobs:
         run: pnpm exec playwright install --with-deps --only-shell chromium
       # The Go QA server is started by Playwright with a 60 s readiness budget;
       # pre-compile its race-instrumented test binary so that budget is not spent compiling.
-      - name: Warm Go QA server build
+      - name: Warm fresh-baseline QA server (PostgreSQL 18)
         run: go -C backend test -race -count=1 -run '^$' ./internal/api
       - run: pnpm test:e2e:go
         env:

@@ -35,9 +35,6 @@ func TestActivityCursorValidation(t *testing.T) {
 func TestActivityPageBeyond200AndConcurrentInsertion(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	_, err := db.Pool.Exec(ctx, `INSERT INTO activity(chain,id,policy_id,unit,at_ms,kind,body)
 	 SELECT 'cardano',lpad(i::text,4,'0'),repeat('a',56),repeat('a',56)||'00',1000-i/4,'sale',
 	 jsonb_build_object('id',lpad(i::text,4,'0'),'kind','sale','atMs',1000-i/4,'name','Asset','venue','aggro','amountLovelace','9007199254740993')
@@ -101,9 +98,6 @@ func TestActivityPageBeyond200AndConcurrentInsertion(t *testing.T) {
 func TestActivityPageGlobalSuppressionFiltersAndCollectionOffers(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	p := strings.Repeat("a", 56)
 	if err := EnsureCollection(ctx, db.Pool, p); err != nil {
 		t.Fatal(err)
@@ -154,9 +148,6 @@ func TestActivityPageGlobalSuppressionFiltersAndCollectionOffers(t *testing.T) {
 func TestActivityPageAssetMetadataAndEveryKind(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	p := strings.Repeat("b", 56)
 	u := p + "00"
 	if err := UpsertAsset(ctx, db.Pool, Document{"unit": u, "quantity": "1", "name": "Catalog asset", "image": "ipfs://asset"}); err != nil {

@@ -82,7 +82,7 @@ func TestBrowserCNFTAuctionFixture(t *testing.T) {
 		cnftAuctionCandidateCatalog(t, f.NoAdmission)
 	}
 	p := &privateProvider{rows: f.Rows, tip: f.Tip, protocol: f.Protocol}
-	s := Service{Provider: p, Release: &f.Release, Network: "mainnet"}
+	s := Service{Activation: config.Activation{MarketIsLive: true}, Provider: p, Release: &f.Release, Network: "mainnet"}
 	if f.Prepare {
 		intent, e := s.Prepare(context.Background(), PrepareRequest{Intent: f.Request.Intent, Wallet: f.Request.Wallet})
 		if e != nil {

@@ -2,14 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/api"
+	"github.com/benelferink/nft-market/backend/internal/provider"
+	"github.com/benelferink/nft-market/backend/internal/serverruntime"
+	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -24,8 +30,21 @@ func TestHTTPRuntimeProcessHelper(t *testing.T) {
 	if os.Getenv("NFT189_HTTP_HELPER") != "1" {
 		t.Skip("subprocess fixture only")
 	}
-	os.Args = []string{"backend", "api"}
-	if err := run(); err != nil {
+	// Test-only composition: real public handlers and lifecycle, guarded local SQL.
+	// It does not call production Render bootstrap or prove private-network routing.
+	address, err := config.ListenAddress(os.Getenv("PORT"), os.Getenv("LISTEN"), ":8080")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	db := &store.DB{Pool: testdb.OpenExisting(t)}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	c := config.Config{Public: config.Public{Network: "mainnet"}, KupoURL: os.Getenv("KUPO_URL"), OgmiosURL: os.Getenv("OGMIOS_URL")}
+	service := &api.Server{DB: db, Provider: provider.New(c), Config: c}
+	err = serverruntime.Run(ctx, renderHTTP(address, service.Handler()), serverruntime.Options{DrainTimeout: time.Second})
+	db.Close()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -38,7 +57,7 @@ func runtimeProcess(t *testing.T, database, port, listen, provider string) (*exe
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary, "-test.run=^TestHTTPRuntimeProcessHelper$")
-	cmd.Env = []string{"NFT189_HTTP_HELPER=1", "DATABASE_URL=" + database, "PORT=" + port, "LISTEN=" + listen, "NETWORK=mainnet", "HTTP_DRAIN_TIMEOUT_SECONDS=1", "RUNTIME_STARTUP_TIMEOUT_SECONDS=2", "KUPO_URL=" + provider, "OGMIOS_URL=" + provider}
+	cmd.Env = []string{"NFT189_HTTP_HELPER=1", "TEST_DATABASE_URL=" + database, "PORT=" + port, "LISTEN=" + listen, "NETWORK=mainnet", "HTTP_DRAIN_TIMEOUT_SECONDS=1", "RUNTIME_STARTUP_TIMEOUT_SECONDS=2", "KUPO_URL=" + provider, "OGMIOS_URL=" + provider}
 	for _, name := range []string{"PATH", "TMPDIR", "HOME"} {
 		if value := os.Getenv(name); value != "" {
 			cmd.Env = append(cmd.Env, name+"="+value)
@@ -58,15 +77,9 @@ func runtimeProcess(t *testing.T, database, port, listen, provider string) (*exe
 	})
 	return cmd, output
 }
-func TestActualAPIColdStartPortConcurrentReadinessAndSIGTERM(t *testing.T) {
+func TestAPIHTTPFixtureColdStartSQLReadinessAndSIGTERM(t *testing.T) {
+	_ = testdb.Open(t) // parent owns the fresh fixture and serial lock
 	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("actual runtime fixture requires disposable loopback aggro_go_ci")
-	}
 	var providerCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { providerCalls.Add(1); w.WriteHeader(500) }))
 	defer upstream.Close()
@@ -92,7 +105,7 @@ func TestActualAPIColdStartPortConcurrentReadinessAndSIGTERM(t *testing.T) {
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			t.Fatal("actual API did not cold-start", output.String())
+			t.Fatal("API HTTP fixture did not start", output.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -145,7 +158,7 @@ func TestActualAPIColdStartPortConcurrentReadinessAndSIGTERM(t *testing.T) {
 		t.Fatal("terminated runtime retained its listener")
 	}
 }
-func TestActualAPIMalformedPortAndConflictingListenFailBeforeStartup(t *testing.T) {
+func TestHTTPFixtureMalformedPortAndConflictingListenFailBeforeSQL(t *testing.T) {
 	for _, tc := range []struct{ port, listen string }{{"bad", ""}, {"0", ""}, {"8080", ":8081"}, {"8080", "127.0.0.1:8080"}} {
 		t.Run(tc.port+tc.listen, func(t *testing.T) {
 			cmd, output := runtimeProcess(t, "postgresql://invalid@forbidden.invalid/no_io", tc.port, tc.listen, "")
@@ -153,8 +166,8 @@ func TestActualAPIMalformedPortAndConflictingListenFailBeforeStartup(t *testing.
 			go func() { done <- cmd.Wait() }()
 			select {
 			case err := <-done:
-				if err == nil {
-					t.Fatal("invalid runtime binding accepted")
+				if err == nil || !bytes.Contains(output.Bytes(), []byte("PORT")) {
+					t.Fatalf("invalid binding did not fail at ingress validation: %v %s", err, output.String())
 				}
 			case <-time.After(3 * time.Second):
 				_ = cmd.Process.Kill()

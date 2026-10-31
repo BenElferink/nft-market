@@ -18,56 +18,6 @@ import (
 	"github.com/benelferink/nft-market/backend/registry"
 )
 
-func TestCommandsRejectUnknownArgumentsWithoutLeakingOrConnecting(t *testing.T) {
-	for _, args := range [][]string{nil, {"PRIVATE_SENTINEL"}, {"serve", "PRIVATE_SENTINEL"}, {"config", "PRIVATE_SENTINEL"}, {"bootstrap", "PRIVATE_SENTINEL"}, {"check"}, {"check", "PRIVATE_SENTINEL"}, {"disconnect-sql", "PRIVATE_SENTINEL"}} {
-		var out bytes.Buffer
-		if Run(context.Background(), args, &out) == 0 || strings.Contains(out.String(), "PRIVATE_SENTINEL") || strings.Contains(out.String(), "postgres") {
-			t.Fatal("invalid command accepted or reflected", out.String())
-		}
-		var value Receipt
-		if json.Unmarshal(out.Bytes(), &value) != nil || value.Code != "invalid-command" || value.Passed {
-			t.Fatal(out.String())
-		}
-	}
-}
-
-func TestSyntheticConfigReturnsOnlyHash(t *testing.T) {
-	var out bytes.Buffer
-	if Run(context.Background(), []string{"config"}, &out) != 0 {
-		t.Fatal("synthetic hash unavailable")
-	}
-	var value map[string]string
-	if json.Unmarshal(out.Bytes(), &value) != nil || len(value) != 1 || !strings.HasPrefix(value["consolePasswordHash"], "$argon2id$v=19$m=65536,t=3,p=1$") || strings.Contains(out.String(), fixturePassword) {
-		t.Fatal("unexpected secret-bearing config shape")
-	}
-}
-
-func TestFixedRoutesAndControlRequestBoundaries(t *testing.T) {
-	client := localClient()
-	defer client.CloseIdleConnections()
-	transport := client.Transport.(*http.Transport)
-	for _, address := range []string{"example.invalid:443", "localhost:18089", "127.0.0.1:5432", "169.254.169.254:80", "127.0.0.1:18337"} {
-		if _, err := transport.DialContext(context.Background(), "tcp", address); err == nil {
-			t.Fatal("non-control route accepted", address)
-		}
-	}
-	good := func() *http.Request {
-		r := httptest.NewRequest("GET", "http://"+controlAddress+"/check/ready", nil)
-		r.RemoteAddr = "127.0.0.1:12345"
-		return r
-	}
-	if !controlRequestAllowed(good()) {
-		t.Fatal("literal own control route rejected")
-	}
-	for _, mutate := range []func(*http.Request){func(r *http.Request) { r.RemoteAddr = "192.0.2.1:12345" }, func(r *http.Request) { r.Host = "other.invalid" }, func(r *http.Request) { r.URL.RawQuery = "sql=PRIVATE_SENTINEL" }, func(r *http.Request) { r.ContentLength = 1 }, func(r *http.Request) { r.Header.Set("Transfer-Encoding", "chunked") }} {
-		r := good()
-		mutate(r)
-		if controlRequestAllowed(r) {
-			t.Fatal("unsafe control request accepted")
-		}
-	}
-}
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -96,8 +46,8 @@ func TestSQLPendingExitAndMutationNeverReplays(t *testing.T) {
 func TestControlReceiptsRejectUnknownClaimsAndSensitiveText(t *testing.T) {
 	good := receipt("ready", "none")
 	good.Passed = true
-	good.Checks = []Check{{"exact-release-migrations", true}}
-	good.Facts.MigrationIdentities = 77
+	good.Checks = []Check{{"exact-fresh-baseline", true}}
+	good.Facts.BaselineIdentity = "aggro-render-v1"
 	if !validReceipt(good, "ready") {
 		t.Fatal("bounded receipt rejected")
 	}
@@ -207,7 +157,7 @@ func TestInitialLatencyGateRequiresReadySignalAndNewTurnOnce(t *testing.T) {
 }
 
 func TestAnonymousConsoleAccessCannotBecomeAuthenticatedProof(t *testing.T) {
-	c := &controller{client: responseClient(`{"schemaVersion":1,"platform":"legacy","readOnly":true,"sources":{}}`)}
+	c := &controller{client: responseClient(`{"schemaVersion":1,"platform":"render","readOnly":true,"sources":{}}`)}
 	_, authenticated, actual, _, _, _ := c.consoleChecks(context.Background())
 	if authenticated || actual || c.cookie != nil {
 		t.Fatal("anonymous runtime response bypassed actual login proof")

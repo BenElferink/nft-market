@@ -2,10 +2,9 @@ package admin
 
 import (
 	"context"
-	"strings"
 	"testing"
 
-	"github.com/benelferink/nft-market/backend/migrations"
+	"os"
 )
 
 // Compare the optimization with the original projection in the same statement
@@ -13,18 +12,11 @@ import (
 func TestPipelineSummaryPreservesOriginalMetrics(t *testing.T) {
 	db := adminIntegrationDB(t)
 	ctx := context.Background()
-	source, err := migrations.Files.ReadFile("016_console_pipeline.sql")
+	source, err := os.ReadFile("testdata/pipeline_summary_oracle.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, original, ok := strings.Cut(string(source), "CREATE VIEW console_observe.pipeline_stage_summary AS")
-	if !ok {
-		t.Fatal("original summary projection missing")
-	}
-	original, _, ok = strings.Cut(original, ";")
-	if !ok {
-		t.Fatal("original summary terminator missing")
-	}
+	original := string(source)
 	compare := func(label string) {
 		t.Helper()
 		var differences int

@@ -1,0 +1,57 @@
+# Private chain broker
+
+Render API and authorizer processes use `provider.Client.Remote` with the typed
+`broker.Client` adapter. Only the broker holds upstream endpoint credentials and
+SQL admission ownership. Startup must reject provider credentials in public API
+or authorizer configuration and configure the broker client before serving traffic.
+The broker is an inbound private service, not a background worker.
+
+`broker.NewClient(origin, serviceauth.Credentials)` accepts an exact HTTPS origin
+with no path, user information, query or fragment. It verifies both the hostname
+and the broker URI SAN using the dedicated service CA. It disables ambient HTTP
+proxies and redirects. There is no generic RPC or URL method on this client.
+`broker.Server{Provider: localProvider, Activation: cfg.Activation,
+Network: cfg.Public.Network}.Handler()` separately authorizes the verified peer.
+The listener must use `serviceauth.Credentials.ServerTLS()`.
+
+## Capabilities and limits
+
+The API and authorizer may call named protocol/tip/clock queries, network proof,
+ledger references/addresses, address or asset holdings, datum/script lookup,
+transaction matches, canonical-point checks, holder snapshots, expiry recovery
+and evaluation. Only the authorizer may submit. Submission also requires the
+broker's independently loaded activation control; the provider facade and local
+provider keep their own control. Evaluation and passive queries work while
+activation is off. This transport never signs a hash or transaction.
+
+Every operation is a POST under `/v1/` with its fixed JSON schema. Unknown fields,
+trailing JSON and arbitrary RPC/URL operations are rejected. Requests are bounded
+at 128,000 bytes; CBOR strings at 32,768 characters; references/addresses at 200;
+holder references at four; responses at 8,000,000 bytes. Address queries validate
+the configured Cardano network. The server admits at most 16 concurrent operations
+with a 40-second context deadline. Client calls have a 45-second transport timeout
+and preserve an earlier caller cancellation/deadline. Submission has no automatic
+retry; a lost response remains ambiguous to the transaction lifecycle.
+
+API priority may only be public, batch or transaction; authorizer priority is
+always transaction. Public upstream work allowance is reserved atomically from
+the original request, transferred to the broker, and refunded only for the unused
+allowance returned by the authenticated broker. Concurrent operations on the same
+request wait with cancellation while another operation holds its allowance. Transport
+failure consumes the reservation rather than inventing unused capacity. Global
+provider rate/concurrency and SQL admission remain broker-owned.
+
+Typed admission failures, retry delays, lease loss, unavailable dependencies,
+HTTP status classes and known evidence errors survive transport. Arbitrary
+upstream error text is not returned. JSON numbers use `UseNumber`; large economic
+values remain strings, and nil versus empty arrays are not normalized. CBOR
+strings are forwarded without reconstruction. Expiry recovery uses the parsed
+ledger's retained original envelope; it never resubmits that envelope.
+
+Generic `provider.Client.Request`, `RPC` and `Connect` are unavailable on the
+remote facade. The only local request exceptions are the two exact existing
+CoinGecko/Coinbase ADA fiat-price GET URLs with no key/body and at most 10,000
+response bytes. These are not broker operations. `Matches` on the remote facade
+accepts only a transaction hash lookup with no query parameters; indexing stays
+local to the broker. Canonical history checks use `CanonicalPoint`, which keeps a
+proven noncanonical result distinct from unavailable provider evidence.

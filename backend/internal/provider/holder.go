@@ -11,6 +11,9 @@ import (
 // HolderSnapshot resolves every bounded holder hint at exactly one authenticated,
 // acquired point. Closing the session releases acquired state even on cancellation.
 func (c *Client) HolderSnapshot(ctx context.Context, refs []cardano.Ref, history ...Point) ([]cardano.UTxO, Point, error) {
+	if c.Remote != nil {
+		return c.Remote.HolderSnapshot(ctx, refs, history...)
+	}
 	var point Point
 	if len(refs) < 1 || len(refs) > 4 {
 		return nil, point, errors.New("invalid holder reference count")

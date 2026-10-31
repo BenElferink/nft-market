@@ -27,7 +27,7 @@ Holder savings require a verified stake identity, including when a linked enterp
 
 Registry operations are available at `/operator/registry`; collection settings use owner-signed CMS proofs. Aggro trading is unavailable until the immutable mainnet release is initialized. Third-party actions require an approved script profile and verified live terms; unverified versions and order forms stay disabled. New listings and offers always use Aggro. See [venue protocols](../../docs/third-party-venues.md).
 
-From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [GKE operations](../../docs/gke.md). Production builds do not require a reachable API; runtime errors render unavailable states.
+From the repository root use `pnpm dev`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm test:e2e`. See [deployment](../../docs/deploy.md) and [Render operations](../../docs/render-runtime.md). Production builds do not require a reachable API; runtime errors render unavailable states.
 `pnpm test:e2e` starts the local Next.js development server by default;
 `PLAYWRIGHT_PUBLIC_RUNTIME=production pnpm test:e2e` builds with webpack and
 runs the same fixture browser suite against `next start`, as CI does.

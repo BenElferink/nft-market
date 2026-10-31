@@ -77,7 +77,7 @@ func TestRecoveryReadyClocksPreserveIndependentProducerOrder(t *testing.T) {
 
 func TestRecoverySnapshotRejectsLostHistoryDeadlinesSequenceAndDeferredJob(t *testing.T) {
 	one := Digest{1, strings.Repeat("a", 64)}
-	base := Snapshot{Tables: map[string]Digest{"public.provider_session_recovery_episodes": {3, one.SHA256}, "public.provider_session_recovery_attempts": {14, one.SHA256}, "public.provider_admission_ports": {4, one.SHA256}, "public.indexer_jobs": one}, Catalog: map[string]Digest{"sequence:provider_session_recovery_episodes_id_seq": one, "sequence:provider_admission_waiters_sequence_seq": one, "constraints": one, "functionACL": one}, Invariants: map[string]Digest{"providerRecovery": one, "providerDeferredJob": one}}
+	base := Snapshot{Tables: map[string]Digest{"operations.provider_session_recovery_episodes": {3, one.SHA256}, "operations.provider_session_recovery_attempts": {14, one.SHA256}, "operations.provider_admission_ports": {4, one.SHA256}, "operations.indexer_jobs": one}, Catalog: map[string]Digest{"sequence:provider_session_recovery_episodes_id_seq": one, "sequence:provider_admission_waiters_sequence_seq": one, "constraints": one, "functionACL": one}, Invariants: map[string]Digest{"providerRecovery": one, "providerDeferredJob": one}}
 	for _, section := range []string{"table", "catalog", "invariant"} {
 		var values map[string]Digest
 		switch section {
@@ -117,9 +117,9 @@ func TestRecoverySnapshotRejectsLostHistoryDeadlinesSequenceAndDeferredJob(t *te
 }
 
 func TestRecoveryReportRetainsDistinctPreAndPostContinuationSnapshots(t *testing.T) {
-	before := Snapshot{Tables: map[string]Digest{"public.provider_session_recovery_attempts": {14, "before"}}}
-	after := Snapshot{Tables: map[string]Digest{"public.provider_session_recovery_attempts": {15, "after"}}}
-	r := Report{SchemaVersion: 1, Kind: "local-pg16-preparation", Snapshot: before, RecoveryMutationControls: []string{"backoff"}, RecoveryContinuation: &RecoveryContinuation{Kind: "local-loopback-restored-recovery", Before: before, After: after, PriorCandidateToken: 43, SuccessorToken: 44, SubmissionDispatches: 1}}
+	before := Snapshot{Tables: map[string]Digest{"operations.provider_session_recovery_attempts": {14, "before"}}}
+	after := Snapshot{Tables: map[string]Digest{"operations.provider_session_recovery_attempts": {15, "after"}}}
+	r := Report{SchemaVersion: 1, Kind: "local-pg18-fixture", Snapshot: before, RecoveryMutationControls: []string{"backoff"}, RecoveryContinuation: &RecoveryContinuation{Kind: "local-loopback-restored-recovery", Before: before, After: after, PriorCandidateToken: 43, SuccessorToken: 44, SubmissionDispatches: 1}}
 	p := filepath.Join(t.TempDir(), "preparation.json")
 	if err := WriteReport(p, r); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func TestRecoveryReportRetainsDistinctPreAndPostContinuationSnapshots(t *testing
 	if err != nil || got.RecoveryContinuation == nil {
 		t.Fatal("strict report decoder lost new fields", err)
 	}
-	if got.Snapshot.Tables["public.provider_session_recovery_attempts"].Rows != 14 || got.RecoveryContinuation.Before.Tables["public.provider_session_recovery_attempts"].Rows != 14 || got.RecoveryContinuation.After.Tables["public.provider_session_recovery_attempts"].Rows != 15 || got.RecoveryContinuation.PhysicalClosureProved || got.RecoveryContinuation.ProviderBillingKnown || got.RecoveryContinuation.SubmissionAcknowledged || got.RecoveryContinuation.SubmissionRetrySafe {
+	if got.Snapshot.Tables["operations.provider_session_recovery_attempts"].Rows != 14 || got.RecoveryContinuation.Before.Tables["operations.provider_session_recovery_attempts"].Rows != 14 || got.RecoveryContinuation.After.Tables["operations.provider_session_recovery_attempts"].Rows != 15 || got.RecoveryContinuation.PhysicalClosureProved || got.RecoveryContinuation.ProviderBillingKnown || got.RecoveryContinuation.SubmissionAcknowledged || got.RecoveryContinuation.SubmissionRetrySafe {
 		t.Fatal("continuation relabeled original equality or fabricated live/retry proof")
 	}
 	if data, err := os.ReadFile(p); err != nil || !strings.Contains(string(data), `"providerRecoveryContinuation"`) {

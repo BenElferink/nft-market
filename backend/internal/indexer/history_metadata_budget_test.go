@@ -83,7 +83,7 @@ func TestHistoryMetadataRepairDenseBatchesResumeWholeBlocks(t *testing.T) {
 			next := &Engine{DB: e.DB, Queue: e.Queue, Provider: e.Provider}
 			defer next.Close()
 			job := claim()
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION reject_dense_repair() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected crash'; END $$; CREATE TRIGGER dense_repair_crash BEFORE UPDATE ON chain_metadata_repair FOR EACH ROW EXECUTE FUNCTION reject_dense_repair()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.reject_dense_repair() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected crash'; END $$; CREATE TRIGGER dense_repair_crash BEFORE UPDATE ON chain_metadata_repair FOR EACH ROW EXECUTE FUNCTION application.reject_dense_repair()`); err != nil {
 				t.Fatal(err)
 			}
 			if err = next.Process(ctx, job); err == nil {
@@ -96,7 +96,7 @@ func TestHistoryMetadataRepairDenseBatchesResumeWholeBlocks(t *testing.T) {
 			if err := e.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM chain_history_assets WHERE metadata ? 'name'`).Scan(&named); err != nil || named != test.firstBlocks*test.perBlock {
 				t.Fatal("partial crash metadata committed", named, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER dense_repair_crash ON chain_metadata_repair; DROP FUNCTION reject_dense_repair()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER dense_repair_crash ON chain_metadata_repair; DROP FUNCTION application.reject_dense_repair()`); err != nil {
 				t.Fatal(err)
 			}
 			if err = next.Process(ctx, job); err != nil {

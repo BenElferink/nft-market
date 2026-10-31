@@ -6,75 +6,24 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"math/big"
-	"net"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-const integrationLock = 714903518 // shared with store/queue destructive integration fixtures
 func integrationEngine(t testing.TB) *Engine {
 	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent; PostgreSQL integration not run")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("integration tests require unmodified loopback URL to aggro_go_ci")
-	}
-	ctx := context.Background()
-	db, err := store.Open(ctx, config.Config{DatabaseURL: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	// Do not hold a PostgreSQL statement snapshot while waiting: that can
-	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
-	for {
-		var locked bool
-		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
-			conn.Release()
-			db.Close()
-			t.Fatal(err)
-		}
-		if locked {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
-	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
-	// reports its private container address from inet_server_addr().
-	host, _, peerErr := net.SplitHostPort(conn.Conn().PgConn().Conn().RemoteAddr().String())
-	if peerErr != nil || !config.Loopback(host) {
-		t.Fatalf("unsafe integration peer %q: %v", host, peerErr)
-	}
-	var name string
-	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
-		t.Fatalf("unsafe integration database %q %q: %v", name, host, err)
-	}
-	if _, err = conn.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
+	db := &store.DB{Pool: testdb.Open(t)}
 	e := &Engine{DB: db, Queue: queue.Queue{DB: db}, Provider: provider.New(config.Config{Public: config.Public{Network: "mainnet"}})}
 	t.Cleanup(e.Close)
 	return e
 }
 
-// Private decoder context for synthetic fixtures; never installed in production
-// or passed to Run as a mainnet contract release.
+// Private decoder context for synthetic fixtures; never installed in production.
+
 func installFixtureMarketRelease(e *Engine) {
 	e.Provider.Config.Public.Release = &config.Release{Network: "mainnet", Scripts: map[string]config.Script{
 		"ask": {Address: "market-fixture"}, "bid": {Address: "bid-fixture"}, "registry": {Address: "registry-fixture"},

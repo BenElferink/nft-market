@@ -1,8 +1,6 @@
 package loadqualification
 
 import (
-	"context"
-	"encoding/json"
 	"github.com/benelferink/nft-market/backend/internal/rehearsal"
 	"os"
 	"path/filepath"
@@ -25,13 +23,13 @@ func TestPlanNeverQualifiesTargetProfiles(t *testing.T) {
 		t.Fatal("canonical planned rates changed")
 	}
 	m := ProfileMap(nil, false)
-	if len(m.Profiles) != 6 || m.ControllerPublication != nil || m.LocalSmokeExecuted || m.LocalSmokeReceiptSHA256 != nil {
+	if len(m.Profiles) != 1 || m.LocalSmokeExecuted || m.LocalSmokeReceiptSHA256 != nil {
 		t.Fatal("plan minted execution")
 	}
 	seen := map[string]bool{}
 	for _, p := range m.Profiles {
-		key := p.Profile.Key()
-		if !p.Profile.Valid() || seen[key] || p.AutomaticSelectionAllowed || p.QualifiedAt != nil || p.TargetFingerprint != nil || p.Status != "unqualified" || len(p.Missing) == 0 {
+		key := p.Profile
+		if p.Profile != "render" || seen[key] || p.AutomaticSelectionAllowed || p.QualifiedAt != nil || p.TargetFingerprint != nil || p.Status != "unqualified" || len(p.Missing) == 0 {
 			t.Fatal("unsafe automatic qualification")
 		}
 		seen[key] = true
@@ -55,18 +53,6 @@ func TestPlanNeverQualifiesTargetProfiles(t *testing.T) {
 	}
 	if HardLimits().Requests != 160 || HardLimits().Concurrency != 2 || HardLimits().TotalSeconds > 85 || HardLimits().ResponseBytes != 256*1024 {
 		t.Fatal("smoke bounds drifted")
-	}
-}
-func TestRejectsNonDisposableInputWithoutPrintingIt(t *testing.T) {
-	for _, raw := range []string{"postgresql://secret:never-log@cloud.example/prod", "postgresql://aggro_rehearsal_admin@127.0.0.1:55690/postgres?sslmode=disable", "postgresql://aggro_rehearsal_admin@127.0.0.1:5432/postgres?sslmode=disable&host=example.com"} {
-		r := Run(context.Background(), raw)
-		if r.LocalExecutionPassed || r.FailureCode != "unsafe_database_url" || len(r.Phases) != 0 {
-			t.Fatal("unsafe URL reached smoke")
-		}
-		b, _ := json.Marshal(r)
-		if strings.Contains(string(b), raw) || strings.Contains(string(b), "never-log") {
-			t.Fatal("URL leaked to receipt")
-		}
 	}
 }
 func TestExclusivePrivateEvidence(t *testing.T) {

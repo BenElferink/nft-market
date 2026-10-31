@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,7 +32,10 @@ func TestReplayPoolOneAdmitsProviderBeforeSnapshotAndRefusesChangedPoint(t *test
 			if _, err := admin.Pool.Exec(ctx, `INSERT INTO discover_addresses(chain,address,body) VALUES('cardano','replay-venue','{"createdSlot":5100,"spentSlot":5100}')`); err != nil {
 				t.Fatal(err)
 			}
-			one, err := store.Open(ctx, config.Config{DatabaseURL: os.Getenv("TEST_DATABASE_URL"), DatabaseMaxConnections: 1})
+			pc := admin.Pool.Config()
+			pc.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(ctx, pc)
+			one := &store.DB{Pool: pool}
 			if err != nil {
 				t.Fatal(err)
 			}

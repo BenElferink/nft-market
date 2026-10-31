@@ -3,7 +3,7 @@
 The workspace checks production dependencies without exceptions and also checks
 development tools. Vitest 4.1.11 and lint-staged 17.6.0 replace their vulnerable
 older dependency chains. The unused workspace Vercel CLI was removed: repository
-commands, Git-based Vercel deployment and the GKE Makefile do not invoke it. No
+commands, Git-based Vercel deployment and the Render tooling do not invoke it. No
 production package was removed to conceal an advisory.
 
 One development-only exception remains: CVE-2026-93687 / GHSA-vfj7-8cjw-p6xm in

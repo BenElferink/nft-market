@@ -317,7 +317,7 @@ func TestJPGActualBrowserUnpricedHistoryProcessRollbackReplay(t *testing.T) {
 				}
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_unpriced_fail_activity() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced unpriced rollback'; END $$; CREATE TRIGGER jpg_unpriced_fail_activity BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION jpg_unpriced_fail_activity()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_unpriced_fail_activity() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced unpriced rollback'; END $$; CREATE TRIGGER jpg_unpriced_fail_activity BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_unpriced_fail_activity()`); err != nil {
 				t.Fatal(err)
 			}
 			work := Work{Kind: "spend-tx", Venue: "jpg-v2", Address: source.Address, TxHash: f.hash, Match: &source}
@@ -328,7 +328,7 @@ func TestJPGActualBrowserUnpricedHistoryProcessRollbackReplay(t *testing.T) {
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity)+(SELECT count(*) FROM activity_members)+(SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial unpriced action survived rollback", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_unpriced_fail_activity ON activity;DROP FUNCTION jpg_unpriced_fail_activity()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_unpriced_fail_activity ON activity;DROP FUNCTION application.jpg_unpriced_fail_activity()`); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

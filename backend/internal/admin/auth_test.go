@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -177,10 +176,8 @@ func TestRequestBoundaries(t *testing.T) {
 		t.Fatal("deep route failed")
 	}
 }
-func TestProxyAttribution(t *testing.T) {
+func TestForwardedHeadersCannotChangePeerAttribution(t *testing.T) {
 	s := testServer(t)
-	s.Settings.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("130.211.0.0/22")}
-	s.Settings.Frontend = netip.MustParseAddr("203.0.113.8")
 	r := httptest.NewRequest("POST", s.Settings.Origin+"/api/v1/session", nil)
 	r.RemoteAddr = "192.0.2.5:123"
 	r.Header.Set("X-Forwarded-For", "198.51.100.6, 203.0.113.8")
@@ -188,8 +185,8 @@ func TestProxyAttribution(t *testing.T) {
 		t.Fatal("untrusted header spoofed limiter")
 	}
 	r.RemoteAddr = "130.211.1.4:123"
-	if s.clientIP(r) != "198.51.100.6" {
-		t.Fatal("trusted chain unresolved")
+	if s.clientIP(r) != "130.211.1.4" {
+		t.Fatal("unverified forwarding header changed peer identity")
 	}
 	r.Header.Set("X-Forwarded-For", "198.51.100.6, 203.0.113.99")
 	if s.clientIP(r) != "130.211.1.4" {

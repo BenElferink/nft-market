@@ -103,17 +103,17 @@ func collectLocalEvidence(ctx context.Context, pool *pgxpool.Pool, spec fixtureS
 	// Fixed relation names only. Local planner statistics do not alter protected
 	// economic rows and are not settings or evidence from a native target.
 	for _, relation := range evidenceRelations {
-		if _, err = pool.Exec(ctx, "ANALYZE public."+relation); err != nil {
+		if _, err = pool.Exec(ctx, "ANALYZE "+relation); err != nil {
 			return dataset, evidence, errors.New("local statistics unavailable")
 		}
 		evidence.AnalyzedRelations = append(evidence.AnalyzedRelations, relation)
 		var item RelationEvidence
-		if err = pool.QueryRow(ctx, `SELECT c.relname,pg_table_size(c.oid),pg_indexes_size(c.oid),pg_total_relation_size(c.oid),c.reltuples::double precision FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=$1 AND c.relkind='r'`, relation).Scan(&item.Name, &item.RelationBytes, &item.IndexBytes, &item.TotalBytes, &item.EstimatedRows); err != nil || item.RelationBytes < 0 || item.IndexBytes < 0 || item.TotalBytes < 0 || !finiteNonnegative(item.EstimatedRows) {
+		if err = pool.QueryRow(ctx, `SELECT c.relname,pg_table_size(c.oid),pg_indexes_size(c.oid),pg_total_relation_size(c.oid),c.reltuples::double precision FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('catalogue','application') AND c.relname=$1 AND c.relkind='r'`, relation).Scan(&item.Name, &item.RelationBytes, &item.IndexBytes, &item.TotalBytes, &item.EstimatedRows); err != nil || item.RelationBytes < 0 || item.IndexBytes < 0 || item.TotalBytes < 0 || !finiteNonnegative(item.EstimatedRows) {
 			return dataset, evidence, errors.New("local relation evidence unavailable")
 		}
 		evidence.Relations = append(evidence.Relations, item)
 	}
-	indexes, err := pool.Query(ctx, `SELECT i.relname,t.relname,pg_relation_size(i.oid),x.indisready,x.indisvalid FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='public' AND t.relname=ANY($1::text[]) ORDER BY t.relname,i.relname`, evidenceRelations)
+	indexes, err := pool.Query(ctx, `SELECT i.relname,t.relname,pg_relation_size(i.oid),x.indisready,x.indisvalid FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname IN('catalogue','application') AND t.relname=ANY($1::text[]) ORDER BY t.relname,i.relname`, evidenceRelations)
 	if err != nil {
 		return dataset, evidence, errors.New("local index evidence unavailable")
 	}

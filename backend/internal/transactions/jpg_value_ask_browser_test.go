@@ -44,7 +44,7 @@ func TestBrowserJPGValueAuthorizationFixture(t *testing.T) {
 	if authority.KeyHash() != f.Release.FeeAuthorizationKeyHash {
 		t.Fatal("fixture authority differs from immutable release")
 	}
-	s := Service{Provider: p, Release: &f.Release, Network: "mainnet", Loyalty: &db, Signer: authority}
+	s := Service{Activation: config.Activation{MarketIsLive: true}, Provider: p, Release: &f.Release, Network: "mainnet", Loyalty: &db, Signer: authority}
 	db.FeeAuthorizationKeyHash = authority.KeyHash()
 	fingerprint, count, err := feeOperation(f.Request, nil)
 	if err != nil || count != 1 {

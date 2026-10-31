@@ -9,8 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/benelferink/nft-market/backend/internal/config"
 )
 
 // These tests move only their disposable SQL fixture's deadlines. They prove
@@ -59,7 +57,7 @@ func recoveryCandidate(t *testing.T, db *DB, r ProviderSessionRequest) ProviderS
 }
 
 func TestProviderSessionRecoveryCrashFencesAndResolves(t *testing.T) {
-	db, raw, p := admissionFixture(t)
+	db, _, p := admissionFixture(t)
 	ctx := context.Background()
 	first := takeSession(t, db, sessionRequest(p, 1, 0))
 	second := sessionRequest(p, 2, 1)
@@ -70,7 +68,7 @@ func TestProviderSessionRecoveryCrashFencesAndResolves(t *testing.T) {
 		t.Fatal("quarantine skipped", d, err)
 	}
 	recoveryExpire(t, db, first.Port)
-	restarted, err := Open(ctx, config.Config{DatabaseURL: raw})
+	restarted, err := reopenIntegrationDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +111,7 @@ func TestProviderSessionRecoveryCrashFencesAndResolves(t *testing.T) {
 }
 
 func TestProviderSessionRecoveryConcurrentCandidatesAndFairness(t *testing.T) {
-	db, raw, p := admissionFixture(t)
+	db, _, p := admissionFixture(t)
 	ctx := context.Background()
 	first := takeSession(t, db, sessionRequest(p, 1, 4))
 	ingestion, foreground := sessionRequest(p, 2, 0), sessionRequest(p, 3, 1)
@@ -127,7 +125,7 @@ func TestProviderSessionRecoveryConcurrentCandidatesAndFairness(t *testing.T) {
 	if d, err := db.ProviderSession(ctx, "take", foreground); err != nil || d.Allowed {
 		t.Fatal("fair class skipped", d, err)
 	}
-	replica, err := Open(ctx, config.Config{DatabaseURL: raw})
+	replica, err := reopenIntegrationDB(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,39 +459,7 @@ func TestProviderSessionRecoveryRoleBoundaries(t *testing.T) {
 	db, _ := integrationDB(t)
 	p := AdmissionPort{Network: "mainnet", Provider: "kupo", ID: strings.Repeat("a", 64)}
 	ctx := context.Background()
-	roles := []string{"aggro_api", "aggro_indexer", "aggro_authorizer", "aggro_operator", "aggro_console_collector", "aggro_console_web", "aggro_capacity_controller"}
-	created := []string{}
-	t.Cleanup(func() {
-		if _, err := db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
-			t.Error(err)
-			return
-		}
-		for _, role := range created {
-			if _, err := db.Pool.Exec(ctx, "DROP ROLE "+role); err != nil {
-				t.Error(err)
-			}
-		}
-	})
-	for _, role := range roles {
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=$1)`, role).Scan(&exists); err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			if _, err := db.Pool.Exec(ctx, "CREATE ROLE "+role+" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE"); err != nil {
-				t.Fatal(err)
-			}
-			created = append(created, role)
-		}
-	}
-	// Create service roles before all migrations:030 really grants the old
-	// helper, then041 must revoke those preserved-OID grants after renaming it.
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Pool.Exec(ctx, `SELECT provider_admission_reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
+	roles := []string{"aggro_render_api", "aggro_render_broker", "aggro_render_authorizer", "aggro_render_console"}
 	for i, role := range roles {
 		conn, err := db.Pool.Acquire(ctx)
 		if err != nil {
@@ -512,7 +478,6 @@ func TestProviderSessionRecoveryRoleBoundaries(t *testing.T) {
 			`SELECT provider_session_recovery_failure(1,1,'transport')`,
 			`SELECT * FROM provider_session_admit_conservative('take','mainnet','ogmios',repeat('a',64),repeat('b',32),0::smallint,0::bigint,12000,1000,2000)`,
 			`SELECT provider_session_confirm_terminated_conservative('mainnet','ogmios',repeat('a',64),repeat('b',32),1,true,repeat('c',64))`,
-			`SELECT provider_admission_reconcile_grants()`,
 			`SELECT provider_session_confirm_terminated('mainnet','ogmios',repeat('a',64),repeat('b',32),1,true,repeat('c',64))`,
 		} {
 			if _, err = conn.Exec(ctx, sql); err == nil {
@@ -520,7 +485,7 @@ func TestProviderSessionRecoveryRoleBoundaries(t *testing.T) {
 			}
 		}
 		_, mutateErr := conn.Exec(ctx, `SELECT * FROM provider_ogmios_session_admit('cancel','mainnet','ogmios',$1,$2,0::smallint,0::bigint,12000,1000,2000)`, p.ID, fmt.Sprintf("%032x", i+1))
-		mutator := i < 4
+		mutator := role == "aggro_render_broker"
 		if (mutateErr == nil) != mutator {
 			t.Error("mutator scope changed", role, mutateErr)
 		}
@@ -529,7 +494,7 @@ func TestProviderSessionRecoveryRoleBoundaries(t *testing.T) {
 			t.Error("outcome scope changed", role, outcomeErr)
 		}
 		_, metricsErr := conn.Exec(ctx, `SELECT * FROM provider_session_recovery_metrics()`)
-		if (metricsErr == nil) != (mutator || role == "aggro_console_collector") {
+		if (metricsErr == nil) != mutator {
 			t.Error("redacted metrics scope wrong", role, metricsErr)
 		}
 		if _, err = conn.Exec(ctx, "RESET ROLE"); err != nil {

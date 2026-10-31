@@ -1,155 +1,118 @@
 package feeauthorizer
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"golang.org/x/oauth2"
+	"github.com/benelferink/nft-market/backend/internal/serviceauth"
 )
 
-func privateRequest(mode string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, fixtureAuthorizerOrigin+"/transactions/submit", strings.NewReader(`{"bodyHash":"unchanged"}`))
-	r.Header.Set("Authorization", "Bearer fixture")
-	if mode == CloudRunPlatformTLS {
-		r.TLS = nil
-		r.Header.Set("X-Forwarded-Proto", "https")
-	} else {
-		r.TLS = &tls.ConnectionState{Version: tls.VersionTLS12}
-	}
+const fixtureAuthorizerOrigin = "https://authorizer.internal"
+
+// Unit tests supply the verified connection state produced by TLS. The real
+// certificate handshake and client constructor are exercised separately.
+func privateRequest(method, path string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, fixtureAuthorizerOrigin+path, body)
+	identity, _ := url.Parse(serviceauth.API.URI())
+	leaf := &x509.Certificate{URIs: []*url.URL{identity}}
+	r.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf}}}
 	return r
 }
+
 func TestPrivateRequestRejectsForgedOriginProxyAndTransportContext(t *testing.T) {
-	for _, mode := range []string{ApplicationTLS, CloudRunPlatformTLS} {
-		t.Run(mode, func(t *testing.T) {
-			for _, failure := range []string{"host", "browser-origin", "forwarded", "forwarded-host", "forwarded-host-list", "forwarded-scheme", "forwarded-scheme-list", "transport", "duplicate-authorization", "proxy-cannot-authenticate"} {
-				t.Run(failure, func(t *testing.T) {
-					var calls, auth atomic.Int32
-					server := Server{Audience: fixtureAuthorizerOrigin, CallerEmail: fixtureAPICaller, Transport: mode, VerifyCaller: func(context.Context, string) error { auth.Add(1); return nil }}
-					r := privateRequest(mode)
-					switch failure {
-					case "host":
-						r.Host = "forged.run.app"
-					case "browser-origin":
-						r.Header.Set("Origin", "https://aggro.pro")
-					case "forwarded":
-						r.Header.Set("Forwarded", "for=127.0.0.1;proto=https;host="+r.Host)
-					case "forwarded-host":
-						r.Header.Set("X-Forwarded-Host", "forged.run.app")
-					case "forwarded-host-list":
-						r.Header.Add("X-Forwarded-Host", r.Host)
-						r.Header.Add("X-Forwarded-Host", "forged.run.app")
-					case "forwarded-scheme":
-						r.Header.Set("X-Forwarded-Proto", "http")
-					case "forwarded-scheme-list":
-						r.Header.Set("X-Forwarded-Proto", "https,http")
-					case "transport":
-						if mode == CloudRunPlatformTLS {
-							r.Header.Del("X-Forwarded-Proto")
-						} else {
-							r.TLS = nil
-							r.Header.Set("X-Forwarded-Proto", "https")
-							r.Header.Set("X-Fee-Authorizer-Transport", CloudRunPlatformTLS)
-						}
-					case "duplicate-authorization":
-						server.VerifyCaller = nil
-						r.Header.Add("Authorization", "Bearer duplicate")
-					case "proxy-cannot-authenticate":
-						server.VerifyCaller = nil
-						r.Header.Del("Authorization")
-						r.Header.Set("X-Serverless-Authorization", "Bearer forged-platform-header")
-						r.Header.Set("X-Goog-Authenticated-User-Email", fixtureAPICaller)
-						r.Header.Set("X-Forwarded-For", "127.0.0.1")
-					}
-					w := httptest.NewRecorder()
-					server.wrap(func(*http.Request) (any, error) { calls.Add(1); return nil, nil })(w, r)
-					if w.Code != 403 || calls.Load() != 0 || auth.Load() != 0 {
-						t.Fatal("forged request context reached identity discovery or private operation", w.Code, calls.Load(), auth.Load())
-					}
-				})
+	for _, failure := range []string{"host", "browser-origin", "forwarded", "forwarded-host", "forwarded-host-list", "forwarded-scheme", "forwarded-scheme-list", "transport", "bearer", "duplicate-authorization", "proxy-cannot-authenticate"} {
+		t.Run(failure, func(t *testing.T) {
+			var calls atomic.Int32
+			server := Server{Origin: fixtureAuthorizerOrigin}
+			r := privateRequest(http.MethodPost, "/transactions/submit", strings.NewReader(`{"bodyHash":"unchanged"}`))
+			switch failure {
+			case "host":
+				r.Host = "forged.internal"
+			case "browser-origin":
+				r.Header.Set("Origin", "https://aggro.pro")
+			case "forwarded":
+				r.Header.Set("Forwarded", "for=127.0.0.1;proto=https;host="+r.Host)
+			case "forwarded-host":
+				r.Header.Set("X-Forwarded-Host", "forged.internal")
+			case "forwarded-host-list":
+				r.Header.Add("X-Forwarded-Host", r.Host)
+				r.Header.Add("X-Forwarded-Host", "forged.internal")
+			case "forwarded-scheme":
+				r.Header.Set("X-Forwarded-Proto", "http")
+			case "forwarded-scheme-list":
+				r.Header.Set("X-Forwarded-Proto", "https,http")
+			case "transport":
+				r.TLS = nil
+				r.Header.Set("X-Forwarded-Proto", "https")
+			case "bearer":
+				r.Header.Set("Authorization", "Bearer synthetic")
+			case "duplicate-authorization":
+				r.Header.Add("Authorization", "Bearer synthetic")
+				r.Header.Add("Authorization", "Bearer duplicate")
+			case "proxy-cannot-authenticate":
+				r.TLS.VerifiedChains = nil
+				r.Header.Set("X-Serverless-Authorization", "Bearer forged")
+			}
+			w := httptest.NewRecorder()
+			server.wrap(func(*http.Request) (any, error) { calls.Add(1); return nil, nil })(w, r)
+			if w.Code != 403 || calls.Load() != 0 {
+				t.Fatal("forged context reached private operation", w.Code, calls.Load())
 			}
 		})
 	}
 }
-func TestCloudAuthorizerConcurrencyIsBoundedWithoutBlockingOtherInstances(t *testing.T) {
-	server := Server{Audience: fixtureAuthorizerOrigin, CallerEmail: fixtureAPICaller, Transport: CloudRunPlatformTLS, VerifyCaller: func(context.Context, string) error { return nil }}
-	started := make(chan struct{}, 4)
+
+func TestAuthorizerConcurrencyIsBounded(t *testing.T) {
+	server := Server{Origin: fixtureAuthorizerOrigin}
+	started, done := make(chan struct{}, 16), make(chan struct{}, 16)
 	release := make(chan struct{})
-	done := make(chan struct{}, 4)
+	defer close(release)
 	handler := server.wrap(func(*http.Request) (any, error) {
 		started <- struct{}{}
 		<-release
 		return map[string]bool{"ok": true}, nil
 	})
-	for range 4 {
-		go func() { handler(httptest.NewRecorder(), privateRequest(CloudRunPlatformTLS)); done <- struct{}{} }()
+	for range 16 {
+		go func() {
+			handler(httptest.NewRecorder(), privateRequest(http.MethodPost, "/transactions/submit", nil))
+			done <- struct{}{}
+		}()
 	}
-	for range 4 {
+	for range 16 {
 		select {
 		case <-started:
-		case <-time.After(time.Second):
-			close(release)
-			t.Fatal("bounded authorizer work did not start")
+		case <-time.After(5 * time.Second):
+			t.Fatal("bounded work did not start")
 		}
 	}
 	w := httptest.NewRecorder()
-	handler(w, privateRequest(CloudRunPlatformTLS))
-	close(release)
-	for range 4 {
+	handler(w, privateRequest(http.MethodPost, "/transactions/submit", nil))
+	if w.Code != 503 || !strings.Contains(w.Body.String(), "busy") {
+		t.Fatal("private capacity not bounded", w.Code)
+	}
+	// Let every accepted operation finish, then confirm capacity is returned.
+	for range 16 {
+		release <- struct{}{}
+	}
+	for range 16 {
 		<-done
 	}
-	if w.Code != 503 || server.inFlight.Load() != 0 || !strings.Contains(w.Body.String(), "busy") {
-		t.Fatal("per-instance private capacity was multiplied", w.Code, server.inFlight.Load())
-	}
-}
-func TestAuthorizerClientRejectsKeyMaterialAndUnboundIdentityBeforeDiscovery(t *testing.T) {
-	for _, failure := range []string{"kms-key", "serving-key", "audience", "missing-caller", "ca-in-platform", "unknown-mode", "unavailable-system-roots"} {
-		t.Run(failure, func(t *testing.T) {
-			settings := cloudClientSettings()
-			deps := clientDependencies{tokenSource: func(context.Context, string) (oauth2.TokenSource, error) {
-				t.Error("invalid settings reached credentials discovery")
-				return nil, errors.New("unexpected credentials")
-			}, systemRoots: func() (*x509.CertPool, error) { return x509.NewCertPool(), nil }}
-			switch failure {
-			case "kms-key":
-				settings.KMSVersion = "unapproved-key"
-			case "serving-key":
-				settings.TLSKey = "unapproved-key-file"
-			case "audience":
-				settings.Audience = "https://other.run.app"
-			case "missing-caller":
-				settings.CallerEmail = ""
-			case "ca-in-platform":
-				settings.CAFile = "unapproved-ca-file"
-			case "unknown-mode":
-				settings.Transport = "auto"
-			case "unavailable-system-roots":
-				deps.systemRoots = func() (*x509.CertPool, error) { return nil, errors.New("system roots unavailable") }
-			}
-			if client, err := newConfiguredClient(context.Background(), settings, deps); err == nil || client != nil {
-				t.Fatal("unqualified API client acquired a private caller", err)
-			}
-		})
-	}
-	// The legacy constructor must also bind the audience exactly and may not
-	// silently switch from its explicit custom CA to public system trust.
-	for _, audience := range []string{"", "https://other.example"} {
-		if client, err := NewClient(context.Background(), "https://private.example", audience, "unread-ca-file"); err == nil || client != nil {
-			t.Fatal("legacy client accepted an unbound audience")
-		}
+	if server.inFlight.Load() != 0 {
+		t.Fatal("private capacity leaked")
 	}
 }
 
 func TestPrivateHealthAndConfigDoNotExposeIdentityOrSigningConfiguration(t *testing.T) {
-	server := Server{Audience: fixtureAuthorizerOrigin, CallerEmail: fixtureAPICaller, Transport: CloudRunPlatformTLS}
-	server.Config.DatabaseURL = "postgresql://fixture:never-public@cloudsql/private"
+	server := Server{Origin: fixtureAuthorizerOrigin}
+	server.Config.DatabaseURL = "postgresql://fixture:never-public@database/private"
 	server.Config.OgmiosKey = "never-public-provider"
 	for _, tc := range []struct {
 		path   string
@@ -161,11 +124,11 @@ func TestPrivateHealthAndConfigDoNotExposeIdentityOrSigningConfiguration(t *test
 		r.Header.Set("X-Forwarded-Proto", "https")
 		server.Handler().ServeHTTP(w, r)
 		if w.Code != tc.status {
-			t.Fatal("private health/config contract changed", tc.path, w.Code)
+			t.Fatal(tc.path, w.Code)
 		}
-		for _, sensitive := range []string{"never-public", fixtureAPICaller, fixtureAuthorizerOrigin, "cloudkms", "postgresql://"} {
-			if strings.Contains(w.Body.String(), sensitive) {
-				t.Fatal("private health/config disclosed configuration", tc.path)
+		for _, secret := range []string{"never-public", fixtureAuthorizerOrigin, "postgresql://"} {
+			if strings.Contains(w.Body.String(), secret) {
+				t.Fatal("private configuration disclosed", tc.path)
 			}
 		}
 	}

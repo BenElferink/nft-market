@@ -22,10 +22,7 @@ func TestPipelinePolicyStoredCountsPreserveZeroUnknownAndContext(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO collections(chain,policy_id,body)VALUES('cardano',$1,'{}')`, unknown); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Pool.Exec(ctx, `SELECT console_observe.reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	check := func(key string, want []*float64, completeness string) {
 		t.Helper()
 		node, err := ReadPipelineDetail(ctx, web, pipelineID(pipelineIdentity{Kind: "policy", Key: key}))
@@ -98,7 +95,7 @@ func TestPipelinePolicyCountsAreBatchedAfterPageAndReadOnly(t *testing.T) {
  SELECT 'cardano','04'||lpad(to_hex(g),54,'0'),g,g,g,'{}' FROM generate_series(1,103)g`); err != nil {
 		t.Fatal(err)
 	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	page, err := ReadPipelineChildren(ctx, web, pipelineID(pipelineIdentity{Kind: "shard", Key: "0"}), "", "", 100)
 	if err != nil || len(page.Items) != 100 || page.NextCursor == nil {
 		t.Fatalf("bounded policy page: %d %v", len(page.Items), err)
@@ -127,7 +124,7 @@ func TestPipelinePolicyCountsAreBatchedAfterPageAndReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rawRead, safeRead, safeWrite bool
-	if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('aggro_console_web','public.collections','SELECT'),has_table_privilege('aggro_console_web','console_observe.pipeline_policy_evidence','SELECT'),has_table_privilege('aggro_console_web','console_observe.pipeline_policy_evidence','UPDATE')`).Scan(&rawRead, &safeRead, &safeWrite); err != nil || rawRead || !safeRead || safeWrite {
+	if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('aggro_render_console','catalogue.collections','SELECT'),has_table_privilege('aggro_render_console','console_observe.pipeline_policy_evidence','SELECT'),has_table_privilege('aggro_render_console','console_observe.pipeline_policy_evidence','UPDATE')`).Scan(&rawRead, &safeRead, &safeWrite); err != nil || rawRead || !safeRead || safeWrite {
 		t.Fatalf("policy evidence grants: raw%t safe%t write%t %v", rawRead, safeRead, safeWrite, err)
 	}
 	_, err = web.Pool.Exec(ctx, `UPDATE console_observe.pipeline_policy_evidence SET asset_units=0 WHERE key=$1`, "04"+strings.Repeat("0", 53)+"1")

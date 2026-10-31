@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/benelferink/nft-market/backend/registry"
-	"net/netip"
 	"net/url"
 	"os"
 	"reflect"
@@ -42,14 +41,13 @@ type Public struct {
 	TradingAvailable bool     `json:"tradingAvailable"`
 }
 type Config struct {
+	Activation                                   Activation
 	Runtime                                      DatabaseRuntime
 	ProviderAdmission                            ProviderAdmission
 	UTxORPCURL, UTxORPCKey                       string
 	AdderBridgePath, UTxORPCKeyHeader            string
 	UTxORPCOriginalCBOR, UTxORPCMeteringVerified bool
 	DatabaseMaxConnections                       int32
-	TrustedProxyCIDRs                            []netip.Prefix
-	TrustedFrontendIP                            netip.Addr
 
 	BlockfrostFallbackUntil                                         time.Time
 	HistorySource                                                   string
@@ -74,6 +72,11 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"), DatabaseCA: os.Getenv("DATABASE_SSL_CA_FILE"), DatabaseServerName: os.Getenv("DATABASE_SSL_SERVERNAME"),
 		KupoURL: os.Getenv("KUPO_URL"), KupoKey: os.Getenv("KUPO_API_KEY"), OgmiosURL: os.Getenv("OGMIOS_URL"), OgmiosKey: os.Getenv("OGMIOS_API_KEY"),
 		BlockfrostKey: os.Getenv("BLOCKFROST_PROJECT_ID"), KoiosURL: env("KOIOS_URL", "https://api.koios.rest/api/v1"), MediaBucket: os.Getenv("MEDIA_BUCKET"), Listen: env("LISTEN", ":8080"), ADAUSDOverride: os.Getenv("ADA_USD_RATE"), RequestTimeout: 20 * time.Second, AllowedOrigins: map[string]bool{}}
+	var activationErr error
+	c.Activation, activationErr = loadActivation()
+	if activationErr != nil {
+		return c, activationErr
+	}
 	var listenErr error
 	c.Listen, listenErr = loadListen(":8080")
 	if listenErr != nil {
@@ -149,25 +152,16 @@ func Load() (Config, error) {
 		}
 		c.Public.Release = &r
 	}
-	if raw := os.Getenv("TRUSTED_PROXY_CIDRS"); raw != "" {
-		for _, cidr := range strings.Split(raw, ",") {
-			prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
-			if err != nil || prefix.Bits() == 0 {
-				return c, errors.New("invalid trusted proxy CIDR")
-			}
-			c.TrustedProxyCIDRs = append(c.TrustedProxyCIDRs, prefix.Masked())
+	for _, key := range []string{"TRUSTED_PROXY_CIDRS", "TRUSTED_FRONTEND_IP"} {
+		if os.Getenv(key) != "" {
+			return c, fmt.Errorf("%s is retired; ingress identity requires native Render qualification", key)
 		}
-		ip, err := netip.ParseAddr(os.Getenv("TRUSTED_FRONTEND_IP"))
-		if err != nil || !ip.IsGlobalUnicast() {
-			return c, errors.New("trusted proxy configuration requires the exact Gateway frontend IP")
-		}
-		c.TrustedFrontendIP = ip.Unmap()
 	}
 	if err := ValidateChainSource(&c); err != nil {
 		return c, err
 	}
-	// The API verifies release bytes, provider identity and registry initialization
-	// before advertising trading. Merely supplying a file never enables it.
+	// The API requires explicit activation, then verifies release bytes, provider
+	// identity and registry initialization before advertising trading.
 	return c, nil
 }
 func env(k, fallback string) string {

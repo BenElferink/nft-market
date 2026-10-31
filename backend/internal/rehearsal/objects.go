@@ -17,8 +17,8 @@ import (
 	"github.com/benelferink/nft-market/backend/internal/evidence"
 )
 
-// FileObjects is an immutable LOCAL fixture, not a GCS emulator or cloud client.
-// Its generations persist between the prepare and post-pg_restore processes.
+// FileObjects is an immutable LOCAL fixture, not a cloud client.
+// Its opaque versions persist when the fixture is reopened.
 type FileObjects struct{ Dir string }
 type objectFile struct {
 	Bucket string         `json:"bucket"`
@@ -82,7 +82,7 @@ func (f *FileObjects) Create(ctx context.Context, bucket, name string, body []by
 	if n == 0 {
 		n = 1
 	}
-	obj := archive.Object{Generation: strconv.FormatUint(n, 10), Size: int64(len(body))}
+	obj := archive.Object{VersionID: strconv.FormatUint(n, 10), Size: int64(len(body))}
 	out, err := os.OpenFile(f.path(bucket, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if os.IsExist(err) {
 		old, e := f.read(bucket, name)
@@ -104,7 +104,7 @@ func (f *FileObjects) Create(ctx context.Context, bucket, name string, body []by
 	err = errors.Join(err, out.Close())
 	return obj, err
 }
-func (f *FileObjects) Range(ctx context.Context, bucket, name, generation string, offset, length uint64) (archive.Object, []byte, error) {
+func (f *FileObjects) Range(ctx context.Context, bucket, name, version string, offset, length uint64) (archive.Object, []byte, error) {
 	if err := ctx.Err(); err != nil {
 		return archive.Object{}, nil, err
 	}
@@ -115,7 +115,7 @@ func (f *FileObjects) Range(ctx context.Context, bucket, name, generation string
 	if err != nil {
 		return archive.Object{}, nil, err
 	}
-	if o.Object.Generation != generation {
+	if o.Object.VersionID != version {
 		return archive.Object{}, nil, evidence.ErrUnavailable
 	}
 	if offset > uint64(len(o.Body)) || length > uint64(len(o.Body))-offset {

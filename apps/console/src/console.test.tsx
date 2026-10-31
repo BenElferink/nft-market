@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
@@ -7,7 +7,7 @@ import { queryClient, request } from "./api";
 import { DataContent, Metric, Observation, Value } from "./components";
 import { chartPoints, History } from "./history";
 import { format } from "./format";
-import { Screen, workloadTotals } from "./screens";
+import { Screen } from "./screens";
 
 function wrap(element: React.ReactNode, url = "/overview") {
   return render(
@@ -66,125 +66,6 @@ describe("evidence semantics", () => {
     expect(container.querySelectorAll("time")).toHaveLength(2);
     expect(container.querySelector("time")?.dateTime).toBe("2026-10-18T10:00:00.000Z");
   });
-  const activeContainer = {
-    cpuCores: 0.25,
-    memoryBytes: 128 * 1024 * 1024,
-    cpuRequestCores: 0.5,
-    cpuLimitCores: 1,
-    memoryRequestBytes: 256 * 1024 * 1024,
-    memoryLimitBytes: 512 * 1024 * 1024,
-  };
-  const podFixture = {
-    workloads: [
-      { name: "active-owner", pods: 1, cpuCores: 999 },
-      { name: "zero-replica-controller", pods: 0, cpuCores: null },
-      { name: "completed-migration", pods: 1, cpuCores: null },
-    ],
-    pods: [
-      {
-        name: "active-pod",
-        phase: "Running",
-        ready: true,
-        containers: [activeContainer],
-      },
-      {
-        name: "migration-job",
-        phase: "Succeeded",
-        ready: false,
-        containers: [{ cpuCores: null }],
-      },
-      {
-        name: "failed-job",
-        phase: "Failed",
-        ready: false,
-        containers: [{ ...activeContainer, cpuCores: 50 }],
-      },
-    ],
-  };
-  it("totals active pod containers once and excludes terminal jobs and empty controllers", () => {
-    expect(workloadTotals(podFixture)).toEqual({
-      ...activeContainer,
-      pods: 3,
-      readyPods: 1,
-    });
-  });
-  it("preserves unknown active metrics, real zero and missing versus empty inventory", () => {
-    const incomplete = workloadTotals({
-      pods: [
-        {
-          phase: "Running",
-          containers: [
-            activeContainer,
-            { ...activeContainer, cpuCores: null, memoryRequestBytes: null },
-          ],
-        },
-      ],
-    });
-    expect(incomplete.cpuCores).toBeNull();
-    expect(incomplete.memoryRequestBytes).toBeNull();
-    expect(incomplete.memoryBytes).toBe(activeContainer.memoryBytes * 2);
-    expect(incomplete.cpuLimitCores).toBe(2);
-    expect(
-      workloadTotals({
-        pods: [
-          {
-            phase: "Pending",
-            containers: [{ ...activeContainer, cpuCores: 0, memoryBytes: 0 }],
-          },
-        ],
-      }),
-    ).toMatchObject({ cpuCores: 0, memoryBytes: 0 });
-    expect(workloadTotals({}).cpuCores).toBeNull();
-    expect(workloadTotals({ pods: [] })).toEqual({
-      cpuCores: 0,
-      memoryBytes: 0,
-      cpuRequestCores: 0,
-      cpuLimitCores: 0,
-      memoryRequestBytes: 0,
-      memoryLimitBytes: 0,
-      pods: 0,
-      readyPods: 0,
-    });
-    expect(
-      workloadTotals({
-        pods: [
-          { phase: "Succeeded", containers: [] },
-          { phase: "Failed", containers: null },
-        ],
-      }).cpuCores,
-    ).toBe(0);
-    expect(
-      workloadTotals({ pods: [{ phase: "Running", containers: [] }] }).cpuCores,
-    ).toBeNull();
-    expect(
-      workloadTotals({ pods: [{ phase: "Pending" }] }).memoryBytes,
-    ).toBeNull();
-  });
-  it.each(["infrastructure"] as const)(
-    "renders active-container resource totals on %s",
-    async (name) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string) =>
-          input.includes("history")
-            ? json({ points: [] })
-            : json(observation(podFixture)),
-        ),
-      );
-      wrap(<Screen name={name} />, `/${name}`);
-      const cpu = await screen.findByText("CPU / requested");
-      expect(cpu.closest("article")).toHaveTextContent("0.25 cores");
-      expect(cpu.closest("article")).toHaveTextContent(
-        "0.5 cores requested · active containers",
-      );
-      expect(
-        screen.getByText("Memory / requested").closest("article"),
-      ).toHaveTextContent("128 MiB");
-      expect(
-        screen.getByText("Memory / requested").closest("article"),
-      ).toHaveTextContent("256 MiB requested · active containers");
-    },
-  );
   it("preserves stale last-good evidence and its reason", () => {
     render(
       <Observation
@@ -223,20 +104,20 @@ describe("bounded history", () => {
       const fetcher = vi.fn(async () => json({ points: [] }));
       vi.stubGlobal("fetch", fetcher);
       wrap(
-        <History defaultEntity="kubernetes" />,
+        <History defaultEntity="pipeline" />,
         `/overview?historyEntity=${encodeURIComponent(entity)}`,
       );
       expect(screen.getByRole("combobox", { name: "Source" })).toHaveValue(
-        "kubernetes",
+        "pipeline",
       );
       expect(screen.getByRole("combobox", { name: "Metric" })).toHaveValue(
-        "cpuCores",
+        "historySlot",
       );
       expect(
         await screen.findByText(/No valid samples for this metric/),
       ).toBeInTheDocument();
       expect(fetcher).toHaveBeenCalledWith(
-        expect.stringContaining("entity=kubernetes"),
+        expect.stringContaining("entity=pipeline"),
         expect.anything(),
       );
     },
@@ -244,8 +125,17 @@ describe("bounded history", () => {
 
   const sample = (seconds: number, value: unknown) => ({
     sampledAt: new Date(1_800_000_000_000 + seconds * 1000).toISOString(),
-    data: { transactionsCommitted: value, cpuCores: value },
+    data: { transactionsCommitted: value, historySlot: value },
   });
+  it("separates PostgreSQL 18 WAL I/O resets from WAL record resets", () => {
+    const samples = [
+      { sampledAt: "2026-10-31T00:00:00Z", data: { walWrites: 4, walBytes: 10, walStatsResetAt: "unchanged", walIoStatsResetAt: "before" } },
+      { sampledAt: "2026-10-31T00:00:15Z", data: { walWrites: 8, walBytes: 20, walStatsResetAt: "unchanged", walIoStatsResetAt: "after" } },
+    ];
+    expect(chartPoints(samples, "walWrites").map((point) => point.state)).toContain("Counter reset");
+    expect(chartPoints(samples, "walBytes").map((point) => point.state)).not.toContain("Counter reset");
+  });
+
   it("breaks the chart across missing samples and counter resets", () => {
     const points = chartPoints(
       [sample(0, 5), sample(15, 8), sample(30, 9), sample(180, 2)],
@@ -258,7 +148,7 @@ describe("bounded history", () => {
   it("keeps gauge declines continuous and null metrics unknown", () => {
     const points = chartPoints(
       [sample(0, 5), sample(15, 2), sample(30, null)],
-      "cpuCores",
+      "historySlot",
     );
     expect(points.map((point) => point.state)).toEqual([
       "Observed",
@@ -268,97 +158,6 @@ describe("bounded history", () => {
   });
 });
 describe("navigation and source screens", () => {
-  it("restores filters and selected resource details from a deep link", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string) =>
-        input.includes("/details/")
-          ? json({
-              items: [
-                {
-                  name: "chain",
-                  kind: "StatefulSet",
-                  image: "registry/chain@sha256:abc",
-                },
-              ],
-              nextCursor: null,
-            })
-          : input.includes("history")
-            ? json({ points: [] })
-            : json(
-                observation({
-                  workloads: [
-                    {
-                      name: "chain",
-                      namespace: "cardano",
-                      kind: "StatefulSet",
-                      cpuCores: null,
-                    },
-                    { name: "public", namespace: "public", kind: "Deployment" },
-                  ],
-                  pods: [],
-                  nodes: [],
-                  pvcs: [],
-                  events: [],
-                }),
-              ),
-      ),
-    );
-    wrap(
-      <Screen name="infrastructure" />,
-      "/infrastructure?q=chain&detail=workloads&entity=chain",
-    );
-    expect(
-      await screen.findByRole("heading", { name: "Workloads / evidence" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("searchbox")).toHaveValue("chain");
-    expect(
-      await screen.findByText("registry/chain@sha256:abc"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Deployment")).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Close resource details" }),
-    );
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("complementary", {
-          name: "Selected resource details",
-        }),
-      ).not.toBeInTheDocument(),
-    );
-  });
-  it("keeps database volume capacity visible independently of exporter failures without fetching infrastructure", async () => {
-    const fetcher = vi.fn(async (input: string) =>
-      input.includes("exporter")
-        ? json({}, 503)
-        : input.includes("database/storage")
-          ? json(
-              observation({
-                volumes: [{ name: "pg-data", capacityBytes: 1073741824 }],
-              }),
-            )
-          : input.includes("history")
-            ? json({ points: [] })
-            : json(
-                observation({
-                  logicalBytes: 500,
-                  connections: 4,
-                  capabilities: { status: "ok" },
-                  storage: { tables: [], indexes: [], coverage: {} },
-                }),
-              ),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    wrap(<Screen name="database" />, "/database?tab=storage");
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "could not load this source",
-    );
-    expect(await screen.findByText("pg-data")).toBeInTheDocument();
-    expect(screen.getByText("1 GiB")).toBeInTheDocument();
-    expect(
-      fetcher.mock.calls.some(([url]) => url.includes("infrastructure")),
-    ).toBe(false);
-  });
   it("shows source records from the actual sources response wrapper", async () => {
     vi.stubGlobal(
       "fetch",
@@ -391,7 +190,7 @@ describe("navigation and source screens", () => {
       screen.getByRole("link", { name: "Open operator runbook" }),
     ).toHaveAttribute(
       "href",
-      "https://github.com/BenElferink/nft-market/blob/main/docs/gke.md",
+      "https://github.com/BenElferink/nft-market/blob/main/docs/operator-capabilities.md",
     );
   });
   it("paginates the main failure table through the URL and shows queue parked state", async () => {
@@ -441,7 +240,7 @@ describe("navigation and source screens", () => {
           data: {
             sources: [
               {
-                section: "kubernetes",
+                section: "pipeline",
                 ...observation(null),
                 historyCoverage: {
                   status: "available",

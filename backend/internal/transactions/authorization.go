@@ -109,6 +109,9 @@ func verifyFinalFeeAuthorization(tx *cardano.Transaction, key string, required [
 }
 
 func (s Service) authorizeBody(ctx context.Context, r Request, operation *RegistryOperation, walletCBOR string, tx *cardano.Transaction, p provider.Protocol, requiredKeys []string) (signed string, err error) {
+	if err := s.Activation.RequireLive(); err != nil {
+		return "", err
+	}
 	if s.Release == nil {
 		return "", errors.New("release-pinned fee signer unavailable")
 	}

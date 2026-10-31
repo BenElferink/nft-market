@@ -259,7 +259,7 @@ func TestHistoryPullProductionWindowCommitsExactlyAndFencesFailures(t *testing.T
 			seedHistoryCursor(t, e, 2)
 			job := claimWork(t, e, Work{Kind: "chain-discover"})
 			if failure == "aggregate" {
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION reject_final_history_aggregate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected final aggregate failure'; END $$; CREATE TRIGGER reject_final_history_aggregate BEFORE UPDATE OF asset_count ON collections FOR EACH ROW EXECUTE FUNCTION reject_final_history_aggregate()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.reject_final_history_aggregate() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected final aggregate failure'; END $$; CREATE TRIGGER reject_final_history_aggregate BEFORE UPDATE OF asset_count ON collections FOR EACH ROW EXECUTE FUNCTION application.reject_final_history_aggregate()`); err != nil {
 					t.Fatal(err)
 				}
 			}

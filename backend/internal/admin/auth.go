@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strings"
 	"time"
 )
 
@@ -39,29 +38,7 @@ func (s *Server) clientIP(r *http.Request) string {
 		return "unknown"
 	}
 	peer = peer.Unmap()
-	trusted := false
-	for _, p := range s.Settings.TrustedProxies {
-		if p.Contains(peer) {
-			trusted = true
-			break
-		}
-	}
-	if !trusted || !s.Settings.Frontend.IsValid() {
-		return peer.String()
-	}
-	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	if len(parts) < 2 {
-		return peer.String()
-	}
-	front, e := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1]))
-	if e != nil || front.Unmap() != s.Settings.Frontend.Unmap() {
-		return peer.String()
-	}
-	client, e := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-2]))
-	if e != nil || !client.IsGlobalUnicast() {
-		return peer.String()
-	}
-	return client.Unmap().String()
+	return peer.String()
 }
 func (s *Server) authenticated(r *http.Request) (time.Time, bool, error) {
 	c, e := r.Cookie(s.cookieName())

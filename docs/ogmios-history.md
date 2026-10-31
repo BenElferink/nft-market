@@ -12,7 +12,7 @@ configuring `BLOCKFROST_PROJECT_ID` alone does not enable it. A future RFC3339
 `BLOCKFROST_FALLBACK_UNTIL` may open the fallback for at most one hour. All
 workloads share a PostgreSQL budget of 10 attempts per minute and 1,000 per
 UTC day. Each attempted request consumes budget, and HTTP 429 has no automatic
-retry. See [backend secrets](gke.md#backend-secrets) for activation and scoping.
+retry. See [private broker configuration](private-chain-broker.md) for activation and scoping.
 
 Remote datum probes share a durable three-minute per-hash lease; the complete
 remote lookup is limited to two minutes, including transport retries. Confirmed absence backs off
@@ -32,7 +32,7 @@ Unresolved datums remain visible;
 they do not establish sale or payment evidence.
 
 An operator can explicitly record an accepted-unavailable cohort using
-`datum-accept-unavailable` (see [the operator procedure](gke.md#accepted-unavailable-datums)).
+`datum-accept-unavailable` (see [the operator procedure](operator-capabilities.md)).
 The disposition matches a recorded output **and** its datum hash, not every use
 of that hash. Its detached repair stays durable and unresolved but is excluded
 from ordinary claims, failure recovery and remote lookup. A new output with the
@@ -308,15 +308,13 @@ interpretation incomplete without altering ledger supply. Empty byte strings and
 CIP-25 v2 byte asset names are valid. Byte asset keys use exact token bytes, so
 textual display aliases cannot select a different token's metadata.
 
-SQL006 repairs a prefix previously ingested with detailed JSON treated as plain
-CIP-25 objects. Before applying it, stop every old chain writer and wait for its
-pods to disappear. `make deploy` performs this fence for the managed chain
-Deployment when SQL006 is absent; independently managed writers must also be
-stopped. Do not restart an old writer after target capture. The migration freezes
-the existing history height/slot/hash/watch set in `chain_metadata_repair` and
-clears projected asset/catalog completeness. A fresh database without an existing
-history cursor needs no repair. Obtain a fresh SQL006 backup/restore proof before
-starting the new indexers; SQL005 image records are incompatible rollback targets.
+The retained metadata repair logic handles prefixes previously ingested with
+detailed JSON treated as plain CIP-25 objects. The fresh baseline does not import
+an old prefix or run historical migration scripts. Any separately reviewed repair
+must stop old writers, bind the exact history height/slot/hash/watch set in
+`chain_metadata_repair`, and clear only the corresponding projected completeness.
+A fresh database without a history cursor needs no prefix repair. Recovery and
+writer fencing follow [Render operations](render-runtime.md).
 
 The repair shares the discovery worker queue and its 90-second, 5000-block,
 8 MB pull bounds. Discovery stops after a block reaches 48 distinct minted units;

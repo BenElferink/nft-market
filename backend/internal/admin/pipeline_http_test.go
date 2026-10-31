@@ -42,20 +42,7 @@ func TestPipelineHTTPBoundsErrorsAndAuthentication(t *testing.T) {
 		}
 	}
 }
-func TestDatabaseStorageHTTPOnlyExposesDatabaseVolumes(t *testing.T) {
-	s := testServer(t)
-	cookie := loginFixture(t, s)
-	s.Observe = func(_ context.Context, section string) (Observation, error) {
-		if section != "infrastructure" {
-			t.Fatal(section)
-		}
-		return Observation{Source: "kubernetes", Status: "partial", Reason: "Metric gap", Data: json.RawMessage(`{"pvcs":[{"name":"aggro-pg-1","namespace":"postgres","capacityBytes":123},{"name":"other","namespace":"cardano","capacityBytes":456}],"pods":[{"name":"DO_NOT_EXPOSE"}],"nodes":[{"address":"DO_NOT_EXPOSE"}]}`)}, nil
-	}
-	w := request(s, "GET", "/api/v1/database/storage", "", cookie, "")
-	if w.Code != 200 || strings.Contains(w.Body.String(), "DO_NOT_EXPOSE") || strings.Contains(w.Body.String(), "cardano") || !strings.Contains(w.Body.String(), "aggro-pg-1") || !strings.Contains(w.Body.String(), "partial") {
-		t.Fatal(w.Code, w.Body.String())
-	}
-}
+
 func TestHistoryDiagnosticsCardinalityAndPayloadAllowlist(t *testing.T) {
 	data := map[string]any{"topology": map[string]any{"stages": []any{map[string]any{"id": "stage:catalog", "metrics": map[string]any{"ready": float64(0), "leased": nil, "rawPayload": "SECRET"}}, map[string]any{"id": "stage:invented", "metrics": map[string]any{"ready": float64(4)}}}}}
 	result := historyAggregate("pipeline", data)
@@ -67,9 +54,9 @@ func TestHistoryDiagnosticsCardinalityAndPayloadAllowlist(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		relations = append(relations, map[string]any{"key": "public.table", "name": "table", "kind": "table", "bytes": float64(i), "query": "SECRET"})
 	}
-	result = historyAggregate("database", map[string]any{"storage": map[string]any{"topRelations": relations}, "statsResetAt": "2026-10-19T01:00:00Z", "tuplesReturned": float64(12), "tuplesFetched": float64(4), "durability": map[string]any{"wal": map[string]any{"bytes": float64(123), "statsResetAt": "wal-reset"}, "archiver": map[string]any{"failedCount": float64(0), "statsResetAt": "archive-reset"}}})
+	result = historyAggregate("database", map[string]any{"storage": map[string]any{"topRelations": relations}, "statsResetAt": "2026-10-19T01:00:00Z", "tuplesReturned": float64(12), "tuplesFetched": float64(4), "durability": map[string]any{"wal": map[string]any{"bytes": float64(123), "statsResetAt": "wal-reset", "ioStatsResetAt": "wal-io-reset"}, "archiver": map[string]any{"failedCount": float64(0), "statsResetAt": "archive-reset"}}})
 	raw, _ = json.Marshal(result)
-	if result["tuplesReturned"] != float64(12) || result["tuplesFetched"] != float64(4) || result["walBytes"] != float64(123) || result["walStatsResetAt"] != "wal-reset" || result["archiveFailedCount"] != float64(0) || result["archiverStatsResetAt"] != "archive-reset" || len(result["relations"].([]any)) != 20 || strings.Contains(string(raw), "SECRET") || !strings.Contains(string(raw), "statsResetAt") {
+	if result["tuplesReturned"] != float64(12) || result["tuplesFetched"] != float64(4) || result["walBytes"] != float64(123) || result["walStatsResetAt"] != "wal-reset" || result["walIoStatsResetAt"] != "wal-io-reset" || result["archiveFailedCount"] != float64(0) || result["archiverStatsResetAt"] != "archive-reset" || len(result["relations"].([]any)) != 20 || strings.Contains(string(raw), "SECRET") || !strings.Contains(string(raw), "statsResetAt") {
 		t.Fatal(string(raw))
 	}
 }

@@ -63,7 +63,7 @@ func TestHistoryMetadataRepairSerializesCatalogEntries(t *testing.T) {
 				}
 			}
 			defer release()
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION pause_old_catalog_projection() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='A' THEN PERFORM pg_advisory_xact_lock(714903527); END IF; RETURN NEW; END $$; CREATE TRIGGER pause_old_catalog_projection BEFORE INSERT ON assets FOR EACH ROW EXECUTE FUNCTION pause_old_catalog_projection()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.pause_old_catalog_projection() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='A' THEN PERFORM pg_advisory_xact_lock(714903527); END IF; RETURN NEW; END $$; CREATE TRIGGER pause_old_catalog_projection BEFORE INSERT ON assets FOR EACH ROW EXECUTE FUNCTION application.pause_old_catalog_projection()`); err != nil {
 				t.Fatal(err)
 			}
 			normalDone := make(chan error, 1)

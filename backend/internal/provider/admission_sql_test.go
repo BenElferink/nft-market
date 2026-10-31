@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,53 +22,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-func providerSQLFixture(t *testing.T) *store.DB {
-	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent; real PostgreSQL provider integration not run")
-	}
-	u, e := url.Parse(raw)
-	if e != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("provider integration requires unmodified loopback aggro_go_ci")
-	}
-	ctx := context.Background()
-	db, e := store.Open(ctx, config.Config{DatabaseURL: raw})
-	if e != nil {
-		t.Fatal(e)
-	}
-	conn, e := db.Pool.Acquire(ctx)
-	if e != nil {
-		db.Close()
-		t.Fatal(e)
-	}
-	host, _, e := net.SplitHostPort(conn.Conn().PgConn().Conn().RemoteAddr().String())
-	if e != nil || !config.Loopback(host) {
-		conn.Release()
-		db.Close()
-		t.Fatal("unsafe provider integration peer")
-	}
-	for {
-		var locked bool
-		if e = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(714903518)`).Scan(&locked); e != nil {
-			conn.Release()
-			db.Close()
-			t.Fatal(e)
-		}
-		if locked {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Cleanup(func() { conn.Exec(ctx, `SELECT pg_advisory_unlock(714903518)`); conn.Release(); db.Close() })
-	if _, e = conn.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = db.Migrate(ctx); e != nil {
-		t.Fatal(e)
-	}
-	return db
-}
+func providerSQLFixture(t *testing.T) *store.DB { t.Helper(); return &store.DB{Pool: testdb.Open(t)} }
+
 func admittedClient(db *store.DB, endpoint string, hold time.Duration) *Client {
 	c := New(config.Config{Public: config.Public{Network: "mainnet", NetworkMagic: 764824073}, OgmiosURL: endpoint, ProviderAdmission: config.ProviderAdmission{Required: true, SessionHold: hold, QueueWait: 3 * time.Second}})
 	c.ConfigureAdmission(db)
@@ -212,10 +167,7 @@ func TestProviderAdmissionCrashHelper(t *testing.T) {
 	if os.Getenv("NFT183_CRASH_CHILD") != "yes" {
 		t.Skip("child process helper")
 	}
-	db, e := store.Open(context.Background(), config.Config{DatabaseURL: os.Getenv("TEST_DATABASE_URL")})
-	if e != nil {
-		t.Fatal(e)
-	}
+	db := &store.DB{Pool: testdb.OpenExisting(t)}
 	defer db.Close()
 	c := admittedClient(db, os.Getenv("NFT183_FIXTURE_ENDPOINT"), 8*time.Second)
 	s, e := c.Connect(WithAdmissionClass(context.Background(), AdmissionIngestion))

@@ -11,6 +11,9 @@ import (
 // Resolve queries the node's current ledger, rather than using an indexer's
 // potentially lagging availability view at the signing/submission boundary.
 func (c *Client) Resolve(ctx context.Context, refs []cardano.Ref) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.Resolve(ctx, refs)
+	}
 	if len(refs) == 0 || len(refs) > 200 {
 		return nil, errors.New("invalid ledger reference count")
 	}
@@ -121,6 +124,9 @@ func numberIndex(v any) (uint32, error) {
 // ResolveAddresses fetches a multi-address wallet in one authoritative ledger
 // query rather than spending one public request (and hydration loop) per key.
 func (c *Client) ResolveAddresses(ctx context.Context, addresses []string) ([]cardano.UTxO, error) {
+	if c.Remote != nil {
+		return c.Remote.ResolveAddresses(ctx, addresses)
+	}
 	if len(addresses) == 0 || len(addresses) > 200 {
 		return nil, errors.New("invalid ledger address count")
 	}

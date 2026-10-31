@@ -1,16 +1,16 @@
-// Package media stores immutable objects in private GCS. HTTP callers can only
+// Package media stores immutable objects in private S3. HTTP callers can only
 // read approved database IDs; storage keys are never accepted from requests.
 package media
 
 import (
 	"bytes"
-	"cloud.google.com/go/storage"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,30 +22,18 @@ import (
 )
 
 type Objects interface {
-	Write(context.Context, string, []byte, string) (int64, error)
-	Read(context.Context, string, int64) (io.ReadCloser, error)
-	Delete(context.Context, string, int64) error
+	Write(context.Context, string, []byte, string) (objectstore.Locator, error)
+	Read(context.Context, objectstore.Locator) (io.ReadCloser, error)
 }
-type GCS struct{ Bucket *storage.BucketHandle }
 
-func (g GCS) Write(ctx context.Context, key string, b []byte, mime string) (int64, error) {
-	w := g.Bucket.Object(key).If(storage.Conditions{DoesNotExist: true}).NewWriter(ctx)
-	w.ContentType = mime
-	w.CacheControl = "private, max-age=0"
-	if _, e := w.Write(b); e != nil {
-		w.Close()
-		return 0, e
-	}
-	if e := w.Close(); e != nil {
-		return 0, e
-	}
-	return w.Attrs().Generation, nil
+// S3 binds reads to SQL's bucket/key/version/digest. No delete is exposed.
+type S3 struct{ Store *objectstore.Store }
+
+func (s S3) Write(ctx context.Context, key string, b []byte, mime string) (objectstore.Locator, error) {
+	return s.Store.PutBytes(ctx, key, b, mime)
 }
-func (g GCS) Read(ctx context.Context, key string, generation int64) (io.ReadCloser, error) {
-	return g.Bucket.Object(key).Generation(generation).NewReader(ctx)
-}
-func (g GCS) Delete(ctx context.Context, key string, generation int64) error {
-	return g.Bucket.Object(key).If(storage.Conditions{GenerationMatch: generation}).Delete(ctx)
+func (s S3) Read(ctx context.Context, l objectstore.Locator) (io.ReadCloser, error) {
+	return s.Store.VerifiedFile(ctx, l)
 }
 
 type Service struct {
@@ -107,21 +95,16 @@ func (s *Service) Save(ctx context.Context, policy, kind, hash, mime string, b [
 	}
 	id := hex.EncodeToString(idBytes)
 	key := "cardano/" + policy + "/" + kind + "/" + id
-	generation, e := s.Objects.Write(ctx, key, b, mime)
+	loc, e := s.Objects.Write(ctx, key, b, mime)
 	if e != nil {
 		return "", errors.New("media upload failed")
 	}
-	if generation <= 0 {
-		return "", errors.New("media storage returned an invalid generation")
+	if loc.Validate() != nil || loc.Key != key || loc.SHA256 != hash || loc.Size != int64(len(b)) {
+		return "", errors.New("media storage returned an invalid version locator")
 	}
-	_, e = s.DB.Pool.Exec(ctx, `INSERT INTO media(id,content_type,object_key,object_generation,content_hash,size_bytes) VALUES($1,$2,$3,$4,$5,$6)`, id, mime, key, generation, hash, len(b))
+	_, e = s.DB.Pool.Exec(ctx, `INSERT INTO media(id,content_type,object_bucket,object_key,object_version_id,content_hash,size_bytes) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, mime, loc.Bucket, key, loc.VersionID, hash, len(b))
 	if e != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		cleanup := s.Objects.Delete(cleanupCtx, key, generation)
-		cancel()
-		if cleanup != nil {
-			return "", fmt.Errorf("media metadata failed and cleanup requires operator attention")
-		}
+		// Retain uploaded versions: a failed SQL response can hide a committed row.
 		var constraint *pgconn.PgError
 		if errors.As(e, &constraint) && constraint.Code == "23505" && constraint.ConstraintName == "media_content_identity" {
 			approved, err := s.approvedContent(ctx, policy, kind, hash)
@@ -152,9 +135,9 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	defer s.deliveries.Add(-1)
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	var mime, key string
-	var generation, size int64
-	e := s.DB.Pool.QueryRow(ctx, `SELECT content_type,object_key,object_generation,size_bytes FROM media WHERE id=$1`, id).Scan(&mime, &key, &generation, &size)
+	var mime string
+	var loc objectstore.Locator
+	e := s.DB.Pool.QueryRow(ctx, `SELECT content_type,object_bucket,object_key,object_version_id,content_hash,size_bytes FROM media WHERE id=$1`, id).Scan(&mime, &loc.Bucket, &loc.Key, &loc.VersionID, &loc.SHA256, &loc.Size)
 	if e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
 			http.NotFound(w, r)
@@ -163,14 +146,15 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		return
 	}
-	if generation <= 0 || size <= 0 || size > 5000000 || s.Objects == nil {
+	size := loc.Size
+	if loc.Validate() != nil || size > 5000000 || s.Objects == nil {
 		http.Error(w, "Media unavailable", 503)
 		return
 	}
 	var body io.ReadCloser
 	var first []byte
 	if r.Method != "HEAD" {
-		body, e = s.Objects.Read(ctx, key, generation)
+		body, e = s.Objects.Read(ctx, loc)
 		if e != nil {
 			http.Error(w, "Media unavailable", 503)
 			return
@@ -205,7 +189,7 @@ func (s *Service) Serve(w http.ResponseWriter, r *http.Request, id string) {
 
 func (s *Service) approvedContent(ctx context.Context, policy, kind, hash string) (string, error) {
 	var id string
-	err := s.DB.Pool.QueryRow(ctx, `SELECT id FROM media WHERE split_part(object_key,'/',1)='cardano' AND split_part(object_key,'/',2)=$1 AND split_part(object_key,'/',3)=$2 AND content_hash=$3 AND object_generation>0 AND size_bytes>0`, policy, kind, hash).Scan(&id)
+	err := s.DB.Pool.QueryRow(ctx, `SELECT id FROM media WHERE split_part(object_key,'/',1)='cardano' AND split_part(object_key,'/',2)=$1 AND split_part(object_key,'/',3)=$2 AND content_hash=$3 AND object_version_id<>'' AND object_version_id<>'null' AND size_bytes>0`, policy, kind, hash).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

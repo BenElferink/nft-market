@@ -35,7 +35,7 @@ func TestBrowserForeignPreparedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &privateProvider{rows: fixture.Rows, protocol: fixture.Protocol, tip: fixture.Tip}
-	s := Service{Provider: p, Release: &fixture.Release, Network: "mainnet"}
+	s := Service{Activation: config.Activation{MarketIsLive: true}, Provider: p, Release: &fixture.Release, Network: "mainnet"}
 	prepared, err := s.Prepare(context.Background(), PrepareRequest{Intent: fixture.Request.Intent, Wallet: fixture.Request.Wallet})
 	if err != nil {
 		t.Fatal(err)

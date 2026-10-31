@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
-	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -86,36 +85,13 @@ func TestConcurrentQuoteBindingKeepsOneBodyAndOneCandidate(t *testing.T) {
 
 func TestRestrictedAPIRoleCanVerifyAccountingWithoutOperatorWrites(t *testing.T) {
 	ctx := context.Background()
-	created := false
-	s := fixture(t, func(db *store.DB) {
-		var exists bool
-		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='aggro_api')`).Scan(&exists); err != nil {
-			t.Fatal(err)
-		}
-		if !exists {
-			if _, err := db.Pool.Exec(ctx, `CREATE ROLE aggro_api NOSUPERUSER NOCREATEDB NOCREATEROLE`); err != nil {
-				t.Fatal(err)
-			}
-			created = true
-		}
-	})
-	if created {
-		t.Cleanup(func() {
-			if _, err := s.DB.Pool.Exec(ctx, `DROP OWNED BY aggro_api`); err != nil {
-				t.Error(err)
-				return
-			}
-			if _, err := s.DB.Pool.Exec(ctx, `DROP ROLE aggro_api`); err != nil {
-				t.Error(err)
-			}
-		})
-	}
+	s := fixture(t)
 	activate(t, s)
 	if _, err := s.DB.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',1,100,$1,'watch',100,0)`, strings.Repeat("a", 64)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DB.WithTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL ROLE aggro_api`); err != nil {
+		if _, err := tx.Exec(ctx, `SET LOCAL ROLE aggro_render_api`); err != nil {
 			return err
 		}
 		var slot int64
@@ -139,19 +115,19 @@ func TestRestrictedAPIRoleCanVerifyAccountingWithoutOperatorWrites(t *testing.T)
 	}
 	for _, statement := range []string{
 		`UPDATE loyalty_programs SET health='healthy'`,
-		`INSERT INTO loyalty_challenges(id,network,payment_address,signing_address,actor,message,expires_at) VALUES('forged','mainnet','x','x','x','x',now())`,
-		`UPDATE loyalty_sessions SET actor='forged'`,
-		`DELETE FROM loyalty_quotes`,
-		`UPDATE loyalty_candidates SET identity_verified=true`,
-		`DELETE FROM loyalty_payment_receipts`,
-		`DELETE FROM fee_authorizations`,
+		`INSERT INTO authorizer.loyalty_challenges(id,network,payment_address,signing_address,actor,message,expires_at) VALUES('forged','mainnet','x','x','x','x',now())`,
+		`UPDATE authorizer.loyalty_sessions SET actor='forged'`,
+		`DELETE FROM authorizer.loyalty_quotes`,
+		`UPDATE authorizer.loyalty_candidates SET identity_verified=true`,
+		`DELETE FROM authorizer.loyalty_payment_receipts`,
+		`DELETE FROM authorizer.fee_authorizations`,
 		`UPDATE chain_history_cursor SET slot=101`,
 		`UPDATE loyalty_programs SET activation_slot=99`,
 		`INSERT INTO loyalty_programs(id,network,activation_slot,activation_hash) VALUES('forged','mainnet',1,repeat('b',64))`,
 		`DELETE FROM loyalty_credits`,
 	} {
 		err := s.DB.WithTx(ctx, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SET LOCAL ROLE aggro_api`); err != nil {
+			if _, err := tx.Exec(ctx, `SET LOCAL ROLE aggro_render_api`); err != nil {
 				return err
 			}
 			_, err := tx.Exec(ctx, statement)

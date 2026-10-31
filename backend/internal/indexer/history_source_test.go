@@ -145,7 +145,7 @@ func TestNativeDiscoveryCommitBeforeAckAndFailureRecovery(t *testing.T) {
 			}
 			switch kind {
 			case "database-failure":
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION reject_native_history()RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'fixture database failure';END$$;CREATE TRIGGER reject_native_history BEFORE INSERT ON chain_history_transactions FOR EACH ROW EXECUTE FUNCTION reject_native_history()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.reject_native_history()RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'fixture database failure';END$$;CREATE TRIGGER reject_native_history BEFORE INSERT ON chain_history_transactions FOR EACH ROW EXECUTE FUNCTION application.reject_native_history()`); err != nil {
 					t.Fatal(err)
 				}
 			case "lost-claim":

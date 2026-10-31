@@ -80,19 +80,6 @@ func TestCollectorSQLFreshnessPagingAndQueueSemantics(t *testing.T) {
 			t.Fatal("unbounded detail accepted", args, err)
 		}
 	}
-	// Workload drill-down uses cached samples and exact namespace ownership.
-	kubeData := KubernetesData{Workloads: []Workload{{Namespace: "cardano", Kind: "Deployment", Name: "chain-indexer", Pods: 1}, {Namespace: "public", Kind: "Deployment", Name: "chain-indexer", Pods: 1}}, Pods: []Pod{{Namespace: "cardano", Name: "chain-1", OwnerKind: "Deployment", OwnerName: "chain-indexer", Containers: []Container{{Name: "main", Image: "digest", Reason: "CrashLoopBackOff", Restarts: 4}}}, {Namespace: "public", Name: "other", OwnerKind: "Deployment", OwnerName: "chain-indexer"}}}
-	if err = saveObservation(ctx, db, "kubernetes", "fixture", "ok", "", kubeData); err != nil {
-		t.Fatal(err)
-	}
-	workload, err := ReadDetail(ctx, db, "workloads", "", "cardano/Deployment/chain-indexer", 10)
-	if err != nil || len(workload.Items) != 1 {
-		t.Fatal("workload detail missing", workload, err)
-	}
-	pods, ok := workload.Items[0]["pods"].([]Pod)
-	if !ok || len(pods) != 1 || pods[0].Name != "chain-1" || pods[0].Containers[0].Restarts != 4 {
-		t.Fatal("workload crossed namespace or dropped diagnostics", workload)
-	}
 	// Range queries reduce seven days of minute samples to <=720 real points.
 	exec(`INSERT INTO console_observe.history(section,sampled_at,data)SELECT 'pipeline',date_trunc('minute',now())-g*interval '1 minute',jsonb_build_object('tipSlot',10080-g) FROM generate_series(0,10079)g`)
 	trend, err := ReadHistory(ctx, db, "7d", "pipeline")
@@ -113,36 +100,6 @@ func TestCollectorSQLFreshnessPagingAndQueueSemantics(t *testing.T) {
 	var count int
 	if err = db.Pool.QueryRow(ctx, `SELECT count(*) FROM console_observe.history`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("stale payload turned into fresh history", count, err)
-	}
-}
-func TestCollectorRoleGrantReconciliation(t *testing.T) {
-	db := adminIntegrationDB(t)
-	ctx := context.Background()
-	// Recreate the optional role after migrations to cover late provisioning.
-	if _, err := db.Pool.Exec(ctx, `DROP OWNED BY aggro_console_collector;DROP ROLE aggro_console_collector;CREATE ROLE aggro_console_collector NOSUPERUSER NOCREATEDB NOCREATEROLE;SELECT console_observe.reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Release()
-	if _, err = conn.Exec(ctx, `SET ROLE aggro_console_collector`); err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Exec(ctx, `RESET ROLE`)
-	for _, query := range []string{`SELECT * FROM console_observe.queue_summary`, `SELECT * FROM console_observe.database_summary`, `SELECT * FROM console_observe.policies`} {
-		if _, err = conn.Exec(ctx, query); err != nil {
-			t.Fatal("safe observation denied", err)
-		}
-	}
-	for _, query := range []string{`SELECT * FROM public.indexer_jobs`, `UPDATE public.collections SET title='forged'`, `SELECT console_observe.reconcile_grants()`} {
-		if _, err = conn.Exec(ctx, query); err == nil {
-			t.Fatal("collector privilege escalation", query)
-		}
-	}
-	if _, err = conn.Exec(ctx, `INSERT INTO console_observe.snapshots(section,source,status,sampled_at,interval_seconds,data)VALUES('pipeline','fixture','ok',now(),15,'{}')`); err != nil {
-		t.Fatal("collector cannot persist observations", err)
 	}
 }
 

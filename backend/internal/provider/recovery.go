@@ -14,6 +14,9 @@ import (
 // indexer transaction, local clock expiry or provider error is never that proof.
 // https://ogmios.dev/mini-protocols/local-state-query/
 func (c *Client) ExpiredUnspent(ctx context.Context, tx *cardano.Transaction) (bool, error) {
+	if c.Remote != nil {
+		return c.Remote.ExpiredUnspent(ctx, tx)
+	}
 	inputs := tx.Ledger.Inputs()
 	if len(inputs) == 0 || len(inputs) > 200 || tx.Ledger.TTL() == 0 {
 		return false, errors.New("invalid recovery transaction")

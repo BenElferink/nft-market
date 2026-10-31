@@ -29,6 +29,10 @@ func activateLoyalty(ctx context.Context, db *store.DB, engine *indexer.Engine, 
 	if err != nil {
 		return nil, err
 	}
+	fence, owned := maintenance.OperationFromContext(ctx)
+	if !owned || fence.Kind != "repair" || fence.Owner == "" || fence.Token < 1 {
+		return nil, errors.New("loyalty activation requires a fenced repair operation")
+	}
 	point, err := engine.HistoryPoint(ctx)
 	if err != nil {
 		return nil, err
@@ -37,10 +41,9 @@ func activateLoyalty(ctx context.Context, db *store.DB, engine *indexer.Engine, 
 		return nil, errors.New("loyalty point must equal the authenticated current stable history cursor")
 	}
 	network := engine.Provider.Config.Public.Network
-	fence, _ := maintenance.OperationFromContext(ctx)
 	// The fixed capability rechecks the cursor and immutable activation under
-	// locks, without granting operator UPDATE/DELETE on the underlying tables.
-	_, err = db.Pool.Exec(ctx, `SELECT public.operator_loyalty_point($1,$2,$3,$4,$5,$6,$7)`, args[0], network, slot, point.Hash, rewind, fence.Owner, fence.Token)
+	// locks. Temporary owner authority never bypasses the command's repair fence.
+	_, err = db.Pool.Exec(ctx, `SELECT operations.operator_loyalty_point($1,$2,$3,$4,$5,$6,$7)`, args[0], network, slot, point.Hash, rewind, fence.Owner, fence.Token)
 	if err != nil {
 		return nil, err
 	}

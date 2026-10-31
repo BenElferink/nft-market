@@ -12,9 +12,6 @@ import (
 func TestWorkerLeaseExclusivityAndReplacement(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	first, err := db.AcquireWorkerLease(ctx, "chain-source:mainnet", "first", time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +43,6 @@ func TestWorkerLeaseExclusivityAndReplacement(t *testing.T) {
 func TestWorkerLeaseExpiredFenceCannotRenew(t *testing.T) {
 	db, _ := integrationDB(t)
 	ctx := context.Background()
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	l, err := db.AcquireWorkerLease(ctx, "chain-source:mainnet", "first", time.Minute)
 	if err != nil {
 		t.Fatal(err)

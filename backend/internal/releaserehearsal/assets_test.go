@@ -27,7 +27,7 @@ func TestActualConsoleIndexAndReferencedCSSAreRequired(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			paths := []string{}
-			client := localClient()
+			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host != consoleAddress {
 					t.Fatal("external asset route selected")

@@ -21,7 +21,7 @@ func TestWorkerObserverCommonDeadlineEvenWhenNeitherReturns(t *testing.T) {
 	defer close(release)
 	stopped := make(chan error, 1)
 	component := func(context.Context) error { <-release; return nil }
-	go func() { stopped <- superviseWorkerObserver(ctx, component, component, 30*time.Millisecond) }()
+	go func() { stopped <- superviseRender(ctx, 30*time.Millisecond, component, component) }()
 	start := time.Now()
 	cancel()
 	select {
@@ -36,7 +36,7 @@ func TestWorkerObserverCommonDeadlineEvenWhenNeitherReturns(t *testing.T) {
 func TestWorkerObserverFatalExitCancelsAndBoundsSibling(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
-	err := superviseWorkerObserver(context.Background(), func(context.Context) error { return errors.New("worker stopped") }, func(context.Context) error { <-release; return nil }, 20*time.Millisecond)
+	err := superviseRender(context.Background(), 20*time.Millisecond, func(context.Context) error { return errors.New("worker stopped") }, func(context.Context) error { <-release; return nil })
 	if !errors.Is(err, indexer.ErrWorkerDrainTimeout) {
 		t.Fatal("sibling outlived failed supervisor without fatal fencing", err)
 	}
@@ -48,7 +48,7 @@ func TestWorkerObserverSIGTERMHelper(t *testing.T) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	fmt.Println("ready")
-	err := superviseWorkerObserver(ctx, func(ctx context.Context) error { <-ctx.Done(); time.Sleep(7 * time.Second); return nil }, func(context.Context) error { select {} }, 8*time.Second)
+	err := superviseRender(ctx, 8*time.Second, func(ctx context.Context) error { <-ctx.Done(); time.Sleep(7 * time.Second); return nil }, func(context.Context) error { select {} })
 	if errors.Is(err, indexer.ErrWorkerDrainTimeout) {
 		fmt.Println("fatal drain timeout; owned cleanup bypassed")
 		os.Exit(42)
@@ -105,7 +105,7 @@ func TestWorkerObserverActualSIGTERMRetainsSingleShutdownDeadline(t *testing.T) 
 		}
 		elapsed := time.Since(start)
 		if elapsed < 7*time.Second || elapsed >= 10*time.Second {
-			t.Fatal("worker+observer exceeded Cloud Run grace", elapsed)
+			t.Fatal("worker+observer exceeded common Render shutdown bound", elapsed)
 		}
 	case <-time.After(11 * time.Second):
 		_ = cmd.Process.Kill()

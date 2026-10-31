@@ -289,7 +289,7 @@ func (a *EvidenceArchive) Complete(ctx context.Context, b archive.Batch, m archi
 		if !live {
 			return archive.ErrLostClaim
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO evidence_archive_manifests(sha256,body,bucket,pack_object,pack_generation,manifest_object,manifest_generation,compressed_bytes,raw_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, digest, body, m.Bucket, m.Object, m.Generation, manifestObject, obj.Generation, int64(m.CompressedLength), int64(m.UncompressedLength)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO evidence_archive_manifests(sha256,body,bucket,pack_object,pack_version_id,manifest_object,manifest_version_id,compressed_bytes,raw_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, digest, body, m.Bucket, m.Object, m.VersionID, manifestObject, obj.VersionID, int64(m.CompressedLength), int64(m.UncompressedLength)); err != nil {
 			return err
 		}
 		for i, r := range b.Records {

@@ -15,9 +15,6 @@ import (
 func catalogDB(t *testing.T) *DB {
 	t.Helper()
 	db, _ := integrationDB(t)
-	if _, err := db.Migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	return db
 }
 func catalogAsset(t *testing.T, db *DB, p, name, quantity, display, image string, slot int64) {

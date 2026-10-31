@@ -257,7 +257,7 @@ func cleanupHistory(ctx context.Context, tx pgx.Tx) (int64, error) {
 		return 0, err
 	}
 	deleted := tag.RowsAffected()
-	for _, section := range []string{"pipeline", "kubernetes", "database", "databaseActivity", "exporter", "backups"} {
+	for _, section := range []string{"pipeline", "database", "databaseActivity"} {
 		if deleted == historyCleanupBatch {
 			break
 		}

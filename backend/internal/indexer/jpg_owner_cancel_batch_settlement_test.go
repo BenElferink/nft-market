@@ -71,7 +71,7 @@ func TestJPGOwnerCancelBatchCanonicalSQLRollbackReplay(t *testing.T) {
 				}
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
-			if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_c0_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced C0 rollback'; END $$; CREATE TRIGGER jpg_c0_fail_event BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION jpg_c0_fail_event()`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_c0_fail_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced C0 rollback'; END $$; CREATE TRIGGER jpg_c0_fail_event BEFORE INSERT ON activity FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_c0_fail_event()`); err != nil {
 				t.Fatal(err)
 			}
 			job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: sources[0].Address, TxHash: sources[0].Spent.TxHash, Match: &sources[0]})
@@ -82,7 +82,7 @@ func TestJPGOwnerCancelBatchCanonicalSQLRollbackReplay(t *testing.T) {
 			if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM activity)+(SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial cancellation accounting", count, err)
 			}
-			if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_c0_fail_event ON activity; DROP FUNCTION jpg_c0_fail_event()`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_c0_fail_event ON activity; DROP FUNCTION application.jpg_c0_fail_event()`); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

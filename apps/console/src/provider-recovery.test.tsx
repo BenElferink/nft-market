@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ResponseFor } from "./api";
 import { RuntimeEvidence } from "./RuntimeEvidence";
 
@@ -20,12 +20,12 @@ function recoveryData() {
   };
 }
 function fixture(status: Runtime["sources"][string]["status"] = "partial"): Runtime {
-  return { schemaVersion: 1, platform: "legacy", readOnly: true, sources: {
+  return { schemaVersion: 1, platform: "render", readOnly: true, sources: {
     providerRecovery: { source: "postgresql-provider-recovery", status, sampledAt: at, checkedAt: at, reason: "Recovery needs attention; bounded automatic retries continue", data: recoveryData() },
   } };
 }
 function show(data = fixture(), view: "indexers" | "sources" = "indexers") {
-  render(<MemoryRouter><RuntimeEvidence data={data} view={view} collect={vi.fn()} /></MemoryRouter>);
+  render(<MemoryRouter><RuntimeEvidence data={data} view={view} /></MemoryRouter>);
   return screen.getByRole("region", { name: "Automatic Ogmios recovery" });
 }
 describe("collector-backed automatic recovery evidence", () => {

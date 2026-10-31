@@ -19,11 +19,11 @@ func TestWorkerDatabasePoolLimit(t *testing.T) {
 
 func TestDatabasePoolRejectsInvalidBounds(t *testing.T) {
 	for _, n := range []int32{-1, 9} {
-		if _, err := (Config{DatabaseMaxConnections: n}).DatabasePoolLimit(); err == nil {
+		if _, err := (Config{Runtime: DatabaseRuntime{Workload: "worker"}, DatabaseMaxConnections: n}).DatabasePoolLimit(); err == nil {
 			t.Fatalf("accepted %d", n)
 		}
 	}
-	if got, err := (Config{}).DatabasePoolLimit(); err != nil || got != 8 {
+	if got, err := (Config{Runtime: DatabaseRuntime{Workload: "worker"}}).DatabasePoolLimit(); err != nil || got != 4 {
 		t.Fatalf("default %d %v", got, err)
 	}
 }

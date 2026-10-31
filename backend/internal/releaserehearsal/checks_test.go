@@ -13,7 +13,7 @@ func phaseFixture() (*controller, observation) {
 	usable := now.Add(7 * time.Second)
 	sampled := now.Add(-10 * time.Second)
 	checked := now.Add(-9 * time.Second)
-	c := &controller{fixture: &fixture{baseline: cohort{12, strings.Repeat("a", 64)}, migrations: 77, watchHash: strings.Repeat("d", 64)}, peer: newPeer()}
+	c := &controller{fixture: &fixture{baseline: cohort{12, strings.Repeat("a", 64)}, baselineID: "aggro-render-v1", watchHash: strings.Repeat("d", 64)}, peer: newPeer()}
 	c.peer.active.Store(1)
 	c.peer.peak.Store(1)
 	c.peer.gating.Store(true)

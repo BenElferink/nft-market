@@ -38,14 +38,11 @@ func TestPipelineIndexedHierarchyWithLargeCompletedHistory(t *testing.T) {
 	}
 	// Exercise the real web role: helper views must be granted while raw tables
 	// remain inaccessible, including after an ordinary grant reconciliation.
-	if _, err := db.Pool.Exec(ctx, `SELECT console_observe.reconcile_grants()`); err != nil {
-		t.Fatal(err)
-	}
 	var indexReady bool
-	if err := db.Pool.QueryRow(ctx, `SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid='public.console_windows_market_stream_key'::regclass`).Scan(&indexReady); err != nil || !indexReady {
+	if err := db.Pool.QueryRow(ctx, `SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid='operations.console_windows_market_stream_key'::regclass`).Scan(&indexReady); err != nil || !indexReady {
 		t.Fatalf("stream page index is not ready: %v %v", indexReady, err)
 	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	var defaultPlanMode string
 	if err := web.Pool.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&defaultPlanMode); err != nil {
 		t.Fatal(err)
@@ -117,13 +114,11 @@ func TestPipelineStreamCandidateFiltersPreserveParentPrecedence(t *testing.T) {
 	resync := insert("market-window", "created", f.Policy, "")
 	// Compare every safe field against the original parent projection on the
 	// same persisted rows, including window, direct-stream and resync cases.
-	original, err := os.ReadFile("../../migrations/016_console_pipeline.sql")
+	original, err := os.ReadFile("testdata/pipeline_parent_oracle.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldSQL := string(original)
-	oldSQL = oldSQL[strings.Index(oldSQL, "CREATE VIEW console_observe.pipeline_job_links AS"):strings.Index(oldSQL, "CREATE VIEW console_observe.pipeline_base_nodes AS")]
-	oldSQL = strings.Replace(oldSQL, "CREATE VIEW console_observe.pipeline_job_links", "CREATE TEMP VIEW original_pipeline_job_links", 1)
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -170,10 +165,10 @@ func TestPipelineStreamCandidateFiltersPreserveParentPrecedence(t *testing.T) {
 		t.Fatalf("optimized stream projection drift: %d %v", differences, err)
 	}
 	var jobsOID, windowsOID uint32
-	if err = db.Pool.QueryRow(ctx, `SELECT 'public.indexer_jobs'::regclass::oid,'public.work_windows'::regclass::oid`).Scan(&jobsOID, &windowsOID); err != nil {
+	if err = db.Pool.QueryRow(ctx, `SELECT 'operations.indexer_jobs'::regclass::oid,'operations.work_windows'::regclass::oid`).Scan(&jobsOID, &windowsOID); err != nil {
 		t.Fatal(err)
 	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	var rawJobs, rawWindows, safeJobs, safeWindows, safeWrite bool
 	if err = web.Pool.QueryRow(ctx, `SELECT has_table_privilege(current_user,$1::oid,'SELECT'),has_table_privilege(current_user,$2::oid,'SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_jobs','SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_windows','SELECT'),has_table_privilege(current_user,'console_observe.pipeline_stream_windows','UPDATE')`, jobsOID, windowsOID).Scan(&rawJobs, &rawWindows, &safeJobs, &safeWindows, &safeWrite); err != nil || rawJobs || rawWindows || !safeJobs || !safeWindows || safeWrite {
 		t.Fatalf("optimized views widened role privileges: %v %v %v %v %v %v", rawJobs, rawWindows, safeJobs, safeWindows, safeWrite, err)
@@ -259,7 +254,7 @@ func TestPipelineStageFallbackRequiresMissingCursor(t *testing.T) {
 				t.Fatal("job bypassed existing cursor parent", test.stage)
 			}
 		}
-		if _, err = db.Pool.Exec(ctx, "DELETE FROM public."+test.table+" WHERE chain='cardano'"); err != nil {
+		if _, err = db.Pool.Exec(ctx, "DELETE FROM operations."+test.table+" WHERE chain='cardano'"); err != nil {
 			t.Fatal(err)
 		}
 		page, err = ReadPipelineChildren(ctx, db, "stage:"+test.stage, "", "", 100)
@@ -286,7 +281,7 @@ func TestPipelineStreamPageTransitionsPreserveCanonicalOrder(t *testing.T) {
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO work_windows(id,pipeline,entity_key,epoch,start_slot,end_slot,pending,body,completed_at)VALUES('complete-stream-a','market',$1,0,0,1,0,'{"stream":"created"}',now()),('complete-stream-b','market',$1,0,0,1,0,'{"stream":"created"}',now())`, f.Address); err != nil {
 		t.Fatal(err)
 	}
-	web := diagnosticRoleDB(t, db, "aggro_console_web")
+	web := diagnosticRoleDB(t, db, "aggro_render_console")
 	parent := pipelineID(pipelineIdentity{Kind: "stream", Key: f.Address, Aux: "created"})
 	for _, tc := range []struct {
 		state string

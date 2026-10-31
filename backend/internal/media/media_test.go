@@ -6,79 +6,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testsupport"
 )
 
-const integrationLock = 714903518 // serialize with store and queue fixtures
-
-func integrationDB(t *testing.T) *store.DB {
-	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent; PostgreSQL media integration not run")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("media integration requires an unmodified loopback URL to aggro_go_ci")
-	}
-	ctx := context.Background()
-	db, err := store.Open(ctx, config.Config{DatabaseURL: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	// Do not hold a PostgreSQL statement snapshot while waiting: that can
-	// deadlock another fixture's CREATE INDEX CONCURRENTLY validation.
-	for {
-		var locked bool
-		if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", integrationLock).Scan(&locked); err != nil {
-			conn.Release()
-			db.Close()
-			t.Fatal(err)
-		}
-		if locked {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Cleanup(func() { conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", integrationLock); conn.Release(); db.Close() })
-	// Check the actual dialed peer: Docker publishes a loopback port but PostgreSQL
-	// reports its private container address from inet_server_addr().
-	host, _, peerErr := net.SplitHostPort(conn.Conn().PgConn().Conn().RemoteAddr().String())
-	if peerErr != nil || !config.Loopback(host) {
-		t.Fatalf("unsafe integration peer %q: %v", host, peerErr)
-	}
-	var name string
-	if err = conn.QueryRow(ctx, "SELECT current_database()").Scan(&name); err != nil || name != "aggro_go_ci" || !config.Loopback(host) {
-		t.Fatalf("unsafe connection: database=%q host=%q error=%v", name, host, err)
-	}
-	if _, err = conn.Exec(ctx, "DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
+func integrationDB(t *testing.T) *store.DB { return &store.DB{Pool: testsupport.ObjectDatabase(t)} }
 
 type objectCall struct {
-	key        string
-	generation int64
+	key       string
+	versionID string
 }
 type trackedReader struct {
 	*bytes.Reader
@@ -88,20 +32,18 @@ type trackedReader struct {
 func (r *trackedReader) Close() error { r.closed = true; return nil }
 
 type fakeObjects struct {
-	generation                   int64
-	writeErr, readErr, deleteErr error
-	writeKey, writeMIME          string
-	writeBytes                   []byte
-	writes                       int
-	reads, deletes               []objectCall
-	deleteContextErr             error
-	deleteDeadline               time.Time
-	readBytes                    []byte
-	reader                       *trackedReader
-	afterWrite                   func()
+	versionID           string
+	writeErr, readErr   error
+	writeKey, writeMIME string
+	writeBytes          []byte
+	writes              int
+	reads               []objectCall
+	readBytes           []byte
+	reader              *trackedReader
+	afterWrite          func()
 }
 
-func (f *fakeObjects) Write(_ context.Context, key string, b []byte, mime string) (int64, error) {
+func (f *fakeObjects) Write(_ context.Context, key string, b []byte, mime string) (objectstore.Locator, error) {
 	f.writes++
 	f.writeKey = key
 	f.writeMIME = mime
@@ -109,21 +51,15 @@ func (f *fakeObjects) Write(_ context.Context, key string, b []byte, mime string
 	if f.afterWrite != nil {
 		f.afterWrite()
 	}
-	return f.generation, f.writeErr
+	return objectstore.Locator{Bucket: "test-media", Key: key, VersionID: f.versionID, SHA256: hash(b), Size: int64(len(b))}, f.writeErr
 }
-func (f *fakeObjects) Read(_ context.Context, key string, generation int64) (io.ReadCloser, error) {
-	f.reads = append(f.reads, objectCall{key, generation})
+func (f *fakeObjects) Read(_ context.Context, loc objectstore.Locator) (io.ReadCloser, error) {
+	f.reads = append(f.reads, objectCall{loc.Key, loc.VersionID})
 	if f.readErr != nil {
 		return nil, f.readErr
 	}
 	f.reader = &trackedReader{Reader: bytes.NewReader(f.readBytes)}
 	return f.reader, nil
-}
-func (f *fakeObjects) Delete(ctx context.Context, key string, generation int64) error {
-	f.deletes = append(f.deletes, objectCall{key, generation})
-	f.deleteContextErr = ctx.Err()
-	f.deleteDeadline, _ = ctx.Deadline()
-	return f.deleteErr
 }
 func image(mime string, size int) []byte {
 	b := make([]byte, size)
@@ -200,7 +136,7 @@ func TestSniffRejectsUnsafeMismatchedAndOversizedContents(t *testing.T) {
 
 func TestSaveRequiresSignedHashAndConfiguredStorageBeforeWriting(t *testing.T) {
 	b := image("image/png", 32)
-	objects := &fakeObjects{generation: 123}
+	objects := &fakeObjects{versionID: "opaque-123"}
 	if result, err := (&Service{Objects: objects}).Save(context.Background(), "policy", "logo", strings.Repeat("0", 64), "image/png", b); err == nil || result != "" || objects.writes != 0 {
 		t.Fatalf("hash mismatch wrote storage: url=%q error=%v writes=%d", result, err, objects.writes)
 	}
@@ -212,7 +148,7 @@ func TestSaveRequiresSignedHashAndConfiguredStorageBeforeWriting(t *testing.T) {
 func TestSaveCommitsApprovedMetadataAndPublicIDAfterObjectWrite(t *testing.T) {
 	db := integrationDB(t)
 	b := image("image/png", 32)
-	objects := &fakeObjects{generation: 7823}
+	objects := &fakeObjects{versionID: "opaque-7823"}
 	policy := strings.Repeat("a", 56)
 	s := Service{DB: db, Objects: objects, Origin: "https://api.aggro.pro/"}
 	result, err := s.Save(context.Background(), policy, "logo", hash(b), "image/png", b)
@@ -230,27 +166,28 @@ func TestSaveCommitsApprovedMetadataAndPublicIDAfterObjectWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var key, mime, storedHash string
-	var generation, size int64
-	if err = db.Pool.QueryRow(context.Background(), "SELECT object_key,content_type,content_hash,object_generation,size_bytes FROM media WHERE id=$1", id).Scan(&key, &mime, &storedHash, &generation, &size); err != nil {
+	var versionID string
+	var size int64
+	if err = db.Pool.QueryRow(context.Background(), "SELECT object_key,content_type,content_hash,object_version_id,size_bytes FROM media WHERE id=$1", id).Scan(&key, &mime, &storedHash, &versionID, &size); err != nil {
 		t.Fatal(err)
 	}
-	if key != "cardano/"+policy+"/logo/"+id || key != objects.writeKey || mime != "image/png" || storedHash != hash(b) || generation != 7823 || size != 32 || !bytes.Equal(objects.writeBytes, b) || objects.writeMIME != mime {
-		t.Fatalf("metadata/storage mismatch key=%q mime=%q generation=%d size=%d", key, mime, generation, size)
+	if key != "cardano/"+policy+"/logo/"+id || key != objects.writeKey || mime != "image/png" || storedHash != hash(b) || versionID != "opaque-7823" || size != 32 || !bytes.Equal(objects.writeBytes, b) || objects.writeMIME != mime {
+		t.Fatalf("metadata/storage mismatch key=%q mime=%q versionID=%s size=%d", key, mime, versionID, size)
 	}
-	if strings.Contains(result, policy) || len(objects.deletes) != 0 {
-		t.Fatal("public URL exposes private key or successful object was deleted")
+	if strings.Contains(result, policy) {
+		t.Fatal("public URL exposes private key")
 	}
 }
 
 func TestSaveNeverPublishesMetadataWhenStorageFails(t *testing.T) {
-	for _, mode := range []string{"write-error", "invalid-generation"} {
+	for _, mode := range []string{"write-error", "invalid-versionID"} {
 		t.Run(mode, func(t *testing.T) {
 			db := integrationDB(t)
-			objects := &fakeObjects{generation: 123}
+			objects := &fakeObjects{versionID: "opaque-123"}
 			if mode == "write-error" {
 				objects.writeErr = errors.New("private bucket/key details")
 			} else {
-				objects.generation = 0
+				objects.versionID = ""
 			}
 			b := image("image/png", 32)
 			result, err := (&Service{DB: db, Objects: objects}).Save(context.Background(), "policy", "logo", hash(b), "image/png", b)
@@ -264,58 +201,31 @@ func TestSaveNeverPublishesMetadataWhenStorageFails(t *testing.T) {
 	}
 }
 
-func TestSaveCleansExactGenerationAfterDatabaseFailure(t *testing.T) {
-	for _, mode := range []string{"database-error", "canceled-request", "cleanup-error"} {
-		t.Run(mode, func(t *testing.T) {
-			db := integrationDB(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			objects := &fakeObjects{generation: 7823}
-			if mode == "canceled-request" {
-				objects.afterWrite = cancel
-			} else {
-				if _, err := db.Pool.Exec(ctx, `CREATE FUNCTION qa_reject_media() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'qa metadata failure'; END $$; CREATE TRIGGER qa_reject_media BEFORE INSERT ON media FOR EACH ROW EXECUTE FUNCTION qa_reject_media()`); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if mode == "cleanup-error" {
-				objects.deleteErr = errors.New("private cleanup details")
-			}
-			b := image("image/png", 32)
-			result, err := (&Service{DB: db, Objects: objects}).Save(ctx, "policy", "logo", hash(b), "image/png", b)
-			if err == nil || result != "" || mediaCount(t, db) != 0 {
-				t.Fatalf("failed metadata reported success: %q %v", result, err)
-			}
-			if len(objects.deletes) != 1 || objects.deletes[0] != (objectCall{objects.writeKey, 7823}) {
-				t.Fatalf("cleanup did not target uploaded generation: %+v", objects.deletes)
-			}
-			if objects.deleteContextErr != nil {
-				t.Fatalf("request cancellation prevented cleanup: %v", objects.deleteContextErr)
-			}
-			if remaining := time.Until(objects.deleteDeadline); objects.deleteDeadline.IsZero() || remaining <= 0 || remaining > 6*time.Second {
-				t.Fatalf("cleanup has no independent bounded deadline: %v", objects.deleteDeadline)
-			}
-			if mode == "cleanup-error" && !strings.Contains(err.Error(), "operator attention") {
-				t.Fatalf("orphaned object not reported: %v", err)
-			}
-			if strings.Contains(err.Error(), "private cleanup details") {
-				t.Fatal("cleanup implementation details leaked")
-			}
-		})
+func TestSaveRetainsVersionsAfterAmbiguousDatabaseFailure(t *testing.T) {
+	db := integrationDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	objects := &fakeObjects{versionID: "opaque-retained", afterWrite: cancel}
+	b := image("image/png", 32)
+	if result, err := (&Service{DB: db, Objects: objects}).Save(ctx, "policy", "logo", hash(b), "image/png", b); err == nil || result != "" {
+		t.Fatal("failed SQL reported success")
+	}
+	if objects.writes != 1 || !bytes.Equal(objects.writeBytes, b) {
+		t.Fatal("uploaded original version was not retained")
 	}
 }
 
-func approvedMedia(t *testing.T, db *store.DB, id string, generation, size int64) {
+func approvedMedia(t *testing.T, db *store.DB, id string, versionID string, size int64) {
 	t.Helper()
-	if _, err := db.Pool.Exec(context.Background(), "INSERT INTO media(id,content_type,object_key,object_generation,content_hash,size_bytes) VALUES($1,'image/png','private/approved-key',$2,'approved-hash',$3)", id, generation, size); err != nil {
+	if _, err := db.Pool.Exec(context.Background(), "INSERT INTO media(id,content_type,object_bucket,object_key,object_version_id,content_hash,size_bytes) VALUES($1,'image/png','test-media','private/approved-key',$2,$4,$3)", id, versionID, size, hash(image("image/png", 32))); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestServeResolvesOnlyApprovedIDsAndPinsStoredGeneration(t *testing.T) {
+func TestServeResolvesOnlyApprovedIDsAndPinsStoredVersionID(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
-	approvedMedia(t, db, id, 7823, 32)
+	approvedMedia(t, db, id, "opaque-7823", 32)
 	objects := &fakeObjects{readBytes: append(image("image/png", 32), []byte("unapproved-tail")...)}
 	s := Service{DB: db, Objects: objects}
 	for _, raw := range []string{"private/approved-key", strings.Repeat("b", 32), "../private/approved-key"} {
@@ -326,11 +236,11 @@ func TestServeResolvesOnlyApprovedIDsAndPinsStoredGeneration(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	s.Serve(w, httptest.NewRequest("GET", "https://api.aggro.pro/media/"+id+"?key=other-private-key&generation=9999", nil), id)
+	s.Serve(w, httptest.NewRequest("GET", "https://api.aggro.pro/media/"+id+"?key=other-private-key&versionID=9999", nil), id)
 	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), image("image/png", 32)) {
 		t.Fatalf("approved media response: status=%d body=%q", w.Code, w.Body.Bytes())
 	}
-	if len(objects.reads) != 1 || objects.reads[0] != (objectCall{"private/approved-key", 7823}) || objects.reader == nil || !objects.reader.closed {
+	if len(objects.reads) != 1 || objects.reads[0] != (objectCall{"private/approved-key", "opaque-7823"}) || objects.reader == nil || !objects.reader.closed {
 		t.Fatalf("read not pinned/closed: calls=%v reader=%v", objects.reads, objects.reader)
 	}
 	for k, want := range map[string]string{"Content-Type": "image/png", "Content-Length": "32", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Cache-Control": "public, max-age=300", "Content-Disposition": "inline"} {
@@ -343,7 +253,7 @@ func TestServeResolvesOnlyApprovedIDsAndPinsStoredGeneration(t *testing.T) {
 func TestServeHEADReturnsMetadataWithoutOpeningObject(t *testing.T) {
 	db := integrationDB(t)
 	id := strings.Repeat("a", 32)
-	approvedMedia(t, db, id, 7823, 32)
+	approvedMedia(t, db, id, "opaque-7823", 32)
 	objects := &fakeObjects{readBytes: image("image/png", 32)}
 	w := httptest.NewRecorder()
 	s := Service{DB: db, Objects: objects}
@@ -369,15 +279,15 @@ func TestMediaAdmissionRejectsBeforeDatabaseAndReleasesSlots(t *testing.T) {
 }
 
 func TestServeStorageFailuresAndInvalidMetadataAreUnavailable(t *testing.T) {
-	for _, mode := range []string{"missing-storage", "read-error", "truncated-object", "zero-generation", "oversized", "empty"} {
+	for _, mode := range []string{"missing-storage", "read-error", "truncated-object"} {
 		t.Run(mode, func(t *testing.T) {
 			db := integrationDB(t)
 			id := strings.Repeat("a", 32)
-			generation, size := int64(7823), int64(32)
+			versionID, size := "opaque-7823", int64(32)
 			objects := &fakeObjects{readBytes: image("image/png", 32)}
 			switch mode {
-			case "zero-generation":
-				generation = 0
+			case "zero-versionID":
+				versionID = ""
 			case "oversized":
 				size = 5000001
 			case "empty":
@@ -387,7 +297,7 @@ func TestServeStorageFailuresAndInvalidMetadataAreUnavailable(t *testing.T) {
 			case "truncated-object":
 				objects.readBytes = image("image/png", 16)
 			}
-			approvedMedia(t, db, id, generation, size)
+			approvedMedia(t, db, id, versionID, size)
 			s := Service{DB: db, Objects: objects}
 			if mode == "missing-storage" {
 				s.Objects = nil

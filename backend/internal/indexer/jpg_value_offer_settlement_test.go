@@ -293,7 +293,7 @@ func TestJPGValueOfferHistoryCanonicalSQLRollbackReplayAndRawMembers(t *testing.
 				t.Fatal("canonical Value offer proof differs", proof, err)
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_offer_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced offer rollback'; END $$; CREATE TRIGGER jpg_offer_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_offer_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_offer_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced offer rollback'; END $$; CREATE TRIGGER jpg_offer_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_offer_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			work := Work{Kind: "spend-tx", Venue: "jpg-v2", Address: m.source.Address, TxHash: m.source.Spent.TxHash, Match: &m.source}
@@ -304,7 +304,7 @@ func TestJPGValueOfferHistoryCanonicalSQLRollbackReplayAndRawMembers(t *testing.
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial offer accounting survived rollback", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_offer_fail_sale ON sales; DROP FUNCTION jpg_offer_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_offer_fail_sale ON sales; DROP FUNCTION application.jpg_offer_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {

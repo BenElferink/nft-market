@@ -450,7 +450,7 @@ func TestTokenRiotHistoricalProjectionRollbackAndReplayGate(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION nft176_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced sale rollback'; END $$; CREATE TRIGGER nft176_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION nft176_fail_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.nft176_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced sale rollback'; END $$; CREATE TRIGGER nft176_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.nft176_fail_sale()`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -464,7 +464,7 @@ func TestTokenRiotHistoricalProjectionRollbackAndReplayGate(t *testing.T) {
 				t.Fatal("failed projection leaked sale/event/volume writes", count, err)
 			}
 			if scenario == "rollback" {
-				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft176_fail_sale ON sales; DROP FUNCTION nft176_fail_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft176_fail_sale ON sales; DROP FUNCTION application.nft176_fail_sale()`); err != nil {
 					t.Fatal(err)
 				}
 				if err := e.Process(ctx, job); err != nil {

@@ -257,9 +257,7 @@ test("table/index paging and activity stay safe and independently sourced", asyn
     );
   }
   const storage = await page.request.get("/api/v1/database/storage");
-  const body = await storage.json();
-  expect(body.data).toHaveProperty("volumes");
-  expect(body.data).not.toHaveProperty("pods");
+  expect(storage.status()).toBe(404);
 });
 test("expiry clears private evidence and retains the requested workspace", async ({
   page,

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,51 +164,43 @@ func TestADARateRejectsInvalidOverridesAndExpiredFailureCache(t *testing.T) {
 	}
 }
 
-func proxyConfig() config.Config {
-	return config.Config{TrustedProxyCIDRs: []netip.Prefix{netip.MustParsePrefix("35.191.0.0/16")}, TrustedFrontendIP: netip.MustParseAddr("34.1.2.3")}
-}
-func TestProxyIdentityRequiresTrustedPeerAndExactAuthenticatedSuffix(t *testing.T) {
-	s := Server{Config: proxyConfig()}
-	cases := []struct{ peer, xff, want string }{
-		{"192.0.2.9:1234", "203.0.113.5,34.1.2.3", "192.0.2.9"},
-		{"35.191.8.9:1234", "198.51.100.99,203.0.113.5,34.1.2.3", "203.0.113.5"},
-		{"35.191.8.9:1234", "198.51.100.99,203.0.113.5,34.1.2.4", "35.191.8.9"},
-		{"35.191.8.9:1234", "203.0.113.5", "35.191.8.9"}, {"35.191.8.9:1234", "", "35.191.8.9"},
-		{"35.191.8.9:1234", "bad,34.1.2.3", "35.191.8.9"}, {"35.191.8.9:1234", "127.0.0.1,34.1.2.3", "35.191.8.9"}, {"35.191.8.9:1234", "0.0.0.0,34.1.2.3", "35.191.8.9"},
-		{"[::ffff:35.191.8.9]:1234", "::ffff:203.0.113.5,::ffff:34.1.2.3", "203.0.113.5"},
-		{"35.191.8.9:1234", "2001:db8::123,34.1.2.3", "2001:db8::123"},
+func TestClientIdentityUsesSocketPeerAndIgnoresForwardedHeaders(t *testing.T) {
+	s := Server{}
+	cases := []struct{ peer, want string }{
+		{"192.0.2.9:1234", "192.0.2.9"},
+		{"35.191.8.9:1234", "35.191.8.9"},
+		{"[::ffff:35.191.8.9]:1234", "35.191.8.9"},
+		{"[2001:db8::123]:1234", "2001:db8::123"},
+		{"2001:db8::123", "2001:db8::123"},
 	}
 	for _, c := range cases {
 		r := request(c.peer, "GET /test")
-		r.Header.Set("X-Forwarded-For", c.xff)
+		r.Header.Add("X-Forwarded-For", "198.51.100.99")
+		r.Header.Add("X-Forwarded-For", "203.0.113.5,34.1.2.3")
 		r.Header.Set("X-Real-IP", "198.51.100.88")
+		r.Header.Set("Forwarded", "for=203.0.113.5")
 		if got := s.clientIP(r); got != c.want {
-			t.Errorf("peer=%s header=%q client=%q want=%q", c.peer, c.xff, got, c.want)
+			t.Errorf("peer=%s client=%q want=%q", c.peer, got, c.want)
 		}
 	}
-	r := request("35.191.8.9:1234", "GET /test")
-	r.Header.Add("X-Forwarded-For", "198.51.100.99")
-	r.Header.Add("X-Forwarded-For", "203.0.113.5,34.1.2.3")
-	if got := s.clientIP(r); got != "203.0.113.5" {
-		t.Fatalf("multi-header authenticated suffix not used: %q", got)
-	}
 }
-func TestTrustedProxyLimiterSeparatesActualClientsAndIgnoresSpoofedPrefix(t *testing.T) {
+
+func TestPeerLimiterRejectsForwardedHeaderAndPortRotation(t *testing.T) {
 	db := integrationDB(t)
-	s := Server{DB: db, Config: proxyConfig()}
-	first := request("35.191.8.9:1000", "GET /proxy")
-	first.Header.Set("X-Forwarded-For", "198.51.100.99,203.0.113.5,34.1.2.3")
+	s := Server{DB: db}
+	first := request("192.0.2.9:1000", "GET /proxy")
+	first.Header.Set("X-Forwarded-For", "203.0.113.5")
 	if ok, err := s.allow(first, 1); err != nil || !ok {
-		t.Fatalf("first client denied: %v %v", ok, err)
+		t.Fatalf("first peer denied: %v %v", ok, err)
 	}
-	repeat := request("35.191.8.10:2000", "GET /proxy")
-	repeat.Header.Set("X-Forwarded-For", "198.51.100.100,203.0.113.5,34.1.2.3")
+	repeat := request("192.0.2.9:2000", "GET /proxy")
+	repeat.Header.Set("X-Forwarded-For", "203.0.113.6")
 	if ok, err := s.allow(repeat, 1); err != nil || ok {
-		t.Fatalf("prefix/proxy-port rotation bypassed client budget: %v %v", ok, err)
+		t.Fatalf("header/port rotation bypassed peer budget: %v %v", ok, err)
 	}
-	other := request("35.191.8.9:1000", "GET /proxy")
-	other.Header.Set("X-Forwarded-For", "203.0.113.6,34.1.2.3")
+	other := request("192.0.2.10:1000", "GET /proxy")
+	other.Header.Set("X-Forwarded-For", "203.0.113.5")
 	if ok, err := s.allow(other, 1); err != nil || !ok {
-		t.Fatalf("different client shared proxy budget: %v %v", ok, err)
+		t.Fatalf("different peer shared budget: %v %v", ok, err)
 	}
 }

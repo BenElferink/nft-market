@@ -3,6 +3,7 @@ package feeauthorizer
 import (
 	"context"
 	"errors"
+	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/benelferink/nft-market/backend/internal/transactions"
@@ -34,6 +35,9 @@ func submissionResponse(hash string, err error) (any, error) {
 }
 
 func transactionError(err error) error {
+	if errors.Is(err, config.ErrMarketInactive) {
+		return unavailable("Market activation is disabled.")
+	}
 	var capacity provider.AdmissionError
 	if errors.As(err, &capacity) || errors.Is(err, provider.ErrAdmissionUnavailable) || errors.Is(err, provider.ErrAdmissionLeaseLost) {
 		return err
@@ -73,6 +77,9 @@ func (s *Server) validateTransaction(r *http.Request) (any, error) {
 	return result, nil
 }
 func (s *Server) submitTransaction(r *http.Request) (any, error) {
+	if err := s.Config.Activation.RequireLive(); err != nil {
+		return nil, unavailable("Market activation is disabled.")
+	}
 	var body transactions.Request
 	if err := readJSON(r, &body, 360000); err != nil {
 		return nil, err
@@ -119,6 +126,9 @@ func (s *Server) validateRegistry(r *http.Request) (any, error) {
 	return result, nil
 }
 func (s *Server) submitRegistry(r *http.Request) (any, error) {
+	if err := s.Config.Activation.RequireLive(); err != nil {
+		return nil, unavailable("Market activation is disabled.")
+	}
 	var body transactions.RegistryRequest
 	if err := readJSON(r, &body, 360000); err != nil {
 		return nil, err

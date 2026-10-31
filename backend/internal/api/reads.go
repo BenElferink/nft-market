@@ -22,7 +22,7 @@ func (s *Server) publicConfig(r *http.Request) (any, error) {
 	c := s.Config.Public
 	c.Benefits = config.HolderBenefits(c.Network)
 	c.TradingAvailable = false
-	if c.Release != nil {
+	if s.Config.Activation.MarketIsLive && c.Release != nil {
 		if err := cardano.VerifyRelease(c.Release); err != nil {
 			return nil, unavailable("Contract release is invalid.")
 		}

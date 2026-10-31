@@ -44,7 +44,10 @@ The fingerprint covers cumulative changes, shared packages, root configuration,
 registry/cache contracts and unknown paths; it does not rely on the previous
 commit or shallow checkout history. Exclusions are `apps/console/**`, its
 `backend/console.openapi.json` contract, `docs/**`, `deploy/**`, backend Go files,
-flat `backend/migrations/*.sql` files and the policy helper/test themselves.
+historical flat `backend/migrations/*.sql` paths and the policy helper/test
+themselves. That historical exclusion preserves the frozen tree fingerprint;
+the removed migration runtime is not supported. New `backend/baseline` SQL stays
+protected. `codex/render-backend-rebuild` has an explicit disabled deployment rule.
 Normalization removes only the exact reviewed command overrides and declared
 source-only branch entries; other Vercel configuration remains protected.
 
@@ -83,9 +86,42 @@ Those checks and review remain required for their affected scope. A canceled
 Vercel record can retain a generated URL and terminal timestamps without a READY
 application; verify its actual state and publication metadata separately.
 
+## Fresh PostgreSQL 18 and Render image checks
+
+`backend.yml` runs the backend race suite against the fresh PostgreSQL 18.4
+baseline and a separate PostgreSQL 18.4 job for restricted Render identities.
+The new job installs matching PG18 dump/restore clients and creates separate
+loopback `aggro_baseline_ci`, `aggro_backup_ci` and `aggro_object_ci` databases.
+It runs the baseline's actual restricted-login callers, non-superuser owner
+checks, console/broker observations, real snapshot dump/restore, immutable object,
+archive/media and guarded API flows. The job sets each required test database
+variable explicitly so these checks cannot silently skip. Role-changing suites
+run sequentially. The isolated Adder and Dingo compatibility graphs remain
+separate from the backend module.
+
+For local fresh-schema and recovery qualification, use
+`scripts/qualify-render-baseline.py` with verified PG18 server/client directories,
+the pinned Go binary and a new output directory. The harness creates disposable
+loopback databases and records checks and cleanup; it does not contact Render,
+AWS or chain providers. See [database qualification](render-database-baseline.md)
+and [backup qualification](render-backups.md). Ordinary package fixtures use `TEST_DATABASE_URL` with the isolated
+`aggro_go_ci` database and install that same fresh baseline.
+
+`docker.yml` builds the single `render-runtime` target for `linux/amd64` and
+`linux/arm64`, including Go commands, the isolated Adder bridge, console assets
+and PG18 backup clients. It does not push an image. Explicit publication uses a
+private Docker Hub repository; all four continuous Render roles and the backup
+cron consume the same reviewed immutable digest. `deploy-tools.yml` runs Render Blueprint boundary tests, entrypoint shell syntax
+and qualification-helper compilation.
+
+These are workflow definitions and local qualification procedures, not evidence
+that hosted checks ran or a deployment succeeded. Preserve required checks and
+GitHub billing controls. For native identity, TLS, provider, recovery and traffic
+acceptance, follow [Render release operations](render-runtime.md).
+
 ## Database-backed transaction integration
 
-The browser transaction job has its own PostgreSQL 16 service and supplies
+The browser transaction job has its own PostgreSQL 18 service and supplies
 `TEST_DATABASE_URL` for all seven loyalty/persistence cases: quoted list and offer,
 quoted registry update, and the four holder publication combinations. The
 storefront job has a separate service; the jobs never share a database. Both use
@@ -105,7 +141,8 @@ required flag when changing runner environment configuration.
 
 `.github/actions/setup-go` installs the toolchain declared in `backend/go.mod`.
 Module downloads have a dependency-based cache. Compiler output has a separate
-cache for each workload (`backend-race`, `transactions`, `api-race`), runner OS,
+cache for each workload (including `backend-race`, `render-postgres18-race`,
+`transactions`, `api-race` and isolated compatibility profiles), runner OS,
 architecture and Go version. These caches are optional: restores may miss or fail
 without changing verification requirements. Race tests still execute with
 `-count=1`; compiler caching never substitutes a previously passed test result.
@@ -121,10 +158,11 @@ was present. Check cache logs and actual compile times before claiming savings.
 
 `console.yml` independently checks console API generation, TypeScript, unit tests
 and the production Vite assets. Its separate browser job runs the console
-against the real Go handlers and an isolated PostgreSQL 16 database. Console source and workspace dependency changes
-also select the `admin-console` Docker build. The existing backend race and
-PostgreSQL workflow covers the console Go packages and embedded migrations.
-Publication and live console rollout remain explicit operator commands.
+against the real Go handlers and an isolated PostgreSQL 18 `aggro_console_ci` database. Console source and workspace dependency changes
+also select the shared `render-runtime` Docker build. The backend race
+job covers console Go packages on the fresh baseline; the restricted PG18 job
+separately exercises restricted console sessions and broker SQL observations.
+Publication and native Render console verification remain explicit release stages.
 
 ## Browser verification
 

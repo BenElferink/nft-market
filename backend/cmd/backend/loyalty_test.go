@@ -7,69 +7,33 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/indexer"
+	"github.com/benelferink/nft-market/backend/internal/maintenance"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"github.com/coder/websocket"
 )
 
 func loyaltyOperatorFixture(t *testing.T) *store.DB {
 	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent; loyalty operator PostgreSQL integration not run")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("requires isolated loopback aggro_go_ci")
-	}
-	ctx := context.Background()
-	db, err := store.Open(ctx, config.Config{DatabaseURL: raw})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := db.Pool.Acquire(ctx)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	for {
-		var locked bool
-		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(714903518)`).Scan(&locked); err != nil {
-			conn.Release()
-			db.Close()
-			t.Fatal(err)
-		}
-		if locked {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Cleanup(func() {
-		conn.Exec(ctx, `SELECT pg_advisory_unlock(714903518)`)
-		conn.Release()
-		db.Close()
-	})
-	if _, err := db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return &store.DB{Pool: testdb.Open(t)}
 }
 
 func TestLoyaltyOperatorActivationAndRecoveryGuards(t *testing.T) {
 	db := loyaltyOperatorFixture(t)
 	ctx := context.Background()
+	operation, err := maintenance.BeginOperation(ctx, db.Pool, "repair", "loyalty-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer operation.Release(context.Background())
+	ctx = maintenance.WithOperation(ctx, operation)
 	hash := strings.Repeat("a", 64)
 	watchHash := sha256.Sum256([]byte("historical-references-and-body-signers-v2\nmainnet"))
 	if _, err := db.Pool.Exec(ctx, `INSERT INTO chain_history_cursor(chain,height,slot,block_hash,watch_hash,covered_slot,updated_at) VALUES('cardano',1,100,$1,$2,100,0)`, hash, hex.EncodeToString(watchHash[:])); err != nil {

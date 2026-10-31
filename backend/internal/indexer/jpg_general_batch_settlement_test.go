@@ -272,7 +272,7 @@ func TestJPGGeneralBatchCanonicalSQLRollbackReplay(t *testing.T) {
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100000200)
 			if !test.cancel {
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_batch_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced batch rollback'; END $$; CREATE TRIGGER jpg_batch_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_batch_fail_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_batch_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced batch rollback'; END $$; CREATE TRIGGER jpg_batch_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_batch_fail_sale()`); err != nil {
 					t.Fatal(err)
 				}
 				job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: sources[0].Address, TxHash: sources[0].Spent.TxHash, Match: &sources[0]})
@@ -283,7 +283,7 @@ func TestJPGGeneralBatchCanonicalSQLRollbackReplay(t *testing.T) {
 				if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM sale_members)+(SELECT count(*) FROM activity)`).Scan(&count); err != nil || count != 0 {
 					t.Fatal("partial accounting survived rollback", count, err)
 				}
-				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_batch_fail_sale ON sales; DROP FUNCTION jpg_batch_fail_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_batch_fail_sale ON sales; DROP FUNCTION application.jpg_batch_fail_sale()`); err != nil {
 					t.Fatal(err)
 				}
 			}

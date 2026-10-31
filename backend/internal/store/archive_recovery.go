@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/benelferink/nft-market/backend/internal/archive"
 	"github.com/benelferink/nft-market/backend/internal/evidence"
+	"github.com/benelferink/nft-market/backend/internal/objectstore"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -22,10 +24,10 @@ type ArchiveRecoveryRecord struct {
 	CapturedAt      time.Time        `json:"capturedAt"`
 }
 type ArchiveRecoveryManifest struct {
-	Body       []byte    `json:"body"`
-	Object     string    `json:"object"`
-	Generation string    `json:"generation"`
-	CreatedAt  time.Time `json:"createdAt"`
+	Body      []byte    `json:"body"`
+	Object    string    `json:"object"`
+	VersionID string    `json:"versionId"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 type ArchiveRecoveryPage struct {
 	SchemaVersion uint32                             `json:"schemaVersion"`
@@ -41,7 +43,7 @@ func (a *EvidenceArchive) ExportRecoveryPage(ctx context.Context, after int64, l
 		return nil, "", errors.New("invalid archive recovery cursor")
 	}
 	p := ArchiveRecoveryPage{SchemaVersion: evidence.SchemaVersion, After: after, Manifests: map[string]ArchiveRecoveryManifest{}}
-	rows, err := a.DB.Pool.Query(ctx, `SELECT r.id,r.metadata,r.context,r.locator,r.legacy_datum_hash,r.captured_at,m.sha256,m.body,m.manifest_object,m.manifest_generation,m.created_at FROM evidence_archive_records r JOIN evidence_archive_manifests m ON m.sha256=r.manifest_sha256 WHERE r.id>$1 AND r.network=$2 ORDER BY r.id LIMIT $3`, after, a.Policy.Network, limit)
+	rows, err := a.DB.Pool.Query(ctx, `SELECT r.id,r.metadata,r.context,r.locator,r.legacy_datum_hash,r.captured_at,m.sha256,m.body,m.manifest_object,m.manifest_version_id,m.created_at FROM evidence_archive_records r JOIN evidence_archive_manifests m ON m.sha256=r.manifest_sha256 WHERE r.id>$1 AND r.network=$2 ORDER BY r.id LIMIT $3`, after, a.Policy.Network, limit)
 	if err != nil {
 		return nil, "", err
 	}
@@ -51,7 +53,7 @@ func (a *EvidenceArchive) ExportRecoveryPage(ctx context.Context, after int64, l
 		var m ArchiveRecoveryManifest
 		var metadata, origin, loc []byte
 		var hash string
-		if err = rows.Scan(&r.ID, &metadata, &origin, &loc, &r.LegacyDatumHash, &r.CapturedAt, &hash, &m.Body, &m.Object, &m.Generation, &m.CreatedAt); err != nil {
+		if err = rows.Scan(&r.ID, &metadata, &origin, &loc, &r.LegacyDatumHash, &r.CapturedAt, &hash, &m.Body, &m.Object, &m.VersionID, &m.CreatedAt); err != nil {
 			return nil, "", err
 		}
 		if json.Unmarshal(metadata, &r.Metadata) != nil || json.Unmarshal(origin, &r.Context) != nil || json.Unmarshal(loc, &r.Locator) != nil {
@@ -96,8 +98,15 @@ func (a *EvidenceArchive) RestoreRecoveryPage(ctx context.Context, body []byte, 
 		if err != nil {
 			return err
 		}
-		if a.Policy.Object(parsed.Bucket, m.Object) != nil || m.CreatedAt.IsZero() {
+		if a.Policy.Object(parsed.Bucket, m.Object) != nil || !objectstore.ValidVersionID(m.VersionID) || m.CreatedAt.IsZero() {
 			return errors.New("invalid recovery object provenance")
+		}
+		if a.Objects == nil {
+			return errors.New("archive storage unavailable")
+		}
+		obj, original, err := a.Objects.Range(ctx, parsed.Bucket, m.Object, m.VersionID, 0, uint64(len(m.Body)))
+		if err != nil || obj.VersionID != m.VersionID || obj.Size != int64(len(m.Body)) || !bytes.Equal(original, m.Body) {
+			return errors.New("recovery manifest version unavailable or conflicting")
 		}
 		manifests[hash] = parsed
 	}
@@ -121,7 +130,7 @@ func (a *EvidenceArchive) RestoreRecoveryPage(ctx context.Context, body []byte, 
 		}
 		for hash, m := range page.Manifests {
 			parsed := manifests[hash]
-			if _, err := tx.Exec(ctx, `INSERT INTO evidence_archive_manifests(sha256,body,bucket,pack_object,pack_generation,manifest_object,manifest_generation,compressed_bytes,raw_bytes,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, hash, m.Body, parsed.Bucket, parsed.Object, parsed.Generation, m.Object, m.Generation, int64(parsed.CompressedLength), int64(parsed.UncompressedLength), m.CreatedAt); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO evidence_archive_manifests(sha256,body,bucket,pack_object,pack_version_id,manifest_object,manifest_version_id,compressed_bytes,raw_bytes,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, hash, m.Body, parsed.Bucket, parsed.Object, parsed.VersionID, m.Object, m.VersionID, int64(parsed.CompressedLength), int64(parsed.UncompressedLength), m.CreatedAt); err != nil {
 				return err
 			}
 		}

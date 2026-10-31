@@ -6,8 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
-	"net/url"
-	"os"
+	"github.com/benelferink/nft-market/backend/internal/testdb"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/benelferink/nft-market/backend/internal/cardano"
-	"github.com/benelferink/nft-market/backend/internal/config"
 	"github.com/benelferink/nft-market/backend/internal/provider"
 	"github.com/benelferink/nft-market/backend/internal/store"
 	"github.com/blinklabs-io/gouroboros/ledger/common"
@@ -76,47 +74,8 @@ func TestFingerprintCanonicalObjectKeys(t *testing.T) {
 		t.Fatal("typed and decoded object diverged")
 	}
 }
-func fixture(t *testing.T, beforeMigrate ...func(*store.DB)) Service {
-	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("TEST_DATABASE_URL absent; loyalty PostgreSQL integration not run")
-	}
-	u, e := url.Parse(raw)
-	if e != nil || !config.Loopback(u.Hostname()) || u.Path != "/aggro_go_ci" || u.RawQuery != "" {
-		t.Fatal("requires isolated loopback aggro_go_ci")
-	}
-	ctx := context.Background()
-	db, e := store.Open(ctx, config.Config{DatabaseURL: raw})
-	if e != nil {
-		t.Fatal(e)
-	}
-	conn, e := db.Pool.Acquire(ctx)
-	if e != nil {
-		t.Fatal(e)
-	}
-	for {
-		var locked bool
-		if e = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(714903518)`).Scan(&locked); e != nil {
-			t.Fatal(e)
-		}
-		if locked {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Cleanup(func() { conn.Exec(ctx, `SELECT pg_advisory_unlock(714903518)`); conn.Release(); db.Close() })
-	if _, e = db.Pool.Exec(ctx, `DROP SCHEMA IF EXISTS console_auth CASCADE; DROP SCHEMA IF EXISTS console_observe CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public`); e != nil {
-		t.Fatal(e)
-	}
-	for _, setup := range beforeMigrate {
-		setup(db)
-	}
-	if _, e = db.Migrate(ctx); e != nil {
-		t.Fatal(e)
-	}
-	return Service{DB: db}
-}
+func fixture(t *testing.T) Service { t.Helper(); return Service{DB: &store.DB{Pool: testdb.Open(t)}} }
+
 func key(seed byte) ed25519.PrivateKey { return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, 32)) }
 func wallet(t *testing.T, stake bool) (Wallet, ed25519.PrivateKey) {
 	t.Helper()

@@ -14,7 +14,6 @@ import (
 
 	"github.com/benelferink/nft-market/backend/internal/queue"
 	"github.com/benelferink/nft-market/backend/internal/store"
-	"github.com/benelferink/nft-market/backend/migrations"
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 )
@@ -25,8 +24,13 @@ func seedMetadataRepair(t *testing.T, e *Engine, height, slot int64, hash string
 		t.Fatal(err)
 	}
 }
+
+// Each constructed event represents a distinct transaction, including repeated
+// mint/burn metadata. Reusing the returned document still models exact replay.
+var metadataTransactionSequence atomic.Uint64
+
 func metadataTx(p, name, quantity string, metadata store.Document) store.Document {
-	raw := historyRawTx(strings.Repeat("b", 64), []any{}, []any{}, store.Document{p: store.Document{name: quantity}})
+	raw := historyRawTx(fmt.Sprintf("f00d%060x", metadataTransactionSequence.Add(1)), []any{}, []any{}, store.Document{p: store.Document{name: quantity}})
 	if metadata != nil {
 		raw["metadata"] = store.Document{"labels": store.Document{"721": store.Document{"json": store.Document{p: store.Document{name: metadata}}}}}
 	}
@@ -90,40 +94,11 @@ func TestHistoryMetadataFieldVersionsAndProjectionGate(t *testing.T) {
 	}
 }
 
-func TestHistoryMetadataMigrationFreezesOnlyExistingPrefix(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprint(existing), func(t *testing.T) {
-			e := integrationEngine(t)
-			ctx := context.Background()
-			if existing {
-				seedHistoryCursor(t, e, 5000)
-			}
-			seedCollection(t, e, strings.Repeat("a", 56), 1, 5000)
-			if _, err := e.DB.Pool.Exec(ctx, `UPDATE collections SET assets_complete=true,body=body||'{"assetsComplete":true}'::jsonb; INSERT INTO assets(chain,unit,policy_id,quantity,complete,body) VALUES('cardano','unit','policy','1',true,'{"complete":true}')`); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := e.DB.Pool.Exec(ctx, `DROP SCHEMA console_observe CASCADE; DROP TABLE chain_metadata_repair; ALTER TABLE chain_history_assets DROP COLUMN metadata_positions`); err != nil {
-				t.Fatal(err)
-			}
-			sql, err := migrations.Files.ReadFile("006_history_metadata.sql")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = e.DB.Pool.Exec(ctx, string(sql)); err != nil {
-				t.Fatal(err)
-			}
-			saved, err := readMetadataRepair(ctx, e.DB.Pool, false)
-			if err != nil || (saved != nil) != existing {
-				t.Fatal(saved, err)
-			}
-			var assetComplete, collectionComplete bool
-			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT complete FROM assets LIMIT 1),(SELECT assets_complete FROM collections LIMIT 1)`).Scan(&assetComplete, &collectionComplete); err != nil || assetComplete == existing || collectionComplete == existing {
-				t.Fatal(assetComplete, collectionComplete, existing, err)
-			}
-			if existing && (saved.TargetSlot != 5000 || saved.TargetHash != strings.Repeat("e", 64) || saved.Height != -1 || saved.State != "scanning") {
-				t.Fatal(saved)
-			}
-		})
+func TestFreshHistoryMetadataNeedsNoLegacyRepair(t *testing.T) {
+	e := integrationEngine(t)
+	saved, err := readMetadataRepair(context.Background(), e.DB.Pool, false)
+	if err != nil || saved != nil {
+		t.Fatal("fresh baseline unexpectedly requires metadata repair", saved, err)
 	}
 }
 
@@ -217,7 +192,7 @@ func TestHistoryMetadataRepairResumeFencesAndPreservesLedger(t *testing.T) {
 			if _, err := e.DB.Pool.Exec(ctx, `INSERT INTO assets(chain,unit,policy_id,asset_name,quantity,body) VALUES('cardano',$1,$2,'44','17','{"quantity":"17","sentinel":"burned"}')`, p+"44", p); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.DB.Pool.Exec(ctx, `UPDATE collections SET owner_address='owner-sentinel',cms_revision=7,title_owner_set=true,media_owner_set=true,body=body||'{"ownerAddress":"owner-sentinel","customCMS":"keep"}'::jsonb; INSERT INTO media(id,content_type,object_key,object_generation,size_bytes) VALUES('private-sentinel','image/png','private/object',7,99)`); err != nil {
+			if _, err := e.DB.Pool.Exec(ctx, `UPDATE collections SET owner_address='owner-sentinel',cms_revision=7,title_owner_set=true,media_owner_set=true,body=body||'{"ownerAddress":"owner-sentinel","customCMS":"keep"}'::jsonb; INSERT INTO media(id,content_type,object_bucket,object_key,object_version_id,content_hash,size_bytes) VALUES('private-sentinel','image/png','fixture-media','private/object','opaque.S3+sentinel/7',repeat('a',64),99)`); err != nil {
 				t.Fatal(err)
 			}
 			before := metadataProtectedSnapshot(t, e)
@@ -246,7 +221,7 @@ func TestHistoryMetadataRepairResumeFencesAndPreservesLedger(t *testing.T) {
 				}
 			}
 			if fault == "crash" {
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION reject_repair() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected crash'; END $$; CREATE TRIGGER repair_crash BEFORE UPDATE ON chain_metadata_repair FOR EACH ROW EXECUTE FUNCTION reject_repair()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.reject_repair() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected crash'; END $$; CREATE TRIGGER repair_crash BEFORE UPDATE ON chain_metadata_repair FOR EACH ROW EXECUTE FUNCTION application.reject_repair()`); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -172,7 +172,7 @@ func TestJPGValueAskCanonicalSQLProjectionReplayAndRollback(t *testing.T) {
 				t.Fatal("canonical two-signer JPG evidence", proof, err)
 			}
 			tokenRiotHistoryOnlyUpstream(t, e, 100_000_200)
-			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION jpg_value_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced exact-value rollback'; END $$; CREATE TRIGGER jpg_value_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION jpg_value_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.jpg_value_fail_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced exact-value rollback'; END $$; CREATE TRIGGER jpg_value_fail_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.jpg_value_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			job := claimWork(t, e, Work{Kind: "spend-tx", Venue: "jpg-v2", Address: source.Address, TxHash: source.Spent.TxHash, Match: &source})
@@ -183,7 +183,7 @@ func TestJPGValueAskCanonicalSQLProjectionReplayAndRollback(t *testing.T) {
 			if err = e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&count); err != nil || count != 0 {
 				t.Fatal("partial accounting escaped rollback", count, err)
 			}
-			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_value_fail_sale ON sales; DROP FUNCTION jpg_value_fail_sale()`); err != nil {
+			if _, err = e.DB.Pool.Exec(ctx, `DROP TRIGGER jpg_value_fail_sale ON sales; DROP FUNCTION application.jpg_value_fail_sale()`); err != nil {
 				t.Fatal(err)
 			}
 			for replay := range 2 {

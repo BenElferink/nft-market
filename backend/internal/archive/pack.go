@@ -87,7 +87,7 @@ func ParseManifest(policy Policy, b []byte, digest string) (Manifest, error) {
 	if err = policy.Object(m.Bucket, m.Object); err != nil {
 		return m, err
 	}
-	if m.SchemaVersion != evidence.SchemaVersion || m.Compression != "gzip" || !validGeneration(m.Generation) || !hashPattern.MatchString(m.PackSHA256) || len(m.Entries) == 0 || len(m.Entries) > MaxRecords || m.UncompressedLength == 0 || m.UncompressedLength > evidence.MaxPackBytes || m.CompressedLength == 0 || m.CompressedLength > MaxObjectBytes {
+	if m.SchemaVersion != evidence.SchemaVersion || m.Compression != "gzip" || !validVersionID(m.VersionID) || !hashPattern.MatchString(m.PackSHA256) || len(m.Entries) == 0 || len(m.Entries) > MaxRecords || m.UncompressedLength == 0 || m.UncompressedLength > evidence.MaxPackBytes || m.CompressedLength == 0 || m.CompressedLength > MaxObjectBytes {
 		return m, errors.New("invalid archive manifest bounds")
 	}
 	var offset, total uint64
@@ -108,7 +108,7 @@ func ParseManifest(policy Policy, b []byte, digest string) (Manifest, error) {
 func (m Manifest) Locator(key evidence.Key, digest string) (evidence.Locator, error) {
 	for _, e := range m.Entries {
 		if e.Key == key {
-			return evidence.Locator{SchemaVersion: m.SchemaVersion, Compression: m.Compression, Key: e.Key, Provenance: e.Provenance, Bucket: m.Bucket, Object: m.Object, Generation: m.Generation, Offset: e.Offset, Length: e.Length, UncompressedLength: e.UncompressedLength, SHA256: e.SHA256, ManifestSHA256: digest}, nil
+			return evidence.Locator{SchemaVersion: m.SchemaVersion, Compression: m.Compression, Key: e.Key, Provenance: e.Provenance, Bucket: m.Bucket, Object: m.Object, VersionID: m.VersionID, Offset: e.Offset, Length: e.Length, UncompressedLength: e.UncompressedLength, SHA256: e.SHA256, ManifestSHA256: digest}, nil
 		}
 	}
 	return evidence.Locator{}, evidence.ErrUnavailable

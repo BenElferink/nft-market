@@ -1,7 +1,7 @@
 # Dingo local qualification
 
 **Decision, 2026-10-24: qualify for local development; defer production.**
-Dingo is outside Aggro's mainnet launch, HTTP/worker cutover and GKE retirement
+Dingo is outside Aggro's mainnet launch and Render runtime
 paths. A later production proposal needs independent ledger/provider parity,
 bounded soak and recovery, upstream support and measured total economics. There
 is no production provisioning or activation implied by this local setup.

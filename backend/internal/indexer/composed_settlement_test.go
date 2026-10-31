@@ -113,7 +113,7 @@ func TestComposedSettlementIndexesEachExactOrderOnce(t *testing.T) {
 				return
 			}
 			if scenario == "rollback" {
-				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION nft173_fail_composed_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced composed rollback'; END $$; CREATE TRIGGER nft173_fail_composed_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION nft173_fail_composed_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `CREATE FUNCTION application.nft173_fail_composed_sale() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced composed rollback'; END $$; CREATE TRIGGER nft173_fail_composed_sale BEFORE INSERT ON sales FOR EACH STATEMENT EXECUTE FUNCTION application.nft173_fail_composed_sale()`); err != nil {
 					t.Fatal(err)
 				}
 				if err := e.Process(ctx, claimWork(t, e, work)); err == nil {
@@ -123,7 +123,7 @@ func TestComposedSettlementIndexesEachExactOrderOnce(t *testing.T) {
 				if err := e.DB.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM sales)+(SELECT count(*) FROM activity)+(SELECT count(*) FROM spent_market_outputs)+(SELECT count(*) FROM market_volume_totals WHERE volume_lovelace>0)`).Scan(&leaked); err != nil || leaked != 0 {
 					t.Fatal("composed failure leaked partial projections", leaked, err)
 				}
-				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft173_fail_composed_sale ON sales; DROP FUNCTION nft173_fail_composed_sale()`); err != nil {
+				if _, err := e.DB.Pool.Exec(ctx, `DROP TRIGGER nft173_fail_composed_sale ON sales; DROP FUNCTION application.nft173_fail_composed_sale()`); err != nil {
 					t.Fatal(err)
 				}
 			}

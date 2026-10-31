@@ -35,6 +35,9 @@ func CurrentSlot(network string, now time.Time) (int64, error) {
 }
 
 func (c *Client) ChainContext(ctx context.Context) (ChainContext, error) {
+	if c.Remote != nil {
+		return c.Remote.ChainContext(ctx)
+	}
 	tip, err := c.Tip(ctx)
 	if err != nil {
 		return ChainContext{}, err

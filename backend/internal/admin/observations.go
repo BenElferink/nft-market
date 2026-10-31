@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -15,14 +14,12 @@ import (
 )
 
 var ErrInvalidObservationRequest = errors.New("invalid observation request")
-var sectionIntervals = map[string]int{"pipeline": 15, "kubernetes": 30, "database": 60, "databaseActivity": 15, "exporter": 60, "backups": 60}
+var sectionIntervals = map[string]int{"pipeline": 15, "database": 60, "databaseActivity": 15}
 
 func sectionName(section string) string {
 	switch section {
 	case "indexers":
 		return "pipeline"
-	case "infrastructure":
-		return "kubernetes"
 	}
 	return section
 }
@@ -92,9 +89,6 @@ func ReadHistory(ctx context.Context, db *store.DB, span, entity string) (Histor
 func ReadDetail(ctx context.Context, db *store.DB, kind, cursor, entity string, limit int) (DetailPage, error) {
 	if kind == "sessions" || kind == "locks" {
 		return readDatabaseSampleDetail(ctx, db, kind, cursor, entity, limit)
-	}
-	if kind == "workloads" {
-		return readWorkloadDetail(ctx, db, cursor, entity, limit)
 	}
 	views := map[string]string{"failures": "failures", "windows": "windows", "policies": "policies", "venues": "venues", "resync": "resync", "tables": "database_tables", "indexes": "database_indexes"}
 	view, ok := views[kind]
@@ -196,67 +190,6 @@ func saveObservationTo(ctx context.Context, sql store.Querier, section, source, 
 	}
 	_, err = sql.Exec(ctx, `WITH sample AS MATERIALIZED(SELECT clock_timestamp() AS at) INSERT INTO console_observe.snapshots(section,source,status,sampled_at,last_success_at,interval_seconds,reason,data) SELECT $1,$2,$3,at,CASE WHEN $7 THEN at END,$4,$5,$6 FROM sample ON CONFLICT(section) DO UPDATE SET source=EXCLUDED.source,status=CASE WHEN EXCLUDED.status='unavailable' AND snapshots.last_success_at IS NOT NULL THEN 'partial' ELSE EXCLUDED.status END,sampled_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.sampled_at END,last_success_at=CASE WHEN $7 THEN EXCLUDED.sampled_at ELSE snapshots.last_success_at END,interval_seconds=EXCLUDED.interval_seconds,reason=EXCLUDED.reason,data=CASE WHEN $7 THEN EXCLUDED.data ELSE snapshots.data END`, section, source, status, sectionIntervals[section], reason, raw, data != nil)
 	return err
-}
-
-func readWorkloadDetail(ctx context.Context, db *store.DB, cursor, entity string, limit int) (DetailPage, error) {
-	if limit < 1 || limit > 100 || len(cursor) > 2048 || len(entity) > 512 {
-		return DetailPage{}, ErrInvalidObservationRequest
-	}
-	after := ""
-	if cursor != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(cursor)
-		if err != nil || len(raw) > 1024 {
-			return DetailPage{}, ErrInvalidObservationRequest
-		}
-		after = string(raw)
-		if strings.ContainsRune(after, 0) {
-			return DetailPage{}, ErrInvalidObservationRequest
-		}
-	}
-	observation, err := ReadObservation(ctx, db, "kubernetes")
-	if err != nil {
-		return DetailPage{}, err
-	}
-	var data KubernetesData
-	if err = json.Unmarshal(observation.Data, &data); err != nil {
-		return DetailPage{}, err
-	}
-	sort.Slice(data.Workloads, func(i, j int) bool {
-		a, b := data.Workloads[i], data.Workloads[j]
-		return a.Namespace+"/"+a.Kind+"/"+a.Name < b.Namespace+"/"+b.Kind+"/"+b.Name
-	})
-	out := DetailPage{Items: []map[string]any{}}
-	for _, workload := range data.Workloads {
-		key := workload.Namespace + "/" + workload.Kind + "/" + workload.Name
-		if key <= after || (entity != "" && entity != key && entity != workload.Name) {
-			continue
-		}
-		raw, _ := json.Marshal(workload)
-		item := map[string]any{}
-		if err = json.Unmarshal(raw, &item); err != nil {
-			return out, err
-		}
-		pods := []Pod{}
-		for _, pod := range data.Pods {
-			if pod.Namespace == workload.Namespace && pod.OwnerKind == workload.Kind && pod.OwnerName == workload.Name {
-				pods = append(pods, pod)
-			}
-		}
-		item["key"] = key
-		item["pods"] = pods
-		item["observationStatus"] = observation.Status
-		item["sampledAt"] = observation.SampledAt
-		item["lastSuccessAt"] = observation.LastSuccessAt
-		out.Items = append(out.Items, item)
-		if len(out.Items) > limit {
-			out.Items = out.Items[:limit]
-			last := out.Items[limit-1]["key"].(string)
-			next := base64.RawURLEncoding.EncodeToString([]byte(last))
-			out.NextCursor = &next
-			break
-		}
-	}
-	return out, nil
 }
 
 // HistoryCoverage reports observed storage coverage, never an assumed seven days.

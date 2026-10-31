@@ -4,14 +4,20 @@ on:
   pull_request:
     paths:
       - deploy/**
-      - backend/migrations/**
+      - backend/baseline/**
+      - scripts/render-blueprint.py
+      - scripts/test_render_blueprint.py
+      - scripts/qualify-render-baseline.py
       - Makefile
       - .github/workflows/deploy-tools.yml
   push:
     branches: [main]
     paths:
       - deploy/**
-      - backend/migrations/**
+      - backend/baseline/**
+      - scripts/render-blueprint.py
+      - scripts/test_render_blueprint.py
+      - scripts/qualify-render-baseline.py
       - Makefile
       - .github/workflows/deploy-tools.yml
   workflow_dispatch:
@@ -24,31 +30,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  unittest:
-    name: GKE operations, resources and Makefile tests
+  render-tools:
+    name: Render image wiring and deployment generator
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16.13
-        env:
-          POSTGRES_USER: aggro_ci
-          POSTGRES_PASSWORD: ci-only
-          POSTGRES_DB: aggro_go_ci
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U aggro_ci -d aggro_go_ci"
-          --health-interval 10s --health-timeout 5s --health-retries 5
-    env:
-      REPLAY_TEST_DATABASE_URL: postgresql://aggro_ci:ci-only@127.0.0.1:5432/aggro_go_ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: PostgreSQL client
-        run: sudo apt-get update -qq && sudo apt-get install -y postgresql-client
-      - name: Prepare real recovery test schema
+      - name: Render generator boundaries and entrypoint syntax
         run: |
-          psql "$REPLAY_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f backend/migrations/001_init.sql
-      - run: python3 -m unittest discover -s deploy/gke/tools -p 'test_*.py'
+          python3 -m unittest discover -s scripts -p 'test_render_blueprint.py'
+          sh -n deploy/render/entrypoint.sh
+          python3 -m py_compile scripts/qualify-render-baseline.py

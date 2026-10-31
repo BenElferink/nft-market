@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"net/http"
@@ -58,31 +57,5 @@ func (s *Server) databaseActivity(w http.ResponseWriter, r *http.Request) {
 		reply(w, 503, map[string]string{"error": "Database activity is unavailable."})
 		return
 	}
-	reply(w, 200, o)
-}
-func (s *Server) databaseStorage(w http.ResponseWriter, r *http.Request) {
-	o, err := s.Observe(r.Context(), "infrastructure")
-	if err != nil {
-		reply(w, 503, map[string]string{"error": "Storage evidence is unavailable."})
-		return
-	}
-	if string(o.Data) == "null" || len(o.Data) == 0 {
-		reply(w, 200, o)
-		return
-	}
-	var sample struct {
-		PVCs []PVC `json:"pvcs"`
-	}
-	if err = json.Unmarshal(o.Data, &sample); err != nil {
-		reply(w, 503, map[string]string{"error": "Storage evidence is unavailable."})
-		return
-	}
-	volumes := []PVC{}
-	for _, v := range sample.PVCs {
-		if v.Namespace == "postgres" {
-			volumes = append(volumes, v)
-		}
-	}
-	o.Data, _ = json.Marshal(map[string]any{"volumes": volumes})
 	reply(w, 200, o)
 }
