@@ -68,8 +68,11 @@ no public URLs and conditional immutable creation. Scope permissions to approved
 buckets/prefixes: `s3:PutObject`, `s3:GetObjectVersion`; create conflict recovery
 also needs `s3:GetObject` for its initial current-version HEAD. It immediately
 pins and rechecks that version's checksum and length. Every ordinary read uses
-exact VersionId. IAM/bucket policies must deny deletion and unsafe lifecycle
-expiration; native settings are a separate acceptance gate.
+exact VersionId. Deny object/version deletion and deny runtime roles permission
+to change lifecycle or versioning settings. Independently verify that no lifecycle
+expiration rules exist: a bucket-policy deny does not stop S3 Lifecycle from
+deleting objects. Native settings are a separate acceptance gate. See
+[S3 Lifecycle behavior](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html).
 
 Uploads require SHA-256 returned by S3 and exact-version HEAD verification.
 Reads verify original bytes against the stored SHA-256; archive ranges verify

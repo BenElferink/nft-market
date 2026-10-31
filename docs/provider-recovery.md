@@ -1,6 +1,7 @@
 # Automatic Ogmios recovery and qualification
 
-Ordinary Ogmios crash/reconnect recovery is automatic after additive migration041.
+Ordinary Ogmios crash/reconnect recovery is automatic on the fresh PostgreSQL 18
+baseline.
 It uses shared SQL state, a new fenced logical owner and persisted retry/backoff;
 operators do not clear a lock after each failed job. A usable replacement is
 returned only after network identity is proved on that same socket and a fresh
@@ -53,7 +54,7 @@ The collector can read these fixed metrics without opening a provider session.
 `physicalClosureProved=false` and `billingKnown=false` mean those claims have not
 been established. They do not establish a physical outage or zero cost.
 
-After migration042, the owner console's Sources and Pipeline evidence views
+On the fresh baseline, the owner console's Sources and Pipeline evidence views
 expose a sanitized collector-cached recovery summary, episode states, recent
 fixed outcomes and retry deadlines. An observed empty sample, stale history and
 unavailable evidence remain separate. Escalation continues automatic retries;
@@ -61,15 +62,14 @@ the console cannot release sessions, reset backoff or retry a job manually.
 The collector alone executes the bounded helper; the web role reads stored
 observations and has no direct recovery-table or helper permission. See
 [console recovery evidence](console.md#automatic-provider-recovery) for sample
-limits, clocks and rollout requirements. Apply the additive042 migration and
-its concurrent indexes through the normal migration procedure before deploying
-the new collector. Before that, the optional recovery pane remains unavailable
-while existing pipeline observations continue.
+limits, clocks and rollout requirements. The owner bootstrap installs these
+functions and indexes with the fresh baseline; runtime admission verifies its
+identity and checksum before the collector starts.
 
 ## Local crash and reconnect fixtures
 
 `backend/internal/provider/physical_recovery_test.go` uses disposable loopback
-PostgreSQL16 and a real WebSocket peer. The peer explicitly simulates an enforced
+PostgreSQL18 and a real WebSocket peer. The peer explicitly simulates an enforced
 single-session limit; its behavior is not inferred from an actual provider.
 
 * A SIGKILLed holder loses its real local peer. After natural usable/grace expiry,
@@ -89,10 +89,10 @@ Each resumed lineage checks the exact retained synthetic slot/hash/watch/coverag
 and unchanged original noncanonical unsigned CBOR/body hash. No wallet/KMS signing
 or ledger submission occurs. The fixed protocol proof does not advance a saved
 chain cursor. Additional tests exercise failed release, concurrent reservations,
-candidate death, stale outcomes, missing migration, real SQL permission denial,
+candidate death, stale outcomes, missing schema objects, real SQL permission denial,
 wrong/missing/malformed network magic, queue deferral and ordinary final failures.
 
-Use the pinned repository Go runtime and an isolated loopback-only PostgreSQL16
+Use the pinned repository Go runtime and an isolated loopback-only PostgreSQL18
 `aggro_go_ci` database. The test helpers reset only that dedicated test schema:
 
 ```sh
@@ -125,7 +125,7 @@ it or mutate the episode tables directly. See
 
 This runbook authorizes no live probes, support outreach, paid capacity, key
 changes, deployment, restart, source shutdown, signing or cutover. Native provider
-qualification and the separate platform/migration gates remain open.
+qualification and the separate platform/bootstrap gates remain open.
 
 ## Offline qualification preparation
 
@@ -155,7 +155,7 @@ Diagnostics omit supplied paths, values and raw errors. Use a private parent
 directory. No endpoint, URL, credential, environment, command or arbitrary prose
 field is accepted.
 
-The top-level object has exactly `schemaVersion: 1`,
+The top-level object has exactly `schemaVersion: 2`,
 `kind: ProviderQualificationPreparation`, `plan` and `receipts`. Every nullable
 field must still be present; `null` means unknown, not zero or absent evidence.
 The focused test's `fixture()` is a complete **synthetic** example, not a native
@@ -165,7 +165,7 @@ receipt or selected execution plan.
 | --- | --- |
 | Review period | `preparedAt`, `reviewExpiresAt`; preparation cannot be future-dated, expired, or valid for more than24h. This is evidence-review lifetime, not execution approval. |
 | `target` | `provider: ogmios`, `network: cardano-mainnet`, `networkMagic: 764824073`, `accountRef`, `portRef`, nullable `admissionScopeRef`. |
-| `release` | Nullable immutable `sourceCommit` (40 lowercase hex), `runtimeInputSHA256`, `migration041SHA256` (64 lowercase hex). These are supplied bindings, not publication/deployment proof. |
+| `release` | Nullable immutable `sourceCommit` (40 lowercase hex), `runtimeInputSHA256`, `baselineSHA256` (64 lowercase hex), and `baselineIdentity` (`aggro-render-v1`). These are supplied bindings, not publication/deployment proof. |
 | `inventory` | Nullable `complete`, `observedAt`, `evidenceSHA256`; `consumers` has at most16 entries. Each has `ref`, `role` (`source`, `qualification`, `target`, `other`), `state` (`active`, `stopped`, `planned`, `unknown`), matching `accountRef`/`portRef`, nullable `admissionScopeRef`, `observedAt`, `evidenceSHA256`. Account for the source and exactly one proposed qualification consumer. A stopped consumer does not imply upstream retirement. Unknown consumers/scopes, incomplete inventory or independent SQL stores block preparation; the same account requires one shared admission scope. |
 | `contract` | Nullable `evidenceSHA256`, `observedAt`, `validThrough`, `freeEligible`, `maximumAccountSessions` (only1), `admissionEnforced`, `revocationAvailable`, `accountingRetirementBoundSeconds` (0–86400). Keep provider contract references separate from observations. Unknown or false entitlement/enforcement remains a blocker. A reference/hash does not authenticate terms or entitlement. |
 | `bounds` | Nullable `maximumAttempts` (1–16 across all phases/retries), `maximumConcurrentDials` (only1), `maximumTrialSeconds` (1–900 including cleanup), `cleanupSeconds` (1–120), `sessionHoldMilliseconds` (100–8000), `reconnectGraceMilliseconds` (2000–5000), `throttleCooldownSeconds` (30–300). These are proposed preparation ceilings, not authorization or measured recovery SLOs. One dial at a time does not prove one remote physical session. |
@@ -183,13 +183,25 @@ declared coordinated merely by sharing a provider/account name.
 
 `receipts` has nullable `complete` and an `observations` array of at most64 rows.
 Each row has exactly `ref`, `planSHA256`, `accountRef`, `portRef`,
-`admissionScopeRef`, `runtimeInputSHA256`, `migration041SHA256`, `phase`, `attempt`,
+`admissionScopeRef`, `runtimeInputSHA256`, `baselineIdentity`, `baselineSHA256`, `phase`, `attempt`,
 `kind`, `holderRef`, `clockRef`, `startedAt`, `finishedAt`, `observedAt`,
 `evidenceSHA256`, `claimedOrigin` (`imported` or `native`), and `data`.
 `planSHA256` is SHA256 of the plan serialized with Python `json.dumps` options
 `sort_keys=True, separators=(',', ':'), allow_nan=False`, UTF-8, without newline.
 Identity/release/plan mismatches are refused. A receipt never changes its original
 clock/time when this review is generated.
+
+The baseline binding comes from the installed `identity` and `sha256` in
+`operations.database_identity`, reviewed against the source release's
+[fresh baseline contract](render-database-baseline.md). Its SHA-256 covers the
+ordered `schema.sql` and `grants.sql` filenames, each followed by a zero byte and
+the exact file contents, as implemented by `baseline.checksum`. It is not a hash
+of a retired migration or of a local qualification report. The planner only
+compares supplied bindings; it never queries SQL or authenticates that receipt.
+Both fields remain null when unknown and block readiness. Every observation must
+match the plan's baseline identity and checksum. Schema 1 packets and the removed
+`migration041SHA256` field are refused; importing them as fresh-baseline evidence
+would misstate what was tested.
 
 | Kind | Exact `data` fields; nullable facts remain unknown |
 | --- | --- |

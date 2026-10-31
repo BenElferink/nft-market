@@ -40,7 +40,8 @@ def ref(prefix, number):
 def fixture(receipts=True):
     target = {'provider': 'ogmios', 'network': 'cardano-mainnet', 'networkMagic': 764824073,
               'accountRef': ref('account', 1), 'portRef': ref('port', 1), 'admissionScopeRef': ref('scope', 1)}
-    release = {'sourceCommit': 'a' * 40, 'runtimeInputSHA256': 'b' * 64, 'migration041SHA256': 'c' * 64}
+    release = {'sourceCommit': 'a' * 40, 'runtimeInputSHA256': 'b' * 64,
+               'baselineIdentity': 'aggro-render-v1', 'baselineSHA256': 'c' * 64}
     consumers = [{'ref': ref('consumer', n), 'role': role, 'state': state,
                   'accountRef': target['accountRef'], 'portRef': target['portRef'],
                   'admissionScopeRef': target['admissionScopeRef'], 'observedAt': at(0), 'evidenceSHA256': H}
@@ -58,7 +59,7 @@ def fixture(receipts=True):
             'cleanup': {'ownerRef': ref('operator', 1), 'scope': 'owned-local-processes-and-sockets-only'},
             'authorization': {'approvalRef': ref('approval', 1), 'evidenceSHA256': H,
                               'approvedAt': at(0), 'expiresAt': at(3600)}}
-    value = {'schemaVersion': 1, 'kind': 'ProviderQualificationPreparation', 'plan': plan,
+    value = {'schemaVersion': 2, 'kind': 'ProviderQualificationPreparation', 'plan': plan,
              'receipts': {'complete': receipts, 'observations': []}}
     if not receipts:
         return value
@@ -71,7 +72,8 @@ def fixture(receipts=True):
             row = {'ref': ref('receipt', len(rows) + 1), 'planSHA256': p.fingerprint(plan),
                    'accountRef': target['accountRef'], 'portRef': target['portRef'],
                    'admissionScopeRef': target['admissionScopeRef'],
-                   'runtimeInputSHA256': release['runtimeInputSHA256'], 'migration041SHA256': release['migration041SHA256'],
+                   'runtimeInputSHA256': release['runtimeInputSHA256'], 'baselineSHA256': release['baselineSHA256'],
+                   'baselineIdentity': release['baselineIdentity'],
                    'phase': name, 'attempt': attempt, 'kind': kind, 'holderRef': ref('holder', i * 10 + attempt),
                    'clockRef': ref('clock', 1), 'startedAt': at(cursor), 'finishedAt': at(cursor + 1),
                    'observedAt': at(cursor + 1), 'evidenceSHA256': H, 'claimedOrigin': 'native', 'data': data}
@@ -275,6 +277,51 @@ class ProviderPreparationTests(unittest.TestCase):
         self.assertIn('inventory.account-port-consumers-incomplete', result['preExecutionBlockers'])
         self.assertIn('authorization.approvalRef-unknown', result['preExecutionBlockers'])
 
+    def test_fresh_baseline_binding_is_retained_without_authenticating_it(self):
+        result = assess(self.value)
+        self.assertEqual(result['schemaVersion'], 2)
+        self.assertEqual(result['plan']['release']['baselineIdentity'], 'aggro-render-v1')
+        self.assertEqual(result['plan']['release']['baselineSHA256'], 'c' * 64)
+        for row in result['receiptAssessment']['observations']:
+            self.assertEqual(row['baselineIdentity'], 'aggro-render-v1')
+            self.assertEqual(row['baselineSHA256'], 'c' * 64)
+        self.disarmed(result)
+
+    def test_missing_baseline_receipt_remains_a_preparation_gap(self):
+        value = fixture()
+        for field in ('baselineIdentity', 'baselineSHA256'):
+            value['plan']['release'][field] = None
+            for row in value['receipts']['observations']:
+                row[field] = None
+        rebind(value)
+        result = assess(value)
+        self.assertFalse(result['readyForReview'])
+        for field in ('baselineIdentity', 'baselineSHA256'):
+            self.assertIn('release.' + field + '-unknown', result['preparationGaps'])
+        self.disarmed(result)
+
+    def test_removed_migration_contract_and_wrong_baseline_are_refused(self):
+        value = fixture()
+        value['schemaVersion'] = 1
+        self.refused(value)
+        for location in ('release', 'observation'):
+            value = fixture()
+            target = value['plan']['release'] if location == 'release' else value['receipts']['observations'][0]
+            target['migration041SHA256'] = target.pop('baselineSHA256')
+            rebind(value)
+            with self.subTest(location=location):
+                self.refused(value)
+        for field, replacement in [('baselineIdentity', 'aggro-render-v2'),
+                                   ('baselineIdentity', True), ('baselineSHA256', 'C' * 64),
+                                   ('baselineSHA256', 'c' * 63)]:
+            value = fixture()
+            value['plan']['release'][field] = replacement
+            for row in value['receipts']['observations']:
+                row[field] = replacement
+            rebind(value)
+            with self.subTest(field=field, replacement=replacement):
+                self.refused(value)
+
     def test_independent_or_unknown_admission_stores_never_coordinate(self):
         for scope in (None, ref('scope', 2)):
             value = fixture(False)
@@ -399,7 +446,7 @@ class ProviderPreparationTests(unittest.TestCase):
     def test_tampered_receipt_target_release_scope_or_plan_binding_is_refused(self):
         for field, replacement in [('planSHA256', 'f' * 64), ('accountRef', ref('account', 2)),
                                    ('portRef', ref('port', 2)), ('admissionScopeRef', ref('scope', 2)),
-                                   ('runtimeInputSHA256', 'f' * 64), ('migration041SHA256', 'f' * 64)]:
+                                   ('runtimeInputSHA256', 'f' * 64), ('baselineIdentity', None), ('baselineSHA256', 'f' * 64)]:
             value = copy.deepcopy(self.value); value['receipts']['observations'][0][field] = replacement
             with self.subTest(field=field): self.refused(value)
 
