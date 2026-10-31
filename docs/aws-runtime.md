@@ -125,6 +125,11 @@ account and assumed-role identity must match. See the
 `GetCallerIdentity` requires no additional IAM identity-policy permissions. Each request,
 including credential exchange, has one attempt and no automatic retry; the whole
 check has a 30-second deadline. SDK errors and session identifiers are not logged.
+Failures emit fixed `runtimecheck_<stage>_<cause>` codes, distinguishing token
+file access, credential exchange, authenticated claim mismatches and caller
+identity failures. Unknown provider error codes/messages and token-file paths
+are never echoed. Preserve failed receipts when investigating native access;
+do not broaden trust or substitute credentials to make a check pass.
 
 For `--mode object-roundtrip`, add exactly one `--scope`:
 

@@ -98,38 +98,41 @@ func parse(args []string, env func(string) string) (options, error) {
 func check(ctx context.Context, o options, identity identityClient, objects *objectstore.Store) (result, error) {
 	out := result{Mode: o.Mode, Account: o.Account, RoleARN: o.RoleARN, WorkspaceID: o.WorkspaceID, EnvironmentID: o.EnvironmentID, ServiceID: o.ServiceID}
 	if err := ctx.Err(); err != nil {
-		return result{}, errors.New("runtime acceptance deadline exceeded")
+		return result{}, classifyFailure(stageIdentity, err)
 	}
 	got, err := identity.GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
-	if err != nil || got == nil {
-		return result{}, errors.New("AWS runtime identity unavailable")
+	if err != nil {
+		return result{}, classifyFailure(stageIdentity, err)
+	}
+	if got == nil {
+		return result{}, diagnostic(stageIdentity, "empty_response")
 	}
 	role := strings.TrimPrefix(o.RoleARN, "arn:aws:iam::"+account+":role/")
 	prefix := "arn:aws:sts::" + account + ":assumed-role/" + role + "/"
 	arn := aws.ToString(got.Arn)
 	session := strings.TrimPrefix(arn, prefix)
 	if aws.ToString(got.Account) != account || !strings.HasPrefix(arn, prefix) || !sessionPattern.MatchString(session) || !strings.HasSuffix(aws.ToString(got.UserId), ":"+session) || strings.TrimSuffix(aws.ToString(got.UserId), ":"+session) == "" {
-		return result{}, errors.New("AWS runtime identity differs from expected role")
+		return result{}, diagnostic(stageIdentity, "role_mismatch")
 	}
 	if ctx.Err() != nil {
-		return result{}, errors.New("runtime acceptance deadline exceeded")
+		return result{}, classifyFailure(stageIdentity, ctx.Err())
 	}
 	out.IdentityVerified = true
 	if o.Mode == "object-roundtrip" {
 		if objects == nil || objects.Bucket != o.Bucket || objects.Prefix != o.Prefix {
-			return result{}, errors.New("qualification object scope differs")
+			return result{}, diagnostic(stageObject, "scope_mismatch")
 		}
 		locator, err := objects.PutBytes(ctx, o.Prefix+qualificationKey, []byte(payload), "application/octet-stream")
 		if err != nil {
-			return result{}, errors.New("qualification immutable object upload failed")
+			return result{}, diagnostic(stageObject, "upload_failed")
 		}
 		var received bytes.Buffer
 		if err = objects.Copy(ctx, locator, &received); err != nil || !bytes.Equal(received.Bytes(), []byte(payload)) {
-			return result{}, errors.New("qualification exact-version object read failed")
+			return result{}, diagnostic(stageObject, "exact_version_read_failed")
 		}
 		sha := sha256.Sum256([]byte(payload))
 		if locator.SHA256 != hex.EncodeToString(sha[:]) || locator.Key != o.Prefix+qualificationKey || locator.Size != int64(len(payload)) || ctx.Err() != nil {
-			return result{}, errors.New("qualification object verification failed")
+			return result{}, diagnostic(stageObject, "verification_failed")
 		}
 		out.Object = &locator
 	}
@@ -138,13 +141,13 @@ func check(ctx context.Context, o options, identity identityClient, objects *obj
 func run(ctx context.Context, args []string, w io.Writer) error {
 	o, err := parse(args, os.Getenv)
 	if err != nil {
-		return err
+		return diagnostic(stageArguments, "invalid")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cfg, err := awsidentity.LoadRenderConfig(ctx)
 	if err != nil {
-		return errors.New("Render AWS credential configuration refused")
+		return diagnostic(stageConfig, "refused")
 	}
 	if c, ok := cfg.HTTPClient.(interface{ CloseIdleConnections() }); ok {
 		defer c.CloseIdleConnections()
@@ -159,7 +162,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 		return err
 	}
 	if json.NewEncoder(w).Encode(out) != nil {
-		return errors.New("acceptance output unavailable")
+		return diagnostic(stageOutput, "unavailable")
 	}
 	return nil
 }
@@ -170,8 +173,27 @@ func oneAttemptConfig(cfg aws.Config, o options, tokenFile string) aws.Config {
 	cfg.RetryMaxAttempts = 1
 	cfg.Retryer = func() aws.Retryer { return retry.NewStandard(func(o *retry.StandardOptions) { o.MaxAttempts = 1 }) }
 	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o}
-	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, stscreds.IdentityTokenFile(tokenFile)))
+	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, diagnosticTokenFile(tokenFile)))
 	return cfg
+}
+
+type diagnosticTokenFile string
+
+func (f diagnosticTokenFile) GetIdentityToken() ([]byte, error) {
+	// Read the rotating file just as the SDK does, but classify before its
+	// IdentityTokenFile formats the path and drops the underlying errno.
+	token, err := os.ReadFile(string(f))
+	if err == nil {
+		return token, nil
+	}
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return nil, diagnostic(stageExchange, "token_file_permission_denied")
+	case errors.Is(err, os.ErrNotExist):
+		return nil, diagnostic(stageExchange, "token_file_missing")
+	default:
+		return nil, diagnostic(stageExchange, "token_file_unavailable")
+	}
 }
 
 // The authenticated STS response, not local environment or an unverified JWT,
@@ -183,25 +205,37 @@ type verifiedExchange struct {
 
 func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.AssumeRoleWithWebIdentityInput, opts ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
 	if in == nil || aws.ToString(in.RoleArn) != v.expected.RoleARN {
-		return nil, errors.New("unexpected credential exchange role")
+		return nil, diagnostic(stageExchange, "role_mismatch")
 	}
 	out, err := v.client.AssumeRoleWithWebIdentity(ctx, in, opts...)
-	if err != nil || out == nil || ctx.Err() != nil {
-		return nil, errors.New("Render web identity exchange unavailable")
+	if err != nil {
+		return nil, classifyFailure(stageExchange, err)
+	}
+	if ctx.Err() != nil {
+		return nil, classifyFailure(stageExchange, ctx.Err())
+	}
+	if out == nil {
+		return nil, diagnostic(stageExchange, "empty_response")
 	}
 	subject := "workspace:" + v.expected.WorkspaceID + ":environment:" + v.expected.EnvironmentID + ":service:" + v.expected.ServiceID
-	if aws.ToString(out.Provider) != "https://oidc.render.com/"+v.expected.WorkspaceID || aws.ToString(out.Audience) != "sts.amazonaws.com" || aws.ToString(out.SubjectFromWebIdentityToken) != subject {
-		return nil, errors.New("authenticated Render web identity differs from expected subject")
+	if aws.ToString(out.Provider) != "https://oidc.render.com/"+v.expected.WorkspaceID {
+		return nil, diagnostic(stageExchange, "issuer_mismatch")
+	}
+	if aws.ToString(out.Audience) != "sts.amazonaws.com" {
+		return nil, diagnostic(stageExchange, "audience_mismatch")
+	}
+	if aws.ToString(out.SubjectFromWebIdentityToken) != subject {
+		return nil, diagnostic(stageExchange, "subject_mismatch")
 	}
 	if out.Credentials == nil || aws.ToString(out.Credentials.AccessKeyId) == "" || aws.ToString(out.Credentials.SecretAccessKey) == "" || aws.ToString(out.Credentials.SessionToken) == "" || out.Credentials.Expiration == nil || !out.Credentials.Expiration.After(time.Now()) {
-		return nil, errors.New("Render web identity credentials malformed or expired")
+		return nil, diagnostic(stageExchange, "credentials_malformed_or_expired")
 	}
 	return out, nil
 }
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
-		_, _ = io.WriteString(os.Stderr, err.Error()+"\n")
+		_, _ = io.WriteString(os.Stderr, safeFailureMessage(err)+"\n")
 		os.Exit(1)
 	}
 }
