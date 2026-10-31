@@ -13,6 +13,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,15 +40,16 @@ type identityClient interface {
 	GetCallerIdentity(context.Context, *sts.GetCallerIdentityInput, ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error)
 }
 type result struct {
-	Mode             string               `json:"mode"`
-	Account          string               `json:"account"`
-	RoleARN          string               `json:"roleArn"`
-	WorkspaceID      string               `json:"workspaceId"`
-	EnvironmentID    string               `json:"environmentId"`
-	ServiceID        string               `json:"serviceId"`
-	IdentityVerified bool                 `json:"identityVerified"`
-	Object           *objectstore.Locator `json:"object,omitempty"`
-	RotationVerified bool                 `json:"rotationVerified"`
+	ProviderRepresentation string               `json:"providerRepresentation,omitempty"`
+	Mode                   string               `json:"mode"`
+	Account                string               `json:"account"`
+	RoleARN                string               `json:"roleArn"`
+	WorkspaceID            string               `json:"workspaceId"`
+	EnvironmentID          string               `json:"environmentId"`
+	ServiceID              string               `json:"serviceId"`
+	IdentityVerified       bool                 `json:"identityVerified"`
+	Object                 *objectstore.Locator `json:"object,omitempty"`
+	RotationVerified       bool                 `json:"rotationVerified"`
 }
 
 func parse(args []string, env func(string) string) (options, error) {
@@ -152,7 +154,7 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if c, ok := cfg.HTTPClient.(interface{ CloseIdleConnections() }); ok {
 		defer c.CloseIdleConnections()
 	}
-	cfg = oneAttemptConfig(cfg, o, os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"))
+	cfg, representation := oneAttemptConfig(cfg, o, os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"))
 	var objects *objectstore.Store
 	if o.Mode == "object-roundtrip" {
 		objects = &objectstore.Store{Client: s3.NewFromConfig(cfg), Bucket: o.Bucket, Prefix: o.Prefix}
@@ -161,20 +163,22 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	out.ProviderRepresentation = aws.ToString(representation.Load())
 	if json.NewEncoder(w).Encode(out) != nil {
 		return diagnostic(stageOutput, "unavailable")
 	}
 	return nil
 }
 
-func oneAttemptConfig(cfg aws.Config, o options, tokenFile string) aws.Config {
+func oneAttemptConfig(cfg aws.Config, o options, tokenFile string) (aws.Config, *atomic.Pointer[string]) {
 	// Rebuild only the SDK web-identity cache after strict loader validation, so
 	// its STS exchange also has one attempt. No alternate credential source exists.
 	cfg.RetryMaxAttempts = 1
 	cfg.Retryer = func() aws.Retryer { return retry.NewStandard(func(o *retry.StandardOptions) { o.MaxAttempts = 1 }) }
-	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o}
+	representation := new(atomic.Pointer[string])
+	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o, representation: representation}
 	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, diagnosticTokenFile(tokenFile)))
-	return cfg
+	return cfg, representation
 }
 
 type diagnosticTokenFile string
@@ -199,8 +203,9 @@ func (f diagnosticTokenFile) GetIdentityToken() ([]byte, error) {
 // The authenticated STS response, not local environment or an unverified JWT,
 // binds cached credentials to the reviewed Render workspace/environment/service.
 type verifiedExchange struct {
-	client   stscreds.AssumeRoleWithWebIdentityAPIClient
-	expected options
+	client         stscreds.AssumeRoleWithWebIdentityAPIClient
+	expected       options
+	representation *atomic.Pointer[string]
 }
 
 func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.AssumeRoleWithWebIdentityInput, opts ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
@@ -218,7 +223,16 @@ func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts
 		return nil, diagnostic(stageExchange, "empty_response")
 	}
 	subject := "workspace:" + v.expected.WorkspaceID + ":environment:" + v.expected.EnvironmentID + ":service:" + v.expected.ServiceID
-	if aws.ToString(out.Provider) != "https://oidc.render.com/"+v.expected.WorkspaceID {
+	// AWS documents both the issuer URL and the registered provider ARN as
+	// response representations. Match exact derived identities, never normalize.
+	provider := aws.ToString(out.Provider)
+	var representation string
+	switch provider {
+	case "https://oidc.render.com/" + v.expected.WorkspaceID:
+		representation = "https_issuer"
+	case "arn:aws:iam::" + account + ":oidc-provider/oidc.render.com/" + v.expected.WorkspaceID:
+		representation = "iam_oidc_provider_arn"
+	default:
 		return nil, diagnostic(stageExchange, "issuer_mismatch")
 	}
 	if aws.ToString(out.Audience) != "sts.amazonaws.com" {
@@ -229,6 +243,9 @@ func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts
 	}
 	if out.Credentials == nil || aws.ToString(out.Credentials.AccessKeyId) == "" || aws.ToString(out.Credentials.SecretAccessKey) == "" || aws.ToString(out.Credentials.SessionToken) == "" || out.Credentials.Expiration == nil || !out.Credentials.Expiration.After(time.Now()) {
 		return nil, diagnostic(stageExchange, "credentials_malformed_or_expired")
+	}
+	if v.representation != nil {
+		v.representation.Store(&representation)
 	}
 	return out, nil
 }

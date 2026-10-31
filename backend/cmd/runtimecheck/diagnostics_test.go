@@ -96,7 +96,7 @@ func TestExchangeDiagnosticSurvivesSDKCredentialWrappers(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
 			o := parsed(t, "identity")
-			cfg := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: transport}, o, file)
+			cfg, _ := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: transport}, o, file)
 			_, err := check(context.Background(), o, sts.NewFromConfig(cfg), nil)
 			if err == nil || safeFailureMessage(err) != tc.want || calls["exchange"] != 1 || calls[tc.stage] != 1 {
 				t.Fatal("lost classification or retried", safeFailureMessage(err), calls)
@@ -143,7 +143,7 @@ func TestTokenFileDiagnosticNeverIncludesPath(t *testing.T) {
 		t.Fatal("missing token diagnostic", err)
 	}
 	o := parsed(t, "identity")
-	cfg := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: fakeHTTP(func(*http.Request) (*http.Response, error) {
+	cfg, _ := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: fakeHTTP(func(*http.Request) (*http.Response, error) {
 		t.Fatal("missing token made HTTP request")
 		return nil, nil
 	})}, o, file)

@@ -111,8 +111,11 @@ It requires `RUNTIME_PLATFORM=render`, `MARKET_IS_LIVE=false`, exact matches wit
 above. Only pathless IAM role ARNs in the approved account are accepted. All
 arguments are validated before AWS requests. The SDK exchanges Render's token
 and validates the authenticated `AssumeRoleWithWebIdentity` response before
-credentials can enter the SDK cache: `Provider` must equal the full issuer
-`https://oidc.render.com/<workspace>`, `Audience` must be `sts.amazonaws.com`, and
+credentials can enter the SDK cache: `Provider` must exactly equal either the
+full issuer `https://oidc.render.com/<workspace>` or the account-bound provider
+ARN `arn:aws:iam::374315430813:oidc-provider/oidc.render.com/<workspace>`.
+No normalization, bare hostname, wildcard, extra path or trailing slash is accepted.
+`Audience` must be `sts.amazonaws.com`, and
 `SubjectFromWebIdentityToken` must exactly match
 `workspace:<workspace>:environment:<environment>:service:<service>`. Missing or
 mismatched claims are refused even if an overly broad IAM trust policy allowed
@@ -122,6 +125,11 @@ uses STS-authenticated claims, not locally decoded JWT contents or environment
 variables as token evidence. It then calls STS `GetCallerIdentity`; the returned
 account and assumed-role identity must match. See the
 [AWS response fields](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html#API_AssumeRoleWithWebIdentity_ResponseElements).
+The API reference describes the issuer URL; the
+[AWS EKS STS exchange example](https://docs.aws.amazon.com/eks/latest/best-practices/identity-and-access-management.html)
+shows the registered provider ARN. Successful receipts identify the observed form
+only as `providerRepresentation: https_issuer` or `iam_oidc_provider_arn`, never
+by echoing an unvalidated provider value.
 `GetCallerIdentity` requires no additional IAM identity-policy permissions. Each request,
 including credential exchange, has one attempt and no automatic retry; the whole
 check has a 30-second deadline. SDK errors and session identifiers are not logged.

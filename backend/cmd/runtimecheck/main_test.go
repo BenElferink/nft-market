@@ -28,64 +28,71 @@ func (f exchangeFunc) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.Ass
 }
 
 func TestAuthenticatedSubjectCheckedBeforeCredentialCache(t *testing.T) {
-	for _, kind := range []string{"ok", "wrong-workspace", "wrong-environment", "wrong-service", "wrong-audience", "missing-audience", "missing-subject", "missing-provider", "provider-without-scheme", "provider-suffix", "nil", "nil-credentials", "expired", "error"} {
-		t.Run(kind, func(t *testing.T) {
-			o := parsed(t, "identity")
-			file := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(file, []byte("synthetic-jwt-not-trusted-locally"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			calls := 0
-			client := exchangeFunc(func(context.Context, *sts.AssumeRoleWithWebIdentityInput) (*sts.AssumeRoleWithWebIdentityOutput, error) {
-				calls++
-				out := &sts.AssumeRoleWithWebIdentityOutput{Provider: aws.String("https://oidc.render.com/" + testWorkspace), Audience: aws.String("sts.amazonaws.com"), SubjectFromWebIdentityToken: aws.String("workspace:" + testWorkspace + ":environment:" + testEnvironment + ":service:" + testService), Credentials: &types.Credentials{AccessKeyId: aws.String("synthetic-secret-access"), SecretAccessKey: aws.String("synthetic-secret-key"), SessionToken: aws.String("synthetic-secret-token"), Expiration: aws.Time(time.Now().Add(time.Hour))}}
-				switch kind {
-				case "wrong-workspace":
-					out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testWorkspace, "tea-11111111111111111111", 1))
-				case "wrong-environment":
-					out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testEnvironment, "default", 1))
-				case "wrong-service":
-					out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testService, "srv-11111111111111111111", 1))
-				case "wrong-audience":
-					out.Audience = aws.String("other")
-				case "missing-audience":
-					out.Audience = nil
-				case "missing-subject":
-					out.SubjectFromWebIdentityToken = nil
-				case "missing-provider":
-					out.Provider = nil
-				case "provider-without-scheme":
-					out.Provider = aws.String("oidc.render.com/" + testWorkspace)
-				case "provider-suffix":
-					out.Provider = aws.String("https://oidc.render.com/" + testWorkspace + "/")
-				case "nil":
-					return nil, nil
-				case "nil-credentials":
-					out.Credentials = nil
-				case "expired":
-					out.Credentials.Expiration = aws.Time(time.Now().Add(-time.Minute))
-				case "error":
-					return nil, errors.New("synthetic-secret-canary")
-				}
-				return out, nil
-			})
-			cache := aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(verifiedExchange{client: client, expected: o}, o.RoleARN, stscreds.IdentityTokenFile(file)))
-			for attempt := 0; attempt < 2; attempt++ {
-				creds, err := cache.Retrieve(context.Background())
-				if kind == "ok" {
-					if err != nil || creds.AccessKeyID == "" {
-						t.Fatal("authenticated exchange refused", err)
+	for _, providerForm := range []string{"https_issuer", "iam_oidc_provider_arn"} {
+		t.Run(providerForm, func(t *testing.T) {
+			for _, kind := range []string{"ok", "wrong-workspace", "wrong-environment", "wrong-service", "wrong-audience", "missing-audience", "missing-subject", "missing-provider", "provider-without-scheme", "provider-suffix", "nil", "nil-credentials", "expired", "error"} {
+				t.Run(kind, func(t *testing.T) {
+					o := parsed(t, "identity")
+					file := filepath.Join(t.TempDir(), "token")
+					if err := os.WriteFile(file, []byte("synthetic-jwt-not-trusted-locally"), 0600); err != nil {
+						t.Fatal(err)
 					}
-				} else if err == nil || creds.AccessKeyID != "" || strings.Contains(err.Error(), "synthetic-secret") {
-					t.Fatal("wrong-subject credentials escaped or error leaked")
-				}
-			}
-			want := 2
-			if kind == "ok" {
-				want = 1
-			}
-			if calls != want {
-				t.Fatal("credential cache admission differs", calls)
+					calls := 0
+					client := exchangeFunc(func(context.Context, *sts.AssumeRoleWithWebIdentityInput) (*sts.AssumeRoleWithWebIdentityOutput, error) {
+						calls++
+						out := &sts.AssumeRoleWithWebIdentityOutput{Provider: aws.String("https://oidc.render.com/" + testWorkspace), Audience: aws.String("sts.amazonaws.com"), SubjectFromWebIdentityToken: aws.String("workspace:" + testWorkspace + ":environment:" + testEnvironment + ":service:" + testService), Credentials: &types.Credentials{AccessKeyId: aws.String("synthetic-secret-access"), SecretAccessKey: aws.String("synthetic-secret-key"), SessionToken: aws.String("synthetic-secret-token"), Expiration: aws.Time(time.Now().Add(time.Hour))}}
+						if providerForm == "iam_oidc_provider_arn" {
+							out.Provider = aws.String("arn:aws:iam::374315430813:oidc-provider/oidc.render.com/" + testWorkspace)
+						}
+						switch kind {
+						case "wrong-workspace":
+							out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testWorkspace, "tea-11111111111111111111", 1))
+						case "wrong-environment":
+							out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testEnvironment, "default", 1))
+						case "wrong-service":
+							out.SubjectFromWebIdentityToken = aws.String(strings.Replace(aws.ToString(out.SubjectFromWebIdentityToken), testService, "srv-11111111111111111111", 1))
+						case "wrong-audience":
+							out.Audience = aws.String("other")
+						case "missing-audience":
+							out.Audience = nil
+						case "missing-subject":
+							out.SubjectFromWebIdentityToken = nil
+						case "missing-provider":
+							out.Provider = nil
+						case "provider-without-scheme":
+							out.Provider = aws.String("oidc.render.com/" + testWorkspace)
+						case "provider-suffix":
+							out.Provider = aws.String("https://oidc.render.com/" + testWorkspace + "/")
+						case "nil":
+							return nil, nil
+						case "nil-credentials":
+							out.Credentials = nil
+						case "expired":
+							out.Credentials.Expiration = aws.Time(time.Now().Add(-time.Minute))
+						case "error":
+							return nil, errors.New("synthetic-secret-canary")
+						}
+						return out, nil
+					})
+					cache := aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(verifiedExchange{client: client, expected: o}, o.RoleARN, stscreds.IdentityTokenFile(file)))
+					for attempt := 0; attempt < 2; attempt++ {
+						creds, err := cache.Retrieve(context.Background())
+						if kind == "ok" {
+							if err != nil || creds.AccessKeyID == "" {
+								t.Fatal("authenticated exchange refused", err)
+							}
+						} else if err == nil || creds.AccessKeyID != "" || strings.Contains(err.Error(), "synthetic-secret") {
+							t.Fatal("wrong-subject credentials escaped or error leaked")
+						}
+					}
+					want := 2
+					if kind == "ok" {
+						want = 1
+					}
+					if calls != want {
+						t.Fatal("credential cache admission differs", calls)
+					}
+				})
 			}
 		})
 	}
@@ -94,6 +101,59 @@ func TestAuthenticatedSubjectCheckedBeforeCredentialCache(t *testing.T) {
 type fakeHTTP func(*http.Request) (*http.Response, error)
 
 func (f fakeHTTP) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestExactProviderRepresentationsThroughSDKCache(t *testing.T) {
+	const issuer = "https://oidc.render.com/" + testWorkspace
+	const providerARN = "arn:aws:iam::374315430813:oidc-provider/oidc.render.com/" + testWorkspace
+	for _, tc := range []struct{ name, provider, representation string }{
+		{"issuer", issuer, "https_issuer"},
+		{"registered-provider", providerARN, "iam_oidc_provider_arn"},
+		{"wrong-account", strings.Replace(providerARN, account, "111111111111", 1), ""},
+		{"wrong-workspace", strings.Replace(providerARN, testWorkspace, "tea-11111111111111111111", 1), ""},
+		{"wrong-issuer-workspace", strings.Replace(issuer, testWorkspace, "tea-11111111111111111111", 1), ""},
+		{"wrong-partition", strings.Replace(providerARN, "arn:aws:", "arn:aws-us-gov:", 1), ""},
+		{"wrong-path", strings.Replace(providerARN, "/oidc.render.com/", "/other/oidc.render.com/", 1), ""},
+		{"arn-trailing-slash", providerARN + "/", ""},
+		{"issuer-trailing-slash", issuer + "/", ""},
+		{"arn-suffix", providerARN + ":suffix", ""},
+		{"arn-extra-path", providerARN + "/extra", ""},
+		{"bare-host", strings.TrimPrefix(issuer, "https://"), ""},
+		{"issuer-port", strings.Replace(issuer, "oidc.render.com", "oidc.render.com:443", 1), ""},
+		{"arn-wildcard", strings.Replace(providerARN, testWorkspace, "*", 1), ""},
+		{"missing", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(file, []byte("synthetic-token"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			transport := fakeHTTP(func(r *http.Request) (*http.Response, error) {
+				calls++
+				body := `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Provider>` + tc.provider + `</Provider><Audience>sts.amazonaws.com</Audience><SubjectFromWebIdentityToken>workspace:` + testWorkspace + `:environment:` + testEnvironment + `:service:` + testService + `</SubjectFromWebIdentityToken><Credentials><AccessKeyId>synthetic</AccessKeyId><SecretAccessKey>synthetic</SecretAccessKey><SessionToken>synthetic</SessionToken><Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			cfg, observed := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: transport}, parsed(t, "identity"), file)
+			for i := 0; i < 2; i++ {
+				credentials, err := cfg.Credentials.Retrieve(context.Background())
+				if tc.representation == "" {
+					if err == nil || safeFailureMessage(err) != "runtimecheck_exchange_issuer_mismatch" || credentials.AccessKeyID != "" || observed.Load() != nil {
+						t.Fatal("unapproved provider admitted or reported")
+					}
+				} else if err != nil || credentials.AccessKeyID != "synthetic" || aws.ToString(observed.Load()) != tc.representation {
+					t.Fatal("documented provider representation refused", err)
+				}
+			}
+			wantCalls := 2
+			if tc.representation != "" {
+				wantCalls = 1
+			}
+			if calls != wantCalls {
+				t.Fatal("provider validation did not precede cache admission", calls)
+			}
+		})
+	}
+}
 
 func TestSDKCredentialExchangeAndOperationsDoNotRetry(t *testing.T) {
 	for _, stage := range []string{"exchange", "identity", "object"} {
@@ -127,7 +187,7 @@ func TestSDKCredentialExchangeAndOperationsDoNotRetry(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
-			cfg := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: transport}, parsed(t, "identity"), file)
+			cfg, _ := oneAttemptConfig(aws.Config{Region: "us-east-2", HTTPClient: transport}, parsed(t, "identity"), file)
 			var err error
 			if stage == "object" {
 				_, err = s3.NewFromConfig(cfg).PutObject(context.Background(), &s3.PutObjectInput{Bucket: aws.String("aggro-fixture-bucket"), Key: aws.String("cardano/" + qualificationKey), Body: strings.NewReader(payload)})
