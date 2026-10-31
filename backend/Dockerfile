@@ -40,6 +40,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /runtimecheck ./cmd/runtimecheck
 
 FROM postgres:18.4-bookworm AS render-runtime
+# AWS and provider HTTPS clients need public trust roots in addition to the
+# separately mounted private-service CA. The PostgreSQL base omits this bundle.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 # Render's managed shell requires a named nonroot user, a login shell and a
 # private .ssh directory. No SSH daemon or authorized keys are baked in.
 RUN groupadd --gid 1000 aggro \

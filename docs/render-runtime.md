@@ -90,6 +90,9 @@ retirement or undo previously committed projections.
    private home/`.ssh` directory for Render-managed operator shells; no SSH daemon
    or authorized keys are included. It contains no
    provider credentials, signing material, service certificates or release file.
+   The runtime explicitly installs `ca-certificates` for AWS and provider HTTPS;
+   verify `/etc/ssl/certs/ca-certificates.crt` exists and public TLS verification
+   succeeds. The PostgreSQL base alone does not provide those public trust roots.
 3. Create a **private** `aggro-backend` Docker Hub repository before publishing.
    Push the reviewed revision tag, resolve its registry digest, and verify
    the platform/entrypoint and installed binary versions. Every service and
