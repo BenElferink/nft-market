@@ -1,0 +1,260 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+)
+
+const rotationToken1 = "ROTATION_TOKEN_CANARY_FIRST"
+const rotationToken2 = "ROTATION_TOKEN_CANARY_SECOND"
+
+type rotationFixture struct {
+	mu                       sync.Mutex
+	file, mode               string
+	exchanges, identities    int
+	firstExpiry, secondStart time.Time
+	wrongDuration            bool
+}
+
+func (f *rotationFixture) Do(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Host != "sts.us-east-2.amazonaws.com" || r.ParseForm() != nil {
+		return nil, errors.New(secretCanary)
+	}
+	var body string
+	status := http.StatusOK
+	switch r.Form.Get("Action") {
+	case "AssumeRoleWithWebIdentity":
+		f.exchanges++
+		if r.Form.Get("DurationSeconds") != "900" {
+			f.wrongDuration = true
+		}
+		if f.exchanges > 2 || r.Form.Get("RoleArn") != testRole || r.Header.Get("Authorization") != "" {
+			return nil, errors.New(secretCanary)
+		}
+		expires := time.Now().Add(time.Hour)
+		if f.exchanges == 1 {
+			if r.Form.Get("WebIdentityToken") != rotationToken1 {
+				return nil, errors.New(secretCanary)
+			}
+			// Short synthetic response expiry exercises the real SDK cache in a
+			// local test. The request still contains the native minimum 900s.
+			f.firstExpiry = time.Now().Add(time.Second)
+			expires = f.firstExpiry
+		} else {
+			f.secondStart = time.Now()
+			if r.Form.Get("WebIdentityToken") != rotationToken2 {
+				return nil, errors.New(secretCanary)
+			}
+		}
+		provider := "arn:aws:iam::374315430813:oidc-provider/oidc.render.com/" + testWorkspace
+		audience := "sts.amazonaws.com"
+		subject := "workspace:" + testWorkspace + ":environment:" + testEnvironment + ":service:" + testService
+		credentialNumber := f.exchanges
+		if f.exchanges == 2 {
+			switch f.mode {
+			case "same-credentials":
+				credentialNumber = 1
+			case "wrong-subject":
+				subject = secretCanary
+			case "wrong-provider":
+				provider = secretCanary
+			case "wrong-audience":
+				audience = secretCanary
+			case "exchange-error":
+				status = 400
+				body = `<ErrorResponse><Error><Code>InvalidIdentityToken</Code><Message>` + secretCanary + `</Message></Error></ErrorResponse>`
+			}
+		}
+		if body == "" {
+			body = fmt.Sprintf(`<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Provider>%s</Provider><Audience>%s</Audience><SubjectFromWebIdentityToken>%s</SubjectFromWebIdentityToken><Credentials><AccessKeyId>ROTATION_ACCESS_CANARY_%d</AccessKeyId><SecretAccessKey>ROTATION_SECRET_CANARY_%d</SecretAccessKey><SessionToken>ROTATION_SESSION_CANARY_%d</SessionToken><Expiration>%s</Expiration></Credentials></AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`, provider, audience, subject, credentialNumber, credentialNumber, credentialNumber, expires.UTC().Format(time.RFC3339Nano))
+		}
+	case "GetCallerIdentity":
+		f.identities++
+		if f.identities > 2 || !strings.Contains(r.Header.Get("Authorization"), fmt.Sprintf("Credential=ROTATION_ACCESS_CANARY_%d/", f.identities)) {
+			return nil, errors.New(secretCanary)
+		}
+		if f.identities == 1 && f.mode != "unchanged-token" {
+			content := rotationToken2
+			if f.mode == "oversized-token" {
+				content = strings.Repeat("x", maxTokenBytes+1)
+			}
+			// Projected token rotation may replace the inode; reads must reopen.
+			if err := os.WriteFile(f.file+".new", []byte(content), 0600); err != nil {
+				return nil, err
+			}
+			if err := os.Rename(f.file+".new", f.file); err != nil {
+				return nil, err
+			}
+		}
+		role := "aggro-api"
+		if f.identities == 2 && f.mode == "wrong-role" {
+			role = "other"
+		}
+		body = `<GetCallerIdentityResponse><GetCallerIdentityResult><Account>` + account + `</Account><Arn>arn:aws:sts::` + account + `:assumed-role/` + role + `/fixture</Arn><UserId>AROAFIXTURE:fixture</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>`
+	default:
+		return nil, errors.New(secretCanary)
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"text/xml"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+func TestRotationThroughActualSDKCache(t *testing.T) {
+	for _, mode := range []string{"ok", "unchanged-token", "same-credentials", "wrong-subject", "wrong-provider", "wrong-audience", "wrong-role", "exchange-error", "oversized-token"} {
+		t.Run(mode, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(file, []byte(rotationToken1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			fixture := &rotationFixture{file: file, mode: mode}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			out, err := checkRotation(ctx, parsed(t, "identity-rotation"), aws.Config{Region: "us-east-2", HTTPClient: fixture}, file, rotationTiming{poll: 5 * time.Millisecond, grace: 10 * time.Millisecond})
+			fixture.mu.Lock()
+			defer fixture.mu.Unlock()
+			if fixture.wrongDuration || fixture.exchanges > 2 || fixture.identities > 2 {
+				t.Fatal("native duration or call bound changed")
+			}
+			if mode == "ok" {
+				if err != nil || !out.RotationVerified || out.Rotation == nil || !out.Rotation.TokenFileChanged || !out.Rotation.SubmittedTokenChanged || !out.Rotation.CredentialsChanged || !out.Rotation.SDKCacheReused || out.Rotation.AuthenticatedExchanges != 2 || fixture.exchanges != 2 || fixture.identities != 2 || fixture.secondStart.Before(fixture.firstExpiry.Add(10*time.Millisecond)) {
+					t.Fatal("actual expiry/cache rotation proof failed", err)
+				}
+			} else if err == nil || out.RotationVerified || out.Rotation != nil {
+				t.Fatal("incomplete rotation admitted")
+			}
+			if mode == "unchanged-token" && (fixture.exchanges != 1 || fixture.identities != 1 || safeFailureMessage(err) != "runtimecheck_rotation_timeout") {
+				t.Fatal("unchanged token caused forced refresh or lost bound")
+			}
+			encoded, _ := json.Marshal(out)
+			printed := string(encoded) + safeFailureMessage(err)
+			if err != nil {
+				printed += err.Error()
+			}
+			if strings.Contains(printed, "CANARY") || strings.Contains(printed, secretCanary) || strings.Contains(printed, file) {
+				t.Fatal("sensitive receipt or diagnostic")
+			}
+		})
+	}
+}
+
+func TestRotationCancellationMakesNoCalls(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fixture := &rotationFixture{}
+	out, err := checkRotation(ctx, parsed(t, "identity-rotation"), aws.Config{Region: "us-east-2", HTTPClient: fixture}, "unused", nativeRotationTiming)
+	if safeFailureMessage(err) != "runtimecheck_caller_identity_canceled" || out.RotationVerified || fixture.exchanges != 0 || fixture.identities != 0 {
+		t.Fatal("canceled probe made requests or produced proof")
+	}
+}
+
+func TestRotationModeCannotAlterBoundsOrUseObjects(t *testing.T) {
+	for _, extra := range [][]string{{"--scope", "media"}, {"--duration-seconds", "1"}, {"--timeout", "1"}, {"--poll", "1"}} {
+		e := testEnv()
+		if _, err := parse(append(args("identity-rotation"), extra...), func(k string) string { return e[k] }); err == nil {
+			t.Fatal("rotation admitted an unbounded or overridden option")
+		}
+	}
+	if rotationCredentialDuration != 900*time.Second || rotationDeadline != 20*time.Minute || nativeRotationTiming.poll != 15*time.Second || nativeRotationTiming.grace != 2*time.Second {
+		t.Fatal("native acceptance bounds changed")
+	}
+}
+
+func TestBoundedTokenReadsRejectInvalidFiles(t *testing.T) {
+	for _, kind := range []string{"empty", "oversized", "directory", "fifo", "missing", "valid-symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "token")
+			switch kind {
+			case "empty", "oversized":
+				size := 0
+				if kind == "oversized" {
+					size = maxTokenBytes + 1
+				}
+				if err := os.WriteFile(file, []byte(strings.Repeat("x", size)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "directory":
+				if err := os.Mkdir(file, 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "fifo":
+				if err := syscall.Mkfifo(file, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "valid-symlink":
+				if err := os.WriteFile(file+".real", []byte(rotationToken1), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(file+".real", file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			token, err := diagnosticTokenFile(file).GetIdentityToken()
+			if kind == "valid-symlink" {
+				if err != nil || string(token) != rotationToken1 {
+					t.Fatal("projected symlink rejected")
+				}
+			} else if err == nil || token != nil || strings.Contains(safeFailureMessage(err), file) {
+				t.Fatal("unbounded token file accepted or path leaked")
+			}
+		})
+	}
+}
+
+func TestRotationCannotForceAnEarlyOrThirdExchange(t *testing.T) {
+	first := rotationExchange{receivedAt: time.Now(), expires: time.Now().Add(time.Minute)}
+	r := &rotationObservation{timing: nativeRotationTiming, attempts: 1, exchanges: []rotationExchange{first}, fileChanged: true}
+	in := &sts.AssumeRoleWithWebIdentityInput{DurationSeconds: aws.Int32(900), WebIdentityToken: aws.String(rotationToken2)}
+	if safeFailureMessage(r.begin(in)) != "runtimecheck_rotation_premature_refresh" || r.attempts != 1 {
+		t.Fatal("early cache refresh was allowed")
+	}
+	r.attempts = 2
+	if safeFailureMessage(r.begin(in)) != "runtimecheck_rotation_exchange_bound_refused" {
+		t.Fatal("third exchange admitted")
+	}
+}
+
+func TestExpiryRequiresBothWallAndMonotonicThresholds(t *testing.T) {
+	deadline := time.Date(2026, 10, 31, 12, 15, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		wall    time.Time
+		elapsed time.Duration
+		want    bool
+	}{
+		{"wall-jumped-forward", deadline.Add(time.Hour), time.Minute, false},
+		{"wall-jumped-back", deadline.Add(-time.Minute), 16 * time.Minute, false},
+		{"exact-both-thresholds", deadline, 15 * time.Minute, true},
+		{"both-passed", deadline.Add(time.Minute), 16 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := expiryThresholdPassed(deadline, tc.wall, 15*time.Minute, tc.elapsed); got != tc.want {
+				t.Fatal("expiry proof used only one clock")
+			}
+		})
+	}
+}
+
+func TestRotationRejectsSubmittedTokenRevertingAfterFileObservation(t *testing.T) {
+	now := time.Now()
+	first := rotationExchange{receivedAt: now.Add(-time.Minute), expires: now.Add(-time.Second), token: sha256.Sum256([]byte(rotationToken1))}
+	r := &rotationObservation{attempts: 1, exchanges: []rotationExchange{first}, fileChanged: true}
+	err := r.begin(&sts.AssumeRoleWithWebIdentityInput{DurationSeconds: aws.Int32(900), WebIdentityToken: aws.String(rotationToken1)})
+	if safeFailureMessage(err) != "runtimecheck_rotation_submitted_token_unchanged" || r.attempts != 1 {
+		t.Fatal("file observation substituted for the actual submitted token")
+	}
+}

@@ -50,6 +50,7 @@ type result struct {
 	IdentityVerified       bool                 `json:"identityVerified"`
 	Object                 *objectstore.Locator `json:"object,omitempty"`
 	RotationVerified       bool                 `json:"rotationVerified"`
+	Rotation               *rotationEvidence    `json:"rotation,omitempty"`
 }
 
 func parse(args []string, env func(string) string) (options, error) {
@@ -67,7 +68,7 @@ func parse(args []string, env func(string) string) (options, error) {
 		return o, errors.New("invalid runtime acceptance identity or arguments")
 	}
 	switch o.Mode {
-	case "identity":
+	case "identity", "identity-rotation":
 		if o.Scope != "" {
 			return o, errors.New("identity mode accepts no object scope")
 		}
@@ -145,7 +146,11 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	if err != nil {
 		return diagnostic(stageArguments, "invalid")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	limit := 30 * time.Second
+	if o.Mode == "identity-rotation" {
+		limit = rotationDeadline
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cfg, err := awsidentity.LoadRenderConfig(ctx)
 	if err != nil {
@@ -153,6 +158,16 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 	}
 	if c, ok := cfg.HTTPClient.(interface{ CloseIdleConnections() }); ok {
 		defer c.CloseIdleConnections()
+	}
+	if o.Mode == "identity-rotation" {
+		out, err := checkRotation(ctx, o, cfg, os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"), nativeRotationTiming)
+		if err != nil {
+			return err
+		}
+		if json.NewEncoder(w).Encode(out) != nil {
+			return diagnostic(stageOutput, "unavailable")
+		}
+		return nil
 	}
 	cfg, representation := oneAttemptConfig(cfg, o, os.Getenv("AWS_WEB_IDENTITY_TOKEN_FILE"))
 	var objects *objectstore.Store
@@ -171,13 +186,23 @@ func run(ctx context.Context, args []string, w io.Writer) error {
 }
 
 func oneAttemptConfig(cfg aws.Config, o options, tokenFile string) (aws.Config, *atomic.Pointer[string]) {
+	return credentialConfig(cfg, o, tokenFile, nil)
+}
+
+func credentialConfig(cfg aws.Config, o options, tokenFile string, rotation *rotationObservation) (aws.Config, *atomic.Pointer[string]) {
 	// Rebuild only the SDK web-identity cache after strict loader validation, so
 	// its STS exchange also has one attempt. No alternate credential source exists.
 	cfg.RetryMaxAttempts = 1
 	cfg.Retryer = func() aws.Retryer { return retry.NewStandard(func(o *retry.StandardOptions) { o.MaxAttempts = 1 }) }
 	representation := new(atomic.Pointer[string])
-	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o, representation: representation}
-	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, diagnosticTokenFile(tokenFile)))
+	exchange := verifiedExchange{client: sts.NewFromConfig(cfg), expected: o, representation: representation, rotation: rotation}
+	provider := stscreds.NewWebIdentityRoleProvider(exchange, o.RoleARN, diagnosticTokenFile(tokenFile), func(opts *stscreds.WebIdentityRoleOptions) {
+		if rotation != nil {
+			opts.Duration = rotationCredentialDuration
+		}
+	})
+	// Default cache options have zero early-expiry window and no jitter.
+	cfg.Credentials = aws.NewCredentialsCache(provider)
 	return cfg, representation
 }
 
@@ -186,9 +211,13 @@ type diagnosticTokenFile string
 func (f diagnosticTokenFile) GetIdentityToken() ([]byte, error) {
 	// Read the rotating file just as the SDK does, but classify before its
 	// IdentityTokenFile formats the path and drops the underlying errno.
-	token, err := os.ReadFile(string(f))
+	token, err := readBoundedToken(string(f))
 	if err == nil {
 		return token, nil
+	}
+	var known *diagnosticFailure
+	if errors.As(err, &known) {
+		return nil, known
 	}
 	switch {
 	case errors.Is(err, os.ErrPermission):
@@ -206,11 +235,17 @@ type verifiedExchange struct {
 	client         stscreds.AssumeRoleWithWebIdentityAPIClient
 	expected       options
 	representation *atomic.Pointer[string]
+	rotation       *rotationObservation
 }
 
 func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts.AssumeRoleWithWebIdentityInput, opts ...func(*sts.Options)) (*sts.AssumeRoleWithWebIdentityOutput, error) {
 	if in == nil || aws.ToString(in.RoleArn) != v.expected.RoleARN {
 		return nil, diagnostic(stageExchange, "role_mismatch")
+	}
+	if v.rotation != nil {
+		if err := v.rotation.begin(in); err != nil {
+			return nil, err
+		}
 	}
 	out, err := v.client.AssumeRoleWithWebIdentity(ctx, in, opts...)
 	if err != nil {
@@ -243,6 +278,11 @@ func (v verifiedExchange) AssumeRoleWithWebIdentity(ctx context.Context, in *sts
 	}
 	if out.Credentials == nil || aws.ToString(out.Credentials.AccessKeyId) == "" || aws.ToString(out.Credentials.SecretAccessKey) == "" || aws.ToString(out.Credentials.SessionToken) == "" || out.Credentials.Expiration == nil || !out.Credentials.Expiration.After(time.Now()) {
 		return nil, diagnostic(stageExchange, "credentials_malformed_or_expired")
+	}
+	if v.rotation != nil {
+		if err := v.rotation.accept(in, out); err != nil {
+			return nil, err
+		}
 	}
 	if v.representation != nil {
 		v.representation.Store(&representation)

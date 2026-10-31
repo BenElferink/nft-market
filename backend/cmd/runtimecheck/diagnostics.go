@@ -22,6 +22,7 @@ const (
 	stageConfig    diagnosticStage = "configuration"
 	stageObject    diagnosticStage = "object"
 	stageOutput    diagnosticStage = "output"
+	stageRotation  diagnosticStage = "rotation"
 )
 
 type diagnosticFailure struct {

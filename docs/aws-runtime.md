@@ -132,7 +132,8 @@ only as `providerRepresentation: https_issuer` or `iam_oidc_provider_arn`, never
 by echoing an unvalidated provider value.
 `GetCallerIdentity` requires no additional IAM identity-policy permissions. Each request,
 including credential exchange, has one attempt and no automatic retry; the whole
-check has a 30-second deadline. SDK errors and session identifiers are not logged.
+identity/object check has a 30-second deadline. The separate timed rotation
+mode below has a 20-minute deadline. SDK errors and session identifiers are not logged.
 Failures emit fixed `runtimecheck_<stage>_<cause>` codes, distinguishing token
 file access, credential exchange, authenticated claim mismatches and caller
 identity failures. Unknown provider error codes/messages and token-file paths
@@ -160,7 +161,56 @@ S3 permissions suffice; do not broaden IAM for this helper.
 Success proves this service's current token exchange and, for object mode, this
 one versioned object's round trip. It does not prove token rotation across
 expiry, negative IAM boundaries, lifecycle settings, all retained objects,
-backup restoration, or trading readiness. `rotationVerified` remains false;
-rotation needs separate timed native evidence. Local fake-SDK tests establish
-validation, retry, mismatch, checksum, cancellation and secret-output behavior,
-not native AWS acceptance.
+backup restoration, or trading readiness. These modes always report
+`rotationVerified=false`. Local fake-SDK tests establish validation, retry,
+mismatch, checksum, cancellation and secret-output behavior, not native AWS
+acceptance.
+
+For bounded native token and credential rotation acceptance, use
+`--mode identity-rotation` with the same exact account, role, service, workspace
+and environment arguments. This mode accepts no object scope or configurable
+message, duration, timeout or token path. Run it in one dedicated service job;
+it can take up to 20 minutes and is unsuitable for a predeploy hook.
+
+The qualification-only provider requests `DurationSeconds=900`, the
+[documented STS minimum](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRoleWithWebIdentity.html).
+Application credential configuration is unchanged. The check obtains and
+validates the first identity, verifies an immediate SDK credential-cache hit,
+and then reopens Render's token file every 15 seconds using a bounded 64 KiB
+regular-file reader. Projected-file symlinks and atomic replacement work; empty,
+oversized or nonregular files fail closed. This bounded reader also applies to
+the other runtimecheck modes.
+
+The probe waits for both changed token bytes and the first STS credential's
+actual response expiry plus two seconds. It requires the corresponding
+monotonic elapsed interval as well as wall time to pass, so a forward wall-clock
+jump cannot create early-expiry evidence. It retains the same SDK credential
+cache and client, with zero early-expiry window and jitter. It never invalidates
+that cache, rewrites the token, adjusts credential expiry, decodes JWT claims,
+or constructs a replacement cache during the wait.
+
+Only then does a second `GetCallerIdentity` trigger the SDK's normal expiry
+refresh. Both exchanges must pass the exact provider, audience and subject
+checks; both caller identities must match the approved account and role. The
+actual token submitted on the second exchange must differ from the first, and
+the returned credential set must differ and have a later, still-valid expiry.
+The probe allows at most two exchanges and two identity requests, one attempt
+per request, with 30-second operation bounds inside the 20-minute total bound.
+It makes no object, KMS, chain-provider, SQL or activation calls.
+
+Only full success produces `rotationVerified=true`, with fixed booleans,
+exchange count, UTC credential expiry timestamps, elapsed milliseconds and the
+validated provider-representation enum. Token contents, token/credential
+fingerprints, access keys, session identifiers and credential values are never
+printed, including on failures. Fingerprints are used only in memory to compare
+the observed file, actual submitted tokens and returned credentials.
+
+[Render documents automatic token rotation](https://render.com/docs/oidc) but
+publishes no AWS refresh interval. The 20-minute bound therefore does not
+guarantee success. An unchanged token, cancellation, timeout or any failed
+identity check leaves rotation unproven and emits only a fixed failure code;
+do not force refresh or broaden trust to turn that result into a pass. Local
+SDK fixtures return deliberately short synthetic expiries while still
+asserting a 900-second request. They prove the code path, not native elapsed
+expiry or platform rotation. A successful native receipt applies only to the
+identified service and observed rotation cycle.
